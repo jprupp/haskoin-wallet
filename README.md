@@ -2260,6 +2260,19 @@ and with 1 when it did not. These are failures:
 A help that you ask for is an answer: `hw --help`, `hw COMMAND --help` and
 `hw` alone print it on stdout and exit with 0.
 
+**The exit code does not give the reason.** `hw` has one code for every
+failure. So a 1 from `verifymsg` or `checkmnemonic` means that the check did
+not pass: its answer is no, or `hw` could not make the check, as with a file
+it cannot read. A script that must tell the two apart gives `--json` and reads
+stdout:
+
+| stdout | What happened |
+|---|---|
+| `"type": "verifymsg"` and `"valid": false` | `hw` checked the signature, and it is not valid |
+| `"type": "checked"` and `"result": false` | `hw` checked the mnemonic, and it does not match the portfolio |
+| `"type": "error"` | `hw` could not make the check. `"error"` holds the reason |
+| nothing | `hw` could not read the command line. The error is on stderr |
+
 **Secrets come on the input.** No option takes a mnemonic, a passphrase or a
 private key. An option would show them to the other users of the computer in
 the list of processes, and keep them in the history of the shell. A script
@@ -2893,9 +2906,11 @@ hw checkmnemonic --show-master-key          # the master private key too, for a 
 To check another portfolio, switch to it first.
 
 It answers that the mnemonic and passphrase matched the portfolio, or that
-they did not. When they did not, `hw` exits with an error, so that a script
-can tell. When they are those of another wallet of the database, the answer
-names that wallet, so you need not switch to each wallet in turn:
+they did not. When they did not, `hw` exits with 1. It also exits with 1 when
+it could not check, as when the input of a script ended:
+[Scripts](#scripts) says how a script tells the two apart. When the mnemonic
+and passphrase are those of another wallet of the database, the answer names
+that wallet, so you need not switch to each wallet in turn:
 
 ```console
 $ hw checkmnemonic
@@ -8805,6 +8820,26 @@ hw verifymsg ADDRESS SIGNATURE "I control this address"
 
 `--input` reads the address, the signature and the message from a file that
 holds the output of `signmsg`.
+
+`verifymsg` answers in one line. Here the second command adds one character
+to the message:
+
+```console
+$ hw verifymsg 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj IJ6CSrFWDRjgP/CfS+0UTM6ziJ2pil12tGj0xLBzPTEGeN2FipE7Y/tWxGnLliGzRObBxkgxKXQEZEgCmoeWeMo= hello
+The key of 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj signed this message
+$ hw verifymsg 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj IJ6CSrFWDRjgP/CfS+0UTM6ziJ2pil12tGj0xLBzPTEGeN2FipE7Y/tWxGnLliGzRObBxkgxKXQEZEgCmoeWeMo= "hello!"
+This is not a signature of this message by the key of 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj
+```
+
+**"Not a signature" does not mean a forgery.** It says that the address, the
+signature and the message do not go together as `hw` received them. One
+character changed in a copy gives this answer too. When `hw` cannot read one
+of the three at all, as a signature that lost a character and is no longer in
+base64, it answers with an error instead.
+
+`hw` exits with 0 only when the signature is valid. It exits with 1 for a
+signature that is not valid, and also when it could not make the check.
+[Scripts](#scripts) says how a script tells the two apart.
 
 `verifymsg` needs no `--network`. It finds the network from the address
 itself, whatever the default network. Some addresses are valid on several

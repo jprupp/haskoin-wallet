@@ -1006,6 +1006,14 @@ parseForeignFunds =
 -- A check that says no is a failure, as for verifymsg: `hw checkmnemonic
 -- && …` must not go on with a mnemonic that would not spend the funds.
 -- The answer still says what was checked, and --json still gives it.
+--
+-- hw has one exit code for every failure, so the code of a check does not
+-- tell a no from a check that could not be made. A code for the no alone
+-- was turned down. The two have no clean border: a signature with one
+-- character changed is not valid, and the same signature with one
+-- character missing is an error, though both are a proof that is no good
+-- as received. A script that needs the reason reads the --json answer,
+-- where a no is an answer of the command and a check not made an error.
 responseFailed :: Response -> Bool
 responseFailed (ResponseError _) = True
 responseFailed (ResponseVerifyMsg _ _ _ valid) = not valid

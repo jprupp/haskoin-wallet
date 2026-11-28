@@ -430,8 +430,11 @@ signs nothing, changes nothing in the wallet and does not store what you
 type. To check another portfolio, switch to it first.
 
 When the mnemonic and the passphrase do not match the portfolio, hw says so
-and exits with an error, so that a script can tell. When they are those of
-another wallet of the database, hw names that wallet.
+and exits with 1. When they are those of another wallet of the database, hw
+names that wallet. hw also exits with 1 when it could not check, as when its
+input ended. A script that must tell the two apart reads the --json answer: a
+mismatch gives "result": false, and a check that hw could not make gives
+"type": "error".
 
 With --show-master-key, checkmnemonic also prints the master private key of
 the wallet, which starts with xprv, as newportfolio --show-master-key does

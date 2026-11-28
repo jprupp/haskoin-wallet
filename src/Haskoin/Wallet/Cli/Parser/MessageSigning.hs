@@ -122,8 +122,13 @@ wallet. A message is signed the same way on every network, so the network
 does not change the answer.
 
 Give the message exactly as it was signed. A single changed byte makes the
-signature invalid. When it is invalid, hw says so and exits with an error, so
-that a script can tell.
+signature invalid.
+
+hw exits with 0 only when the signature is valid. It exits with 1 when the
+signature is invalid, and also when it could not check it, as with a file it
+cannot read. A script that must tell the two apart reads the --json answer:
+an invalid signature gives "valid": false, and a check that hw could not make
+gives "type": "error".
 
 With --input, hw reads the address, the signature and the message from a file
 that holds the output of signmsg. The file holds the block of text that
