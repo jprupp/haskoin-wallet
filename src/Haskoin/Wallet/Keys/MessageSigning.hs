@@ -55,7 +55,7 @@ import Haskoin
 --     message (see messageWarnings). A file is another matter: the line
 --     ends of an armored block are those of the system that saved the
 --     file, so verifymsg reads the message of a block both ways (see
---     blockReadings).
+--     lineEndReadings).
 --   * There is no standard for the armored "BEGIN BITCOIN SIGNED MESSAGE"
 --     block. Bitcoin Core never parses it: verifiers take the address, the
 --     signature and the message as three separate values.
@@ -137,7 +137,7 @@ keyAddresses key = pubKeyAddr key : catMaybes [pubKeyWitnessAddr key, pubKeyComp
 -- | The reading of a message that the key of the address signed: the
 -- first one the signature is valid for, and Nothing when it is valid for
 -- none. A message has several readings when the file that carries it may
--- have changed it ('blockReadings'). The check is refused as
+-- have changed it ('lineEndReadings'). The check is refused as
 -- 'verifyMessage' refuses it.
 --
 -- No reading is found valid that the key did not sign: each is checked
@@ -255,37 +255,68 @@ markerWords line = do
 noMessageMarker :: String
 noMessageMarker = "no \"-----BEGIN BITCOIN SIGNED MESSAGE-----\" line"
 
--- | The messages a block may carry: its lines as they are, then, when
--- some end with a carriage return, the same lines without it.
+-- | The messages a text file may carry, in a block or as its whole text
+-- ('fileMessage'): its lines as they are, then, when some end with a
+-- carriage return, the same lines without it.
 --
--- The message is signed byte for byte, but a block is text in a file,
--- and a file takes the line ends of the system that saves it: an editor
--- of Windows, a mail program or a download writes CRLF where the signer
--- wrote LF. The carriage returns are then those of the file, as they are
--- on the marker lines, and the signature of the message is still good.
--- The cleartext signature of OpenPGP, which the block copies, leaves the
--- line ends out of the signed text for this reason. A Bitcoin signature
--- covers them, so hw cannot leave them out: a signer may have written
--- them. It checks the message as written first, and without them only
--- when that fails ('signedReading').
+-- The message is signed byte for byte, but a file takes the line ends of
+-- the system that saves it: an editor of Windows, a mail program or a
+-- download writes CRLF where the signer wrote LF. The carriage returns
+-- are then those of the file, as they are on the marker lines of a
+-- block, and the signature of the message is still good. The cleartext
+-- signature of OpenPGP, which the block copies, leaves the line ends out
+-- of the signed text for this reason. A Bitcoin signature covers them,
+-- so hw cannot leave them out: a signer may have written them. It checks
+-- the message as written first, and without them only when that fails
+-- ('signedReading').
 --
 -- One carriage return is taken from the end of each line, which undoes
 -- one conversion. A carriage return inside a line was not put there by
 -- a change of line ends, and stays. Sparrow and Coldcard trim both ends
--- of the message instead, which reads a message of one line and no
--- other. The reverse case is not read: a message signed with CRLF in a
--- file saved with LF.
-blockReadings :: Text -> NonEmpty Text
-blockReadings message = message NonEmpty.:| [unixLines | unixLines /= message]
+-- of the message of a block instead, which reads a message of one line
+-- and no other. The reverse case is not read: a message signed with CRLF
+-- in a file saved with LF.
+lineEndReadings :: Text -> NonEmpty Text
+lineEndReadings message = message NonEmpty.:| [unixLines | unixLines /= message]
   where
     unixLines = Text.intercalate "\n" (withoutCarriageReturn <$> Text.splitOn "\n" message)
     withoutCarriageReturn line = fromMaybe line (Text.stripSuffix "\r" line)
+
+{- A message in a file -}
+
+-- | The message that a text file holds, for signmsg and verifymsg
+-- --message-file: its text, without the line break that ends the file
+-- and without a byte order mark at its start.
+--
+-- Both belong to the file and not to the text. A text file ends its last
+-- line with a line break, and whoever reads the text aloud, types it or
+-- pastes it into another wallet gives it without. The shell does the
+-- same in @$(cat FILE)@. Signed with that line break, the message of
+-- nearly every file would end with white space, which Sparrow and
+-- Coldcard trim before they check, so they would find no signature of a
+-- file valid. The armored block has the same rule: the line break before
+-- the signature marker is no part of the message.
+--
+-- One line break is taken, LF or CRLF, and no more: a file that ends
+-- with an empty line holds a message that ends with a line break. The
+-- other line ends stay as they are for signing. verifymsg reads them
+-- both ways ('lineEndReadings').
+fileMessage :: Text -> Text
+fileMessage content = maybe text withoutCarriageReturn (Text.stripSuffix "\n" text)
+  where
+    text = withoutByteOrderMark content
+    withoutCarriageReturn line = fromMaybe line (Text.stripSuffix "\r" line)
+
+-- | A text without the byte order mark that some editors of Windows
+-- write at the start of a file
+withoutByteOrderMark :: Text -> Text
+withoutByteOrderMark content = fromMaybe content (Text.stripPrefix "\xFEFF" content)
 
 {- A signed message in a file -}
 
 -- | The address, the signature and the readings of the message of a file
 -- that holds the output of signmsg: its --json answer, or its armored
--- block ('readSignedMessageBlock', 'blockReadings'). The message of the
+-- block ('readSignedMessageBlock', 'lineEndReadings'). The message of the
 -- answer has one reading: JSON writes a line break of the message as an
 -- escape, which no change of the line ends of the file touches.
 --
@@ -302,14 +333,14 @@ readSignedMessage :: Text -> Either String (Text, Text, NonEmpty Text)
 readSignedMessage content = case Json.decodeStrict' (encodeUtf8 text) of
   Just json -> (\(address, signature, message) -> (address, signature, NonEmpty.singleton message)) <$> readSignMsgAnswer json
   Nothing -> case readSignedMessageBlock text of
-    Right (address, signature, message) -> Right (address, signature, blockReadings message)
+    Right (address, signature, message) -> Right (address, signature, lineEndReadings message)
     Left reason
       | reason /= noMessageMarker -> notRead reason
       | "{" `Text.isPrefixOf` Text.stripStart text ->
           notRead "it starts with \"{\", as the --json answer of signmsg does, but it is not valid JSON. The file may be cut short"
       | otherwise -> notRead (noMessageMarker <> ", and no --json answer of signmsg at the start of the file")
   where
-    text = fromMaybe content (Text.stripPrefix "\xFEFF" content)
+    text = withoutByteOrderMark content
     notRead reason = Left ("could not be read: " <> reason)
 
 -- | The address, the signature and the message of the --json answer of
@@ -360,7 +391,7 @@ messageWarnings message =
     lineBreaks = Text.any (`elem` ['\n', '\r']) message
 
 -- | What verifymsg says, beside its answer, of the readings of a message
--- ('blockReadings') and of the one the key signed ('signedReading'), if
+-- ('lineEndReadings') and of the one the key signed ('signedReading'), if
 -- any.
 --
 -- A message found valid as written gets nothing. One found valid only

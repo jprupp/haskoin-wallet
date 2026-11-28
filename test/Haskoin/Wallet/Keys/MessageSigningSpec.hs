@@ -383,7 +383,7 @@ blockSpec =
         `shouldBe` Right (addr, helloSignature, "hello")
 
     -- verifymsg then checks that message, and the one without the
-    -- carriage returns ('blockReadings')
+    -- carriage returns ('lineEndReadings')
     it "keeps the lines of the message as they are: a block saved with CRLF line endings holds another message" $
       readSignedMessageBlock
         "-----BEGIN BITCOIN SIGNED MESSAGE-----\r\n  two \r\nlines \r\n\r\n-----BEGIN BITCOIN SIGNATURE-----\r\nADDRESS\r\nSIGNATURE\r\n-----END BITCOIN SIGNATURE-----\r\n"
@@ -409,13 +409,28 @@ blockSpec =
         `shouldBe` Left "the signature part of the block must hold the address, then the signature"
 
     it "gives one reading of a message whose lines end with no carriage return" $
-      blockReadings "two\nlines" `shouldBe` "two\nlines" NonEmpty.:| []
+      lineEndReadings "two\nlines" `shouldBe` "two\nlines" NonEmpty.:| []
 
     it "gives two readings of a message whose lines end with carriage returns: as written, then without them" $
-      blockReadings "  two \r\nlines \r\n\r" `shouldBe` "  two \r\nlines \r\n\r" NonEmpty.:| ["  two \nlines \n"]
+      lineEndReadings "  two \r\nlines \r\n\r" `shouldBe` "  two \r\nlines \r\n\r" NonEmpty.:| ["  two \nlines \n"]
 
     it "keeps a carriage return that does not end a line in both readings" $
-      blockReadings "one\rline\r\nmore" `shouldBe` "one\rline\r\nmore" NonEmpty.:| ["one\rline\nmore"]
+      lineEndReadings "one\rline\r\nmore" `shouldBe` "one\rline\r\nmore" NonEmpty.:| ["one\rline\nmore"]
+
+    it "takes the text of a file without the line break that ends the file" $
+      fileMessage "two\nlines\n" `shouldBe` "two\nlines"
+
+    it "takes the text of a file that ends with no line break as it is" $
+      fileMessage "two\nlines" `shouldBe` "two\nlines"
+
+    it "takes one line break from the end of a file, and no more" $
+      fileMessage "hello\n\n" `shouldBe` "hello\n"
+
+    it "takes the line break of Windows from the end of a file as one line break" $
+      fileMessage "two\r\nlines\r\n" `shouldBe` "two\r\nlines"
+
+    it "passes over a byte order mark at the start of a file" $
+      fileMessage "\xFEFFhello\n" `shouldBe` "hello"
 
     it "finds the reading that the key signed" $
       signedReading (externalAddr 0) helloSignature ("hello\r" NonEmpty.:| ["hello"]) `shouldBe` Right (Just "hello")

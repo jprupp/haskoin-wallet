@@ -35,7 +35,10 @@ import Haskoin.Wallet.Cli.Parser
     ReportKind (..),
     ReportOptions (..),
     Shown (..),
+    MessageSource (..),
     SignMsg (..),
+    SignedMessageSource (..),
+    VerifyMsg (..),
     Signing (..),
     TagOptions (..),
     Untag (..),
@@ -434,6 +437,26 @@ spec = do
       case parsedLine ["signmsg", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Hello"] of
         Right (CommandSignMsg opts) -> opts.address `shouldBe` NamedByAddress "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"
         other -> expectationFailure ("Not a signmsg: " <> show other)
+
+    it "make signmsg take the message as typed" $
+      case parsedLine ["signmsg", "bip84/0/3", "Hello"] of
+        Right (CommandSignMsg opts) -> opts.message `shouldBe` MessageTyped "Hello"
+        other -> expectationFailure ("Not a signmsg: " <> show other)
+
+    it "make signmsg take the file of the message in place of the message" $
+      case parsedLine ["signmsg", "bip84/0/3", "--message-file", "message.txt"] of
+        Right (CommandSignMsg opts) -> opts.message `shouldBe` MessageInFile "message.txt"
+        other -> expectationFailure ("Not a signmsg: " <> show other)
+
+    it "make verifymsg take the file of the message in place of the message" $
+      case parsedLine ["verifymsg", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "c2lnbmF0dXJl", "--message-file", "message.txt"] of
+        Right (CommandVerifyMsg opts) -> opts.source `shouldBe` Given "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj" "c2lnbmF0dXJl" (MessageInFile "message.txt")
+        other -> expectationFailure ("Not a verifymsg: " <> show other)
+
+    it "make verifymsg take the file of a signed message in place of its three arguments" $
+      case parsedLine ["verifymsg", "--signed-message-file", "signed.txt"] of
+        Right (CommandVerifyMsg opts) -> opts.source `shouldBe` InSignedMessageFile "signed.txt"
+        other -> expectationFailure ("Not a verifymsg: " <> show other)
 
     it "refuse --change-back without its address" $
       preparedWith ["--change-back"] `shouldBe` Left "The option `--change-back` expects an argument."
@@ -908,7 +931,10 @@ spec = do
       usageOf "switch" `shouldBe` "[PORTFOLIO | (-p|--portfolio INT)] [--wallet INT]"
 
     it "puts a choice in parentheses, and a required option with two names too" $
-      usageOf "verifymsg" `shouldBe` "(ADDRESS SIGNATURE MESSAGE | (-i|--input FILENAME)) [-n|--network NETWORK]"
+      usageOf "verifymsg" `shouldBe` "(ADDRESS SIGNATURE (MESSAGE | --message-file FILENAME) | --signed-message-file FILENAME) [-n|--network NETWORK]"
+
+    it "puts the two ways to give the message of signmsg as a choice" $
+      usageOf "signmsg" `shouldBe` "ADDRESS|PATH (MESSAGE | --message-file FILENAME) [-o|--output FILENAME] [-n|--network NETWORK]"
 
     it "shows an option that has to be given at least once as required" $
       usageOf "preparesweep"

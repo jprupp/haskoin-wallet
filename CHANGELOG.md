@@ -198,7 +198,7 @@ Payments:
   other wallets too.
 - **Signed messages.** `signmsg` signs a message in the Bitcoin Signed Message
   format, and `verifymsg` checks it. The offline computer signs by path, such
-  as `bip84/0/3`.
+  as `bip84/0/3`. The message can be the text of a file.
 
 Using `hw`:
 

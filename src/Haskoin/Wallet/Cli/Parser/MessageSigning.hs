@@ -14,7 +14,7 @@ where
 import Control.Applicative (Alternative (..), optional)
 import Data.Text (Text)
 import Haskoin
-import Haskoin.Wallet.Cli.Command (Command (..), SignedMessageSource (..), SignMsg (..), VerifyMsg (..))
+import Haskoin.Wallet.Cli.Command (Command (..), MessageSource (..), SignedMessageSource (..), SignMsg (..), VerifyMsg (..))
 import Haskoin.Wallet.Cli.Completion (walletAddresses)
 import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Options (everyNetwork, fileCompletion, networkOptionSaying, networkOptionWith)
@@ -45,6 +45,12 @@ The message is signed exactly as given. hw warns about spaces or line breaks
 at its start or end. Copying a message easily changes them, and the signature
 would then fail to verify.
 
+With --message-file, hw signs the text of a file in place of a MESSAGE typed
+on the command line. This is the way to sign a text of several lines, or a
+long one. The message is the text of the file without the line break that
+ends the file, which every text file has. The file must be UTF-8 text.
+verifymsg --message-file reads the same file the same way.
+
 The address must be one that the wallet holds: one that this computer gave
 out. The offline computer gives out no address, since receive runs on the
 online computer. On the offline computer, give the path of the address
@@ -57,12 +63,13 @@ an address far past the others would not be found.
 
 signmsg prints the signed message as a block of text: the message between two
 marker lines, then the address and the signature. With --output, hw writes
-that block to a file instead of printing it. verifymsg --input can then check
-the file. It also reads the --json answer of signmsg, saved to a file.
+that block to a file instead of printing it. verifymsg --signed-message-file
+can then check the file. It also reads the --json answer of signmsg, saved to
+a file.
 |],
       args =
         CommandSignMsg
-          <$> (SignMsg <$> signAddressArg <*> signMsgArg <*> signedMessageOutputOption <*> signNetworkOption)
+          <$> (SignMsg <$> signAddressArg <*> messageSource signMsgArg "sign" <*> signedMessageOutputOption <*> signNetworkOption)
     }
 
 -- | The address whose key signs the message of signmsg, or its path in the
@@ -86,6 +93,21 @@ signMsgArg =
   strArgument $
     metavar "MESSAGE"
       <> help "The message to sign. Quote it if it has spaces."
+
+-- | The message of signmsg or of verifymsg: its argument, or the file
+-- that --message-file names in its place. The help of the option says
+-- what the command does with the message.
+messageSource :: Args Text -> String -> Args MessageSource
+messageSource typed verb =
+  (MessageTyped <$> typed)
+    <|> ( MessageInFile
+            <$> strOption
+              ( long "message-file"
+                  <> metavar "FILENAME"
+                  <> fileCompletion
+                  <> help ("Read the message to " <> verb <> " from this file, in place of MESSAGE: the text of the file, without the line break that ends the file.")
+              )
+        )
 
 -- | The file to write the armored block to. It is -o, as the file of a
 -- transaction is in the other commands.
@@ -122,7 +144,9 @@ wallet. A message is signed the same way on every network, so the network
 does not change the answer.
 
 Give the message exactly as it was signed. A single changed byte makes the
-signature invalid.
+signature invalid. With --message-file, the message is the text of a file,
+without the line break that ends the file, as signmsg --message-file signs
+it.
 
 hw exits with 0 only when the signature is valid. It exits with 1 when the
 signature is invalid, and also when it could not check it, as with a file it
@@ -130,25 +154,26 @@ cannot read. A script that must tell the two apart reads the --json answer:
 an invalid signature gives "valid": false, and a check that hw could not make
 gives "type": "error".
 
-With --input, hw reads the address, the signature and the message from a file
-that holds the output of signmsg. The file holds the block of text that
-signmsg prints, which other wallets write too, or the --json answer of
-signmsg. In the block, the message is everything between the first marker
-line and the signature marker line, exactly as it is. After the signature
-marker come the address, then the signature.
+With --signed-message-file, hw reads the address, the signature and the
+message from one file, which holds the output of signmsg. The file holds the
+block of text that signmsg prints, which other wallets write too, or the
+--json answer of signmsg. In the block, the message is everything between the
+first marker line and the signature marker line, exactly as it is. After the
+signature marker come the address, then the signature.
 
 A file saved on Windows, or by a mail program, may end each line with a
 carriage return that the signer did not write. When the signature is not
-valid for the message of the block as the file has it, hw checks the message
-without these carriage returns too, and says so when the signature is valid
-that way. The answer then holds the message without them.
+valid for the message as the file has it, hw checks the message without these
+carriage returns too, and says so when the signature is valid that way. The
+answer then holds the message without them. hw does this for the message of
+a --message-file and for the block of a --signed-message-file.
 |],
       args = CommandVerifyMsg <$> (VerifyMsg <$> source <*> verifyNetworkOption)
     }
   where
     source =
-      (Given <$> verifyAddressArg <*> signatureArg <*> verifyMsgArg)
-        <|> (FromFile <$> signedMessageFileOption)
+      (Given <$> verifyAddressArg <*> signatureArg <*> messageSource verifyMsgArg "check")
+        <|> (InSignedMessageFile <$> signedMessageFileOption)
 
 -- | The network of verifymsg, which the user seldom needs: hw reads the
 -- address on any network that reads it. It is kept for a user who wants
@@ -160,16 +185,21 @@ verifyNetworkOption :: Args (Maybe Network)
 verifyNetworkOption =
   networkOptionSaying ("Read the address as an address of this network only: " <> everyNetwork <> ". It may be a network hw hides. Without it, hw takes the address on any network where it is valid. The answer is the same on each network.")
 
--- | --input of verifymsg: the file that holds what signmsg wrote, in place
--- of the three arguments
+-- | --signed-message-file of verifymsg: the file that holds what signmsg
+-- wrote, in place of the three arguments.
+--
+-- The option is named after what its file holds, as --message-file,
+-- --key-file and --address-file are. It was --input, the name of the file
+-- of a transaction in the other commands. With two files that verifymsg
+-- reads, that name no longer said which one: the message, as a user of
+-- signmsg expects of its input, or the signed message.
 signedMessageFileOption :: Args FilePath
 signedMessageFileOption =
   strOption $
-    short 'i'
-      <> long "input"
+    long "signed-message-file"
       <> metavar "FILENAME"
       <> fileCompletion
-      <> help "Read the address, the signature and the message from this file. It holds the output of signmsg: the block of text that signmsg prints, or its --json answer."
+      <> help "Read the address, the signature and the message from this file, in place of the three arguments. It holds the output of signmsg: the block of text that signmsg prints, or its --json answer."
 
 -- | The address verifymsg checks the signature against
 verifyAddressArg :: Args Text

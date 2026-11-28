@@ -1,5 +1,6 @@
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE TupleSections #-}
 
 -- | signmsg and verifymsg: a message signed with the key of an address of
 -- the wallet, and the check of a signed message, whoever signed it
@@ -12,8 +13,9 @@ where
 
 import Control.Monad (unless)
 import Control.Monad.Except (ExceptT (..), throwError)
-import Control.Monad.IO.Class (liftIO)
+import Control.Monad.IO.Class (MonadIO, liftIO)
 import Data.Bifunctor (first)
+import Data.Either (isRight)
 import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty)
 import qualified Data.List.NonEmpty as NonEmpty
@@ -68,17 +70,25 @@ cmdSignMsg cfg opts =
         return (portfolio, acc, addrDeriv addrType :/ index, stored)
     let net = accountNetwork acc
     addr <- liftEither $ textToAddrE net signer
-    -- Warned before the mnemonic is asked, so that the user can stop. On
-    -- stderr, to keep the armored block and the --json output clean.
-    liftIO $ mapM_ warn $ signingWarnings opts.message
+    -- Read, and warned about, before the mnemonic is asked, so that the
+    -- user can stop. On stderr, to keep the armored block and the --json
+    -- output clean.
+    message <- messageToSign opts.message
+    liftIO $ mapM_ warn $ signingWarnings message
     (_, accountPrvKey) <- askSigningKey terminal (accountKind acc) net (portfolioIndex portfolio.portfolioRow) (accountXPubKey acc)
     let addrKey = derivePath path accountPrvKey
-    signature <- encodeSignature <$> liftEither (signMessage addr addrKey.key opts.message)
+    signature <- encodeSignature <$> liftEither (signMessage addr addrKey.key message)
     case opts.output of
-      Nothing -> return $ ResponseSignMsg opts.message signature signer
+      Nothing -> return $ ResponseSignMsg message signature signer
       Just file -> do
-        liftEitherIO $ writeTextFile file (signedMessageText signer signature opts.message)
+        liftEitherIO $ writeTextFile file (signedMessageText signer signature message)
         return $ ResponseFile file
+
+-- | The message signmsg signs: the one typed, or the text of the
+-- --message-file ('fileMessage')
+messageToSign :: (MonadIO m) => MessageSource -> ExceptT String m Text
+messageToSign (MessageTyped message) = return message
+messageToSign (MessageInFile file) = fileMessage <$> liftEitherIO (readTextFile file)
 
 -- | The refusal of signmsg for a word that is no path and that reads as
 -- an address on no network ('readsAsAddress'). It is not said to be an
@@ -103,21 +113,41 @@ notHeldToSign typed =
 -- --network (@signerAddress@).
 --
 -- A message given as an argument is checked byte for byte. One read from
--- the block of a file is also checked without the carriage returns that
--- the file may have added to its lines ('blockReadings'). The answer
--- holds the message that the key signed, and the message as written when
--- it signed none.
+-- a file, the --message-file or the block of a --signed-message-file, is
+-- also checked without the carriage returns that the file may have added
+-- to its lines ('lineEndReadings'). The answer holds the message that the
+-- key signed, and the message as written when it signed none.
 cmdVerifyMsg :: Config -> VerifyMsg -> IO Response
 cmdVerifyMsg _ opts =
   runResponse $ do
     (address, signature, readings) <- case opts.source of
-      Given address signature message -> return (address, signature, NonEmpty.singleton message)
-      FromFile file -> signedMessageFromFile file
+      Given address signature message -> (address,signature,) <$> messageReadings message
+      InSignedMessageFile file -> signedMessageFromFile file
     addr <- liftEither $ signerAddress opts.network address
     signed <- liftEither $ signedReading addr signature readings
     -- On stderr, to keep the --json answer clean
-    liftIO $ mapM_ warn $ verifyingNotes readings signed
+    liftIO $ mapM_ warn $ verifyingNotes readings signed <> [note | Nothing <- [signed], note <- signedMessageAsMessage opts.source readings]
     return $ ResponseVerifyMsg (fromMaybe (NonEmpty.head readings) signed) signature address (isJust signed)
+
+-- | The readings of the message verifymsg checks: the one typed, or
+-- those of the text of the --message-file ('fileMessage')
+messageReadings :: MessageSource -> ExceptT String IO (NonEmpty Text)
+messageReadings (MessageTyped message) = return (NonEmpty.singleton message)
+messageReadings (MessageInFile file) = lineEndReadings . fileMessage <$> liftEitherIO (readTextFile file)
+
+-- | What verifymsg says of a --message-file that holds a whole signed
+-- message, when the signature is not valid for its text. The two files
+-- that verifymsg reads are easy to take for each other: the file that
+-- signmsg --output wrote goes to --signed-message-file, and here hw
+-- checked its marker lines, its address and its signature as part of the
+-- message. hw says what the file holds and which option reads it. It
+-- does not check the file that way by itself: the user named an address
+-- and a signature, and the answer is about those.
+signedMessageAsMessage :: SignedMessageSource -> NonEmpty Text -> [String]
+signedMessageAsMessage (Given _ _ (MessageInFile file)) readings
+  | isRight (readSignedMessageBlock (NonEmpty.head readings)) =
+      ["The file " <> file <> " holds a signed message: a message with its address and its signature. hw checked the whole text of the file as the message. To check the signed message that the file holds, give the file alone: hw verifymsg --signed-message-file " <> file]
+signedMessageAsMessage _ _ = []
 
 -- | The address a message is said to be signed by, read on the --network
 -- when it is given. Without it, the address is read on a network that

@@ -8767,7 +8767,8 @@ A sweep that pays no portfolio of this wallet needs no portfolio here either.
 `hw signmsg ADDRESS|PATH MESSAGE` signs a message with the key of an address of
 the wallet, to prove that you control the address. It asks for the mnemonic of
 the wallet of that address. `--output` writes the signed message to a file
-instead of printing it.
+instead of printing it. `--message-file` takes the message from a file, in
+place of `MESSAGE`.
 
 The address must be one that the wallet holds: one that this computer gave
 out. The offline computer gives out no address, since `receive` runs on the
@@ -8782,7 +8783,17 @@ address, so you see which address signed.
 hw signmsg MYADDRESS "I control this address" --output signed.txt
 hw signmsg bip84/0/3 "I control this address"   # on the offline computer
 hw signmsg bip44/0/0 "I control this address" --network bch
+hw signmsg MYADDRESS --message-file statement.txt --output signed.txt
 ```
+
+**`--message-file` signs the text of a file.** Use it for a text of several
+lines, or a long one. The shell cannot pass every text as an argument: it
+limits the size of one, and `"$(cat statement.txt)"` drops every line break at
+the end of the file. The message is the text of the file without the one line
+break that ends the file. Every text file has that line break, and it is not
+part of the text: a person who types the message into another wallet, or
+pastes it there, gives it without. The file must be UTF-8 text.
+[`verifymsg --message-file`](#hw-verifymsg) reads the same file the same way.
 
 Any wallet can verify a signature made from a P2PKH address. A signature made
 from a native SegWit address has the header byte of BIP 137. The wallets that
@@ -8793,8 +8804,9 @@ signature from a SegWit address.
 >
 > - **A message is signed byte for byte.** A space or a line break added at
 >   either end makes the signature fail. `hw` warns about them. The line ends
->   of a file are the one exception: [`verifymsg --input`](#hw-verifymsg)
->   also checks the message without the carriage returns of Windows.
+>   of a file are the one exception: [`verifymsg`](#hw-verifymsg) also
+>   checks a message that it reads from a file without the carriage returns
+>   of Windows.
 > - **`signmsg` and `verifymsg` work with P2PKH and SegWit addresses of one
 >   key,** not with Taproot ones.
 > - **`signmsg` finds the portfolio of an address by itself.** It signs with
@@ -8816,15 +8828,26 @@ other header bytes too. So for a P2PKH address, another wallet may find valid
 a signature that `hw` does not, or the other way around.
 
 ```console
-hw verifymsg --input signed.txt
+hw verifymsg --signed-message-file signed.txt
 hw verifymsg ADDRESS SIGNATURE "I control this address"
+hw verifymsg ADDRESS SIGNATURE --message-file statement.txt
 ```
 
-`--input` reads the address, the signature and the message from a file that
-holds the output of `signmsg`: the block of text that it prints, or its
+`verifymsg` reads two kinds of file, and each option is named after what its
+file holds:
+
+| Option | What the file holds | What you give with it |
+|---|---|---|
+| `--signed-message-file` | The message, the address and the signature: the output of `signmsg` | Nothing else |
+| `--message-file` | The message alone | `ADDRESS` and `SIGNATURE` |
+
+`--signed-message-file` reads the block of text that `signmsg` prints, or its
 `--json` answer. In the block, the message is every line between the two
 `BEGIN` lines. In place of the `--json` answer, `hw` also reads any JSON
 object that has `address`, `message` and `signature`.
+
+`--message-file` reads the message as [`signmsg --message-file`](#hw-signmsg)
+does: the text of the file, without the line break that ends the file.
 
 **A file may come with the line ends of Windows.** A mail program or an
 editor writes them when it saves the file. Each line of the message then ends
@@ -8834,18 +8857,18 @@ When the signature is not valid for it, `hw` checks the message without the
 carriage returns too, and says so when the signature is valid that way:
 
 ```console
-$ hw verifymsg --input signed.txt
+$ hw verifymsg --signed-message-file signed.txt
 The lines of the message end with carriage returns in this file, as Windows
 writes them. The signature is valid for the message without them.
 The key of 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj signed this message
 ```
 
 The `--json` answer then holds the message without the carriage returns,
-which is the message that the key signed. `hw` does this for the block of a
-file alone. It checks a message given as an argument byte for byte, and the
-`--json` answer of `signmsg` keeps its message through a change of line ends.
-`hw` also passes over a byte order mark, which some editors write at the
-start of a file.
+which is the message that the key signed. `hw` does this for the message of
+a `--message-file` and for the block of a `--signed-message-file`. It checks
+a message given as an argument byte for byte, and the `--json` answer of
+`signmsg` keeps its message through a change of line ends. `hw` also passes
+over a byte order mark, which some editors write at the start of a file.
 
 `verifymsg` answers in one line. Here the second command adds one character
 to the message:

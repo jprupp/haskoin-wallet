@@ -1019,11 +1019,20 @@ data PrepareSendAll = PrepareSendAll
 data DustCoins = SpendDust | LeaveDust
   deriving (Eq, Show)
 
+-- | Where the message of signmsg and of verifymsg comes from: typed as an
+-- argument, or the text of a file. An argument cannot hold every message:
+-- the shell drops the line breaks that end the output of @$(cat FILE)@,
+-- and the system limits the size of one argument.
+data MessageSource
+  = MessageTyped !Text
+  | MessageInFile !FilePath
+  deriving (Eq, Show)
+
 -- | The options of signmsg
 data SignMsg = SignMsg
   { -- | The address of the wallet that signs, by itself or by its path
     address :: !AddressNamed,
-    message :: !Text,
+    message :: !MessageSource,
     -- | The file the armored block is written to, instead of the screen
     output :: !(Maybe FilePath),
     -- | The network of an address or a path the wallet has on several
@@ -1033,11 +1042,11 @@ data SignMsg = SignMsg
   deriving (Eq, Show)
 
 -- | What verifymsg checks: the address the message is said to be signed
--- from, the signature in base64 and the message, given as they are or in a
--- file holding the output of signmsg
+-- from, the signature in base64 and the message, given apart, or all
+-- three in a file holding the output of signmsg
 data SignedMessageSource
-  = Given !Text !Text !Text
-  | FromFile !FilePath
+  = Given !Text !Text !MessageSource
+  | InSignedMessageFile !FilePath
   deriving (Eq, Show)
 
 -- | The options of verifymsg
