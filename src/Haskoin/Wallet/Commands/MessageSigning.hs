@@ -13,14 +13,13 @@ where
 import Control.Monad (unless)
 import Control.Monad.Except (ExceptT (..), throwError)
 import Control.Monad.IO.Class (liftIO)
-import qualified Data.Aeson as Json
-import Data.Aeson.Types (Parser, parseEither)
 import Data.Bifunctor (first)
 import Data.Foldable (for_)
+import Data.List.NonEmpty (NonEmpty)
+import qualified Data.List.NonEmpty as NonEmpty
+import Data.Maybe (fromMaybe, isJust)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
-import qualified Data.Text as Text
-import Data.Text.Encoding (encodeUtf8)
 import Haskoin
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Prompt
@@ -102,18 +101,23 @@ notHeldToSign typed =
 -- wallet is not needed: the address can be anyone's. hw reads the address
 -- on the network it is written for, shown or hidden, so the user gives no
 -- --network (@signerAddress@).
+--
+-- A message given as an argument is checked byte for byte. One read from
+-- the block of a file is also checked without the carriage returns that
+-- the file may have added to its lines ('blockReadings'). The answer
+-- holds the message that the key signed, and the message as written when
+-- it signed none.
 cmdVerifyMsg :: Config -> VerifyMsg -> IO Response
 cmdVerifyMsg _ opts =
   runResponse $ do
-    (address, signature, message) <- case opts.source of
-      Given address signature message -> return (address, signature, message)
+    (address, signature, readings) <- case opts.source of
+      Given address signature message -> return (address, signature, NonEmpty.singleton message)
       FromFile file -> signedMessageFromFile file
     addr <- liftEither $ signerAddress opts.network address
-    valid <- liftEither $ verifyMessage addr signature message
-    -- A message that is hard to copy exactly may be why the signature does
-    -- not check out. On stderr, to keep the --json answer clean.
-    unless valid $ liftIO $ mapM_ warn $ messageWarnings message
-    return $ ResponseVerifyMsg message signature address valid
+    signed <- liftEither $ signedReading addr signature readings
+    -- On stderr, to keep the --json answer clean
+    liftIO $ mapM_ warn $ verifyingNotes readings signed
+    return $ ResponseVerifyMsg (fromMaybe (NonEmpty.head readings) signed) signature address (isJust signed)
 
 -- | The address a message is said to be signed by, read on the --network
 -- when it is given. Without it, the address is read on a network that
@@ -141,26 +145,10 @@ signerAddress Nothing typed = case readingNetworks typed of
   (_, addr) : _ -> Right addr
   [] -> Left (notAnAddress typed "any network")
 
--- | The address, the signature and the message of the output of signmsg
--- saved in a file: its --json answer when the file holds JSON, else its
--- armored block
-signedMessageFromFile :: FilePath -> ExceptT String IO (Text, Text, Text)
+-- | The address, the signature and the readings of the message of the
+-- output of signmsg saved in a file ('readSignedMessage'), or what is
+-- wrong with the file
+signedMessageFromFile :: FilePath -> ExceptT String IO (Text, Text, NonEmpty Text)
 signedMessageFromFile file = do
   content <- liftEitherIO $ readTextFile file
-  if "{" `Text.isPrefixOf` Text.stripStart content
-    then do
-      answer <- liftEither $ first (couldNotRead file) $ parseEither signMsgAnswer =<< Json.eitherDecodeStrict' (encodeUtf8 content)
-      case answer of
-        Just signed -> return signed
-        Nothing -> throwError $ "The file " <> file <> " holds an answer of hw, but not one of signmsg"
-    else liftEither $ first (couldNotRead file) $ readSignedMessageBlock content
-  where
-    -- The fields of the answer of signmsg alone: the address, the
-    -- signature and the message. Another answer is not read further, so
-    -- that a file crafted as one has nothing more to be read for.
-    signMsgAnswer :: Json.Value -> Parser (Maybe (Text, Text, Text))
-    signMsgAnswer = Json.withObject "an answer of hw" $ \o -> do
-      kind <- o Json..: "type"
-      if kind == ("signmsg" :: Text)
-        then (\message signature address -> Just (address, signature, message)) <$> o Json..: "message" <*> o Json..: "signature" <*> o Json..: "address"
-        else return Nothing
+  liftEither $ first (("The file " <> file <> " ") <>) (readSignedMessage content)

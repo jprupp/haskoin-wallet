@@ -224,8 +224,8 @@ Read a file before any work on what its line names.
   store did not start, as with an option its version dropped (`regtest/README.md`).
 - Run all tests with `haskell-dev test --jobs 14`: about 4 minutes, most of it
   the regtests. The default of jprupp/tools is 8 processes.
-- A whole run ends with "8 pending" or "110 pending": regtest pods did not
-  start, as when memory ran out. Run `haskell-dev test Regtest --jobs 4`.
+- A whole run ends with code 1, no failure and 7, 8 or 110 pending: regtest
+  pods did not start. Run the named group with `--match`, or `Regtest --jobs 4`.
 - All 295 regtests pending: podman has no image. `regtest/build.sh services`.
 - `MemorySpec` failed once in a whole run, on `waitForProcess: does not exist
   (No child processes)`, and passed alone and in the next whole run.

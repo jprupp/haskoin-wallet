@@ -9,9 +9,15 @@ module Haskoin.Wallet.Keys.MessageSigning where
 
 import Control.Monad (unless)
 import Crypto.Secp256k1.Recovery (exportCompactRecSig, importCompactRecSig, recover, signRecMsg)
+import qualified Data.Aeson as Json
+import qualified Data.Aeson.Key as Key
+import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Base64 as B64
 import Data.Char (isSpace)
+import Data.List (find, intercalate)
+import Data.List.NonEmpty (NonEmpty)
+import qualified Data.List.NonEmpty as NonEmpty
 import Data.Maybe (catMaybes, fromMaybe)
 import qualified Data.Serialize as S
 import Data.Text (Text)
@@ -46,7 +52,10 @@ import Haskoin
 --     full formats instead.
 --   * The message is signed byte for byte as UTF-8, with no normalization.
 --     Leading or trailing whitespace and line endings are part of the signed
---     message (see messageWarnings).
+--     message (see messageWarnings). A file is another matter: the line
+--     ends of an armored block are those of the system that saved the
+--     file, so verifymsg reads the message of a block both ways (see
+--     blockReadings).
 --   * There is no standard for the armored "BEGIN BITCOIN SIGNED MESSAGE"
 --     block. Bitcoin Core never parses it: verifiers take the address, the
 --     signature and the message as three separate values.
@@ -124,6 +133,18 @@ verifyMessage addr signature message = do
 -- address, and, for a compressed key, its P2WPKH and P2SH-P2WPKH ones
 keyAddresses :: PublicKey -> [Address]
 keyAddresses key = pubKeyAddr key : catMaybes [pubKeyWitnessAddr key, pubKeyCompatWitnessAddr key]
+
+-- | The reading of a message that the key of the address signed: the
+-- first one the signature is valid for, and Nothing when it is valid for
+-- none. A message has several readings when the file that carries it may
+-- have changed it ('blockReadings'). The check is refused as
+-- 'verifyMessage' refuses it.
+--
+-- No reading is found valid that the key did not sign: each is checked
+-- as a message of its own, and the answer names the one that passed.
+signedReading :: Address -> Text -> NonEmpty Text -> Either String (Maybe Text)
+signedReading addr signature readings =
+  fmap fst . find snd . NonEmpty.zip readings <$> traverse (verifyMessage addr signature) readings
 
 -- | The header byte, r and s of a signature written in base64: 65 bytes
 decodeSignature :: Text -> Either String (Word8, BS.ByteString, BS.ByteString)
@@ -203,7 +224,7 @@ signedMessageText address signature message = Text.unlines (signedMessageBlock a
 readSignedMessageBlock :: Text -> Either String (Text, Text, Text)
 readSignedMessageBlock content =
   case break (isMarker beginsMessage) (Text.splitOn "\n" content) of
-    (_, []) -> Left "no \"-----BEGIN BITCOIN SIGNED MESSAGE-----\" line"
+    (_, []) -> Left noMessageMarker
     (_, _ : afterBegin) ->
       case break (isMarker beginsSignature) afterBegin of
         (_, []) -> Left "no \"-----BEGIN BITCOIN SIGNATURE-----\" line after the message"
@@ -230,6 +251,91 @@ markerWords line = do
   inner <- Text.stripSuffix "-----" =<< Text.stripPrefix "-----" (Text.strip line)
   return (Text.words inner)
 
+-- | Why a text with no line that starts the message is not a block
+noMessageMarker :: String
+noMessageMarker = "no \"-----BEGIN BITCOIN SIGNED MESSAGE-----\" line"
+
+-- | The messages a block may carry: its lines as they are, then, when
+-- some end with a carriage return, the same lines without it.
+--
+-- The message is signed byte for byte, but a block is text in a file,
+-- and a file takes the line ends of the system that saves it: an editor
+-- of Windows, a mail program or a download writes CRLF where the signer
+-- wrote LF. The carriage returns are then those of the file, as they are
+-- on the marker lines, and the signature of the message is still good.
+-- The cleartext signature of OpenPGP, which the block copies, leaves the
+-- line ends out of the signed text for this reason. A Bitcoin signature
+-- covers them, so hw cannot leave them out: a signer may have written
+-- them. It checks the message as written first, and without them only
+-- when that fails ('signedReading').
+--
+-- One carriage return is taken from the end of each line, which undoes
+-- one conversion. A carriage return inside a line was not put there by
+-- a change of line ends, and stays. Sparrow and Coldcard trim both ends
+-- of the message instead, which reads a message of one line and no
+-- other. The reverse case is not read: a message signed with CRLF in a
+-- file saved with LF.
+blockReadings :: Text -> NonEmpty Text
+blockReadings message = message NonEmpty.:| [unixLines | unixLines /= message]
+  where
+    unixLines = Text.intercalate "\n" (withoutCarriageReturn <$> Text.splitOn "\n" message)
+    withoutCarriageReturn line = fromMaybe line (Text.stripSuffix "\r" line)
+
+{- A signed message in a file -}
+
+-- | The address, the signature and the readings of the message of a file
+-- that holds the output of signmsg: its --json answer, or its armored
+-- block ('readSignedMessageBlock', 'blockReadings'). The message of the
+-- answer has one reading: JSON writes a line break of the message as an
+-- escape, which no change of the line ends of the file touches.
+--
+-- A byte order mark at the start is passed over. Some editors of Windows
+-- write it first, and the first line then read as no marker line.
+--
+-- The text is JSON when all of it parses as JSON, and a block when it
+-- has the marker line of a message, whatever it starts with: a block
+-- quoted in a mail may follow a line such as @[Forwarded]@.
+--
+-- Left is what is wrong with the file, written to follow its name:
+-- @The file signed.txt@, then @holds ...@ or @could not be read: ...@.
+readSignedMessage :: Text -> Either String (Text, Text, NonEmpty Text)
+readSignedMessage content = case Json.decodeStrict' (encodeUtf8 text) of
+  Just json -> (\(address, signature, message) -> (address, signature, NonEmpty.singleton message)) <$> readSignMsgAnswer json
+  Nothing -> case readSignedMessageBlock text of
+    Right (address, signature, message) -> Right (address, signature, blockReadings message)
+    Left reason
+      | reason /= noMessageMarker -> notRead reason
+      | "{" `Text.isPrefixOf` Text.stripStart text ->
+          notRead "it starts with \"{\", as the --json answer of signmsg does, but it is not valid JSON. The file may be cut short"
+      | otherwise -> notRead (noMessageMarker <> ", and no --json answer of signmsg at the start of the file")
+  where
+    text = fromMaybe content (Text.stripPrefix "\xFEFF" content)
+    notRead reason = Left ("could not be read: " <> reason)
+
+-- | The address, the signature and the message of the --json answer of
+-- signmsg, or what the JSON holds instead, written to follow the name of
+-- its file. The three texts are all that a check needs, so an object
+-- that has them and no type reads as well: one a user or another
+-- program wrote.
+--
+-- An answer of another type is not read further, so that a file crafted
+-- as one has nothing more to be read for.
+readSignMsgAnswer :: Json.Value -> Either String (Text, Text, Text)
+readSignMsgAnswer (Json.Object answer)
+  | maybe False (/= Json.String "signmsg") (KeyMap.lookup "type" answer) = Left "holds an answer of hw, but not one of signmsg"
+  | [address, message, signature] <- snd <$> texts = Right (address, signature, message)
+  | null texts = Left notSignMsgAnswer
+  | otherwise = Left ("holds JSON, but not the --json answer of signmsg: it has no text under " <> intercalate " and " (show <$> missing))
+  where
+    names = ["address", "message", "signature"] :: [Text]
+    texts = [(name, text) | name <- names, Just (Json.String text) <- [KeyMap.lookup (Key.fromText name) answer]]
+    missing = filter (`notElem` (fst <$> texts)) names
+readSignMsgAnswer _ = Left notSignMsgAnswer
+
+-- | What a file holds whose JSON has nothing of the answer of signmsg
+notSignMsgAnswer :: String
+notSignMsgAnswer = "holds JSON, but not the --json answer of signmsg, which is an object with \"address\", \"message\" and \"signature\""
+
 {- Warnings -}
 
 -- | Warnings for messages that are hard to reproduce exactly. A verifier must
@@ -252,6 +358,28 @@ messageWarnings message =
       not (Text.null message)
         && (isSpace (Text.head message) || isSpace (Text.last message))
     lineBreaks = Text.any (`elem` ['\n', '\r']) message
+
+-- | What verifymsg says, beside its answer, of the readings of a message
+-- ('blockReadings') and of the one the key signed ('signedReading'), if
+-- any.
+--
+-- A message found valid as written gets nothing. One found valid only
+-- without the carriage returns of its file gets a sentence that says so:
+-- the answer then holds a message that differs from the bytes of the
+-- file, and the same file fails in a wallet that reads them as they are.
+-- A message found valid in no reading gets the warnings of
+-- 'messageWarnings' for the last reading, without the carriage returns:
+-- hw has ruled those out, and says so.
+verifyingNotes :: NonEmpty Text -> Maybe Text -> [String]
+verifyingNotes readings signed = case signed of
+  Just message
+    | message == NonEmpty.head readings -> []
+    | otherwise -> [carriageReturns <> " The signature is valid for the message without them."]
+  Nothing ->
+    [carriageReturns <> " The signature is not valid without them either." | length readings > 1]
+      <> messageWarnings (NonEmpty.last readings)
+  where
+    carriageReturns = "The lines of the message end with carriage returns in this file, as Windows writes them."
 
 -- | The warnings of a message that is being signed, with what the signer can
 -- do about them

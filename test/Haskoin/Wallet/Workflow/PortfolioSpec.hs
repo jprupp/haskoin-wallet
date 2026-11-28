@@ -4370,7 +4370,7 @@ verifySpec =
         let file = home </> "plain.txt"
         writeFile file "hello\n"
         (errorOf <$> hwJson home ["verifymsg", "--input", file] [])
-          `shouldReturn` Right (Text.pack $ "The file " <> file <> " could not be read: no \"-----BEGIN BITCOIN SIGNED MESSAGE-----\" line")
+          `shouldReturn` Right (Text.pack $ "The file " <> file <> " could not be read: no \"-----BEGIN BITCOIN SIGNED MESSAGE-----\" line, and no --json answer of signmsg at the start of the file")
 
     it "reads a message of several lines, with its whitespace, from the block" $
       withHome $ \home -> do
@@ -4385,6 +4385,77 @@ verifySpec =
           ResponseVerifyMsg m _ a valid -> (m, a, valid) `shouldBe` (Text.pack message, externalAddrsText !! 0, True)
           other -> expectationFailure $ "Not a verifymsg answer: " <> show other
 
+    -- A file takes the line ends of the system that saved it. They are
+    -- those of the file, not of the message: the signer wrote "hello".
+    it "finds the signature valid when the block was saved with the line ends of Windows" $
+      withHome $ \home -> do
+        let file = home </> "crlf.txt"
+        writeFile file (Text.unpack (Text.intercalate "\r\n" ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "hello", "-----BEGIN BITCOIN SIGNATURE-----", externalAddrsText !! 0, helloSignature, "-----END BITCOIN SIGNATURE-----", ""]))
+        hwJson home ["verifymsg", "--input", file] []
+          `shouldReturn` ResponseVerifyMsg "hello" helloSignature (externalAddrsText !! 0) True
+
+    it "says that the signature is valid without the carriage returns of the file" $
+      withHome $ \home -> do
+        let file = home </> "crlf.txt"
+        writeFile file (Text.unpack (Text.intercalate "\r\n" ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "hello", "-----BEGIN BITCOIN SIGNATURE-----", externalAddrsText !! 0, helloSignature, "-----END BITCOIN SIGNATURE-----", ""]))
+        run <- hw home ["verifymsg", "--input", file] []
+        runExit run `shouldBe` ExitSuccess
+        runOut run `shouldBe` "The key of " <> externalAddrsText !! 0 <> " signed this message\n"
+        unwrapped (runErr run)
+          `shouldBe` "The lines of the message end with carriage returns in this file, as Windows writes them. The signature is valid for the message without them."
+
+    it "reads a message of several lines from a block saved with the line ends of Windows" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        signed <- hw home ["signmsg", textOf (externalAddr 0), "two\nlines"] seedOnce
+        let file = home </> "crlf.txt"
+        writeFile file (Text.unpack (Text.replace "\n" "\r\n" (runOut signed)))
+        checked <- hwJson home ["verifymsg", "--input", file] []
+        case checked of
+          ResponseVerifyMsg m _ _ valid -> (m, valid) `shouldBe` ("two\nlines", True)
+          other -> expectationFailure $ "Not a verifymsg answer: " <> show other
+
+    -- The message is checked byte for byte first: hw says nothing of
+    -- carriage returns that the signer wrote
+    it "finds a message signed with carriage returns valid as the block has it" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        let file = home </> "signed.txt"
+        _ <- hw home ["signmsg", textOf (externalAddr 0), "two\r\nlines", "--output", file] seedOnce
+        run <- hw home ["verifymsg", "--input", file, "--json"] []
+        runErr run `shouldBe` ""
+        checked <- hwJson home ["verifymsg", "--input", file] []
+        case checked of
+          ResponseVerifyMsg m _ _ valid -> (m, valid) `shouldBe` ("two\r\nlines", True)
+          other -> expectationFailure $ "Not a verifymsg answer: " <> show other
+
+    -- The signature of "hello" under the message "hello!". hw does not
+    -- warn of the white space at the end of the message: the carriage
+    -- return is all of it, and hw checked without it.
+    it "says that a signature is valid neither with nor without the carriage returns of the file" $
+      withHome $ \home -> do
+        let file = home </> "crlf.txt"
+        writeFile file (Text.unpack (Text.intercalate "\r\n" ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "hello!", "-----BEGIN BITCOIN SIGNATURE-----", externalAddrsText !! 0, helloSignature, "-----END BITCOIN SIGNATURE-----", ""]))
+        run <- hw home ["verifymsg", "--input", file] []
+        runExit run `shouldBe` ExitFailure 1
+        runOut run `shouldBe` "This is not a signature of this message by the key of " <> externalAddrsText !! 0 <> "\n"
+        unwrapped (runErr run)
+          `shouldBe` "The lines of the message end with carriage returns in this file, as Windows writes them. The signature is not valid without them either."
+        hwJson home ["verifymsg", "--input", file] []
+          `shouldReturn` ResponseVerifyMsg "hello!\r" helloSignature (externalAddrsText !! 0) False
+
+    -- The three bytes EF BB BF, which some editors of Windows write
+    -- before the text of a file
+    it "reads a block saved with a byte order mark in front" $
+      withHome $ \home -> do
+        let file = home </> "bom.txt"
+        BS.writeFile file "\xEF\xBB\xBF"
+        appendFile file (Text.unpack (Text.unlines ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "hello", "-----BEGIN BITCOIN SIGNATURE-----", externalAddrsText !! 0, helloSignature, "-----END BITCOIN SIGNATURE-----"]))
+        hwJson home ["verifymsg", "--input", file] []
+          `shouldReturn` ResponseVerifyMsg "hello" helloSignature (externalAddrsText !! 0) True
+
     it "reads the --json answer of signmsg, saved in a file" $
       withHome $ \home -> do
         newTestPortfolio home
@@ -4394,6 +4465,34 @@ verifySpec =
         writeFile file (Text.unpack (runOut signed))
         hwJson home ["verifymsg", "--input", file] []
           `shouldReturn` ResponseVerifyMsg "hello" helloSignature (externalAddrsText !! 0) True
+
+    it "reads a JSON object with the address, the message and the signature, and no type" $
+      withHome $ \home -> do
+        let file = home </> "three.json"
+        writeFile file (Text.unpack ("{\"address\":\"" <> externalAddrsText !! 0 <> "\",\"message\":\"hello\",\"signature\":\"" <> helloSignature <> "\"}\n"))
+        hwJson home ["verifymsg", "--input", file] []
+          `shouldReturn` ResponseVerifyMsg "hello" helloSignature (externalAddrsText !! 0) True
+
+    it "names what a JSON object lacks of the answer of signmsg" $
+      withHome $ \home -> do
+        let file = home </> "nosig.json"
+        writeFile file (Text.unpack ("{\"address\":\"" <> externalAddrsText !! 0 <> "\",\"message\":\"hello\",\"type\":\"signmsg\"}\n"))
+        (errorOf <$> hwJson home ["verifymsg", "--input", file] [])
+          `shouldReturn` Right (Text.pack $ "The file " <> file <> " holds JSON, but not the --json answer of signmsg: it has no text under \"signature\"")
+
+    it "refuses JSON that is not an object" $
+      withHome $ \home -> do
+        let file = home </> "array.json"
+        writeFile file (Text.unpack ("[{\"address\":\"" <> externalAddrsText !! 0 <> "\",\"message\":\"hello\",\"signature\":\"" <> helloSignature <> "\",\"type\":\"signmsg\"}]\n"))
+        (errorOf <$> hwJson home ["verifymsg", "--input", file] [])
+          `shouldReturn` Right (Text.pack $ "The file " <> file <> " holds JSON, but not the --json answer of signmsg, which is an object with \"address\", \"message\" and \"signature\"")
+
+    it "says of an answer cut short that it is not valid JSON" $
+      withHome $ \home -> do
+        let file = home </> "cut.json"
+        writeFile file (Text.unpack ("{\"address\":\"" <> externalAddrsText !! 0 <> "\",\"message\":\"hel"))
+        (errorOf <$> hwJson home ["verifymsg", "--input", file] [])
+          `shouldReturn` Right (Text.pack $ "The file " <> file <> " could not be read: it starts with \"{\", as the --json answer of signmsg does, but it is not valid JSON. The file may be cut short")
 
     it "refuses a file holding another answer of hw" $
       withHome $ \home -> do

@@ -136,6 +136,12 @@ signmsg prints, which other wallets write too, or the --json answer of
 signmsg. In the block, the message is everything between the first marker
 line and the signature marker line, exactly as it is. After the signature
 marker come the address, then the signature.
+
+A file saved on Windows, or by a mail program, may end each line with a
+carriage return that the signer did not write. When the signature is not
+valid for the message of the block as the file has it, hw checks the message
+without these carriage returns too, and says so when the signature is valid
+that way. The answer then holds the message without them.
 |],
       args = CommandVerifyMsg <$> (VerifyMsg <$> source <*> verifyNetworkOption)
     }

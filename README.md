@@ -8792,7 +8792,9 @@ signature from a SegWit address.
 > **Good to know**
 >
 > - **A message is signed byte for byte.** A space or a line break added at
->   either end makes the signature fail. `hw` warns about them.
+>   either end makes the signature fail. `hw` warns about them. The line ends
+>   of a file are the one exception: [`verifymsg --input`](#hw-verifymsg)
+>   also checks the message without the carriage returns of Windows.
 > - **`signmsg` and `verifymsg` work with P2PKH and SegWit addresses of one
 >   key,** not with Taproot ones.
 > - **`signmsg` finds the portfolio of an address by itself.** It signs with
@@ -8819,7 +8821,31 @@ hw verifymsg ADDRESS SIGNATURE "I control this address"
 ```
 
 `--input` reads the address, the signature and the message from a file that
-holds the output of `signmsg`.
+holds the output of `signmsg`: the block of text that it prints, or its
+`--json` answer. In the block, the message is every line between the two
+`BEGIN` lines. In place of the `--json` answer, `hw` also reads any JSON
+object that has `address`, `message` and `signature`.
+
+**A file may come with the line ends of Windows.** A mail program or an
+editor writes them when it saves the file. Each line of the message then ends
+with a carriage return that the signer did not write, and the signature is
+not valid for that message. `hw` checks the message as the file has it first.
+When the signature is not valid for it, `hw` checks the message without the
+carriage returns too, and says so when the signature is valid that way:
+
+```console
+$ hw verifymsg --input signed.txt
+The lines of the message end with carriage returns in this file, as Windows
+writes them. The signature is valid for the message without them.
+The key of 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj signed this message
+```
+
+The `--json` answer then holds the message without the carriage returns,
+which is the message that the key signed. `hw` does this for the block of a
+file alone. It checks a message given as an argument byte for byte, and the
+`--json` answer of `signmsg` keeps its message through a change of line ends.
+`hw` also passes over a byte order mark, which some editors write at the
+start of a file.
 
 `verifymsg` answers in one line. Here the second command adds one character
 to the message:

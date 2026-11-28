@@ -12,6 +12,7 @@ import qualified Data.ByteString.Base64 as B64
 import Data.Char (isAscii)
 import Data.Either (isLeft)
 import Data.List (sort)
+import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Serialize as S
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -381,7 +382,8 @@ blockSpec =
         (Text.unlines ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "hello", "-----BEGIN SIGNATURE-----", addr, helloSignature, "-----END BITCOIN SIGNED MESSAGE-----"])
         `shouldBe` Right (addr, helloSignature, "hello")
 
-    -- The warning about line endings then tells the user what happened
+    -- verifymsg then checks that message, and the one without the
+    -- carriage returns ('blockReadings')
     it "keeps the lines of the message as they are: a block saved with CRLF line endings holds another message" $
       readSignedMessageBlock
         "-----BEGIN BITCOIN SIGNED MESSAGE-----\r\n  two \r\nlines \r\n\r\n-----BEGIN BITCOIN SIGNATURE-----\r\nADDRESS\r\nSIGNATURE\r\n-----END BITCOIN SIGNATURE-----\r\n"
@@ -405,6 +407,21 @@ blockSpec =
         `shouldBe` Left "no \"-----BEGIN BITCOIN SIGNATURE-----\" line after the message"
       readSignedMessageBlock (Text.unlines ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "hello", "-----BEGIN BITCOIN SIGNATURE-----", addr, "-----END BITCOIN SIGNATURE-----"])
         `shouldBe` Left "the signature part of the block must hold the address, then the signature"
+
+    it "gives one reading of a message whose lines end with no carriage return" $
+      blockReadings "two\nlines" `shouldBe` "two\nlines" NonEmpty.:| []
+
+    it "gives two readings of a message whose lines end with carriage returns: as written, then without them" $
+      blockReadings "  two \r\nlines \r\n\r" `shouldBe` "  two \r\nlines \r\n\r" NonEmpty.:| ["  two \nlines \n"]
+
+    it "keeps a carriage return that does not end a line in both readings" $
+      blockReadings "one\rline\r\nmore" `shouldBe` "one\rline\r\nmore" NonEmpty.:| ["one\rline\nmore"]
+
+    it "finds the reading that the key signed" $
+      signedReading (externalAddr 0) helloSignature ("hello\r" NonEmpty.:| ["hello"]) `shouldBe` Right (Just "hello")
+
+    it "finds no reading when the key signed none" $
+      signedReading (externalAddr 0) helloSignature ("hello!\r" NonEmpty.:| ["hello!"]) `shouldBe` Right Nothing
   where
     addr = externalAddrsText !! 0
 
