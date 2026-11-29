@@ -11,8 +11,11 @@
 -- Each thing the user may type has one look wherever it appears: a
 -- command, an option, a metavar. The help finds them in its own text too,
 -- so that a paragraph that names signtx shows it as the list of commands
--- does. A command to run on an offline computer has a colour of its own.
--- Printed plain, the list of commands marks it with ! instead.
+-- does. A command that asks for a mnemonic or private keys has a colour
+-- of its own: one when it can run on an offline computer, and another
+-- when it needs the server (the type t'SecretUse'). Printed plain, the list
+-- of commands marks the first with ! and the second with !! instead. The
+-- marks stay out of a styled help, where the colours say the same.
 --
 -- The help of the program starts with its logo ('logo'). The help of a
 -- command does not: it is a page one looks something up in, and it
@@ -81,7 +84,7 @@ programHelp :: Output -> Program cmd opts -> Doc Style
 programHelp output program =
   sections $
     [ Just (hardline <> logo output program.name),
-      Just (fillSep (proseWords known program.intro <> offlineLegend output)),
+      Just (fillSep (proseWords known program.intro <> secretLegend output)),
       Just (programUsage program),
       Just (optionsSection known [helpRow, versionRow program.name] program.globals.rows)
     ]
@@ -92,13 +95,13 @@ programHelp output program =
     groupRows :: CommandGroup cmd -> Doc Style
     groupRows commandGroup = titled (pretty commandGroup.title) (map (commandRow output) commandGroup.commands)
 
--- | The help of a command: what it does, whether to run it offline, its
--- usage, its arguments and options, its details, and the commands they
--- name
+-- | The help of a command: what it does, whether it asks for a mnemonic
+-- or private keys and on which computer, its usage, its arguments and
+-- options, its details, and the commands they name
 commandHelp :: Program cmd opts -> CommandSpec cmd -> Doc Style
 commandHelp program command =
   sections
-    [ Just (vcat (annotate Title (paragraph command.summary) : offlineNote)),
+    [ Just (vcat (annotate Title (paragraph command.summary) : secretNote)),
       Just (commandUsage program command),
       titledIfAny "Arguments:" (map (optionRow known) arguments),
       Just (optionsSection known [helpRow] options),
@@ -108,11 +111,23 @@ commandHelp program command =
   where
     known = knownWords program
     (arguments, options) = partitionRows command.args.rows
-    -- A sentence on each line, rather than one wrapped mid-sentence
-    offlineNote =
-      [ annotate OfflineNote (vcat ["This command asks for a mnemonic or private keys.", "Run it on an offline computer if you can."])
-      | command.offline
-      ]
+    -- A sentence or two on each line, rather than one wrapped
+    -- mid-sentence. The details of a command that needs the server say
+    -- how to keep the secret offline, under the options.
+    secretNote = case command.secretUse of
+      NoSecret -> []
+      SecretOffline ->
+        [ annotate OfflineNote . vcat $
+            [ "This command asks for a mnemonic or private keys.",
+              "Run it on an offline computer if you can."
+            ]
+        ]
+      SecretOnline ->
+        [ annotate OnlineSecretNote . vcat $
+            [ "This command asks for a mnemonic or private keys, and it needs the server.",
+              "So it runs on an online computer. Read below how to keep the secret offline."
+            ]
+        ]
 
 -- | The report of a command line optparse-applicative could not parse:
 -- what is wrong, as it says it, its suggestions, the usage of the command
@@ -164,14 +179,20 @@ logo output name = vcat (zipWith withName [1 ..] rows)
       Styled -> annotate LogoClearBit "▄"
       Plain -> "▁"
 
--- | The legend of the colour of the commands to run on an offline
--- computer, or of the ! that marks them when the help is plain
-offlineLegend :: Output -> [Doc Style]
-offlineLegend output = case output of
-  Styled -> map pretty (words "The commands in") <> [annotate OfflineCommand (pretty offlineColourName)] <> rest
-  Plain -> map pretty (words "The commands marked ! ") <> rest
+-- | The legend of the colours of the commands that ask for a mnemonic or
+-- private keys, or of the marks they have when the help is plain
+secretLegend :: Output -> [Doc Style]
+secretLegend output =
+  theCommands SecretOffline offlineColourName
+    <> text "ask for a mnemonic or private keys. Run them on an offline computer if you can."
+    <> theCommands SecretOnline onlineSecretColourName
+    <> text "ask for them too, and need the server, so they run on an online computer. Their help says how to keep the secret offline."
   where
-    rest = map pretty (words "ask for a mnemonic or private keys. Run them on an offline computer if you can.")
+    text = map pretty . words
+    theCommands :: SecretUse -> String -> [Doc Style]
+    theCommands use colour = case output of
+      Styled -> text "The commands in" <> [annotate (commandStyle use) (pretty colour)]
+      Plain -> text ("The commands marked " <> plainMark use)
 
 programUsage :: Program cmd opts -> Doc Style
 programUsage program =
@@ -250,20 +271,31 @@ rowNames doc = hsep (namesPart <> metavarPart)
     metavarPart = [annotate Metavar (pretty v) | Just v <- [doc.valueName]]
 
 -- | A command in the list of the program: its name, then its summary.
--- Printed plain, the summary of an offline command starts with !.
+-- Printed plain, the summary of a command that asks for a mnemonic or
+-- private keys starts with its mark ('plainMark'). Styled, the colour of
+-- the name says it, and a mark would say it twice.
 commandRow :: Output -> CommandSpec a -> Doc Style
-commandRow output command = row (commandName command) (mark <> paragraph command.summary)
+commandRow output command = row (commandName command) (hsep (mark <> [paragraph command.summary]))
   where
-    mark
-      | command.offline && output == Plain = "! "
-      | otherwise = mempty
+    mark = [pretty (plainMark command.secretUse) | output == Plain, command.secretUse /= NoSecret]
+
+-- | What stands for the colour of a command in a plain help. The command
+-- that puts the secret on an online computer has the stronger mark.
+plainMark :: SecretUse -> String
+plainMark = \case
+  NoSecret -> ""
+  SecretOffline -> "!"
+  SecretOnline -> "!!"
 
 -- | The name of a command, in the colour of its kind
 commandName :: CommandSpec a -> Doc Style
-commandName command = annotate (commandStyle command.offline) (pretty command.name)
+commandName command = annotate (commandStyle command.secretUse) (pretty command.name)
 
-commandStyle :: Bool -> Style
-commandStyle offline = if offline then OfflineCommand else Command
+commandStyle :: SecretUse -> Style
+commandStyle = \case
+  NoSecret -> Command
+  SecretOffline -> OfflineCommand
+  SecretOnline -> OnlineSecretCommand
 
 -- | The commands the details of a command name, as "See also:"
 seeAlso :: (String -> Maybe (CommandSpec cmd)) -> [String] -> Maybe (Doc Style)
@@ -280,10 +312,10 @@ commandMap program = Map.fromList [(c.name, c) | g <- program.groups, c <- g.com
 {- The words of the text -}
 
 -- | What the help recognizes in its text, to style it: the commands, by
--- name, with whether each one is offline, those of them named by an
--- everyday word, the options of every command, and the metavars
+-- name, with whether each one asks for a secret, those of them named by
+-- an everyday word, the options of every command, and the metavars
 data KnownWords = KnownWords
-  { commands :: Map.Map String Bool,
+  { commands :: Map.Map String SecretUse,
     everyday :: Set.Set String,
     options :: Set.Set String,
     metavars :: Set.Set String
@@ -292,7 +324,7 @@ data KnownWords = KnownWords
 knownWords :: Program cmd opts -> KnownWords
 knownWords program =
   KnownWords
-    { commands = Map.map (.offline) (commandMap program),
+    { commands = Map.map (.secretUse) (commandMap program),
       everyday = Set.fromList program.everydayNames,
       options = Set.fromList [nameText n | r <- allRows, n <- r.names],
       metavars = Set.fromList (program.commandUsage : [v | r <- allRows, Just v <- [r.valueName]])
@@ -302,7 +334,7 @@ knownWords program =
 
 -- | What a word of the text is, once the punctuation around it is set
 -- aside
-data WordKind = CommandWord Bool | OptionWord | MetavarWord | PlainWord
+data WordKind = CommandWord SecretUse | OptionWord | MetavarWord | PlainWord
 
 -- | A word of the text, without the punctuation around it, and what it is.
 -- A word in backticks loses them: it is a command, or else a plain word.
@@ -317,7 +349,7 @@ classify known word = (lead, core, kind, trail)
     core = if quoted then drop 1 (init body) else body
     kind
       | quoted = maybe PlainWord CommandWord (Map.lookup core known.commands)
-      | Just offline <- Map.lookup core known.commands, not (Set.member core known.everyday) = CommandWord offline
+      | Just use <- Map.lookup core known.commands, not (Set.member core known.everyday) = CommandWord use
       | Set.member core known.options = OptionWord
       | Set.member core known.metavars = MetavarWord
       | otherwise = PlainWord
@@ -328,7 +360,7 @@ styledWord known word = pretty lead <> styled <> pretty trail
   where
     (lead, core, kind, trail) = classify known word
     styled = case kind of
-      CommandWord offline -> annotate (commandStyle offline) (pretty core)
+      CommandWord use -> annotate (commandStyle use) (pretty core)
       OptionWord -> annotate Option (pretty core)
       MetavarWord -> annotate Metavar (pretty core)
       PlainWord -> pretty core

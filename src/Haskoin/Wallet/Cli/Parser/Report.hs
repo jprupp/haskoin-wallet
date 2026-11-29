@@ -50,7 +50,7 @@ reportCommand :: CommandSpec Command
 reportCommand =
   CommandSpec
     { name = "report",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Write a report of the wallet as a PDF file",
       details =
         [r|

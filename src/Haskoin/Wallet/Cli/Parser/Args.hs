@@ -55,6 +55,7 @@ module Haskoin.Wallet.Cli.Parser.Args
 
     -- * A command, and the program
     CommandSpec (..),
+    SecretUse (..),
     CommandGroup (..),
     Program (..),
   )
@@ -294,12 +295,9 @@ optionGroup title args = args {rows = map under args.rows}
 -- | A command of the program: what its help says, and its options
 data CommandSpec a = CommandSpec
   { name :: String,
-    -- | Whether to run it on an offline computer: it asks for a mnemonic
-    -- or private keys and needs no server. The help marks such a command
-    -- with !. A command that needs the server cannot run there, so it is
-    -- not marked even when it takes a secret. recover always takes one,
-    -- and preparesweep does with --key-file. Their details warn of it.
-    offline :: Bool,
+    -- | Whether it asks for a mnemonic or private keys, and on which
+    -- computer
+    secretUse :: SecretUse,
     -- | What it does, in a line: shown in the list of commands and at the
     -- top of its help
     summary :: String,
@@ -310,6 +308,33 @@ data CommandSpec a = CommandSpec
     details :: String,
     args :: Args a
   }
+
+-- | Whether a command asks for a mnemonic or private keys each time it
+-- runs, and on which computer it does. The user has to know before the
+-- command asks, so the help gives each kind a colour of its own in the
+-- list of commands, or a mark when it is printed plain, and a note at the
+-- top of the help of the command.
+--
+-- The two kinds that ask are apart because they call for opposite
+-- actions. One colour for both would tell the user to run send on an
+-- offline computer, where it fails. No mark on the second kind, as it was
+-- before, let the user think that such a command asks for no secret.
+--
+-- A mark means the command always asks. preparesweep asks for private
+-- keys only with --key-file, so it is 'NoSecret', and the help of that
+-- option warns.
+data SecretUse
+  = -- | It asks for none
+    NoSecret
+  | -- | It asks for one and needs no server, as signtx does: to run on an
+    -- offline computer if one can. Magenta, or ! when plain.
+    SecretOffline
+  | -- | It asks for one and needs the server, as send and recover do: it
+    -- cannot run on an offline computer, so the secret is typed on an
+    -- online one. Yellow, or !! when plain. Its details say how to keep
+    -- the secret offline.
+    SecretOnline
+  deriving (Eq, Show)
 
 -- | The commands of one kind, listed together in the help
 data CommandGroup a = CommandGroup

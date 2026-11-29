@@ -22,7 +22,7 @@ exportJournalCommand :: CommandSpec Command
 exportJournalCommand =
   CommandSpec
     { name = "exportjournal",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Write the transactions of the wallet to a journal for ledger",
       details =
         [r|

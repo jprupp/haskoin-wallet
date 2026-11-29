@@ -25,7 +25,7 @@ signTxCommand :: CommandSpec Command
 signTxCommand =
   CommandSpec
     { name = "signtx",
-      offline = True,
+      secretUse = SecretOffline,
       summary = "Sign a pending transaction or a transaction file",
       details =
         [r|

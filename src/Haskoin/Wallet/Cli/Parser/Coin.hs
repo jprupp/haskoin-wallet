@@ -26,7 +26,7 @@ coinsCommand :: CommandSpec Command
 coinsCommand =
   CommandSpec
     { name = "coins",
-      offline = False,
+      secretUse = NoSecret,
       summary = "List the coins of a portfolio",
       details =
         [r|
@@ -148,7 +148,7 @@ lockCoinCommand :: CommandSpec Command
 lockCoinCommand =
   CommandSpec
     { name = "lockcoin",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Keep a coin from being spent",
       details =
         [r|
@@ -192,7 +192,7 @@ unlockCoinCommand :: CommandSpec Command
 unlockCoinCommand =
   CommandSpec
     { name = "unlockcoin",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Unlock a coin locked with lockcoin",
       details =
         [r|

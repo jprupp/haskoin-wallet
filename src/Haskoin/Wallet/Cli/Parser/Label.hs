@@ -22,7 +22,7 @@ labelCommand :: CommandSpec Command
 labelCommand =
   CommandSpec
     { name = "label",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Label an address, a transaction or a contact, or describe a portfolio or a wallet",
       details =
         [r|

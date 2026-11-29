@@ -139,7 +139,8 @@ program =
             "Database version: " <> show latestDatabaseVersion
           ],
       commandUsage = "COMMAND",
-      -- The help adds which commands to run on an offline computer
+      -- The help adds which commands ask for a mnemonic or private keys,
+      -- and on which computer
       intro =
         [r|
 hw is a BIP44 and BIP84 wallet for Bitcoin and Bitcoin Cash. It stores
@@ -179,9 +180,9 @@ To sign on an offline computer, create the portfolio there with
 importwallet. Then carry each transaction between the two computers with
 preparetx --output, signtx --input and broadcast --input.
 
-`recover` and preparesweep --key-file take a mnemonic or private keys too, but
-they need the server, so they run on an online computer. Their help says how to
-keep the secret offline.
+preparesweep is not marked, since it asks for private keys only with
+--key-file. It needs the server, so it then reads them on an online computer.
+Its help says how to keep them offline.
 
 A command that takes a hash, or a coin TXID:INDEX, also takes its short id:
 the first 8 digits of the hash, such as a1075db5, or a1075db5:1 for a coin.

@@ -29,16 +29,15 @@ import Text.RawString.QQ (r)
 
 {- send -}
 
--- | send: preparetx, signtx and broadcast in one command. It is not marked
--- as a command to run offline, since it needs the server. Its help warns
--- that the mnemonic is typed on an online computer, as the help of
--- recover does. The help is the text sendall shares
--- (@inOneCommandDetails@).
+-- | send: preparetx, signtx and broadcast in one command. It needs the
+-- server, so the mnemonic is typed on an online computer
+-- ('SecretOnline'), and its help says how to keep it offline. The help is
+-- the text sendall shares (@inOneCommandDetails@).
 sendCommand :: CommandSpec Command
 sendCommand =
   CommandSpec
     { name = "send",
-      offline = False,
+      secretUse = SecretOnline,
       summary = "Prepare, sign and send a payment in one command",
       details =
         inOneCommandDetails
@@ -134,13 +133,13 @@ inOneCommandDetails h =
 -- | sendall: preparesendall, signtx and broadcast in one command. It is to
 -- preparesendall what send is to preparetx: the same steps after the
 -- transaction is prepared, and the same help but for the words about that
--- transaction (@inOneCommandDetails@). Like send, it is not marked as a
--- command to run offline, since it needs the server.
+-- transaction (@inOneCommandDetails@). Like send, it asks for the
+-- mnemonic on an online computer.
 sendAllCommand :: CommandSpec Command
 sendAllCommand =
   CommandSpec
     { name = "sendall",
-      offline = False,
+      secretUse = SecretOnline,
       summary = "Prepare, sign and send all the coins in one command",
       details =
         inOneCommandDetails
@@ -166,7 +165,7 @@ broadcastCommand :: CommandSpec Command
 broadcastCommand =
   CommandSpec
     { name = "broadcast",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Send a signed transaction to the network",
       details =
         [r|

@@ -30,7 +30,7 @@ tagCommand :: CommandSpec Command
 tagCommand =
   CommandSpec
     { name = "tag",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Put tags on an address, a transaction or a contact, or colour or lock a tag",
       details =
         [r|
@@ -195,7 +195,7 @@ untagCommand :: CommandSpec Command
 untagCommand =
   CommandSpec
     { name = "untag",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Take tags off an address, a transaction or a contact",
       details =
         [r|
@@ -246,7 +246,7 @@ tagsCommand :: CommandSpec Command
 tagsCommand =
   CommandSpec
     { name = "tags",
-      offline = False,
+      secretUse = NoSecret,
       summary = "List the tags, with their colours and what has them",
       details =
         [r|
@@ -287,7 +287,7 @@ renameTagCommand :: CommandSpec Command
 renameTagCommand =
   CommandSpec
     { name = "renametag",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Give a tag a new name, or merge it into another tag",
       details =
         [r|
@@ -338,7 +338,7 @@ deleteTagCommand :: CommandSpec Command
 deleteTagCommand =
   CommandSpec
     { name = "deletetag",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Delete a tag from every address, transaction and contact",
       details =
         [r|

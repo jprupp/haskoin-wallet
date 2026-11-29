@@ -23,7 +23,7 @@ bumpFeeCommand :: CommandSpec Command
 bumpFeeCommand =
   CommandSpec
     { name = "bumpfee",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Replace a stuck payment with one that pays a higher fee",
       details =
         [r|

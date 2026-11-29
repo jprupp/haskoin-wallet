@@ -28,7 +28,7 @@ signMsgCommand :: CommandSpec Command
 signMsgCommand =
   CommandSpec
     { name = "signmsg",
-      offline = True,
+      secretUse = SecretOffline,
       summary = "Sign a message with the key of an address",
       details =
         [r|
@@ -127,7 +127,7 @@ verifyMsgCommand :: CommandSpec Command
 verifyMsgCommand =
   CommandSpec
     { name = "verifymsg",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Check the signature of a message",
       details =
         [r|

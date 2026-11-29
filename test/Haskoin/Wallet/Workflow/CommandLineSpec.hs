@@ -153,18 +153,40 @@ commandLineSpec = do
         runOut run `shouldSatisfy` Text.isInfixOf "! Make a mnemonic and its wallet, or add a portfolio"
         runOut run `shouldSatisfy` (not . Text.isInfixOf "! Send a signed transaction")
 
-    -- recover takes a mnemonic, and preparesweep private keys, but neither
-    -- can run on an offline computer. A mark would sit before the summary.
-    it "does not mark a command that needs the server, even one that takes a secret" $
+    -- recover, send, sendall and sweep cannot run on an offline computer:
+    -- the secret is typed on an online one
+    it "marks the commands that ask for a mnemonic or private keys and need the server with !! when plain" $
       withHome $ \home -> do
         run <- hw home ["--help"] []
-        runOut run `shouldSatisfy` Text.isInfixOf "  recover                   Find the portfolios of a mnemonic that were paid\n"
-        runOut run `shouldSatisfy` Text.isInfixOf "  preparesweep              Prepare a transaction that moves coins"
+        runOut run `shouldSatisfy` Text.isInfixOf "The commands marked !! ask for them too, and\nneed the server, so they run on an online computer."
+        runOut run `shouldSatisfy` Text.isInfixOf "  recover                   !! Find the portfolios of a mnemonic that were paid\n"
+        runOut run `shouldSatisfy` Text.isInfixOf "  send                      !! Prepare, sign and send a payment in one command\n"
+        runOut run `shouldSatisfy` Text.isInfixOf "  sendall                   !! Prepare, sign and send all the coins in one\n"
+        runOut run `shouldSatisfy` Text.isInfixOf "  sweep                     !! Prepare, sign and send a sweep in one command\n"
 
-    it "of the program names the commands that take a secret on an online computer" $
+    -- signtx needs no server, so it keeps the single mark
+    it "does not mark with !! a command that can run on an offline computer" $
       withHome $ \home -> do
         run <- hw home ["--help"] []
-        runOut run `shouldSatisfy` Text.isInfixOf "recover and preparesweep --key-file take a mnemonic or private keys too"
+        runOut run `shouldSatisfy` Text.isInfixOf "  signtx                    ! Sign a pending transaction or a transaction file\n"
+
+    -- preparesweep asks for private keys only with --key-file, and bumpfee
+    -- signs nothing. A mark would sit before the summary.
+    it "does not mark a command that asks for no secret unless an option says so" $
+      withHome $ \home -> do
+        run <- hw home ["--help"] []
+        runOut run `shouldSatisfy` Text.isInfixOf "  preparesweep              Prepare a transaction that moves coins"
+        runOut run `shouldSatisfy` Text.isInfixOf "  bumpfee                   Replace a stuck payment"
+
+    it "of the program says why preparesweep is not marked, and where it reads the keys" $
+      withHome $ \home -> do
+        run <- hw home ["--help"] []
+        runOut run `shouldSatisfy` Text.isInfixOf "preparesweep is not marked, since it asks for private keys only with --key-file.\nIt needs the server, so it then reads them on an online computer."
+
+    it "of a command that asks for a secret and needs the server says that it runs on an online computer" $
+      withHome $ \home -> do
+        run <- hw home ["send", "--help"] []
+        runOut run `shouldSatisfy` Text.isPrefixOf "Prepare, sign and send a payment in one command\nThis command asks for a mnemonic or private keys, and it needs the server.\nSo it runs on an online computer. Read below how to keep the secret offline.\n"
 
     it "of recover does not say to run it on an offline computer" $
       withHome $ \home -> do
@@ -207,6 +229,36 @@ commandLineSpec = do
       withHome $ \home -> do
         run <- hw home ["--help"] []
         runOut run `shouldSatisfy` (not . Text.isInfixOf "\ESC")
+
+    -- Magenta is colour 35 of the terminal, and yellow is colour 33.
+    -- --no-pager prints the help itself.
+    it "on a terminal names in magenta a command that asks for a mnemonic and needs no server" $
+      withHome $ \home -> do
+        run <- hwOnScreen [] home ["--help", "--no-pager"]
+        runOut run `shouldSatisfy` Text.isInfixOf "The commands in \ESC[0;35mmagenta\ESC[0m ask for a mnemonic or private keys."
+        runOut run `shouldSatisfy` Text.isInfixOf "  \ESC[0;35msigntx\ESC[0m "
+
+    it "on a terminal names in yellow the commands that ask for a mnemonic or private keys and need the server" $
+      withHome $ \home -> do
+        run <- hwOnScreen [] home ["--help", "--no-pager"]
+        runOut run `shouldSatisfy` Text.isInfixOf "The commands in \ESC[0;33myellow\ESC[0m ask for them too"
+        runOut run `shouldSatisfy` Text.isInfixOf "  \ESC[0;33mrecover\ESC[0m "
+        runOut run `shouldSatisfy` Text.isInfixOf "  \ESC[0;33msend\ESC[0m "
+        runOut run `shouldSatisfy` Text.isInfixOf "  \ESC[0;33msendall\ESC[0m "
+        runOut run `shouldSatisfy` Text.isInfixOf "  \ESC[0;33msweep\ESC[0m "
+
+    -- The colour says it, so the summary follows the name
+    it "on a terminal has no mark before the summary of a command in colour" $
+      withHome $ \home -> do
+        run <- hwOnScreen [] home ["--help", "--no-pager"]
+        runOut run `shouldSatisfy` Text.isInfixOf "\ESC[0;33msend\ESC[0m                      Prepare, sign and send a payment"
+        runOut run `shouldSatisfy` Text.isInfixOf "\ESC[0;35msigntx\ESC[0m                    Sign a pending transaction"
+        runOut run `shouldSatisfy` (not . Text.isInfixOf "!")
+
+    it "on a terminal says in yellow, in the help of send, that it runs on an online computer" $
+      withHome $ \home -> do
+        run <- hwOnScreen [] home ["send", "--help", "--no-pager"]
+        runOut run `shouldSatisfy` Text.isInfixOf "\ESC[0;33mThis command asks for a mnemonic or private keys, and it needs the server.\r\nSo it runs on an online computer. Read below how to keep the secret offline.\ESC[0m"
 
     -- The help of every option starts at column 28
     it "of the program lists --version under --help" $

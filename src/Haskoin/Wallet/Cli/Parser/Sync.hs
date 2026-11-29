@@ -20,7 +20,7 @@ syncCommand :: CommandSpec Command
 syncCommand =
   CommandSpec
     { name = "sync",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Update the portfolios from the network",
       details =
         [r|

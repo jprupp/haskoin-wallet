@@ -45,7 +45,7 @@ prepareTxCommand :: CommandSpec Command
 prepareTxCommand =
   CommandSpec
     { name = "preparetx",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Prepare a payment, without signing it",
       details =
         [r|
@@ -477,7 +477,7 @@ prepareSendAllCommand :: CommandSpec Command
 prepareSendAllCommand =
   CommandSpec
     { name = "preparesendall",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Prepare a payment of all the coins of a portfolio",
       details =
         [r|
@@ -606,7 +606,7 @@ feesCommand :: CommandSpec Command
 feesCommand =
   CommandSpec
     { name = "fees",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Show the fee rates of recent blocks",
       details =
         [r|

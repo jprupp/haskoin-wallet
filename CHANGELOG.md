@@ -249,8 +249,10 @@ Using `hw`:
   They say what is wrong with a server that is not healthy. `sync` names each
   transaction the server did not publish again, and gives the `deletetx` that
   frees its coins.
-- **A new help**, with a colour for each kind of thing to type. A help longer
-  than the screen goes through a pager.
+- **A new help**, with a colour for each kind of thing to type. A command that
+  asks for a mnemonic or private keys has a colour of its own: magenta when it
+  can run on an offline computer, yellow when it needs the server. A help
+  longer than the screen goes through a pager.
 - **A logo.** The name `hw` as its bits, a row of eight squares for each
   letter. The help of `hw` starts with it, and each PDF report has it at the
   top right of its first page.

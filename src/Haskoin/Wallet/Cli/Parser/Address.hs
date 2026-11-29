@@ -26,7 +26,7 @@ receiveCommand :: CommandSpec Command
 receiveCommand =
   CommandSpec
     { name = "receive",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Get a new address to receive a payment",
       details =
         [r|
@@ -87,7 +87,7 @@ addressesCommand :: CommandSpec Command
 addressesCommand =
   CommandSpec
     { name = "addresses",
-      offline = False,
+      secretUse = NoSecret,
       summary = "List the receiving addresses of a portfolio, or its change addresses",
       details =
         [r|
@@ -184,7 +184,7 @@ balancesCommand :: CommandSpec Command
 balancesCommand =
   CommandSpec
     { name = "balances",
-      offline = False,
+      secretUse = NoSecret,
       summary = "List the addresses of a portfolio that hold coins",
       details =
         [r|

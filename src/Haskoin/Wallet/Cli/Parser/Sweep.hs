@@ -27,10 +27,9 @@ import Text.RawString.QQ (r)
 {- sweep -}
 
 -- | sweep: preparesweep, signsweep and broadcast in one command, as send
--- is preparetx, signtx and broadcast. It is not marked as a command to
--- run offline, since it needs the server. Its help warns that the private
--- keys are read on an online computer, as the help of send does for the
--- mnemonic.
+-- is preparetx, signtx and broadcast. It needs the server, so the private
+-- keys are read on an online computer ('SecretOnline'), and its help says
+-- how to keep them offline, as the help of send does for the mnemonic.
 --
 -- It takes the options of preparesweep but five. --output goes, since it
 -- writes no file. --sweep-from, --address-file and --coin go, since they
@@ -41,7 +40,7 @@ sweepCommand :: CommandSpec Command
 sweepCommand =
   CommandSpec
     { name = "sweep",
-      offline = False,
+      secretUse = SecretOnline,
       summary = "Prepare, sign and send a sweep in one command",
       details =
         [r|
@@ -134,7 +133,7 @@ prepareSweepCommand :: CommandSpec Command
 prepareSweepCommand =
   CommandSpec
     { name = "preparesweep",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Prepare a transaction that moves coins from outside the wallet",
       details =
         [r|
@@ -314,7 +313,7 @@ signSweepCommand :: CommandSpec Command
 signSweepCommand =
   CommandSpec
     { name = "signsweep",
-      offline = True,
+      secretUse = SecretOffline,
       summary = "Sign a sweep with the private keys of its coins",
       details =
         [r|

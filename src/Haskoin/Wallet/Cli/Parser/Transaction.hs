@@ -29,7 +29,7 @@ txsCommand :: CommandSpec Command
 txsCommand =
   CommandSpec
     { name = "txs",
-      offline = False,
+      secretUse = NoSecret,
       summary = "List the transactions of a portfolio",
       details =
         [r|
@@ -190,7 +190,7 @@ pendingTxsCommand :: CommandSpec Command
 pendingTxsCommand =
   CommandSpec
     { name = "pendingtxs",
-      offline = False,
+      secretUse = NoSecret,
       summary = "List the pending transactions",
       details =
         [r|
@@ -278,7 +278,7 @@ exportTxCommand :: CommandSpec Command
 exportTxCommand =
   CommandSpec
     { name = "exporttx",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Write a pending transaction to a file",
       details = importExportTxDetails,
       args =
@@ -359,7 +359,7 @@ importTxCommand :: CommandSpec Command
 importTxCommand =
   CommandSpec
     { name = "importtx",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Add a transaction file to the pending transactions",
       details = importExportTxDetails,
       args =
@@ -374,7 +374,7 @@ deleteTxCommand :: CommandSpec Command
 deleteTxCommand =
   CommandSpec
     { name = "deletetx",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Delete a pending transaction and free its coins",
       details =
         [r|

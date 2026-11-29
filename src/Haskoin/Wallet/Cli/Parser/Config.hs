@@ -32,7 +32,7 @@ setConfigCommand :: CommandSpec Command
 setConfigCommand =
   CommandSpec
     { name = "setconfig",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Change the settings of hw, by questions or by options",
       details =
         [r|
@@ -179,7 +179,7 @@ showConfigCommand :: CommandSpec Command
 showConfigCommand =
   CommandSpec
     { name = "showconfig",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Show the settings of hw, and the active portfolio",
       details =
         [r|

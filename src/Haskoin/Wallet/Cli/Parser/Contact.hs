@@ -24,7 +24,7 @@ newContactCommand :: CommandSpec Command
 newContactCommand =
   CommandSpec
     { name = "newcontact",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Add an address of somebody else to the address book",
       details =
         [r|
@@ -92,7 +92,7 @@ contactsCommand :: CommandSpec Command
 contactsCommand =
   CommandSpec
     { name = "contacts",
-      offline = False,
+      secretUse = NoSecret,
       summary = "List the contacts of the address book",
       details =
         [r|
@@ -153,7 +153,7 @@ deleteContactCommand :: CommandSpec Command
 deleteContactCommand =
   CommandSpec
     { name = "deletecontact",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Delete a contact from the address book",
       details =
         [r|

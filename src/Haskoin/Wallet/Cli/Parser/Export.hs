@@ -22,7 +22,7 @@ exportSheetCommand :: CommandSpec Command
 exportSheetCommand =
   CommandSpec
     { name = "exportsheet",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Write every listing of the wallet to a spreadsheet",
       details =
         [r|

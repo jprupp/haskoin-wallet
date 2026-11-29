@@ -420,9 +420,22 @@ gave out. See [`show`](#hw-show).
 `hw --help` does. `hw --version` shows the version of `hw` and of its
 database format.
 
-The commands in magenta in the list ask for a mnemonic or private keys. Run
-them on an offline computer if you can. When the help is not shown on a
-terminal, or with `NO_COLOR` set, they are marked `!` instead.
+Two colours in the list name the commands that ask for a mnemonic or private
+keys:
+
+- The commands in magenta need no server. Run them on an offline computer if
+  you can.
+- The commands in yellow need the server, so they run on an online computer,
+  and the secret is typed there: [`recover`](#hw-recover), [`send`](#hw-send),
+  [`sendall`](#hw-sendall) and [`sweep`](#hw-sweep). Their sections say how to
+  keep the secret offline.
+
+When the help is not shown on a terminal, or with `NO_COLOR` set, the first
+are marked `!` and the second `!!` instead. The help of each of these
+commands says the same under its first line.
+[`preparesweep`](#hw-preparesweep) has no mark, since it asks for private keys
+only with `--key-file`. It then reads them on an online computer, and its
+section says how to keep them offline.
 
 The help of `hw` starts with its logo. It is the name `hw` as a computer stores
 it: the byte of `h` is `0x68` and the byte of `w` is `0x77`. Each letter is a
@@ -438,7 +451,9 @@ $ NO_COLOR=1 hw --help
 
 hw is a BIP44 and BIP84 wallet for Bitcoin and Bitcoin Cash. It stores public
 keys only. The commands marked ! ask for a mnemonic or private keys. Run them on
-an offline computer if you can.
+an offline computer if you can. The commands marked !! ask for them too, and
+need the server, so they run on an online computer. Their help says how to keep
+the secret offline.
 ...
 ```
 
@@ -453,11 +468,6 @@ it is. The environment
 variable `HW_PAGER` or `PAGER` names another pager, for a help and for a
 listing. The lines of a help wrap at the edge of the screen. A help that is
 piped or written to a file goes through no pager.
-
-[`recover`](#hw-recover), [`send`](#hw-send), [`sendall`](#hw-sendall),
-[`sweep`](#hw-sweep) and [`preparesweep --key-file`](#hw-preparesweep) take a
-mnemonic or private keys too. They need the server, so they run on an online
-computer and are not marked. Their sections say how to keep the secret offline.
 
 ### Options of every command
 
@@ -2446,17 +2456,16 @@ question, and that it needs a person at a terminal.
 ## Commands
 
 The commands marked `!` ask for a mnemonic or private keys. Run them on an
-offline computer if you can. [`recover`](#hw-recover), [`send`](#hw-send),
-[`sendall`](#hw-sendall), [`sweep`](#hw-sweep) and
-[`preparesweep --key-file`](#hw-preparesweep) ask
-for a mnemonic or private keys too. They need the server, so they cannot run
-offline, and they are not marked.
+offline computer if you can. The commands marked `!!` ask for them too, and
+need the server, so they run on an online computer. Their sections say how to
+keep the secret offline. [`preparesweep`](#hw-preparesweep) has no mark, since
+it asks for private keys only with `--key-file`.
 
 | Command | What it does |
 |---|---|
 | **[Wallets and portfolios](#wallets-and-portfolios)** | |
 | [`newportfolio`](#hw-newportfolio) `!` | Make a mnemonic and its wallet, or add a portfolio to a wallet |
-| [`recover`](#hw-recover) | Find the portfolios of a mnemonic that were paid |
+| [`recover`](#hw-recover) `!!` | Find the portfolios of a mnemonic that were paid |
 | [`checkmnemonic`](#hw-checkmnemonic) `!` | Check a mnemonic and passphrase against the active portfolio |
 | [`mnemonicsheet`](#hw-mnemonicsheet) | Write a sheet to print, to write a mnemonic on by hand |
 | [`exportwallet`](#hw-exportwallet) | Write every wallet and its labels to a file |
@@ -2480,8 +2489,8 @@ offline, and they are not marked.
 | [`unlockcoin`](#hw-unlockcoin) | Unlock a coin locked with `lockcoin` |
 | **[Payments](#payments)** | |
 | [`fees`](#hw-fees) | Show the fee rates of recent blocks |
-| [`send`](#hw-send) | Prepare, sign and send a payment in one command |
-| [`sendall`](#hw-sendall) | Prepare, sign and send all the coins in one command |
+| [`send`](#hw-send) `!!` | Prepare, sign and send a payment in one command |
+| [`sendall`](#hw-sendall) `!!` | Prepare, sign and send all the coins in one command |
 | [`preparetx`](#hw-preparetx) | Prepare a payment, without signing it |
 | [`preparesendall`](#hw-preparesendall) | Prepare a payment of all the coins of a portfolio |
 | [`signtx`](#hw-signtx) `!` | Sign a pending transaction or a transaction file |
@@ -2504,7 +2513,7 @@ offline, and they are not marked.
 | [`contacts`](#hw-contacts) | List the contacts of the address book |
 | [`deletecontact`](#hw-deletecontact) | Delete a contact from the address book |
 | **[Sweeps](#sweeps)** | |
-| [`sweep`](#hw-sweep) | Prepare, sign and send a sweep in one command |
+| [`sweep`](#hw-sweep) `!!` | Prepare, sign and send a sweep in one command |
 | [`preparesweep`](#hw-preparesweep) | Prepare a transaction that moves coins from outside the wallet |
 | [`signsweep`](#hw-signsweep) `!` | Sign a sweep with the private keys of its coins |
 | **[Messages](#messages)** | |

@@ -9,8 +9,9 @@
 -- A colour means one thing everywhere. Cyan is a command, and magenta is
 -- a command to run on an offline computer. Green is an option, an amount
 -- coming in, or a state as it should be. Red is an amount going out, or
--- something wrong. Yellow asks for a second look: something waits, or
--- an answer is about another portfolio than the active one. Blue is an
+-- something wrong. Yellow asks for a second look: something waits, an
+-- answer is about another portfolio than the active one, or a command
+-- asks for a mnemonic or private keys on an online computer. Blue is an
 -- address of the wallet, with its label, which sets it apart from the
 -- addresses of others in a transaction. An underline is an address of the
 -- address book, one of somebody else that the user knows. Faint is
@@ -34,6 +35,7 @@ module Haskoin.Wallet.Cli.Style
     Output (..),
     outputOf,
     offlineColourName,
+    onlineSecretColourName,
     errorDoc,
     wrappedAfter,
     putDoc,
@@ -69,6 +71,11 @@ data Style
     OfflineCommand
   | -- | What the help says of such a command
     OfflineNote
+  | -- | A command that asks for a mnemonic or private keys and needs the
+    -- server, so that the secret is typed on an online computer
+    OnlineSecretCommand
+  | -- | What the help says of such a command
+    OnlineSecretNote
   | -- | An option, such as --portfolio
     Option
   | -- | What stands for a value to type, such as FILENAME
@@ -157,6 +164,8 @@ sgrOf = \case
   Command -> [foreground Cyan]
   OfflineCommand -> [foreground Magenta]
   OfflineNote -> [foreground Magenta]
+  OnlineSecretCommand -> [foreground Yellow]
+  OnlineSecretNote -> [foreground Yellow]
   Option -> [foreground Green]
   -- Faint dims the colour of the text, whatever the theme: light grey on
   -- a dark background, dark grey on a light one. A metavar stands out less
@@ -206,6 +215,10 @@ ansiColourOf = \case
 -- | The colour of 'OfflineCommand', as the help names it to the user
 offlineColourName :: String
 offlineColourName = "magenta"
+
+-- | The colour of 'OnlineSecretCommand', as the help names it to the user
+onlineSecretColourName :: String
+onlineSecretColourName = "yellow"
 
 -- | Whether a document goes out styled or plain
 data Output = Styled | Plain

@@ -38,7 +38,7 @@ newPortfolioCommand :: CommandSpec Command
 newPortfolioCommand =
   CommandSpec
     { name = "newportfolio",
-      offline = True,
+      secretUse = SecretOffline,
       summary = "Make a mnemonic and its wallet, or add a portfolio to a wallet",
       details =
         [r|
@@ -303,12 +303,14 @@ upToSixteen name typed =
 
 {- recover -}
 
--- | recover, which finds the portfolios of a mnemonic that were paid
+-- | recover, which finds the portfolios of a mnemonic that were paid. It
+-- asks the server about the addresses of the mnemonic, so the mnemonic is
+-- typed on an online computer ('SecretOnline').
 recoverCommand :: CommandSpec Command
 recoverCommand =
   CommandSpec
     { name = "recover",
-      offline = False,
+      secretUse = SecretOnline,
       summary = "Find the portfolios of a mnemonic that were paid",
       details =
         [r|
@@ -419,7 +421,7 @@ checkMnemonicCommand :: CommandSpec Command
 checkMnemonicCommand =
   CommandSpec
     { name = "checkmnemonic",
-      offline = True,
+      secretUse = SecretOffline,
       summary = "Check a mnemonic and passphrase against the active portfolio",
       details =
         [r|
@@ -460,7 +462,7 @@ mnemonicSheetCommand :: CommandSpec Command
 mnemonicSheetCommand =
   CommandSpec
     { name = "mnemonicsheet",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Write a sheet to print, to write a mnemonic on by hand",
       details =
         [r|
@@ -516,7 +518,7 @@ portfoliosCommand :: CommandSpec Command
 portfoliosCommand =
   CommandSpec
     { name = "portfolios",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Show the wallets and their portfolios: fingerprints, balances and descriptors",
       details =
         [r|
@@ -631,7 +633,7 @@ switchCommand :: CommandSpec Command
 switchCommand =
   CommandSpec
     { name = "switch",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Make another portfolio the active one",
       details =
         [r|
@@ -701,7 +703,7 @@ deletePortfolioCommand :: CommandSpec Command
 deletePortfolioCommand =
   CommandSpec
     { name = "deleteportfolio",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Delete a portfolio that was never used",
       details =
         [r|
@@ -778,7 +780,7 @@ deleteWalletCommand :: CommandSpec Command
 deleteWalletCommand =
   CommandSpec
     { name = "deletewallet",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Delete a wallet with all of its portfolios",
       details =
         [r|

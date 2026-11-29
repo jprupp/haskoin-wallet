@@ -26,7 +26,7 @@ backupCommand :: CommandSpec Command
 backupCommand =
   CommandSpec
     { name = "backup",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Copy the wallet database to a backup file",
       details =
         [r|
@@ -78,7 +78,7 @@ showBackupsCommand :: CommandSpec Command
 showBackupsCommand =
   CommandSpec
     { name = "showbackups",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Show the backups hw keeps, and how old the newest are",
       details =
         [r|
@@ -118,7 +118,7 @@ restoreDatabaseCommand :: CommandSpec Command
 restoreDatabaseCommand =
   CommandSpec
     { name = "restoredatabase",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Put a copy of the database back in place of the database",
       details =
         [r|

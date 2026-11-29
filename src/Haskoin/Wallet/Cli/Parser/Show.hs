@@ -24,7 +24,7 @@ showCommand :: CommandSpec Command
 showCommand =
   CommandSpec
     { name = "show",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Show an address, a transaction or a coin, or a file of a transaction, of a wallet or of a database",
       details =
         [r|

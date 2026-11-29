@@ -22,7 +22,7 @@ exportWalletCommand :: CommandSpec Command
 exportWalletCommand =
   CommandSpec
     { name = "exportwallet",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Write every wallet and its labels to a file",
       details = importExportWalletDetails,
       args =
@@ -38,7 +38,7 @@ importWalletCommand :: CommandSpec Command
 importWalletCommand =
   CommandSpec
     { name = "importwallet",
-      offline = False,
+      secretUse = NoSecret,
       summary = "Add the portfolios and labels of a file",
       details = importExportWalletDetails,
       args =
