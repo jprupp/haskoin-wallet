@@ -21,7 +21,7 @@ spec :: Spec
 spec =
   -- The configuration hw has is the one of its defaults: btc and bch
   -- shown, btc, bip44, btc as the unit, the compact view, the usual
-  -- order, no journal, both copies, the public server, 1 request at a
+  -- order, no journal, both copies, no server, 1 request at a
   -- time and a gap of 20
   describe "The options that the answers to the questions of setconfig stand for" $ do
     it "are none when every answer is the value hw has" $
@@ -62,7 +62,11 @@ spec =
         `shouldBe` noSettings {hosts = [(btcRegTest, Just "http://localhost:3000/")]}
 
     it "are no server for a network whose server was taken away" $
-      changedSettings def (withNetworkHost bch Nothing def) `shouldBe` noSettings {hosts = [(bch, Nothing)]}
+      changedSettings (withNetworkHost bch (Just "https://api.haskoin.com/bch/") def) def `shouldBe` noSettings {hosts = [(bch, Nothing)]}
+
+    -- No network has a server until the user gives it one
+    it "are none when the answer for a network without a server is no server" $
+      changedSettings def (withNetworkHost btc Nothing def) `shouldBe` noSettings
 
     it "are the requests at once alone when they alone were changed" $
       changedSettings def def {configParallelRequests = 4} `shouldBe` noSettings {parallelRequests = Just 4}

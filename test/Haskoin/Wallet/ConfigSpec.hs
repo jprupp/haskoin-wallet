@@ -17,7 +17,7 @@ import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.IO as Text.IO
-import Haskoin (bch, bchTest3, btc, btcRegTest, btcTest4)
+import Haskoin (bch, bchRegTest, bchTest3, bchTest4, btc, btcRegTest, btcTest4)
 import Haskoin.Wallet.Amounts (AmountUnit (..))
 import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Config
@@ -52,10 +52,33 @@ newFileSpec =
     it "sets nothing but its version, so it reads as the default configuration, without a key hw does not know" $
       configOfText newFile `shouldBe` Right (def, [])
 
+    -- A server sees the addresses hw asks it about. The file proposes the
+    -- public server on four lines, and each is a comment.
+    it "names no server that hw asks: no network has a server until the user gives it one" $
+      (\(cfg, _) -> networkHost cfg <$> [btc, bch, btcTestnet3, btcTest4, btcRegTest, bchTest3, bchTest4, bchRegTest]) <$> configOfText newFile
+        `shouldBe` Right [Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing]
+
     -- The lines of the file that show a setting, with the # before each
-    -- one removed
-    it "shows each setting on a line that sets its default once the # before it is removed" $
-      configOfText everyDefaultSet `shouldBe` Right (def, [])
+    -- one removed. The four lines that propose the public server are no
+    -- default: without their #, hw asks the public server about these
+    -- four networks.
+    it "shows each setting on a line that sets its default once the # before it is removed, but for the public server it proposes for four networks" $
+      configOfText everyDefaultSet
+        `shouldBe` Right
+          ( def
+              { configHosts =
+                  [ (btc, Just "https://api.haskoin.com/btc/"),
+                    (bch, Just "https://api.haskoin.com/bch/"),
+                    (btcTestnet3, Nothing),
+                    (btcTest4, Just "https://api.haskoin.com/btctest4/"),
+                    (btcRegTest, Nothing),
+                    (bchTest3, Nothing),
+                    (bchTest4, Just "https://api.haskoin.com/bchtest4/"),
+                    (bchRegTest, Nothing)
+                  ]
+              },
+            []
+          )
 
 keySpec :: Spec
 keySpec =
@@ -76,9 +99,17 @@ keySpec =
       (`networkHost` btcRegTest) <$> decodeConfig "host-btcreg = \"http://localhost:3000/\"" `shouldBe` Right (Just "http://localhost:3000/")
 
     it "leaves the servers of the other networks as they were" $
-      (`networkHost` btc) <$> decodeConfig "host-btcreg = \"http://localhost:3000/\"" `shouldBe` Right (Just "https://api.haskoin.com/btc/")
+      (`networkHost` bch) <$> decodeConfig "host-bch = \"http://localhost:3001/\"\nhost-btcreg = \"http://localhost:3000/\"" `shouldBe` Right (Just "http://localhost:3001/")
 
-    it "takes the server of a network away with the word none" $
+    -- The public server has btc, and it sees the addresses hw asks about.
+    -- A user who removes the key of btc must not go on asking it.
+    it "gives no server to a network whose key the file does not have, one of the public server too" $
+      (`networkHost` btc) <$> decodeConfig "host-btcreg = \"http://localhost:3000/\"" `shouldBe` Right Nothing
+
+    it "gives a network the public server only when its key names it" $
+      (`networkHost` btc) <$> decodeConfig "host-btc = \"https://api.haskoin.com/btc/\"" `shouldBe` Right (Just "https://api.haskoin.com/btc/")
+
+    it "gives no server to a network whose key is the word none, as when the key is missing" $
       (`networkHost` btc) <$> decodeConfig "host-btc = \"none\"" `shouldBe` Right Nothing
 
     it "cannot be an address of the server that is not a text" $
@@ -749,11 +780,15 @@ version = 1
 
 # The haskoin-store server that hw asks about the chain of each network: a key
 # for each network, with the full address of its server. hw asks that address
-# as it is, and adds nothing to it. With "none", the network has no server:
-# sync and recover leave it alone. hw setconfig --host NETWORK=URL sets one.
+# as it is, and adds nothing to it. A server sees the addresses hw asks it
+# about. So a network has no server until a line here names one: sync and
+# recover leave it alone. "none" says the same as no line. hw setconfig --host
+# NETWORK=URL sets one.
 # Accepted: an address that starts with http:// or https://, or "none"
-# Default: the public server for btc, bch, btctest4 and bchtest4, and no
-# server for the others
+# Default: no server for any network. The lines below are not defaults: those
+# of btc, bch, btctest4 and bchtest4 propose the public server, which has
+# these networks. hw asks it about a network only once the line of that
+# network has no # before it.
 # host-btc = "https://api.haskoin.com/btc/"
 # host-bch = "https://api.haskoin.com/bch/"
 # host-btctest = "none"

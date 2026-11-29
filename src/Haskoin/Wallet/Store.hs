@@ -107,9 +107,10 @@ data Store = Store
 
 -- | Why a store cannot be asked about its network. The cases are told
 -- apart because sync and recover go over every network, and few users
--- have a server for them all: the public server has four of the eight,
--- and nobody serves a regtest chain to the public. A network without a
--- server is no failure, and is reported as such: the user gave it none.
+-- have a server for them all: a network has none until the user gives it
+-- one, the public server has four of the eight, and nobody serves a
+-- regtest chain to the public. A network without a server is no failure,
+-- and is reported as such: the user gave it none.
 -- A store that is down is one: its network was not looked at, and a
 -- payment there may have been missed. A server that hw could not reach
 -- at all is told apart too, because it fails the same way for every

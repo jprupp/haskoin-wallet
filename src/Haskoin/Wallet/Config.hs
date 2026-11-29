@@ -102,16 +102,24 @@
 -- without an exception is also easier to tell: the address in the file
 -- is the address hw asks.
 --
--- The public server has four of the eight networks, and they are the
--- defaults of those four ('publicHost'). The other four have no server
--- until the user gives one. A network without a server is left alone:
--- sync and recover do not look at it, and a command that needs its chain
--- is refused with the command that sets a server ('noServer'). The word
--- none in place of an address takes the server of a network away
--- ('noHostWord'). A key removed from the file would not do that for the
--- four networks of the public server, since a key the file does not have
--- takes its default. The word also lets a user ask the public server
--- about nothing at all, hidden networks too.
+-- A network has no server until the file names one. A server sees the
+-- addresses hw asks it about, so hw asks none that the user did not
+-- choose. The public server has four of the eight networks
+-- ('publicHost'), and it was their default once. A user who removed the
+-- key of a network, to ask no server about it, then went on asking the
+-- public server, and told it their addresses without knowing. So the
+-- public server is no default of hw. The setup proposes it, for each
+-- network the user chose to work with, and writes the answer in the file
+-- ("Haskoin.Wallet.Cli.Setup"). The file proposes it too, on the
+-- commented line of each of its four networks ('newConfigFile'). Nothing
+-- else does: what the file does not say is not asked.
+--
+-- A network without a server is left alone: sync and recover do not look
+-- at it, and a command that needs its chain is refused with the command
+-- that sets a server ('noServer'). The word none in place of an address
+-- says the same as no key at all ('noHostWord'). It is what setconfig
+-- writes to take a server away, and what a user writes to say so in the
+-- file.
 --
 -- = One table
 --
@@ -448,10 +456,12 @@ data SettingDefault
     DefaultEmptyTable Text
   | -- | A value for each network, for a setting that has a key for each
     -- of them. The key of the setting is then the start of those keys, as
-    -- host is of host-btc ('networkKey'). The file shows the defaults in
-    -- the words given, then a line for each network that sets its key to
-    -- its default.
-    DefaultOfNetwork Text (Network -> Value)
+    -- host is of host-btc ('networkKey'). The file says the default in
+    -- the words given, then has a line for each network that sets its key
+    -- to the value the file proposes for it. That value is not always the
+    -- default: the line of a network proposes its public server, which
+    -- hw asks only once the line is no longer a comment.
+    ProposedOfNetwork Text (Network -> Value)
 
 -- | The key of a network for a setting that has one for each: the key of
 -- the setting, a dash and the name of the network, as in host-btc
@@ -462,7 +472,7 @@ networkKey stem net = stem <> "-" <> networkName net
 -- network of a portfolio
 settingKeys :: Setting -> [Text]
 settingKeys setting = case settingDefault setting of
-  DefaultOfNetwork _ _ -> networkKey (settingKey setting) <$> portfolioNetworks
+  ProposedOfNetwork _ _ -> networkKey (settingKey setting) <$> portfolioNetworks
   _ -> [settingKey setting]
 
 -- | The settings of the file, in the order the file hw writes shows
@@ -472,9 +482,9 @@ configSettings :: [Setting]
 configSettings =
   [ Setting
       hostStem
-      "The haskoin-store server that hw asks about the chain of each network: a key for each network, with the full address of its server. hw asks that address as it is, and adds nothing to it. With \"none\", the network has no server: sync and recover leave it alone. hw setconfig --host NETWORK=URL sets one."
+      "The haskoin-store server that hw asks about the chain of each network: a key for each network, with the full address of its server. hw asks that address as it is, and adds nothing to it. A server sees the addresses hw asks it about. So a network has no server until a line here names one: sync and recover leave it alone. \"none\" says the same as no line. hw setconfig --host NETWORK=URL sets one."
       (Just ("an address that starts with http:// or https://, or " <> Text.pack (show noHostWord)))
-      (DefaultOfNetwork ("the public server for " <> Text.pack (networksText publicNetworks) <> ", and no server for the others") (Toml.Text . hostText . publicHost)),
+      (ProposedOfNetwork ("no server for any network. The lines below are not defaults: those of " <> Text.pack (networksText publicNetworks) <> " propose the public server, which has these networks. hw asks it about a network only once the line of that network has no # before it.") (Toml.Text . hostText . publicHost)),
     Setting
       defaultNetworkKey
       "The network of a command given no --network. It must be one of shown-networks. hw setconfig --network sets it."
@@ -598,6 +608,12 @@ knownKeys = versionKey : concatMap settingKeys configSettings
 -- file then sees every setting there is, and hw still takes each default
 -- from its own code, not from the file. The module header says why.
 --
+-- The servers are the one setting whose lines are not all defaults. No
+-- network has a server by default, and the line of a network that the
+-- public server has proposes its address ('publicHost'). The comment
+-- above those lines says so, since a user could take a proposed line
+-- for what hw does already.
+--
 -- setconfig adds the line of a setting below the comment that shows it
 -- ('Haskoin.Wallet.Config.TomlEdit.setTomlKey').
 newConfigFile :: Text
@@ -621,7 +637,7 @@ newConfigFile = Text.unlines (opening <> concatMap shown configSettings)
           DefaultEmptyTable meaning ->
             commentLines ("Default: " <> meaning)
               <> ["# [" <> settingKey setting <> "]"]
-          DefaultOfNetwork meaning valueOn ->
+          ProposedOfNetwork meaning valueOn ->
             commentLines ("Default: " <> meaning)
               <> ["# " <> tomlLine (networkKey (settingKey setting) net) (valueOn net) | net <- portfolioNetworks]
 
@@ -851,7 +867,7 @@ instance Default Config where
   def =
     Config
       { configDataDirectory = "",
-        configHosts = [(net, publicHost net) | net <- portfolioNetworks],
+        configHosts = [(net, Nothing) | net <- portfolioNetworks],
         configGap = 20,
         configParallelRequests = 1,
         configDefaultNetwork = btc,
@@ -895,8 +911,11 @@ withNetworkHost net host cfg =
 publicNetworks :: [Network]
 publicNetworks = [btc, bch, btcTest4, bchTest4]
 
--- | The address of the public server of a network, which is the default
--- of its key, or Nothing for a network the public server does not have
+-- | The address of the public server of a network, or Nothing for a
+-- network the public server does not have. It is no default: a network
+-- has no server until the file names one. It is what the setup proposes
+-- for a network the user chose, and what the commented line of the
+-- network proposes in the file hw writes.
 publicHost :: Network -> Maybe Text
 publicHost net
   | net `elem` publicNetworks = Just ("https://api.haskoin.com/" <> networkName net <> "/")

@@ -37,7 +37,7 @@ import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.BestBlock
 import Haskoin.Wallet.Database.Coin
-import Haskoin.Wallet.Config (Config (..), networkHost)
+import Haskoin.Wallet.Config (Config (..), networkHost, withNetworkHost)
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
@@ -63,7 +63,10 @@ answering asked yeses = answeringWith $ \found -> liftIO $ do
 
 spec :: Spec
 spec = do
-  let cfg = def :: Config
+  -- btc at the public server, as the setup proposes. A message about the
+  -- store of btc names that address. The tests hand sync a store of
+  -- their own, so nothing is asked there.
+  let cfg = withNetworkHost btc (Just "https://api.haskoin.com/btc/") def
       -- A store that reports every address used, as one that lies does
       everyAddressUsed = (toStore emptyStore) {storeBalances = \addrs -> return [Store.Balance addr 1000 0 1 1 1000 | addr <- addrs]}
       -- Portfolio 0 of the test wallet on Bitcoin, its pool there, with the

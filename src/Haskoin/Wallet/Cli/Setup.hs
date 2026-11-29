@@ -5,8 +5,8 @@
 -- when the data directory has no configuration file, and the file it
 -- writes from the answers.
 --
--- hw needs three choices that it cannot make well for its user. They are
--- the networks to show, the default network and the default type of
+-- hw needs a few choices that it cannot make well for its user. Three
+-- are the networks to show, the default network and the default type of
 -- address ("Haskoin.Wallet.Config"). hw used to write a file of defaults
 -- the first time any command ran. A user then found out about these
 -- settings only by reading the documentation, often after receiving on a
@@ -40,12 +40,28 @@
 -- next ('nextSteps'): newportfolio, for a new mnemonic or for one the
 -- user has already.
 --
--- The setup does not ask for the server of a network. The public server
--- has the networks most users choose, and it is their default. A user
--- who chose a network it does not have, a regtest chain for instance,
--- would otherwise have a wallet that asks no server about that network,
--- and learn it at the first sync. So the steps then name the command
--- that gives the network its server.
+-- = The server of each network
+--
+-- The last questions ask for the server of each network the user chose
+-- to work with ('Haskoin.Wallet.Cli.Question.Settings.hostEntry'). A
+-- server sees the addresses hw asks it about, so which server hw asks is
+-- the choice of the user, and hw has no default for it: a network that
+-- the configuration file does not give a server has none
+-- ("Haskoin.Wallet.Config"). The setup is where hw proposes the public
+-- server, for the networks it has: Enter takes it, and the setup writes
+-- the address in the file, where the user can see which server hw asks.
+-- A network the user did not choose is not asked about, and has no
+-- server.
+--
+-- So the number of questions follows the networks chosen: four, and one
+-- for each network. A script knows that number, since it answers the
+-- first question.
+--
+-- A chosen network may end without a server: one the public server does
+-- not have, a regtest chain for instance, when the user pressed Enter.
+-- hw then asks no server about it, and the user would learn it at the
+-- first sync. So the steps then name the command that gives the network
+-- its server.
 module Haskoin.Wallet.Cli.Setup
   ( -- * Running the setup
     needsSetup,
@@ -65,15 +81,16 @@ where
 import Control.Monad.Except (ExceptT, runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Data.Default (def)
-import Data.Maybe (isNothing, maybeToList)
+import Control.Monad (zipWithM)
+import Data.Maybe (maybeToList)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin (Network)
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (hwLine, metavarWord, optionWord)
 import Haskoin.Wallet.Cli.PrettyPrinter.Config (keyRowsDoc)
 import Haskoin.Wallet.Cli.PrettyPrinter.NextSteps (stepsPrinter)
-import Haskoin.Wallet.Cli.Question (Asking, askOne, askSeveral, askingHere, say)
-import Haskoin.Wallet.Cli.Question.Settings (defaultNetworkQuestion, defaultTypeQuestion, journalQuestion, networksQuestion)
+import Haskoin.Wallet.Cli.Question (Asking, askEntry, askOne, askSeveral, askingHere, say)
+import Haskoin.Wallet.Cli.Question.Settings (defaultNetworkQuestion, defaultTypeQuestion, hostEntry, journalQuestion, networksQuestion)
 import Haskoin.Wallet.Cli.Style (Style (..), outputOf, putDoc)
 import Haskoin.Wallet.Cli.Wrap (dieWith)
 import Haskoin.Wallet.Config
@@ -94,7 +111,7 @@ needsSetup = do
   args <- getArgs
   if null args then not <$> (hasConfigFile =<< hwDataDirectory) else return False
 
--- | Run the setup: ask the four questions, write the configuration file
+-- | Run the setup: ask the questions, write the configuration file
 -- of ~\/.hw from the answers, and say where it is and how to change it
 -- later. A setup that is cancelled, or that fails, writes nothing and
 -- ends hw as a failure.
@@ -124,9 +141,12 @@ setupMain = do
       output <- outputOf stdout
       putDoc stdout output (doneDoc file (journalFile def {configDataDirectory = dir}) choices)
 
--- | Ask the four questions, in the way given, and give what the user
--- chose. The default network is asked among the networks just chosen,
--- since it must be one hw shows.
+-- | Ask the questions, in the way given, and give what the user chose.
+-- The default network is asked among the networks just chosen, since it
+-- must be one hw shows. The server of each network chosen is asked last,
+-- in the order of the networks. Its question starts on the public
+-- server of the network, which Enter takes, or on no server for a
+-- network the public server does not have.
 askChoices :: Asking -> ExceptT String IO Choices
 askChoices asking = do
   say asking introDoc
@@ -134,16 +154,17 @@ askChoices asking = do
   defaultNetwork <- askOne asking 2 (defaultNetworkQuestion shown)
   defaultType <- askOne asking 3 defaultTypeQuestion
   journal <- askOne asking 4 journalQuestion
+  hosts <- zipWithM (\number net -> (,) net <$> askEntry asking number (hostEntry net (publicHost net))) [5 ..] shown
   -- A line between the last answer and what the setup wrote
   say asking mempty
-  return (Choices shown defaultNetwork defaultType journal)
+  return (Choices shown defaultNetwork defaultType journal hosts)
 
 -- | What the setup says before its first question
 introDoc :: Doc Style
 introDoc =
   vsep
     [ annotate Title "Welcome to hw.",
-      fillSep (pretty <$> Text.words "hw has no configuration file yet. Four questions set it up, and you can change every answer later.")
+      fillSep (pretty <$> Text.words "hw has no configuration file yet. A few questions set it up, and you can change every answer later.")
     ]
 
 {- What the user chose -}
@@ -158,19 +179,25 @@ data Choices = Choices
     -- | The default type of address
     chosenType :: !AccountKind,
     -- | Whether hw keeps a journal for ledger
-    chosenJournal :: !Bool
+    chosenJournal :: !Bool,
+    -- | The server of each network shown, in their order: its address,
+    -- or Nothing for a network the user gave no server
+    chosenHosts :: ![(Network, Maybe Text)]
   }
   deriving (Eq, Show)
 
 -- | The keys of the configuration file the choices set, with their
--- values, in the order the file shows them
+-- values, in the order the file shows them. Every answer is written, the
+-- one that is the default of hw too: no journal, and no server for a
+-- network. The file then says what the user answered.
 choiceKeys :: Choices -> [(Text, Toml.Value)]
 choiceKeys choices =
-  [ (defaultNetworkKey, Toml.Text (networkName choices.chosenNetwork)),
-    (shownNetworksKey, Toml.List (Toml.Text . networkName <$> choices.chosenShown)),
-    (defaultTypeKey, Toml.Text (kindName choices.chosenType)),
-    (journalKey, Toml.Bool choices.chosenJournal)
-  ]
+  [(hostKey net, Toml.Text (hostText host)) | (net, host) <- choices.chosenHosts]
+    <> [ (defaultNetworkKey, Toml.Text (networkName choices.chosenNetwork)),
+         (shownNetworksKey, Toml.List (Toml.Text . networkName <$> choices.chosenShown)),
+         (defaultTypeKey, Toml.Text (kindName choices.chosenType)),
+         (journalKey, Toml.Bool choices.chosenJournal)
+       ]
 
 -- | The choices as the setup shows them once they are written: each key
 -- of the file with its value, as setconfig and showconfig show them
@@ -181,6 +208,7 @@ choiceRows choices =
     (defaultTypeKey, kindName choices.chosenType),
     (journalKey, tomlValue (Toml.Bool choices.chosenJournal))
   ]
+    <> [(hostKey net, hostText host) | (net, host) <- choices.chosenHosts]
 
 -- | What the setup says once the file is written: where it is, what it
 -- sets, where the journal will be when the user asked for one
@@ -207,7 +235,7 @@ doneDoc file journal choices =
                <> plain "or edit that file. It lists every setting of hw, with its default.",
            mempty
          ]
-      <> maybeToList (stepsPrinter (nextSteps choices.chosenShown))
+      <> maybeToList (stepsPrinter (nextSteps [net | (net, Nothing) <- choices.chosenHosts]))
   where
     -- The words of a sentence, which the line breaks between
     plain :: Text -> [Doc Style]
@@ -222,8 +250,8 @@ journalNote journal =
   "Your next command writes the journal for ledger to" <+> annotate UserText (pretty journal)
 
 -- | What to run once hw is set up, for a user who chose to see the
--- networks given: each step with what it does and its command, as the
--- commands of a payment show their next steps.
+-- networks given and gave them no server: each step with what it does
+-- and its command, as the commands of a payment show their next steps.
 --
 -- A new user has no wallet, and no command but newportfolio works
 -- without one. So the setup names it, in its two forms: a new mnemonic,
@@ -232,21 +260,19 @@ journalNote journal =
 -- hw opens it.
 --
 -- Between the two comes a step for each network shown that has no
--- server: those the public server does not have
--- ('Haskoin.Wallet.Config.publicHost'). The user chose to work with such
--- a network, and hw asks no server about it until it has one. The address
--- is for the user to fill in: URL stands for it. A user who chose
--- networks of the public server alone, as most do, has no such step.
+-- server. The user chose to work with such a network, and hw asks no
+-- server about it until it has one. The address is for the user to fill
+-- in: URL stands for it. A user who gave each network a server, as most
+-- do with Enter, has no such step.
 nextSteps :: [Network] -> [(String, Doc Style)]
-nextSteps shown =
+nextSteps withoutServer =
   [ ("Next, create a wallet, with a new mnemonic to write down", hwLine "newportfolio" []),
     ("Or create the wallet of a mnemonic you have already", hwLine "newportfolio" [optionWord "--existing"])
   ]
-    <> [ ( "The public server has no " <> name <> ". To sync it, name your own haskoin-store",
+    <> [ ( name <> " has no server. To sync it, name its haskoin-store",
            hwLine "setconfig" [optionWord "--host", pretty name <> "=" <> metavarWord "URL"]
          )
-         | net <- shown,
-           isNothing (publicHost net),
+         | net <- withoutServer,
            let name = Text.unpack (networkName net)
        ]
     <> [("To see what else hw does", hsep ["hw", optionWord "--help"])]

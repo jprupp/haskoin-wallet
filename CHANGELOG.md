@@ -43,6 +43,10 @@ commands and options have new names, so read
   your own is now named with `hw setconfig --host btc=URL`, with the full
   address of the haskoin-store of that network: `hw` no longer adds the name
   of the network to it.
+- **`hw` asks no server that the configuration file does not name.** The
+  public server is no longer a default. The setup proposes it for the
+  networks you choose. A network without a key has no server, and `sync` and
+  `recover` leave it alone.
 - **The test networks are hidden.** Show one before you use it, as in
   `hw setconfig --show-network btctest4`.
 - **A passphrase with accents is now normalized**, as BIP39 asks. A wallet
@@ -115,9 +119,9 @@ Wallets and portfolios:
 - **`label` describes a portfolio or a wallet, and labels transactions.** The
   prepare commands take `--label`.
 - **A setup on the first run.** Plain `hw` asks which networks to show, the
-  default network, the default type of address and whether to keep a journal
-  for ledger, and writes the configuration file from the answers. A command
-  run before it is refused.
+  default network, the default type of address, whether to keep a journal
+  for ledger and which server to ask about each network chosen. It writes the
+  configuration file from the answers. A command run before it is refused.
 - **The configuration file is now TOML**, so that it can hold comments. It
   lists every setting as a comment, with its values and its default.
   `setconfig` changes a value in place and keeps the rest of the file.
@@ -277,9 +281,9 @@ Using `hw`:
   and so on replace `host`. Each holds the full address of the haskoin-store
   of its network, which `hw` asks as it is, so a haskoin-store needs no proxy
   in front of it. `setconfig --host NETWORK=URL` sets one, and `none` leaves
-  a network without a server. The defaults are the public server for `btc`,
-  `bch`, `btctest4` and `bchtest4`. `sync` refuses a store of another network
-  than the one it asks about.
+  a network without a server. A network has no server until the file names
+  one, so no server sees an address that you did not choose to ask it about.
+  `sync` refuses a store of another network than the one it asks about.
 - **`hw` needs a haskoin-store of version 2.0.0.** It supports no older
   server. It talks to the server in JSON, the one format that the server
   answers in, so `hw` 0.9 does not work with such a server.

@@ -25,8 +25,13 @@
 -- ('changedSettings'), and setconfig then runs as if they were typed.
 -- Only a setting whose answer differs from the configuration is written.
 -- A key that the file leaves to its default stays out of the file, and
--- keeps following the default of hw: the address of the public server
--- of a network, for instance, should a later hw change it.
+-- keeps following the default of hw, should a later hw change it.
+--
+-- The server of a network starts on what hw has now too, which is no
+-- server for a network the file does not name. The question says where
+-- the public server of the network is, for the user to type, and does not
+-- start on it: Enter must change nothing, least of all which server
+-- learns the addresses of the wallet.
 --
 -- The table journal-accounts has no question: its lines are written in
 -- the file, one for each tag.

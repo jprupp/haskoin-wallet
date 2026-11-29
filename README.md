@@ -149,13 +149,13 @@ The examples in this README write `ADDRESS`, `NOSIGHASH`, `TXID`, `HASH` and
 
 ### Set up `hw`
 
-The first time, run `hw` alone, without a command. It asks four questions,
+The first time, run `hw` alone, without a command. It asks a few questions,
 and explains each one before it asks:
 
 ```console
 $ hw
 Welcome to hw.
-hw has no configuration file yet. Four questions set it up, and you can change
+hw has no configuration file yet. A few questions set it up, and you can change
 every answer later.
 
 1. Which networks do you work with?
@@ -163,7 +163,8 @@ every answer later.
    A wallet of hw has accounts on eight networks: Bitcoin, Bitcoin Cash, and
    three test networks of each. hw shows the networks you check here, and hides
    the others. A hidden network is left out of every answer, and no command can
-   name it. It is not lost. hw keeps it up to date, and you can show it later.
+   name it. It is not lost. hw keeps it up to date when it has a server, and you
+   can show it later.
 
   > [x] btc       Bitcoin
     [x] bch       Bitcoin Cash
@@ -179,7 +180,7 @@ every answer later.
 
 The arrow keys move the `>`. Space checks or unchecks the network under it,
 and Enter confirms. The next three questions are lists: move to a row and
-press Enter.
+press Enter. The questions after them are lines to type.
 
 | Question | What it sets | If you only press Enter |
 |---|---|---|
@@ -187,13 +188,40 @@ press Enter.
 | Which network is the default? | The network that a command uses when you give no `--network` | `btc` |
 | Which type of address is the default? | The type of address that a command uses when you give no `--type` | `bip44` |
 | Should `hw` keep a journal for ledger, the accounting program? | Whether `hw` keeps a [journal of your transactions](#a-journal-kept-up-to-date) up to date | `no` |
+| Which server does `hw` ask about `btc`? Then the same for each other network you chose. | The [server of that network](#a-server-for-each-network) | The public server, for a network it has. No server for the others. |
 
-The last question is for people who keep accounts. [ledger] is a free
+The fourth question is for people who keep accounts. [ledger] is a free
 command-line accounting program. It keeps double-entry books in a text file,
 the journal. Its reports say what each account holds, what you earned and
 what you spent. If you answer `yes`, `hw` writes your transactions to such a
 journal and keeps it up to date. Answer `no` if you are not sure.
 [`setconfig --journal`](#hw-setconfig) turns the journal on later.
+
+The last questions ask which server `hw` asks about each network you chose.
+`hw` does not download the chain. It asks a haskoin-store server which
+transactions paid your addresses, so that server sees your addresses. This
+is why `hw` asks you, and has no server of its own choice: it asks a server
+about a network only when the configuration file names that server. The
+answer is a line to type:
+
+```console
+5. Which server does hw ask about btc?
+
+   hw asks a haskoin-store server which transactions paid your addresses on btc,
+   and sends your transactions through it. The server sees the addresses hw asks
+   about. Type the full address of the haskoin-store of btc: hw asks that
+   address as it is, and adds nothing to it. The public server of btc is
+   https://api.haskoin.com/btc/. Type none for no server: sync then leaves btc
+   alone.
+
+Server of btc, or none [https://api.haskoin.com/btc/] 
+```
+
+Press Enter to use the public server, which is between the brackets. Type
+the address of your own haskoin-store if you run one, or `none`. The public
+server has `btc`, `bch`, `btctest4` and `bchtest4`. For another network, the
+brackets hold `none`. A network you did not choose gets no question and no
+server.
 
 `hw` then writes your answers to its configuration file, and says so. Here
 the answer to the third question was `bip84`:
@@ -204,6 +232,8 @@ shown-networks : btc, bch
 default-network: btc
 default-type   : bip84
 journal        : false
+host-btc       : https://api.haskoin.com/btc/
+host-bch       : https://api.haskoin.com/bch/
 
 To change them later, run hw setconfig, or edit that file. It lists every
 setting of hw, with its default.
@@ -723,18 +753,24 @@ deprecated the network and will remove it. `hw` will remove it then. Test on
 `btctest4` instead. The testnet3 of Bitcoin Cash, `bchtest3`, is not
 deprecated: Bitcoin Cash Node still runs it.
 
-A hidden network is not disabled. `hw` still keeps it up to date:
+A hidden network is not disabled. `hw` still keeps it up to date when it has
+a [server](#a-server-for-each-network):
 
 | What `hw` does | On a shown network | On a hidden network |
 |---|---|---|
-| `sync` and `recover` work on it | Yes | Yes |
+| `sync` and `recover` work on it, when it has a server | Yes | Yes |
 | The status line of `sync` and `recover` names it | Yes | Yes |
 | The answers of the commands show it | Yes | No |
 | `--network` can name it | Yes | No |
 
-`sync` updates the hidden networks with the others, and `recover` still finds
-a portfolio that was paid on one of them. So a network is ready the day you
-show it, with nothing to catch up on. The status line names every network,
+`sync` updates a hidden network that has a server with the others, and
+`recover` still finds a portfolio that was paid on it. So that network is
+ready the day you show it, with nothing to catch up on. A network has a
+server only when you gave it one. The setup asks for the servers of the
+networks you choose there, so a network that was hidden from the start has
+none: `hw` asks no server about it, and does not look for funds on it. A
+network that you hide later keeps its server. The status line names every
+network that `hw` works on,
 since it tells what you are waiting for. Everything else leaves the hidden
 networks out. A listing has no section for them, `portfolios` has no line for
 them, and `sync` and `recover` do not say what they synced or found there,
@@ -748,7 +784,8 @@ hidden network. [`portfolios`](#hw-portfolios) writes
 on hidden networks only, and `no addresses yet` for a portfolio that has none
 at all. [`recover`](#hw-recover) runs once, and its answer is where you learn
 what a mnemonic holds. So it names the hidden networks that each portfolio is
-used on, and gives the command that shows them.
+used on, and gives the command that shows them. It can name only a hidden
+network that has a server.
 
 [`setconfig`](#hw-setconfig) shows and hides networks, so that you do not
 have to edit the configuration file:
@@ -2425,14 +2462,19 @@ script, --yes answers this question.`
 | Replace the `--input` file | `signtx`, `signsweep` | `--yes`, or `--output` to write the signed file elsewhere |
 
 **The setup reads its answers on the input.** When the input is not a
-terminal, the [setup](#the-setup) reads the answers to its four questions
-from it, one on each line. So a script that installs `hw` writes four lines.
-An empty line takes the default of its question:
+terminal, the [setup](#the-setup) reads the answers to its questions from
+it, one on each line: four lines, then the server of each network that the
+first line chose. So a script that installs `hw` with two networks writes six
+lines. An empty line takes the default of its question, which is the public
+server for a network it has:
 
 ```console
-printf '%s\n' 'btc bch' btc bip84 yes | hw   # the networks, the default network, the default type, a journal for ledger
-printf '\n\n\n\n' | hw                        # btc and bch, btc, bip44, no journal
+printf '%s\n' 'btc bch' btc bip84 yes '' none | hw   # the networks, the default network, the default type, a journal for ledger, the public server for btc, no server for bch
+printf '\n\n\n\n\n\n' | hw                          # btc and bch, btc, bip44, no journal, the public server for both
+printf '%s\n' btcreg '' '' '' http://localhost:3000/ | hw   # one network, at a server of your own
 ```
+
+A setup whose input ends before the last answer writes nothing.
 
 A script can also write `~/.hw/config.toml` itself, with the keys it wants.
 `hw` is set up as soon as that file is there.
@@ -2809,18 +2851,30 @@ hw recover --portfolio-gap 20
 ```
 
 `recover` checks the portfolios in order from `portfolio0`. For each one, it
-asks the server about the receiving addresses of every account: on every
-network, the test networks included, and of both types of address. When any
+asks the servers about the receiving addresses of every account: on every
+network that has [a server](#a-server-for-each-network), and of both types of
+address. When any
 account of a portfolio was ever paid, it creates the whole portfolio, with
 every account, and syncs it. It finds whole portfolios rather than single
 accounts, so the wallet it brings back is ready on every network, like a new
 wallet.
 
-The search covers every network, whatever `default-network` says. A mnemonic
-often has funds on both chains: every mnemonic that held Bitcoin before the
-fork of 2017 does. A search of one network would miss the other.
+The search covers every network that has a server, whatever
+`default-network` says. A mnemonic often has funds on both chains: every
+mnemonic that held Bitcoin before the fork of 2017 does. A search of one
+network would miss the other.
 
-The search covers the [hidden networks](#shown-and-hidden-networks) too.
+`recover` asks nothing about a network without a server, so it cannot find
+funds there. A network has a server only when you gave it one: in the setup,
+for the networks you chose, or with
+[`setconfig --host`](#hw-setconfig). So before you run `recover`, give a
+server to each network that the mnemonic may have been used on.
+[`showconfig --host`](#hw-showconfig) shows the servers of the networks that
+`hw` shows. `recover` names the shown networks without a server. It says
+nothing of a hidden network without a server.
+
+The search covers the [hidden networks](#shown-and-hidden-networks) that
+have a server too.
 `recover` still finds, creates and syncs a portfolio that was paid on a hidden
 network only. The answer does not name the hidden networks as searched. It
 reports no sync and no funds on them. It does not say when the server of one
@@ -2904,10 +2958,11 @@ of `hw` with a wallet that holds such accounts.
 >   `recover` then says that no portfolio was paid, and to check the
 >   passphrase. Nothing is created, so run `recover` again.
 > - **A network without a server is named, and is no error.** Each network
->   has [a server of its own](#a-server-for-each-network), and a network may
->   have none. The public server has no regtest chain, for example. `recover`
->   names those networks in one line, with the command that gives a network
->   its server, and searches the others.
+>   has [a server of its own](#a-server-for-each-network), and has none until
+>   you give it one. `recover` names the shown networks without a server in
+>   one line, with the command that gives a network its server, and searches
+>   the others. It does not search a network without a server, shown or
+>   hidden, and finds no funds there.
 > - **A network whose server is down is an error.** `recover` says so,
 >   searches the other networks, then exits with an error. It cannot find a
 >   portfolio that was paid on that network only. Run `recover` again once the
@@ -3840,7 +3895,7 @@ have to edit it. It works in two ways:
 
 - **Without an option, it asks.** `hw setconfig` asks one question for each
   setting of `hw`, and one for the server of each network that `hw` shows, as
-  the [setup](#set-up-hw) asks its four. Use it to see what `hw` can be told,
+  the [setup](#set-up-hw) asks its own. Use it to see what `hw` can be told,
   and to change several settings at once.
 - **With options, it writes what they say.** Use them in a script, or to
   change one setting that you know. Four settings have no option: the two
@@ -3861,7 +3916,8 @@ it. hw writes what you changed after the last question.
    A wallet of hw has accounts on eight networks: Bitcoin, Bitcoin Cash, and
    three test networks of each. hw shows the networks you check here, and hides
    the others. A hidden network is left out of every answer, and no command can
-   name it. It is not lost. hw keeps it up to date, and you can show it later.
+   name it. It is not lost. hw keeps it up to date when it has a server, and you
+   can show it later.
 
   > [x] btc       Bitcoin
     [x] bch       Bitcoin Cash
@@ -3898,6 +3954,13 @@ question is about `btc` and the eleventh about `bch`:
 
 Server of btc, or none [https://api.haskoin.com/btc/] 
 ```
+
+The brackets hold the server that `hw` has now, and Enter keeps it. For a
+network without a server, they hold `none`, also when the public server has
+that network: a network that you have just checked in the first question
+has no server yet. The question gives the address of the public server, for
+you to type if you want it. `setconfig` never takes it by itself, since Enter
+must change nothing.
 
 The last two questions follow the servers, so their numbers depend on how
 many networks `hw` shows:
@@ -3990,6 +4053,17 @@ shown-networks: btc, bch, btctest4
 Written to /home/you/.hw/config.toml
 ```
 
+A network that you show has no server until you give it one, so `sync` does
+not look at it yet. Give it its server with `--host`, in the same command if
+you like:
+
+```console
+$ hw setconfig --show-network btctest4 --host btctest4=https://api.haskoin.com/btctest4/
+shown-networks: btc, bch, btctest4
+host-btctest4 : https://api.haskoin.com/btctest4/
+Written to /home/you/.hw/config.toml
+```
+
 `--journal` makes `hw` keep a journal of your transactions for [ledger], the
 command-line accounting program. `hw` writes the journal again after each
 command that changes it. `--no-journal` turns the journal off, and `hw` removes
@@ -4008,8 +4082,8 @@ hw now keeps a journal for ledger at /home/you/.hw/portfolios.ledger
 the haskoin-store of that network answers. `hw` asks that address as it is.
 The word `none` in place of the address leaves the network without a server.
 You can give the option several times, once for each network, and also for a
-hidden network, since `sync` works on those too. The answer gives each key
-it wrote:
+hidden network, since `sync` works on a hidden network that has a server. The
+answer gives each key it wrote:
 
 ```console
 $ hw setconfig --host btcreg=http://localhost:3000/ --host bchreg=none
@@ -4049,11 +4123,14 @@ sections say what each setting does:
 >   [the configuration file](#the-configuration-file).
 > - **Without a terminal, the questions are lines to type.** `hw` then reads
 >   its answers from its input, one on each line, as the
->   [setup](#the-setup) reads its four. An empty line keeps the value in
+>   [setup](#the-setup) reads its own. An empty line keeps the value in
 >   brackets. `y` and `n` answer a question of yes and no. After three answers
 >   to one question that it cannot accept, `hw` stops and writes nothing.
 >   The number of lines depends on the networks shown, so a script sets the
 >   settings with the options instead.
+> - **A network has no server until you set one.** `hw` asks a server about
+>   a network only when the configuration file names it. Enter on a question
+>   keeps `none`, and `setconfig` never chooses the public server for you.
 > - **The questions ask about the servers of the shown networks only.** A
 >   hidden network keeps its server. `--host` changes it.
 > - **A server must be a web address.** `--host`, the questions and the
@@ -4178,9 +4255,9 @@ $ hw showconfig --portfolio --json
 >   shows the value that `hw` works with: the value of the key, or else the
 >   default that the [configuration table](#configuration) gives.
 > - **`--host` shows the servers of the shown networks only.** A hidden
->   network has a server too, and `sync` asks it. Its key is in
->   [the configuration file](#the-configuration-file), or takes the default
->   that [A server for each network](#a-server-for-each-network) lists.
+>   network may have a server too, and `sync` then asks it. Its key is in
+>   [the configuration file](#the-configuration-file). A network whose key
+>   is not in the file has no server.
 > - **A database without a wallet has no active portfolio.** `showconfig`
 >   says so, and how to make one, and does not fail: `There is no wallet yet:
 >   newportfolio makes one, and recover or importwallet bring one back.`
@@ -4392,10 +4469,10 @@ each network, and a payment may arrive on any of them. So `sync` also sees a
 payment to a portfolio that you are not working in. `--network` syncs one
 network only.
 
-`sync` also works on the [hidden networks](#shown-and-hidden-networks), so that
-a network is up to date the day you show it. Its answer leaves them out: it
-shows nothing for a hidden network, and does not say that the server of one is
-down or missing.
+`sync` also works on a [hidden network](#shown-and-hidden-networks) that has
+a server, so that the network is up to date the day you show it. Its answer
+leaves the hidden networks out: it shows nothing for a hidden network, and
+does not say that the server of one is down or missing.
 
 `sync` also looks for used addresses that an account does not have yet.
 Another wallet of the same mnemonic may have used them, or someone who derives
@@ -4529,10 +4606,10 @@ and is gone when `sync` ends, so scripts never see it.
 > **Good to know**
 >
 > - **A network without a server is no error.** Each network has
->   [a server of its own](#a-server-for-each-network), and a network may have
->   none. The public server has no regtest chain, for example. `sync` names
->   those networks in one line, with the command that gives a network its
->   server, and syncs the others.
+>   [a server of its own](#a-server-for-each-network), and has none until you
+>   give it one. `sync` names the shown networks without a server in one
+>   line, with the command that gives a network its server, and syncs the
+>   others.
 > - **An address with no haskoin-store behind it is an error.** When the
 >   server of a network answers `404 Not Found`, `sync` leaves out that
 >   network and says so, with the key to check. That is what a mistyped
@@ -4552,7 +4629,7 @@ and is gone when `sync` ends, so scripts never see it.
 >   asked not to hear about that network. `sync` updates it the next time its
 >   server answers.
 > - **`sync --network` refuses a hidden network.** Show the network first.
->   `sync` without the option already syncs it.
+>   `sync` without the option already syncs it, when it has a server.
 > - **A server that `hw` cannot reach is down for every network it has.** When
 >   the connection fails or times out, or its TLS handshake fails, `sync`
 >   checks no other network whose address names the same server: the same
@@ -10305,9 +10382,9 @@ The settings of `config.toml` are:
 
 | Key | Default | What it sets |
 |---|---|---|
-| `host-btc`, `host-bch` and one such key for each network | The public server for `btc`, `bch`, `btctest4` and `bchtest4`, and `"none"` for the others | The [server of each network](#a-server-for-each-network): the full address of the haskoin-store of that network, or `"none"` for no server |
+| `host-btc`, `host-bch` and one such key for each network | `"none"`: no server | The [server of each network](#a-server-for-each-network): the full address of the haskoin-store of that network, or `"none"` for no server. `hw` asks a server only when its key names it. The setup proposes the public server for the networks you choose. |
 | `default-network` | `btc` | The network that a command uses when you give no `--network`. It must be one of `shown-networks`. |
-| `shown-networks` | `["btc", "bch"]` | The [networks `hw` shows](#shown-and-hidden-networks). `hw` hides the others: it leaves them out of every answer, and refuses them as a `--network`. `sync` and `recover` still work on them. |
+| `shown-networks` | `["btc", "bch"]` | The [networks `hw` shows](#shown-and-hidden-networks). `hw` hides the others: it leaves them out of every answer, and refuses them as a `--network`. `sync` and `recover` still work on those that have a server. |
 | `default-type` | `bip44` | The type of address that a command uses when you give no `--type`: `bip44` or `bip84`. The networks of Bitcoin Cash use `bip44` whatever this key says. |
 | `unit` | `btc` | The unit of the amounts when you give no `--unit`: `btc`, `bch`, `bit` or `sat`. `btc` and `bch` both stand for [whole coins](#amounts), on every network. |
 | `listing-view` | `compact` | The [view of a listing](#listings) when you give no `--compact`, `--verbose` or `--tabular`: `compact`, `verbose` or `tabular` |
@@ -10368,13 +10445,15 @@ With a file that has no key `shown-networks`, `hw` shows `btc` and `bch`.
 
 ### The setup
 
-The setup is four questions that create the configuration file. Run `hw`
+The setup is a few questions that create the configuration file: four, and
+one more for each network you choose. Run `hw`
 alone, without a command. It runs the setup when `~/.hw/config.toml` does not
 exist. [Set up `hw`](#set-up-hw) shows the first question on the screen.
 
 `hw` needs the configuration file before it runs a command. The file says
-which networks `hw` shows, and which network and type of address a command
-uses when no option says it. These are your choices, so `hw` asks for them.
+which networks `hw` shows, which network and type of address a command
+uses when no option says it, and which server `hw` asks about each network.
+These are your choices, so `hw` asks for them.
 It does not write a file of defaults without telling you.
 
 | Question | Key it sets | What you choose |
@@ -10383,9 +10462,20 @@ It does not write a file of defaults without telling you.
 | Which network is the default? | `default-network` | One of the networks you just chose. The default is the first of them. |
 | Which type of address is the default? | `default-type` | `bip44` or `bip84`. The default is `bip44`. |
 | Should `hw` keep a journal for ledger, the accounting program? | `journal` | `no` or `yes`. The default is `no`. |
+| Which server does `hw` ask about `btc`? Then the same for each other network you chose, in their order. | `host-btc`, and the key of each network you chose | The address of a haskoin-store, or `none`. The default is the public server for `btc`, `bch`, `btctest4` and `bchtest4`, and `none` for the other networks. |
 
-**On a terminal, each question is a menu.** The `>` starts on the first row,
-which is the default. These keys work in the menu:
+**The servers are asked because a server sees your addresses.** `hw` asks a
+server which transactions paid your addresses. So which server learns them
+is your choice, and `hw` makes none for you: it asks a server about a network
+only when the configuration file names that server. The setup is where `hw`
+proposes the public server. Press Enter to take it, type the address of your
+own haskoin-store, or type `none`. The setup asks about the networks you
+chose only. The other networks get no server, so `hw` asks nothing about
+them. [A server for each network](#a-server-for-each-network) tells the
+rest.
+
+**On a terminal, each of the first four questions is a menu.** The `>` starts
+on the first row, which is the default. These keys work in the menu:
 
 | Key | What it does |
 |---|---|
@@ -10396,7 +10486,9 @@ which is the default. These keys work in the menu:
 
 The first question needs at least one network checked. Once you confirm,
 `hw` replaces the menu with your answer, so the screen keeps the four
-questions and what you chose.
+questions and what you chose. The server of a network is a line to type, on
+a terminal too: the address in brackets is the one `hw` proposes, and Enter
+alone takes it. Ctrl-D leaves the setup there, as it does in a menu.
 
 **Elsewhere, each question is a line to type.** When the input or the error
 output of `hw` is not a terminal, `hw` cannot read single keys. It then asks
@@ -10407,6 +10499,8 @@ Networks to show, separated by spaces [btc bch]
 Default network: btc or bch [btc] 
 Default type of address: bip44 or bip84 [bip44] 
 Keep a journal for ledger: no or yes [no] 
+Server of btc, or none [https://api.haskoin.com/btc/] 
+Server of bch, or none [https://api.haskoin.com/bch/] 
 ```
 
 An empty line takes the default. An answer can be in capitals or in small
@@ -10416,7 +10510,8 @@ third answer it cannot accept, the setup stops and says that nothing was
 written. [Scripts](#scripts) shows how a script answers.
 
 **What the setup writes.** The setup writes `~/.hw/config.toml` with the four
-keys set, and every other setting as a comment, as
+keys set and the key of the server of each network you chose, and every other
+setting as a comment, as
 [The configuration file](#the-configuration-file) explains. It creates
 `~/.hw` when needed, and it writes nothing else. If you asked for a journal,
 your next command writes it, whatever the command. If you leave the setup, if
@@ -10424,12 +10519,14 @@ its input ends before the last answer, or if it stops after three answers it
 cannot accept, it writes nothing and `hw` exits with 1.
 
 **What the setup says at the end.** The setup prints the path of the file it
-wrote and the four keys it set, on the standard output. If you asked for a
+wrote and the keys it set, on the standard output. If you asked for a
 journal, it says where the journal will be, so that you can include it in a
 journal of your own:
 
 ```console
 journal        : true
+host-btc       : https://api.haskoin.com/btc/
+host-bch       : https://api.haskoin.com/bch/
 Your next command writes the journal for ledger to /home/you/.hw/portfolios.ledger
 ```
 
@@ -10439,14 +10536,14 @@ mnemonic, and `newportfolio --existing`, which creates the wallet of a
 mnemonic you already have. The setup creates no wallet itself. A mnemonic is
 a secret to write down with care, and that is a step of its own.
 
-The setup does not ask for a server. The public server has `btc`, `bch`,
-`btctest4` and `bchtest4`, and `hw` asks it about them by default. When you
-chose a network that the public server does not have, the setup gives one
-more command to run, which names
-[a server for that network](#a-server-for-each-network):
+When a network you chose ends the setup without a server, the setup gives
+one more command to run, which names
+[a server for that network](#a-server-for-each-network). That happens when
+you answer `none`, or press Enter for a network that the public server does
+not have:
 
 ```console
-The public server has no btcreg. To sync it, name your own haskoin-store:
+btcreg has no server. To sync it, name its haskoin-store:
   hw setconfig --host btcreg=URL
 ```
 
@@ -10454,7 +10551,7 @@ The public server has no btcreg. To sync it, name your own haskoin-store:
 >
 > - **The setup runs once.** Once the configuration file exists, plain `hw`
 >   shows its help. Change an answer with [`setconfig`](#hw-setconfig), or
->   in the file. `hw setconfig` alone asks the four questions again, with
+>   in the file. `hw setconfig` alone asks these questions again, with
 >   those of the other settings.
 > - **Only plain `hw` starts it.** `hw` refuses a command that you run before
 >   the setup, and tells you to run `hw`. The questions never appear in the
@@ -10463,7 +10560,12 @@ The public server has no btcreg. To sync it, name your own haskoin-store:
 >   key.
 > - **A file you write yourself sets `hw` up too.** `hw` only checks that
 >   `~/.hw/config.toml` exists, not that the setup ran. An empty file takes
->   every default.
+>   every default. No network then has a server, so `hw` asks no server
+>   until the file names one.
+> - **A network you did not choose has no server.** `hw` asks nothing about
+>   it, and [`recover`](#hw-recover) does not look for funds there. When you
+>   show it later, give it a server with
+>   [`setconfig --host`](#hw-setconfig).
 > - **The answers stay on this computer.** They are settings of the
 >   configuration file. An offline and an online computer each run their own
 >   setup.
@@ -10485,7 +10587,7 @@ shown-networks = ["btc", "bch", "btctest4"]
 ```
 
 **The file `hw` writes sets only what you chose.** The [setup](#the-setup)
-writes the file with your four answers set. The file also describes every
+writes the file with your answers set. The file also describes every
 setting in a comment: what the setting is for, the values it takes, its
 default, and a line that sets it to that default:
 
@@ -10508,6 +10610,27 @@ A setting that the file does not set takes its default. This is why the file
 sets only what you chose. When a later version of `hw` changes a default, you
 get the new default, unless you chose a value yourself. A file with every
 default written as a value would keep the old defaults for ever.
+
+**The servers are the one setting whose lines are not all defaults.** No
+network has a server by default: `hw` asks a server only when the file names
+it. The comment of the servers has a line for each network, and the lines of
+four networks propose the public server. A proposed line is a comment, so
+`hw` does not ask that server. Here the setup wrote the server of `btc`, and
+`btctest4` has none:
+
+```toml
+# Default: no server for any network. The lines below are not defaults: those
+# of btc, bch, btctest4 and bchtest4 propose the public server, which has
+# these networks. hw asks it about a network only once the line of that
+# network has no # before it.
+# host-btc = "https://api.haskoin.com/btc/"
+host-btc = "https://api.haskoin.com/btc/"
+# host-btctest = "none"
+# host-btctest4 = "https://api.haskoin.com/btctest4/"
+```
+
+To stop asking a server about a network, put the `#` back before its line,
+remove the line, or set the key to `"none"`. The three do the same.
 
 **`setconfig` keeps your comments.** It changes the value of a key where it
 is, and leaves every other character of the file as it is. For a key that the
@@ -10618,30 +10741,44 @@ aside: gaps
 your addresses, and which fee rates the recent blocks paid. It also sends
 your transactions through that server. A haskoin-store has the chain of one
 network. So each network has a key of its own in the configuration file, with
-the address of the haskoin-store of that network:
+the address of the haskoin-store of that network: `host-btc`, `host-bch`,
+`host-btctest`, `host-btctest4`, `host-btcreg`, `host-bchtest3`,
+`host-bchtest4` and `host-bchreg`.
 
-| Key | Default |
-|---|---|
-| `host-btc` | `https://api.haskoin.com/btc/` |
-| `host-bch` | `https://api.haskoin.com/bch/` |
-| `host-btctest` | `none` |
-| `host-btctest4` | `https://api.haskoin.com/btctest4/` |
-| `host-btcreg` | `none` |
-| `host-bchtest3` | `none` |
-| `host-bchtest4` | `https://api.haskoin.com/bchtest4/` |
-| `host-bchreg` | `none` |
+**A network has no server until you give it one.** A server sees the
+addresses that `hw` asks it about. So `hw` asks a server about a network only
+when the key of that network names it. A network whose key is not in the
+file has no server, and `hw` asks nothing about it. `hw` falls back on no
+server of its own choice. To stop asking a server about a network, remove
+its key from the file, or set it to `none`: both do the same.
 
-The defaults name the public server, which has these four networks. It does
-not have `btctest` and `bchtest3`, and it has no regtest chain, which is a
-chain of your own. The public server is a private project. Nothing guarantees
-that it stays up, or that it keeps a test network. To depend on no one, run a
-haskoin-store of your own and give `hw` its address.
+The public server has four of the eight networks, at these addresses:
 
-A server sees the addresses that `hw` asks it about. `sync` asks about every
-network, the [hidden ones](#shown-and-hidden-networks) too. So when you run a
-server of your own to keep your addresses to yourself, name it for each of
-the four networks above, or give `none` to those you do not use. Otherwise
-`sync` still asks the public server about them.
+| Network | Key | Address of the public server |
+|---|---|---|
+| `btc` | `host-btc` | `https://api.haskoin.com/btc/` |
+| `bch` | `host-bch` | `https://api.haskoin.com/bch/` |
+| `btctest4` | `host-btctest4` | `https://api.haskoin.com/btctest4/` |
+| `bchtest4` | `host-bchtest4` | `https://api.haskoin.com/bchtest4/` |
+
+It does not have `btctest` and `bchtest3`, and it has no regtest chain, which
+is a chain of your own. `hw` proposes the public server in two places, and
+uses it in neither without your word:
+
+- The [setup](#the-setup) asks for the server of each network that you
+  choose. Enter takes the public server, and the setup writes its address in
+  the file.
+- [The configuration file](#the-configuration-file) that `hw` writes has a
+  line for each of these four keys, as a comment. `hw` asks the public
+  server about a network once you remove the `#` before its line.
+
+The public server is a private project. Nothing guarantees that it stays up,
+or that it keeps a test network. To depend on no one, run a haskoin-store of
+your own and give `hw` its address.
+
+`sync` asks about every network that has a server, the
+[hidden ones](#shown-and-hidden-networks) too. A network that you hide keeps
+its server. To stop asking that server, give the network `none`.
 
 `hw` asks the address as it is, and adds nothing to it. So the address is the
 one where the haskoin-store answers. A haskoin-store that runs on the same
@@ -10661,9 +10798,10 @@ Written to /home/you/.hw/config.toml
 ```
 
 **A network without a server.** The word `none` in place of the address
-leaves a network without a server: `hw setconfig --host bchtest4=none`.
-[`sync`](#hw-sync) and [`recover`](#hw-recover) then leave that network
-alone. They name it in one line, with no error, and work on the others. A
+takes the server of a network away: `hw setconfig --host bch=none`.
+[`sync`](#hw-sync) and [`recover`](#hw-recover) leave a network without a
+server alone. They name it in one line when `hw` shows it, with no error,
+and work on the others. A
 command that needs the chain of that one network is refused, and says how to
 give the network a server:
 

@@ -1,9 +1,10 @@
 # Questions about the settings
 
 The questions hw asks about the keys of `config.toml`: the setup of a first
-run (four questions) and `setconfig` without an option (one for each
-setting, and one for the server of each shown network). The memory
-`setconfig-questions` has the decisions of the maintainer.
+run (four questions, then the server of each network chosen) and `setconfig`
+without an option (one for each setting, and one for the server of each
+shown network). The memory `setconfig-questions` has the decisions of the
+maintainer.
 
 ## Where things are
 
@@ -29,12 +30,16 @@ setting, and one for the server of each shown network). The memory
   type nineteen lines, for the eight networks a test home shows: a new
   setting adds one, and moves the number of each question after it.
 - A setting with a key for each network, as the servers (`host-btc`): a
-  `DefaultOfNetwork` in `configSettings`, a list for each network in `Config`
+  `ProposedOfNetwork` in `configSettings`, a list for each network in `Config`
   (`configHosts`) and in `SetConfig` (`hosts`), and a question for each shown
   network in `askSettings`.
 
 ## Tests
 
+- The setup reads four lines, then one for each network of the first line:
+  six for the default, `hw home [] ["", "", "", "", "", ""]`. With fewer, the
+  input ends before the answer and nothing is written. On a terminal, each
+  server is a step that waits for "Server of NET, or none [".
 - A typed prompt longer than 80 columns is wrapped, and a test that keeps the
   lines ending with `] ` loses its start: the home of `withHome` shows eight
   networks, so call `setShownNetworks home ["btc", "bch"]` first.

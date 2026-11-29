@@ -284,11 +284,11 @@ typedSpec =
         configKeysOf home `shouldReturn` earlier
 
     -- The file the setup writes shows the gap in a comment, with its
-    -- default of 20. That file shows btc and bch, so the gap is the
-    -- thirteenth question.
+    -- default of 20. That file shows btc and bch, so the setup is six
+    -- lines, and the gap is the thirteenth question of setconfig.
     it "sets a key below the comment of the file that shows its default" $
       withNewHome $ \home -> do
-        _ <- hw home [] ["", "", "", ""]
+        _ <- hw home [] ["", "", "", "", "", ""]
         _ <- hw home ["setconfig"] (replicate 12 "" <> ["30"])
         written <- Text.lines <$> Text.IO.readFile (configOf home)
         take 2 (dropWhile (/= "# gap = 20") written) `shouldBe` ["# gap = 20", "gap = 30"]

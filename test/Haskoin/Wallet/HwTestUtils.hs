@@ -22,6 +22,7 @@ module Haskoin.Wallet.HwTestUtils
     configKeysOf,
     configKeyOf,
     setConfigKey,
+    removeConfigKey,
     setUnit,
     setListingView,
     setListingReverse,
@@ -234,6 +235,11 @@ configKeyOf home key = Map.lookup key <$> configKeysOf home
 -- to "bip84"
 setConfigKey :: FilePath -> Text -> Toml.Value -> IO ()
 setConfigKey home key value = editConfig home (Map.insert key value)
+
+-- | Remove a key from the configuration file of a home, as a user does
+-- who deletes its line: hw then takes the default of the key
+removeConfigKey :: FilePath -> Text -> IO ()
+removeConfigKey home key = editConfig home (Map.delete key)
 
 -- | Set the unit of the amounts without --unit, by its name, in the
 -- configuration file of a home
@@ -715,8 +721,8 @@ withChainMinedAgo = withChainStore id
 
 -- | 'withChain', with a server for the given networks only, which is
 -- down on those of the second list: every other network has no server
--- in the configuration, as four of the eight networks of a portfolio
--- have none until the user gives them one.
+-- in the configuration, as every network of a portfolio has none until
+-- the user gives it one.
 withChainServing :: [Network] -> [Network] -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
 withChainServing served downs chain test = do
   ref <- newIORef chain

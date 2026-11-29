@@ -17,6 +17,10 @@ has the decisions of the maintainer.
   gives the networks that read it. `notGeneratedOrKept`, `contactNetwork` and
   `signerAddress` branch on it.
 
+- `sync` and `recover` work on a hidden network only when it has a server
+  (`claude-notes/servers.md`). The setup gives one to the networks chosen
+  alone: a network hidden from the start is not searched, and nothing says so.
+
 ## Where a hidden network is told
 
 - `portfolios`: `viewOfPortfolio` (`Commands/Answer.hs`) drops the hidden

@@ -3852,8 +3852,19 @@ syncSpec =
         runExit run `shouldBe` ExitFailure 1
         run `shouldSatisfy` printed "\n\nbch  not synced: The store at http://127.0.0.1:"
 
-    -- The public server has btc, bch, btctest4 and bchtest4 only, so the
-    -- four other networks have no server until the user gives them one
+    -- A server sees the addresses hw asks it about. A user who removes
+    -- the line of bch from the file means to ask no server about bch, so
+    -- hw must not go on asking one.
+    it "has no server for a network whose key was removed from the configuration file" $
+      withChain paidChain $ \home _ -> do
+        newTestPortfolio home
+        removeConfigKey home "host-bch"
+        answered <- hwJson home ["sync"] []
+        notServedOf answered `shouldBe` Right ["bch"]
+        notSyncedOf answered `shouldBe` Right []
+
+    -- The public server has btc, bch, btctest4 and bchtest4 only, and the
+    -- user gave no server to the four other networks
     it "names the networks without a server, which is no failure" $
       withChainServing [btc, bch, btcTest4, bchTest4] [] paidChain $ \home _ -> do
         newTestPortfolio home

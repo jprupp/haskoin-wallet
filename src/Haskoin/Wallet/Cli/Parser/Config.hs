@@ -82,8 +82,9 @@ and hides the six test networks:
   hw setconfig --hide-network bch          hide a network
 
 hw leaves a hidden network out of every answer, and no command can name it.
-A hidden network is not disabled: sync and recover still work on it, so the
-wallet is up to date on it the day you show it. You can give each of the two
+A hidden network is not disabled: sync and recover still work on it when it
+has a server, so the wallet is up to date on it the day you show it. A network
+you show has no server until you set one. You can give each of the two
 options several times. The default network is always shown. To hide it, name
 another default network with --network in the same command.
 
@@ -94,13 +95,14 @@ A haskoin-store serves one network, so each network has a server of its own:
   hw setconfig --host bch=none                         no server for bch
 
 Give the full address of the haskoin-store of the network. hw asks that
-address as it is, and adds nothing to it. The public server has btc, bch,
+address as it is, and adds nothing to it. A network has no server until you
+set one: a server sees the addresses hw asks it about, so hw asks none that
+the configuration file does not name. The public server has btc, bch,
 btctest4 and bchtest4, at https://api.haskoin.com/ followed by the name of the
-network and a slash. They are the servers of these four networks until you
-set others. The other networks have no server until you set one. With none in
-place of the address, the network has no server: sync and recover leave it
-alone, and hw asks no server about it. You can give --host several times, and
-for a hidden network too, since sync works on the hidden networks.
+network and a slash. The setup proposes it for the networks you choose there.
+With none in place of the address, the network has no server again: sync and
+recover leave it alone. You can give --host several times, and for a hidden
+network too, since sync works on a hidden network that has a server.
 
 setconfig also says whether hw keeps a journal of your transactions for
 ledger, the command-line accounting program:
@@ -191,7 +193,7 @@ hostOption =
 
 -- | A network and its server, as --host takes them: btc=https:\/\/..., or
 -- btc=none. The network is any of a portfolio, hidden or not: sync asks
--- the servers of the hidden networks too.
+-- the server of a hidden network that has one.
 readNetworkHost :: String -> Either String (Network, Maybe Text)
 readNetworkHost typed = case break (== '=') typed of
   (name, '=' : address) -> do

@@ -4,9 +4,10 @@
 -- | The question hw asks about each setting of its configuration file
 -- ("Haskoin.Wallet.Config"): what it asks, why the setting matters, and
 -- the values it takes. The setup of a first run asks the four that hw
--- cannot choose well for its user ("Haskoin.Wallet.Cli.Setup").
--- setconfig without an option asks them all, and the server of each
--- network hw shows ("Haskoin.Wallet.Cli.SetConfig"). "Haskoin.Wallet.Cli.Question" asks
+-- cannot choose well for its user, and the server of each network they
+-- chose ("Haskoin.Wallet.Cli.Setup"). setconfig without an option asks
+-- them all, and the server of each network hw shows
+-- ("Haskoin.Wallet.Cli.SetConfig"). "Haskoin.Wallet.Cli.Question" asks
 -- them.
 --
 -- A question here has no number, and starts on the default of hw: its
@@ -69,7 +70,7 @@ networksQuestion =
         "A wallet of hw has accounts on eight networks: Bitcoin, Bitcoin Cash, and three test networks of each. \
         \hw shows the networks you check here, and hides the others. \
         \A hidden network is left out of every answer, and no command can name it. \
-        \It is not lost. hw keeps it up to date, and you can show it later.",
+        \It is not lost. hw keeps it up to date when it has a server, and you can show it later.",
       questionPrompt = "Networks to show, separated by spaces",
       questionRows = [Row net (networkName net) (networkTitle net) (net `elem` [btc, bch]) | net <- portfolioNetworks],
       questionCursor = 0
@@ -284,7 +285,10 @@ autoBackupLabelsQuestion =
 --
 -- The question says what the public server has for the network, since
 -- that is what most users want: its address for a network it has, and
--- that a server of one's own is needed for the others.
+-- that a server of one's own is needed for the others. The setup starts
+-- the question on that address, so Enter takes it. setconfig starts it
+-- on the server hw has now, which is none for a network the file does
+-- not name: the user types the address the question gives.
 hostEntry :: Network -> Maybe Text -> Entry (Maybe Text)
 hostEntry net now =
   Entry

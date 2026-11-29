@@ -35,10 +35,10 @@ On a terminal, a status line says what `sync` is doing while it works, with a
 bar for the steps whose size it knows. The line goes to stderr and is gone
 when `sync` ends, so scripts never see it.
 
-`sync` also works on the networks that hw hides, so that a network is up to
-date the day you show it with setconfig --show-network. The status line
-names the hidden networks as `sync` works on them. The answer leaves them
-out, and a hidden network whose server is down is no error.
+`sync` also works on a network that hw hides, when it has a server, so that
+the network is up to date the day you show it with setconfig --show-network.
+The status line names the hidden networks as `sync` works on them. The answer
+leaves them out, and a hidden network whose server is down is no error.
 
 `sync` first looks for used addresses that each account does not have yet.
 Someone who pays to addresses derived from the public key of the account, or
@@ -89,10 +89,11 @@ answer, 30 seconds by default, so such a sync takes that long. When a server
 gives no answer at all, the sync of its network fails, as it does for any
 other request.
 
-Each network has a server of its own, which the configuration names, and a
-network may have none: the public server has no regtest chain, for example.
-`sync` names in one line the networks without a server, and syncs the others.
-That is no error. hw setconfig --host NETWORK=URL gives a network its server.
+Each network has a server of its own, which the configuration file names. A
+network that the file gives no server has none, and hw asks nothing about it.
+`sync` names in one line the shown networks without a server, and syncs the
+others. That is no error. hw setconfig --host NETWORK=URL gives a network its
+server.
 
 When the server of a network is down, `sync` leaves out that network and says
 why. It still syncs the other networks, then exits with an error, so that a
@@ -112,7 +113,7 @@ reset, --new-chain follows it.
 |],
       args =
         CommandSync
-          <$> networkOptionWith "Sync only this network. Without it, sync every network, the hidden ones too."
+          <$> networkOptionWith "Sync only this network. Without it, sync every network that has a server, the hidden ones too."
           <*> (syncMode <$> fullOption <*> newChainOption)
     }
 

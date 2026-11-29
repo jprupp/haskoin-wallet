@@ -3,9 +3,10 @@
 # container: hw-home /work/alice. hw is then run with HOME=/work/alice.
 #
 # The configuration names the proxy of this container as the server of the
-# two regtest networks, each store under the name of its network, and
-# gives no server to the other networks: hw would ask the public server
-# about four of them. It shows the two regtest networks and no other.
+# two regtest networks, each store under the name of its network. The other
+# networks have no key, so they have no server: hw asks a server about a
+# network only when the file names it. It shows the two regtest networks and
+# no other.
 set -euo pipefail
 home=${1:?Which folder?}
 mkdir -p "$home/.hw"
@@ -14,10 +15,6 @@ cat >"$home/.hw/config.toml" <<TOML
 version = 1
 host-btcreg = "${HW_STORE_HOST:-http://127.0.0.1:3000/}btcreg/"
 host-bchreg = "${HW_STORE_HOST:-http://127.0.0.1:3000/}bchreg/"
-host-btc = "none"
-host-bch = "none"
-host-btctest4 = "none"
-host-bchtest4 = "none"
 default-network = "btcreg"
 shown-networks = ["btcreg", "bchreg"]
 TOML

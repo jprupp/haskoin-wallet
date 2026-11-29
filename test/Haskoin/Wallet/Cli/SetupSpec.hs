@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | The setup of hw, once its four questions are answered: what it
+-- | The setup of hw, once its questions are answered: what it
 -- writes and what it says. "Haskoin.Wallet.Workflow.SetupSpec" runs the
 -- setup itself, with keys pressed and lines typed.
 -- "Haskoin.Wallet.Cli.Question.SettingsSpec" has its questions, and
@@ -27,13 +27,20 @@ writtenSpec :: Spec
 writtenSpec =
   describe "What the setup writes" $ do
     -- btc and btctest4 shown, btctest4 the default network, bip84 the
-    -- default type, and a journal kept
-    let choices = Choices [btc, btcTest4] btcTest4 Bip84 True
+    -- default type, a journal kept, a server of the user for btc and no
+    -- server for btctest4
+    let choices = Choices [btc, btcTest4] btcTest4 Bip84 True [(btc, Just "http://localhost:3000/"), (btcTest4, Nothing)]
+        -- btc and bch shown, each at the public server
+        usual journal = Choices [btc, bch] btc Bip84 journal [(btc, Just "https://api.haskoin.com/btc/"), (bch, Just "https://api.haskoin.com/bch/")]
         -- What the setup says of these files and choices, line by line
         saidOf = lines . renderPlain . doneDoc "/home/someone/.hw/config.toml" "/home/someone/.hw/portfolios.ledger"
-    it "is the four keys of the configuration file the questions are about, each with what was chosen" $
+    -- A network that the file gives no server has none. The setup writes
+    -- "none" all the same, so that the file says what the user answered.
+    it "is the keys of the configuration file the questions are about, each with what was chosen, the server of each network chosen first" $
       choiceKeys choices
-        `shouldBe` [ ("default-network", "btctest4"),
+        `shouldBe` [ ("host-btc", "http://localhost:3000/"),
+                     ("host-btctest4", "none"),
+                     ("default-network", "btctest4"),
                      ("shown-networks", Toml.List ["btc", "btctest4"]),
                      ("default-type", "bip84"),
                      ("journal", Toml.Bool True)
@@ -44,16 +51,20 @@ writtenSpec =
         `shouldBe` [ ("shown-networks", "btc, btctest4"),
                      ("default-network", "btctest4"),
                      ("default-type", "bip84"),
-                     ("journal", "true")
+                     ("journal", "true"),
+                     ("host-btc", "http://localhost:3000/"),
+                     ("host-btctest4", "none")
                    ]
 
     it "is said with the file it went to, and with the two ways to change it later" $
-      take 7 (saidOf (Choices [btc, bch] btc Bip84 False))
+      take 9 (saidOf (usual False))
         `shouldBe` [ "hw is set up. Your settings were written to /home/someone/.hw/config.toml",
                      "shown-networks : btc, bch",
                      "default-network: btc",
                      "default-type   : bip84",
                      "journal        : false",
+                     "host-btc       : https://api.haskoin.com/btc/",
+                     "host-bch       : https://api.haskoin.com/bch/",
                      "",
                      "To change them later, run hw setconfig, or edit that file. It lists every setting of hw, with its default."
                    ]
@@ -61,15 +72,14 @@ writtenSpec =
     -- The user includes that file in a journal of their own, so the setup
     -- gives its path. The setup writes no journal itself.
     it "is said with where the journal will be, and that the next command writes it, when a journal was asked for" $
-      take 3 (drop 4 (saidOf (Choices [btc, bch] btc Bip84 True)))
-        `shouldBe` [ "journal        : true",
-                     "Your next command writes the journal for ledger to /home/someone/.hw/portfolios.ledger",
+      take 2 (drop 7 (saidOf (usual True)))
+        `shouldBe` [ "Your next command writes the journal for ledger to /home/someone/.hw/portfolios.ledger",
                      ""
                    ]
 
     -- A new user has no wallet yet, so the first two steps make one
     it "ends with the commands to run next: a new wallet, the wallet of a mnemonic, the help" $
-      drop 7 (saidOf (Choices [btc, bch] btc Bip84 False))
+      drop 9 (saidOf (usual False))
         `shouldBe` [ "",
                      "Next, create a wallet, with a new mnemonic to write down:",
                      "  hw newportfolio",
@@ -79,31 +89,33 @@ writtenSpec =
                      "  hw --help"
                    ]
 
-    -- The public server has btctest4
-    it "gives the same commands to run next for any choice of networks the public server has" $
-      drop 8 (saidOf (Choices [btcTest4] btcTest4 Bip44 True))
+    -- hw asks no server about a network without one, and the user chose
+    -- to work with these two. So the setup says how to give each a server.
+    it "adds, before the help, the command that names a server for each network chosen that was given none" $
+      drop 10 (saidOf (Choices [btc, btcRegTest, bchRegTest] btc Bip44 False [(btc, Just "https://api.haskoin.com/btc/"), (btcRegTest, Nothing), (bchRegTest, Nothing)]))
         `shouldBe` [ "",
                      "Next, create a wallet, with a new mnemonic to write down:",
                      "  hw newportfolio",
                      "Or create the wallet of a mnemonic you have already:",
                      "  hw newportfolio --existing",
-                     "To see what else hw does:",
-                     "  hw --help"
-                   ]
-
-    -- The public server has no regtest chain. hw asks no server about
-    -- btcreg until the user names one, so the setup says how.
-    it "adds, before the help, the command that names a server for each network chosen that the public server does not have" $
-      drop 7 (saidOf (Choices [btc, btcRegTest, bchRegTest] btc Bip44 False))
-        `shouldBe` [ "",
-                     "Next, create a wallet, with a new mnemonic to write down:",
-                     "  hw newportfolio",
-                     "Or create the wallet of a mnemonic you have already:",
-                     "  hw newportfolio --existing",
-                     "The public server has no btcreg. To sync it, name your own haskoin-store:",
+                     "btcreg has no server. To sync it, name its haskoin-store:",
                      "  hw setconfig --host btcreg=URL",
-                     "The public server has no bchreg. To sync it, name your own haskoin-store:",
+                     "bchreg has no server. To sync it, name its haskoin-store:",
                      "  hw setconfig --host bchreg=URL",
+                     "To see what else hw does:",
+                     "  hw --help"
+                   ]
+
+    -- A regtest chain of the user, at its own server
+    it "adds no such command for a network the public server does not have, once the user gave it a server" $
+      drop 6 (saidOf (Choices [btcRegTest] btcRegTest Bip44 False [(btcRegTest, Just "http://localhost:3000/")]))
+        `shouldBe` [ "",
+                     "To change them later, run hw setconfig, or edit that file. It lists every setting of hw, with its default.",
+                     "",
+                     "Next, create a wallet, with a new mnemonic to write down:",
+                     "  hw newportfolio",
+                     "Or create the wallet of a mnemonic you have already:",
+                     "  hw newportfolio --existing",
                      "To see what else hw does:",
                      "  hw --help"
                    ]

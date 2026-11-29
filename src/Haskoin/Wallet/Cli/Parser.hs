@@ -149,10 +149,11 @@ public keys only.
       everydayNames = ["newportfolio", "recover", "portfolios", "sync", "receive", "show", "addresses", "balances", "label", "tag", "tags", "contacts", "coins", "fees", "send", "sweep", "backup"],
       details =
         [r|
-To start, run hw alone, without a command. It asks four questions: which
-networks to show, the default network, the default type of address, and
-whether to keep a journal for ledger. It writes ~/.hw/config.toml from your
-answers. hw refuses every command until that file is there. Then create a
+To start, run hw alone, without a command. It asks which networks to show,
+the default network, the default type of address, whether to keep a journal
+for ledger, and which server to ask about each network you chose. It writes
+~/.hw/config.toml from your answers. hw refuses every command until that file
+is there. Then create a
 wallet and receive a payment:
 
   hw newportfolio                make a mnemonic and its wallet
@@ -219,7 +220,8 @@ bip44 accounts only: it uses bip44 whatever the default says, and refuses
 A portfolio has accounts on eight networks. hw shows btc and bch, and hides
 the six test networks, unless you change it with setconfig --show-network
 and --hide-network. A hidden network is left out of every answer, and
---network cannot name it. `sync` and `recover` still work on it.
+--network cannot name it. `sync` and `recover` still work on it when it has
+a server.
 
 A payment spends the coins of the active portfolio on one network, of both
 types together. hw shows a transaction as the portfolio sees it: Incoming,
