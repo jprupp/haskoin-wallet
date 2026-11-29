@@ -19,8 +19,8 @@
 -- ('configParallelRequests' and 'configGap'). One more has a key for each
 -- network: the server hw asks about that network ('configHosts'). The
 -- module header says below why each network has a server of its own.
--- setconfig without an option asks about all of these, and writes the
--- answers that changed ("Haskoin.Wallet.Cli.SetConfig").
+-- setconfig without an option asks about all of these, and writes each
+-- answer the file does not hold yet ("Haskoin.Wallet.Cli.SetConfig").
 -- One is a table, which gives tags an account of that journal
 -- ('configJournalAccounts'). The user writes it by hand.
 -- How many of these copies hw keeps is no key of the file. hw keeps them
@@ -69,6 +69,12 @@
 -- never chose a value get the new one. A file with every default written
 -- as a value would keep the old ones for ever, since hw could not tell a
 -- value the user chose from one it wrote.
+--
+-- A value the user saw in a question and kept is one they chose. So the
+-- setup writes each of its answers, and setconfig without an option
+-- writes each answer the file does not hold yet, the ones that name a
+-- default too ("Haskoin.Wallet.Cli.SetConfig"). A later default then
+-- never changes what a user agreed to.
 --
 -- hw writes the file only in its setup, which plain hw runs when there is
 -- no file ("Haskoin.Wallet.Cli.Setup"). A command run before that is
@@ -622,7 +628,7 @@ newConfigFile = Text.unlines (opening <> concatMap shown configSettings)
     opening =
       commentLines "The settings of hw."
         <> ["#"]
-        <> commentLines "A line that starts with # is a comment. Each setting is written below as a comment, with its default. hw takes the default of a setting until you set it. To set one, remove the # before its line and change its value, or add a line of your own. hw setconfig asks about each setting but the table at the end, and writes what you change. It keeps your comments."
+        <> commentLines "A line that starts with # is a comment. Each setting is written below as a comment, with its default. hw takes the default of a setting until you set it. To set one, remove the # before its line and change its value, or add a line of your own. hw setconfig asks about each setting but the table at the end, and writes your answers. It keeps your comments."
         <> [""]
         <> commentLines "The version of the format of this file. Leave it as it is."
         <> [tomlLine versionKey (Toml.Integer configVersion)]
@@ -1113,6 +1119,24 @@ underCommentedTable text unknown =
     keyOf line = case Text.breakOn "=" line of
       (before, after) | not (Text.null after) -> Just (Text.dropAround (== '"') (Text.strip before))
       _ -> Nothing
+
+-- | The keys the configuration file of a data directory sets, those hw
+-- does not know too. A key the file shows in a comment alone is not set.
+--
+-- The configuration does not tell a key the file sets to its default
+-- from one the file leaves out: both read as the default. setconfig asks
+-- this, to write the answer of a setting the file does not hold yet
+-- ("Haskoin.Wallet.Cli.SetConfig").
+configFileKeys :: FilePath -> ExceptT String IO [Text]
+configFileKeys dir = do
+  let file = configFile dir
+  text <- liftEither =<< liftIO (readTextFile file)
+  liftEither $ first (configNotRead file) (keysOfText text)
+
+-- | The keys the text of a configuration file sets, at the top of the
+-- file: a table is one key, and the lines below its header are not
+keysOfText :: Text -> Either String [Text]
+keysOfText text = Map.keys . tomlKeys <$> readToml text
 
 -- | Whether a data directory has a configuration file: whether hw was
 -- set up there

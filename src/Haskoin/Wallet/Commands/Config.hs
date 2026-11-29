@@ -72,12 +72,13 @@ setConfigAsked cfg = \case
 -- which is also the name the answer shows.
 --
 -- No option at all writes nothing, and the answer has no key: the user
--- was asked about every setting, and changed none ('setConfigAsked').
+-- was asked about every setting, and the file held every answer already
+-- ('setConfigAsked').
 --
 -- --journal and --no-journal only write the key here. The journal itself
 -- is written or removed once the command is done (@journalAfter@), as
 -- after any command that changes it. The answer says where the journal
--- is, or that it goes, in a t'JournalSwitch'. The portfolio the commands
+-- is, or that it goes (@journalSwitch@). The portfolio the commands
 -- work in is no default of the file: switch makes another one active.
 --
 -- --show-network and --hide-network change the networks hw shows
@@ -96,7 +97,22 @@ cmdSetConfig cfg opts =
     let changes = settingChanges opts shown
         file = configFile (configDataDirectory cfg)
     writeSettings cfg changes
-    return $ ResponseSetConfig [(key, shownValue value) | (key, value) <- changes] file ((`JournalSwitch` journalFile cfg) <$> opts.journal)
+    return $ ResponseSetConfig [(key, shownValue value) | (key, value) <- changes] file (journalSwitch cfg opts.journal)
+
+-- | What the answer of setconfig says of the journal hw keeps, given
+-- what the command wrote for the key journal: where the journal is from
+-- now on, or that it goes.
+--
+-- A journal that is turned off when hw kept none is no news, and the
+-- answer says nothing of it. "hw no longer keeps a journal" would be
+-- untrue there. It is the case of a user who keeps the answer no to the
+-- question of setconfig, with a file that does not set the key: the key
+-- is written, and nothing else changes. A journal that is turned on
+-- again still names its file, which the user is about to include.
+journalSwitch :: Config -> Maybe Bool -> Maybe JournalSwitch
+journalSwitch cfg written = case written of
+  Just kept | kept || configJournal cfg -> Just (JournalSwitch kept (journalFile cfg))
+  _ -> Nothing
 
 -- | The keys of the configuration file that the options of setconfig
 -- write, each with its value, in the order the answer shows them. The

@@ -13,6 +13,11 @@
 -- eight networks. Every other setting has the default of hw. So setconfig
 -- asks nineteen questions there: nine, then the server of each of the
 -- eight networks, then the requests at once and the gap.
+--
+-- That file leaves nine keys out, which take the default of hw: the type,
+-- the unit, the view, the order, the journal, the two copies, the
+-- requests at once and the gap. A first setconfig with an empty line to
+-- each question writes these nine, and the file then holds every answer.
 module Haskoin.Wallet.Workflow.SetConfigSpec (spec) where
 
 import qualified Data.ByteString as BS
@@ -23,6 +28,7 @@ import qualified Data.Text as Text
 import qualified Data.Text.IO as Text.IO
 import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.HwTestUtils
+import System.Directory (createDirectoryIfMissing)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import Test.Hspec
@@ -49,43 +55,103 @@ answering question typed = replicate (question - 1) "" <> [typed] <> replicate (
 typedSpec :: Spec
 typedSpec =
   describe "setconfig without an option, with its answers typed" $ do
-    it "changes nothing for an empty line to each question, and says so" $
+    -- The nine keys the file of the home leaves out, each with the
+    -- default of hw, which every question showed
+    it "writes each value that an empty line kept and that the file did not set" $
       withHome $ \home -> do
+        earlier <- configKeysOf home
+        _ <- hw home ["setconfig"] keepAll
+        configKeysOf home
+          `shouldReturn` Map.union
+            earlier
+            ( Map.fromList
+                [ ("default-type", "bip44"),
+                  ("unit", "btc"),
+                  ("listing-view", "compact"),
+                  ("listing-reverse", Toml.Bool False),
+                  ("journal", Toml.Bool False),
+                  ("autobackup-database", Toml.Bool True),
+                  ("autobackup-labels", Toml.Bool True),
+                  ("parallel-requests", Toml.Integer 1),
+                  ("gap", Toml.Integer 20)
+                ]
+            )
+
+    -- hw kept no journal, so no line says that the journal goes
+    it "answers with each kept value it wrote, and says nothing of a journal that was not kept before" $
+      withHome $ \home -> do
+        run <- hw home ["setconfig"] keepAll
+        Text.lines (runOut run)
+          `shouldBe` [ "default-type       : bip44",
+                       "unit               : btc",
+                       "listing-view       : compact",
+                       "listing-reverse    : false",
+                       "journal            : false",
+                       "autobackup-database: true",
+                       "autobackup-labels  : true",
+                       "parallel-requests  : 1",
+                       "gap                : 20",
+                       "Written to " <> Text.pack (configOf home)
+                     ]
+
+    it "leaves the keys the file sets as they are, for an empty line to each question" $
+      withHome $ \home -> do
+        earlier <- configKeysOf home
+        _ <- hw home ["setconfig"] keepAll
+        (`Map.restrictKeys` Map.keysSet earlier) <$> configKeysOf home `shouldReturn` earlier
+
+    it "changes nothing for an empty line to each question once the file holds every answer, and says so" $
+      withHome $ \home -> do
+        _ <- hw home ["setconfig"] keepAll
         run <- hw home ["setconfig"] keepAll
         runOut run `shouldBe` "Nothing changed in " <> Text.pack (configOf home) <> "\n"
 
-    it "leaves the file as it was, byte for byte, when nothing changed" $
+    it "leaves the file as it was, byte for byte, when it holds every answer" $
       withHome $ \home -> do
+        _ <- hw home ["setconfig"] keepAll
         earlier <- BS.readFile (configOf home)
         _ <- hw home ["setconfig"] keepAll
         BS.readFile (configOf home) `shouldReturn` earlier
 
     it "exits with success when nothing changed" $
       withHome $ \home -> do
+        _ <- hw home ["setconfig"] keepAll
         run <- hw home ["setconfig"] keepAll
         runExit run `shouldBe` ExitSuccess
 
-    -- The fourth question is about the unit
-    it "writes the one setting whose answer differs, and no other" $
+    -- The fourth question is about the unit. The file holds every answer
+    -- after the first setconfig.
+    it "writes the one setting whose answer differs, and no other, in a file that holds every answer" $
       withHome $ \home -> do
+        _ <- hw home ["setconfig"] keepAll
         earlier <- configKeysOf home
         _ <- hw home ["setconfig"] (answering 4 "sat")
         configKeysOf home `shouldReturn` Map.insert "unit" (Toml.Text "sat") earlier
 
     it "answers with the key it wrote and the file, as setconfig with an option does" $
       withHome $ \home -> do
+        _ <- hw home ["setconfig"] keepAll
         run <- hw home ["setconfig"] (answering 4 "sat")
         runOut run `shouldBe` "unit: sat\nWritten to " <> Text.pack (configOf home) <> "\n"
 
     it "answers the same in JSON" $
       withHome $ \home -> do
+        _ <- hw home ["setconfig"] keepAll
         hwJson home ["setconfig"] (answering 4 "sat")
           `shouldReturn` ResponseSetConfig [("unit", "sat")] (configOf home) Nothing
 
-    it "changes nothing for an answer that names the value hw has already" $
+    it "changes nothing for an answer that names the value the file sets already" $
       withHome $ \home -> do
+        setUnit home "btc"
+        _ <- hw home ["setconfig"] keepAll
         run <- hw home ["setconfig"] (answering 4 "btc")
         runOut run `shouldBe` "Nothing changed in " <> Text.pack (configOf home) <> "\n"
+
+    -- The file of the home does not set the unit, and btc is its default
+    it "writes a typed answer that names the default of a key the file does not set" $
+      withHome $ \home -> do
+        _ <- hw home ["setconfig"] (answering 4 "btc")
+        configKeyOf home "unit" `shouldReturn` Just "btc"
 
     -- With btc and bch shown, the first question fits on one line, and
     -- two networks have a question about their server: thirteen questions
@@ -137,11 +203,11 @@ typedSpec =
         run <- hw home ["setconfig"] (replicate 12 "")
         filter (Text.isPrefixOf "Server of ") (Text.lines (runErr run)) `shouldBe` ["Server of btc, or none [http://127.0.0.1:1/btc/] "]
 
-    it "says before the first question what the questions are, that Enter keeps a value, and when the answers are written" $
+    it "says before the first question what the questions are, that Enter keeps a value, and that the answers are written after the last one" $
       withHome $ \home -> do
         run <- hw home ["setconfig"] keepAll
         unwrapped (runErr run)
-          `shouldSatisfy` Text.isPrefixOf "The settings of hw. The questions go through them, one for each setting, and one for the server of each network hw shows. Each one starts on the value hw has now, and Enter keeps it. hw writes what you changed after the last question."
+          `shouldSatisfy` Text.isPrefixOf "The settings of hw. The questions go through them, one for each setting, and one for the server of each network hw shows. Each one starts on the value hw has now, and Enter keeps it. hw writes your answers after the last question."
 
     -- The file sets them, so an empty line keeps them
     it "starts each question on what the file sets, not on the default of hw" $
@@ -156,14 +222,15 @@ typedSpec =
                        "Unit of the amounts: btc, bch, bit or sat [sat] ",
                        "Gap, from 1 to 1000 [50] "
                      ]
-        runOut run `shouldBe` "Nothing changed in " <> Text.pack (configOf home) <> "\n"
+        (,,) <$> configKeyOf home "default-type" <*> configKeyOf home "unit" <*> configKeyOf home "gap"
+          `shouldReturn` (Just "bip84", Just "sat", Just (Toml.Integer 50))
 
     -- bch stands for whole coins as btc does, and is a value of its own
     it "keeps a unit of bch that the file sets, for an empty line to each question" $
       withHome $ \home -> do
         setUnit home "bch"
-        run <- hw home ["setconfig"] keepAll
-        runOut run `shouldBe` "Nothing changed in " <> Text.pack (configOf home) <> "\n"
+        _ <- hw home ["setconfig"] keepAll
+        configKeyOf home "unit" `shouldReturn` Just "bch"
 
     -- Every answer differs from what the home has. The first answer
     -- shows btc and btctest4 alone, so the servers of these two are asked
@@ -256,9 +323,11 @@ typedSpec =
         unwrapped (runErr run) `shouldSatisfy` Text.isInfixOf "Type the address of a server, which starts with http:// or https://, or none for no server"
         configKeyOf home "host-btc" `shouldReturn` Just "http://localhost:3000/"
 
-    -- The eleventh question is the server of bch, the second network
+    -- The eleventh question is the server of bch, the second network.
+    -- The file holds every answer after the first setconfig.
     it "takes none for the server of a network, and writes that the network has no server" $
       withHome $ \home -> do
+        _ <- hw home ["setconfig"] keepAll
         run <- hw home ["setconfig"] (answering 11 "none")
         runOut run `shouldBe` "host-bch: none\nWritten to " <> Text.pack (configOf home) <> "\n"
         configKeyOf home "host-bch" `shouldReturn` Just "none"
@@ -293,6 +362,57 @@ typedSpec =
         written <- Text.lines <$> Text.IO.readFile (configOf home)
         take 2 (dropWhile (/= "# gap = 20") written) `shouldBe` ["# gap = 20", "gap = 30"]
 
+    -- The file the setup writes shows the unit in a comment, with its
+    -- default of btc. The setup is six lines, and setconfig asks thirteen
+    -- questions there.
+    it "writes a default that an empty line kept below the comment of the file that shows it" $
+      withNewHome $ \home -> do
+        _ <- hw home [] ["", "", "", "", "", ""]
+        _ <- hw home ["setconfig"] (replicate 13 "")
+        written <- Text.lines <$> Text.IO.readFile (configOf home)
+        take 2 (dropWhile (/= "# unit = \"btc\"") written) `shouldBe` ["# unit = \"btc\"", "unit = \"btc\""]
+
+    -- btcreg is the fifth network, so its server is the fourteenth
+    -- question. Its key is taken out of the file, which gives it no server.
+    it "writes none for a shown network whose server an empty line kept at none, when the file does not name it" $
+      withHome $ \home -> do
+        removeConfigKey home "host-btcreg"
+        _ <- hw home ["setconfig"] keepAll
+        configKeyOf home "host-btcreg" `shouldReturn` Just "none"
+
+    -- btc alone is shown, so setconfig asks twelve questions, and none
+    -- about btcreg
+    it "writes no server for a hidden network that the file does not name" $
+      withHome $ \home -> do
+        setShownNetworks home ["btc"]
+        removeConfigKey home "host-btcreg"
+        _ <- hw home ["setconfig"] (replicate 12 "")
+        configKeyOf home "host-btcreg" `shouldReturn` Nothing
+
+    -- A file a user wrote by hand, with no key at all: btc and bch are
+    -- shown, so setconfig asks thirteen questions
+    it "writes every answer to a file that sets no key" $
+      withNewHome $ \home -> do
+        createDirectoryIfMissing True (home </> ".hw")
+        Text.IO.writeFile (configOf home) ""
+        _ <- hw home ["setconfig"] (replicate 13 "")
+        configKeysOf home
+          `shouldReturn` Map.fromList
+            [ ("shown-networks", Toml.List ["btc", "bch"]),
+              ("default-network", "btc"),
+              ("default-type", "bip44"),
+              ("unit", "btc"),
+              ("listing-view", "compact"),
+              ("listing-reverse", Toml.Bool False),
+              ("journal", Toml.Bool False),
+              ("autobackup-database", Toml.Bool True),
+              ("autobackup-labels", Toml.Bool True),
+              ("host-btc", "none"),
+              ("host-bch", "none"),
+              ("parallel-requests", Toml.Integer 1),
+              ("gap", Toml.Integer 20)
+            ]
+
     it "still writes one default without a question when an option names it" $
       withHome $ \home -> do
         run <- hw home ["setconfig", "--unit", "sat"] []
@@ -325,8 +445,10 @@ keyboardSpec =
         typedFor names = [("Server of " <> name <> ", or none [", enter) | name <- names] <> [("Requests at once, from 1 to 100 [", enter), ("Gap, from 1 to 1000 [", enter)]
         -- The same, for a home that shows the eight networks
         typedLines = typedFor ["btc", "bch", "btctest", "btctest4", "btcreg", "bchtest3", "bchtest4", "bchreg"]
-    it "changes nothing when Enter is pressed on each question" $
+    -- The file holds every answer after the first setconfig
+    it "changes nothing when Enter is pressed on each question and the file holds every answer" $
       withHome $ \home -> do
+        _ <- hw home ["setconfig"] keepAll
         earlier <- configKeysOf home
         run <- atKeyboard home (menus <> typedLines)
         runOut run `shouldBe` "Nothing changed in " <> Text.pack (configOf home) <> "\n"
@@ -349,9 +471,18 @@ keyboardSpec =
           `shouldSatisfy` Text.isInfixOf "    bip44  Legacy addresses, which start with 1 on Bitcoin\r\n  > bip84  Native SegWit addresses, which start with bc1q: lower fees\r\n"
         configKeyOf home "default-type" `shouldReturn` Just "bip84"
 
-    -- The fourth menu lists btc, bch, bit and sat: three times Down is sat
+    -- The file of the home does not set the type, and the cursor of the
+    -- third menu starts on bip44, the default of hw
+    it "writes the row that Enter kept, when the file did not set its key" $
+      withHome $ \home -> do
+        _ <- atKeyboard home (menus <> typedLines)
+        configKeyOf home "default-type" `shouldReturn` Just "bip44"
+
+    -- The fourth menu lists btc, bch, bit and sat: three times Down is
+    -- sat. The file holds every answer after the first setconfig.
     it "writes the row the arrow keys moved to" $
       withHome $ \home -> do
+        _ <- hw home ["setconfig"] keepAll
         run <- atKeyboard home (menusWith 4 (down <> down <> down <> enter) <> typedLines)
         runOut run `shouldBe` "unit: sat\nWritten to " <> Text.pack (configOf home) <> "\n"
 

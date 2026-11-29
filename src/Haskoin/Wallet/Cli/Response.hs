@@ -105,9 +105,9 @@ data ActiveShown
   deriving (Eq, Show)
 
 -- | What setconfig changed about the journal hw keeps for ledger next to
--- the database, when --journal or --no-journal was given. The answer
--- names the file, since the user includes it in a journal of their own
--- by its path.
+-- the database, when --journal or --no-journal was given, or the answer
+-- to its question. The answer names the file, since the user includes it
+-- in a journal of their own by its path.
 data JournalSwitch = JournalSwitch
   { -- | Whether hw keeps the journal from now on. hw removes the file
     -- when it stops keeping it.

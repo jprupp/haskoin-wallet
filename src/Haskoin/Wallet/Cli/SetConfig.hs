@@ -13,32 +13,43 @@
 -- meets every setting once, and changes those they care about.
 --
 -- Each question starts on the value hw has now, so Enter keeps it. A
--- user who presses Enter to the end changes nothing, and one who wants to
--- change the last setting does not have to give the others again.
+-- user who presses Enter to the end changes no setting, and one who wants
+-- to change the last setting does not have to give the others again.
 --
 -- The server of a network is asked for each network hw shows, those the
 -- user just chose in the first question. They are the networks the user
 -- works with. A hidden network keeps its server, which --host changes.
 -- So the number of questions follows the networks shown.
 --
--- The answers become the options of setconfig that change something
--- ('changedSettings'), and setconfig then runs as if they were typed.
--- Only a setting whose answer differs from the configuration is written.
--- A key that the file leaves to its default stays out of the file, and
--- keeps following the default of hw, should a later hw change it.
+-- The answers become options of setconfig ('optionsOfAnswers'), and
+-- setconfig then runs as if they were typed. Every answer is written,
+-- unless the file holds it already: the answer that differs from the
+-- configuration, and the one that keeps a default the file does not set.
+-- A user who read a question and pressed Enter chose the value it
+-- showed. Were that value left out of the file, a later hw with another
+-- default would change it without a word: the unit of the amounts they
+-- type, or the gap of their addresses. Once written, the value is theirs,
+-- as an answer of the setup is. The cost is that this user no longer gets
+-- a better default of a later hw, which is right: they agreed to this
+-- one. A user who never ran the questions still gets it.
+--
+-- A key the file sets to the value of the answer is not written again.
+-- So the file of a user who keeps every value a second time stays as it
+-- is, byte for byte.
 --
 -- The server of a network starts on what hw has now too, which is no
 -- server for a network the file does not name. The question says where
 -- the public server of the network is, for the user to type, and does not
--- start on it: Enter must change nothing, least of all which server
--- learns the addresses of the wallet.
+-- start on it: Enter must change no setting, least of all which server
+-- learns the addresses of the wallet. Enter there writes that the
+-- network has no server, in the word the file takes for it.
 --
 -- The table journal-accounts has no question: its lines are written in
 -- the file, one for each tag.
 module Haskoin.Wallet.Cli.SetConfig
   ( askSetConfig,
     askSettings,
-    changedSettings,
+    optionsOfAnswers,
   )
 where
 
@@ -46,6 +57,7 @@ import Control.Monad (zipWithM)
 import Control.Monad.Except (ExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Data.Maybe (fromMaybe)
+import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin.Wallet.Cli.Command (SetConfig (..))
 import Haskoin.Wallet.Cli.Listing (ListingOrder (..))
@@ -56,13 +68,17 @@ import Haskoin.Wallet.Config
 import Prettyprinter
 
 -- | Ask the user of this run of hw about every setting, and give the
--- options of setconfig that their answers stand for: one for each
--- setting they changed. The questions are menus on a terminal, and lines
--- to type elsewhere.
+-- options of setconfig that their answers stand for: one for each answer
+-- the configuration file does not hold yet. The questions are menus on a
+-- terminal, and lines to type elsewhere.
+--
+-- The keys of the file are read first: a file that no longer reads is
+-- refused before the first question, not after the last answer.
 askSetConfig :: Config -> ExceptT String IO SetConfig
 askSetConfig cfg = do
+  fileKeys <- configFileKeys (configDataDirectory cfg)
   asking <- liftIO (askingHere "hw setconfig")
-  changedSettings cfg <$> askSettings asking cfg
+  optionsOfAnswers fileKeys cfg <$> askSettings asking cfg
 
 -- | Ask the questions, in the way given, each starting on what the
 -- configuration given has, and give the configuration the user wants.
@@ -116,39 +132,51 @@ introDoc :: Doc Style
 introDoc =
   vsep
     [ annotate Title "The settings of hw.",
-      fillSep (pretty <$> Text.words "The questions go through them, one for each setting, and one for the server of each network hw shows. Each one starts on the value hw has now, and Enter keeps it. hw writes what you changed after the last question.")
+      fillSep (pretty <$> Text.words "The questions go through them, one for each setting, and one for the server of each network hw shows. Each one starts on the value hw has now, and Enter keeps it. hw writes your answers after the last question.")
     ]
 
--- | The options of setconfig that turn the first configuration into the
--- second: an option for each setting that differs, and none for a
--- setting that is the same. Two configurations that are the same give no
--- option at all ('Haskoin.Wallet.Cli.Command.noSettings').
+-- | The options of setconfig that the answers stand for, given the keys
+-- the configuration file sets, the configuration before the questions
+-- and the one the answers ask for. A setting has an option when its
+-- answer differs from the configuration, or when the file does not set
+-- its key: the user then kept a default of hw, which is written so that
+-- it stays what they agreed to. A setting the file sets to the answer
+-- has none. A file that holds every answer gives no option at all
+-- ('Haskoin.Wallet.Cli.Command.noSettings').
 --
 -- The networks hw shows are two lists of options: those to show, which
 -- the second configuration shows and the first does not, and those to
--- hide, the other way round. The servers are a list too: each network
--- whose server differs, with the server of the second configuration.
-changedSettings :: Config -> Config -> SetConfig
-changedSettings before after =
+-- hide, the other way round. setconfig writes their key whole when
+-- either list names a network. So when the file does not set the key,
+-- every network of the answer is one to show, and the key is written.
+--
+-- The servers are a list too: each network whose server differs, with
+-- the server of the second configuration, and each network the second
+-- configuration shows whose key the file does not set. The server of a
+-- hidden network had no question, so its key is left as the file has it.
+optionsOfAnswers :: [Text] -> Config -> Config -> SetConfig
+optionsOfAnswers fileKeys before after =
   SetConfig
-    { network = changed configDefaultNetwork,
-      kind = changed configDefaultType,
-      unit = changed configUnit,
-      view = changed configListingView,
-      listingOrder = (\reversed -> if reversed then ReverseOrder else UsualOrder) <$> changed configListingReverse,
-      showNetworks = [net | net <- configShownNetworks after, net `notElem` configShownNetworks before],
-      hideNetworks = [net | net <- configShownNetworks before, net `notElem` configShownNetworks after],
-      journal = changed configJournal,
-      autoBackupDatabase = changed configAutoBackupDatabase,
-      autoBackupLabels = changed configAutoBackupLabels,
-      hosts = [(net, host) | (net, host) <- configHosts after, networkHost before net /= host],
-      parallelRequests = changed configParallelRequests,
-      gap = changed configGap
+    { network = answered defaultNetworkKey configDefaultNetwork,
+      kind = answered defaultTypeKey configDefaultType,
+      unit = answered unitKey configUnit,
+      view = answered listingViewKey configListingView,
+      listingOrder = (\reversed -> if reversed then ReverseOrder else UsualOrder) <$> answered listingReverseKey configListingReverse,
+      showNetworks = [net | net <- shown, not (inFile shownNetworksKey) || net `notElem` configShownNetworks before],
+      hideNetworks = [net | net <- configShownNetworks before, net `notElem` shown],
+      journal = answered journalKey configJournal,
+      autoBackupDatabase = answered autoBackupDatabaseKey configAutoBackupDatabase,
+      autoBackupLabels = answered autoBackupLabelsKey configAutoBackupLabels,
+      hosts = [(net, host) | (net, host) <- configHosts after, networkHost before net /= host || (net `elem` shown && not (inFile (hostKey net)))],
+      parallelRequests = answered parallelRequestsKey configParallelRequests,
+      gap = answered gapKey configGap
     }
   where
-    -- The setting of the second configuration, when it is not that of
-    -- the first
-    changed :: (Eq a) => (Config -> a) -> Maybe a
-    changed setting
-      | setting before == setting after = Nothing
+    shown = configShownNetworks after
+    inFile key = key `elem` fileKeys
+    -- The setting of the second configuration, unless the file sets its
+    -- key to it already
+    answered :: (Eq a) => Text -> (Config -> a) -> Maybe a
+    answered key setting
+      | inFile key && setting before == setting after = Nothing
       | otherwise = Just (setting after)

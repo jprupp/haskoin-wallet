@@ -13,15 +13,18 @@ maintainer.
   each setting is a value of `Cli/Question/Settings.hs`, without a number, on
   the default of hw. `Cli/Setup.hs` and `Cli/SetConfig.hs` give the numbers.
 - `setconfig` without an option is `noSettings`. `setConfigAsked` of
-  `Commands/Config.hs` turns it into the `SetConfig` of the answers that
-  differ (`changedSettings`), in `commandResponse`, before the command runs:
-  `journalAfter` and `cmdSetConfig` then see options, and nothing else.
+  `Commands/Config.hs` turns it into the `SetConfig` of the answers the file
+  does not hold yet (`optionsOfAnswers`), in `commandResponse`, before the
+  command runs: `journalAfter` and `cmdSetConfig` then see options alone.
+- An answer is written when it differs or when the file does not set its
+  key (`configFileKeys`): a `Config` cannot tell a key left out from one set
+  to its default.
 
 ## A new setting of the file
 
 - To read and ask it: its `Setting` in `configSettings` and its reader in
   `configOfText` (`Config.hs`), a question in `Cli/Question/Settings.hs`, a
-  line of `askSettings` and of `changedSettings` (`Cli/SetConfig.hs`).
+  line of `askSettings` and of `optionsOfAnswers` (`Cli/SetConfig.hs`).
 - To write and show it: a field of `SetConfig` and of `noSettings`
   (`Cli/Command.hs`), a `pure Nothing` or an option in `Cli/Parser/Config.hs`,
   a line of `settingChanges` and of `cmdShowConfig` (`Commands/Config.hs`).
@@ -36,6 +39,9 @@ maintainer.
 
 ## Tests
 
+- The file of a test home sets the default network, the networks shown and
+  the eight servers. A first `setconfig` with `keepAll` writes the nine other
+  keys. A test of one written key, or of "Nothing changed", runs that first.
 - The setup reads four lines, then one for each network of the first line:
   six for the default, `hw home [] ["", "", "", "", "", ""]`. With fewer, the
   input ends before the answer and nothing is written. On a terminal, each

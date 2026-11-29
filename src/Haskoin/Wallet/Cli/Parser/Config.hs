@@ -46,10 +46,12 @@ setting of hw, as the setup of the first run does:
   hw setconfig                     answer a question for each setting
 
 Each question explains its setting and starts on the value that hw has now, so
-Enter keeps it. hw writes the answers that differ after the last question.
-Escape cancels, and nothing is written. One question asks for the server of
-each network that hw shows. Four settings have a question and no option: the
-two automatic backups, the number of requests at once and the gap.
+Enter keeps it. hw writes your answers after the last question, also a value
+that you kept and that the file does not set yet: a later hw with another
+default then does not change it. Escape cancels, and nothing is written. One
+question asks for the server of each network that hw shows. Four settings have
+a question and no option: the two automatic backups, the number of requests at
+once and the gap.
 
 Seven settings are the default of an option, or have options of their own.
 In a script, or to change one of them, give setconfig each option with the

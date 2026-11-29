@@ -3909,7 +3909,7 @@ $ hw setconfig
 The settings of hw.
 The questions go through them, one for each setting, and one for the server of
 each network hw shows. Each one starts on the value hw has now, and Enter keeps
-it. hw writes what you changed after the last question.
+it. hw writes your answers after the last question.
 
 1. Which networks do you work with?
 
@@ -3960,7 +3960,8 @@ network without a server, they hold `none`, also when the public server has
 that network: a network that you have just checked in the first question
 has no server yet. The question gives the address of the public server, for
 you to type if you want it. `setconfig` never takes it by itself, since Enter
-must change nothing.
+must change no setting. Enter then writes `none` for that network, which says
+the same as no line in the file.
 
 The last two questions follow the servers, so their numbers depend on how
 many networks `hw` shows:
@@ -3980,21 +3981,35 @@ many networks `hw` shows:
 | Next | How many requests does `hw` send to a server at once? | `parallel-requests` | None |
 | Last | How many unused addresses in a row does `hw` look at? | `gap` | None |
 
-After the last question, `hw` writes the settings that you changed, and
-answers with them. Here the answers changed the default type, the unit, the
-server of `bch` and the gap:
+After the last question, `hw` writes your answers, and answers with the keys
+that it wrote. Here the file was the one of the [setup](#set-up-hw). The
+answers changed the default type, the unit, the server of `bch` and the gap,
+and kept every other value:
 
 ```console
-default-type: bip84
-unit        : sat
-host-bch    : http://localhost:3000/
-gap         : 50
+default-type       : bip84
+unit               : sat
+listing-view       : compact
+listing-reverse    : false
+autobackup-database: true
+autobackup-labels  : true
+host-bch           : http://localhost:3000/
+parallel-requests  : 1
+gap                : 50
 Written to /home/you/.hw/config.toml
 ```
 
-`hw` writes only what you changed. A setting that you kept stays as the file
-has it: a line of the file, or a default of `hw` that the file does not set.
-When you keep every value, `hw` leaves the file as it is and says so:
+**`hw` writes a value that you kept too**, when the file does not set it yet.
+Here they are the view, the order, the two automatic backups and the requests
+at once. You saw the value in its question and pressed Enter, so it is your
+choice, as an answer of the setup is. If `hw` left it out of the file, a later
+version of `hw` with another default would change it without telling you: the
+unit of the amounts that you type, for instance, or the gap of your addresses.
+Once written, the value stays until you change it.
+
+A key that the file already sets to your answer is left as it is. So the
+second time that you keep every value, `hw` leaves the file as it is and says
+so:
 
 ```console
 Nothing changed in /home/you/.hw/config.toml
@@ -10399,7 +10414,8 @@ The settings of `config.toml` are:
 [`setconfig`](#hw-setconfig) writes these keys, so that you do not have to
 edit the file. Without an option, it asks a question for each key above the
 table `journal-accounts`, with the server of each network that `hw` shows,
-and writes the answers that changed. Some of the keys also have an option of
+and writes each answer that the file does not hold yet. Some of the keys also
+have an option of
 `setconfig`:
 
 - `default-network` and `default-type` say which account of the portfolio a
@@ -10610,6 +10626,11 @@ A setting that the file does not set takes its default. This is why the file
 sets only what you chose. When a later version of `hw` changes a default, you
 get the new default, unless you chose a value yourself. A file with every
 default written as a value would keep the old defaults for ever.
+
+A value that you keep in a question of [`hw setconfig`](#hw-setconfig) is one
+that you chose: you saw it and pressed Enter. `setconfig` writes it in the
+file, and a later default does not replace it. To follow the defaults of `hw`
+for a key again, remove its line.
 
 **The servers are the one setting whose lines are not all defaults.** No
 network has a server by default: `hw` asks a server only when the file names

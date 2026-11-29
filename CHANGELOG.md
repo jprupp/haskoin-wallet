@@ -126,8 +126,8 @@ Wallets and portfolios:
   lists every setting as a comment, with its values and its default.
   `setconfig` changes a value in place and keeps the rest of the file.
   Without an option, it asks a question for each setting, starting on the
-  value `hw` has now. `showconfig` shows the settings and the active
-  portfolio.
+  value `hw` has now, and writes every answer. `showconfig` shows the
+  settings and the active portfolio.
 
 Addresses:
 

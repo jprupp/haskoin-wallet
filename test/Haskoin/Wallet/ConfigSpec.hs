@@ -785,7 +785,7 @@ newFile =
 # comment, with its default. hw takes the default of a setting until you set
 # it. To set one, remove the # before its line and change its value, or add a
 # line of your own. hw setconfig asks about each setting but the table at the
-# end, and writes what you change. It keeps your comments.
+# end, and writes your answers. It keeps your comments.
 
 # The version of the format of this file. Leave it as it is.
 version = 1

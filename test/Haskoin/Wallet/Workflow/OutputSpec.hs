@@ -3213,6 +3213,12 @@ keptJournalSpec =
             ]
         doesFileExist (keptJournalOf home) `shouldReturn` False
 
+    -- hw keeps no journal in this home, so none goes
+    it "is not said to go by setconfig --no-journal when hw kept none" $
+      withHome $ \home -> do
+        run <- hw home ["setconfig", "--no-journal"] []
+        runOut run `shouldBe` "journal: false\nWritten to " <> Text.pack (configOf home) <> "\n"
+
     it "is no longer written once setconfig --no-journal turned it off" $
       withChain paidChain $ \home _ -> do
         keepJournalIn home
