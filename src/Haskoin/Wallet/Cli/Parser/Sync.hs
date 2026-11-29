@@ -89,9 +89,10 @@ answer, 30 seconds by default, so such a sync takes that long. When a server
 gives no answer at all, the sync of its network fails, as it does for any
 other request.
 
-A server seldom serves every network: the public one has no regtest chain,
-for example. `sync` names in one line the networks that the server does not
-serve, and syncs the others. That is no error.
+Each network has a server of its own, which the configuration names, and a
+network may have none: the public server has no regtest chain, for example.
+`sync` names in one line the networks without a server, and syncs the others.
+That is no error. hw setconfig --host NETWORK=URL gives a network its server.
 
 When the server of a network is down, `sync` leaves out that network and says
 why. It still syncs the other networks, then exits with an error, so that a
@@ -102,9 +103,10 @@ it reached, and the block a hundred blocks below it. A reorganization replaces
 the last blocks of a chain, and `sync` follows one by itself. It never reaches
 a hundred blocks down. So when the server does not have the deeper block, the
 server is far behind the wallet or on another chain: a new server that still
-reads the chain, for example, or a host that names another server. Following
-it would show the payments of the wallet as dropped from the network. `sync`
-then leaves that network as it was and says why, as for a server that is down.
+reads the chain, for example, or an address that names another server.
+Following it would show the payments of the wallet as dropped from the
+network. `sync` then leaves that network as it was and says why, as for a
+server that is down.
 When the chain of the server is the right one, as after a test network was
 reset, --new-chain follows it.
 |],

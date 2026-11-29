@@ -3526,7 +3526,7 @@ reportSpec =
     it "is written without that hash when the server does not answer, and says so" $
       withChain paidChain $ \home _ -> do
         synced home
-        setConfigKey home "host" (Toml.Text "http://127.0.0.1:1")
+        setConfigKey home "host-btc" (Toml.Text "http://127.0.0.1:1")
         let file = home </> "balances.pdf"
         _ <- hwWithEnv [("TZ", centralEurope)] home ["report", file, "--balances"] []
         texts <- textsOf file

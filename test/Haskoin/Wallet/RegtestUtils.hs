@@ -56,6 +56,8 @@ module Haskoin.Wallet.RegtestUtils
     withRegtest,
     onChains,
     regtestHost,
+    storeOf,
+    useServer,
 
     -- * Histories
     withPaidWallet,
@@ -170,7 +172,7 @@ import Haskoin.Wallet.Cli.Response (Group (..), Response (..))
 import Haskoin.Wallet.Database.Coin (CoinLock)
 import Haskoin.Wallet.Database.Portfolio (Place (..))
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), ListedTx (..), PendingStatus (..), TxInfo (..), TxStatus (..), TxSummary (..), TxType, pendingShownHash, pendingSigned)
-import Haskoin.Wallet.HwTestUtils (awayOnce, hwJson, setConfigKey, setDefaultNetwork, setShownNetworks, withHome)
+import Haskoin.Wallet.HwTestUtils (awayOnce, hwJson, setConfigKey, setDefaultNetwork, setShownNetworks, storeAddress, useStoreOf, withHome)
 import Haskoin.Wallet.Keys (MnemonicPass)
 import Haskoin.Wallet.Sync (SyncRes (..))
 import Haskoin.Wallet.TestUtils (testMnemonic, testMnemonic2)
@@ -214,7 +216,8 @@ chainName Bch = "bch"
 data Regtest = Regtest
   { -- | The name of the container, for @podman exec@
     regtestContainer :: String,
-    -- | The host of the two stores, as the configuration of hw takes it
+    -- | The address of the proxy of the two stores, which has each store
+    -- under the name of its network ('storeOf')
     regtestHost :: String,
     -- | The JSON-RPC address of the node of each chain
     regtestRpc :: Chain -> String,
@@ -915,10 +918,26 @@ withWallet chains mnemonic test =
 withHomeOn :: Regtest -> (FilePath -> IO a) -> IO a
 withHomeOn chains test =
   withHome $ \home -> do
-    setConfigKey home "host" (Toml.Text (Text.pack (regtestHost chains)))
-    setShownNetworks home ["btcreg", "bchreg"]
+    useStoreOf regtestNetworks home (regtestHost chains)
+    setShownNetworks home regtestNetworks
     setDefaultNetwork home (Just "btcreg")
     test home
+
+-- | The names of the two regtest networks, the only ones with a server
+-- in the home of a regtest
+regtestNetworks :: [Text]
+regtestNetworks = ["btcreg", "bchreg"]
+
+-- | Point the hw of a home at the stores of the two regtest networks at
+-- a server that has each store under the name of its network, and leave
+-- the rest of its configuration as it is
+useServer :: FilePath -> String -> IO ()
+useServer home url = forM_ regtestNetworks $ \name -> setConfigKey home ("host-" <> name) (Toml.Text (storeAddress url name))
+
+-- | The address of the store of a chain, as the configuration of hw has
+-- it and as the messages of hw name it
+storeOf :: Regtest -> Chain -> String
+storeOf chains chain = regtestHost chains <> networkOf chain <> "/"
 
 -- | Run recover in a home with the mnemonic, and the options given, and
 -- its answer
@@ -965,9 +984,9 @@ payUnseen :: Regtest -> Chain -> FilePath -> MnemonicPass -> [String] -> IO Stri
 payUnseen chains chain home mnemonic options = do
   txid <- signedBy home mnemonic =<< prepared home chain options
   withStoreAwayAfterSending chains $ \host -> do
-    setConfigKey home "host" (Toml.Text (Text.pack host))
+    useServer home host
     _ <- answer home ["broadcast", txid, "--yes"] []
-    setConfigKey home "host" (Toml.Text (Text.pack (regtestHost chains)))
+    useServer home (regtestHost chains)
   waitSynced chains chain
   return txid
 

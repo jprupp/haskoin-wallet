@@ -296,14 +296,14 @@ unmatchedRefusal secret = ofNoWallet secret <> ": nothing was created. Without -
 -- portfolio is active.
 --
 -- The store of each network is asked whether it is up before the mnemonic
--- is typed, which the line tells. Once the host could not be reached, the
--- stores of the networks after are not asked, and are down
--- ('servedNetworks'). A network the host does not serve is named and left
+-- is typed, which the line tells. Once a server could not be reached, the
+-- stores of the other networks at that server are not asked, and are down
+-- ('servedNetworks'). A network without a server is named and left
 -- out, and so is one whose store is down, which also makes the command
 -- exit with an error once the others are searched: a portfolio that was
 -- paid on that network alone is not found. When no network can be
 -- searched, the command fails before the mnemonic: the computer is
--- offline, or the host is wrong. A store that fails later, during the
+-- offline, or the address of a server is wrong. A store that fails later, during the
 -- search, the syncs or the search of the funds at other paths, is named
 -- the same way: its network is searched no further, and the others are,
 -- and the wallet found is kept ('storeFailureApart'). The answer names as
@@ -319,9 +319,9 @@ cmdRecover cfg opts =
       storeOn <- liftIO $ webStores cfg
       let watch = terminalWatcher line
       -- An offline computer hears it before the mnemonic is typed
-      served <- liftIO $ servedNetworks (checkingHealth (watch.status "recover") storeOn) portfolioNetworks
+      served <- liftIO $ servedNetworks (networkHost cfg) (checkingHealth (watch.status "recover") storeOn) portfolioNetworks
       -- With no network to search, the refusal names the shown ones
-      liftEither $ requireSomeNetwork (configHost cfg) served {servedNot = onShownNetworks cfg id (servedNot served)}
+      liftEither $ requireSomeNetwork served {servedNot = onShownNetworks cfg id (servedNot served)}
       -- The question for the mnemonic starts on a clean line
       liftIO $ eraseStatus line
       let searched = servedUp served

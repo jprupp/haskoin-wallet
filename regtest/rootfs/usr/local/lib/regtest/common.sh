@@ -20,7 +20,7 @@ RPC_USER=test
 RPC_PASSWORD=test
 
 # One chain is a node, and a store that indexes it. The proxy serves both
-# stores under one host, each at the path of its network, as hw asks.
+# stores under one host, each at the path of its network.
 # Bitcoin Core also listens one port above its peer port, for Tor, so that
 # port stays free: 18445 here.
 BTC_RPC_PORT=${BTC_RPC_PORT:-18443}

@@ -1098,7 +1098,7 @@ notSignedSpec =
     -- The home is synced, then its configuration names a store that
     -- refuses every connection
     describe (one.oneName <> " when the store cannot be reached") $ do
-      let unreachable home = setConfigKey home "host" "http://127.0.0.1:1/"
+      let unreachable home = setConfigKey home "host-btc" "http://127.0.0.1:1/"
       it "says so" $
         withChain paidChain $ \home _ -> do
           synced home

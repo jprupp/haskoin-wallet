@@ -15,10 +15,13 @@ where
 
 import Control.Applicative (Alternative (..), optional)
 import Data.List (intercalate)
+import Data.String.Conversions (cs)
+import Data.Text (Text)
 import Haskoin
 import Haskoin.Wallet.Cli.Command (Command (..), SetConfig (..), ShowConfig (..))
 import Haskoin.Wallet.Cli.Completion (hiddenNetworkNames, shownNetworkNames)
 import Haskoin.Wallet.Cli.Parser.Args
+import Haskoin.Wallet.Config (hostOfText, noHostWord)
 import Haskoin.Wallet.Cli.Parser.Options (everyNetwork, networkOptionWith, orderFlags, readNetwork, typeOptionWith, viewFlags)
 import Haskoin.Wallet.Keys (portfolioNetworks)
 import Haskoin.Wallet.Testnet3 (isDeprecatedNetwork)
@@ -37,16 +40,16 @@ setConfigCommand =
       details =
         [r|
 setconfig writes settings to the configuration file, ~/.hw/config.toml, so
-that you do not have to edit it. Without an option, it asks about each of the
-twelve settings of hw, as the setup of the first run does:
+that you do not have to edit it. Without an option, it asks about each
+setting of hw, as the setup of the first run does:
 
   hw setconfig                     answer a question for each setting
 
 Each question explains its setting and starts on the value that hw has now, so
 Enter keeps it. hw writes the answers that differ after the last question.
-Escape cancels, and nothing is written. Five settings have a question and no
-option: the two automatic backups, the address of the server, the number of
-requests at once and the gap.
+Escape cancels, and nothing is written. One question asks for the server of
+each network that hw shows. Four settings have a question and no option: the
+two automatic backups, the number of requests at once and the gap.
 
 Seven settings are the default of an option, or have options of their own.
 In a script, or to change one of them, give setconfig each option with the
@@ -84,6 +87,21 @@ wallet is up to date on it the day you show it. You can give each of the two
 options several times. The default network is always shown. To hide it, name
 another default network with --network in the same command.
 
+setconfig also sets the server that hw asks about the chain of each network.
+A haskoin-store serves one network, so each network has a server of its own:
+
+  hw setconfig --host btcreg=http://localhost:3000/    a server of your own
+  hw setconfig --host bch=none                         no server for bch
+
+Give the full address of the haskoin-store of the network. hw asks that
+address as it is, and adds nothing to it. The public server has btc, bch,
+btctest4 and bchtest4, at https://api.haskoin.com/ followed by the name of the
+network and a slash. They are the servers of these four networks until you
+set others. The other networks have no server until you set one. With none in
+place of the address, the network has no server: sync and recover leave it
+alone, and hw asks no server about it. You can give --host several times, and
+for a hidden network too, since sync works on the hidden networks.
+
 setconfig also says whether hw keeps a journal of your transactions for
 ledger, the command-line accounting program:
 
@@ -98,8 +116,9 @@ leaves a journal that did not change as it is. hw keeps no journal unless you
 ask for one.
 
 The options write the keys default-network, default-type, unit, listing-view,
-listing-reverse, shown-networks and journal. The questions also write
-autobackup-database, autobackup-labels, host, parallel-requests and gap.
+listing-reverse, shown-networks and journal, and a key for the server of each
+network, such as host-btc. The questions also write autobackup-database,
+autobackup-labels, parallel-requests and gap.
 setconfig leaves the rest of the file as it is, your comments too. You write
 the table journal-accounts in the file yourself. showconfig shows the
 settings as they are now. The portfolio that the commands work in is not a
@@ -129,12 +148,12 @@ switch changes.
                     ( flag' True (long "journal" <> help "Keep a journal of the transactions for ledger in ~/.hw/portfolios.ledger, and update it after each command that changes it.")
                         <|> flag' False (long "no-journal" <> help "Keep no journal from now on, and remove ~/.hw/portfolios.ledger.")
                     )
-                  -- The five settings that the questions of setconfig
-                  -- set, and no option: the two automatic backups, the
-                  -- server, the requests at once and the gap
+                  -- The two automatic backups have a question of
+                  -- setconfig, and no option
                   <*> pure Nothing
                   <*> pure Nothing
-                  <*> pure Nothing
+                  <*> many hostOption
+                  -- So do the requests at once and the gap
                   <*> pure Nothing
                   <*> pure Nothing
               )
@@ -159,13 +178,38 @@ shownNetworkOption name offered said =
       <> completer (listIOCompleter offered)
       <> help said
 
+-- | A server setconfig sets: --host with a network, an equals sign, and
+-- the address of the haskoin-store of that network, or the word for no
+-- server. The equals sign tells the two apart where a colon could not,
+-- since an address has colons.
+hostOption :: Args (Network, Maybe Text)
+hostOption =
+  option (eitherReader readNetworkHost) $
+    long "host"
+      <> metavar "NETWORK=URL"
+      <> help ("The server that hw asks about a network from now on: the name of the network, an equals sign, and the full address of its haskoin-store, as in btcreg=http://localhost:3000/. With " <> cs noHostWord <> " for the address, the network has no server. Repeat the option for several networks.")
+
+-- | A network and its server, as --host takes them: btc=https:\/\/..., or
+-- btc=none. The network is any of a portfolio, hidden or not: sync asks
+-- the servers of the hidden networks too.
+readNetworkHost :: String -> Either String (Network, Maybe Text)
+readNetworkHost typed = case break (== '=') typed of
+  (name, '=' : address) -> do
+    net <- readNetwork name
+    host <- maybe (Left (notAHost address)) Right (hostOfText (cs address))
+    return (net, host)
+  _ -> Left "Give --host a network, an equals sign and the address of its server, as in btcreg=http://localhost:3000/"
+  where
+    notAHost address =
+      show address <> " is no address of a server: it must start with http:// or https://, as in http://localhost:3000/. Give " <> cs noHostWord <> " for no server."
+
 {- showconfig -}
 
 -- | showconfig, the twin of setconfig: it shows what setconfig writes,
 -- and the active portfolio, which switch changes. The two together say
 -- where a command without options works, and how it answers.
 --
--- Without a switch it shows the twelve settings setconfig asks about. Its
+-- Without a switch it shows the settings setconfig asks about. Its
 -- switches take the names of the options of setconfig, without a value,
 -- so only the settings that have an option have a switch.
 --
@@ -187,7 +231,7 @@ showconfig shows the settings that setconfig writes, and the active
 portfolio. It shows the settings as hw reads them from the configuration
 file, ~/.hw/config.toml. The active portfolio is the portfolio that the
 commands work in. Give the option of each value you want to see, or no option
-to see the twelve settings and the active portfolio:
+to see every setting and the active portfolio:
 
   hw showconfig                  every setting, and the active portfolio
   hw showconfig --network        the default network
@@ -201,10 +245,12 @@ to see the twelve settings and the active portfolio:
 in the reverse order, which setconfig sets with --reverse or --no-reverse.
 --shown-networks shows the networks that hw shows. --journal shows whether hw
 keeps a journal for ledger, which setconfig sets with --journal or
---no-journal. The five settings that setconfig sets by a question alone have
-no option here either: showconfig without an option shows them with the
-others. For a key that the file does not have, showconfig shows the value
-that hw uses without it.
+--no-journal. --host shows the server of each network that hw shows, which
+setconfig sets with --host: its address, or none for a network without a
+server. The four settings that setconfig sets by a question alone have no
+option here either: showconfig without an option shows them with the others.
+For a key that the file does not have, showconfig shows the value that hw
+uses without it.
 
 The active portfolio is not a key of the file. The database keeps it, and
 switch changes it.
@@ -219,6 +265,7 @@ switch changes it.
                   <*> switch (long "reverse" <> help "Whether the listings list their rows in the reverse order: the key listing-reverse.")
                   <*> switch (long "shown-networks" <> help "The networks that hw shows: the key shown-networks.")
                   <*> switch (long "journal" <> help "Whether hw keeps a journal for ledger in ~/.hw/portfolios.ledger: the key journal.")
+                  <*> switch (long "host" <> help "The server of each network that hw shows: the keys host-btc, host-bch and so on.")
                   <*> switch (long "portfolio" <> help "The active portfolio, with its wallet.")
                   <*> switch (long "wallet" <> help "The wallet of the active portfolio.")
               )

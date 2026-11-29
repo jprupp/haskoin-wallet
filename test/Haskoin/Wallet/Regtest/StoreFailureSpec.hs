@@ -15,7 +15,7 @@ import Test.Hspec
 spec :: Spec
 spec = aroundAll withRegtest $ do
   let -- The store, as the messages of hw name it
-      store chains = Text.pack ("The store at " <> regtestHost chains)
+      store chains = Text.pack ("The store at " <> storeOf chains Btc)
       -- A wallet paid 100000 satoshis on each chain, in a block, and not
       -- synced since
       paidOnBoth chains test = do

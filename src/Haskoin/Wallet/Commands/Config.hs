@@ -9,8 +9,8 @@
 -- transaction, as its last step (@writeSettings@): when the file cannot
 -- be written, the database is left as it was, so that the two never
 -- disagree. Its options write the network, the type, the unit, the view
--- of the listings, their order, the networks hw shows and whether hw
--- keeps a journal. Given no option, it asks its user about every setting
+-- of the listings, their order, the networks hw shows, whether hw keeps
+-- a journal, and the server of a network. Given no option, it asks its user about every setting
 -- first, and runs with the answers ('setConfigAsked'). The active
 -- portfolio is no key of the file: it is in the database, and switch
 -- changes it ("Haskoin.Wallet.Commands.Portfolio"). showconfig reads
@@ -90,6 +90,7 @@ setConfigAsked cfg = \case
 cmdSetConfig :: Config -> SetConfig -> IO Response
 cmdSetConfig cfg opts =
   runDBResponse cfg $ do
+    liftEither $ checkOneHostEach opts.hosts
     shown <- liftEither $ shownAfter cfg opts.showNetworks opts.hideNetworks
     liftEither $ checkDefaultStaysShown cfg opts.network shown
     let changes = settingChanges opts shown
@@ -114,11 +115,20 @@ settingChanges opts shown =
         then Nothing
         else Just (shownNetworksKey, Toml.List (Toml.Text . networkName <$> shown)),
       (autoBackupDatabaseKey,) . Toml.Bool <$> opts.autoBackupDatabase,
-      (autoBackupLabelsKey,) . Toml.Bool <$> opts.autoBackupLabels,
-      (hostKey,) . Toml.Text <$> opts.host,
-      (parallelRequestsKey,) . Toml.Integer . toInteger <$> opts.parallelRequests,
-      (gapKey,) . Toml.Integer . toInteger <$> opts.gap
+      (autoBackupLabelsKey,) . Toml.Bool <$> opts.autoBackupLabels
     ]
+    <> [(hostKey net, Toml.Text (hostText host)) | net <- portfolioNetworks, Just host <- [lookup net opts.hosts]]
+    <> catMaybes
+      [ (parallelRequestsKey,) . Toml.Integer . toInteger <$> opts.parallelRequests,
+        (gapKey,) . Toml.Integer . toInteger <$> opts.gap
+      ]
+
+-- | Refuse two --host for one network: the user cannot mean both
+-- servers, and the second would silently win.
+checkOneHostEach :: [(Network, Maybe Text)] -> Either String ()
+checkOneHostEach hosts = case [net | (net, _) <- hosts, length (filter ((== net) . fst) hosts) > 1] of
+  net : _ -> Left ("The network " <> net.name <> " is given to --host twice")
+  [] -> Right ()
 
 -- | A value of the configuration file as the answer of setconfig shows
 -- it: a name without its quotes, the elements of a list with commas
@@ -136,9 +146,14 @@ shownValue = \case
 -- who wonders where a command works wants to see them together, and a
 -- script asks for the one it reads.
 --
--- No switch shows the twelve settings setconfig asks about. The five
--- that setconfig sets by a question alone have no switch, as they have no
--- option there: they come after the seven others, and only then.
+-- No switch shows the settings setconfig asks about. The four that
+-- setconfig sets by a question alone have no switch, as they have no
+-- option there, and show only then. The keys come in the order of the
+-- questions of setconfig.
+--
+-- --host shows the server of each network hw shows, a key for each
+-- (@hostRows@). A hidden network is left out, as of every answer: its
+-- server is in the file.
 --
 -- A key the file does not have shows the value hw takes without it: the
 -- value the commands work with, which is what the user wants to know.
@@ -166,12 +181,16 @@ cmdShowConfig cfg opts =
         <> [(listingReverseKey, switchText (configListingReverse cfg)) | included opts.askedReverse]
         <> [(shownNetworksKey, shownNetworksText (configShownNetworks cfg)) | included opts.askedShownNetworks]
         <> [(journalKey, switchText (configJournal cfg)) | included opts.askedJournal]
-        <> (if showsEverything opts then keysWithoutSwitch else [])
-    keysWithoutSwitch =
+        <> [row | showsEverything opts, row <- backupRows]
+        <> [row | included opts.askedHosts, row <- hostRows]
+        <> [row | showsEverything opts, row <- serverRows]
+    backupRows =
       [ (autoBackupDatabaseKey, switchText (configAutoBackupDatabase cfg)),
-        (autoBackupLabelsKey, switchText (configAutoBackupLabels cfg)),
-        (hostKey, configHost cfg),
-        (parallelRequestsKey, countText (configParallelRequests cfg)),
+        (autoBackupLabelsKey, switchText (configAutoBackupLabels cfg))
+      ]
+    hostRows = [(hostKey net, hostText (networkHost cfg net)) | net <- configShownNetworks cfg]
+    serverRows =
+      [ (parallelRequestsKey, countText (configParallelRequests cfg)),
         (gapKey, countText (configGap cfg))
       ]
     countText = Text.pack . show

@@ -647,7 +647,7 @@ sweepSpec =
       withChain oldKeyChain $ \home _ -> do
         newTestPortfolio home
         _ <- answer home ["receive"] []
-        setConfigKey home "host" "http://127.0.0.1:1/"
+        setConfigKey home "host-btc" "http://127.0.0.1:1/"
         run <- hw home ["preparesweep", "--key-file", "-", "--sweep-to", textOf (externalAddr 0)] [wikiKeyWif]
         run `shouldSatisfy` printedSentence "Error: The store at http://127.0.0.1:1/ could not be reached: the connection failed. A sweep reads its coins from the server, and cannot be prepared without it"
         run `shouldNotSatisfy` printedSentence "Give a --fee-rate"

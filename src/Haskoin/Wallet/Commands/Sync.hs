@@ -73,9 +73,9 @@ terminalWatcher line = Watcher {question = scanQuestion line, status = showStep 
 -- which the status line names as they are synced: a hidden network is up
 -- to date the day the user shows it. The answer keeps to the networks hw
 -- shows ('shownSyncs'). It gives no sync of a hidden network, and names
--- none as not served or not synced, so a store that fails on a hidden
--- network alone does not make the command exit with an error. A network
--- the host does not serve is named and left out. So is one whose store is
+-- none as without a server or not synced, so a store that fails on a
+-- hidden network alone does not make the command exit with an error. A
+-- network without a server is named and left out. So is one whose store is
 -- down, or fails during the sync of one of its pools, which also makes
 -- the command exit with an error once the others are synced: the sync of
 -- that pool is undone, and the syncs of the other networks are kept

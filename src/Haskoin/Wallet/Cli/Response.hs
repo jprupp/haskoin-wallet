@@ -454,7 +454,7 @@ data Response
     -- signed from, and whether it is
     ResponseVerifyMsg !Text !Text !Text !Bool
   | -- | The sync of each portfolio on each network synced, the networks
-    -- the host does not serve, the networks not synced, each with the
+    -- without a server, the networks not synced, each with the
     -- failure of its store, the contacts of the address book that a
     -- wallet of the database holds the address of, by network, each with
     -- that address of the wallet ("Haskoin.Wallet.Contacts"), and the
@@ -469,8 +469,8 @@ data Response
     -- if it has one now; the indexes of the portfolios created; the sync
     -- of each portfolio of the wallet on each network searched; the funds
     -- of the seed at the
-    -- accounts hw does not hold, each with its network; the networks the
-    -- host does not serve; the networks left out, each with the failure
+    -- accounts hw does not hold, each with its network; the networks
+    -- without a server; the networks left out, each with the failure
     -- of its store; the active portfolio after it, if the database has
     -- one; what to check when nothing at all was found of a secret
     -- that takes a passphrase; and the portfolios of the wallet that are
@@ -1001,7 +1001,7 @@ parseForeignFunds =
 -- signature found not valid, a mnemonic that does not match the
 -- portfolio, a sync that left a network out because its store is down, or
 -- a recover that did, so that a script can tell from the exit code. A
--- network the host does not serve is no failure.
+-- network without a server is no failure.
 --
 -- A check that says no is a failure, as for verifymsg: `hw checkmnemonic
 -- && …` must not go on with a mnemonic that would not spend the funds.

@@ -154,6 +154,8 @@ Read a file before any work on what its line names.
   the key `unit`, btc on Bitcoin and bch on Bitcoin Cash.
 - `claude-notes/settings-questions.md`: the setup of a first run, `setconfig`
   without an option, a menu or a typed question, a new key of `config.toml`.
+- `claude-notes/servers.md`: the server of a network, `setconfig --host`, a
+  network without a server, a store that fails its health check.
 - `claude-notes/restructuring.md`: splitting a large module into several, or
   moving a module to another directory.
 

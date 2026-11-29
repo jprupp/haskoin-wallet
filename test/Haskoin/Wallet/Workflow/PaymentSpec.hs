@@ -202,7 +202,7 @@ feesSpec =
       withHome $ \home -> do
         newTestPortfolio home
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002"] [])
-          `shouldReturn` Right "The store at http://127.0.0.1:1/ could not be reached: the connection failed. Give a --fee-rate to go on without the rates recent blocks paid"
+          `shouldReturn` Right "The store at http://127.0.0.1:1/btc/ could not be reached: the connection failed. Give a --fee-rate to go on without the rates recent blocks paid"
 
     it "are offered to bumpfee only above what a replacement must pay" $
       withChain feesChain $ \home _ -> do

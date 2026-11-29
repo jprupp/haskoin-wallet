@@ -15,7 +15,7 @@
 -- up to date.
 --
 -- sync and recover go over every network, the test networks included. A
--- network the host does not serve is left out and named, and a network
+-- network without a server is left out and named, and a network
 -- whose store is down is reported as a failure, while the others are
 -- worked on ('syncPools', 'recoverSeed'). A store may also fail later, on
 -- any question of a sync or a search. The work on its network ends there,
@@ -346,8 +346,8 @@ data Recovered = Recovered
 -- wallet always has portfolio 0. A seed with no wallet and no paid
 -- portfolio leaves the database as it was.
 --
--- A network that is not searched, because its store is down or the host
--- does not serve it, is not among those given: a portfolio that was paid
+-- A network that is not searched, because its store is down or it has
+-- no server, is not among those given: a portfolio that was paid
 -- on that network alone is then not found. A network whose store fails
 -- during the search is searched no further, and the search goes on with
 -- the others. It is not synced, and the result names it with the failure
@@ -508,8 +508,8 @@ data SyncRes = SyncRes
   deriving (Eq, Show)
 
 -- | What a sync over several networks did: the sync of each pool synced,
--- the networks the host does not serve, and the networks whose store is
--- down, each with the failure of its store
+-- the networks without a server, and the networks whose store is down,
+-- each with the failure of its store
 data Synced = Synced
   { syncedPools :: ![SyncRes],
     syncedNotServed :: ![Network],
@@ -547,13 +547,13 @@ nothingToSyncAfter :: SyncAfter
 nothingToSyncAfter = SyncAfter [] Nothing
 
 -- | Sync the pools, each with the store of its network. The store of each
--- network is first asked whether it is up, which the line tells. Once the
--- host could not be reached, the stores of the networks after are not
--- asked, and are down ('servedNetworks'). The pools of a network the
--- host does not serve, or whose store is down, are not synced, and the
--- others are: one store out of service does not hold back the pools of
--- the other networks. A command that syncs every network cannot do
--- without this, since no host serves them all. A store that fails later,
+-- network is first asked whether it is up, which the line tells. Once a
+-- server could not be reached, the stores of the other networks at that
+-- server are not asked, and are down ('servedNetworks'). The pools of a
+-- network without a server, or whose store is down, are not synced, and
+-- the others are: one store out of service does not hold back the pools
+-- of the other networks. A command that syncs every network cannot do
+-- without this, since few users have a server for each. A store that fails later,
 -- during the sync of a pool, leaves its network out from there: the sync
 -- of that pool is undone, the other pools of the network are not synced,
 -- and the syncs of the other networks stay ('syncEach'). Returns the
@@ -563,9 +563,9 @@ nothingToSyncAfter = SyncAfter [] Nothing
 -- sync fails ('requireSomeNetwork').
 syncPools :: (MonadUnliftIO m) => Config -> (Network -> Store) -> [Pool] -> SyncMode -> Watcher (DB m) -> ExceptT String (DB m) Synced
 syncPools cfg storeOn pools mode watch = do
-  served <- liftIO $ servedNetworks (checkingHealth (watch.status "sync") storeOn) networks
+  served <- liftIO $ servedNetworks (networkHost cfg) (checkingHealth (watch.status "sync") storeOn) networks
   -- With no network to sync, the refusal names the networks hw shows
-  unless (null pools) $ liftEither $ requireSomeNetwork (configHost cfg) served {servedNot = onShownNetworks cfg id (servedNot served)}
+  unless (null pools) $ liftEither $ requireSomeNetwork served {servedNot = onShownNetworks cfg id (servedNot served)}
   (results, failed) <- syncEach cfg storeOn [pool | pool <- pools, pool.poolNetwork `elem` servedUp served] mode watch
   return (Synced results (servedNot served) (servedDown served <> failed))
   where
@@ -815,7 +815,7 @@ data ChainRefusal
 -- chain, and the sync follows one. It does not reach a hundred blocks
 -- down. A store without that block is far behind the wallet, as a new
 -- store that still reads the chain, or it is on another chain, as when
--- the host names another server. Following it would mark dead every
+-- the configuration names another server. Following it would mark dead every
 -- payment of the wallet that it does not list, with nothing lost on the
 -- chain. A hostile store can do the same by answering that the block is
 -- there, and listing nothing: the check is against a store that is wrong,
@@ -851,8 +851,8 @@ chainHeights :: Maybe SyncedBlock -> Maybe SyncedBlock -> Store.BlockData -> [Bl
 chainHeights reachedM settledM best =
   Set.toAscList . Set.fromList $ settledHeightBelow best.height : [block.syncedHeight | Just block <- [reachedM, settledM]]
 
--- | The sentences of a chain that is refused, for the store at the host
--- on the network. They end with the sync that follows the store all the
+-- | The sentences of a chain that is refused, for the store at the address
+-- given, on the network. They end with the sync that follows the store all the
 -- same, on a line of its own, to copy. It names that network alone: one
 -- command must not take a new chain on every network at once.
 chainRefusalMessage :: Text -> Network -> ChainRefusal -> String
@@ -903,7 +903,7 @@ seenChain cfg store pool mode best = do
   settledM <- kept (settledBlock pool)
   blocks <- fromStore $ storeBlocksAtHeights store (chainHeights reachedM settledM best)
   refusedAnswer store $
-    either (Left . chainRefusalMessage (configHost cfg) pool.poolNetwork) Right (chainSeen mode reachedM settledM best blocks)
+    either (Left . chainRefusalMessage (hostText (networkHost cfg pool.poolNetwork)) pool.poolNetwork) Right (chainSeen mode reachedM settledM best blocks)
   where
     kept block
       | mode == Incremental = block

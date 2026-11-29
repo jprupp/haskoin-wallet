@@ -105,6 +105,7 @@ What `hw` does:
 - [Configuration](#configuration)
   - [The setup](#the-setup)
   - [The configuration file](#the-configuration-file)
+  - [A server for each network](#a-server-for-each-network)
   - [Keep `~/.hw` on another disk](#keep-hw-on-another-disk)
 - [Shell completion](#shell-completion)
 - [Upgrading from an earlier version](#upgrading-from-an-earlier-version)
@@ -407,9 +408,10 @@ gave out. See [`show`](#hw-show).
   `sync` and `recover` ask whether to keep looking. `recover` asks the same
   after every 20 portfolios that the server reports as paid. `sync` also
   refuses a server whose chain is not the one of the last sync: one that is
-  far behind the wallet, or that `host` names by mistake. That check catches a
-  server that is wrong, and a server that lies can pass it. To trust no one
-  else, run your own haskoin-store.
+  far behind the wallet, or that the configuration names by mistake. Before
+  that, it refuses a server that says it has another network than the one
+  `hw` asks it about. These checks catch a server that is wrong, and a server
+  that lies can pass them. To trust no one else, run your own haskoin-store.
 
 ## Using `hw`
 
@@ -2435,9 +2437,10 @@ printf '\n\n\n\n' | hw                        # btc and bch, btc, bip44, no jour
 A script can also write `~/.hw/config.toml` itself, with the keys it wants.
 `hw` is set up as soon as that file is there.
 
-[`setconfig`](#hw-setconfig) without an option reads its twelve answers on
-the input in the same way. A script gives it options instead, which ask
-nothing: `hw setconfig --unit sat`.
+[`setconfig`](#hw-setconfig) without an option reads its answers on the
+input in the same way. Their number depends on the networks that `hw` shows.
+A script gives it options instead, which ask nothing:
+`hw setconfig --unit sat`.
 
 **Two questions have no option, on purpose.** In a script the input has ended,
 so either one stops the command. The error says that no option answers the
@@ -2900,10 +2903,11 @@ of `hw` with a wallet that holds such accounts.
 >   another passphrase, or with none, is another wallet, which was never paid.
 >   `recover` then says that no portfolio was paid, and to check the
 >   passphrase. Nothing is created, so run `recover` again.
-> - **A network the server does not serve is named, and is no error.** A
->   server seldom serves every network. The public one has no regtest chain,
->   for example. `recover` names those networks in one line and searches the
->   others.
+> - **A network without a server is named, and is no error.** Each network
+>   has [a server of its own](#a-server-for-each-network), and a network may
+>   have none. The public server has no regtest chain, for example. `recover`
+>   names those networks in one line, with the command that gives a network
+>   its server, and searches the others.
 > - **A network whose server is down is an error.** `recover` says so,
 >   searches the other networks, then exits with an error. It cannot find a
 >   portfolio that was paid on that network only. Run `recover` again once the
@@ -2916,14 +2920,17 @@ of `hw` with a wallet that holds such accounts.
 >   `portfolios` shows it without a line for that network, and writes
 >   `nothing on the shown networks` when it has no other.
 >   [`setconfig --show-network`](#hw-setconfig) shows what it holds there.
-> - **A server `hw` cannot reach counts as down for every network.** When the
->   connection fails or times out, or the TLS handshake fails, `recover`
->   checks no other network on that server. The other networks would fail the
->   same way, and each timeout takes 30 seconds. `recover` names them as not
->   searched, with that error. A server that takes the connection and then
->   does not answer in time fails its own network only, and `recover` goes on
->   with the others: a proxy may send each network to a server of its own. When
->   no network is left, `recover` stops before it asks for the mnemonic. For example, a `host` that starts with
+> - **A server `hw` cannot reach counts as down for every network it has.**
+>   When the connection fails or times out, or the TLS handshake fails,
+>   `recover` checks no other network whose address names the same server:
+>   the same `http://` or `https://`, the same name and the same port. The
+>   other networks there would fail the same way, and each timeout takes 30
+>   seconds. `recover` names them as not searched, with that error. A network
+>   at another server is still checked. A server that takes the connection
+>   and then does not answer in time fails its own network only, and
+>   `recover` goes on with the others: a proxy may send each network to a
+>   server of its own. When no network is left, `recover` stops before it
+>   asks for the mnemonic. For example, an address that starts with
 >   `https://` for a server that speaks plain HTTP fails this way.
 > - **A server can also fail during the search.** `recover` then stops
 >   searching that network, syncs nothing there, and goes on with the others.
@@ -3631,7 +3638,7 @@ wallet0  fingerprint bc560f95
 
 `not synced` does not mean that the portfolio holds nothing. A computer that
 signs offline never syncs, so its portfolios stay `not synced`. A network
-that the server does not serve stays `not synced` too. The other views say
+without a server stays `not synced` too. The other views say
 the same thing in their own way. `--verbose` shows one row,
 `Balance: not synced`, in place of the amounts and the coins. `--tabular`
 writes `not synced` under the total, and leaves the other amounts and the
@@ -3832,11 +3839,12 @@ Writes settings to the [configuration file](#configuration), so that you do not
 have to edit it. It works in two ways:
 
 - **Without an option, it asks.** `hw setconfig` asks one question for each
-  of the twelve settings of `hw`, as the [setup](#set-up-hw) asks its four.
-  Use it to see what `hw` can be told, and to change several settings at once.
+  setting of `hw`, and one for the server of each network that `hw` shows, as
+  the [setup](#set-up-hw) asks its four. Use it to see what `hw` can be told,
+  and to change several settings at once.
 - **With options, it writes what they say.** Use them in a script, or to
-  change one setting that you know. Seven of the twelve settings have an
-  option.
+  change one setting that you know. Four settings have no option: the two
+  automatic backups, the requests at once and the gap.
 
 **The questions.** Each question explains its setting before it asks. It
 starts on the value that `hw` has now, so Enter keeps that value:
@@ -3844,8 +3852,9 @@ starts on the value that `hw` has now, so Enter keeps that value:
 ```console
 $ hw setconfig
 The settings of hw.
-Twelve questions go through them. Each one starts on the value hw has now, and
-Enter keeps it. hw writes what you changed after the last question.
+The questions go through them, one for each setting, and one for the server of
+each network hw shows. Each one starts on the value hw has now, and Enter keeps
+it. hw writes what you changed after the last question.
 
 1. Which networks do you work with?
 
@@ -3868,19 +3877,30 @@ Enter keeps it. hw writes what you changed after the last question.
 
 The first nine questions are menus, with the keys of the
 [setup](#the-setup). The `>` of a list starts on the row that `hw` has now.
-The last three questions take a value that you type. The value in brackets is
-the one `hw` has now, and Enter alone keeps it:
+The other questions take a value that you type. The value in brackets is
+the one `hw` has now, and Enter alone keeps it.
+
+After the menus, `hw` asks for the
+[server of each network](#a-server-for-each-network) that it shows, one
+question for each network, in the order of the first question. The networks
+are those you have just checked there. With `btc` and `bch` shown, the tenth
+question is about `btc` and the eleventh about `bch`:
 
 ```console
-10. Which server does hw ask about the chain?
+10. Which server does hw ask about btc?
 
-   hw asks a haskoin-store server which transactions paid your addresses, and
-   sends your transactions through it. The server sees the addresses hw asks
-   about. The public server is https://api.haskoin.com/. To ask a haskoin-store
-   of your own instead, type its address, as in http://localhost:3000/.
+   hw asks a haskoin-store server which transactions paid your addresses on btc,
+   and sends your transactions through it. The server sees the addresses hw asks
+   about. Type the full address of the haskoin-store of btc: hw asks that
+   address as it is, and adds nothing to it. The public server of btc is
+   https://api.haskoin.com/btc/. Type none for no server: sync then leaves btc
+   alone.
 
-Address of the server [https://api.haskoin.com/] 
+Server of btc, or none [https://api.haskoin.com/btc/] 
 ```
+
+The last two questions follow the servers, so their numbers depend on how
+many networks `hw` shows:
 
 | | Question | Key it sets | Option that sets it too |
 |---|---|---|---|
@@ -3893,18 +3913,18 @@ Address of the server [https://api.haskoin.com/]
 | 7 | Should `hw` keep a journal for ledger, the accounting program? | `journal` | `--journal`, `--no-journal` |
 | 8 | Should `hw` keep copies of the database? | `autobackup-database` | None |
 | 9 | Should `hw` keep copies of your labels? | `autobackup-labels` | None |
-| 10 | Which server does `hw` ask about the chain? | `host` | None |
-| 11 | How many requests does `hw` send to the server at once? | `parallel-requests` | None |
-| 12 | How many unused addresses in a row does `hw` look at? | `gap` | None |
+| 10 and after | Which server does `hw` ask about `btc`? Then the same for each other network that `hw` shows. | `host-btc`, and the key of each network | `--host` |
+| Next | How many requests does `hw` send to a server at once? | `parallel-requests` | None |
+| Last | How many unused addresses in a row does `hw` look at? | `gap` | None |
 
 After the last question, `hw` writes the settings that you changed, and
 answers with them. Here the answers changed the default type, the unit, the
-server and the gap:
+server of `bch` and the gap:
 
 ```console
 default-type: bip84
 unit        : sat
-host        : http://localhost:3000/
+host-bch    : http://localhost:3000/
 gap         : 50
 Written to /home/you/.hw/config.toml
 ```
@@ -3934,6 +3954,7 @@ default, as you would give the option to a command:
 | `--reverse` or `--no-reverse` | Whether the [listings](#listings) list their rows in the reverse order on the screen | `listing-reverse` |
 | `--show-network NET`, `--hide-network NET` | The [networks `hw` shows](#shown-and-hidden-networks) | `shown-networks` |
 | `--journal` or `--no-journal` | Whether `hw` keeps a [journal for ledger](#a-journal-kept-up-to-date) up to date | `journal` |
+| `--host NETWORK=URL` | The [server of a network](#a-server-for-each-network): the full address of its haskoin-store, or `none` for no server | `host-btc`, and the key of each network |
 
 ```console
 hw setconfig --type bip84                  # give out native SegWit addresses
@@ -3946,6 +3967,8 @@ hw setconfig --show-network btctest4       # show a hidden network
 hw setconfig --hide-network bch            # hide a network
 hw setconfig --journal                     # keep a journal for ledger up to date
 hw setconfig --no-journal                  # keep no journal, and remove its file
+hw setconfig --host btcreg=http://localhost:3000/    # a server of your own
+hw setconfig --host bch=none               # no server for Bitcoin Cash
 ```
 
 It answers with the keys it wrote:
@@ -3981,6 +4004,20 @@ Written to /home/you/.hw/config.toml
 hw now keeps a journal for ledger at /home/you/.hw/portfolios.ledger
 ```
 
+`--host` takes the name of a network, an equals sign, and the address where
+the haskoin-store of that network answers. `hw` asks that address as it is.
+The word `none` in place of the address leaves the network without a server.
+You can give the option several times, once for each network, and also for a
+hidden network, since `sync` works on those too. The answer gives each key
+it wrote:
+
+```console
+$ hw setconfig --host btcreg=http://localhost:3000/ --host bchreg=none
+host-btcreg: http://localhost:3000/
+host-bchreg: none
+Written to /home/you/.hw/config.toml
+```
+
 `setconfig` leaves the rest of the file as it is, your comments too:
 [The configuration file](#the-configuration-file) says how.
 [`showconfig`](#hw-showconfig) shows the settings as they are now. Other
@@ -3992,8 +4029,8 @@ sections say what each setting does:
 - [Amounts](#amounts) and [Listings](#listings): the unit and the view.
 - [Automatic backups](#automatic-backups): the copies of the database and of
   the labels.
-- [Configuration](#configuration): the server, the requests at once and the
-  gap.
+- [A server for each network](#a-server-for-each-network): the servers.
+- [Configuration](#configuration): the requests at once and the gap.
 
 > **Good to know**
 >
@@ -4006,18 +4043,28 @@ sections say what each setting does:
 > - **`setconfig` does not set `hw` up.** It changes a configuration file that
 >   exists already. The [setup](#set-up-hw) writes the first file: run `hw`
 >   alone, without a command.
-> - **Five settings have a question and no option.** They are the two
->   automatic backups, the server, the requests at once and the gap. No
->   command takes them as an option for one run. A script sets them in
+> - **Four settings have a question and no option.** They are the two
+>   automatic backups, the requests at once and the gap. No command takes
+>   them as an option for one run. A script sets them in
 >   [the configuration file](#the-configuration-file).
 > - **Without a terminal, the questions are lines to type.** `hw` then reads
->   twelve answers from its input, one on each line, as the
+>   its answers from its input, one on each line, as the
 >   [setup](#the-setup) reads its four. An empty line keeps the value in
 >   brackets. `y` and `n` answer a question of yes and no. After three answers
 >   to one question that it cannot accept, `hw` stops and writes nothing.
-> - **The server must be a web address.** The tenth question refuses an
->   address that does not start with `http://` or `https://`, since `hw` can
->   send a request to no other.
+>   The number of lines depends on the networks shown, so a script sets the
+>   settings with the options instead.
+> - **The questions ask about the servers of the shown networks only.** A
+>   hidden network keeps its server. `--host` changes it.
+> - **A server must be a web address.** `--host`, the questions and the
+>   configuration file refuse an address that does not start with `http://`
+>   or `https://`, since `hw` can send a request to no other. They take the
+>   word `none`, for no server.
+> - **`--host` takes one address for each network.** `setconfig` refuses the
+>   same network given twice.
+> - **`setconfig` does not ask the server.** It writes the address as you
+>   gave it. [`sync`](#hw-sync) checks that a haskoin-store of that network
+>   answers there.
 > - **A journal that a question turns on is written at once**, as with
 >   `--journal`. One that a question turns off is removed.
 > - **Showing a shown network changes nothing.** Neither does hiding a hidden
@@ -4044,7 +4091,8 @@ Shows the settings that [`setconfig`](#hw-setconfig) writes, and the
 [active portfolio](#the-active-portfolio). It shows the settings as `hw` reads
 them from the [configuration file](#configuration). Together they say where a
 command works when you give it no option, and how it answers. Without options,
-`showconfig` shows the twelve settings and the active portfolio:
+`showconfig` shows every setting, with the server of each network that `hw`
+shows, and the active portfolio:
 
 ```console
 $ hw showconfig
@@ -4057,7 +4105,8 @@ shown-networks     : btc, bch
 journal            : false
 autobackup-database: true
 autobackup-labels  : true
-host               : https://api.haskoin.com/
+host-btc           : https://api.haskoin.com/btc/
+host-bch           : https://api.haskoin.com/bch/
 parallel-requests  : 1
 gap                : 20
 Read from /home/you/.hw/config.toml
@@ -4067,9 +4116,10 @@ The active portfolio is portfolio1 of wallet0.
 
 Each option shows one of them. The options of the settings are those of
 `setconfig`, without a value. The view, the reverse order and the networks
-have one option each here, where `setconfig` has several. The last five
-settings have no option of `setconfig`, and none here: `showconfig` without
-an option shows them.
+have one option each here, where `setconfig` has several. So have the
+servers: `--host` shows the server of each network that `hw` shows. The two
+automatic backups, the requests at once and the gap have no option of
+`setconfig`, and none here: `showconfig` without an option shows them.
 
 | Option | What it shows | Key |
 |---|---|---|
@@ -4080,6 +4130,7 @@ an option shows them.
 | `--reverse` | Whether the [listings](#listings) are reversed | `listing-reverse` |
 | `--shown-networks` | The [networks `hw` shows](#shown-and-hidden-networks) | `shown-networks` |
 | `--journal` | Whether `hw` keeps a [journal for ledger](#a-journal-kept-up-to-date) | `journal` |
+| `--host` | The [server of each network](#a-server-for-each-network) that `hw` shows | `host-btc`, and the key of each network |
 | `--portfolio` | The active portfolio, with its wallet | |
 | `--wallet` | The wallet of the active portfolio | |
 
@@ -4126,6 +4177,10 @@ $ hw showconfig --portfolio --json
 > - **A key that the file does not have shows its default.** `showconfig`
 >   shows the value that `hw` works with: the value of the key, or else the
 >   default that the [configuration table](#configuration) gives.
+> - **`--host` shows the servers of the shown networks only.** A hidden
+>   network has a server too, and `sync` asks it. Its key is in
+>   [the configuration file](#the-configuration-file), or takes the default
+>   that [A server for each network](#a-server-for-each-network) lists.
 > - **A database without a wallet has no active portfolio.** `showconfig`
 >   says so, and how to make one, and does not fail: `There is no wallet yet:
 >   newportfolio makes one, and recover or importwallet bring one back.`
@@ -4357,10 +4412,11 @@ Each portfolio and network that holds something, or where something changed,
 gets a few lines of its own: the total that the portfolio holds there and what
 it can spend of it, as [`portfolios`](#hw-portfolios) gives them, the block it
 is synced to, and what changed. The networks where a portfolio holds nothing
-and nothing changed share one line. So do the networks that the server does
-not serve. With several wallets in the database, each line names the wallet of
-its portfolio, as in `portfolio0 of wallet0  btc`. In this example, the
-database has one wallet, and `hw` shows `btc`, `bch`, `btctest4` and `btcreg`:
+and nothing changed share one line. So do the networks without
+[a server](#a-server-for-each-network). With several wallets in the database,
+each line names the wallet of its portfolio, as in `portfolio0 of wallet0
+btc`. In this example, the database has one wallet, and `hw` shows `btc`,
+`bch`, `btctest4` and `btcreg`:
 
 ```console
 $ hw sync
@@ -4372,7 +4428,7 @@ portfolio0  btc
 portfolio0  nothing on bch and btctest4
 portfolio1  nothing on btc, bch and btctest4
 
-Not served by the store: btcreg
+No server set for: btcreg. To set one: hw setconfig --host NETWORK=URL
 ```
 
 A transaction counts as updated when `sync` finds it new or in another block.
@@ -4437,8 +4493,9 @@ sync to the next, it keeps two blocks of each network: the block it reached,
 and the block a hundred blocks below it. A reorganization replaces the last
 blocks of a chain, and never reaches a hundred blocks down. So a server that
 does not have the deeper block is far behind the wallet, or on another chain.
-It may be a new server that still reads the chain, or `host` may name another
-server than before. Following it would show the payments of the wallet as
+It may be a new server that still reads the chain, or the configuration may
+name another server than before. Following it would show the payments of the
+wallet as
 dropped from the network, although nothing happened to them. `sync` leaves
 that network as it was, and says why:
 
@@ -4454,7 +4511,8 @@ right one, as after a test network was reset, follow it with:
   hw sync --network btc --new-chain
 ```
 
-Wait for the server to catch up, or correct `host`, and run `sync` again.
+Wait for the server to catch up, or correct its address with
+[`setconfig --host`](#hw-setconfig), and run `sync` again.
 `--new-chain` is for the day the chain of the server is the right one, which
 happens on a test network that was reset, and on a regtest chain that you
 started again. It follows the server on the network that `--network` names,
@@ -4470,9 +4528,22 @@ and is gone when `sync` ends, so scripts never see it.
 
 > **Good to know**
 >
-> - **A network the server does not serve is no error.** A server seldom
->   serves every network. The public one has no regtest chain, for example.
->   `sync` names those networks in one line and syncs the others.
+> - **A network without a server is no error.** Each network has
+>   [a server of its own](#a-server-for-each-network), and a network may have
+>   none. The public server has no regtest chain, for example. `sync` names
+>   those networks in one line, with the command that gives a network its
+>   server, and syncs the others.
+> - **An address with no haskoin-store behind it is an error.** When the
+>   server of a network answers `404 Not Found`, `sync` leaves out that
+>   network and says so, with the key to check. That is what a mistyped
+>   address looks like, and what the public server answers for a network that
+>   it no longer has. To stop asking about that network:
+>   `hw setconfig --host NETWORK=none`.
+> - **A store of another network is an error.** A haskoin-store says which
+>   network it has. When that is not the network `hw` asks about, `sync`
+>   leaves out that network and names both. The addresses of two test
+>   networks of a coin look the same, so `hw` would otherwise show the
+>   payments of one network as those of the other.
 > - **A network whose server is down is an error.** `sync` leaves out that
 >   network and says why. It still syncs the other networks, then exits with
 >   an error, so that a script can tell.
@@ -4482,22 +4553,24 @@ and is gone when `sync` ends, so scripts never see it.
 >   server answers.
 > - **`sync --network` refuses a hidden network.** Show the network first.
 >   `sync` without the option already syncs it.
-> - **A server that `hw` cannot reach is down for every network.** When the
->   connection fails or times out, or its TLS handshake fails, `sync` checks no
->   other network on that server. The other networks would fail the same way,
->   and a timeout takes 30 seconds each time. `sync` names them as not synced,
->   with that error. A server that takes the connection and then does not
->   answer in time fails its own network only, and `sync` goes on with the
->   others: a proxy may send each network to a server of its own. When no
->   network is left, `sync` stops with that error.
+> - **A server that `hw` cannot reach is down for every network it has.** When
+>   the connection fails or times out, or its TLS handshake fails, `sync`
+>   checks no other network whose address names the same server: the same
+>   `http://` or `https://`, the same name and the same port. The other
+>   networks there would fail the same way, and a timeout takes 30 seconds
+>   each time. `sync` names them as not synced, with that error. A network at
+>   another server is still checked. A server that takes the connection and
+>   then does not answer in time fails its own network only, and `sync` goes
+>   on with the others: a proxy may send each network to a server of its own.
+>   When no network is left, `sync` stops with that error.
 > - **A server can also fail in the middle of a sync.** `sync` then leaves the
 >   portfolio it was working on as it was before, and does not sync the other
 >   portfolios of that network. The portfolios synced before stay synced, and
 >   so do the other networks. `sync` names the network with the error, as not
 >   synced, and exits with an error. Any other error, such as a no to one of
 >   its questions, stops `sync`, and nothing is kept.
-> - **A server that serves no network at all is an error too.** That is what a
->   wrong `host` in the configuration looks like.
+> - **No server at all is an error too.** When none of the networks has a
+>   server, `sync` stops and gives the command that sets one.
 > - **A server on another chain is an error.** `sync` leaves out a network
 >   whose server does not have the block a hundred below the one the last sync
 >   reached. It says so, syncs the other networks, and exits with an error.
@@ -10232,7 +10305,7 @@ The settings of `config.toml` are:
 
 | Key | Default | What it sets |
 |---|---|---|
-| `host` | `https://api.haskoin.com/` | The address of the haskoin-store server, with or without a slash at the end |
+| `host-btc`, `host-bch` and one such key for each network | The public server for `btc`, `bch`, `btctest4` and `bchtest4`, and `"none"` for the others | The [server of each network](#a-server-for-each-network): the full address of the haskoin-store of that network, or `"none"` for no server |
 | `default-network` | `btc` | The network that a command uses when you give no `--network`. It must be one of `shown-networks`. |
 | `shown-networks` | `["btc", "bch"]` | The [networks `hw` shows](#shown-and-hidden-networks). `hw` hides the others: it leaves them out of every answer, and refuses them as a `--network`. `sync` and `recover` still work on them. |
 | `default-type` | `bip44` | The type of address that a command uses when you give no `--type`: `bip44` or `bip84`. The networks of Bitcoin Cash use `bip44` whatever this key says. |
@@ -10240,79 +10313,30 @@ The settings of `config.toml` are:
 | `listing-view` | `compact` | The [view of a listing](#listings) when you give no `--compact`, `--verbose` or `--tabular`: `compact`, `verbose` or `tabular` |
 | `listing-reverse` | `false` | Whether a [listing](#listings) shows its rows in the reverse order on the screen when you give no `--reverse` or `--no-reverse`: `true` or `false`. The reverse order shows the oldest transaction first, for instance. `--json` and `--csv` keep the usual order. |
 | `gap` | `20` | How many unused addresses in a row `receive` gives out, and how far past the last used address of each account `sync` looks: a whole number from 1 to 1000. `sync` asks the server about this many addresses of each account every time, so a larger gap makes every `sync` slower. |
-| `parallel-requests` | `1` | How many requests go to the server at once: a whole number from 1 to 100. The public server takes one at a time, so keep it at 1 unless you run your own haskoin-store. |
+| `parallel-requests` | `1` | How many requests go to a server at once: a whole number from 1 to 100. The public server takes one at a time, so keep it at 1 unless every server is a haskoin-store of your own. |
 | `autobackup-database` | `true` | Whether `hw` [copies the database](#automatic-backups) into `~/.hw/auto-backups` after each command that adds a wallet or a portfolio. The same key covers the backup that `hw` makes there before `deletewallet`, `deleteportfolio` and `restoredatabase`. |
 | `autobackup-labels` | `true` | Whether `hw` [copies the labels and the tags](#automatic-backups) into `~/.hw/auto-backups` after each command that changes them |
 | `journal` | `false` | Whether `hw` keeps a [journal of the transactions for ledger](#a-journal-kept-up-to-date) in `~/.hw/portfolios.ledger`, and writes it again after each command that changes it |
 | `journal-accounts` | no tag | A table that gives each tag an [account of the journal for ledger](#hw-exportjournal), with one line for each tag, as in `rent = "Expenses:Housing:Rent"`. The journal posts a payment that has the tag, or that pays a contact with the tag, to that account instead of `Expenses:Unknown` or `Income:Unknown`. |
 
-`hw` talks to the server in JSON. It needs a haskoin-store of version 2.0.0,
-and supports no older server.
-
-When the server answers with an error, `hw` shows the error and names the
-server. `hw` shows an error that it does not know with its name and its
-message. A newer haskoin-store may answer with such an error. So does the
-public server, for a network whose server is down:
-
-```console
-The store at https://api.haskoin.com/ answered with an error: StringError "Bad
-Gateway"
-```
-
-`sync` and `recover` first ask the server whether it is healthy. They skip a
-network whose server says it is not. `hw` then says what the server reports
-as wrong, so that you can tell a server that is catching up from one that
-lost its nodes:
-
-```console
-The store at http://localhost:3000/ says it is not healthy: its index is 6
-blocks behind the chain it knows, and it has no peer
-```
-
-A server also says it is not healthy when its last block or its last
-transaction is older than the age it allows. A test network can stay quiet
-for hours. The message then gives both ages, as in `its last block is 5 hours
-old, and it allows 4 hours`. To allow more, the operator of the server raises
-its `--block-timeout` and `--tx-timeout`.
-
-A healthy server may still not have the chain that the wallet synced with:
-after you change `host`, for example, or when a server starts again with an
-empty index. [`sync`](#hw-sync) refuses such a server, and says how to follow
-it when its chain is the right one.
-
-A haskoin-store keeps its unconfirmed transactions in a Redis server. When
-that server is down, haskoin-store answers no other request, and the message
-says `its Redis server does not answer`. When its database stops taking
-writes, the server imports no new block, and the message says `its database
-takes no writes, so it imports nothing`.
-
-Some answers are not an error of haskoin-store at all, such as the error page
-of a proxy. `hw` shows such an answer with its HTTP status only:
-
-```console
-The store at http://localhost:3000/ answered with an error hw could not read:
-HTTP 502. The server behind this address is down or too busy: try again later.
-```
-
-A proxy answers `502`, `503` or `504` when the server behind it is down, too
-busy or too slow, and `429` when it limits the requests. For these four, `hw`
-adds that you can only wait and try again. `hw` does not show the page that
-came with the status, which is written for a browser.
-
 [`setconfig`](#hw-setconfig) writes these keys, so that you do not have to
-edit the file. Without an option, it asks a question for each of the twelve
-keys above the table `journal-accounts`, and writes the answers that changed.
-Seven of the keys also have an option of `setconfig`:
+edit the file. Without an option, it asks a question for each key above the
+table `journal-accounts`, with the server of each network that `hw` shows,
+and writes the answers that changed. Some of the keys also have an option of
+`setconfig`:
 
 - `default-network` and `default-type` say which account of the portfolio a
   command uses when no option says it.
 - `unit`, `listing-view` and `listing-reverse` say how the answers look.
 - `shown-networks` says which networks the answers show.
 - `journal` says whether `hw` keeps a journal for ledger.
+- The keys that start with `host-` say which server `hw` asks about each
+  network.
 
 `setconfig` is the only command that changes the file.
-[`showconfig`](#hw-showconfig) shows the twelve keys. For a key that the
-file does not set, it shows the value that `hw` uses. You write the table
+[`showconfig`](#hw-showconfig) shows these keys, with the server of each
+network that `hw` shows. For a key that the file does not set, it shows the
+value that `hw` uses. You write the table
 `journal-accounts` by hand, as
 [The configuration file](#the-configuration-file) explains.
 
@@ -10415,12 +10439,23 @@ mnemonic, and `newportfolio --existing`, which creates the wallet of a
 mnemonic you already have. The setup creates no wallet itself. A mnemonic is
 a secret to write down with care, and that is a step of its own.
 
+The setup does not ask for a server. The public server has `btc`, `bch`,
+`btctest4` and `bchtest4`, and `hw` asks it about them by default. When you
+chose a network that the public server does not have, the setup gives one
+more command to run, which names
+[a server for that network](#a-server-for-each-network):
+
+```console
+The public server has no btcreg. To sync it, name your own haskoin-store:
+  hw setconfig --host btcreg=URL
+```
+
 > **Good to know**
 >
 > - **The setup runs once.** Once the configuration file exists, plain `hw`
 >   shows its help. Change an answer with [`setconfig`](#hw-setconfig), or
 >   in the file. `hw setconfig` alone asks the four questions again, with
->   those of the eight other settings.
+>   those of the other settings.
 > - **Only plain `hw` starts it.** `hw` refuses a command that you run before
 >   the setup, and tells you to run `hw`. The questions never appear in the
 >   middle of a command, where they would block a script.
@@ -10441,8 +10476,8 @@ and `false` do not. A list goes in square brackets. What follows a `#` is a
 comment, which `hw` does not read, so you can note why a setting is what it is:
 
 ```toml
-# My own server, on the computer under the desk
-host = "http://localhost:3000/"
+# My own server of Bitcoin, on the computer under the desk
+host-btc = "http://localhost:3000/"
 parallel-requests = 4
 
 gap = 50  # the old wallet gave out many addresses in a row
@@ -10571,11 +10606,166 @@ aside: gaps
 >   a comment for every key, so `setconfig` still works there after you
 >   write the table.
 > - **A tag with the name of a setting cannot have an account.** `hw` refuses
->   a line `host = ...` in the table `journal-accounts`. Such a line is most
+>   a line `gap = ...` in the table `journal-accounts`. Such a line is most
 >   often the setting, written below the header by mistake.
 > - **The pager is not a setting.** `HW_PAGER` or `PAGER` name it in the
 >   environment, for a listing and for a help, as [Listings](#listings)
 >   explains.
+
+### A server for each network
+
+`hw` asks a haskoin-store server about the chain: which transactions paid
+your addresses, and which fee rates the recent blocks paid. It also sends
+your transactions through that server. A haskoin-store has the chain of one
+network. So each network has a key of its own in the configuration file, with
+the address of the haskoin-store of that network:
+
+| Key | Default |
+|---|---|
+| `host-btc` | `https://api.haskoin.com/btc/` |
+| `host-bch` | `https://api.haskoin.com/bch/` |
+| `host-btctest` | `none` |
+| `host-btctest4` | `https://api.haskoin.com/btctest4/` |
+| `host-btcreg` | `none` |
+| `host-bchtest3` | `none` |
+| `host-bchtest4` | `https://api.haskoin.com/bchtest4/` |
+| `host-bchreg` | `none` |
+
+The defaults name the public server, which has these four networks. It does
+not have `btctest` and `bchtest3`, and it has no regtest chain, which is a
+chain of your own. The public server is a private project. Nothing guarantees
+that it stays up, or that it keeps a test network. To depend on no one, run a
+haskoin-store of your own and give `hw` its address.
+
+A server sees the addresses that `hw` asks it about. `sync` asks about every
+network, the [hidden ones](#shown-and-hidden-networks) too. So when you run a
+server of your own to keep your addresses to yourself, name it for each of
+the four networks above, or give `none` to those you do not use. Otherwise
+`sync` still asks the public server about them.
+
+`hw` asks the address as it is, and adds nothing to it. So the address is the
+one where the haskoin-store answers. A haskoin-store that runs on the same
+computer answers at an address such as `http://localhost:3000/`. The public
+server has each of its stores under the name of the network, so that name is
+part of the address there. A slash at the end changes nothing.
+
+[`setconfig --host`](#hw-setconfig) sets the server of a network, by the name
+of the network, an equals sign and the address. Without options, `setconfig`
+asks for the server of each network that `hw` shows.
+[`showconfig --host`](#hw-showconfig) shows them:
+
+```console
+$ hw setconfig --host btcreg=http://localhost:3000/
+host-btcreg: http://localhost:3000/
+Written to /home/you/.hw/config.toml
+```
+
+**A network without a server.** The word `none` in place of the address
+leaves a network without a server: `hw setconfig --host bchtest4=none`.
+[`sync`](#hw-sync) and [`recover`](#hw-recover) then leave that network
+alone. They name it in one line, with no error, and work on the others. A
+command that needs the chain of that one network is refused, and says how to
+give the network a server:
+
+```console
+$ hw fees --network btcreg
+Error: The network btcreg has no server to ask about its chain. To set one, give
+the address of a haskoin-store of btcreg:
+  hw setconfig --host btcreg=URL
+```
+
+**An address checked before `hw` trusts it.** `sync` and `recover` first ask
+each server whether it is healthy. A haskoin-store names its network in that
+answer, and `hw` refuses one that has another network. The addresses of
+`btctest` and `btctest4` look the same, so a store of the wrong one would
+show the payments of one network as those of the other:
+
+```console
+$ hw sync
+btctest  not synced: The store at http://localhost:3000/ serves btctest4, not
+btctest. Check the key host-btctest of the configuration file
+```
+
+An address with no haskoin-store behind it answers `404 Not Found`. That is
+what a mistyped address looks like, and what the public server answers for a
+network that it no longer has:
+
+```console
+$ hw sync
+btctest4  not synced: There is no haskoin-store at
+https://api.haskoin.com/btctest4/: the server answered its health check with 404
+Not Found. Check the key host-btctest4 of the configuration file. To leave
+btctest4 without a server:
+  hw setconfig --host btctest4=none
+```
+
+Both are failures of that network alone: `sync` still syncs the others, and
+exits with an error. For a [hidden network](#shown-and-hidden-networks),
+`sync` says nothing of them, as of any failure of its server.
+
+**What a server answers.** `hw` talks to a server in JSON. It needs a
+haskoin-store of version 2.0.0, and supports no older server.
+
+When the server answers with an error, `hw` shows the error and names the
+server. `hw` shows an error that it does not know with its name and its
+message. A newer haskoin-store may answer with such an error. So does the
+public server, for a network whose server is down:
+
+```console
+The store at https://api.haskoin.com/btc/ answered with an error: StringError
+"Bad Gateway"
+```
+
+`sync` and `recover` first ask the server whether it is healthy. They skip a
+network whose server says it is not. `hw` then says what the server reports
+as wrong, so that you can tell a server that is catching up from one that
+lost its nodes:
+
+```console
+The store at http://localhost:3000/ says it is not healthy: its index is 6
+blocks behind the chain it knows, and it has no peer
+```
+
+A server also says it is not healthy when its last block or its last
+transaction is older than the age it allows. A test network can stay quiet
+for hours. The message then gives both ages, as in `its last block is 5 hours
+old, and it allows 4 hours`. To allow more, the operator of the server raises
+its `--block-timeout` and `--tx-timeout`.
+
+A healthy server may still not have the chain that the wallet synced with:
+after you change the server of a network, for example, or when a server
+starts again with an empty index. [`sync`](#hw-sync) refuses such a server,
+and says how to follow it when its chain is the right one.
+
+A haskoin-store keeps its unconfirmed transactions in a Redis server. When
+that server is down, haskoin-store answers no other request, and the message
+says `its Redis server does not answer`. When its database stops taking
+writes, the server imports no new block, and the message says `its database
+takes no writes, so it imports nothing`.
+
+Some answers are not an error of haskoin-store at all, such as the error page
+of a proxy. `hw` shows such an answer with its HTTP status only:
+
+```console
+The store at http://localhost:3000/ answered with an error hw could not read:
+HTTP 502. The server behind this address is down or too busy: try again later.
+```
+
+A proxy answers `502`, `503` or `504` when the server behind it is down, too
+busy or too slow, and `429` when it limits the requests. For these four, `hw`
+adds that you can only wait and try again. `hw` does not show the page that
+came with the status, which is written for a browser.
+
+When `hw` cannot reach a server at all, it says why: the connection failed
+or timed out, or the server closed it. An address that starts with `https://`
+for a server that takes plain HTTP fails in its TLS handshake, and the message
+says so:
+
+```console
+The store at https://localhost:3000/ could not be reached: its TLS handshake
+failed (record exceeding maximum size). A server that takes plain HTTP fails
+this way when its address starts with https://
+```
 
 ### Keep `~/.hw` on another disk
 

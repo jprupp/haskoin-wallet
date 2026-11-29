@@ -38,7 +38,7 @@ import Haskoin.Store.WebCommon (ApiResource (..), ApiResponse (..), Param (..), 
 import Haskoin.Wallet.Config
 import Network.HTTP.Client (HttpException (..), HttpExceptionContent (..), Request, RequestBody (RequestBodyBS))
 import qualified Network.HTTP.Client as HTTP
-import Network.TLS (TLSException (HandshakeFailed))
+import Network.TLS (TLSError (Error_Protocol), TLSException (HandshakeFailed))
 import Network.HTTP.Types (StdMethod (..))
 import Network.HTTP.Types.Status (statusCode, statusIsSuccessful)
 import qualified Network.Wreq as Wreq
@@ -54,7 +54,7 @@ import UnliftIO.Async (pooledMapConcurrentlyN)
 -- answer is an error rather than lost coins or transactions.
 data Store = Store
   { -- | Fails when the store is not in a state to be trusted, or when the
-    -- host has no store of the network at all ('HealthFailure')
+    -- network has no server at all ('HealthFailure')
     storeHealth :: ExceptT HealthFailure IO (),
     -- | The best block of the chain, without its list of transactions:
     -- hw reads its header and its height, and the list of a full block of
@@ -106,36 +106,38 @@ data Store = Store
 {- The health of a store -}
 
 -- | Why a store cannot be asked about its network. The cases are told
--- apart because sync and recover go over every network, and a host
--- seldom serves them all: the public server has no test network of
--- Bitcoin version 3, and nobody serves a regtest chain to the public. A
--- network the host does not serve is no failure of the store, and is
--- reported as such. A store that is down is one: its network was not
--- looked at, and a payment there may have been missed. A host that hw
--- could not reach at all is told apart too, because it fails the same
--- way for every network ('servedNetworks').
+-- apart because sync and recover go over every network, and few users
+-- have a server for them all: the public server has four of the eight,
+-- and nobody serves a regtest chain to the public. A network without a
+-- server is no failure, and is reported as such: the user gave it none.
+-- A store that is down is one: its network was not looked at, and a
+-- payment there may have been missed. A server that hw could not reach
+-- at all is told apart too, because it fails the same way for every
+-- network it serves ('servedNetworks').
 data HealthFailure
-  = -- | The host has no store of the network: it answered the health
-    -- check with 404, Not Found. The message names the host and the
-    -- network.
-    NotServed !String
-  | -- | The host was reached, and the store of the network answers with an
-    -- error, does not answer in time, sends an answer hw cannot read, or
-    -- reports that it is not well. The message says which.
+  = -- | The network has no server: the configuration names none for it
+    -- ('Haskoin.Wallet.Config.networkHost'). The message says so, with
+    -- the command that sets one.
+    NoServer !String
+  | -- | The server was reached, and the store of the network answers
+    -- with an error, does not answer in time, sends an answer hw cannot
+    -- read, reports that it is not well, is not there at all, or is the
+    -- store of another network. The message says which.
     Unhealthy !String
-  | -- | hw could not reach the host: the connection failed or timed out,
-    -- or its TLS handshake failed ('beforeRequest'). The message says
-    -- which. No part of the request was sent, so the store of every other
-    -- network at the host would fail the same way.
-    Unreachable !String
+  | -- | hw could not reach the server of the store at the address given:
+    -- the connection failed or timed out, or its TLS handshake failed
+    -- ('beforeRequest'). The text says which ('unreachableReason'). No
+    -- part of the request was sent, so the store of every other network
+    -- at that server would fail the same way.
+    Unreachable !Text !String
   deriving (Eq, Show)
 
 -- | The message of a health failure, for a command that needs the store
 healthMessage :: HealthFailure -> String
 healthMessage failure = case failure of
-  NotServed message -> message
+  NoServer message -> message
   Unhealthy message -> message
-  Unreachable message -> message
+  Unreachable host reason -> unreachableStore host reason
 
 -- | Check the health of a store, any failure as its message: for a
 -- command on one network, which stops there
@@ -258,12 +260,45 @@ notPublished host err = case err of
   Store.ServerError -> "The store at " <> cs host <> " could not hand the transaction to a node"
   other -> storeError host other
 
--- | The answer of a host that has no store of the network: 404 to the
--- health check
-data NetworkNotServed = NetworkNotServed
+-- | The answer of an address that has no store: 404 to the health check
+data NoStoreThere = NoStoreThere
   deriving (Show)
 
-instance Exception NetworkNotServed
+instance Exception NoStoreThere
+
+-- | The message of an address that has no store: the server there
+-- answered the health check with 404, Not Found. It is what an address
+-- with a wrong path gets, and what the public server answers for a
+-- network it does not have. The message names the key to correct, and
+-- how to go without a server for the network.
+noStoreThere :: Text -> Network -> String
+noStoreThere host net =
+  "There is no haskoin-store at "
+    <> cs host
+    <> ": the server answered its health check with 404 Not Found. Check the key "
+    <> cs (hostKey net)
+    <> " of the configuration file. To leave "
+    <> net.name
+    <> " without a server:\n  hw setconfig --host "
+    <> net.name
+    <> "="
+    <> cs noHostWord
+
+-- | The message of a store that serves another network than the one hw
+-- asks it about, which its health check names. The addresses of two test
+-- networks of a coin are the same, so such a store would answer about
+-- them, with the payments of another chain. hw asks it nothing more.
+otherNetworkStore :: Text -> Network -> String -> String
+otherNetworkStore host net served =
+  "The store at "
+    <> cs host
+    <> " serves "
+    <> served
+    <> ", not "
+    <> net.name
+    <> ". Check the key "
+    <> cs (hostKey net)
+    <> " of the configuration file"
 
 {- The web client -}
 
@@ -271,7 +306,7 @@ instance Exception NetworkNotServed
 -- as a message: an error the store answered, a store hw could not reach,
 -- or an answer it could not read ('webCallApart')
 webCall :: Text -> ExceptT Store.Except IO a -> ExceptT String IO a
-webCall host = withExceptT callFailureMessage . webCallApart host
+webCall host = withExceptT (callFailureMessage host) . webCallApart host
 
 -- | Why a call of the web client failed, told apart by whether it reached
 -- the host. Only the health check needs to know. A host that could not be
@@ -279,17 +314,18 @@ webCall host = withExceptT callFailureMessage . webCallApart host
 -- other networks are not made ('servedNetworks').
 data CallFailure
   = -- | hw could not reach the host, and sent no part of the request
-    -- ('beforeRequest')
+    -- ('beforeRequest'): why ('unreachableReason')
     HostUnreached !String
   | -- | The host was reached, and the call failed after that: an error the
     -- store answered, no answer in time, or an answer hw could not read
     CallFailed !String
   deriving (Eq, Show)
 
--- | The message of a failed call, whichever way it failed
-callFailureMessage :: CallFailure -> String
-callFailureMessage failure = case failure of
-  HostUnreached message -> message
+-- | The message of a failed call to the store at the host, whichever way
+-- it failed
+callFailureMessage :: Text -> CallFailure -> String
+callFailureMessage host failure = case failure of
+  HostUnreached reason -> unreachableStore host reason
   CallFailed message -> message
 
 -- | 'webCall', with its failures told apart by whether the host was
@@ -319,8 +355,8 @@ webCallAnswered host action =
     answered (Right answer) = Right answer
     failed = return . Left . Right
     unreachable e
-      | beforeRequest e = failed (HostUnreached (unreachableStore host e))
-      | otherwise = failed (CallFailed (unreachableStore host e))
+      | beforeRequest e = failed (HostUnreached (unreachableReason e))
+      | otherwise = failed (CallFailed (unreachableStore host (unreachableReason e)))
     unreadable (AnswerUnreadable reason) = failed (CallFailed (unreadableAnswer host reason))
     noStoreError (ErrorUnreadable status) = failed (CallFailed (unreadableError host status))
     tooLong AnswerTooLong =
@@ -454,10 +490,11 @@ newStoreManager = case Wreq.defaults ^. Wreq.manager of
 -- an error the store answers read from its body ('checkStatus'). hw makes
 -- the request itself, because that client cannot do four things hw needs.
 -- It reads a body without end in full, where hw stops at 'answerLimit'
--- bytes. It needs the host to end with a slash ('resourceUrl'). It does not
--- tell a host without a store of the network from a store that fails (the
--- type t'NetworkNotServed'). And it answers a host it could not reach as an
--- error with a text, where hw must know whether any part of the request was
+-- bytes. It puts the name of the network after the host, where hw asks
+-- the address of the store as it is ('resourceUrl'). It does not tell an
+-- address without a store from a store that fails (the type
+-- t'NoStoreThere'). And it answers a host it could not reach as an error
+-- with a text, where hw must know whether any part of the request was
 -- sent ('beforeRequest').
 --
 -- The request goes over the connections of the run ('connectionManager').
@@ -477,7 +514,7 @@ storeCall connections (ApiConfig net apiHost _) res = do
   query <- liftEither $ queryOptions net res
   unless (pathEncodes net res) $ throwError (Store.UserError "Invalid Param")
   manager <- liftIO $ connectionManager connections
-  let url = resourceUrl apiHost net (cs (queryPath net res))
+  let url = resourceUrl apiHost (cs (queryPath net res))
       options = appEndo (query <> json) (Wreq.defaults & Wreq.manager .~ Right manager)
   body <- case resourceMethod (asProxy res) of
     GET -> answerBody =<< liftIO (try (Wreq.getWith options url))
@@ -501,28 +538,26 @@ storeCall connections (ApiConfig net apiHost _) res = do
 readAnswer :: (ApiResponse b) => Network -> BL.ByteString -> Either String b
 readAnswer net body = Json.eitherDecode body >>= Json.parseEither (parseResponse net)
 
--- | The web address of a resource of the store of a network. It is the
--- host, then the name of the network, then the path of the resource, such
--- as https://api.haskoin.com/btc/block/best.
+-- | The web address of a resource of a store. It is the address of the
+-- store, then the path of the resource, which starts with a slash:
+-- http://localhost:3000/block/best for a haskoin-store at
+-- http://localhost:3000/, and https://api.haskoin.com/btc/block/best for
+-- the public store of btc.
 --
--- Users type the host with a slash at the end or without one. The web
--- client of haskoin-store puts the name of the network right after the
--- host, so it needs that slash. Without it, http://localhost:3000 gave
--- http://localhost:3000btc/block/best, which names no host at all. So hw
--- adds the slash when the host has none, and keeps the host as it is
--- otherwise. A host with a path keeps its path in front of the network.
--- That is the case of a proxy at http://proxy.example/stores, for
--- instance.
+-- hw adds nothing else to the address of a store. A haskoin-store serves
+-- its network at the root of its address, and a store behind a proxy has
+-- the path the proxy gives it, which its user writes in the address.
 --
--- The slash is added here, where the address is made, and not when the
--- configuration is read. So every store hw makes gets it, and the
--- messages about the store name the host as the user typed it.
-resourceUrl :: String -> Network -> String -> String
-resourceUrl host net path = withSlash <> net.name <> path
+-- Users type the address with a slash at the end or without one, and
+-- both give one slash before the path. The slash is dropped here, where
+-- the address is made, and not when the configuration is read. So the
+-- messages about a store name its address as the user typed it.
+resourceUrl :: String -> String -> String
+resourceUrl host path = withoutSlash <> path
   where
-    withSlash
-      | "/" `isSuffixOf` host = host
-      | otherwise = host <> "/"
+    withoutSlash
+      | "/" `isSuffixOf` host = init host
+      | otherwise = host
 
 -- | The query of a resource, as the web client of haskoin-store writes it
 queryOptions :: (ApiResource a b) => Network -> a -> Either Store.Except (Endo Wreq.Options)
@@ -535,14 +570,14 @@ queryOptions net res = mconcat <$> mapM option (snd (queryParams res))
 -- | Refuse an answer of the store that is not a success, with the error
 -- the store gave in its body, as the web client of haskoin-store does
 -- ('answeredError'). A health check answers 503 with its report when the
--- store is not well. A health check answered with 404 comes from a host
--- that has no store of the network: t'NetworkNotServed'. A body that is no
--- error of haskoin-store fails with the status alone: t'ErrorUnreadable'.
+-- store is not well. A health check answered with 404 comes from an
+-- address that has no store: t'NoStoreThere'. A body that is no error of
+-- haskoin-store fails with the status alone: t'ErrorUnreadable'.
 checkStatus :: Request -> HTTP.Response HTTP.BodyReader -> IO ()
 checkStatus req res
   | statusIsSuccessful status = return ()
   | isHealthCheck && statusCode status == 503 = return ()
-  | isHealthCheck && statusCode status == 404 = throwIO NetworkNotServed
+  | isHealthCheck && statusCode status == 404 = throwIO NoStoreThere
   | otherwise = do
       body <- errorBody (HTTP.responseBody res)
       maybe (throwIO (ErrorUnreadable (statusCode status))) throwIO (answeredError body)
@@ -621,7 +656,12 @@ unreadableError host status = "The store at " <> cs host <> " answered with an e
       | status == 429 = ". The server limits the number of requests: wait, then try again."
       | otherwise = ""
 
--- | The message of a store hw could not reach, and why.
+-- | The message of a store hw could not reach, at the address given, with
+-- why ('unreachableReason')
+unreachableStore :: Text -> String -> String
+unreachableStore host reason = "The store at " <> cs host <> " could not be reached: " <> reason
+
+-- | Why hw could not reach a store, or lost it.
 --
 -- A connection that is made and then dropped is told in words too: with
 -- no answer at all, or broken by the system in the middle. A port that
@@ -629,21 +669,30 @@ unreadableError host status = "The store at " <> cs host <> " answered with an e
 -- server that is gone alone refuses the connection. hw showed the name of
 -- the exception of its HTTP library before, as in "InternalException
 -- Network.Socket.recvBuf: resource vanished (Connection reset by peer)".
-unreachableStore :: Text -> HttpException -> String
-unreachableStore host e = "The store at " <> cs host <> " could not be reached: " <> reason
+--
+-- A TLS handshake that fails is most often an address that starts with
+-- https:\/\/ for a server that takes plain HTTP, so the reason says it.
+-- It keeps what the TLS library said: a certificate hw refuses fails the
+-- handshake too.
+unreachableReason :: HttpException -> String
+unreachableReason e = case e of
+  HttpExceptionRequest _ (ConnectionFailure _) -> "the connection failed"
+  HttpExceptionRequest _ ConnectionTimeout -> "the connection timed out"
+  HttpExceptionRequest _ ResponseTimeout -> "it did not answer in time"
+  HttpExceptionRequest _ NoResponseDataReceived -> closed
+  HttpExceptionRequest _ ConnectionClosed -> closed
+  HttpExceptionRequest _ IncompleteHeaders -> closed
+  HttpExceptionRequest _ (InternalException inner)
+    | Just lost <- fromException inner -> "the connection was lost (" <> ioe_description (lost :: IOException) <> ")"
+    | Just (HandshakeFailed why) <- fromException inner ->
+        "its TLS handshake failed (" <> tlsReason why <> "). A server that takes plain HTTP fails this way when its address starts with https://"
+  HttpExceptionRequest _ content -> show content
+  InvalidUrlException url why -> "the address " <> url <> " is not valid: " <> why
   where
-    reason = case e of
-      HttpExceptionRequest _ (ConnectionFailure _) -> "the connection failed"
-      HttpExceptionRequest _ ConnectionTimeout -> "the connection timed out"
-      HttpExceptionRequest _ ResponseTimeout -> "it did not answer in time"
-      HttpExceptionRequest _ NoResponseDataReceived -> closed
-      HttpExceptionRequest _ ConnectionClosed -> closed
-      HttpExceptionRequest _ IncompleteHeaders -> closed
-      HttpExceptionRequest _ (InternalException inner)
-        | Just lost <- fromException inner -> "the connection was lost (" <> ioe_description (lost :: IOException) <> ")"
-      HttpExceptionRequest _ content -> show content
-      InvalidUrlException url why -> "the address " <> url <> " is not valid: " <> why
     closed = "it closed the connection without an answer"
+    tlsReason why = case why of
+      Error_Protocol said _ -> said
+      other -> show other
 
 -- | How many addresses or transactions one request to the store asks
 -- about. A question about more of them goes in several requests. The store
@@ -652,28 +701,62 @@ requestBatch :: Natural
 requestBatch = 100
 
 -- | The store of hw on each network, for one run: the web API of the
--- haskoin-store the configuration names. The stores of all the networks
--- share the connections of the run, which none of them has opened yet
--- ('newConnections'). A command builds its stores once, here, and asks
--- every network through them.
+-- haskoin-store the configuration names for the network, or a store that
+-- answers nothing for a network without a server ('noStore'). The stores
+-- of all the networks share the connections of the run, which none of
+-- them has opened yet ('newConnections'). A command builds its stores
+-- once, here, and asks every network through them.
 webStores :: Config -> IO (Network -> Store)
-webStores cfg = webStore cfg <$> newConnections
+webStores cfg = do
+  connections <- newConnections
+  return $ \net -> maybe (noStore net) (webStore connections net) (networkHost cfg net)
 
--- | The store of hw on a network: the web API of the haskoin-store the
--- configuration names, asked over the connections given
-webStore :: Config -> Connections -> Network -> Store
-webStore cfg connections net =
+-- | The store of a network without a server: every question fails, with
+-- the command that sets a server ('noServer'). Its health check says that
+-- the network has no server, which is no failure for sync and recover:
+-- they leave such a network alone ('servedNetworks'). A command on that
+-- one network stops on the refusal.
+noStore :: Network -> Store
+noStore net =
+  Store
+    { storeHealth = throwError (NoServer refusal),
+      storeBestBlock = refused,
+      storeBlocksAtHeights = const refused,
+      storeLatestBlocks = refused,
+      storeBlockTransactions = const refused,
+      storeBalances = const refused,
+      storeAddressTxs = \_ _ -> refused,
+      storeTransactions = const refused,
+      storeUnspents = const refused,
+      storeRawTransactions = const refused,
+      storePublish = const (throwError (PublishFailed refusal)),
+      storeListingPause = 0,
+      storeFailed = const (return ())
+    }
+  where
+    refusal = noServer net
+    refused :: ExceptT String IO a
+    refused = throwError refusal
+
+-- | The store of hw on a network: the web API of the haskoin-store at
+-- the address given, asked over the connections given
+webStore :: Connections -> Network -> Text -> Store
+webStore connections net host =
   Store
     { storeHealth = do
-        -- A host without a store of the network answers 404, which is
-        -- told apart from every other failure. So is a host hw could not
-        -- reach at all.
+        -- An address without a store answers 404, which gets a message
+        -- of its own. A server hw could not reach at all is told apart
+        -- from every other failure.
         answer <- liftIO $ try (runExceptT (webCallApart host (storeCall connections api GetHealth)))
         case answer of
-          Left NetworkNotServed -> throwError (NotServed ("The store at " <> cs host <> " does not serve " <> net.name))
-          Right (Left (HostUnreached failure)) -> throwError (Unreachable failure)
+          Left NoStoreThere -> throwError (Unhealthy (noStoreThere host net))
+          Right (Left (HostUnreached reason)) -> throwError (Unreachable host reason)
           Right (Left (CallFailed failure)) -> throwError (Unhealthy failure)
-          Right (Right health) ->
+          Right (Right health) -> do
+            -- The network comes first: the health of the store of
+            -- another network says nothing of this one
+            unless (health.network == net.name) $
+              throwError (Unhealthy (otherNetworkStore host net health.network))
             unless (storeIsWell health) $
               throwError (Unhealthy (unhealthyStore host health)),
       storeBestBlock = call (GetBlockBest (NoTx True)),
@@ -693,7 +776,7 @@ webStore cfg connections net =
         batched $ \tids -> raw <$> call (GetTxsRaw tids),
       storePublish = \tx -> do
         Store.TxId published <-
-          withExceptT (either (NotPublished . notPublished host) (PublishFailed . callFailureMessage)) $
+          withExceptT (either (NotPublished . notPublished host) (PublishFailed . callFailureMessage host)) $
             webCallAnswered host (storeCall connections api (PostTx tx))
         unless (published == txHash tx) $
           throwError $
@@ -702,7 +785,6 @@ webStore cfg connections net =
       storeFailed = const (return ())
     }
   where
-    host = configHost cfg
     -- hw reaches a store by its URL alone, never by a Unix socket
     api = ApiConfig net (cs host) Nothing
     call req = webCall host $ storeCall connections api req
@@ -810,9 +892,9 @@ healthFailure store = either Just (const Nothing) <$> runExceptT (storeHealth st
 
 -- | What the health checks of the stores of several networks say, each
 -- network in one of three groups, in the order given: those to work on,
--- those the host does not serve, and those whose store fails, with the
--- failure. The networks after one whose host hw could not reach are among
--- those that fail, with the same failure ('servedNetworks').
+-- those without a server, and those whose store fails, with the failure.
+-- The networks at a server hw could not reach are among those that fail,
+-- with the same failure ('servedNetworks').
 data Served = Served
   { servedUp :: ![Network],
     servedNot :: ![Network],
@@ -821,50 +903,74 @@ data Served = Served
   deriving (Eq, Show)
 
 -- | Ask the store of each network whether it is up, in the order given.
+-- The first argument gives the address of the store of a network, as the
+-- configuration has it ('Haskoin.Wallet.Config.networkHost'), so that
+-- two networks at one server are known as such ('serverOf').
 --
--- Once hw could not reach the host ('Unreachable'), it asks no further.
--- The stores of the networks after are at the same host, and would fail
--- the same way, so they are down with the same failure. The web client
--- waits 30 seconds for a connection. Asked again for each of the eight
--- networks of a portfolio, a host that does not answer would take four
--- minutes.
+-- Once hw could not reach a server ('Unreachable'), it asks that server
+-- no further. The stores of the other networks there would fail the same
+-- way, so they are down for the same reason, each at its own address.
+-- The web client waits 30 seconds for a connection. Asked again for each
+-- network at the public server, a server that does not answer would take
+-- two minutes. A network at another server is still asked: that server
+-- may be up.
 --
 -- A store that answers that it is down tells nothing of the others, and
 -- the checks go on. A proxy can send each network to a store of its own.
-servedNetworks :: (Network -> Store) -> [Network] -> IO Served
-servedNetworks storeOn nets = do
-  checked <- checkUntilUnreachable nets
+servedNetworks :: (Network -> Maybe Text) -> (Network -> Store) -> [Network] -> IO Served
+servedNetworks hostOn storeOn nets = do
+  checked <- checkEach [] nets
   return
     Served
       { servedUp = [net | (net, Nothing) <- checked],
-        servedNot = [net | (net, Just (NotServed _)) <- checked],
+        servedNot = [net | (net, Just (NoServer _)) <- checked],
         servedDown = [(net, healthMessage failure) | (net, Just failure) <- checked, isDown failure]
       }
   where
-    checkUntilUnreachable [] = return []
-    checkUntilUnreachable (net : rest) = do
-      failure <- healthFailure (storeOn net)
-      case failure of
-        Just (Unreachable _) -> return ((net, failure) : [(other, failure) | other <- rest])
-        _ -> ((net, failure) :) <$> checkUntilUnreachable rest
-    isDown (NotServed _) = False
+    -- The checks of the networks, given the servers hw could not reach
+    -- so far, each with the reason
+    checkEach _ [] = return []
+    checkEach unreached (net : rest)
+      | Just host <- hostOn net,
+        Just reason <- lookup (serverOf host) unreached =
+          ((net, Just (Unreachable host reason)) :) <$> checkEach unreached rest
+      | otherwise = do
+          failure <- healthFailure (storeOn net)
+          let unreachedNow = [(serverOf host, reason) | Just (Unreachable host reason) <- [failure]] <> unreached
+          ((net, failure) :) <$> checkEach unreachedNow rest
+    isDown (NoServer _) = False
     isDown _ = True
 
+-- | The server of an address, as far as a connection goes: its scheme,
+-- its name and its port, without the path, as in https:\/\/api.haskoin.com
+-- of https:\/\/api.haskoin.com\/btc\/. Two stores at one server fail the
+-- same way when the server cannot be reached ('beforeRequest').
+serverOf :: Text -> Text
+serverOf address = scheme <> separator <> Text.takeWhile (/= '/') afterScheme
+  where
+    (scheme, rest) = Text.breakOn "://" address
+    (separator, afterScheme) = Text.splitAt 3 rest
+
 -- | Refuse to go on when no network can be worked on: every store that
--- is there fails, with the failure of the first, or the host serves none
--- of the networks asked for, which the refusal names. A host that serves
--- none of the networks of hw is what a wrong host looks like.
-requireSomeNetwork :: Text -> Served -> Either String ()
-requireSomeNetwork host served
+-- is there fails, with the failure of the first, or none of the networks
+-- asked for has a server, which the refusal says with the command that
+-- sets one.
+requireSomeNetwork :: Served -> Either String ()
+requireSomeNetwork served
   | not (null (servedUp served)) = Right ()
   | (_, failure) : _ <- servedDown served = Left failure
-  | otherwise =
-      Left $
-        "The store at "
-          <> cs host
-          <> " does not serve "
-          <> intercalate ", " ((.name) <$> servedNot served)
-          <> ": check the host in the configuration file"
+  | otherwise = Left (noServers (servedNot served))
+
+-- | The refusal of a command over several networks, none of which has a
+-- server: the networks, and the command that sets the server of one. One
+-- network alone has the refusal of a command on that network ('noServer').
+noServers :: [Network] -> String
+noServers nets = case nets of
+  [net] -> noServer net
+  _ ->
+    "None of the networks "
+      <> networksText nets
+      <> " has a server to ask about its chain. To set one, give the address of a haskoin-store of the network:\n  hw setconfig --host NETWORK=URL"
 
 -- | Ask the store several questions, at most the given number at a time,
 -- and answer them in the order asked. One failed question fails them all.

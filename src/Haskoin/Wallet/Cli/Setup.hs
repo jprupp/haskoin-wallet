@@ -37,8 +37,15 @@
 --
 -- A user who has just set hw up has no wallet yet, and may not know
 -- which command makes one. So the setup ends with the commands to run
--- next ('firstSteps'): newportfolio, for a new mnemonic or for one the
+-- next ('nextSteps'): newportfolio, for a new mnemonic or for one the
 -- user has already.
+--
+-- The setup does not ask for the server of a network. The public server
+-- has the networks most users choose, and it is their default. A user
+-- who chose a network it does not have, a regtest chain for instance,
+-- would otherwise have a wallet that asks no server about that network,
+-- and learn it at the first sync. So the steps then name the command
+-- that gives the network its server.
 module Haskoin.Wallet.Cli.Setup
   ( -- * Running the setup
     needsSetup,
@@ -50,7 +57,7 @@ module Haskoin.Wallet.Cli.Setup
     choiceKeys,
     choiceRows,
     doneDoc,
-    firstSteps,
+    nextSteps,
     journalNote,
   )
 where
@@ -58,11 +65,11 @@ where
 import Control.Monad.Except (ExceptT, runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Data.Default (def)
-import Data.Maybe (maybeToList)
+import Data.Maybe (isNothing, maybeToList)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin (Network)
-import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (hwLine, optionWord)
+import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (hwLine, metavarWord, optionWord)
 import Haskoin.Wallet.Cli.PrettyPrinter.Config (keyRowsDoc)
 import Haskoin.Wallet.Cli.PrettyPrinter.NextSteps (stepsPrinter)
 import Haskoin.Wallet.Cli.Question (Asking, askOne, askSeveral, askingHere, say)
@@ -178,7 +185,7 @@ choiceRows choices =
 -- | What the setup says once the file is written: where it is, what it
 -- sets, where the journal will be when the user asked for one
 -- ('journalNote'), the two ways to change the settings later, and the
--- commands to run next ('firstSteps'). setconfig is in the colour of a
+-- commands to run next ('nextSteps'). setconfig is in the colour of a
 -- command, so that it stands out as what to type.
 --
 -- The first path is the configuration file, and the second the journal
@@ -200,7 +207,7 @@ doneDoc file journal choices =
                <> plain "or edit that file. It lists every setting of hw, with its default.",
            mempty
          ]
-      <> maybeToList (stepsPrinter firstSteps)
+      <> maybeToList (stepsPrinter (nextSteps choices.chosenShown))
   where
     -- The words of a sentence, which the line breaks between
     plain :: Text -> [Doc Style]
@@ -214,17 +221,32 @@ journalNote :: FilePath -> Doc Style
 journalNote journal =
   "Your next command writes the journal for ledger to" <+> annotate UserText (pretty journal)
 
--- | What to run once hw is set up, each step with what it does and its
--- command, as the commands of a payment show their next steps.
+-- | What to run once hw is set up, for a user who chose to see the
+-- networks given: each step with what it does and its command, as the
+-- commands of a payment show their next steps.
 --
 -- A new user has no wallet, and no command but newportfolio works
 -- without one. So the setup names it, in its two forms: a new mnemonic,
 -- or a mnemonic the user has already. The help comes last, for the
--- rest. The steps are the same for every answer of the setup. They do
--- not look at the database either: the setup runs before hw opens it.
-firstSteps :: [(String, Doc Style)]
-firstSteps =
+-- rest. These steps do not look at the database: the setup runs before
+-- hw opens it.
+--
+-- Between the two comes a step for each network shown that has no
+-- server: those the public server does not have
+-- ('Haskoin.Wallet.Config.publicHost'). The user chose to work with such
+-- a network, and hw asks no server about it until it has one. The address
+-- is for the user to fill in: URL stands for it. A user who chose
+-- networks of the public server alone, as most do, has no such step.
+nextSteps :: [Network] -> [(String, Doc Style)]
+nextSteps shown =
   [ ("Next, create a wallet, with a new mnemonic to write down", hwLine "newportfolio" []),
-    ("Or create the wallet of a mnemonic you have already", hwLine "newportfolio" [optionWord "--existing"]),
-    ("To see what else hw does", hsep ["hw", optionWord "--help"])
+    ("Or create the wallet of a mnemonic you have already", hwLine "newportfolio" [optionWord "--existing"])
   ]
+    <> [ ( "The public server has no " <> name <> ". To sync it, name your own haskoin-store",
+           hwLine "setconfig" [optionWord "--host", pretty name <> "=" <> metavarWord "URL"]
+         )
+         | net <- shown,
+           isNothing (publicHost net),
+           let name = Text.unpack (networkName net)
+       ]
+    <> [("To see what else hw does", hsep ["hw", optionWord "--help"])]

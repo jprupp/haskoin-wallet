@@ -8,7 +8,7 @@
 module Haskoin.Wallet.Cli.SetupSpec (spec) where
 
 import qualified Data.ByteString as BS
-import Haskoin (bch, btc, btcTest4)
+import Haskoin (bch, bchRegTest, btc, btcRegTest, btcTest4)
 import Haskoin.Wallet.Cli.Setup
 import Haskoin.Wallet.Cli.Style (Output (..), putDoc, renderPlain)
 import Haskoin.Wallet.Keys (AccountKind (..))
@@ -79,13 +79,31 @@ writtenSpec =
                      "  hw --help"
                    ]
 
-    it "gives the same commands to run next, whatever was chosen" $
+    -- The public server has btctest4
+    it "gives the same commands to run next for any choice of networks the public server has" $
       drop 8 (saidOf (Choices [btcTest4] btcTest4 Bip44 True))
         `shouldBe` [ "",
                      "Next, create a wallet, with a new mnemonic to write down:",
                      "  hw newportfolio",
                      "Or create the wallet of a mnemonic you have already:",
                      "  hw newportfolio --existing",
+                     "To see what else hw does:",
+                     "  hw --help"
+                   ]
+
+    -- The public server has no regtest chain. hw asks no server about
+    -- btcreg until the user names one, so the setup says how.
+    it "adds, before the help, the command that names a server for each network chosen that the public server does not have" $
+      drop 7 (saidOf (Choices [btc, btcRegTest, bchRegTest] btc Bip44 False))
+        `shouldBe` [ "",
+                     "Next, create a wallet, with a new mnemonic to write down:",
+                     "  hw newportfolio",
+                     "Or create the wallet of a mnemonic you have already:",
+                     "  hw newportfolio --existing",
+                     "The public server has no btcreg. To sync it, name your own haskoin-store:",
+                     "  hw setconfig --host btcreg=URL",
+                     "The public server has no bchreg. To sync it, name your own haskoin-store:",
+                     "  hw setconfig --host bchreg=URL",
                      "To see what else hw does:",
                      "  hw --help"
                    ]

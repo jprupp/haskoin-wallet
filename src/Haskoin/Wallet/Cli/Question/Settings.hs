@@ -5,8 +5,8 @@
 -- ("Haskoin.Wallet.Config"): what it asks, why the setting matters, and
 -- the values it takes. The setup of a first run asks the four that hw
 -- cannot choose well for its user ("Haskoin.Wallet.Cli.Setup").
--- setconfig without an option asks all twelve
--- ("Haskoin.Wallet.Cli.SetConfig"). "Haskoin.Wallet.Cli.Question" asks
+-- setconfig without an option asks them all, and the server of each
+-- network hw shows ("Haskoin.Wallet.Cli.SetConfig"). "Haskoin.Wallet.Cli.Question" asks
 -- them.
 --
 -- A question here has no number, and starts on the default of hw: its
@@ -41,7 +41,6 @@ module Haskoin.Wallet.Cli.Question.Settings
   )
 where
 
-import Data.Default (def)
 import Data.Maybe (listToMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
@@ -280,42 +279,58 @@ autoBackupLabelsQuestion =
 
 {- The server -}
 
--- | The address of the haskoin-store server, starting on the one given.
--- It is written, since no list holds the servers there are.
-hostEntry :: Text -> Entry Text
-hostEntry now =
+-- | The server of a network, starting on the one given, or on none. It
+-- is written, since no list holds the servers there are.
+--
+-- The question says what the public server has for the network, since
+-- that is what most users want: its address for a network it has, and
+-- that a server of one's own is needed for the others.
+hostEntry :: Network -> Maybe Text -> Entry (Maybe Text)
+hostEntry net now =
   Entry
-    { entryTitle = "Which server does hw ask about the chain?",
+    { entryTitle = "Which server does hw ask about " <> name <> "?",
       entryWhy =
-        "hw asks a haskoin-store server which transactions paid your addresses, and sends your transactions through it. \
-        \The server sees the addresses hw asks about. \
-        \The public server is "
-          <> configHost def
-          <> ". To ask a haskoin-store of your own instead, type its address, as in http://localhost:3000/.",
-      entryPrompt = "Address of the server",
+        "hw asks a haskoin-store server which transactions paid your addresses on "
+          <> name
+          <> ", and sends your transactions through it. \
+             \The server sees the addresses hw asks about. \
+             \Type the full address of the haskoin-store of "
+          <> name
+          <> ": hw asks that address as it is, and adds nothing to it. "
+          <> public
+          <> " Type "
+          <> noHostWord
+          <> " for no server: sync then leaves "
+          <> name
+          <> " alone.",
+      entryPrompt = "Server of " <> name <> ", or " <> noHostWord,
       entryNow = now,
-      entryName = id,
+      entryName = hostText,
       entryRead = readHost
     }
+  where
+    name = networkName net
+    public = case publicHost net of
+      Just address -> "The public server of " <> name <> " is " <> address <> "."
+      Nothing -> "The public server does not have " <> name <> ", so give a server of your own, as in http://localhost:3000/."
 
--- | The address of a server as typed: a web address, which starts with
--- http:\/\/ or https:\/\/ and has no space. hw can send a request to no
--- other address, so a name alone, as in localhost:3000, is refused here
--- rather than at the next sync.
-readHost :: Text -> Either String Text
-readHost typed
-  | Text.any (== ' ') typed = Left "The address of a server has no space"
-  | any (\scheme -> scheme `Text.isPrefixOf` typed && typed /= scheme) ["http://", "https://"] = Right typed
-  | otherwise = Left "Type the address of a server, which starts with http:// or https://"
+-- | The server of a network as typed: a web address, which starts with
+-- http:\/\/ or https:\/\/ and has no space, or the word for no server
+-- ('hostOfText'). hw can send a request to no other address, so a name
+-- alone, as in localhost:3000, is refused here rather than at the next
+-- sync.
+readHost :: Text -> Either String (Maybe Text)
+readHost typed =
+  maybe (Left ("Type the address of a server, which starts with http:// or https://, or " <> cs noHostWord <> " for no server")) Right (hostOfText typed)
 
--- | How many requests go to the server at once, starting on the number
+-- | How many requests go to a server at once, starting on the number
 -- given
 parallelRequestsEntry :: Natural -> Entry Natural
 parallelRequestsEntry now =
   Entry
-    { entryTitle = "How many requests does hw send to the server at once?",
+    { entryTitle = "How many requests does hw send to a server at once?",
       entryWhy =
-        "The public server takes one request at a time, so keep 1 unless you run a haskoin-store of your own. \
+        "The public server takes one request at a time, so keep 1 unless every server is a haskoin-store of your own. \
         \A server of your own may take more, and a sync is then faster.",
       entryPrompt = "Requests at once, from 1 to " <> cs (show mostParallelRequests),
       entryNow = now,

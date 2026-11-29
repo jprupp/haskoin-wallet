@@ -37,9 +37,12 @@ commands and options have new names, so read
   [Removed](#removed).
 - **The settings are in a new file.** `hw` reads `~/.hw/config.toml` and no
   longer reads `~/.hw/config.json`. Run `hw` alone first, which sets the new
-  file up. Then set again what you had changed, such as `host`. The README
-  shows the new file under
-  [The configuration file](README.md#the-configuration-file).
+  file up. Then set again what you had changed. The README shows the new file
+  under [The configuration file](README.md#the-configuration-file).
+- **The server is set for each network.** The key `host` is gone. A server of
+  your own is now named with `hw setconfig --host btc=URL`, with the full
+  address of the haskoin-store of that network: `hw` no longer adds the name
+  of the network to it.
 - **The test networks are hidden.** Show one before you use it, as in
   `hw setconfig --show-network btctest4`.
 - **A passphrase with accents is now normalized**, as BIP39 asks. A wallet
@@ -270,6 +273,13 @@ Using `hw`:
   two computers with the same mnemonic find the same payments. When the server
   of one network is down, `sync` still syncs the others, then exits with an
   error.
+- **Each network has a server of its own.** The keys `host-btc`, `host-bch`
+  and so on replace `host`. Each holds the full address of the haskoin-store
+  of its network, which `hw` asks as it is, so a haskoin-store needs no proxy
+  in front of it. `setconfig --host NETWORK=URL` sets one, and `none` leaves
+  a network without a server. The defaults are the public server for `btc`,
+  `bch`, `btctest4` and `bchtest4`. `sync` refuses a store of another network
+  than the one it asks about.
 - **`hw` needs a haskoin-store of version 2.0.0.** It supports no older
   server. It talks to the server in JSON, the one format that the server
   answers in, so `hw` 0.9 does not work with such a server.
@@ -378,8 +388,8 @@ index.
 
 ### Fixed
 
-- **A `host` without a slash at the end now works.** Every call to a server
-  such as `http://localhost:3000` failed before.
+- **The address of a server without a slash at the end now works.** Every
+  call to a server such as `http://localhost:3000` failed before.
 - **`sync` sees a replacement that pays the same amount to the same address.**
   It showed the replaced transaction as dead, and kept its coin.
 - **A sweep of a coin of an uncompressed key pays the fee rate asked.** Its

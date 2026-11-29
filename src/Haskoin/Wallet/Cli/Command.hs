@@ -527,9 +527,11 @@ data SetConfig = SetConfig
     autoBackupDatabase :: !(Maybe Bool),
     -- | Whether hw copies the labels by itself from now on
     autoBackupLabels :: !(Maybe Bool),
-    -- | The address of the server hw asks about the chain
-    host :: !(Maybe Text),
-    -- | How many requests go to the server at once
+    -- | The servers to set, one for each --host: a network with the
+    -- address of the server hw asks about its chain from now on, or
+    -- Nothing for a network that has no server from now on
+    hosts :: ![(Network, Maybe Text)],
+    -- | How many requests go to a server at once
     parallelRequests :: !(Maybe Natural),
     -- | The gap of BIP44
     gap :: !(Maybe Natural)
@@ -551,7 +553,7 @@ noSettings =
       journal = Nothing,
       autoBackupDatabase = Nothing,
       autoBackupLabels = Nothing,
-      host = Nothing,
+      hosts = [],
       parallelRequests = Nothing,
       gap = Nothing
     }
@@ -565,9 +567,10 @@ noSettings =
 -- of their key. --reverse asks whether the listings are reversed, which
 -- setconfig sets with --reverse or --no-reverse. --journal asks whether
 -- hw keeps a journal for ledger, which setconfig sets with --journal or
--- --no-journal. No switch at all asks for everything ('showsEverything'):
--- these seven settings, the five that setconfig sets by a question alone
--- and that have no switch, and the active portfolio.
+-- --no-journal. --host asks for the server of each network hw shows,
+-- which setconfig sets with --host. No switch at all asks for everything
+-- ('showsEverything'): these settings, the four that setconfig sets by a
+-- question alone and that have no switch, and the active portfolio.
 --
 -- The fields are named apart from those of t'SetConfig', so that a
 -- record update of one is never ambiguous.
@@ -582,6 +585,8 @@ data ShowConfig = ShowConfig
     askedReverse :: !Bool,
     askedShownNetworks :: !Bool,
     askedJournal :: !Bool,
+    -- | The server of each network hw shows
+    askedHosts :: !Bool,
     -- | The active portfolio, with its wallet
     askedPortfolio :: !Bool,
     -- | The wallet of the active portfolio alone
@@ -593,7 +598,7 @@ data ShowConfig = ShowConfig
 -- and the active portfolio
 showsEverything :: ShowConfig -> Bool
 showsEverything opts =
-  not (or [opts.askedNetwork, opts.askedType, opts.askedUnit, opts.askedView, opts.askedReverse, opts.askedShownNetworks, opts.askedJournal, opts.askedPortfolio, opts.askedWallet])
+  not (or [opts.askedNetwork, opts.askedType, opts.askedUnit, opts.askedView, opts.askedReverse, opts.askedShownNetworks, opts.askedJournal, opts.askedHosts, opts.askedPortfolio, opts.askedWallet])
 
 -- | The options of receive
 data Receive = Receive

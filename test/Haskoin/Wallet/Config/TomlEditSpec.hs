@@ -44,7 +44,7 @@ replaceSpec =
               "unit = \"btc\"",
               "",
               "# The server at home",
-              "host = \"http://localhost:3000/\""
+              "host-btc = \"http://localhost:3000/\""
             ]
         )
         `shouldBe` Right
@@ -55,14 +55,14 @@ replaceSpec =
                 "unit = \"sat\"",
                 "",
                 "# The server at home",
-                "host = \"http://localhost:3000/\""
+                "host-btc = \"http://localhost:3000/\""
               ]
           )
 
     -- The first # is part of the address, and the second starts a comment
     it "reads a # inside a text in quotes as part of the value, not as a comment" $
-      setTomlKey "host" "http://localhost:3000/" "host = \"http://store.example/#main\" # the store\n"
-        `shouldBe` Right "host = \"http://localhost:3000/\" # the store\n"
+      setTomlKey "host-btc" "http://localhost:3000/" "host-btc = \"http://store.example/#main\" # the store\n"
+        `shouldBe` Right "host-btc = \"http://localhost:3000/\" # the store\n"
 
     it "replaces a text written in single quotes, and writes the new one in double quotes" $
       setTomlKey "unit" "sat" "unit = 'btc'\n" `shouldBe` Right "unit = \"sat\"\n"
@@ -143,8 +143,8 @@ addSpec =
           )
 
     it "adds its line below the last of several such comments" $
-      setTomlKey "unit" "sat" "# unit = \"btc\"\ngap = 30\n#unit=\"bit\"\nhost = \"http://localhost:3000/\"\n"
-        `shouldBe` Right "# unit = \"btc\"\ngap = 30\n#unit=\"bit\"\nunit = \"sat\"\nhost = \"http://localhost:3000/\"\n"
+      setTomlKey "unit" "sat" "# unit = \"btc\"\ngap = 30\n#unit=\"bit\"\nhost-btc = \"http://localhost:3000/\"\n"
+        `shouldBe` Right "# unit = \"btc\"\ngap = 30\n#unit=\"bit\"\nunit = \"sat\"\nhost-btc = \"http://localhost:3000/\"\n"
 
     -- gaps is another key than gap
     it "does not take the comment of a key whose name only starts the same" $
@@ -208,7 +208,7 @@ writingSpec =
       tomlLine "autobackup-labels" (Toml.Bool True) `shouldBe` "autobackup-labels = true"
 
     it "writes a quote inside a text with a backslash before it" $
-      tomlLine "host" "http://store.example/\"main\"" `shouldBe` "host = \"http://store.example/\\\"main\\\"\""
+      tomlLine "host-btc" "http://store.example/\"main\"" `shouldBe` "host-btc = \"http://store.example/\\\"main\\\"\""
 
     -- 96 characters: a line of the usual 80 columns would be cut in two
     it "writes a list on one line, whatever its length" $
@@ -216,7 +216,7 @@ writingSpec =
         `shouldBe` "shown-networks = [\"btc\", \"bch\", \"btctest\", \"btctest4\", \"btcreg\", \"bchtest3\", \"bchtest4\", \"bchreg\"]"
 
     it "is read back by a file as the value it wrote" $
-      setTomlKey "host" "http://store.example/\"main\"" "" `shouldBe` Right "host = \"http://store.example/\\\"main\\\"\"\n"
+      setTomlKey "host-btc" "http://store.example/\"main\"" "" `shouldBe` Right "host-btc = \"http://store.example/\\\"main\\\"\"\n"
 
 -- | A list of networks, by their names, as a value of a TOML file
 networks :: [Text] -> Toml.Value

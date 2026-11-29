@@ -276,8 +276,8 @@ typedSpec =
       withNewHome $ \home -> do
         _ <- hw home [] ["", "", "", ""]
         written <- Text.lines <$> Text.IO.readFile (configOf home)
-        filter (`elem` ["# gap = 20", "# unit = \"btc\"", "# host = \"https://api.haskoin.com/\""]) written
-          `shouldBe` ["# host = \"https://api.haskoin.com/\"", "# unit = \"btc\"", "# gap = 20"]
+        filter (`elem` ["# gap = 20", "# unit = \"btc\"", "# host-btc = \"https://api.haskoin.com/btc/\"", "# host-btcreg = \"none\""]) written
+          `shouldBe` ["# host-btc = \"https://api.haskoin.com/btc/\"", "# host-btcreg = \"none\"", "# unit = \"btc\"", "# gap = 20"]
 
     it "sets hw up: the next command runs with what was chosen" $
       withNewHome $ \home -> do

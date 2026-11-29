@@ -8,7 +8,7 @@
 module Haskoin.Wallet.Cli.Question.SettingsSpec (spec) where
 
 import qualified Data.Text as Text
-import Haskoin (Network (..), bch, btc, btcTest4)
+import Haskoin (Network (..), bch, btc, btcRegTest, btcTest4)
 import Haskoin.Wallet.Amounts (AmountUnit (..))
 import Haskoin.Wallet.Cli.Question
 import Haskoin.Wallet.Cli.Question.Menu (Row (..))
@@ -138,24 +138,41 @@ serverSpec :: Spec
 serverSpec =
   describe "An answer that is written, about the server" $ do
     it "is the address of a server that starts with https://" $
-      readHost "https://store.example.org/" `shouldBe` Right "https://store.example.org/"
+      readHost "https://store.example.org/" `shouldBe` Right (Just "https://store.example.org/")
 
     -- A haskoin-store on the same computer
     it "is the address of a server that starts with http://" $
-      readHost "http://localhost:3000/" `shouldBe` Right "http://localhost:3000/"
+      readHost "http://localhost:3000/" `shouldBe` Right (Just "http://localhost:3000/")
+
+    it "is no server for the word none, in capitals too" $
+      (readHost <$> ["none", "None", "NONE"]) `shouldBe` [Right Nothing, Right Nothing, Right Nothing]
 
     -- hw can send a request to a web address only
     it "is refused as an address without http:// or https://" $
-      readHost "localhost:3000" `shouldBe` Left "Type the address of a server, which starts with http:// or https://"
+      readHost "localhost:3000" `shouldBe` Left "Type the address of a server, which starts with http:// or https://, or none for no server"
 
     it "is refused as an address that names no server after https://" $
-      readHost "https://" `shouldBe` Left "Type the address of a server, which starts with http:// or https://"
+      readHost "https://" `shouldBe` Left "Type the address of a server, which starts with http:// or https://, or none for no server"
 
     it "is refused as an address with a space" $
-      readHost "https://store.example.org/ now" `shouldBe` Left "The address of a server has no space"
+      readHost "https://store.example.org/ now" `shouldBe` Left "Type the address of a server, which starts with http:// or https://, or none for no server"
 
     it "shows the address the question starts on as it is" $
-      (hostEntry "http://localhost:3000/").entryName "http://localhost:3000/" `shouldBe` "http://localhost:3000/"
+      (hostEntry btc (Just "http://localhost:3000/")).entryName (Just "http://localhost:3000/") `shouldBe` "http://localhost:3000/"
+
+    it "shows none for a question that starts on no server" $
+      (hostEntry btcRegTest Nothing).entryName Nothing `shouldBe` "none"
+
+    it "is asked about one network, which the question names" $
+      (hostEntry bch Nothing).entryTitle `shouldBe` "Which server does hw ask about bch?"
+
+    it "is asked with the address of the public server for a network it has" $
+      (hostEntry bch Nothing).entryWhy
+        `shouldBe` "hw asks a haskoin-store server which transactions paid your addresses on bch, and sends your transactions through it. The server sees the addresses hw asks about. Type the full address of the haskoin-store of bch: hw asks that address as it is, and adds nothing to it. The public server of bch is https://api.haskoin.com/bch/. Type none for no server: sync then leaves bch alone."
+
+    it "is asked with a word that the public server does not have the network, for a regtest chain" $
+      (hostEntry btcRegTest Nothing).entryWhy
+        `shouldBe` "hw asks a haskoin-store server which transactions paid your addresses on btcreg, and sends your transactions through it. The server sees the addresses hw asks about. Type the full address of the haskoin-store of btcreg: hw asks that address as it is, and adds nothing to it. The public server does not have btcreg, so give a server of your own, as in http://localhost:3000/. Type none for no server: sync then leaves btcreg alone."
 
     it "is a gap from 1 to 1000" $
       ((gapEntry 20).entryRead <$> ["1", "20", "1000"]) `shouldBe` [Right 1, Right 20, Right 1000]

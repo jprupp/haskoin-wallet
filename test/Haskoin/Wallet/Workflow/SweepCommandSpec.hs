@@ -566,7 +566,7 @@ notSignedSpec = do
 
   -- The configuration names a store that refuses every connection
   describe "sweep when the store cannot be reached" $ do
-    let unreachable home = setConfigKey home "host" "http://127.0.0.1:1/"
+    let unreachable home = setConfigKey home "host-btc" "http://127.0.0.1:1/"
 
     it "says so, and that a sweep cannot be prepared without the server" $
       withChain oldKeyChain $ \home _ -> do

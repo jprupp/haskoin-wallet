@@ -37,7 +37,7 @@ import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.BestBlock
 import Haskoin.Wallet.Database.Coin
-import Haskoin.Wallet.Config (Config (..))
+import Haskoin.Wallet.Config (Config (..), networkHost)
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
@@ -971,7 +971,7 @@ spec = do
         -- The refusal names the block the wallet keeps, by the hash of
         -- 'deepBlock'
         otherChainRefused =
-          "The store at https://api.haskoin.com/ is on another chain of btc than the wallet synced with: it does not have the block "
+          "The store at https://api.haskoin.com/btc/ is on another chain of btc than the wallet synced with: it does not have the block "
             <> "ef0f4a242609c480d56f34b0547417e5a81f50d7204e9a2629b34fec5793de53 at height 799902, which is too deep for a reorganization to replace. "
             <> "hw did not sync btc with it. If the chain of this store is the right one, as after a test network was reset, follow it with:\n  hw sync --network btc --new-chain"
 
@@ -1000,7 +1000,7 @@ spec = do
         pool <- syncedTo800002
         lift $
           dbShouldFailWith
-            ( "The store at https://api.haskoin.com/ has reached block 799901 of btc only, and the wallet synced as far as block 800002. "
+            ( "The store at https://api.haskoin.com/btc/ has reached block 799901 of btc only, and the wallet synced as far as block 800002. "
                 <> "A store that is new or still reads the chain is that far behind, and so is another server than the one of the last sync. "
                 <> "hw did not sync btc with it. If the chain of this store is the right one, as after a test network was reset, follow it with:\n  hw sync --network btc --new-chain"
             )
@@ -1061,7 +1061,7 @@ spec = do
       inDatabaseE $ do
         pool <- account
         lift $
-          dbShouldFailWith "The store at https://api.haskoin.com/ has no block of btc at height 799902, which is below its best block" $
+          dbShouldFailWith "The store at https://api.haskoin.com/btc/ has no block of btc at height 799902, which is below its best block" $
             syncWith (emptyStore {fakeBlocks = [outOfMain (deepBlock 799902), blockAt 800002 1]}) pool
 
     it "refuses an incremental sync when it does not read, and a full sync stores it again" $
@@ -1840,23 +1840,24 @@ spec = do
           dbShouldFailWith "The store reports used addresses as far as 1019 past the 1 receiving address the bip44 account of portfolio0 on btc has, and more beyond. The scan stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time." $
             syncPools cfg storeOn [cashPool, mainPool] Incremental stopLooking
 
-    -- No host serves every network: the public one has no regtest chain
-    it "names a network the host does not serve apart, which is no failure" $
+    -- Few users have a server for every network: the public one has no
+    -- regtest chain
+    it "names a network without a server apart, which is no failure" $
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
         let storeOn net
-              | net == bch = notServed (toStore emptyStore)
+              | net == bch = withoutServer (toStore emptyStore)
               | otherwise = toStore paymentStore
         synced <- syncPools cfg storeOn [mainPool, cashPool] Incremental noQuestion
         liftIO $ (places synced, syncedNotServed synced, syncedDown synced) `shouldBe` ([placeOn btc], [bch], [])
 
-    it "tells a network that is down from one that is not served, in one sync" $
+    it "tells a network that is down from one without a server, in one sync" $
       inDatabaseE $ do
         portfolio <- testPortfolio
         let storeOn net
               | net == btc = toStore emptyStore
               | net == bch = unhealthy (toStore emptyStore)
-              | otherwise = notServed (toStore emptyStore)
+              | otherwise = withoutServer (toStore emptyStore)
         synced <- syncPools cfg storeOn [portfolioPool portfolio net | net <- [btc, bch, btcTestnet3, btcRegTest]] Incremental noQuestion
         liftIO $ (places synced, syncedNotServed synced, syncedDown synced) `shouldBe` ([placeOn btc], [btcTestnet3, btcRegTest], [(bch, "The store is down")])
 
@@ -1865,7 +1866,7 @@ spec = do
         first <- testPortfolio
         second <- nextPortfolioOf testMnemonic
         checks <- liftIO $ newIORef (0 :: Int)
-        let down = (toStore emptyStore) {storeHealth = liftIO (modifyIORef checks (+ 1)) >> throwError (NotServed "The host does not serve the network")}
+        let down = (toStore emptyStore) {storeHealth = liftIO (modifyIORef checks (+ 1)) >> throwError (NoServer "The network has no server")}
             storeOn net
               | net == bch = down
               | otherwise = toStore emptyStore
@@ -1887,19 +1888,18 @@ spec = do
           dbShouldFailWith "The store is down" $
             syncPools cfg (const (unhealthy (toStore emptyStore))) [mainPool, cashPool] Incremental noQuestion
 
-    -- What a wrong host looks like
-    it "fails when the host serves none of the networks, naming them and the host" $
+    it "fails when none of the networks has a server, naming them and the command that sets one" $
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
         lift $
-          dbShouldFailWith "The store at https://api.haskoin.com/ does not serve btc, bch: check the host in the configuration file" $
-            syncPools cfg (const (notServed (toStore emptyStore))) [mainPool, cashPool] Incremental noQuestion
+          dbShouldFailWith "None of the networks btc and bch has a server to ask about its chain. To set one, give the address of a haskoin-store of the network:\n  hw setconfig --host NETWORK=URL" $
+            syncPools cfg (const (withoutServer (toStore emptyStore))) [mainPool, cashPool] Incremental noQuestion
 
-    it "fails with the failure of the store that is down when the host serves no other network" $
+    it "fails with the failure of the store that is down when no other network has a server" $
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
         let storeOn net
-              | net == bch = notServed (toStore emptyStore)
+              | net == bch = withoutServer (toStore emptyStore)
               | otherwise = unhealthy (toStore emptyStore)
         lift $ dbShouldFailWith "The store is down" $ syncPools cfg storeOn [mainPool, cashPool] Incremental noQuestion
 
@@ -2338,11 +2338,11 @@ spec = do
           | net == bch = unhealthy paidOnCash
           | otherwise = paidOnBitcoin
         cashNotServed net
-          | net == bch = notServed paidOnCash
+          | net == bch = withoutServer paidOnCash
           | otherwise = paidOnBitcoin
         -- The recovery of the test seed on the networks whose store is up
         recoverWhereUp storeOn gap = do
-          served <- liftIO $ servedNetworks storeOn [btc, bch]
+          served <- liftIO $ servedNetworks (networkHost cfg) storeOn [btc, bch]
           recovered <- recoverSeed cfg storeOn (servedUp served) testSeed gap noQuestion
           return (served, recovered)
 

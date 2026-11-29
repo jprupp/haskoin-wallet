@@ -1,7 +1,8 @@
 # Questions about the settings
 
 The questions hw asks about the keys of `config.toml`: the setup of a first
-run (four questions) and `setconfig` without an option (twelve). The memory
+run (four questions) and `setconfig` without an option (one for each
+setting, and one for the server of each shown network). The memory
 `setconfig-questions` has the decisions of the maintainer.
 
 ## Where things are
@@ -23,10 +24,14 @@ run (four questions) and `setconfig` without an option (twelve). The memory
 - To write and show it: a field of `SetConfig` and of `noSettings`
   (`Cli/Command.hs`), a `pure Nothing` or an option in `Cli/Parser/Config.hs`,
   a line of `settingChanges` and of `cmdShowConfig` (`Commands/Config.hs`).
-- The count of the questions is written out: "Twelve" in `introDoc` of
-  `Cli/SetConfig.hs`, "twelve" in the help of `setconfig` and in the README,
-  the table of the README, and `keepAll` and `answering` of
-  `Workflow/SetConfigSpec.hs`, which type twelve lines.
+- The count of the questions depends on the networks shown, and is written
+  nowhere in `hw`. `keepAll` and `answering` of `Workflow/SetConfigSpec.hs`
+  type nineteen lines, for the eight networks a test home shows: a new
+  setting adds one, and moves the number of each question after it.
+- A setting with a key for each network, as the servers (`host-btc`): a
+  `DefaultOfNetwork` in `configSettings`, a list for each network in `Config`
+  (`configHosts`) and in `SetConfig` (`hosts`), and a question for each shown
+  network in `askSettings`.
 
 ## Tests
 
@@ -35,6 +40,8 @@ run (four questions) and `setconfig` without an option (twelve). The memory
   networks, so call `setShownNetworks home ["btc", "bch"]` first.
 - On a terminal (`hwAtKeyboard`), a menu is ready at "Enter confirms." and a
   written answer at the start of its prompt, as in "Gap, from 1 to 1000 [".
+  A step that waits for a prompt hw never writes takes 60 seconds to fail:
+  after a change of a prompt, run this spec alone before the whole suite.
   A failure of `setconfig` is an answer: `Error: ...` on the output, not on
   the terminal, where the failure of the setup goes.
 - What a user sees on a terminal, for a README block: run the `hw` of the

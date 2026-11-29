@@ -1855,9 +1855,9 @@ syncSpec =
       take 1 (renderedLines (syncResultsPrinter WithoutWallets (DefaultUnit UnitBitcoin) [(quietOn mainPortfolioRef bch) {syncResNewAddrs = 1}]))
         `shouldBe` ["portfolio0  bch"]
 
-    -- A host that answers 404 does not serve the network: no failure
-    it "names the networks the host does not serve in one line" $
-      renderedLines (notServedDoc [btcTestnet3, btcRegTest]) `shouldBe` ["Not served by the store: btctest, btcreg"]
+    -- The user gave these networks no server: no failure
+    it "names the networks without a server in one line, then the command that sets one on a line to copy" $
+      renderedLines (noServerDoc [btcTestnet3, btcRegTest]) `shouldBe` ["No server set for: btctest, btcreg. To set one:", "  hw setconfig --host NETWORK=URL"]
 
     it "gives each network left out with why its store failed" $
       renderedLines (failedNetworksDoc "not synced" [(bch, downStore), (btcTest4, downStore)])
@@ -1895,7 +1895,8 @@ syncSpec =
                          "",
                          "portfolio0  nothing on bch",
                          "",
-                         "Not served by the store: btctest4",
+                         "No server set for: btctest4. To set one:",
+                         "  hw setconfig --host NETWORK=URL",
                          "",
                          "bchtest4  not synced: The store at http://127.0.0.1:1/ did not answer"
                        ]
@@ -1967,7 +1968,8 @@ recoverSpec =
                          "  total 0.05100000 btc, spendable 0.04900000 btc, unspendable 0.00200000 btc, 3 coins",
                          "  synced at block 800002, nothing new",
                          "",
-                         "Not served by the store: btctest4",
+                         "No server set for: btctest4. To set one:",
+                         "  hw setconfig --host NETWORK=URL",
                          "",
                          "bch  left out: The store at http://127.0.0.1:1/ did not answer"
                        ]

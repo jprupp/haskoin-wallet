@@ -33,7 +33,7 @@ spec = aroundAll withRegtest $
         -- for that sync.
         sentPayment chains home = payUnseen chains chain home testMnemonic [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
         -- The store, as the messages of hw name it
-        store chains = "The store at " <> regtestHost chains
+        store chains = "The store at " <> storeOf chains chain
 
     describe ("A pending transaction on " <> networkOf chain <> " whose coin the other computer of the wallet spent") $ do
       it "is in conflict once a block holds the payment of the other computer" $

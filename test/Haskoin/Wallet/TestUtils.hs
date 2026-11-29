@@ -171,6 +171,12 @@ createTables = void . runMigrationQuiet
 configWith :: Text -> Config
 configWith text = either (error . ("configWith: " <>)) fst (configOfText text)
 
+-- | The default configuration, with the store of every network at the one
+-- address given: for a server of the tests that answers every request the
+-- same way, whatever the network
+storesAt :: Text -> Config
+storesAt address = def {configHosts = [(net, Just address) | net <- portfolioNetworks]}
+
 -- | The creation time of the rows the tests write
 fixtureTime :: UTCTime
 fixtureTime = UTCTime (fromGregorian 2023 11 1) 0
@@ -1636,15 +1642,16 @@ emptyStore =
 unhealthy :: Store -> Store
 unhealthy store = store {storeHealth = throwError (Unhealthy "The store is down")}
 
--- | The store of a network the host does not serve: its health check says
--- so, which is no failure
-notServed :: Store -> Store
-notServed store = store {storeHealth = throwError (NotServed "The host does not serve the network")}
+-- | The store of a network without a server: its health check says so,
+-- which is no failure
+withoutServer :: Store -> Store
+withoutServer store = store {storeHealth = throwError (NoServer "The network has no server")}
 
--- | The store at a host hw could not reach: its health check says so, as
--- the check of every other network at the host would
+-- | The store of bch at the public server, which hw could not reach: its
+-- health check says so, as the check of every other network at that
+-- server would
 unreachableHost :: Store -> Store
-unreachableHost store = store {storeHealth = throwError (Unreachable "The store at https://api.haskoin.com/ could not be reached: the connection timed out")}
+unreachableHost store = store {storeHealth = throwError (Unreachable "https://api.haskoin.com/bch/" "the connection timed out")}
 
 -- | The store, answering that it did not publish any transaction handed to
 -- it, with the message given: what a haskoin-store answers when it can

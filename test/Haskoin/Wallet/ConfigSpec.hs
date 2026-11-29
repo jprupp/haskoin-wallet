@@ -72,12 +72,27 @@ keySpec =
     it "sets nothing on a line that starts with #, which is a comment" $
       decodeConfig "# gap = 30" `shouldBe` Right def
 
-    it "sets the address of the server hw asks about the chain" $
-      configHost <$> decodeConfig "host = \"http://localhost:3000/\"" `shouldBe` Right "http://localhost:3000/"
+    it "sets the address of the server hw asks about one network" $
+      (`networkHost` btcRegTest) <$> decodeConfig "host-btcreg = \"http://localhost:3000/\"" `shouldBe` Right (Just "http://localhost:3000/")
+
+    it "leaves the servers of the other networks as they were" $
+      (`networkHost` btc) <$> decodeConfig "host-btcreg = \"http://localhost:3000/\"" `shouldBe` Right (Just "https://api.haskoin.com/btc/")
+
+    it "takes the server of a network away with the word none" $
+      (`networkHost` btc) <$> decodeConfig "host-btc = \"none\"" `shouldBe` Right Nothing
 
     it "cannot be an address of the server that is not a text" $
-      decodeConfig "host = 3000"
-        `shouldBe` Left "at line 1: the key \"host\" must be the address of a server, in quotes"
+      decodeConfig "host-btc = 3000"
+        `shouldBe` Left "at line 1: the key \"host-btc\" must be the address of a server, which starts with http:// or https://, or \"none\" for no server"
+
+    -- hw can send a request to a web address only
+    it "cannot be an address of the server without http:// or https://" $
+      decodeConfig "gap = 20\nhost-bch = \"localhost:3000\""
+        `shouldBe` Left "at line 2: the key \"host-bch\" must be the address of a server, which starts with http:// or https://, or \"none\" for no server"
+
+    -- The key of every network, before each network had a server of its own
+    it "leaves aside the key host without a network, as a key hw does not know" $
+      snd <$> configOfText "host = \"http://localhost:3000/\"" `shouldBe` Right ["host"]
 
     it "sets the number of parallel requests" $
       configParallelRequests <$> decodeConfig "parallel-requests = 2" `shouldBe` Right 2
@@ -732,10 +747,21 @@ newFile =
 # The version of the format of this file. Leave it as it is.
 version = 1
 
-# The address of the haskoin-store server that hw asks about the chain, with
-# or without a slash at the end.
-# Default: "https://api.haskoin.com/"
-# host = "https://api.haskoin.com/"
+# The haskoin-store server that hw asks about the chain of each network: a key
+# for each network, with the full address of its server. hw asks that address
+# as it is, and adds nothing to it. With "none", the network has no server:
+# sync and recover leave it alone. hw setconfig --host NETWORK=URL sets one.
+# Accepted: an address that starts with http:// or https://, or "none"
+# Default: the public server for btc, bch, btctest4 and bchtest4, and no
+# server for the others
+# host-btc = "https://api.haskoin.com/btc/"
+# host-bch = "https://api.haskoin.com/bch/"
+# host-btctest = "none"
+# host-btctest4 = "https://api.haskoin.com/btctest4/"
+# host-btcreg = "none"
+# host-bchtest3 = "none"
+# host-bchtest4 = "https://api.haskoin.com/bchtest4/"
+# host-bchreg = "none"
 
 # The network of a command given no --network. It must be one of
 # shown-networks. hw setconfig --network sets it.
@@ -786,8 +812,8 @@ version = 1
 # Default: 20
 # gap = 20
 
-# How many requests go to the server at once. The public server takes one at a
-# time, so keep it at 1 unless you run your own haskoin-store.
+# How many requests go to a server at once. The public server takes one at a
+# time, so keep it at 1 unless every server is a haskoin-store of your own.
 # Accepted: a whole number from 1 to 100
 # Default: 1
 # parallel-requests = 1
@@ -829,7 +855,14 @@ version = 1
 -- the # before it
 everyDefaultSet :: Text
 everyDefaultSet =
-  [r|host = "https://api.haskoin.com/"
+  [r|host-btc = "https://api.haskoin.com/btc/"
+host-bch = "https://api.haskoin.com/bch/"
+host-btctest = "none"
+host-btctest4 = "https://api.haskoin.com/btctest4/"
+host-btcreg = "none"
+host-bchtest3 = "none"
+host-bchtest4 = "https://api.haskoin.com/bchtest4/"
+host-bchreg = "none"
 default-network = "btc"
 shown-networks = ["btc", "bch"]
 default-type = "bip44"

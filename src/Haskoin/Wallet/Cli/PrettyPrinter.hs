@@ -270,7 +270,7 @@ responsePrinter choice view naming code shown layout answer =
       renderIO . vcat . intersperse mempty $
         [syncResultsPrinter naming choice results | not (null results)]
           <> [heldContactsDoc naming held | not (null held)]
-          <> [notServedDoc notServed | not (null notServed)]
+          <> [noServerDoc notServed | not (null notServed)]
           <> [failedNetworksDoc "not synced" notSynced | not (null notSynced)]
     ResponseRecover searched gap walletM created results elsewhere notServed notSearched activeM hintM usedOnHidden ->
       renderIO . vcat . intersperse mempty $
@@ -278,7 +278,7 @@ responsePrinter choice view naming code shown layout answer =
           <> [syncResultsPrinter naming choice results | not (null results)]
           <> [usedOnHiddenDoc naming usedOnHidden | not (null usedOnHidden)]
           <> [foreignFundsDoc choice elsewhere | not (null elsewhere)]
-          <> [notServedDoc notServed | not (null notServed)]
+          <> [noServerDoc notServed | not (null notServed)]
           <> [failedNetworksDoc "left out" notSearched | not (null notSearched)]
     ResponseFees net rates -> do
       now <- getCurrentTime

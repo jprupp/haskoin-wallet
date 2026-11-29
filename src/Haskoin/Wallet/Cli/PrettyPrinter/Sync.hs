@@ -3,13 +3,13 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | The answers of a sync: what each portfolio holds after it, what is new,
--- the networks that failed or that the server does not serve, and the
+-- the networks that failed or that have no server, and the
 -- funds found at addresses of a kind hw cannot spend.
 module Haskoin.Wallet.Cli.PrettyPrinter.Sync
   ( syncResultsPrinter,
     syncResultDoc,
     syncedAfterDoc,
-    notServedDoc,
+    noServerDoc,
     failedNetworksDoc,
     foreignFundsDoc,
     syncAfterDocs,
@@ -22,6 +22,7 @@ import Haskoin
 import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.PrettyPrinter.Balance (shortBalanceFigures)
 import Haskoin.Wallet.Cli.PrettyPrinter.Base (amountPrinter, andList, block, commaList, counted, styled, text, withStyle)
+import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (hwLine, metavarWord, optionWord)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (placeLine, portfolioWords)
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Database.Portfolio
@@ -147,10 +148,15 @@ syncNewsDocs unit result = locksMoved <> withTokens <> sentAgain <> notPublished
     conflicted = [styled Failure (counted k "pending transaction" "pending transactions" <> " conflicted") | let k = syncResConflicted result, k > 0]
     found = [text (counted n "new address" "new addresses") <+> "found" | let n = syncResNewAddrs result, n > 0]
 
--- | The networks the host does not serve, in one line: no failure, since
--- no host serves every network
-notServedDoc :: [Network] -> Doc Style
-notServedDoc nets = styled Muted ("Not served by the store: " <> intercalate ", " ((.name) <$> nets))
+-- | The networks without a server, in one line, then the command that
+-- sets one, on a line of its own to copy: no failure, since the user gave
+-- these networks no server
+noServerDoc :: [Network] -> Doc Style
+noServerDoc nets =
+  vcat
+    [ styled Muted ("No server set for: " <> intercalate ", " ((.name) <$> nets) <> ". To set one:"),
+      indent 2 (hwLine "setconfig" [optionWord "--host", metavarWord "NETWORK=URL"])
+    ]
 
 -- | The networks a sync or a search left out because their store is down,
 -- a line for each with the failure of its store. The word says what was

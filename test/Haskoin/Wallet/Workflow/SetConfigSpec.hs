@@ -1,16 +1,18 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | setconfig without an option, as its user meets it: twelve questions,
--- one for each setting of the configuration file, each starting on the
--- value hw has now. They are answered with typed lines, as a script or a
--- pipe answers them, and with keys on a terminal, where nine of them are
--- menus. "Haskoin.Wallet.Cli.SetConfigSpec" has the rule of what the
+-- | setconfig without an option, as its user meets it: a question for
+-- each setting of the configuration file, and one for the server of each
+-- network hw shows, each starting on the value hw has now. They are
+-- answered with typed lines, as a script or a pipe answers them, and with
+-- keys on a terminal, where the first nine of them are menus. "Haskoin.Wallet.Cli.SetConfigSpec" has the rule of what the
 -- answers change, and "Haskoin.Wallet.Cli.Question.SettingsSpec" the
 -- questions.
 --
 -- The home of a test is set up ('withHome'): its file sets the address of
--- a server, btc as the default network, and shows the eight networks.
--- Every other setting has the default of hw.
+-- a server for each network, btc as the default network, and shows the
+-- eight networks. Every other setting has the default of hw. So setconfig
+-- asks nineteen questions there: nine, then the server of each of the
+-- eight networks, then the requests at once and the gap.
 module Haskoin.Wallet.Workflow.SetConfigSpec (spec) where
 
 import qualified Data.ByteString as BS
@@ -31,14 +33,15 @@ spec = do
   typedSpec
   keyboardSpec
 
--- | An empty line for each of the twelve questions: every setting is kept
+-- | An empty line for each of the nineteen questions of a home that
+-- shows the eight networks: every setting is kept
 keepAll :: [Text]
-keepAll = replicate 12 ""
+keepAll = replicate 19 ""
 
--- | The lines typed for the twelve questions, all empty but the one of
+-- | The lines typed for the nineteen questions, all empty but the one of
 -- the question given, from 1, which has the answer given
 answering :: Int -> Text -> [Text]
-answering question typed = replicate (question - 1) "" <> [typed] <> replicate (12 - question) ""
+answering question typed = replicate (question - 1) "" <> [typed] <> replicate (19 - question) ""
 
 {- Typed answers -}
 
@@ -46,7 +49,7 @@ answering question typed = replicate (question - 1) "" <> [typed] <> replicate (
 typedSpec :: Spec
 typedSpec =
   describe "setconfig without an option, with its answers typed" $ do
-    it "changes nothing for twelve empty lines, and says so" $
+    it "changes nothing for an empty line to each question, and says so" $
       withHome $ \home -> do
         run <- hw home ["setconfig"] keepAll
         runOut run `shouldBe` "Nothing changed in " <> Text.pack (configOf home) <> "\n"
@@ -84,11 +87,12 @@ typedSpec =
         run <- hw home ["setconfig"] (answering 4 "btc")
         runOut run `shouldBe` "Nothing changed in " <> Text.pack (configOf home) <> "\n"
 
-    -- With btc and bch shown, the first question fits on one line
-    it "asks its twelve questions on the error output, each with the value hw has now in brackets" $
+    -- With btc and bch shown, the first question fits on one line, and
+    -- two networks have a question about their server: thirteen questions
+    it "asks its questions on the error output, each with the value hw has now in brackets" $
       withHome $ \home -> do
         setShownNetworks home ["btc", "bch"]
-        run <- hw home ["setconfig"] keepAll
+        run <- hw home ["setconfig"] (replicate 13 "")
         filter (Text.isSuffixOf "] ") (Text.lines (runErr run))
           `shouldBe` [ "Networks to show, separated by spaces [btc bch] ",
                        "Default network: btc or bch [btc] ",
@@ -99,14 +103,17 @@ typedSpec =
                        "Keep a journal for ledger: no or yes [no] ",
                        "Keep copies of the database: yes or no [yes] ",
                        "Keep copies of the labels: yes or no [yes] ",
-                       "Address of the server [http://127.0.0.1:1/] ",
+                       "Server of btc, or none [http://127.0.0.1:1/btc/] ",
+                       "Server of bch, or none [http://127.0.0.1:1/bch/] ",
                        "Requests at once, from 1 to 100 [1] ",
                        "Gap, from 1 to 1000 [20] "
                      ]
 
-    it "numbers its questions from 1 to 12, by subject" $
+    -- btc and bch are shown
+    it "numbers its questions from 1, by subject, with the server of each network shown before the last two" $
       withHome $ \home -> do
-        run <- hw home ["setconfig"] keepAll
+        setShownNetworks home ["btc", "bch"]
+        run <- hw home ["setconfig"] (replicate 13 "")
         filter (maybe False (isDigit . fst) . Text.uncons) (Text.lines (runErr run))
           `shouldBe` [ "1. Which networks do you work with?",
                        "2. Which network is the default?",
@@ -117,16 +124,24 @@ typedSpec =
                        "7. Should hw keep a journal for ledger, the accounting program?",
                        "8. Should hw keep copies of the database?",
                        "9. Should hw keep copies of your labels?",
-                       "10. Which server does hw ask about the chain?",
-                       "11. How many requests does hw send to the server at once?",
-                       "12. How many unused addresses in a row does hw look at?"
+                       "10. Which server does hw ask about btc?",
+                       "11. Which server does hw ask about bch?",
+                       "12. How many requests does hw send to a server at once?",
+                       "13. How many unused addresses in a row does hw look at?"
                      ]
 
-    it "says before the first question that Enter keeps a value, and when the answers are written" $
+    -- A hidden network has no question
+    it "asks about the server of no network that is hidden" $
+      withHome $ \home -> do
+        setShownNetworks home ["btc"]
+        run <- hw home ["setconfig"] (replicate 12 "")
+        filter (Text.isPrefixOf "Server of ") (Text.lines (runErr run)) `shouldBe` ["Server of btc, or none [http://127.0.0.1:1/btc/] "]
+
+    it "says before the first question what the questions are, that Enter keeps a value, and when the answers are written" $
       withHome $ \home -> do
         run <- hw home ["setconfig"] keepAll
         unwrapped (runErr run)
-          `shouldSatisfy` Text.isPrefixOf "The settings of hw. Twelve questions go through them. Each one starts on the value hw has now, and Enter keeps it. hw writes what you changed after the last question."
+          `shouldSatisfy` Text.isPrefixOf "The settings of hw. The questions go through them, one for each setting, and one for the server of each network hw shows. Each one starts on the value hw has now, and Enter keeps it. hw writes what you changed after the last question."
 
     -- The file sets them, so an empty line keeps them
     it "starts each question on what the file sets, not on the default of hw" $
@@ -135,7 +150,7 @@ typedSpec =
         setUnit home "sat"
         setConfigKey home "default-type" (Toml.Text "bip84")
         setConfigKey home "gap" (Toml.Integer 50)
-        run <- hw home ["setconfig"] keepAll
+        run <- hw home ["setconfig"] (replicate 13 "")
         filter (\line -> any (`Text.isPrefixOf` line) ["Default type", "Unit", "Gap"]) (Text.lines (runErr run))
           `shouldBe` [ "Default type of address: bip44 or bip84 [bip84] ",
                        "Unit of the amounts: btc, bch, bit or sat [sat] ",
@@ -144,16 +159,18 @@ typedSpec =
         runOut run `shouldBe` "Nothing changed in " <> Text.pack (configOf home) <> "\n"
 
     -- bch stands for whole coins as btc does, and is a value of its own
-    it "keeps a unit of bch that the file sets, for twelve empty lines" $
+    it "keeps a unit of bch that the file sets, for an empty line to each question" $
       withHome $ \home -> do
         setUnit home "bch"
         run <- hw home ["setconfig"] keepAll
         runOut run `shouldBe` "Nothing changed in " <> Text.pack (configOf home) <> "\n"
 
-    -- Every answer differs from what the home has
-    it "writes every setting when the twelve answers differ" $
+    -- Every answer differs from what the home has. The first answer
+    -- shows btc and btctest4 alone, so the servers of these two are asked
+    -- for, and the six other networks keep the server the home gave them.
+    it "writes every setting when every answer differs" $
       withHome $ \home -> do
-        _ <- hw home ["setconfig"] ["btc btctest4", "btctest4", "bip84", "sat", "tabular", "yes", "yes", "no", "no", "http://localhost:3000/", "4", "50"]
+        _ <- hw home ["setconfig"] ["btc btctest4", "btctest4", "bip84", "sat", "tabular", "yes", "yes", "no", "no", "http://localhost:3000/", "none", "4", "50"]
         configKeysOf home
           `shouldReturn` Map.fromList
             [ ("shown-networks", Toml.List ["btc", "btctest4"]),
@@ -165,7 +182,14 @@ typedSpec =
               ("journal", Toml.Bool True),
               ("autobackup-database", Toml.Bool False),
               ("autobackup-labels", Toml.Bool False),
-              ("host", "http://localhost:3000/"),
+              ("host-btc", "http://localhost:3000/"),
+              ("host-bch", "http://127.0.0.1:1/bch/"),
+              ("host-btctest", "http://127.0.0.1:1/btctest/"),
+              ("host-btctest4", "none"),
+              ("host-btcreg", "http://127.0.0.1:1/btcreg/"),
+              ("host-bchtest3", "http://127.0.0.1:1/bchtest3/"),
+              ("host-bchtest4", "http://127.0.0.1:1/bchtest4/"),
+              ("host-bchreg", "http://127.0.0.1:1/bchreg/"),
               ("parallel-requests", Toml.Integer 4),
               ("gap", Toml.Integer 50)
             ]
@@ -174,7 +198,7 @@ typedSpec =
     -- letters. The journal was turned on, so the last line says where it is.
     it "answers with every key it wrote, then with where the journal is" $
       withHome $ \home -> do
-        run <- hw home ["setconfig"] ["btc btctest4", "btctest4", "bip84", "sat", "tabular", "yes", "yes", "no", "no", "http://localhost:3000/", "4", "50"]
+        run <- hw home ["setconfig"] ["btc btctest4", "btctest4", "bip84", "sat", "tabular", "yes", "yes", "no", "no", "http://localhost:3000/", "none", "4", "50"]
         Text.lines (runOut run)
           `shouldBe` [ "default-network    : btctest4",
                        "default-type       : bip84",
@@ -185,7 +209,8 @@ typedSpec =
                        "shown-networks     : btc, btctest4",
                        "autobackup-database: false",
                        "autobackup-labels  : false",
-                       "host               : http://localhost:3000/",
+                       "host-btc           : http://localhost:3000/",
+                       "host-btctest4      : none",
                        "parallel-requests  : 4",
                        "gap                : 50",
                        "Written to " <> Text.pack (configOf home),
@@ -203,7 +228,7 @@ typedSpec =
 
     it "takes y for a question of yes and no, and an answer in capitals" $
       withHome $ \home -> do
-        _ <- hw home ["setconfig"] ["", "", "", "SAT", "", "y", "", "", "", "", "", ""]
+        _ <- hw home ["setconfig"] (["", "", "", "SAT", "", "y"] <> replicate 13 "")
         (,) <$> configKeyOf home "unit" <*> configKeyOf home "listing-reverse"
           `shouldReturn` (Just "sat", Just (Toml.Bool True))
 
@@ -216,32 +241,40 @@ typedSpec =
         (,) <$> configKeyOf home "shown-networks" <*> configKeyOf home "default-network"
           `shouldReturn` (Just (Toml.List ["bch", "btctest4"]), Just "bch")
 
-    -- A gap of zero would refuse every new address. The thirteenth line
-    -- answers the twelfth question again.
+    -- A gap of zero would refuse every new address. The gap is the last
+    -- question, the nineteenth, and the twentieth line answers it again.
     it "does not take a gap of 0: it asks again, and takes the next answer" $
       withHome $ \home -> do
-        run <- hw home ["setconfig"] (answering 12 "0" <> ["30"])
+        run <- hw home ["setconfig"] (answering 19 "0" <> ["30"])
         runErr run `shouldSatisfy` Text.isInfixOf "Type a whole number from 1 to 1000\n"
         configKeyOf home "gap" `shouldReturn` Just (Toml.Integer 30)
 
+    -- The tenth question is the server of btc, the first network
     it "does not take a server without http:// or https://: it asks again, and takes the next answer" $
       withHome $ \home -> do
-        run <- hw home ["setconfig"] (replicate 9 "" <> ["localhost:3000", "http://localhost:3000/", "", ""])
-        runErr run `shouldSatisfy` Text.isInfixOf "Type the address of a server, which starts with http:// or https://\n"
-        configKeyOf home "host" `shouldReturn` Just "http://localhost:3000/"
+        run <- hw home ["setconfig"] (replicate 9 "" <> ["localhost:3000", "http://localhost:3000/"] <> replicate 9 "")
+        unwrapped (runErr run) `shouldSatisfy` Text.isInfixOf "Type the address of a server, which starts with http:// or https://, or none for no server"
+        configKeyOf home "host-btc" `shouldReturn` Just "http://localhost:3000/"
+
+    -- The eleventh question is the server of bch, the second network
+    it "takes none for the server of a network, and writes that the network has no server" $
+      withHome $ \home -> do
+        run <- hw home ["setconfig"] (answering 11 "none")
+        runOut run `shouldBe` "host-bch: none\nWritten to " <> Text.pack (configOf home) <> "\n"
+        configKeyOf home "host-bch" `shouldReturn` Just "none"
 
     -- The unit was answered with sat before the gap was refused three
     -- times. The fourth gap, a good one, is not read.
     it "stops after three answers it cannot read, says so, and writes nothing" $
       withHome $ \home -> do
         earlier <- configKeysOf home
-        run <- hw home ["setconfig"] (["", "", "", "sat"] <> replicate 7 "" <> ["0", "1001", "many", "30"])
+        run <- hw home ["setconfig"] (["", "", "", "sat"] <> replicate 14 "" <> ["0", "1001", "many", "30"])
         runExit run `shouldBe` ExitFailure 1
         unwrapped (runOut run)
           `shouldBe` "Error: Type a whole number from 1 to 1000. hw setconfig stopped after three answers it could not read. Nothing was written."
         configKeysOf home `shouldReturn` earlier
 
-    -- Four answers out of twelve, the fourth one a change
+    -- Four answers out of nineteen, the fourth one a change
     it "writes nothing when the input ends before the last answer, and exits with 1" $
       withHome $ \home -> do
         earlier <- configKeysOf home
@@ -251,11 +284,12 @@ typedSpec =
         configKeysOf home `shouldReturn` earlier
 
     -- The file the setup writes shows the gap in a comment, with its
-    -- default of 20
+    -- default of 20. That file shows btc and bch, so the gap is the
+    -- thirteenth question.
     it "sets a key below the comment of the file that shows its default" $
       withNewHome $ \home -> do
         _ <- hw home [] ["", "", "", ""]
-        _ <- hw home ["setconfig"] (answering 12 "30")
+        _ <- hw home ["setconfig"] (replicate 12 "" <> ["30"])
         written <- Text.lines <$> Text.IO.readFile (configOf home)
         take 2 (dropWhile (/= "# gap = 20") written) `shouldBe` ["# gap = 20", "gap = 30"]
 
@@ -272,7 +306,7 @@ menuShown :: Text
 menuShown = "Enter confirms."
 
 -- The input and the error output of hw are a terminal here. The first
--- nine questions are menus, and the last three are lines to type. Down is
+-- nine questions are menus, and the others are lines to type. Down is
 -- the escape sequence of its arrow key. The colours are off, so that the
 -- rows read as text.
 keyboardSpec :: Spec
@@ -285,10 +319,13 @@ keyboardSpec =
         -- the menu of one question, from 1
         menusWith question keys = [(menuShown, if at == question then keys else enter) | at <- [1 .. 9 :: Int]]
         menus = menusWith 0 enter
-        -- Enter on each of the three lines to type, which keeps the
-        -- value in brackets
-        typedLines = [("Address of the server [", enter), ("Requests at once, from 1 to 100 [", enter), ("Gap, from 1 to 1000 [", enter)]
-    it "changes nothing when Enter is pressed on each of the twelve questions" $
+        -- Enter on each of the lines to type, which keeps the value in
+        -- brackets: the server of each network named, the requests at
+        -- once and the gap
+        typedFor names = [("Server of " <> name <> ", or none [", enter) | name <- names] <> [("Requests at once, from 1 to 100 [", enter), ("Gap, from 1 to 1000 [", enter)]
+        -- The same, for a home that shows the eight networks
+        typedLines = typedFor ["btc", "bch", "btctest", "btctest4", "btcreg", "bchtest3", "bchtest4", "bchreg"]
+    it "changes nothing when Enter is pressed on each question" $
       withHome $ \home -> do
         earlier <- configKeysOf home
         run <- atKeyboard home (menus <> typedLines)
@@ -299,7 +336,7 @@ keyboardSpec =
     it "shows the networks as a checklist, with those hw shows now checked" $
       withHome $ \home -> do
         setShownNetworks home ["btc", "btctest4"]
-        run <- atKeyboard home (menus <> typedLines)
+        run <- atKeyboard home (menus <> typedFor ["btc", "btctest4"])
         runErr run
           `shouldSatisfy` Text.isInfixOf "  > [x] btc       Bitcoin\r\n    [ ] bch       Bitcoin Cash\r\n    [ ] btctest   Bitcoin, test network 3 (deprecated)\r\n    [x] btctest4  Bitcoin, test network 4\r\n"
 
@@ -322,19 +359,21 @@ keyboardSpec =
     it "hides the network that Space unchecks" $
       withHome $ \home -> do
         setShownNetworks home ["btc", "bch"]
-        _ <- atKeyboard home (menusWith 1 (down <> " " <> enter) <> typedLines)
+        _ <- atKeyboard home (menusWith 1 (down <> " " <> enter) <> typedFor ["btc"])
         configKeyOf home "shown-networks" `shouldReturn` Just (Toml.List ["btc"])
 
-    it "takes an address typed for the server, and a number typed for the gap" $
+    -- btc alone is shown, so one server is asked for
+    it "takes an address typed for the server of a network, and a number typed for the gap" $
       withHome $ \home -> do
+        setShownNetworks home ["btc"]
         _ <-
           atKeyboard home $
             menus
-              <> [ ("Address of the server [", "http://localhost:3000/" <> enter),
+              <> [ ("Server of btc, or none [", "http://localhost:3000/" <> enter),
                    ("Requests at once, from 1 to 100 [", enter),
                    ("Gap, from 1 to 1000 [", "50" <> enter)
                  ]
-        (,) <$> configKeyOf home "host" <*> configKeyOf home "gap"
+        (,) <$> configKeyOf home "host-btc" <*> configKeyOf home "gap"
           `shouldReturn` (Just "http://localhost:3000/", Just (Toml.Integer 50))
 
     -- ESC [ n F moves the cursor up n lines, and ESC [ 0 J clears the
@@ -360,7 +399,7 @@ keyboardSpec =
     it "is cancelled with Ctrl-D on a line to type, as on a menu" $
       withHome $ \home -> do
         earlier <- configKeysOf home
-        run <- atKeyboard home (menus <> [("Address of the server [", "\EOT")])
+        run <- atKeyboard home (menus <> [("Server of btc, or none [", "\EOT")])
         runExit run `shouldBe` ExitFailure 1
         runOut run `shouldBe` "Error: hw setconfig was cancelled. Nothing was written.\n"
         configKeysOf home `shouldReturn` earlier

@@ -15,10 +15,12 @@
 -- showconfig shows them. Two say whether hw
 -- copies the database and its labels by itself after the commands that
 -- change them ('configAutoBackupDatabase' and 'configAutoBackupLabels').
--- Three are about the server and the scan for addresses ('configHost',
--- 'configParallelRequests' and 'configGap'). setconfig without an option
--- asks about these twelve, and writes the answers that changed
--- ("Haskoin.Wallet.Cli.SetConfig").
+-- Two are about the requests to the servers and the scan for addresses
+-- ('configParallelRequests' and 'configGap'). One more has a key for each
+-- network: the server hw asks about that network ('configHosts'). The
+-- module header says below why each network has a server of its own.
+-- setconfig without an option asks about all of these, and writes the
+-- answers that changed ("Haskoin.Wallet.Cli.SetConfig").
 -- One is a table, which gives tags an account of that journal
 -- ('configJournalAccounts'). The user writes it by hand.
 -- How many of these copies hw keeps is no key of the file. hw keeps them
@@ -55,8 +57,8 @@
 -- a type for each value, a list for the networks, and a written standard,
 -- which a file of loose @key=value@ lines has not. YAML has all of these
 -- too, but reads a text without quotes as a number or a boolean when it
--- looks like one, and gives meaning to the indentation. Twelve flat keys
--- and one table need none of that.
+-- looks like one, and gives meaning to the indentation. Flat keys and
+-- one table need none of that.
 --
 -- The file hw writes sets its version and what the user chose in the
 -- setup: the networks to show, the default network, the default type and
@@ -82,6 +84,34 @@
 -- setconfig changes the file in place. It replaces the value of a key,
 -- or adds its line, and leaves every other character of the file as it
 -- is, the comments of the user too ("Haskoin.Wallet.Config.TomlEdit").
+--
+-- = A server for each network
+--
+-- hw asks a haskoin-store about the chain, and a haskoin-store serves one
+-- network, at the root of its address. So each network has a key with the
+-- address of its server: host-btc, host-bch and so on ('hostKey'). hw
+-- asks that address as it is written, and adds nothing to it
+-- ('Haskoin.Wallet.Store.resourceUrl'). A user who runs a haskoin-store
+-- gives its address, and needs nothing in front of it.
+--
+-- The file had one key before, host, for every network, and hw put the
+-- name of the network after it. That is how the public server lays its
+-- networks out, behind a proxy. A haskoin-store of one's own could then
+-- be reached only through such a proxy. Nor could two networks have
+-- servers at two unrelated addresses, as two regtest chains do. One rule
+-- without an exception is also easier to tell: the address in the file
+-- is the address hw asks.
+--
+-- The public server has four of the eight networks, and they are the
+-- defaults of those four ('publicHost'). The other four have no server
+-- until the user gives one. A network without a server is left alone:
+-- sync and recover do not look at it, and a command that needs its chain
+-- is refused with the command that sets a server ('noServer'). The word
+-- none in place of an address takes the server of a network away
+-- ('noHostWord'). A key removed from the file would not do that for the
+-- four networks of the public server, since a key the file does not have
+-- takes its default. The word also lets a user ask the public server
+-- about nothing at all, hidden networks too.
 --
 -- = One table
 --
@@ -133,7 +163,7 @@
 module Haskoin.Wallet.Config where
 
 import Control.Applicative ((<|>))
-import Control.Monad (foldM, unless, when)
+import Control.Monad (foldM, join, unless, when)
 import Control.Monad.Except (ExceptT, liftEither, runExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
@@ -145,8 +175,7 @@ import Data.Maybe (fromMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Haskoin (Network (..), bch, btc, netByName)
-import Haskoin.Store.WebClient
+import Haskoin (Network (..), bch, bchTest4, btc, btcTest4, netByName)
 import Haskoin.Wallet.Amounts (AmountUnit (..), UnitChoice (..), readUnit, unitName)
 import Haskoin.Wallet.Config.JournalAccounts (TagAccounts, noTagAccounts, readAccountName)
 import Haskoin.Wallet.Config.TomlEdit (TomlFile (..), atLine, readToml, setTomlKey, tomlLine, tomlValue)
@@ -262,17 +291,20 @@ data Config = Config
     -- away from the wallet of the user. The defaults ('def') have the
     -- empty path, which is the current directory.
     configDataDirectory :: FilePath,
-    -- | The web address of the haskoin-store that hw asks about the chain.
-    -- It may end with a slash or not. The name of the network goes after
-    -- it, with a slash between ('Haskoin.Wallet.Store.resourceUrl').
-    configHost :: Text,
+    -- | The server of each network of a portfolio, in their order: the
+    -- web address of the haskoin-store that hw asks about the chain of
+    -- that network, or Nothing for a network without a server
+    -- ('networkHost'). hw asks the address as it is written, with a slash
+    -- at its end or without one ('Haskoin.Wallet.Store.resourceUrl').
+    configHosts :: [(Network, Maybe Text)],
     -- | The gap of BIP44: how many unused addresses hw generates past the
     -- last used one of a chain, and looks at for payments on a sync
     configGap :: Natural,
-    -- | How many requests the sync sends to the store at a time. The
+    -- | How many requests the sync sends to a store at a time. The
     -- public store at api.haskoin.com refuses a second request while one
     -- is in flight (503 Service Temporarily Unavailable), so the default
-    -- is one; a store of your own may allow more.
+    -- is one; a store of your own may allow more. It is one number for
+    -- the stores of every network.
     configParallelRequests :: Natural,
     -- | The network of a command that needs one when --network is not
     -- given: btc unless the user chose another. A sweep that pays no
@@ -398,7 +430,7 @@ data Setting = Setting
     -- | What the setting is for, in sentences
     settingPurpose :: Text,
     -- | The values it takes, when they can be listed or said in a few
-    -- words. The address of a server is not listed.
+    -- words
     settingAccepted :: Maybe Text,
     -- | Its default, and how the file shows it
     settingDefault :: SettingDefault
@@ -414,6 +446,24 @@ data SettingDefault
     -- writes the lines below it. The text says what an empty table
     -- means, as in "no tag".
     DefaultEmptyTable Text
+  | -- | A value for each network, for a setting that has a key for each
+    -- of them. The key of the setting is then the start of those keys, as
+    -- host is of host-btc ('networkKey'). The file shows the defaults in
+    -- the words given, then a line for each network that sets its key to
+    -- its default.
+    DefaultOfNetwork Text (Network -> Value)
+
+-- | The key of a network for a setting that has one for each: the key of
+-- the setting, a dash and the name of the network, as in host-btc
+networkKey :: Text -> Network -> Text
+networkKey stem net = stem <> "-" <> networkName net
+
+-- | The keys the file takes for a setting: its key, or its key for each
+-- network of a portfolio
+settingKeys :: Setting -> [Text]
+settingKeys setting = case settingDefault setting of
+  DefaultOfNetwork _ _ -> networkKey (settingKey setting) <$> portfolioNetworks
+  _ -> [settingKey setting]
 
 -- | The settings of the file, in the order the file hw writes shows
 -- them, each with the default of the configuration. The one setting that
@@ -421,10 +471,10 @@ data SettingDefault
 configSettings :: [Setting]
 configSettings =
   [ Setting
-      hostKey
-      "The address of the haskoin-store server that hw asks about the chain, with or without a slash at the end."
-      Nothing
-      (DefaultValue (Toml.Text (configHost def))),
+      hostStem
+      "The haskoin-store server that hw asks about the chain of each network: a key for each network, with the full address of its server. hw asks that address as it is, and adds nothing to it. With \"none\", the network has no server: sync and recover leave it alone. hw setconfig --host NETWORK=URL sets one."
+      (Just ("an address that starts with http:// or https://, or " <> Text.pack (show noHostWord)))
+      (DefaultOfNetwork ("the public server for " <> Text.pack (networksText publicNetworks) <> ", and no server for the others") (Toml.Text . hostText . publicHost)),
     Setting
       defaultNetworkKey
       "The network of a command given no --network. It must be one of shown-networks. hw setconfig --network sets it."
@@ -462,7 +512,7 @@ configSettings =
       (DefaultValue (Toml.Integer (toInteger (configGap def)))),
     Setting
       parallelRequestsKey
-      "How many requests go to the server at once. The public server takes one at a time, so keep it at 1 unless you run your own haskoin-store."
+      "How many requests go to a server at once. The public server takes one at a time, so keep it at 1 unless every server is a haskoin-store of your own."
       (Just (wholeNumberUpTo mostParallelRequests))
       (DefaultValue (Toml.Integer (toInteger (configParallelRequests def)))),
     Setting
@@ -534,7 +584,7 @@ quotedNames names = Text.intercalate ", " [Text.pack (show name) | name <- names
 -- | The keys of the configuration file hw knows: its version and its
 -- settings
 knownKeys :: [Text]
-knownKeys = versionKey : (settingKey <$> configSettings)
+knownKeys = versionKey : concatMap settingKeys configSettings
 
 {- The file hw writes -}
 
@@ -571,6 +621,9 @@ newConfigFile = Text.unlines (opening <> concatMap shown configSettings)
           DefaultEmptyTable meaning ->
             commentLines ("Default: " <> meaning)
               <> ["# [" <> settingKey setting <> "]"]
+          DefaultOfNetwork meaning valueOn ->
+            commentLines ("Default: " <> meaning)
+              <> ["# " <> tomlLine (networkKey (settingKey setting) net) (valueOn net) | net <- portfolioNetworks]
 
 -- | The lines of a comment that says a text, each within 78 columns: the
 -- words of the text, as many on a line as fit
@@ -600,10 +653,10 @@ configOfText text = do
   keys <- tomlKeys <$> readToml text
   let key name field reader = maybe (Right (field def)) (valueOf name reader) (Map.lookup name keys)
   _ <- maybe (Right ()) (valueOf versionKey versionRead) (Map.lookup versionKey keys)
+  hosts <- mapM (\net -> (,) net <$> key (hostKey net) (`networkHost` net) hostRead) portfolioNetworks
   cfg <-
-    Config (configDataDirectory def)
-      <$> key hostKey configHost hostRead
-      <*> key gapKey configGap (countUpTo mostGap)
+    Config (configDataDirectory def) hosts
+      <$> key gapKey configGap (countUpTo mostGap)
       <*> key parallelRequestsKey configParallelRequests (countUpTo mostParallelRequests)
       <*> key defaultNetworkKey configDefaultNetwork networkRead
       <*> key shownNetworksKey configShownNetworks shownNetworksRead
@@ -641,11 +694,13 @@ versionRead value = case value of
         Left ("is " <> show version <> ", the format of a later hw. This hw reads version " <> show configVersion <> ".")
   _ -> Left ("must be " <> show configVersion)
 
--- | The address of the store, a text
-hostRead :: ValueReader Text
+-- | The server of a network: its address, or the word that says the
+-- network has none ('hostOfText'). An address hw could send no request
+-- to is refused here, with its line, rather than at the next sync.
+hostRead :: ValueReader (Maybe Text)
 hostRead value = case value of
-  Text' _ host -> Right host
-  _ -> Left "must be the address of a server, in quotes"
+  Text' _ written | Just host <- hostOfText written -> Right host
+  _ -> Left ("must be the address of a server, which starts with http:// or https://, or " <> show noHostWord <> " for no server")
 
 -- | A count from one to the largest the key takes. It cannot be zero: a
 -- gap of zero would refuse every new address, and zero requests at a time
@@ -796,7 +851,7 @@ instance Default Config where
   def =
     Config
       { configDataDirectory = "",
-        configHost = cs (def :: ApiConfig).host,
+        configHosts = [(net, publicHost net) | net <- portfolioNetworks],
         configGap = 20,
         configParallelRequests = 1,
         configDefaultNetwork = btc,
@@ -822,6 +877,66 @@ commandNetwork cfg = fromMaybe (configDefaultNetwork cfg)
 -- ('Haskoin.Wallet.Amounts.paymentUnit').
 commandUnit :: Config -> Maybe AmountUnit -> UnitChoice
 commandUnit cfg = maybe (DefaultUnit (configUnit cfg)) AskedUnit
+
+{- The server of each network -}
+
+-- | The address of the server hw asks about a network, or Nothing when
+-- the network has none
+networkHost :: Config -> Network -> Maybe Text
+networkHost cfg net = join (lookup net (configHosts cfg))
+
+-- | The configuration, with the server of a network set, or taken away
+withNetworkHost :: Network -> Maybe Text -> Config -> Config
+withNetworkHost net host cfg =
+  cfg {configHosts = [(other, if other == net then host else held) | (other, held) <- configHosts cfg]}
+
+-- | The networks the public server has. It is a private project: it may
+-- drop a test network, or stop, and a later hw then changes this list.
+publicNetworks :: [Network]
+publicNetworks = [btc, bch, btcTest4, bchTest4]
+
+-- | The address of the public server of a network, which is the default
+-- of its key, or Nothing for a network the public server does not have
+publicHost :: Network -> Maybe Text
+publicHost net
+  | net `elem` publicNetworks = Just ("https://api.haskoin.com/" <> networkName net <> "/")
+  | otherwise = Nothing
+
+-- | The word that stands for no server, in the file, after --host and in
+-- the answers
+noHostWord :: Text
+noHostWord = "none"
+
+-- | The server of a network as the file writes it and as the answers
+-- show it: its address, or the word for none
+hostText :: Maybe Text -> Text
+hostText = fromMaybe noHostWord
+
+-- | The server a text names: an address, the word for no server
+-- ('noHostWord', in capitals too), or Nothing when the text is neither.
+-- An address is a web address: it starts with http:\/\/ or https:\/\/,
+-- goes on after that, and has no space. hw can send a request to no other
+-- address, so a name alone, as in localhost:3000, is not one. The file,
+-- the option --host and the questions of setconfig all read a server
+-- this way.
+hostOfText :: Text -> Maybe (Maybe Text)
+hostOfText written
+  | Text.toLower written == noHostWord = Just Nothing
+  | Text.any (== ' ') written = Nothing
+  | any (\scheme -> scheme `Text.isPrefixOf` written && written /= scheme) ["http://", "https://"] = Just (Just written)
+  | otherwise = Nothing
+
+-- | The command that sets the server of a network, as a refusal gives it
+-- to the user to complete and run: a line of its own, which the screen
+-- keeps whole ('Haskoin.Wallet.Cli.Wrap.wrapText')
+setHostCommand :: Network -> String
+setHostCommand net = "\n  hw setconfig --host " <> net.name <> "=URL"
+
+-- | The refusal of a command that needs the chain of a network without a
+-- server, with the command that sets one
+noServer :: Network -> String
+noServer net =
+  "The network " <> net.name <> " has no server to ask about its chain. To set one, give the address of a haskoin-store of " <> net.name <> ":" <> setHostCommand net
 
 {- The networks hw shows -}
 
@@ -1082,11 +1197,18 @@ unitKey = "unit"
 listingViewKey = "listing-view"
 listingReverseKey = "listing-reverse"
 
--- | The names of the three keys about the server hw asks and the scan
--- for addresses: its address, how many requests go to it at once, and
--- the gap
-hostKey, parallelRequestsKey, gapKey :: Text
-hostKey = "host"
+-- | The start of the keys that name the server of each network
+hostStem :: Text
+hostStem = "host"
+
+-- | The name of the key that names the server of a network, as in
+-- host-btc
+hostKey :: Network -> Text
+hostKey = networkKey hostStem
+
+-- | The names of the two keys about the requests to a server and the
+-- scan for addresses: how many requests go to it at once, and the gap
+parallelRequestsKey, gapKey :: Text
 parallelRequestsKey = "parallel-requests"
 gapKey = "gap"
 

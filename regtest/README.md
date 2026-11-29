@@ -10,7 +10,7 @@ of the build against it. Nothing in it touches a real network.
 | Bitcoin Cash Node 29.2.0 | the node of `bchreg` | RPC 18453, peers 18454 |
 | haskoin-store 2.0.0 | one for each chain, fed by its node | 3001 and 3002 |
 | Valkey | the Redis of both stores, which keep their mempools in it | 6379 |
-| nginx | serves both stores under one host, as `hw` asks | 3000 |
+| nginx | serves both stores under one host, each under the name of its network | 3000 |
 | `hw` | the wallet, in the second image only | |
 
 ## Why real chains
@@ -156,9 +156,10 @@ podman exec hw-regtest regtest-ctl status
 The chains live in `/data`. On a tmpfs they are gone with the container, so
 every run starts from the first block.
 
-To use `hw` on the host with this container, set
-`host = "http://127.0.0.1:3000/"` in its `config.toml`. Then show the two
-networks with `hw setconfig --show-network btcreg --show-network bchreg`.
+To use `hw` on the host with this container, give each chain its server
+with `hw setconfig --host btcreg=http://127.0.0.1:3000/btcreg/ --host
+bchreg=http://127.0.0.1:3000/bchreg/`. Then show the two networks with
+`hw setconfig --show-network btcreg --show-network bchreg`.
 Give that `hw` a home of its own, with `HOME`, so that it never opens your
 wallet. The RPC user and password of both nodes are `test`.
 

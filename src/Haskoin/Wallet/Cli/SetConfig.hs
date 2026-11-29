@@ -14,14 +14,19 @@
 --
 -- Each question starts on the value hw has now, so Enter keeps it. A
 -- user who presses Enter to the end changes nothing, and one who wants to
--- change the last setting does not have to give the eleven others again.
+-- change the last setting does not have to give the others again.
+--
+-- The server of a network is asked for each network hw shows, those the
+-- user just chose in the first question. They are the networks the user
+-- works with. A hidden network keeps its server, which --host changes.
+-- So the number of questions follows the networks shown.
 --
 -- The answers become the options of setconfig that change something
 -- ('changedSettings'), and setconfig then runs as if they were typed.
 -- Only a setting whose answer differs from the configuration is written.
 -- A key that the file leaves to its default stays out of the file, and
--- keeps following the default of hw: the address of the public server,
--- for instance, should a later hw change it.
+-- keeps following the default of hw: the address of the public server
+-- of a network, for instance, should a later hw change it.
 --
 -- The table journal-accounts has no question: its lines are written in
 -- the file, one for each tag.
@@ -32,8 +37,10 @@ module Haskoin.Wallet.Cli.SetConfig
   )
 where
 
+import Control.Monad (zipWithM)
 import Control.Monad.Except (ExceptT)
 import Control.Monad.IO.Class (liftIO)
+import Data.Maybe (fromMaybe)
 import qualified Data.Text as Text
 import Haskoin.Wallet.Cli.Command (SetConfig (..))
 import Haskoin.Wallet.Cli.Listing (ListingOrder (..))
@@ -52,13 +59,14 @@ askSetConfig cfg = do
   asking <- liftIO (askingHere "hw setconfig")
   changedSettings cfg <$> askSettings asking cfg
 
--- | Ask the twelve questions, in the way given, each starting on what
--- the configuration given has, and give the configuration the user wants.
+-- | Ask the questions, in the way given, each starting on what the
+-- configuration given has, and give the configuration the user wants.
 --
 -- The questions come by subject: where the commands work, how the
--- answers look, what hw keeps by itself, then the server. The settings a
+-- answers look, what hw keeps by itself, then the servers. The settings a
 -- user is most likely to change come first, and the ones about the
--- server, which most users leave alone, come last.
+-- servers, which most users leave alone, come last. The server of each
+-- network shown has a question, in the order of the networks.
 --
 -- The default network is asked among the networks just chosen, since it
 -- must be one hw shows. It starts on the default network of the
@@ -76,9 +84,10 @@ askSettings asking cfg = do
   journal <- askOne asking 7 (startingOn (configJournal cfg) journalQuestion)
   copiesDatabase <- askOne asking 8 (startingOn (configAutoBackupDatabase cfg) autoBackupDatabaseQuestion)
   copiesLabels <- askOne asking 9 (startingOn (configAutoBackupLabels cfg) autoBackupLabelsQuestion)
-  host <- askEntry asking 10 (hostEntry (configHost cfg))
-  requests <- askEntry asking 11 (parallelRequestsEntry (configParallelRequests cfg))
-  gap <- askEntry asking 12 (gapEntry (configGap cfg))
+  hosts <- zipWithM (\number net -> (,) net <$> askEntry asking number (hostEntry net (networkHost cfg net))) [10 ..] shown
+  let afterHosts = 10 + length shown
+  requests <- askEntry asking afterHosts (parallelRequestsEntry (configParallelRequests cfg))
+  gap <- askEntry asking (afterHosts + 1) (gapEntry (configGap cfg))
   -- A line between the last answer and what setconfig wrote
   say asking mempty
   return
@@ -92,7 +101,7 @@ askSettings asking cfg = do
         configJournal = journal,
         configAutoBackupDatabase = copiesDatabase,
         configAutoBackupLabels = copiesLabels,
-        configHost = host,
+        configHosts = [(net, fromMaybe held (lookup net hosts)) | (net, held) <- configHosts cfg],
         configParallelRequests = requests,
         configGap = gap
       }
@@ -102,7 +111,7 @@ introDoc :: Doc Style
 introDoc =
   vsep
     [ annotate Title "The settings of hw.",
-      fillSep (pretty <$> Text.words "Twelve questions go through them. Each one starts on the value hw has now, and Enter keeps it. hw writes what you changed after the last question.")
+      fillSep (pretty <$> Text.words "The questions go through them, one for each setting, and one for the server of each network hw shows. Each one starts on the value hw has now, and Enter keeps it. hw writes what you changed after the last question.")
     ]
 
 -- | The options of setconfig that turn the first configuration into the
@@ -112,7 +121,8 @@ introDoc =
 --
 -- The networks hw shows are two lists of options: those to show, which
 -- the second configuration shows and the first does not, and those to
--- hide, the other way round.
+-- hide, the other way round. The servers are a list too: each network
+-- whose server differs, with the server of the second configuration.
 changedSettings :: Config -> Config -> SetConfig
 changedSettings before after =
   SetConfig
@@ -126,7 +136,7 @@ changedSettings before after =
       journal = changed configJournal,
       autoBackupDatabase = changed configAutoBackupDatabase,
       autoBackupLabels = changed configAutoBackupLabels,
-      host = changed configHost,
+      hosts = [(net, host) | (net, host) <- configHosts after, networkHost before net /= host],
       parallelRequests = changed configParallelRequests,
       gap = changed configGap
     }

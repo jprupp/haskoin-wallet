@@ -16,7 +16,7 @@
 -- the store it asks: 'tellingStore' and 'scanningStore' wrap the store,
 -- and each question tells the step it belongs to. Before any of it, sync
 -- and recover ask the store of every network whether it is up, which
--- 'checkingHealth' tells: a host that does not answer can take a while.
+-- 'checkingHealth' tells: a server that does not answer can take a while.
 module Haskoin.Wallet.Sync.Status
   ( -- * The steps
     Step (..),
@@ -221,7 +221,7 @@ tellPortfolioSearch status index paid = status "recover" (LookingAtPortfolio ind
 -- | The store of each network, telling that it checks the health of the
 -- store when asked whether it is up. sync and recover ask the store of
 -- every network first, before anything else is on the line. Without the
--- line, a host that does not answer would leave the screen empty for as
+-- line, a server that does not answer would leave the screen empty for as
 -- long as the web client waits.
 checkingHealth :: Tell -> (Network -> Store) -> Network -> Store
 checkingHealth tell storeOn net =

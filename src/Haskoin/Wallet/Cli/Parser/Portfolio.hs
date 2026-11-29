@@ -344,11 +344,13 @@ becomes the active one, where the commands work. That is portfolio0 of the
 new wallet. In a database that has an active portfolio, that portfolio stays
 active, and `recover` says how to switch to a portfolio it created.
 
-The server may not serve every network. The public one has no regtest chain,
-for example. `recover` names the networks the server does not serve, and
-searches the others. When the server of a network is down, `recover` says so,
-searches the other networks, then exits with an error. It cannot find a
-portfolio that was paid on that network only.
+Each network has a server of its own, which the configuration names, and a
+network may have none: the public server has no regtest chain, for example.
+`recover` names the networks without a server, and searches the others. hw
+setconfig --host NETWORK=URL gives a network its server. When the server of a
+network is down, `recover` says so, searches the other networks, then exits
+with an error. It cannot find a portfolio that was paid only on a network it
+did not search.
 
 `recover` searches the networks hw hides too, and its status line names them.
 Its answer leaves them out of what it searched, synced and found. It only

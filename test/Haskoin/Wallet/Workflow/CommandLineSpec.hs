@@ -1402,7 +1402,16 @@ commandLineSpec = do
       withHome $ \home -> do
         newTestPortfolio home
         (errorOf <$> hwJson home ["sync"] [])
-          `shouldReturn` Right "The store at http://127.0.0.1:1/ could not be reached: the connection failed"
+          `shouldReturn` Right "The store at http://127.0.0.1:1/btc/ could not be reached: the connection failed"
+
+    -- The fee rates come from the chain of the network. The home gives
+    -- btcreg no server.
+    it "tells when the network of the command has no server, with the command that sets one" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        setConfigKey home "host-btcreg" "none"
+        (errorOf <$> hwJson home ["fees", "--network", "btcreg"] [])
+          `shouldReturn` Right "The network btcreg has no server to ask about its chain. To set one, give the address of a haskoin-store of btcreg:\n  hw setconfig --host btcreg=URL"
 
     -- The answer is not the JSON hw asked for. hw crashed on such an
     -- answer before, with the error of the reader.
@@ -1410,19 +1419,19 @@ commandLineSpec = do
       withServerAnswering "not a store" $ \home url -> do
         newTestPortfolio home
         failed <- errorOf <$> hwJson home ["sync"] []
-        failed `shouldSatisfy` either (const False) (Text.isPrefixOf ("The store at " <> Text.pack url <> " gave an answer hw could not read: "))
+        failed `shouldSatisfy` either (const False) (Text.isPrefixOf ("The store at " <> Text.pack url <> "btc/ gave an answer hw could not read: "))
 
     -- 64 MiB is 67108864 bytes. The web client read a body in full: a
     -- store sending one without end filled the memory in seconds.
     it "refuses an answer of the store one byte over 64 MiB, before it decodes it" $
       withServerSending (BL.replicate 67108865 0) $ \home url ->
         (errorOf <$> hwJson home ["fees"] [])
-          `shouldReturn` Right (Text.pack ("The store at " <> url <> " sent an answer of more than 64 MiB, which hw does not read"))
+          `shouldReturn` Right (Text.pack ("The store at " <> url <> "btc/ sent an answer of more than 64 MiB, which hw does not read"))
 
     it "reads an answer of the store of 64 MiB, whatever it then makes of it" $
       withServerSending (BL.replicate 67108864 0) $ \home url ->
         (errorOf <$> hwJson home ["fees"] [])
-          `shouldNotReturn` Right (Text.pack ("The store at " <> url <> " sent an answer of more than 64 MiB, which hw does not read"))
+          `shouldNotReturn` Right (Text.pack ("The store at " <> url <> "btc/ sent an answer of more than 64 MiB, which hw does not read"))
 
     -- hw crashed with the exception of the system before, and wrote no JSON
     it "tells when a file it reads does not exist, naming it" $

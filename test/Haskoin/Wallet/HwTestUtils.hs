@@ -47,6 +47,9 @@ module Haskoin.Wallet.HwTestUtils
     withChain,
     withChainDownOn,
     withChainServing,
+    withChainMissing,
+    useStoreOf,
+    storeAddress,
     withChainFailingOn,
     withChainMinedAgo,
     withLyingChain,
@@ -64,7 +67,7 @@ module Haskoin.Wallet.HwTestUtils
 where
 
 import Control.Exception (IOException, try)
-import Control.Monad (filterM, join)
+import Control.Monad (filterM, join, when)
 import Control.Monad.Except (ExceptT, runExceptT, throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import qualified Data.Aeson as Json
@@ -85,6 +88,7 @@ import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Store.WebCommon (HeightsParam (..), LimitParam (..), Param (..))
 import Haskoin.Wallet.Cli.Response (Response)
+import Haskoin.Wallet.Keys (portfolioNetworks)
 import Haskoin.Wallet.Store (PublishFailure (..), Store (..), checkHealth)
 import Haskoin.Wallet.TestUtils (addressScript, blockMinedAt, otherAddr)
 import Network.HTTP.Types (hContentType, status200, status400, status404, status500, status502)
@@ -151,10 +155,9 @@ withHome test =
 -- and holds nothing yet
 withHomeOnStoreOf :: FilePath -> (FilePath -> IO a) -> IO a
 withHomeOnStoreOf first test = do
-  host <- configKeyOf first "host"
-  case host of
-    Just (Toml.Text url) -> withHome $ \home -> useStore home (Text.unpack url) >> test home
-    other -> fail ("The configuration file of the home names no store: " <> show other)
+  hosts <- Map.filterWithKey (\key _ -> "host-" `Text.isPrefixOf` key) <$> configKeysOf first
+  when (Map.null hosts) $ fail "The configuration file of the home names no store"
+  withHome $ \home -> editConfig home (Map.union hosts) >> test home
 
 -- | Run a test with a home hw never ran in, removed afterwards. It has no
 -- ~/.hw, so hw is not set up there: plain hw runs its setup, and a
@@ -164,20 +167,34 @@ withHomeOnStoreOf first test = do
 withNewHome :: (FilePath -> IO a) -> IO a
 withNewHome = withSystemTempDirectory "hw-new-home"
 
--- | Point the hw of a home at a store, on Bitcoin by default. Unlike the
+-- | Point the hw of a home at a server that has the store of each
+-- network under the name of the network, as the public server does and
+-- as the server of the tests does: the store of btc is at the address
+-- given, then btc and a slash. hw works on Bitcoin by default. Unlike the
 -- configuration file hw writes for a new home, which shows btc and bch,
 -- this one shows every network, so that the tests work on the test
 -- networks too. A test of the hidden networks sets the ones its home
 -- shows ('setShownNetworks').
 useStore :: FilePath -> String -> IO ()
-useStore home url = do
+useStore home url = useStoreOf everyNetworkName home url
+
+-- | 'useStore', with a server for the networks named alone: the others
+-- have none
+useStoreOf :: [Text] -> FilePath -> String -> IO ()
+useStoreOf served home url = do
   createDirectoryIfMissing True (home </> ".hw")
   writeConfigKeys home $
-    Map.fromList
-      [ ("host", Toml.Text (Text.pack url)),
-        ("default-network", "btc"),
+    Map.fromList $
+      [ ("default-network", "btc"),
         ("shown-networks", Toml.List (Toml.Text <$> everyNetworkName))
       ]
+        <> [("host-" <> name, Toml.Text (if name `elem` served then storeAddress url name else "none")) | name <- everyNetworkName]
+
+-- | The address of the store of a network at a server that has each store
+-- under the name of its network: http://127.0.0.1:1/btc/ for btc at
+-- http://127.0.0.1:1/
+storeAddress :: String -> Text -> Text
+storeAddress url name = Text.pack url <> name <> "/"
 
 -- | The names of the eight networks of a portfolio, in their order
 everyNetworkName :: [Text]
@@ -696,15 +713,29 @@ withChainDownOn downs = withChainMinedAgo downs 180
 withChainMinedAgo :: [Network] -> Word32 -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
 withChainMinedAgo = withChainStore id
 
--- | 'withChain', with a host that serves the given networks only, and is
--- down on those of the second list: a question about any other network
--- gets a 404, as a host answers for a network it has no store of. The
--- public server serves four of the eight networks of a portfolio.
+-- | 'withChain', with a server for the given networks only, which is
+-- down on those of the second list: every other network has no server
+-- in the configuration, as four of the eight networks of a portfolio
+-- have none until the user gives them one.
 withChainServing :: [Network] -> [Network] -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
 withChainServing served downs chain test = do
   ref <- newIORef chain
   bestTime <- subtract 180 . floor <$> getPOSIXTime
   testWithApplication (return (servingOnly (served <> downs) (downOn downs (storeApp (chainStore ref bestTime))))) $ \port ->
+    withHome $ \home -> do
+      useStoreOf [Text.pack net.name | net <- served <> downs] home ("http://127.0.0.1:" <> show port <> "/")
+      test home ref
+
+-- | 'withChain', with a server that has no store for the given networks,
+-- while the configuration names it for every network: a question about
+-- one of them gets a 404, as the public server answers for a network it
+-- has dropped, and as an address with a wrong path answers
+withChainMissing :: [Network] -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
+withChainMissing missing chain test = do
+  ref <- newIORef chain
+  bestTime <- subtract 180 . floor <$> getPOSIXTime
+  let served = [net | net <- portfolioNetworks, net `notElem` missing]
+  testWithApplication (return (servingOnly served (storeApp (chainStore ref bestTime)))) $ \port ->
     withHome $ \home -> do
       useStore home ("http://127.0.0.1:" <> show port <> "/")
       test home ref
@@ -848,7 +879,9 @@ downOn downs app req respond
 
 -- | Run a test with a home whose hw talks to a server that answers every
 -- question with the same text, as a server that is not a haskoin-store
--- would. The test gets the address of the server, as config.toml has it.
+-- would. The test gets the address of the server. config.toml has the
+-- store of each network below it, under the name of the network
+-- ('useStore').
 withServerAnswering :: Text -> (FilePath -> String -> IO a) -> IO a
 withServerAnswering text = withServerSending (BL.fromStrict (encodeUtf8 text))
 
@@ -986,4 +1019,4 @@ storeApp store req respond = do
     -- A store whose blocks, transactions and peers are all as they should
     -- be, without a Redis cache, and that reports neither its database
     -- nor how it stands with the mempool of its nodes
-    healthy = Store.HealthCheck (Store.BlockHealth 0 0 7) (Store.TimeHealth 0 3600) (Store.TimeHealth 0 3600) (Store.MaxHealth 0 10000) (Store.CountHealth 8 1) "btc" "fake" 1700000000 Nothing Nothing Nothing
+    healthy = Store.HealthCheck (Store.BlockHealth 0 0 7) (Store.TimeHealth 0 3600) (Store.TimeHealth 0 3600) (Store.MaxHealth 0 10000) (Store.CountHealth 8 1) net.name "fake" 1700000000 Nothing Nothing Nothing

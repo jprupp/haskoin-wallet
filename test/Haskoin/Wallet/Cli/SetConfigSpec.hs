@@ -7,7 +7,7 @@
 module Haskoin.Wallet.Cli.SetConfigSpec (spec) where
 
 import Data.Default (def)
-import Haskoin (bch, btc, btcTest4)
+import Haskoin (bch, btc, btcRegTest, btcTest4)
 import Haskoin.Wallet.Amounts (AmountUnit (..))
 import Haskoin.Wallet.Cli.Command (SetConfig (..), noSettings)
 import Haskoin.Wallet.Cli.Listing (ListingOrder (..))
@@ -57,8 +57,12 @@ spec =
     it "are no copy of the labels when these copies were turned off" $
       changedSettings def def {configAutoBackupLabels = False} `shouldBe` noSettings {autoBackupLabels = Just False}
 
-    it "are the address of the server alone when it alone was changed" $
-      changedSettings def def {configHost = "http://localhost:3000/"} `shouldBe` noSettings {host = Just "http://localhost:3000/"}
+    it "are the server of one network alone when it alone was changed" $
+      changedSettings def (withNetworkHost btcRegTest (Just "http://localhost:3000/") def)
+        `shouldBe` noSettings {hosts = [(btcRegTest, Just "http://localhost:3000/")]}
+
+    it "are no server for a network whose server was taken away" $
+      changedSettings def (withNetworkHost bch Nothing def) `shouldBe` noSettings {hosts = [(bch, Nothing)]}
 
     it "are the requests at once alone when they alone were changed" $
       changedSettings def def {configParallelRequests = 4} `shouldBe` noSettings {parallelRequests = Just 4}

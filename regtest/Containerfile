@@ -156,8 +156,9 @@ RUN { echo "ubuntu-base 26.04.1, packages of $SNAPSHOT"; \
  && cat /etc/regtest-versions
 LABEL org.haskoin.regtest.haskoin-store="$HASKOIN_STORE_COMMIT"
 
-# 3000: the proxy, which is the "host" of hw. 18443 and 18453: the RPC of
-# Bitcoin Core and of Bitcoin Cash Node, user "test", password "test".
+# 3000: the proxy, which has the store of each chain for hw. 18443 and
+# 18453: the RPC of Bitcoin Core and of Bitcoin Cash Node, user "test",
+# password "test".
 EXPOSE 3000 18443 18453
 ENV HOME=/root
 WORKDIR /root
