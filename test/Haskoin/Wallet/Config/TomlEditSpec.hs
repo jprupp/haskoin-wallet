@@ -160,20 +160,39 @@ addSpec =
       setTomlKey "unit" "sat" "# unit = \"btc\"\n\n[backups]\nkeep = 2\n"
         `shouldBe` Right "# unit = \"btc\"\nunit = \"sat\"\n\n[backups]\nkeep = 2\n"
 
+    -- A line at the end of the file would be a key of the table
+    it "adds its line below the last key above a table, when no comment shows the key" $
+      setTomlKey "unit" "sat" "gap = 30\n\n[backups]\nkeep = 2\n"
+        `shouldBe` Right "gap = 30\nunit = \"sat\"\n\n[backups]\nkeep = 2\n"
+
+    -- The comment is about the table, and stays with its header
+    it "leaves the comment above the header of the table with the header" $
+      setTomlKey "unit" "sat" "gap = 30\n\n# My accounts\n[journal-accounts]\nrent = \"Expenses:Rent\"\n"
+        `shouldBe` Right "gap = 30\nunit = \"sat\"\n\n# My accounts\n[journal-accounts]\nrent = \"Expenses:Rent\"\n"
+
+    it "adds its line below the last line of a list on several lines, when the list is the last key above a table" $
+      setTomlKey "unit" "sat" "shown-networks = [\n  \"btc\",\n]\n[backups]\nkeep = 2\n"
+        `shouldBe` Right "shown-networks = [\n  \"btc\",\n]\nunit = \"sat\"\n[backups]\nkeep = 2\n"
+
+    it "adds its line at the top of a file that has only comments above its table" $
+      setTomlKey "unit" "sat" "# My accounts\n[journal-accounts]\nrent = \"Expenses:Rent\"\n"
+        `shouldBe` Right "unit = \"sat\"\n# My accounts\n[journal-accounts]\nrent = \"Expenses:Rent\"\n"
+
+    -- A line added below that comment would set unit in the table
+    it "does not take a comment that shows the key below the header of a table" $
+      setTomlKey "unit" "sat" "gap = 30\n[backups]\n# unit = \"btc\"\n"
+        `shouldBe` Right "gap = 30\nunit = \"sat\"\n[backups]\n# unit = \"btc\"\n"
+
+    -- The text of note ends on a line that looks like a comment. A line
+    -- added above it would be a line of that text.
+    it "adds its line below a text on several lines whose last line starts with #" $
+      setTomlKey "unit" "sat" "note = \"\"\"\nfirst\n# last\"\"\"\n[backups]\nkeep = 2\n"
+        `shouldBe` Right "note = \"\"\"\nfirst\n# last\"\"\"\nunit = \"sat\"\n[backups]\nkeep = 2\n"
+
 -- | What is left as it is, with the reason
 refusalSpec :: Spec
 refusalSpec =
   describe "A TOML file left as it is" $ do
-    -- A line added at the end would be a key of the table
-    it "is one with a table and no comment that shows the key, when the key is new" $
-      setTomlKey "unit" "sat" "gap = 30\n\n[backups]\nkeep = 2\n"
-        `shouldBe` Left "has a table at line 3, and the key \"unit\" must come before it"
-
-    -- A line added there would set unit in the table
-    it "is one whose only comment that shows the key is below the header of a table" $
-      setTomlKey "unit" "sat" "gap = 30\n[backups]\n# unit = \"btc\"\n"
-        `shouldBe` Left "has a table at line 2, and the key \"unit\" must come before it"
-
     it "is one whose value of the key has a comment inside, which the new value would replace" $
       setTomlKey
         "shown-networks"

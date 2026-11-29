@@ -10650,6 +10650,8 @@ unit = "sat"
 ```
 
 When the file has no such comment, the new line goes at the end of the file.
+In a file with a table, it goes above the table, below the last setting
+there: a line at the end would belong to the table.
 
 **One setting is a table.** `journal-accounts` gives each of your tags an
 account of the [journal for ledger](#hw-exportjournal). You may have many
@@ -10723,11 +10725,8 @@ aside: gaps
 > - **No other setting is in a table.** A line such as `[backups]` starts a
 >   table in TOML, and every key below it belongs to the table. `hw` reads the
 >   table `journal-accounts` and no other. It warns about another table as it
->   does about a key it does not know. `setconfig` adds a key to a file with
->   a table only when a comment above the table describes the key. Otherwise
->   it gives you the line to write by hand. The file that `hw` writes has such
->   a comment for every key, so `setconfig` still works there after you
->   write the table.
+>   does about a key it does not know. `setconfig` still works in a file
+>   with a table: it adds a new key above the first table, never below it.
 > - **A tag with the name of a setting cannot have an account.** `hw` refuses
 >   a line `gap = ...` in the table `journal-accounts`. Such a line is most
 >   often the setting, written below the header by mistake.

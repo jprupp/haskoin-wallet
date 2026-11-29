@@ -750,14 +750,26 @@ changeSpec =
         changed `shouldBe` Right ()
         Text.IO.readFile (configFile dir) `shouldReturn` twoRequestsFile
 
-    -- The gap could be set, but the unit would land in the table
+    -- The gap could be set, but the new list would replace the comment
+    -- inside the old one
     it "writes none of the keys when one of them cannot be written, and gives the line to write by hand" $
       inScratchDirectory $ \dir -> do
-        Text.IO.writeFile (configFile dir) "gap = 30\n\n[backups]\nkeep = 2\n"
-        changed <- runExceptT $ setConfigKeys dir [("gap", Toml.Integer 40), ("unit", "sat")]
+        let file = "gap = 30\nshown-networks = [\n  \"btc\", # the one I use\n]\n"
+        Text.IO.writeFile (configFile dir) file
+        changed <- runExceptT $ setConfigKeys dir [("gap", Toml.Integer 40), ("shown-networks", Toml.List ["btc", "bch"])]
         changed
-          `shouldBe` Left ("The configuration file " <> configFile dir <> " has a table at line 3, and the key \"unit\" must come before it. hw left it as it is. Change it by hand, with this line: unit = \"sat\"")
-        Text.IO.readFile (configFile dir) `shouldReturn` "gap = 30\n\n[backups]\nkeep = 2\n"
+          `shouldBe` Left ("The configuration file " <> configFile dir <> " has a comment inside the value of \"shown-networks\", at line 2, which the change would remove. hw left it as it is. Change it by hand, with this line: shown-networks = [\"btc\", \"bch\"]")
+        Text.IO.readFile (configFile dir) `shouldReturn` file
+
+    -- The file of a user who wrote the table of the README by hand: a
+    -- line at its end would be read as the account of a tag
+    it "adds a key to a file with a table and no comment above the table, and the table keeps its lines" $
+      inScratchDirectory $ \dir -> do
+        Text.IO.writeFile (configFile dir) "unit = \"sat\"\n\n[journal-accounts]\nrent = \"Expenses:Housing:Rent\"\n"
+        changed <- runExceptT $ setConfigKeys dir [("journal", Toml.Bool True)]
+        changed `shouldBe` Right ()
+        Text.IO.readFile (configFile dir)
+          `shouldReturn` "unit = \"sat\"\njournal = true\n\n[journal-accounts]\nrent = \"Expenses:Housing:Rent\"\n"
 
 -- | What hw makes of the text of a configuration file
 decodeConfig :: Text -> Either String Config

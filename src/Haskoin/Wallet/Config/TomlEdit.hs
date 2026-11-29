@@ -19,22 +19,21 @@
 -- A key the file does not have is added as a new line. It goes below the
 -- comment that shows its default, such as @# unit = "btc"@, when the file
 -- has one, since the words about the key are there. Otherwise it goes at
--- the end of the file.
+-- the end of the file, or above the first table of a file that has one,
+-- since a line below the header of a table is a key of that table
+-- (@addLine@).
 --
 -- Every change is checked before it is given back. The new text is read
 -- again, and must hold the settings of the old text with the one key
 -- changed, and nothing else. A change that fails this check is refused,
 -- with a reason, and the caller tells the user which line to write by
--- hand. Three cases are refused before the check, since their change
--- would lose something or land in the wrong place:
+-- hand. Two cases are refused before the check, since their change would
+-- lose something:
 --
 -- * a value that is a table, which no setting setconfig writes is
 -- * a value with a comment inside, such as an array on several lines with
 --   a comment after one of its elements, since the new value would
 --   replace the comment too
--- * a key to add to a file that has a table and no comment showing the
---   default of the key, since a line at the end of such a file would be a
---   key of the table
 module Haskoin.Wallet.Config.TomlEdit
   ( TomlFile (..),
     readToml,
@@ -45,9 +44,10 @@ module Haskoin.Wallet.Config.TomlEdit
   )
 where
 
-import Control.Monad (unless, when)
+import Control.Monad (when)
 import Data.Bifunctor (first)
 import Data.Char (isLetter)
+import Data.List (dropWhileEnd, find)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -137,22 +137,22 @@ onOneLine = renderStrict . layoutPretty (LayoutOptions Unbounded)
 -- | Set a key of the text of a TOML file to a value, and give the text
 -- back with every other character as it was. Or say why the text was not
 -- changed. The reason is the end of a sentence that starts with the name
--- of the file, as in "has a table at line 9".
+-- of the file, as in "has a table named \"unit\"".
 --
 -- A key the text has gets the new value where the old one was. What
 -- comes after the value on its line, a comment for instance, stays. A
--- key the text does not have is added as a new line (@addLine@).
+-- key the text does not have is added as a new line, at the first of the
+-- places of @addLine@ where the text then reads as asked.
 setTomlKey :: Text -> Value -> Text -> Either String Text
 setTomlKey key value text = do
   file <- first ("is not a TOML file, " <>) (readToml text)
-  changed <- case Map.lookup key (tomlKeys file) of
-    Just (_, old) -> replaceValue key old value text
-    Nothing -> addLine file key (tomlLine key value) text
   -- The check of every change: the new text says what the old one said,
   -- but for this key
-  let asAsked = (valuesOf <$> readToml changed) == Right (Map.insert key value (valuesOf file))
-  unless asAsked $ Left "would not read as before with this key changed"
-  return changed
+  let asAsked changed = (valuesOf <$> readToml changed) == Right (Map.insert key value (valuesOf file))
+  changes <- case Map.lookup key (tomlKeys file) of
+    Just (_, old) -> pure <$> replaceValue key old value text
+    Nothing -> Right (addLine file key (tomlLine key value) text)
+  maybe (Left "would not read as before with this key changed") Right (find asAsked changes)
 
 -- | Put a new value in the place of the value of a key. The key and the
 -- equals sign before it stay, and so does what follows the value.
@@ -208,25 +208,40 @@ valueEnd start = do
         TokEOF -> Left "ends inside a list"
         _ -> closing open seen after
 
--- | Add the line of a key the text does not have.
+-- | The text with the line of a key it does not have, added at each
+-- place the line may go, the best place first. The caller takes the first
+-- text that reads as asked.
 --
--- The line goes below the last comment that shows a value of the key, as
--- in @# unit = "btc"@. The file hw writes has such a comment for each
+-- The best place is below the last comment that shows a value of the key,
+-- as in @# unit = "btc"@. The file hw writes has such a comment for each
 -- setting, below the words about it, so the setting lands where the user
 -- reads about it, and the default stays in sight. Only a comment above
 -- the first table of the file counts. Below it, the line would set a key
 -- of that table.
 --
--- Without such a comment, the line goes at the end of the file. A file
--- with a table is then refused, for the same reason.
-addLine :: TomlFile -> Text -> Text -> Text -> Either String Text
+-- Without such a comment, the line goes at the end of the file. In a file
+-- with a table, the end belongs to the table, so the line goes above the
+-- table: below the last line there that is neither empty nor a comment,
+-- which is the last setting of no table. The comments right above the
+-- header are most often about the table, and stay with it. A user who
+-- wrote the table of the journal by hand, in a file without the comments
+-- of hw, has such a file, and so has every user of the table when a later
+-- hw brings a setting that their file has no comment for.
+--
+-- A comment and the end of a setting are told here by the look of a line,
+-- and a text on several lines can have a line that looks like a comment.
+-- A line added inside such a text does not read as asked. So the last
+-- place is the line right above the header of the first table, which is
+-- outside every value whatever the file holds.
+addLine :: TomlFile -> Text -> Text -> Text -> [Text]
 addLine file key line text =
-  case (shownAsComment, tomlFirstTable file) of
-    (below : _, _) -> Right (Text.intercalate "\n" (take below textLines <> [line] <> drop below textLines))
-    ([], Nothing) -> Right (atEnd <> line <> "\n")
-    ([], Just table) -> Left ("has a table at line " <> show table <> ", and the key " <> show key <> " must come before it")
+  (below <$> shownAsComment) <> case tomlFirstTable file of
+    Nothing -> [atEnd <> line <> "\n"]
+    Just table -> below <$> [length (dropWhileEnd noSetting (snd <$> aboveTables)), table - 1]
   where
     textLines = Text.splitOn "\n" text
+    -- The text with the line added below the first lines, this many
+    below count = Text.intercalate "\n" (take count textLines <> [line] <> drop count textLines)
     -- The lines above the first table, each with its number
     aboveTables = maybe id (\table -> take (table - 1)) (tomlFirstTable file) (zip [1 ..] textLines)
     -- The numbers of the comments that show a value of the key, the last
@@ -236,6 +251,8 @@ addLine file key line text =
       comment <- Text.stripPrefix "#" (Text.stripStart content)
       afterKey <- Text.stripPrefix key (Text.stripStart comment)
       Text.stripPrefix "=" (Text.stripStart afterKey)
+    -- An empty line or a comment
+    noSetting content = Text.null (Text.strip content) || "#" `Text.isPrefixOf` Text.stripStart content
     -- The text, ending with the end of a line unless it is empty
     atEnd
       | Text.null text || "\n" `Text.isSuffixOf` text = text

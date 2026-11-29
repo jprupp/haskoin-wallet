@@ -1865,6 +1865,16 @@ setConfigSpec =
         readFile (configOf home)
           `shouldReturn` "# The store of the tests\nhost-btc = \"http://127.0.0.1:1/btc/\"\n\n# I count in bits\nunit = \"sat\"  # for now\ndefault-type = \"bip84\"\n"
 
+    -- The file of a user who wrote the table of the README by hand. A line
+    -- at the end of the file would be read as the account of a tag.
+    it "add a key above the table of a file that has one, and the table keeps its lines" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        writeFile (configOf home) "host-btc = \"http://127.0.0.1:1/btc/\"\n\n[journal-accounts]\nrent = \"Expenses:Housing:Rent\"\n"
+        _ <- answer home ["setconfig", "--journal"] []
+        readFile (configOf home)
+          `shouldReturn` "host-btc = \"http://127.0.0.1:1/btc/\"\njournal = true\n\n[journal-accounts]\nrent = \"Expenses:Housing:Rent\"\n"
+
     -- The list of the networks is on several lines, with a comment after
     -- btc, which a new list would replace
     it "are not written when a comment of the file would be lost: the file is left as it was, and the answer gives the line to write by hand" $
