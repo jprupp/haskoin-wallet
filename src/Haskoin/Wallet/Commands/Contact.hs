@@ -47,6 +47,7 @@ import Haskoin.Wallet.Database.Contact
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Keys
+import Haskoin.Wallet.PayeeAddress (PayeeUse (..), legacyForm, legacyRefusal, payeeAddress)
 
 -- | What an address the user typed names: an address of a wallet of the
 -- database, with its account, or a contact of the address book, with its
@@ -161,10 +162,11 @@ contactAnswer net address = do
 -- The network of the contact is the one --network names, where the
 -- address must read. Without it, it is the only shown network the
 -- address reads on, or else the default network, when the address reads
--- there. Most addresses read on one network. A legacy address reads on
--- Bitcoin and on Bitcoin Cash, and an address of a test network on the
--- others. hw does not guess past the default: the user is asked for
--- --network.
+-- there. Most addresses read on one network. An address of a test
+-- network reads on the others. hw does not guess past the default: the
+-- user is asked for --network. A legacy address is a contact on Bitcoin:
+-- Bitcoin Cash takes the address of somebody else in the CashAddr form
+-- alone (@contactNetwork@).
 --
 -- An address of a wallet of the database is refused, with where it is.
 -- The address book is for the addresses of others. An address of the
@@ -201,22 +203,39 @@ cmdNewContact cfg opts =
 -- 'cmdNewContact'. A word that reads as an address on no network is
 -- refused as no address. One that reads on hidden networks alone is
 -- refused with the way to show one.
+--
+-- A contact is an address of somebody else, so a Bitcoin Cash network
+-- reads the CashAddr form alone ("Haskoin.Wallet.PayeeAddress"). A legacy
+-- address is then a contact on a network of Bitcoin, whatever the default
+-- network. It is refused on the Bitcoin Cash network of --network, and
+-- where hw shows no network of Bitcoin that reads it, with its CashAddr
+-- form to give instead.
 contactNetwork :: Config -> Maybe Network -> Text -> Either String (Network, Address)
 contactNetwork cfg netM typed =
   case (netM, shown) of
-    (Just net, _) -> maybe (Left (cs typed <> " is not an address of " <> net.name)) (Right . (net,)) (textToAddr net typed)
+    (Just net, _) -> case (payeeAddress net typed, legacyForm net typed) of
+      (Just addr, _) -> Right (net, addr)
+      (Nothing, Just legacy) -> Left (legacyOn (net, legacy))
+      (Nothing, Nothing) -> Left (cs typed <> " is not an address of " <> net.name)
     (Nothing, [only]) -> Right only
     (Nothing, [])
+      | not (null legacies) -> Left . legacyOn =<< chosen legacies
       | null everywhere -> Left (cs typed <> " is not an address")
       | otherwise -> Left (onHiddenNetworks ("The address " <> cs typed) (fst <$> everywhere))
-    (Nothing, several) ->
-      maybe
-        (Left ("The address " <> cs typed <> " reads on " <> networksText (fst <$> several) <> ": give the --network"))
-        Right
-        (listToMaybe [reading | reading <- several, fst reading == configDefaultNetwork cfg])
+    (Nothing, several) -> chosen several
   where
-    everywhere = readingNetworks typed
+    everywhere = [(net, addr) | net <- portfolioNetworks, Just addr <- [payeeAddress net typed]]
     shown = onShownNetworks cfg fst everywhere
+    -- The shown networks of Bitcoin Cash where the text is a legacy address
+    legacies = onShownNetworks cfg fst [(net, legacy) | net <- portfolioNetworks, Just legacy <- [legacyForm net typed]]
+    legacyOn (net, legacy) = legacyRefusal ContactAddress net (pure legacy)
+    -- The reading on the default network, among those of several networks
+    chosen :: [(Network, a)] -> Either String (Network, a)
+    chosen readings =
+      maybe
+        (Left ("The address " <> cs typed <> " reads on " <> networksText (fst <$> readings) <> ": give the --network"))
+        Right
+        (listToMaybe [reading | reading <- readings, fst reading == configDefaultNetwork cfg])
 
 -- | The networks of a portfolio that read a text as an address, each with
 -- the address it reads. The text of an address does not always name one

@@ -243,7 +243,7 @@ answersSpec = do
       withChain (confirmedChain cashCoinTx) $ \home _ -> do
         cashThenHidden home
         setShownNetworks home ["btc", "bch"]
-        _ <- answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10"] []
+        _ <- answer home ["preparetx", cashFixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10"] []
         setShownNetworks home ["btc"]
         (txsOf <$> hwJson home ["pendingtxs"] []) `shouldReturn` Right []
 
@@ -317,7 +317,7 @@ lookedForSpec =
       withChain (confirmedChain cashCoinTx) $ \home _ -> do
         cashThenHidden home
         setShownNetworks home ["btc", "bch"]
-        nosig <- nosigOf =<< txOf =<< answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10"] []
+        nosig <- nosigOf =<< txOf =<< answer home ["preparetx", cashFixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10"] []
         setShownNetworks home ["btc"]
         (errorOf <$> hwJson home ["signtx", nosig] [])
           `shouldReturn` Right ("The pending transaction " <> Text.pack nosig <> " is on bch, which is hidden. " <> showBch)

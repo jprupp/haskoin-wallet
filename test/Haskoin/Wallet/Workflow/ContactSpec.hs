@@ -139,18 +139,50 @@ newContactSpec =
         (contactOf <$> hwJson home ["newcontact", cashAddr, "Bob"] [])
           `shouldReturn` Right ("bch", "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a", "Bob", [])
 
-    -- A legacy address reads on btc and on bch, and btc is the default
+    -- An address that starts with m is one of every test network of
+    -- Bitcoin, and btcreg is the default
     it "takes the default network for an address that reads on several" $
       withHome $ \home -> do
-        setShownNetworks home ["btc", "bch"]
-        (contactOf <$> hwJson home ["newcontact", cashLegacy, "Bob"] [])
-          `shouldReturn` Right ("btc", "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu", "Bob", [])
+        setDefaultNetwork home (Just "btcreg")
+        (contactOf <$> hwJson home ["newcontact", "mvwQoNGmBEtqv8VCBMMmzuGfpTAuiYw3Ee", "Bob"] [])
+          `shouldReturn` Right ("btcreg", "mvwQoNGmBEtqv8VCBMMmzuGfpTAuiYw3Ee", "Bob", [])
 
-    it "takes the network of --network, and keeps a Bitcoin Cash address in its CashAddr form" $
+    it "takes the network of --network for an address that reads on several" $
+      withHome $ \home -> do
+        setDefaultNetwork home (Just "btcreg")
+        (contactOf <$> hwJson home ["newcontact", "mvwQoNGmBEtqv8VCBMMmzuGfpTAuiYw3Ee", "Bob", "--network", "btctest4"] [])
+          `shouldReturn` Right ("btctest4", "mvwQoNGmBEtqv8VCBMMmzuGfpTAuiYw3Ee", "Bob", [])
+
+    it "keeps a Bitcoin Cash address with its prefix, when it is typed without it" $
+      withHome $ \home ->
+        (contactOf <$> hwJson home ["newcontact", "qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a", "Bob"] [])
+          `shouldReturn` Right ("bch", "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a", "Bob", [])
+
+    -- A legacy address is valid on Bitcoin and on Bitcoin Cash, and does
+    -- not say which chain the payee uses: it is a contact on Bitcoin, in
+    -- the form typed, and never one on Bitcoin Cash without a word
+    -- (finding BOOK-05 of the usability review, with its addresses)
+    it "takes Bitcoin for a legacy address, though the default network is Bitcoin Cash" $
       withHome $ \home -> do
         setShownNetworks home ["btc", "bch"]
-        (contactOf <$> hwJson home ["newcontact", cashLegacy, "Bob", "--network", "bch"] [])
-          `shouldReturn` Right ("bch", "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a", "Bob", [])
+        setDefaultNetwork home (Just "bch")
+        (contactOf <$> hwJson home ["newcontact", "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", "Satoshi"] [])
+          `shouldReturn` Right ("btc", "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", "Satoshi", [])
+
+    it "refuses a legacy address on the Bitcoin Cash network of --network, with its CashAddr form to give" $
+      withHome $ \home -> do
+        setShownNetworks home ["btc", "bch"]
+        (errorOf <$> hwJson home ["newcontact", "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy", "Exchange", "--network", "bch"] [])
+          `shouldReturn` Right "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy is a legacy address, which is valid on btc too. To add it on btc, give --network btc. To add it on bch, give its CashAddr form: bitcoincash:pz689gnx6z7cnsfhq6jpxtx0k9hhcwulev5cpumfk0"
+
+    -- btc reads the address, and is hidden: the user who works on Bitcoin
+    -- Cash alone is told the form to give, and not to show a network
+    it "refuses a legacy address the same way when hw shows Bitcoin Cash alone" $
+      withHome $ \home -> do
+        setDefaultNetwork home (Just "bch")
+        setShownNetworks home ["bch"]
+        (errorOf <$> hwJson home ["newcontact", "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", "Satoshi"] [])
+          `shouldReturn` Right "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa is a legacy address, which is valid on btc too. To add it on btc, give --network btc. To add it on bch, give its CashAddr form: bitcoincash:qp3wjpa3tjlj042z2wv7hahsldgwhwy0rq9sywjpyy"
 
     -- A SegWit address of Bitcoin has no form on Bitcoin Cash
     it "refuses an address that does not read on the network of --network" $
@@ -509,12 +541,13 @@ heldSpec =
         (holdersOf <$> hwJson home ["contacts"] [])
           `shouldReturn` Right [("Landlord", Nothing), ("Savings", Just (Holder (PortfolioRef 0 0) (PoolPath Bip44 (Deriv :/ 0 :/ 0))))]
 
-    -- The wallet holds the address on btc. On bch it has other keys, so
-    -- the same address there is of somebody else.
+    -- The wallet holds the address 1KEn7jEX… on btc. On bch it has other
+    -- keys, so the same address there, in its CashAddr form, is of
+    -- somebody else.
     it "is not marked when it is on another network than the one the wallet holds the address on" $
       withHome $ \home -> do
         newTestPortfolio home
-        _ <- answer home ["newcontact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Savings", "--network", "bch"] []
+        _ <- answer home ["newcontact", cashTextOf (externalAddr 0), "Savings"] []
         _ <- answer home ["receive"] []
         (holdersOf <$> hwJson home ["contacts"] []) `shouldReturn` Right [("Savings", Nothing)]
 
@@ -913,6 +946,19 @@ walletFileSpec =
         _ <- answer other ["importwallet", home </> "wallet.jsonl"] []
         (contactOf <$> hwJson other ["show", landlord] [])
           `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord", ["kyc", "rent"])
+
+    -- hw writes a contact of Bitcoin Cash in the CashAddr form. The last
+    -- line was added by hand, with the address in its legacy form.
+    it "is not given a contact of Bitcoin Cash that the file has in the legacy form, which newcontact refuses" $
+      withHome $ \home -> withHome $ \fresh -> do
+        newTestPortfolio home
+        _ <- answer home ["exportwallet", home </> "wallet.jsonl"] []
+        BS.appendFile (home </> "wallet.jsonl") "{\"type\":\"addr\",\"ref\":\"1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu\",\"label\":\"Bob\",\"network\":\"bch\",\"contact\":true}\n"
+        imported <- answer fresh ["importwallet", home </> "wallet.jsonl"] []
+        case imported of
+          ResponseImport report _ -> (reportContacts report, reportNotKept report) `shouldBe` (0, 1)
+          other -> expectationFailure (show other)
+        (listedOf <$> hwJson fresh ["contacts"] []) `shouldReturn` Right []
 
     it "is named on the screen of importwallet, after the labels" $
       withHome $ \home -> withHome $ \fresh -> do

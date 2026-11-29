@@ -658,6 +658,44 @@ database keeps it.
 is safe if you use both chains: `hw receive --network bch` still gives an
 address of Bitcoin Cash.
 
+**On Bitcoin Cash, give the address of somebody else in its CashAddr form.**
+Bitcoin Cash writes one address in two forms. The CashAddr form, such as
+`bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a`, is valid on Bitcoin
+Cash only. The legacy form, such as `1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu`, is
+the form of Bitcoin, and the same text is a valid address on both chains. It
+does not say which chain the payee uses, and coins sent on the wrong chain are
+hard to get back, or lost. So `hw` refuses a legacy address on a network of
+Bitcoin Cash wherever you name somebody to pay or to keep: a recipient of
+[`send`](#hw-send), [`preparetx`](#hw-preparetx), [`sendall`](#hw-sendall) and
+[`preparesendall`](#hw-preparesendall), a `--sweep-to` address of
+[`sweep`](#hw-sweep) and [`preparesweep`](#hw-preparesweep), and the address
+of [`newcontact`](#hw-newcontact). The refusal gives the CashAddr form of the
+address:
+
+```console
+$ hw preparetx 1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu:0.0002 --network bch --fee-rate 10
+Error: 1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu is a legacy address, which is valid on
+btc too. To pay it on btc, give --network btc. To pay it on bch, give its
+CashAddr form: bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a
+```
+
+Ask the payee which chain the address is for before you copy that form. A
+payment to several legacy addresses gets one refusal, with the CashAddr form
+of each address on a line of its own. With the refusal, `hw` always shows the
+address you typed, on the computer that signs too, so you can compare it with
+the one the payee gave.
+
+The prefix is optional. `qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a` is the
+same address, and it is valid on `bch` only, since the checksum of a CashAddr
+address covers its prefix.
+
+`hw` still reads a legacy address of Bitcoin Cash where the address names
+something it has already, and nothing is paid: an address of your wallet or a
+contact for `show`, `label`, `tag` and `untag`, a `--spend-from` address, a
+`--sweep-from` address, and the address of `signmsg` and `verifymsg`. A paper
+wallet from before Bitcoin Cash has a legacy address, and `--sweep-from` takes
+it.
+
 #### Shown and hidden networks
 
 A portfolio has accounts on eight networks, and most people work on two of
@@ -1712,9 +1750,11 @@ alone, since their recipient has no amount: it takes what remains.
 
 - **One address on one network.** Somebody with two addresses is two contacts,
   which may share a label or a tag. Most addresses are valid on one network
-  only. A legacy address is valid on `btc` and on `bch`, and
+  only. An address of a test network is valid on the other test networks, and
   [`newcontact`](#hw-newcontact) then takes the default network, unless
-  `--network` names another.
+  `--network` names another. A legacy address, which starts with `1` or `3`,
+  is a contact on Bitcoin: on Bitcoin Cash, a contact is added in the
+  [CashAddr form](#the-two-options).
 - **An address of somebody else.** An address of a wallet of the database is
   refused. It has a path, a label and tags already.
 - **Of the whole database.** The address book does not belong to a portfolio.
@@ -8121,7 +8161,7 @@ hw newcontact ADDRESS Landlord              # an address with its label
 hw newcontact ADDRESS "Alice, savings"      # quote a label that has spaces
 hw newcontact ADDRESS Alice --tag friends   # with a tag
 hw newcontact ADDRESS                       # without a label
-hw newcontact ADDRESS Bob --network bch     # a legacy address, on Bitcoin Cash
+hw newcontact ADDRESS Bob --network btcreg  # an address of a test network, on btcreg
 ```
 
 The answer shows the contact with every detail. Its first line gives the
@@ -8142,11 +8182,15 @@ keeps what you typed.
 
 **The network.** A contact is on one network. Most addresses are valid on one
 network only, and `newcontact` takes that one, whatever the default network.
-A legacy address is valid on `btc` and on `bch`, and an address of a test
-network is valid on the other test networks. `newcontact` then takes the
-default network, when the address is valid there, unless `--network` names
-another. `hw` keeps a Bitcoin Cash address in its CashAddr form, with its
-prefix, whichever form you typed:
+An address of a test network is valid on the other test networks.
+`newcontact` then takes the default network, when the address is valid there,
+unless `--network` names another.
+
+A legacy address, which starts with `1` or `3`, is a contact on `btc`, also
+when the default network is `bch`. On Bitcoin Cash, `newcontact` takes the
+CashAddr form only, and refuses the legacy form with the CashAddr form to give
+instead. [The two options](#the-two-options) says why. `hw` keeps the address
+with its prefix, typed or not:
 
 ```console
 $ hw newcontact bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a Bob --tag friends
@@ -8377,7 +8421,8 @@ brings the contact back.
 > **Good to know**
 >
 > - **`--network` picks the contact when the address is a contact on several
->   networks.** A legacy address may be a contact on `btc` and on `bch`.
+>   networks.** An address of a test network may be a contact on several of
+>   them.
 >   Without `--network`, `deletecontact` takes the only one, or else the one
 >   on the default network.
 > - **The copy to restore from is not the newest.** `deletecontact` makes a

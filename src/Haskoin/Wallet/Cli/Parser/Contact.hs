@@ -66,9 +66,11 @@ contacts show whichever portfolio is active, and they stay when a portfolio or
 a wallet is deleted.
 
 A contact is on one network. Most addresses are valid on one network only, and
-newcontact takes that one. A legacy address is valid on btc and on bch, and an
-address of a test network is valid on the other test networks. newcontact then
-takes the default network, unless --network names another.
+newcontact takes that one. An address of a test network is valid on the other
+test networks. newcontact then takes the default network, unless --network
+names another. A legacy address, which starts with 1 or 3, is a contact on
+Bitcoin. On Bitcoin Cash, newcontact takes the CashAddr form only: the legacy
+form is valid on Bitcoin too, and is refused with the CashAddr form to give.
 
 `label` changes the label of a contact, and `tag` and `untag` change its tags.
 Each takes the address of the contact. `show` shows one contact, `contacts`
@@ -78,7 +80,7 @@ book to its file when it writes every wallet, and importwallet reads it back.
       args =
         CommandNewContact
           <$> ( NewContact
-                  <$> strArgument (metavar "ADDRESS" <> help "The address of somebody else to keep. A Bitcoin Cash address may be in either of its forms.")
+                  <$> strArgument (metavar "ADDRESS" <> help "The address of somebody else to keep. A Bitcoin Cash address is in its CashAddr form, with its prefix or without.")
                   <*> optional (strArgument (metavar "LABEL" <> help "Whose address it is, in your own words. Quote it if it has spaces. `label` changes it later."))
                   <*> many (tagOption "A tag for the contact, as `tag` puts one. Repeat for several tags.")
                   <*> networkOptionWith "The network of the contact, for an address that is valid on several. Without it, the only shown network the address is valid on, or else the default network."

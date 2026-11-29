@@ -50,7 +50,7 @@ import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Tx.Dust (SizedCoin (coin), dustQuestion)
 import Haskoin.Wallet.Tx.LockTime (isStale, lockTimeFor)
-import Haskoin.Wallet.Tx.Recipient (Share, checkAddressReads, checkPaidOnce, checkSharing, readRecipient, recipientAddress)
+import Haskoin.Wallet.Tx.Recipient (Share, checkAddressReads, checkPaidOnce, checkSharing, readRecipients, recipientAddress)
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Signing (heldPoolOf, labelledTxFile, noneHeld, parseOutsideTxSignData)
 import Haskoin.Wallet.Tx.Sweep (SweepCoins (coins, withTokens), UnsweptCoin, UnsweptReason (..), addressesWithoutCoin, buildSweepSignData, fetchSweepCoins, signTxWithKeys, sizedSweepCoins, sweepDustReport, sweepableAddress, sweepingOnly, sweptAddresses, unsweptCoins)
@@ -201,7 +201,9 @@ sweepPlace cfg opts = do
     -- the destinations of the wallet on two networks are refused. The
     -- default network must not choose between them: a Bitcoin Cash
     -- address in its legacy form reads on Bitcoin too, and the sweep would
-    -- pay it there, where no account of the wallet watches it. Test
+    -- pay it there, where no account of the wallet watches it. The sweep
+    -- is known to be on Bitcoin Cash instead, where 'readRecipients' then
+    -- refuses the legacy form, with the CashAddr form to give. Test
     -- networks that share their keys hold the same addresses, and
     -- 'poolAmong' takes the one of --network, or asks for it.
     -- Only the networks hw shows count.
@@ -250,7 +252,7 @@ buildSweep cfg store choice opts keySource net poolM = do
   unit <- liftEither (paymentUnit net choice)
   typed <- liftEither $ mapM sweptAddress opts.sweepFrom
   listed <- maybe (return []) addressesOfFile opts.addressFile
-  sweepTo <- liftEither $ mapM (readRecipient net unit) opts.sweepTo
+  sweepTo <- liftEither $ readRecipients net unit opts.sweepTo
   liftEither $ checkSharing sweepTo
   liftEither $ checkPaidOnce net opts.repeatAddress sweepTo
   refuseOwnAddresses net (typed <> listed)

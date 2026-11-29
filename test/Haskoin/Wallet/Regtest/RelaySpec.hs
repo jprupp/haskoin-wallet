@@ -27,14 +27,14 @@ import Test.Hspec
 -- output and of the input that spends it.
 dustLimits :: Chain -> [(String, String, Integer)]
 dustLimits Btc =
-  [ ("a legacy address", outsideAddress, 546),
+  [ ("a legacy address", outsideAddress Btc, 546),
     ("a script address", outsideScriptAddress, 540),
     ("a native SegWit address", outsideKeySegwit, 294),
     ("a native SegWit script address", outsideSegwitScriptAddress, 330),
     ("a Taproot address", outsideTaprootAddress, 330)
   ]
 dustLimits Bch =
-  [ ("a legacy address", outsideAddress, 546),
+  [ ("an address of a key", outsideAddress Bch, 546),
     ("a script address", outsideCashScriptAddress, 540)
   ]
 
@@ -47,7 +47,7 @@ spec = aroundAll withRegtest $ do
       it "is taken by the node" $
         onChains $ \chains ->
           withPaidWallet chains chain $ \home -> do
-            txid <- pay chains chain home testMnemonic [outsideAddress <> ":0.0003", "--fee-rate", "1"]
+            txid <- pay chains chain home testMnemonic [outsideAddress chain <> ":0.0003", "--fee-rate", "1"]
             mempoolOf chains chain `shouldReturn` [Text.pack txid]
 
       -- 226 bytes × 1 = 226 of fee. A node that measured more bytes than
@@ -55,7 +55,7 @@ spec = aroundAll withRegtest $ do
       it "pays the 226 satoshis hw states, over no more bytes than hw counted" $
         onChains $ \chains ->
           withPaidWallet chains chain $ \home -> do
-            txid <- pay chains chain home testMnemonic [outsideAddress <> ":0.0003", "--fee-rate", "1"]
+            txid <- pay chains chain home testMnemonic [outsideAddress chain <> ":0.0003", "--fee-rate", "1"]
             (fee, size) <- nodeFeeOf chains chain (Text.pack txid)
             fee `shouldBe` 226
             size `shouldSatisfy` (<= 226)
@@ -65,7 +65,7 @@ spec = aroundAll withRegtest $ do
       it "pays the node the 2260 satoshis hw states" $
         onChains $ \chains ->
           withPaidWallet chains chain $ \home -> do
-            txid <- pay chains chain home testMnemonic [outsideAddress <> ":0.0003", "--fee-rate", "10"]
+            txid <- pay chains chain home testMnemonic [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
             (fst <$> nodeFeeOf chains chain (Text.pack txid)) `shouldReturn` 2260
 
     describe ("A payment on " <> net <> " of the least a node relays") $
@@ -80,9 +80,9 @@ spec = aroundAll withRegtest $ do
       let -- 30000 to nobody, with 67740 of change, then 20000 to nobody
           -- from that change: 226 × 10 = 2260 of fee each
           twice chains home = do
-            first <- pay chains chain home testMnemonic [outsideAddress <> ":0.0003", "--fee-rate", "10"]
+            first <- pay chains chain home testMnemonic [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
             _ <- syncNow home
-            second <- pay chains chain home testMnemonic [otherOutsideAddress <> ":0.0002", "--fee-rate", "10"]
+            second <- pay chains chain home testMnemonic [otherOutsideAddress chain <> ":0.0002", "--fee-rate", "10"]
             return (first, second)
 
       it "is taken by the node, beside the payment it spends from" $
@@ -122,7 +122,7 @@ spec = aroundAll withRegtest $ do
           withPaidWallet chains chain $ \home -> do
             mineNow chains chain
             _ <- syncNow home
-            txid <- pay chains chain home testMnemonic [outsideAddress <> ":0.0003", "--fee-rate", "10"]
+            txid <- pay chains chain home testMnemonic [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
             lockTime <- lockTimeOf chains chain (Text.pack txid)
             lockTime `shouldSatisfy` (\height -> height >= 1 && height <= 103)
 
@@ -131,7 +131,7 @@ spec = aroundAll withRegtest $ do
           withPaidWallet chains chain $ \home -> do
             mineNow chains chain
             _ <- syncNow home
-            txid <- pay chains chain home testMnemonic [outsideAddress <> ":0.0003", "--fee-rate", "10"]
+            txid <- pay chains chain home testMnemonic [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
             mempoolOf chains chain `shouldReturn` [Text.pack txid]
 
   describe "A payment on btcreg from a native SegWit coin at 1 satoshi per virtual byte" $
@@ -146,7 +146,7 @@ spec = aroundAll withRegtest $ do
           _ <- payFromNode chains Btc address 100000
           mine chains Btc 1
           _ <- syncNow home
-          txid <- pay chains Btc home testMnemonic [outsideAddress <> ":0.0003", "--fee-rate", "1"]
+          txid <- pay chains Btc home testMnemonic [outsideAddress Btc <> ":0.0003", "--fee-rate", "1"]
           (fee, size) <- nodeFeeOf chains Btc (Text.pack txid)
           fee `shouldBe` 144
           size `shouldSatisfy` (<= 144)

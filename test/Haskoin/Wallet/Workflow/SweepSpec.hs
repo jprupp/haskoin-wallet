@@ -445,16 +445,25 @@ sweepSpec =
           `shouldReturn` Right (Place mainPortfolioRef bch)
 
     -- 1EsbiWQZvECGZzzRFgH38ZsQTyx5TRAZXQ is the same address in the
-    -- legacy form, which Bitcoin reads too. The sweep is of portfolio0 on
-    -- bch all the same, rather than outside the wallet on the default
-    -- network btc.
-    it "that pays the wallet finds its portfolio by a Bitcoin Cash address in the legacy form" $
+    -- legacy form, which Bitcoin reads too. hw knows the sweep is of
+    -- portfolio0 on bch all the same, and does not take it for a sweep
+    -- outside the wallet that needs a --network: it refuses the form on
+    -- bch, as for any destination there, with the CashAddr form.
+    it "that pays an address of the wallet on Bitcoin Cash in the legacy form is refused, with the CashAddr form to give" $
       withChain oldKeyChain $ \home _ -> do
         newTestPortfolio home
         _ <- answer home ["receive", "--network", "bch"] []
         keys <- writeKeyFile home
-        (placeOf <$> hwJson home ["preparesweep", "--key-file", keys, "--sweep-to", "1EsbiWQZvECGZzzRFgH38ZsQTyx5TRAZXQ", "--fee-rate", "10"] [])
-          `shouldReturn` Right (Place mainPortfolioRef bch)
+        (errorOf <$> hwJson home ["preparesweep", "--key-file", keys, "--sweep-to", "1EsbiWQZvECGZzzRFgH38ZsQTyx5TRAZXQ", "--fee-rate", "10"] [])
+          `shouldReturn` Right "1EsbiWQZvECGZzzRFgH38ZsQTyx5TRAZXQ is a legacy address, which is valid on btc too. To pay it on btc, give --network btc. To pay it on bch, give its CashAddr form: bitcoincash:qzvzk6v4gdxt705vcmt3nxwwl7j3pfzercknlz3k4u"
+
+    -- The destination is of no wallet of the database. The address is the
+    -- example of the CashAddr specification, in its legacy form.
+    it "that pays outside the wallet on Bitcoin Cash is refused a destination in the legacy form, with the CashAddr form to give" $
+      withChain oldKeyChain $ \home _ -> do
+        keys <- writeKeyFile home
+        (errorOf <$> hwJson home ["preparesweep", "--key-file", keys, "--sweep-to", "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu", "--network", "bch", "--output", home </> "sweep.psbt", "--fee-rate", "10"] [])
+          `shouldReturn` Right "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu is a legacy address, which is valid on btc too. To pay it on btc, give --network btc. To pay it on bch, give its CashAddr form: bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a"
 
     it "that pays outside the wallet is shown from its file, outside the wallet, on its network" $
       withChain oldKeyChain $ \home _ -> do
@@ -877,7 +886,7 @@ ownAddressSpec =
       withChain oldKeyChain $ \home _ -> do
         newTestPortfolio home
         _ <- answer home ["receive"] []
-        (errorOf <$> hwJson home ["preparesweep", "--sweep-from", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "--sweep-to", textOf (otherAddr 0), "--network", "bch", "--output", home </> "sweep.psbt", "--fee-rate", "10"] [])
+        (errorOf <$> hwJson home ["preparesweep", "--sweep-from", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "--sweep-to", cashTextOf (otherAddr 0), "--network", "bch", "--output", home </> "sweep.psbt", "--fee-rate", "10"] [])
           `shouldReturn` Right "There are no coins to sweep in those addresses"
 
 -- | A home with the sweep of the coin of the old key prepared, to pay the

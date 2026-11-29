@@ -101,7 +101,7 @@ spec = aroundAll withRegtest $ do
       let fileToFile chains home address = fileToFileAt "10" chains home address
           fileToFileAt rate chains home address = do
             keys <- keyFileIn home outsideKey
-            _ <- answer home ["preparesweep", "--sweep-from", address, "--sweep-to", outsideAddress, "--network", net, "--fee-rate", rate, "--output", home </> "sweep.psbt"] []
+            _ <- answer home ["preparesweep", "--sweep-from", address, "--sweep-to", outsideAddress chain, "--network", net, "--fee-rate", rate, "--output", home </> "sweep.psbt"] []
             _ <- answer home ["signsweep", "--input", home </> "sweep.psbt", "--key-file", keys, "--output", home </> "signed.psbt"] []
             _ <- answer home ["broadcast", "--input", home </> "signed.psbt", "--yes"] []
             waitSynced chains chain

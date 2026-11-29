@@ -47,7 +47,7 @@ spec = aroundAll withRegtest $ do
           txsOn home Bch `shouldReturn` [(TxCredit, 50000, Just 1), (TxCredit, 30000, Just 2)]
 
   describe "A sendall on bchreg from a portfolio with a coin that holds tokens" $ do
-    let sendAllNobody chains home = payAllWithSendAll chains Bch home testMnemonic [outsideAddress, "--fee-rate", "10"]
+    let sendAllNobody chains home = payAllWithSendAll chains Bch home testMnemonic [outsideAddress Bch, "--fee-rate", "10"]
 
     it "is taken by the node" $
       onChains $ \chains ->

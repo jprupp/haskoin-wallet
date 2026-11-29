@@ -3,10 +3,16 @@
 
 -- | A recipient as the user types it on the command line: an address, or an
 -- address and its amount after a colon, ADDRESS:AMOUNT. preparetx needs the
--- amount of every recipient ('readPayment'). preparesendall and the
+-- amount of every recipient ('readPayments'). preparesendall and the
 -- --sweep-to addresses of preparesweep also take an address without one,
 -- which receives a part of what remains once the others and the fee are
--- paid ('readRecipient', 'shareAmounts').
+-- paid ('readRecipients', 'shareAmounts').
+--
+-- A recipient is an address of somebody else: on a Bitcoin Cash network it
+-- must be in the CashAddr form, and its legacy form is refused with the
+-- CashAddr form to give instead ("Haskoin.Wallet.PayeeAddress"). The
+-- recipients in the legacy form are refused together, before anything
+-- else, so that one refusal converts them all.
 --
 -- An address given twice is refused ('checkPaidOnce'), and so is change
 -- that goes to an address the payment pays ('checkChangeApart'). Each
@@ -19,6 +25,8 @@
 -- twice in the transaction.
 module Haskoin.Wallet.Tx.Recipient
   ( Share (..),
+    readRecipients,
+    readPayments,
     readRecipient,
     readPayment,
     recipientAddress,
@@ -32,14 +40,16 @@ where
 
 import Control.Applicative ((<|>))
 import Control.Monad (forM_, guard, unless, when)
-import Data.List (mapAccumL)
+import Data.List (mapAccumL, nub)
+import Data.List.NonEmpty (nonEmpty)
 import Data.Maybe (isJust, mapMaybe)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin (Address, Network (..), allNets, textToAddr)
 import Haskoin.Wallet.Amounts (AmountUnit, readAmount)
-import Haskoin.Wallet.Util (addrToTextE, notAnAddress, textToAddrE)
+import Haskoin.Wallet.PayeeAddress (LegacyForm, PayeeUse (..), legacyForm, legacyRefusal, payeeAddressE)
+import Haskoin.Wallet.Util (addrToTextE, notAnAddress)
 import Numeric.Natural (Natural)
 
 -- | What a recipient gets
@@ -50,6 +60,30 @@ data Share
     Remainder
   deriving (Eq, Show)
 
+-- | The recipients as typed, each read as 'readRecipient' reads it. Those
+-- in the legacy form on a Bitcoin Cash network are refused first, in one
+-- refusal (@refuseLegacyForms@).
+readRecipients :: Network -> AmountUnit -> [Text] -> Either String [(Address, Share)]
+readRecipients net unit typed = refuseLegacyForms net typed >> mapM (readRecipient net unit) typed
+
+-- | The recipients of a payment as typed, each read as 'readPayment'
+-- reads it, after the same refusal of the legacy form
+readPayments :: Network -> AmountUnit -> [Text] -> Either String [(Address, Natural)]
+readPayments net unit typed = refuseLegacyForms net typed >> mapM (readPayment net unit) typed
+
+-- | Refuse the recipients typed in the legacy form on a Bitcoin Cash
+-- network, all in one refusal that gives the CashAddr form of each
+-- ('legacyRefusal'). A payment to twenty legacy addresses is then
+-- converted from one answer, and not from twenty.
+refuseLegacyForms :: Network -> [Text] -> Either String ()
+refuseLegacyForms net typed = maybe (Right ()) (Left . legacyRefusal PaidAddress net) (nonEmpty legacies)
+  where
+    legacies = nub (mapMaybe recipientLegacyForm typed)
+    -- The address of a recipient is the whole text, or what comes before
+    -- its amount
+    recipientLegacyForm :: Text -> Maybe LegacyForm
+    recipientLegacyForm recipient = legacyForm net recipient <|> (legacyForm net . fst =<< withAmount recipient)
+
 -- | A recipient as typed: an address, which shares what remains, or an
 -- address and its amount after a colon, ADDRESS:AMOUNT. The amount is in
 -- the unit given, unless it names one, which must be a unit of the network
@@ -57,13 +91,16 @@ data Share
 -- first, since a Bitcoin Cash address may begin with its prefix and a
 -- colon, as bitcoincash:qp…; otherwise the amount is what follows the last
 -- colon.
+--
+-- The address is one of somebody else ('payeeAddressE'): its legacy form
+-- is refused on a Bitcoin Cash network.
 readRecipient :: Network -> AmountUnit -> Text -> Either String (Address, Share)
 readRecipient net unit typed =
-  case (textToAddrE net typed, withAmount typed) of
+  case (payeeAddressE PaidAddress net typed, withAmount typed) of
     (Right addr, _) -> Right (addr, Remainder)
     (Left refusal, Nothing) -> Left refusal
     (Left _, Just (address, amount)) -> do
-      addr <- textToAddrE net address
+      addr <- payeeAddressE PaidAddress net address
       satoshis <- readAmount net unit amount
       return (addr, Fixed (fromIntegral satoshis))
 
@@ -107,9 +144,15 @@ checkAddressReads networks typed =
   unless (any (\net -> isJust (recipientAddress net typed)) networks) $
     Left (notAnAddress (maybe typed fst (withAmount typed)) "any network")
 
--- | The address of a recipient as typed, read as 'readRecipient' reads it,
--- whether its amount reads or not: preparesweep looks for the account it
--- pays with it, before it knows the network to read the amounts on
+-- | The address of a recipient as typed, whether its amount reads or not:
+-- preparesweep looks for the account it pays with it, before it knows the
+-- network to read the amounts on.
+--
+-- This is a look for an address the wallet holds, so the legacy form of
+-- Bitcoin Cash is read too, which 'readRecipient' refuses afterwards. The
+-- sweep is then known to be on Bitcoin Cash, and that refusal gives the
+-- CashAddr form. Read on Bitcoin alone, the same text would name no
+-- account, and the sweep would ask for a --network.
 recipientAddress :: Network -> Text -> Maybe Address
 recipientAddress net typed = textToAddr net typed <|> (textToAddr net . fst =<< splitAtLastColon typed)
 

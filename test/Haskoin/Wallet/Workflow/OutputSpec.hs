@@ -877,7 +877,7 @@ threePendingOnTwoNetworks home = do
   _ <- answer home ["receive", "--network", "bch"] []
   _ <- answer home ["sync"] []
   olderOnBtc <- nosigOf =<< txOf =<< answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--coin", coinArg payment 0, "--fee-rate", "10"] []
-  onBch <- nosigOf =<< txOf =<< answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10"] []
+  onBch <- nosigOf =<< txOf =<< answer home ["preparetx", cashFixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10"] []
   newerOnBtc <- nosigOf =<< txOf =<< answer home ["preparetx", fixedTo (otherAddr 0) "0.0001", "--coin", coinArg newerPayment 0, "--fee-rate", "10"] []
   return (olderOnBtc, onBch, newerOnBtc)
 

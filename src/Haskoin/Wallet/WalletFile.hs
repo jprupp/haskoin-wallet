@@ -224,6 +224,7 @@ import Haskoin.Wallet.Database.Tag (ChainAddress (..), TagSettings (..), account
 import Haskoin.Wallet.Database.TxLabel (poolTxLabels, setTxLabel, txLabel)
 import Haskoin.Wallet.Keys.Descriptor
 import Haskoin.Wallet.Keys (AccountKind (..), accountDeriv, checkKindOnNetwork, kindName, kindOfPurpose, kindPurpose, portfolioAccounts, portfolioNetworks, sameKey, xPubIndex)
+import Haskoin.Wallet.PayeeAddress (payeeAddress)
 import Haskoin.Wallet.Tags (ShownTag (..), Tag, colorName, readTag, readTagColor, tagText)
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), isSigned, nosigHash)
 import Haskoin.Wallet.Util (addrToTextE, visibleText)
@@ -1327,7 +1328,11 @@ importRecord accounts report (number, r) =
 --
 -- A record that names no network hw knows, or whose address does not
 -- read on its network, is counted among the records hw keeps nothing of.
--- Only hw writes such a record, with its network.
+-- Only hw writes such a record, with its network. The address is one of
+-- somebody else, so a legacy address does not read on a Bitcoin Cash
+-- network ("Haskoin.Wallet.PayeeAddress"): hw writes the CashAddr form
+-- there, and a file changed by hand must not bring in what newcontact
+-- refuses.
 --
 -- A contact the import adds is dated as the record dates it
 -- ('recordAdded'), and at the time of the import when the record has no
@@ -1361,7 +1366,7 @@ importContactRecord accounts report r =
   where
     named = do
       net <- netByName . cs =<< recordNetwork r
-      addr <- textToAddr net (recordRef r)
+      addr <- payeeAddress net (recordRef r)
       return (net, addr)
 
 -- | A public key written in hexadecimal, compressed or not. None for a

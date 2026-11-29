@@ -22,9 +22,10 @@
 -- networks, each with its own label.
 --
 -- Bitcoin Cash writes one address in two forms, the legacy one and the
--- CashAddr one. Both are kept as the CashAddr one, so that they are one
--- contact, and so that a transaction finds the contact however the user
--- typed its address.
+-- CashAddr one. A contact there is kept in the CashAddr form, the only
+-- one newcontact takes ("Haskoin.Wallet.PayeeAddress"). A contact is
+-- looked up by the address and not by its text, so the legacy form still
+-- finds it.
 --
 -- = Few rows, read whole
 --

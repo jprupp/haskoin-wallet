@@ -120,14 +120,14 @@ paymentSpec =
     it "sends everything but that coin, with sendall" $
       withChain (confirmedChain tokenFunding) $ \home chain -> do
         syncedWithTokens home
-        _ <- hw home ["sendall", textOf (otherAddr 0), "--network", "bch", "--fee-rate", "10"] seedOnce
+        _ <- hw home ["sendall", cashTextOf (otherAddr 0), "--network", "bch", "--fee-rate", "10"] seedOnce
         published <- inMempool <$> readIORef chain
         (spendsAndPays <$> published) `shouldBe` [([plainOf tokenFunding], [(48080, Right (otherAddr 0))])]
 
     it "names that coin among the coins a sendall leaves, with why" $
       withChain (confirmedChain tokenFunding) $ \home _ -> do
         syncedWithTokens home
-        run <- hw home ["preparesendall", textOf (otherAddr 0), "--network", "bch", "--fee-rate", "10"] []
+        run <- hw home ["preparesendall", cashTextOf (otherAddr 0), "--network", "bch", "--fee-rate", "10"] []
         runOut run `shouldSatisfy` Text.isInfixOf "locked by tokens, 3 confirmations\n"
         runOut run `shouldSatisfy` Text.isInfixOf "\n  it holds tokens, and hw never spends such a coin\n"
 
@@ -135,13 +135,13 @@ paymentSpec =
     it "is not made when it needs that coin: nothing is sent" $
       withChain (confirmedChain tokenFunding) $ \home chain -> do
         syncedWithTokens home
-        _ <- hw home ["send", fixedTo (otherAddr 0) "0.0006", "--network", "bch", "--fee-rate", "10"] seedOnce
+        _ <- hw home ["send", cashFixedTo (otherAddr 0) "0.0006", "--network", "bch", "--fee-rate", "10"] seedOnce
         (inMempool <$> readIORef chain) `shouldReturn` []
 
     it "is refused when --coin names that coin, with why" $
       withChain (confirmedChain tokenFunding) $ \home _ -> do
         syncedWithTokens home
-        (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0001", "--network", "bch", "--fee-rate", "10", "--coin", coinArg tokenFunding 1] [])
+        (errorOf <$> hwJson home ["preparetx", cashFixedTo (otherAddr 0) "0.0001", "--network", "bch", "--fee-rate", "10", "--coin", coinArg tokenFunding 1] [])
           `shouldReturn` Right ("None of the coins chosen can be spent now: " <> Text.pack (coinArg tokenFunding 1) <> ", it holds tokens, and hw never spends such a coin")
 
 sweepSpec :: Spec
@@ -187,4 +187,4 @@ sweepSpec =
   where
     -- A sweep to the first address of the portfolio on Bitcoin Cash, at 10
     -- satoshis a byte
-    toWallet = ["--sweep-to", textOf bchExternalAddr, "--network", "bch", "--fee-rate", "10"]
+    toWallet = ["--sweep-to", cashTextOf bchExternalAddr, "--network", "bch", "--fee-rate", "10"]

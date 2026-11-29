@@ -11,8 +11,9 @@
 -- satoshis and not the same money, so an amount of Bitcoin Cash never
 -- shows as btc, and an amount typed in the coin of the other chain is
 -- refused ('readAmount'): a legacy address is valid on both chains, and
--- the unit is then the one word that says which coin the user means to
--- pay. The bit and the satoshi keep their names on both chains.
+-- hw pays it on Bitcoin alone ("Haskoin.Wallet.PayeeAddress"). The unit
+-- is then the one word that says the user means the other coin. The bit
+-- and the satoshi keep their names on both chains.
 --
 -- The user chooses one unit for every network, with --unit or in the
 -- configuration (the type t'UnitChoice'). Such a choice sets the size of

@@ -59,6 +59,8 @@ module Haskoin.Wallet.Workflow.TestUtils
     onePendingState,
     textOf,
     fixedTo,
+    cashTextOf,
+    cashFixedTo,
     txidArg,
     coinArg,
     shortOf,
@@ -498,6 +500,16 @@ textOf = maybe (error "textOf") Text.unpack . addrToText btc
 -- ADDRESS:AMOUNT
 fixedTo :: Address -> String -> String
 fixedTo addr amount = textOf addr <> ":" <> amount
+
+-- | The text of an address of the tests on Bitcoin Cash, in the CashAddr
+-- form: the form a recipient there must have
+cashTextOf :: Address -> String
+cashTextOf = maybe (error "cashTextOf") Text.unpack . addrToText bch
+
+-- | An address of Bitcoin Cash and its amount, as 'fixedTo' writes those
+-- of Bitcoin
+cashFixedTo :: Address -> String -> String
+cashFixedTo addr amount = cashTextOf addr <> ":" <> amount
 
 -- | A transaction by its txid in full, as typed
 txidArg :: Tx -> String

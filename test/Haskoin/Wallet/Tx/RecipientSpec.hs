@@ -16,6 +16,7 @@ spec :: Spec
 spec = do
   recipientSpec
   paymentSpec
+  legacyFormSpec
   addressSpec
   repeatSpec
   shareSpec
@@ -71,13 +72,74 @@ recipientSpec =
       readRecipient btc UnitBitcoin "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU:0.5bch"
         `shouldBe` Left "The amount 0.5bch is in bch, the unit of Bitcoin Cash, and the network is btc: give it in btc, bit or sat"
 
-    it "is refused an amount in btc at a legacy address on Bitcoin Cash" $
-      readRecipient bch UnitBitcoinCash "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU:0.5btc"
+    it "is refused an amount in btc on Bitcoin Cash" $
+      readRecipient bch UnitBitcoinCash "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a:0.5btc"
         `shouldBe` Left "The amount 0.5btc is in btc, the unit of Bitcoin, and the network is bch: give it in bch, bit or sat"
 
     it "is refused an amount that is not a number" $
       readRecipient btc UnitBitcoin "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU:1,5"
         `shouldBe` Left "The amount 1,5 is not a number: write digits, with a point before the decimals"
+
+-- A legacy address is valid on Bitcoin and on Bitcoin Cash, so it does not
+-- say which chain the payee uses. On Bitcoin Cash, a recipient must be in
+-- the CashAddr form. The refusal gives that form, to copy.
+--
+-- The addresses are examples of the CashAddr specification, each with its
+-- legacy form: 1BpEi6… is bitcoincash:qpm2…, 1KXrWX… is bitcoincash:qr95…,
+-- and the script address 3CWFdd… is bitcoincash:ppm2…. The address of
+-- bchreg and its legacy form are a line of the usability review (PAY-04).
+legacyFormSpec :: Spec
+legacyFormSpec =
+  describe "A recipient typed in the legacy form on Bitcoin Cash" $ do
+    it "is refused, with the network of Bitcoin it is valid on and its CashAddr form" $
+      readRecipient bch UnitBitcoinCash "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu"
+        `shouldBe` Left "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu is a legacy address, which is valid on btc too. To pay it on btc, give --network btc. To pay it on bch, give its CashAddr form: bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a"
+
+    it "is refused the same way when it has an amount" $
+      readPayment bch UnitBitcoinCash "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu:0.001"
+        `shouldBe` Left "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu is a legacy address, which is valid on btc too. To pay it on btc, give --network btc. To pay it on bch, give its CashAddr form: bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a"
+
+    it "is refused when it is the address of a script, which starts with 3" $
+      readRecipient bch UnitBitcoinCash "3CWFddi6m4ndiGyKqzYvsFYagqDLPVMTzC"
+        `shouldBe` Left "3CWFddi6m4ndiGyKqzYvsFYagqDLPVMTzC is a legacy address, which is valid on btc too. To pay it on btc, give --network btc. To pay it on bch, give its CashAddr form: bitcoincash:ppm2qsznhks23z7629mms6s4cwef74vcwvn0h829pq"
+
+    -- An address of a script with a 32-byte hash exists on Bitcoin Cash
+    -- alone. Its legacy form is the one Bitcoin Cash Node 29.2.0 writes
+    -- with -usecashaddr=0. The haskoin-core that stack.yaml pins does not
+    -- read that form, so the text is no address at all. A later
+    -- haskoin-core reads it: the refusal is then the one of a legacy
+    -- form, which names no network of Bitcoin, and this literal changes.
+    it "is refused when it is the address of a 32-byte script hash" $
+      readRecipient bch UnitBitcoinCash "AuTpKqgd4jFk1bvGSPahaJT9xdug41sAds2jJeBxWdfoeGMM7a"
+        `shouldBe` Left "The address AuTpKqgd4jFk1bvGSPahaJT9xdug41sAds2jJeBxWdfoeGMM7a is not valid on bch"
+
+    -- The test networks of Bitcoin share the legacy form of their addresses
+    it "is refused on a test network, with the test networks of Bitcoin it is valid on" $
+      readRecipient bchRegTest UnitBitcoinCash "mvwQoNGmBEtqv8VCBMMmzuGfpTAuiYw3Ee"
+        `shouldBe` Left "mvwQoNGmBEtqv8VCBMMmzuGfpTAuiYw3Ee is a legacy address, which is valid on btctest, btctest4 and btcreg too. To pay it on one of them, give its --network. To pay it on bchreg, give its CashAddr form: bchreg:qz5jnlk4p0f3pyzhfkt4vt2tvlvkc52ygcrcm7nlxq"
+
+    -- One refusal converts every recipient: the second one is in the
+    -- CashAddr form already, and is not listed
+    it "is refused with every other one, each on a line with its CashAddr form" $
+      readPayments
+        bch
+        UnitBitcoinCash
+        [ "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu:0.001",
+          "bitcoincash:qr95sy3j9xwd2ap32xkykttr4cvcu7as4y0qverfuy:0.002",
+          "3CWFddi6m4ndiGyKqzYvsFYagqDLPVMTzC:0.003"
+        ]
+        `shouldBe` Left
+          "These are legacy addresses, which are valid on btc too. To pay them on btc, give --network btc. To pay them on bch, give their CashAddr forms:\n\
+          \  1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu is bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a\n\
+          \  3CWFddi6m4ndiGyKqzYvsFYagqDLPVMTzC is bitcoincash:ppm2qsznhks23z7629mms6s4cwef74vcwvn0h829pq"
+
+    it "is a recipient on Bitcoin, where it is the form of an address" $
+      readRecipient btc UnitBitcoin "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu"
+        `shouldBe` Right (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu", Remainder)
+
+    it "does not stop the recipients that are all in the CashAddr form" $
+      readPayments bch UnitBitcoinCash ["bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a:0.001", "qr95sy3j9xwd2ap32xkykttr4cvcu7as4y0qverfuy:0.002"]
+        `shouldBe` Right [(testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu", 100000), (testAddress "1KXrWXciRDZUpQwQmuM1DbwsKDLYAYsVLR", 200000)]
 
 paymentSpec :: Spec
 paymentSpec =
@@ -119,6 +181,12 @@ addressSpec =
     it "is a Bitcoin Cash address with its prefix, an amount after it or not" $ do
       recipientAddress bch "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a" `shouldBe` Just (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu")
       recipientAddress bch "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a:0.001" `shouldBe` Just (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu")
+
+    -- The look for the portfolio a sweep pays must find an address of the
+    -- wallet on Bitcoin Cash in its legacy form too: the sweep is then
+    -- known to be on Bitcoin Cash, and refuses the form there
+    it "is a Bitcoin Cash address in its legacy form, which only a recipient that is paid refuses" $
+      recipientAddress bch "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu:0.001" `shouldBe` Just (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu")
 
     it "is none when the text has no address" $ do
       recipientAddress btc "nonsense" `shouldBe` Nothing

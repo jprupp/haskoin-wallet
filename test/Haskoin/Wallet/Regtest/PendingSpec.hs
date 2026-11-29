@@ -25,13 +25,13 @@ spec = aroundAll withRegtest $
   forM_ [Btc, Bch] $ \chain -> do
     let -- A payment of 30000 satoshis to nobody at 10 satoshis per byte,
         -- prepared and no more
-        preparedPayment home = prepared home chain [outsideAddress <> ":0.0003", "--fee-rate", "10"]
+        preparedPayment home = prepared home chain [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
         signedPayment home = signedBy home testMnemonic =<< preparedPayment home
         -- The command that sends a payment syncs the wallet, which takes
         -- the payment off the pending transactions. These tests are about
         -- a payment that is sent and still pending, so the store is away
         -- for that sync.
-        sentPayment chains home = payUnseen chains chain home testMnemonic [outsideAddress <> ":0.0003", "--fee-rate", "10"]
+        sentPayment chains home = payUnseen chains chain home testMnemonic [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
         -- The store, as the messages of hw name it
         store chains = "The store at " <> regtestHost chains
 
@@ -40,7 +40,7 @@ spec = aroundAll withRegtest $
         onChains $ \chains ->
           withTwoComputers chains chain $ \home other -> do
             nosig <- preparedPayment other
-            _ <- pay chains chain home testMnemonic [otherOutsideAddress <> ":0.0004", "--fee-rate", "20"]
+            _ <- pay chains chain home testMnemonic [otherOutsideAddress chain <> ":0.0004", "--fee-rate", "20"]
             mine chains chain 1
             _ <- syncNow other
             pendingOf other `shouldReturn` [(nosig, False, False, True)]
@@ -49,7 +49,7 @@ spec = aroundAll withRegtest $
         onChains $ \chains ->
           withTwoComputers chains chain $ \home other -> do
             _ <- preparedPayment other
-            _ <- pay chains chain home testMnemonic [otherOutsideAddress <> ":0.0004", "--fee-rate", "20"]
+            _ <- pay chains chain home testMnemonic [otherOutsideAddress chain <> ":0.0004", "--fee-rate", "20"]
             mine chains chain 1
             (conflictedOn chain =<< syncNow other) `shouldReturn` 1
 

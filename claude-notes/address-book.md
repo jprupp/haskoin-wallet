@@ -11,6 +11,13 @@ contacts of a transaction are in `claude-notes/transaction-view.md`.
   address book. Only `deletecontact` (`contactNamed`) reaches a contact whose
   address a wallet holds.
 
+## The form of the address of a new contact
+
+- `newcontact` and a contact record of `importwallet` read the address with
+  `payeeAddress` (`PayeeAddress.hs`): on a Bitcoin Cash network the CashAddr
+  form alone, and the legacy form is refused (`legacyRefusal`). The lookups
+  above read both forms (`contactsNamed`). `claude-notes/payments.md` has more.
+
 ## A contact whose address a wallet holds
 
 - Never stored: `contactHolders` (`Database/Contact.hs`) asks the addresses

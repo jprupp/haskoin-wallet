@@ -344,9 +344,11 @@ ADDRESS:1000sat pay the same. btc is the coin of Bitcoin and bch that of
 Bitcoin Cash: an amount in the coin of the other chain is refused, as
 ADDRESS:0.5bch on btc. Whole coins take up to 8 decimals, bits up to 2, and
 satoshis none. Separators such as 1'000 are refused. A Bitcoin Cash address
-can keep its prefix, as in bitcoincash:qp...:0.001. The Tab key completes the
-address of a contact of the address book, when you type the start of the
-address or, in bash, the start of its label.
+is in its CashAddr form, and can keep its prefix, as in
+bitcoincash:qp...:0.001. Its legacy form, which is valid on Bitcoin too, is
+refused with the CashAddr form to give. The Tab key completes the address of a
+contact of the address book, when you type the start of the address or, in
+bash, the start of its label.
 |]
 
 -- | A chooser of coin control: an address of the portfolio whose coins to
@@ -591,8 +593,10 @@ sendAllRecipientArg =
 A recipient. An address alone shares what remains with the other recipients
 that have no amount. ADDRESS:AMOUNT gets a fixed amount, written as for
 preparetx. Repeat for several recipients, and give at least one without an
-amount. The Tab key completes the address of a contact of the address book,
-when you type the start of the address or, in bash, the start of its label.
+amount. A Bitcoin Cash address is in its CashAddr form: its legacy form is
+refused, as for preparetx. The Tab key completes the address of a contact of
+the address book, when you type the start of the address or, in bash, the
+start of its label.
 |]
 
 {- fees -}

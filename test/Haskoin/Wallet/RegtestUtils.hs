@@ -504,15 +504,19 @@ minerAddress chains chain = textOf <$> rpc chains chain "getnewaddress" []
 -- | An address that no wallet of the tests holds, the wallets of the
 -- nodes included, for a payment that is nobody's. A node forgets a
 -- transaction that pays it, where it would put back one that pays its own
--- wallet ('forgetMempool'). The same legacy address reads on both chains.
--- Its key hash is twenty bytes of 0x11, so nobody has its key.
-outsideAddress :: String
-outsideAddress = "mh5CE8Nbj38iND267s4XnvhSmhDW7yWc6Q"
+-- wallet ('forgetMempool'). Its key hash is twenty bytes of 0x11, so
+-- nobody has its key. It is the same address on both chains, written in
+-- the form of each: hw refuses the legacy form for a payment on Bitcoin
+-- Cash.
+outsideAddress :: Chain -> String
+outsideAddress Btc = "mh5CE8Nbj38iND267s4XnvhSmhDW7yWc6Q"
+outsideAddress Bch = "bchreg:qqg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zy8lyg7mcr"
 
 -- | Another address that nobody holds: its key hash is twenty bytes of
 -- 0x22
-otherOutsideAddress :: String
-otherOutsideAddress = "midSACfDe3qAxJZZXA9gkwBZgPqJJUpy1w"
+otherOutsideAddress :: Chain -> String
+otherOutsideAddress Btc = "midSACfDe3qAxJZZXA9gkwBZgPqJJUpy1w"
+otherOutsideAddress Bch = "bchreg:qq3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygax8t2fxn"
 
 -- | A private key that no wallet of the tests holds, as the owner of an
 -- old wallet keeps one, for the sweeps: its 32 bytes are 0x01. This is
@@ -1222,7 +1226,7 @@ withReceived chains chain test =
   withPayer chains chain $ \payer other ->
     withWallet chains testMnemonic $ \home -> do
       address <- receiveOn home chain "bip44"
-      rival <- signedBy other testMnemonic2 =<< prepared other chain [otherOutsideAddress <> ":0.0004", "--fee-rate", "20"]
+      rival <- signedBy other testMnemonic2 =<< prepared other chain [otherOutsideAddress chain <> ":0.0004", "--fee-rate", "20"]
       _ <- pay chains chain payer testMnemonic2 [Text.unpack address <> ":0.001", "--fee-rate", "10"]
       mine chains chain 1
       _ <- syncNow home

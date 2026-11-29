@@ -882,7 +882,7 @@ paymentSpec =
     it "is refused a --network that holds none of the coins of --coin, naming the network they are on" $
       withChain paidChain $ \home _ -> do
         synced home
-        (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--coin", coinArg payment 0, "--network", "bch", "--fee-rate", "10"] [])
+        (errorOf <$> hwJson home ["preparetx", cashFixedTo (otherAddr 0) "0.0002", "--coin", coinArg payment 0, "--network", "bch", "--fee-rate", "10"] [])
           `shouldReturn` Right "The coins, addresses or tags given are on btc, not on the --network bch"
 
     it "is written to its --output file with the network of its portfolio" $
@@ -1121,7 +1121,7 @@ coinControlSpec =
         newTestPortfolio home
         _ <- answer home ["receive", "--network", "bch"] []
         _ <- answer home ["sync"] []
-        prepared <- answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--spend-from", "1EsbiWQZvECGZzzRFgH38ZsQTyx5TRAZXQ", "--fee-rate", "10"] []
+        prepared <- answer home ["preparetx", cashFixedTo (otherAddr 0) "0.0002", "--spend-from", "1EsbiWQZvECGZzzRFgH38ZsQTyx5TRAZXQ", "--fee-rate", "10"] []
         placeOf prepared `shouldBe` Right (Place mainPortfolioRef bch)
         paidToOthers <$> txOf prepared `shouldReturn` Map.fromList [(otherAddr 0, 20000)]
 
@@ -1207,7 +1207,7 @@ coinControlSpec =
         newTestPortfolio home
         _ <- answer home ["receive", "--network", "bch"] []
         _ <- answer home ["sync"] []
-        prepared <- answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--spend-from", "bip44/0/0", "--fee-rate", "10"] []
+        prepared <- answer home ["preparetx", cashFixedTo (otherAddr 0) "0.0002", "--spend-from", "bip44/0/0", "--fee-rate", "10"] []
         placeOf prepared `shouldBe` Right (Place mainPortfolioRef bch)
 
     -- The portfolio has an address at bip44/0/0 on btc and on btctest
@@ -1673,7 +1673,7 @@ bitcoinCashSpec =
     it "sends its change to the bip44 account of the portfolio there" $
       withChain (confirmedChain cashCoinTx) $ \home _ -> do
         cashSynced home
-        prepared <- answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10"] []
+        prepared <- answer home ["preparetx", cashFixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10"] []
         placeOf prepared `shouldBe` Right (Place mainPortfolioRef bch)
         paidToWallet <$> txOf prepared `shouldReturn` Map.fromList [(cashChangeAddr, 27740)]
 
@@ -1681,7 +1681,7 @@ bitcoinCashSpec =
       withChain (confirmedChain cashCoinTx) $ \home _ -> do
         cashSynced home
         setConfigKey home "default-type" (Toml.Text "bip84")
-        prepared <- txOf =<< answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10"] []
+        prepared <- txOf =<< answer home ["preparetx", cashFixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10"] []
         paidToWallet prepared `shouldBe` Map.fromList [(cashChangeAddr, 27740)]
 
     -- 20000 and the fee of 2260 leave the portfolio: 22260. The
@@ -1690,7 +1690,7 @@ bitcoinCashSpec =
     it "shows its amounts in bch, with the unit of the configuration file left at btc" $
       withChain (confirmedChain cashCoinTx) $ \home _ -> do
         cashSynced home
-        run <- hw home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10"] []
+        run <- hw home ["preparetx", cashFixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10"] []
         run `shouldSatisfy` printed "-0.00022260 bch"
         run `shouldNotSatisfy` printed " btc"
 
@@ -1698,23 +1698,45 @@ bitcoinCashSpec =
       withChain (confirmedChain cashCoinTx) $ \home _ -> do
         cashSynced home
         forM_ [("0.0002bch", []), ("0.0002", ["--unit", "bch"]), ("20000", ["--unit", "sat"])] $ \(amount, unit) -> do
-          prepared <- txOf =<< answer home (["preparetx", fixedTo (otherAddr 0) amount, "--network", "bch", "--fee-rate", "10"] <> unit) []
+          prepared <- txOf =<< answer home (["preparetx", cashFixedTo (otherAddr 0) amount, "--network", "bch", "--fee-rate", "10"] <> unit) []
           paidToOthers prepared `shouldBe` Map.fromList [(otherAddr 0, 20000)]
           nosig <- nosigOf prepared
           void $ answer home ["deletetx", nosig, "--yes"] []
 
-    -- The address is a legacy one, valid on Bitcoin too: the unit alone
-    -- says that the user means to pay bitcoins
+    -- The example of the CashAddr specification, in its legacy form
+    -- 1BpEi6…, which is a valid address of Bitcoin too, and does not say
+    -- which chain the payee uses (finding PAY-04 of the usability review)
+    it "is refused a recipient in the legacy form, with the CashAddr form to give" $
+      withChain (confirmedChain cashCoinTx) $ \home _ -> do
+        cashSynced home
+        (errorOf <$> hwJson home ["preparetx", "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu:0.0002", "--network", "bch", "--fee-rate", "10"] [])
+          `shouldReturn` Right "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu is a legacy address, which is valid on btc too. To pay it on btc, give --network btc. To pay it on bch, give its CashAddr form: bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a"
+
+    it "is refused the same way when it pays everything to a recipient in the legacy form" $
+      withChain (confirmedChain cashCoinTx) $ \home _ -> do
+        cashSynced home
+        (errorOf <$> hwJson home ["preparesendall", "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu", "--network", "bch", "--fee-rate", "10"] [])
+          `shouldReturn` Right "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu is a legacy address, which is valid on btc too. To pay it on btc, give --network btc. To pay it on bch, give its CashAddr form: bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a"
+
+    -- The user checks the address before signing: it must be the text
+    -- the payee gave
+    it "shows the address of a recipient as it was typed, in the CashAddr form" $
+      withChain (confirmedChain cashCoinTx) $ \home _ -> do
+        cashSynced home
+        run <- hw home ["preparetx", "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a:0.0002", "--network", "bch", "--fee-rate", "10"] []
+        run `shouldSatisfy` printed "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a"
+
+    -- The unit says that the user means to pay bitcoins
     it "is refused an amount typed in btc" $
       withChain (confirmedChain cashCoinTx) $ \home _ -> do
         cashSynced home
-        (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002btc", "--network", "bch", "--fee-rate", "10"] [])
+        (errorOf <$> hwJson home ["preparetx", cashFixedTo (otherAddr 0) "0.0002btc", "--network", "bch", "--fee-rate", "10"] [])
           `shouldReturn` Right "The amount 0.0002btc is in btc, the unit of Bitcoin, and the network is bch: give it in bch, bit or sat"
 
     it "is refused --unit btc" $
       withChain (confirmedChain cashCoinTx) $ \home _ -> do
         cashSynced home
-        (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10", "--unit", "btc"] [])
+        (errorOf <$> hwJson home ["preparetx", cashFixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10", "--unit", "btc"] [])
           `shouldReturn` Right "The unit btc, given with --unit, is the unit of Bitcoin, and the network is bch: give --unit bch, bit or sat"
 
     -- A wallet with both chains has one configuration file
@@ -1722,7 +1744,7 @@ bitcoinCashSpec =
       withChain (confirmedChain cashCoinTx) $ \home _ -> do
         cashSynced home
         setUnit home "btc"
-        prepared <- txOf =<< answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10"] []
+        prepared <- txOf =<< answer home ["preparetx", cashFixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10"] []
         paidToOthers prepared `shouldBe` Map.fromList [(otherAddr 0, 20000)]
 
     -- A command that reads no amount takes btc and bch alike, for whole
@@ -1738,5 +1760,5 @@ bitcoinCashSpec =
       withChain (confirmedChain cashCoinTx) $ \home _ -> do
         cashSynced home
         forM_ ["--change-type", "--coin-type"] $ \option ->
-          (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--network", "bch", option, "bip84", "--fee-rate", "10"] [])
+          (errorOf <$> hwJson home ["preparetx", cashFixedTo (otherAddr 0) "0.0002", "--network", "bch", option, "bip84", "--fee-rate", "10"] [])
             `shouldReturn` Right "A bip84 account needs SegWit, which bch does not have"

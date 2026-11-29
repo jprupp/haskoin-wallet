@@ -21,7 +21,7 @@ import Test.Hspec
 
 spec :: Spec
 spec = aroundAll withRegtest $ do
-  let payNobody chains chain signer online = payOffline chains chain signer online [outsideAddress <> ":0.0003", "--fee-rate", "10"]
+  let payNobody chains chain signer online = payOffline chains chain signer online [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
 
   forM_ [Btc, Bch] $ \chain ->
     describe ("A payment on " <> networkOf chain <> " from a legacy coin, signed on a computer that never saw the chain") $ do

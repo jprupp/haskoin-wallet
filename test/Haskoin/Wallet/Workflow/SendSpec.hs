@@ -299,7 +299,7 @@ payments =
       { payRule = "pays on the --network given, from the coins of the portfolio there",
         payChain = confirmedChain cashCoinTx,
         paySetup = cashSynced,
-        payOptions = [recipient "0.0002", "--network", "bch", "--fee-rate", "10"],
+        payOptions = [cashFixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10"],
         payTyped = [],
         payHanded = ([coinOf cashCoinTx 0], [(20000, Right (otherAddr 0)), (27740, Right cashChangeAddr)])
       }
@@ -496,7 +496,7 @@ sendAlls =
       { payRule = "sends the coins of the portfolio on the --network given",
         payChain = confirmedChain cashCoinTx,
         paySetup = cashSynced,
-        payOptions = [everything, "--network", "bch", "--fee-rate", "10"],
+        payOptions = [cashTextOf (otherAddr 0), "--network", "bch", "--fee-rate", "10"],
         payTyped = [],
         payHanded = ([coinOf cashCoinTx 0], [(48080, Right (otherAddr 0))])
       }

@@ -116,7 +116,7 @@ spec = aroundAll withRegtest $ do
     it "finds a portfolio that holds nothing any more, by its history" $
       onChains $ \chains ->
         withPaidWallet chains Btc $ \spender -> do
-          _ <- payAll chains Btc spender testMnemonic [outsideAddress, "--fee-rate", "10"]
+          _ <- payAll chains Btc spender testMnemonic [outsideAddress Btc, "--fee-rate", "10"]
           mine chains Btc 1
           withHomeOn chains $ \home -> do
             _ <- recoverWith home testMnemonic []

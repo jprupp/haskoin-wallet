@@ -39,13 +39,13 @@ spec = aroundAll withRegtest $
       it "is emptied by one payment of its 120 coins, which the node takes at the fee of its 17804 bytes" $
         onChains $ \chains ->
           withManyPayments chains chain 120 $ \home -> do
-            txid <- payAll chains chain home testMnemonic [outsideAddress, "--fee-rate", "1"]
+            txid <- payAll chains chain home testMnemonic [outsideAddress chain, "--fee-rate", "1"]
             mempoolOf chains chain `shouldReturn` [Text.pack txid]
             (fst <$> nodeFeeOf chains chain (Text.pack txid)) `shouldReturn` 17804
 
       it "leaves the wallet without a coin once that payment is sent" $
         onChains $ \chains ->
           withManyPayments chains chain 120 $ \home -> do
-            _ <- payAll chains chain home testMnemonic [outsideAddress, "--fee-rate", "1"]
+            _ <- payAll chains chain home testMnemonic [outsideAddress chain, "--fee-rate", "1"]
             _ <- syncNow home
             coinsOn home chain `shouldReturn` []

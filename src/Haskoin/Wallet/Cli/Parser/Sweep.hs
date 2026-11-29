@@ -202,8 +202,9 @@ time it is given, each a coin of its own.
 
 A sweep that pays an address of this wallet belongs to the portfolio of that
 address, on its network. hw finds the portfolio from the --sweep-to addresses,
-however an address is written, such as a Bitcoin Cash address with or without
-its prefix, or in its legacy form. When those addresses belong to several
+whether a Bitcoin Cash address is written with its prefix or without. Its
+legacy form, which is valid on Bitcoin too, is refused with the CashAddr form
+to give. When those addresses belong to several
 portfolios, hw keeps the sweep in the active portfolio if it is one of them.
 Otherwise hw names the portfolios, and prepares nothing: switch to the one to
 keep the sweep in. A sweep is on one network, so hw refuses addresses of this
@@ -277,7 +278,7 @@ sweepToOption =
     short 't'
       <> long "sweep-to"
       <> metavar "ADDRESS[:AMOUNT]"
-      <> help "A destination. An ADDRESS alone shares what remains with the other addresses given alone. ADDRESS:AMOUNT gets exactly that amount. Repeat for several destinations."
+      <> help "A destination. An ADDRESS alone shares what remains with the other addresses given alone. ADDRESS:AMOUNT gets exactly that amount. Repeat for several destinations. A Bitcoin Cash address is in its CashAddr form."
 
 -- | Whether a destination of a sweep may be given more than once
 sweepRepeatOption :: Args Bool

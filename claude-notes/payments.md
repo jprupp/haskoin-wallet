@@ -48,6 +48,16 @@ pending transaction, its change address and the coins it holds.
   other outputs to the portfolio are payments it keeps, and so is every
   output of `summaryRepeatedOutputs`.
 
+## The address of a recipient
+
+- An address of somebody else (a recipient, a `--sweep-to`, a new contact)
+  is read by `PayeeAddress.hs`: on a Bitcoin Cash network the CashAddr form
+  alone. `readRecipients` and `readPayments` of `Tx/Recipient.hs` refuse every
+  legacy recipient in one answer. A new place that pays or records calls it.
+- An address that names what hw has is read in either form, with
+  `textToAddr`: `recipientAddress` (the place of a sweep), `--spend-from`,
+  `--sweep-from`, the lookups of the address book.
+
 ## Between the build and the keeping
 
 - A question about the transaction a payment builds: ask between the build
@@ -83,6 +93,9 @@ pending transaction, its change address and the coins it holds.
 
 ## Tests
 
+- A test that pays on bch writes the address with `cashTextOf` or
+  `cashFixedTo` of `Workflow/TestUtils.hs`, and a regtest with `outsideAddress
+  CHAIN`. A line with `--unit bch` and no `--network` pays on btc: `textOf`.
 - A test of a payment sent and still pending needs that sync to fail:
   `withChainAwayAfterSending` of `HwTestUtils.hs` in a workflow test,
   `payUnseen` of `RegtestUtils.hs` on a live chain. With `withChain`, the

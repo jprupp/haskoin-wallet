@@ -33,7 +33,7 @@ spec = aroundAll withRegtest $ do
         -- 30000 satoshis to nobody at 10 satoshis per byte: 226 × 10 =
         -- 2260 of fee, so the wallet gives up 32260 of its 100000 and
         -- keeps 67740
-        payNobody chains home = pay chains chain home testMnemonic [outsideAddress <> ":0.0003", "--fee-rate", "10"]
+        payNobody chains home = pay chains chain home testMnemonic [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
         -- The unit of the amounts of the network in a report
         unit = case chain of
           Btc -> "BTCREG"
@@ -115,7 +115,7 @@ spec = aroundAll withRegtest $ do
       it "of everything leaves no coin, and the node takes it" $
         onChains $ \chains ->
           withPaidWallet chains chain $ \home -> do
-            txid <- payAll chains chain home testMnemonic [outsideAddress, "--fee-rate", "10"]
+            txid <- payAll chains chain home testMnemonic [outsideAddress chain, "--fee-rate", "10"]
             _ <- syncNow home
             mempoolOf chains chain `shouldReturn` [Text.pack txid]
             txsOn home chain `shouldReturn` [(TxDebit, -100000, Just 0), (TxCredit, 100000, Just 1)]
@@ -124,7 +124,7 @@ spec = aroundAll withRegtest $ do
     -- The same payment as above, made with send alone: 2260 of fee, so
     -- the wallet gives up 32260 of its 100000 and keeps 67740
     describe ("A payment made with send on " <> net) $ do
-      let sendNobody chains home = payWithSend chains chain home testMnemonic [outsideAddress <> ":0.0003", "--fee-rate", "10"]
+      let sendNobody chains home = payWithSend chains chain home testMnemonic [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
 
       it "is taken by the node, which checks its signature" $
         onChains $ \chains ->
@@ -178,7 +178,7 @@ spec = aroundAll withRegtest $ do
     -- The same payment of everything as above, made with sendall alone:
     -- 1920 of fee, and the portfolio gives up all of its 100000
     describe ("A payment of everything made with sendall on " <> net) $ do
-      let sendAllNobody chains home = payAllWithSendAll chains chain home testMnemonic [outsideAddress, "--fee-rate", "10"]
+      let sendAllNobody chains home = payAllWithSendAll chains chain home testMnemonic [outsideAddress chain, "--fee-rate", "10"]
 
       it "is taken by the node, which checks its signature" $
         onChains $ \chains ->
@@ -211,19 +211,19 @@ spec = aroundAll withRegtest $ do
       it "locks the coin it spends" $
         onChains $ \chains ->
           withPaidWallet chains chain $ \home -> do
-            _ <- prepared home chain [outsideAddress <> ":0.0003", "--fee-rate", "10"]
+            _ <- prepared home chain [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
             coinsOn home chain `shouldReturn` [(100000, 1, False)]
 
       it "shows the time it was prepared, as pendingtxs shows it from then on" $
         onChains $ \chains ->
           withPaidWallet chains chain $ \home -> do
-            run <- hw home ["preparetx", "--network", net, "--yes", outsideAddress <> ":0.0003", "--fee-rate", "10"] []
+            run <- hw home ["preparetx", "--network", net, "--yes", outsideAddress chain <> ":0.0003", "--fee-rate", "10"] []
             runOut run `shouldSatisfy` (not . Text.isInfixOf "time unknown")
 
       it "frees its coin when it is deleted" $
         onChains $ \chains ->
           withPaidWallet chains chain $ \home -> do
-            nosig <- prepared home chain [outsideAddress <> ":0.0003", "--fee-rate", "10"]
+            nosig <- prepared home chain [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
             _ <- answer home ["deletetx", nosig, "--yes"] []
             coinsOn home chain `shouldReturn` [(100000, 1, True)]
 
@@ -237,7 +237,7 @@ spec = aroundAll withRegtest $ do
             address <- receiveOn home chain "bip44"
             _ <- payFromNode chains chain address 100000
             _ <- syncNow home
-            (errorOf =<< hwJson home ["preparetx", "--network", net, "--yes", outsideAddress <> ":0.0003", "--fee-rate", "10"] [])
+            (errorOf =<< hwJson home ["preparetx", "--network", net, "--yes", outsideAddress chain <> ":0.0003", "--fee-rate", "10"] [])
               `shouldReturn` Text.pack ("The coins do not cover the amount and the fee. The portfolio holds 0.00100000 " <> coin <> " more on " <> net <> ", in 1 coin it cannot spend now: hw coins says why")
 
     describe ("The coins of a coinbase on " <> net) $ do
@@ -272,7 +272,7 @@ spec = aroundAll withRegtest $ do
             mine chains chain 98
             _ <- syncNow home
             [(mined, _)] <- locksOn home chain
-            (errorOf =<< hwJson home ["preparetx", "--network", net, "--yes", outsideAddress <> ":0.0003", "--coin", mined, "--fee-rate", "10"] [])
+            (errorOf =<< hwJson home ["preparetx", "--network", net, "--yes", outsideAddress chain <> ":0.0003", "--coin", mined, "--fee-rate", "10"] [])
               `shouldReturn` Text.pack ("None of the coins chosen can be spent now: " <> mined <> ", a mined coin needs 100 confirmations")
 
       it "can be spent with 100 confirmations, and the node takes the payment" $
@@ -356,7 +356,7 @@ spec = aroundAll withRegtest $ do
           _ <- payFromNode chains Btc address 100000
           mine chains Btc 1
           _ <- syncNow home
-          txid <- pay chains Btc home testMnemonic [outsideAddress <> ":0.0003", "--fee-rate", "10"]
+          txid <- pay chains Btc home testMnemonic [outsideAddress Btc <> ":0.0003", "--fee-rate", "10"]
           _ <- syncNow home
           mempoolOf chains Btc `shouldReturn` [Text.pack txid]
           coinsOn home Btc `shouldReturn` [(68560, 0, True)]
@@ -375,7 +375,7 @@ spec = aroundAll withRegtest $ do
           _ <- payFromNode chains Btc segwit 100000
           mine chains Btc 1
           _ <- syncNow home
-          txid <- pay chains Btc home testMnemonic [outsideAddress <> ":0.0015", "--fee-rate", "10"]
+          txid <- pay chains Btc home testMnemonic [outsideAddress Btc <> ":0.0015", "--fee-rate", "10"]
           _ <- syncNow home
           mempoolOf chains Btc `shouldReturn` [Text.pack txid]
           coinsOn home Btc `shouldReturn` [(47050, 0, True)]
@@ -392,7 +392,7 @@ spec = aroundAll withRegtest $ do
           _ <- payFromNode chains Btc segwit 100000
           mine chains Btc 1
           _ <- syncNow home
-          txid <- payWithSend chains Btc home testMnemonic [outsideAddress <> ":0.0015", "--fee-rate", "10"]
+          txid <- payWithSend chains Btc home testMnemonic [outsideAddress Btc <> ":0.0015", "--fee-rate", "10"]
           _ <- syncNow home
           mempoolOf chains Btc `shouldReturn` [Text.pack txid]
           coinsOn home Btc `shouldReturn` [(47050, 0, True)]
@@ -403,7 +403,7 @@ spec = aroundAll withRegtest $ do
     it "leaves the mempool of the node to its replacement" $
       onChains $ \chains ->
         withPaidWallet chains Btc $ \home -> do
-          stuck <- pay chains Btc home testMnemonic [outsideAddress <> ":0.0003", "--fee-rate", "2"]
+          stuck <- pay chains Btc home testMnemonic [outsideAddress Btc <> ":0.0003", "--fee-rate", "2"]
           _ <- syncNow home
           replacement <- replacedWith chains Btc home testMnemonic stuck 20
           mempoolOf chains Btc `shouldReturn` [Text.pack replacement]
@@ -411,7 +411,7 @@ spec = aroundAll withRegtest $ do
     it "is dead in the history, under its replacement, which it names" $
       onChains $ \chains ->
         withPaidWallet chains Btc $ \home -> do
-          stuck <- pay chains Btc home testMnemonic [outsideAddress <> ":0.0003", "--fee-rate", "2"]
+          stuck <- pay chains Btc home testMnemonic [outsideAddress Btc <> ":0.0003", "--fee-rate", "2"]
           _ <- syncNow home
           replacement <- replacedWith chains Btc home testMnemonic stuck 20
           _ <- syncNow home
@@ -422,7 +422,7 @@ spec = aroundAll withRegtest $ do
     it "is not replaced by bumpfee, which says that Bitcoin Cash replaces none" $
       onChains $ \chains ->
         withPaidWallet chains Bch $ \home -> do
-          stuck <- pay chains Bch home testMnemonic [outsideAddress <> ":0.0003", "--fee-rate", "2"]
+          stuck <- pay chains Bch home testMnemonic [outsideAddress Bch <> ":0.0003", "--fee-rate", "2"]
           _ <- syncNow home
           (errorOf =<< hwJson home ["bumpfee", stuck, "--fee-rate", "20", "--yes"] [])
             `shouldReturn` "Bitcoin Cash replaces no transaction: its nodes keep the first one they see"

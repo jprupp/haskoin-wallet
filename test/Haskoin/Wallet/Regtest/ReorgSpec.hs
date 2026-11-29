@@ -26,12 +26,12 @@ spec = aroundAll withRegtest $
   forM_ [Btc, Bch] $ \chain -> do
     let -- The payment of the wallet, sent, and in a block of its own
         paid chains home = do
-          txid <- pay chains chain home testMnemonic [outsideAddress <> ":0.0003", "--fee-rate", "10"]
+          txid <- pay chains chain home testMnemonic [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
           mine chains chain 1
           void $ syncNow home
           return txid
         -- The rival of that payment, signed on the other computer
-        rivalOf other = signedBy other testMnemonic =<< prepared other chain [otherOutsideAddress <> ":0.0004", "--fee-rate", "20"]
+        rivalOf other = signedBy other testMnemonic =<< prepared other chain [otherOutsideAddress chain <> ":0.0004", "--fee-rate", "20"]
 
     describe ("A payment received on " <> networkOf chain <> ", after a reorganisation") $ do
       -- Block 102 held it. Blocks 102 and 103 of the new chain follow, and
@@ -352,7 +352,7 @@ spec = aroundAll withRegtest $
     -- received. Only Bitcoin replaces a payment.
     when (chain == Btc) $ describe "A replacement made with bumpfee on btcreg, undone by a reorganisation that confirms the payment it replaced" $ do
       let undone chains home = do
-            stuck <- pay chains Btc home testMnemonic [outsideAddress <> ":0.0003", "--fee-rate", "2"]
+            stuck <- pay chains Btc home testMnemonic [outsideAddress Btc <> ":0.0003", "--fee-rate", "2"]
             _ <- syncNow home
             first <- rawTxOf chains Btc (Text.pack stuck)
             replacement <- replacedWith chains Btc home testMnemonic stuck 20

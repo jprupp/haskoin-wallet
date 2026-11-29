@@ -82,7 +82,7 @@ import Haskoin.Wallet.Tx.Dust (DustReport (dustCoins), SizedCoin (coin), dustQue
 import Haskoin.Wallet.Tx.FeeRates
 import Haskoin.Wallet.Tx.LockTime (isStale, lockTimeFor)
 import Haskoin.Wallet.Tx.Mixing (SpentGroup (..), joinsOutsideTags, spentGroups)
-import Haskoin.Wallet.Tx.Recipient (Share, checkChangeApart, checkPaidOnce, checkSharing, readPayment, readRecipient)
+import Haskoin.Wallet.Tx.Recipient (Share, checkChangeApart, checkPaidOnce, checkSharing, readPayments, readRecipients)
 import Haskoin.Wallet.Tx.SendAll (buildSendAllSignData, noCoinsToSend, sendAllDustReport, walletSized)
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Size (checkFeeRate, highFeeRate)
@@ -584,7 +584,7 @@ preparePayment cfg storeOn choice opts = do
         (Nothing, NamedByPath {}) -> throwError (refused <> "it has none at " <> addressNamedText named)
   -- Before the transaction is built, not after
   for_ opts.output checkFileToWrite
-  recipients <- liftEither $ mapM (readPayment net unit) opts.recipients
+  recipients <- liftEither $ readPayments net unit opts.recipients
   liftEither $ checkPaidOnce net opts.repeatAddress recipients
   heightM <- lockTimeHeight opts.yes net
   feeByte <- chooseFeeRate cfg net (storeOn net) 1 opts.feeRate
@@ -716,7 +716,7 @@ prepareSendAll cfg storeOn choice opts = do
   for_ opts.coinType $ liftEither . checkKindOnNetwork net
   -- Before the transaction is built, not after
   for_ opts.output checkFileToWrite
-  recipients <- liftEither $ mapM (readRecipient net unit) opts.recipients
+  recipients <- liftEither $ readRecipients net unit opts.recipients
   liftEither $ checkSharing recipients
   liftEither $ checkPaidOnce net opts.repeatAddress recipients
   when (controlled && isJust opts.dustCoins) $
