@@ -62,9 +62,10 @@ questionsSpec =
     it "ask for the default network with the networks to choose from, the last after an or" $
       (defaultNetworkQuestion [btc, bch, btcTest4]).questionPrompt `shouldBe` "Default network: btc, bch or btctest4"
 
-    -- The one network shown is the only default there can be
-    it "ask for the default network with one name when one network is shown" $
-      (defaultNetworkQuestion [bch]).questionPrompt `shouldBe` "Default network: bch"
+    -- The one network shown is the only default there can be, so hw
+    -- says this in place of the question
+    it "say of the one network shown that it is the default network, in place of the question" $
+      onlyNetworkShown bch `shouldBe` "bch, the only network hw shows."
 
     it "offer bip44 and bip84 as the default type of address, bip44 first" $
       [(row.rowName, row.rowValue) | row <- defaultTypeQuestion.questionRows]

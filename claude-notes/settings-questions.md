@@ -46,6 +46,9 @@ maintainer.
   six for the default, `hw home [] ["", "", "", "", "", ""]`. With fewer, the
   input ends before the answer and nothing is written. On a terminal, each
   server is a step that waits for "Server of NET, or none [".
+- One network shown: the default network is not asked (`askOneIfSeveral`,
+  `Cli/Question.hs`), in the setup and in `setconfig`. A test then types one
+  line less and presses Enter on one menu less, or waits 60 seconds.
 - A typed prompt longer than 80 columns is wrapped, and a test that keeps the
   lines ending with `] ` loses its start: the home of `withHome` shows eight
   networks, so call `setShownNetworks home ["btc", "bch"]` first.

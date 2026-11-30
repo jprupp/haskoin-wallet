@@ -61,7 +61,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin.Wallet.Cli.Command (SetConfig (..))
 import Haskoin.Wallet.Cli.Listing (ListingOrder (..))
-import Haskoin.Wallet.Cli.Question (Asking, askEntry, askOne, askSeveral, askingHere, checking, say, startingOn)
+import Haskoin.Wallet.Cli.Question (Asking, askEntry, askOne, askOneIfSeveral, askSeveral, askingHere, checking, say, startingOn)
 import Haskoin.Wallet.Cli.Question.Settings
 import Haskoin.Wallet.Cli.Style (Style (..))
 import Haskoin.Wallet.Config
@@ -92,12 +92,15 @@ askSetConfig cfg = do
 -- The default network is asked among the networks just chosen, since it
 -- must be one hw shows. It starts on the default network of the
 -- configuration, or on the first network shown when the user just hid
--- that one.
+-- that one. With one network shown, it is not asked: that network is the
+-- default, hw says so in place of the question
+-- ('Haskoin.Wallet.Cli.Question.askOneIfSeveral'), and the key is
+-- written as any other answer is ('optionsOfAnswers').
 askSettings :: Asking -> Config -> ExceptT String IO Config
 askSettings asking cfg = do
   say asking introDoc
   shown <- askSeveral asking 1 (checking (configShownNetworks cfg) networksQuestion)
-  defaultNetwork <- askOne asking 2 (startingOn (configDefaultNetwork cfg) (defaultNetworkQuestion shown))
+  defaultNetwork <- askOneIfSeveral asking 2 onlyNetworkShown (startingOn (configDefaultNetwork cfg) (defaultNetworkQuestion shown))
   defaultType <- askOne asking 3 (startingOn (configDefaultType cfg) defaultTypeQuestion)
   unit <- askOne asking 4 (startingOn (configUnit cfg) unitQuestion)
   view <- askOne asking 5 (startingOn (configListingView cfg) listingViewQuestion)

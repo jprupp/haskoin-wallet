@@ -190,6 +190,16 @@ press Enter. The questions after them are lines to type.
 | Should `hw` keep a journal for ledger, the accounting program? | Whether `hw` keeps a [journal of your transactions](#a-journal-kept-up-to-date) up to date | `no` |
 | Which server does `hw` ask about `btc`? Then the same for each other network you chose. | The [server of that network](#a-server-for-each-network) | The public server, for a network it has. No server for the others. |
 
+With one network checked, `hw` does not ask the second question: that network
+is the only default there can be. `hw` says so in place of the question, and
+writes the network as the default in the file:
+
+```console
+2. Which network is the default?
+
+   btc, the only network hw shows.
+```
+
 The fourth question is for people who keep accounts. [ledger] is a free
 command-line accounting program. It keeps double-entry books in a text file,
 the journal. Its reports say what each account holds, what you earned and
@@ -2466,12 +2476,14 @@ terminal, the [setup](#the-setup) reads the answers to its questions from
 it, one on each line: four lines, then the server of each network that the
 first line chose. So a script that installs `hw` with two networks writes six
 lines. An empty line takes the default of its question, which is the public
-server for a network it has:
+server for a network it has. When the first line names one network, the
+setup does not ask for the default network, which is that network. The
+script then writes no line for it: four lines in all.
 
 ```console
 printf '%s\n' 'btc bch' btc bip84 yes '' none | hw   # the networks, the default network, the default type, a journal for ledger, the public server for btc, no server for bch
 printf '\n\n\n\n\n\n' | hw                          # btc and bch, btc, bip44, no journal, the public server for both
-printf '%s\n' btcreg '' '' '' http://localhost:3000/ | hw   # one network, at a server of your own
+printf '%s\n' btcreg '' '' http://localhost:3000/ | hw   # one network, which is the default: the default type, no journal, a server of your own
 ```
 
 A setup whose input ends before the last answer writes nothing.
@@ -3980,6 +3992,12 @@ many networks `hw` shows:
 | 10 and after | Which server does `hw` ask about `btc`? Then the same for each other network that `hw` shows. | `host-btc`, and the key of each network | `--host` |
 | Next | How many requests does `hw` send to a server at once? | `parallel-requests` | None |
 | Last | How many unused addresses in a row does `hw` look at? | `gap` | None |
+
+With one network shown, `hw` does not ask question 2: that network is the only
+default there can be. `hw` says so under the number 2, as the
+[setup](#set-up-hw) does, and the other questions keep their numbers. If you
+just hid the default network and left one network, that network becomes the
+default, and `hw` writes it.
 
 After the last question, `hw` writes your answers, and answers with the keys
 that it wrote. Here the file was the one of the [setup](#set-up-hw). The
@@ -10475,7 +10493,7 @@ It does not write a file of defaults without telling you.
 | Question | Key it sets | What you choose |
 |---|---|---|
 | Which networks do you work with? | `shown-networks` | One network or more, among the eight. `btc` and `bch` start checked. |
-| Which network is the default? | `default-network` | One of the networks you just chose. The default is the first of them. |
+| Which network is the default? | `default-network` | One of the networks you just chose. The default is the first of them. Not asked when you chose one network: that network is the default, and the setup says so. |
 | Which type of address is the default? | `default-type` | `bip44` or `bip84`. The default is `bip44`. |
 | Should `hw` keep a journal for ledger, the accounting program? | `journal` | `no` or `yes`. The default is `no`. |
 | Which server does `hw` ask about `btc`? Then the same for each other network you chose, in their order. | `host-btc`, and the key of each network you chose | The address of a haskoin-store, or `none`. The default is the public server for `btc`, `bch`, `btctest4` and `bchtest4`, and `none` for the other networks. |
@@ -10519,7 +10537,8 @@ Server of btc, or none [https://api.haskoin.com/btc/]
 Server of bch, or none [https://api.haskoin.com/bch/] 
 ```
 
-An empty line takes the default. An answer can be in capitals or in small
+An empty line takes the default. When you chose one network, the line of the
+default network is not asked. An answer can be in capitals or in small
 letters, and `y` and `n` answer the fourth question too. When `hw` cannot
 accept an answer, it asks the question again, three times at most. After the
 third answer it cannot accept, the setup stops and says that nothing was

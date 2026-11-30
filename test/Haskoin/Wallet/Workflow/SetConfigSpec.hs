@@ -196,12 +196,49 @@ typedSpec =
                        "13. How many unused addresses in a row does hw look at?"
                      ]
 
-    -- A hidden network has no question
+    -- A hidden network has no question. btc alone is shown, so the
+    -- default network has no line: eleven lines are typed.
     it "asks about the server of no network that is hidden" $
       withHome $ \home -> do
         setShownNetworks home ["btc"]
-        run <- hw home ["setconfig"] (replicate 12 "")
+        run <- hw home ["setconfig"] (replicate 11 "")
         filter (Text.isPrefixOf "Server of ") (Text.lines (runErr run)) `shouldBe` ["Server of btc, or none [http://127.0.0.1:1/btc/] "]
+
+    -- One network shown is the only default network there can be
+    it "has no line to type for the default network when one network is shown" $
+      withHome $ \home -> do
+        setShownNetworks home ["btc"]
+        run <- hw home ["setconfig"] (replicate 11 "")
+        take 3 (filter (Text.isSuffixOf "] ") (Text.lines (runErr run)))
+          `shouldBe` [ "Networks to show, separated by spaces [btc] ",
+                       "Default type of address: bip44 or bip84 [bip44] ",
+                       "Unit of the amounts: btc, bch, bit or sat [btc] "
+                     ]
+
+    -- The second question keeps its number and its title
+    it "says under the second question that the one network shown is the default" $
+      withHome $ \home -> do
+        setShownNetworks home ["btc"]
+        run <- hw home ["setconfig"] (replicate 11 "")
+        take 4 (dropWhile (/= "2. Which network is the default?") (Text.lines (runErr run)))
+          `shouldBe` ["2. Which network is the default?", "", "   btc, the only network hw shows.", ""]
+
+    -- btc is the default network, and the first answer shows bch alone.
+    -- Ten lines follow: seven settings, the server of bch, the requests
+    -- at once and the gap.
+    it "makes the one network that is left the default network, without a question" $
+      withHome $ \home -> do
+        _ <- hw home ["setconfig"] ("bch" : replicate 10 "")
+        (,) <$> configKeyOf home "shown-networks" <*> configKeyOf home "default-network"
+          `shouldReturn` (Just (Toml.List ["bch"]), Just "bch")
+
+    -- The file does not name the default network, which is then btc
+    it "writes the one network shown as the default network when the file does not name it" $
+      withHome $ \home -> do
+        setShownNetworks home ["btc"]
+        setDefaultNetwork home Nothing
+        _ <- hw home ["setconfig"] (replicate 11 "")
+        configKeyOf home "default-network" `shouldReturn` Just "btc"
 
     it "says before the first question what the questions are, that Enter keeps a value, and that the answers are written after the last one" $
       withHome $ \home -> do
@@ -380,13 +417,13 @@ typedSpec =
         _ <- hw home ["setconfig"] keepAll
         configKeyOf home "host-btcreg" `shouldReturn` Just "none"
 
-    -- btc alone is shown, so setconfig asks twelve questions, and none
-    -- about btcreg
+    -- btc alone is shown, so eleven lines are typed, and none about
+    -- btcreg
     it "writes no server for a hidden network that the file does not name" $
       withHome $ \home -> do
         setShownNetworks home ["btc"]
         removeConfigKey home "host-btcreg"
-        _ <- hw home ["setconfig"] (replicate 12 "")
+        _ <- hw home ["setconfig"] (replicate 11 "")
         configKeyOf home "host-btcreg" `shouldReturn` Nothing
 
     -- A file a user wrote by hand, with no key at all: btc and bch are
@@ -486,20 +523,24 @@ keyboardSpec =
         run <- atKeyboard home (menusWith 4 (down <> down <> down <> enter) <> typedLines)
         runOut run `shouldBe` "unit: sat\nWritten to " <> Text.pack (configOf home) <> "\n"
 
-    -- Down to bch and Space unchecks it. btc stays the default network.
-    it "hides the network that Space unchecks" $
+    -- Down to bch and Space unchecks it. btc stays the default network,
+    -- and is then the only network shown: its menu is not shown, so seven
+    -- menus follow the first.
+    it "hides the network that Space unchecks, and shows no menu for the default network when one network is left" $
       withHome $ \home -> do
         setShownNetworks home ["btc", "bch"]
-        _ <- atKeyboard home (menusWith 1 (down <> " " <> enter) <> typedFor ["btc"])
+        run <- atKeyboard home ([(menuShown, down <> " " <> enter)] <> replicate 7 (menuShown, enter) <> typedFor ["btc"])
+        runErr run `shouldSatisfy` Text.isInfixOf "   btc, the only network hw shows.\r\n"
         configKeyOf home "shown-networks" `shouldReturn` Just (Toml.List ["btc"])
 
-    -- btc alone is shown, so one server is asked for
+    -- btc alone is shown, so the default network has no menu, eight menus
+    -- are shown and one server is asked for
     it "takes an address typed for the server of a network, and a number typed for the gap" $
       withHome $ \home -> do
         setShownNetworks home ["btc"]
         _ <-
           atKeyboard home $
-            menus
+            replicate 8 (menuShown, enter)
               <> [ ("Server of btc, or none [", "http://localhost:3000/" <> enter),
                    ("Requests at once, from 1 to 100 [", enter),
                    ("Gap, from 1 to 1000 [", "50" <> enter)

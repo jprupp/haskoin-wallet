@@ -269,13 +269,56 @@ typedSpec =
 
     it "asks again for a default network that is none of those chosen, and takes the next answer" $
       withNewHome $ \home -> do
-        run <- hw home [] ["bch", "btc", "bch", "", "", ""]
-        runErr run `shouldSatisfy` Text.isInfixOf "Type one of bch, or nothing for bch\n"
+        run <- hw home [] ["bch btctest4", "btc", "btctest4", "", "", "", ""]
+        runErr run `shouldSatisfy` Text.isInfixOf "Type one of bch, btctest4, or nothing for bch\n"
+        configKeysOf home `shouldReturn` setUpWith ["bch", "btctest4"] "btctest4" "bip44" [publicBch, publicBtcTest4]
+
+    -- One network chosen is the only default network there can be. The
+    -- three lines after the first are the type, the journal and the server.
+    it "asks nothing about the default network when one network is chosen, and writes that network as the default" $
+      withNewHome $ \home -> do
+        _ <- hw home [] ["bch", "", "", ""]
         configKeysOf home `shouldReturn` setUpWith ["bch"] "bch" "bip44" [publicBch]
 
+    it "has no line to type for the default network when one network is chosen" $
+      withNewHome $ \home -> do
+        run <- hw home [] ["bch", "", "", ""]
+        filter (Text.isSuffixOf "] ") (Text.lines (runErr run))
+          `shouldBe` [ "Networks to show, separated by spaces [btc bch] ",
+                       "Default type of address: bip44 or bip84 [bip44] ",
+                       "Keep a journal for ledger: no or yes [no] ",
+                       "Server of bch, or none [https://api.haskoin.com/bch/] "
+                     ]
+
+    -- The second question keeps its number and its title, so the numbers
+    -- of the questions after it do not move
+    it "says under the second question that the one network chosen is the default" $
+      withNewHome $ \home -> do
+        run <- hw home [] ["bch", "", "", ""]
+        take 3 (dropWhile (/= "2. Which network is the default?") (Text.lines (runErr run)))
+          `shouldBe` ["2. Which network is the default?", "", "   bch, the only network hw shows."]
+
+    it "keeps the numbers of the questions after the second when one network is chosen" $
+      withNewHome $ \home -> do
+        run <- hw home [] ["bch", "", "", ""]
+        filter (\line -> any (`Text.isPrefixOf` line) ["1. ", "2. ", "3. ", "4. ", "5. "]) (Text.lines (runErr run))
+          `shouldBe` [ "1. Which networks do you work with?",
+                       "2. Which network is the default?",
+                       "3. Which type of address is the default?",
+                       "4. Should hw keep a journal for ledger, the accounting program?",
+                       "5. Which server does hw ask about bch?"
+                     ]
+
+    it "names the one network chosen as the default network in what it wrote" $
+      withNewHome $ \home -> do
+        run <- hw home [] ["bch", "", "", ""]
+        take 2 (drop 1 (Text.lines (runOut run))) `shouldBe` ["shown-networks : bch", "default-network: bch"]
+
+    -- btc alone is chosen in the end, so the three lines after it are
+    -- the type, the journal and the server
     it "asks again for the networks when one typed is no network, naming those there are" $
       withNewHome $ \home -> do
-        run <- hw home [] ["btc doge", "btc", "", "", "", ""]
+        run <- hw home [] ["btc doge", "btc", "", "", ""]
         unwrapped (runErr run) `shouldSatisfy` Text.isInfixOf "\"doge\" is none of btc, bch, btctest, btctest4, btcreg, bchtest3, bchtest4, bchreg "
         configKeysOf home `shouldReturn` setUpWith ["btc"] "btc" "bip44" [publicBtc]
 
@@ -288,19 +331,21 @@ typedSpec =
         unwrapped (runErr run) `shouldSatisfy` Text.isSuffixOf "\"x\" is none of btc, bch, btctest, btctest4, btcreg, bchtest3, bchtest4, bchreg. The setup stopped after three answers it could not read. Nothing was written."
         doesPathExist (home </> ".hw") `shouldReturn` False
 
-    -- Three answers out of five: one network is chosen
+    -- Two answers out of four: one network is chosen, so the default
+    -- network has no line
     it "writes nothing when the input ends before the last answer, and exits with 1" $
       withNewHome $ \home -> do
-        run <- hw home [] ["btc", "btc", "bip84"]
+        run <- hw home [] ["btc", "bip84"]
         runExit run `shouldBe` ExitFailure 1
         runErr run `shouldSatisfy` Text.isSuffixOf "Cancelled: the input ended before the answer\n"
         doesPathExist (home </> ".hw") `shouldReturn` False
 
-    -- The four first answers, and no server for btc: a server is asked
-    -- for, and hw does not take the public server without an answer
+    -- The networks, the type and the journal, and no server for btc: a
+    -- server is asked for, and hw does not take the public server without
+    -- an answer
     it "writes nothing when the input ends before the server of a network chosen" $
       withNewHome $ \home -> do
-        run <- hw home [] ["btc", "btc", "bip84", "no"]
+        run <- hw home [] ["btc", "bip84", "no"]
         runExit run `shouldBe` ExitFailure 1
         runErr run `shouldSatisfy` Text.isSuffixOf "Cancelled: the input ended before the answer\n"
         doesPathExist (home </> ".hw") `shouldReturn` False
@@ -387,7 +432,7 @@ serverSpec =
     -- The public server has no regtest chain
     it "starts on none for a network the public server does not have, and ends with the command that names its server" $
       withNewHome $ \home -> do
-        run <- hw home [] ["btcreg", "", "", "", ""]
+        run <- hw home [] ["btcreg", "", "", ""]
         configKeysOf home `shouldReturn` setUpWith ["btcreg"] "btcreg" "bip44" [("host-btcreg", "none")]
         Text.lines (runOut run)
           `shouldContain` ["btcreg has no server. To sync it, name its haskoin-store:", "  hw setconfig --host btcreg=URL"]
@@ -403,7 +448,7 @@ serverSpec =
     -- hw can send a request to a web address only
     it "is asked again when what is typed is no web address, and takes the next answer" $
       withNewHome $ \home -> do
-        run <- hw home [] ["btc", "", "", "", "localhost:3000", "http://localhost:3000/"]
+        run <- hw home [] ["btc", "", "", "localhost:3000", "http://localhost:3000/"]
         unwrapped (runErr run) `shouldSatisfy` Text.isInfixOf "Type the address of a server, which starts with http:// or https://, or none for no server"
         configKeysOf home `shouldReturn` setUpWith ["btc"] "btc" "bip44" [("host-btc", "http://localhost:3000/")]
 
@@ -497,7 +542,9 @@ keyboardSpec =
         runErr run `shouldSatisfy` Text.isInfixOf "   Up and Down move. Enter confirms.\r\n"
 
     -- Space on btc, Down, Space on bch: nothing is checked. Then Space
-    -- checks bch again, where the cursor is.
+    -- checks bch again, where the cursor is. bch alone is checked, so the
+    -- default network has no menu: two menus follow, the type and the
+    -- journal.
     it "does not take Enter with no network checked: it says to check one, and waits" $
       withNewHome $ \home -> do
         run <-
@@ -506,13 +553,20 @@ keyboardSpec =
             ( [ (menuShown, " " <> down <> " " <> enter),
                 ("Check at least one network: press Space on its row.", " " <> enter),
                 (menuShown, enter),
-                (menuShown, enter),
                 (menuShown, enter)
               ]
                 <> serversOf ["bch"]
             )
         runErr run `shouldSatisfy` Text.isInfixOf "Check at least one network: press Space on its row."
         configKeysOf home `shouldReturn` setUpWith ["bch"] "bch" "bip44" [publicBch]
+
+    -- Down to bch and Space unchecks it: btc alone is checked. Two menus
+    -- follow, the type and the journal, then the server of btc.
+    it "shows no menu for the default network when one network is checked, and says which network it is" $
+      withNewHome $ \home -> do
+        run <- atKeyboard home ([(menuShown, down <> " " <> enter), (menuShown, enter), (menuShown, enter)] <> serversOf ["btc"])
+        runErr run `shouldSatisfy` Text.isInfixOf "   btc, the only network hw shows.\r\n"
+        configKeysOf home `shouldReturn` setUpWith ["btc"] "btc" "bip44" [publicBtc]
 
     -- ESC [ n F moves the cursor up n lines, and ESC [ 0 J clears the
     -- screen from there. The checklist is 8 networks, an empty line and

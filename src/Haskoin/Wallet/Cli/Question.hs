@@ -23,7 +23,11 @@
 -- cursor, the value of an entry. Enter alone takes it. The setup starts
 -- on the defaults of hw, and setconfig on the values hw has now
 -- ('startingOn', 'checking'), so that a user who presses Enter to the
--- end changes nothing.
+-- end changes no setting.
+--
+-- A question whose rows depend on an earlier answer may be left with one
+-- row, as the default network is when one network is shown. It is then
+-- not asked: hw says its answer in its place ('askOneIfSeveral').
 --
 -- = Menus on a terminal, typed answers elsewhere
 --
@@ -59,6 +63,7 @@ module Haskoin.Wallet.Cli.Question
     say,
     askSeveral,
     askOne,
+    askOneIfSeveral,
     askEntry,
     cancelledBy,
 
@@ -185,13 +190,17 @@ say asking doc = liftIO $ case asking.askingWay of
 -- | The number and the title of a question and why it matters, above
 -- what it is answered with
 questionDoc :: Int -> Text -> Text -> Doc Style
-questionDoc number title why =
+questionDoc number title why = vsep [titledDoc number title why, mempty]
+
+-- | The number and the title of a question, above a paragraph: why the
+-- question matters, or the answer hw takes without asking
+titledDoc :: Int -> Text -> Text -> Doc Style
+titledDoc number title paragraph =
   vsep
     [ mempty,
       annotate Subheading (pretty number <> "." <+> pretty title),
       mempty,
-      indent 3 (fillSep (pretty <$> Text.words why)),
-      mempty
+      indent 3 (fillSep (pretty <$> Text.words paragraph))
     ]
 
 -- | Ask a question of which several rows can be chosen, under the number
@@ -228,6 +237,27 @@ askOne asking number question = do
       say asking (vsep (staticList question.questionRows))
       typedAnswer asking $
         askChoiceFrom question.questionCursor term ScriptLine (Text.unpack question.questionPrompt) [(typedNames question.questionRows row, row.rowValue) | row <- question.questionRows]
+
+-- | Ask a question of which one row is chosen, as 'askOne' does, when it
+-- has several rows. With one row alone, nothing is asked: that row is the
+-- answer, and hw says so under the number and the title of the question,
+-- in the sentence given for its value.
+--
+-- A question with one answer is no question. Its menu would have one
+-- row, and a typed answer could only repeat the one name of its prompt.
+-- Nor does Enter there say anything: the user agrees to a value when
+-- another one could be chosen. The number and the title stay. The
+-- questions after it then keep their numbers, and the user still learns
+-- that the setting is there, and what hw took for it.
+--
+-- A script types no line for such a question. It knows that the
+-- question has one answer, since an answer of its own left one row.
+askOneIfSeveral :: Asking -> Int -> (a -> Text) -> Question a -> ExceptT String IO a
+askOneIfSeveral asking number settled question = case question.questionRows of
+  [only] -> do
+    say asking (titledDoc number question.questionTitle (settled only.rowValue))
+    return only.rowValue
+  _ -> askOne asking number question
 
 -- | Ask a question whose answer is written, under the number given, and
 -- give the value. An empty answer keeps the value the question starts

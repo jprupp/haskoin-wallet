@@ -57,6 +57,12 @@
 -- for each network. A script knows that number, since it answers the
 -- first question.
 --
+-- With one network chosen, the default network is not asked: it can only
+-- be that network. The setup says so in place of the second question,
+-- and writes the network as the default in the file, as it writes every
+-- answer ('Haskoin.Wallet.Cli.Question.askOneIfSeveral'). A script then
+-- types three lines and the server of its one network.
+--
 -- A chosen network may end without a server: one the public server does
 -- not have, a regtest chain for instance, when the user pressed Enter.
 -- hw then asks no server about it, and the user would learn it at the
@@ -89,8 +95,8 @@ import Haskoin (Network)
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (hwLine, metavarWord, optionWord)
 import Haskoin.Wallet.Cli.PrettyPrinter.Config (keyRowsDoc)
 import Haskoin.Wallet.Cli.PrettyPrinter.NextSteps (stepsPrinter)
-import Haskoin.Wallet.Cli.Question (Asking, askEntry, askOne, askSeveral, askingHere, say)
-import Haskoin.Wallet.Cli.Question.Settings (defaultNetworkQuestion, defaultTypeQuestion, hostEntry, journalQuestion, networksQuestion)
+import Haskoin.Wallet.Cli.Question (Asking, askEntry, askOne, askOneIfSeveral, askSeveral, askingHere, say)
+import Haskoin.Wallet.Cli.Question.Settings (defaultNetworkQuestion, defaultTypeQuestion, hostEntry, journalQuestion, networksQuestion, onlyNetworkShown)
 import Haskoin.Wallet.Cli.Style (Style (..), outputOf, putDoc)
 import Haskoin.Wallet.Cli.Wrap (dieWith)
 import Haskoin.Wallet.Config
@@ -143,7 +149,8 @@ setupMain = do
 
 -- | Ask the questions, in the way given, and give what the user chose.
 -- The default network is asked among the networks just chosen, since it
--- must be one hw shows. The server of each network chosen is asked last,
+-- must be one hw shows. It is not asked when one network was chosen,
+-- which is then the default. The server of each network chosen is asked last,
 -- in the order of the networks. Its question starts on the public
 -- server of the network, which Enter takes, or on no server for a
 -- network the public server does not have.
@@ -151,7 +158,7 @@ askChoices :: Asking -> ExceptT String IO Choices
 askChoices asking = do
   say asking introDoc
   shown <- askSeveral asking 1 networksQuestion
-  defaultNetwork <- askOne asking 2 (defaultNetworkQuestion shown)
+  defaultNetwork <- askOneIfSeveral asking 2 onlyNetworkShown (defaultNetworkQuestion shown)
   defaultType <- askOne asking 3 defaultTypeQuestion
   journal <- askOne asking 4 journalQuestion
   hosts <- zipWithM (\number net -> (,) net <$> askEntry asking number (hostEntry net (publicHost net))) [5 ..] shown

@@ -21,6 +21,7 @@ module Haskoin.Wallet.Cli.Question.Settings
     networksQuestion,
     networkTitle,
     defaultNetworkQuestion,
+    onlyNetworkShown,
     defaultTypeQuestion,
 
     -- * How the answers look
@@ -100,7 +101,9 @@ networkTitle net = maybe "" (deprecated . snd) (listToMaybe [titled | titled@(na
 -- | The default network, among the networks the user just chose to
 -- show, which are given. The first of them is the default answer. hw
 -- always has a default network, so the question offers no way out of
--- one.
+-- one. With one network shown, it has one row and is not asked
+-- ('Haskoin.Wallet.Cli.Question.askOneIfSeveral'): hw says
+-- 'onlyNetworkShown' in its place.
 defaultNetworkQuestion :: [Network] -> Question Network
 defaultNetworkQuestion shown =
   Question
@@ -113,6 +116,13 @@ defaultNetworkQuestion shown =
       questionRows = [Row net (networkName net) (networkTitle net) False | net <- shown],
       questionCursor = 0
     }
+
+-- | What hw says in place of the question of the default network when
+-- one network is shown, which is given. The default network must be one
+-- hw shows, so that network is the only answer. The sentence names it
+-- and says why hw did not ask, below the title of the question.
+onlyNetworkShown :: Network -> Text
+onlyNetworkShown net = networkName net <> ", the only network hw shows."
 
 -- | The default type of address. bip44 comes first,
 -- as in a configuration that does not say ('configDefaultType').
