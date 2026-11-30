@@ -20,6 +20,7 @@ import Haskoin.Wallet.Commands.Run (runDBResponse)
 import Haskoin.Wallet.Commands.TagLock (tellingStopped)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
+import Haskoin.Wallet.Database.Contact (hasContacts)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Util
@@ -57,6 +58,14 @@ notAWalletFile =
 -- the user locked. Without options, the file holds every portfolio of
 -- every wallet, then the address book ('databaseRecords'). --wallet and
 -- --portfolio write less (@portfoliosToExport@), and no address book.
+--
+-- A database without a wallet may hold an address book, since a contact
+-- is of no wallet. The file is then the address book alone, which
+-- importwallet reads into any database: the address book moves to
+-- another computer whether or not a wallet goes with it. Such a file has
+-- no key record, which is where a file names the tags that nothing has
+-- ('databaseRecords'): it leaves them out. A lock of such a tag protects
+-- no coin in a database without a wallet.
 cmdExportWallet :: Config -> Maybe Natural -> Maybe Natural -> FilePath -> IO Response
 cmdExportWallet cfg walletM portfolioM file =
   runDBResponse cfg $ do
@@ -96,13 +105,16 @@ cmdExportWallet cfg walletM portfolioM file =
 -- So wallet0 here may be wallet1 on the computer that reads the file.
 --
 -- A wallet or a portfolio the database does not have is refused. So is
--- the export of a database without a wallet ('noWallets'), since its
--- file would be empty.
+-- the export of a database without a wallet and without a contact
+-- ('noWallets'), since its file would be empty. Without a wallet and
+-- with contacts, the portfolios are none, and the file is the address
+-- book.
 portfoliosToExport :: Maybe Natural -> Maybe Natural -> ExceptT String (DB IO) [Portfolio]
 portfoliosToExport walletM portfolioM = case (walletM, portfolioM) of
   (Nothing, Nothing) -> do
     portfolios <- lift getAllPortfolios
-    when (null portfolios) $ throwError noWallets
+    contacts <- lift hasContacts
+    when (null portfolios && not contacts) $ throwError noWallets
     return portfolios
   (Just wallet, Nothing) -> lift . walletPortfolios =<< walletNamed wallet
   (_, Just index) -> do

@@ -32,6 +32,15 @@ contacts of a transaction are in `claude-notes/transaction-view.md`.
   (`atTaggedContact`, `atContactWithTag`) and `tags` still count the tags of
   such a contact, while the views of a transaction hide it (`txInfoElsewhere`).
 
+## An address book without a wallet
+
+- A database may hold contacts and no wallet. Three places then treat it as
+  a database that holds something: `backUpLabels` (a copy unless the file
+  would be empty), `portfoliosToExport` of `exportwallet`, and the backup
+  before `restoredatabase` (`hasContacts`, `Database/Contact.hs`).
+- Its file has no key record, so `namingUnusedTags` leaves out the tags that
+  nothing has. The README says so, under `hw exportwallet`.
+
 ## Tests
 
 - A home whose wallet holds the address of a contact: `holdingContact` of
@@ -40,3 +49,6 @@ contacts of a transaction are in `claude-notes/transaction-view.md`.
 - `ResponseAddress`, `ResponseSync` and `ResponseContacts` are matched by
   position in `Workflow/TestUtils.hs`, `Workflow/TagSpec.hs`, `RegtestUtils.hs`,
   `Arbitrary.hs` and the printer specs: a new field is an edit of each.
+- A database without a wallet, in process: `inWallet dir (return ())` of
+  `CommandsSpec.hs`, or `versionedWalletIn` for `restoredatabase`. With the
+  binary: `withHome`, before `newTestPortfolio`.

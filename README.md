@@ -1949,7 +1949,9 @@ older ones. There are two kinds of copy:
   [`exportwallet`](#hw-exportwallet) writes without options. It holds every
   portfolio of every wallet, with their descriptions, the labels and the
   tags of their addresses and transactions, the coins locked with
-  [`lockcoin`](#hw-lockcoin), and the address book.
+  [`lockcoin`](#hw-lockcoin), and the address book. A database that holds
+  contacts and no wallet gets these copies too: each is the address book
+  alone.
 
 ```console
 $ ls ~/.hw/auto-backups
@@ -2024,7 +2026,8 @@ These commands make a copy of the labels: `newportfolio`, `recover`,
 `signsweep`, `send`, `sendall`, `sweep`, `broadcast`, `importtx` and
 `deletetx`. `hw` does not write a copy of the labels that is equal to the
 newest one. So a
-command that changes nothing pushes out no older copy.
+command that changes nothing pushes out no older copy. Nor does `hw` write a
+copy that would be empty, of a database with no wallet and no contact.
 
 A command that fails makes no copy. `hw` prints nothing when it makes a copy.
 When it cannot make one, it warns on stderr, and the command itself is still
@@ -3250,6 +3253,13 @@ again from the file shows each contact with the date it had. A file
 narrowed with `--wallet` or `--portfolio` leaves the address book out, since
 such a file is made to show less than the whole database.
 
+`exportwallet` needs no wallet. In a database that holds contacts and no
+wallet, the file is the address book alone, and `importwallet` reads it into
+any database. So you can copy an address book to another computer before
+either computer has a wallet. A database with no wallet and no contact has
+nothing to write, and `exportwallet` is refused there: `There is no wallet
+yet: newportfolio makes one, and recover or importwallet bring one back`.
+
 Another wallet ignores the keys that `hw` adds, and still reads the label.
 This is why `hw` does not write the tags into the label itself, after a sign:
 that would change the label the other wallet shows. `hw` writes the colour on
@@ -3279,7 +3289,10 @@ later.
 > - **A tag that nothing has is written in a file of the whole database
 >   only.** Such a file holds every tag that [`tags`](#hw-tags) lists, also
 >   one shown as `not used`. A file of one wallet or of one portfolio holds
->   the tags that its addresses and its transactions have, and no other.
+>   the tags that its addresses and its transactions have, and no other. Nor
+>   does the file of an address book alone, from a database without a wallet:
+>   it has no key record to name such a tag. A lock of that tag protects no
+>   coin there, and you set it again with [`tag`](#hw-tag).
 > - **The tags of a pending transaction are written once it is signed,** as
 >   its label is.
 
@@ -8427,7 +8440,9 @@ hw show ADDRESS
 >   shown with the words `address book` after its address in a transaction.
 >   [`contacts`](#hw-contacts) lists it after the contacts that have a label.
 > - **`newcontact` needs no portfolio.** It works in a database without a
->   wallet, and whichever portfolio is active.
+>   wallet, and whichever portfolio is active. `hw` copies the address book
+>   of such a database after each change, and
+>   [`exportwallet`](#hw-exportwallet) writes it, as for any other.
 > - **An address the wallet has not given out yet is not known as its own.**
 >   `hw` knows an address of a portfolio once `receive` gave it out or a
 >   `sync` found it used. So `newcontact` accepts an address that the
@@ -8620,6 +8635,9 @@ brings the contact back.
 > - **The copy to restore from is not the newest.** `deletecontact` makes a
 >   copy too, without the contact. Take the one before it, and check it first
 >   with [`show FILE`](#hw-show), which lists the address book of the file.
+>   One case differs. After you delete the last contact of a database without
+>   a wallet, `hw` makes no copy, since its file would be empty. The newest
+>   copy is then the one that holds the contact.
 
 ### Sweeps
 
@@ -9279,8 +9297,8 @@ hw sync                                     # bring its history up to date
 
 `restoredatabase` replaces the whole database. Everything the copy holds
 comes back: the wallets, their portfolios, the addresses, the labels, the
-tags, the coins, the transactions, the pending transactions and the active
-portfolio. Everything that the database holds and the copy does not is lost,
+tags, the address book, the coins, the transactions, the pending
+transactions and the active portfolio. Everything that the database holds and the copy does not is lost,
 such as a wallet you created after you made the copy. So `restoredatabase`
 asks first, and says what the database and the copy hold:
 
@@ -9314,11 +9332,18 @@ before the restore stays the newest copy in `~/.hw/auto-backups` until the
 next command that makes one.
 
 `--yes` answers the question in advance, for [scripts](#scripts). A database
-without a wallet has nothing to lose, so `hw` asks nothing and makes no
-backup of it. That is the case when you restore on a new computer. `hw` then
-makes no copy at all, and `~/.hw/auto-backups` stays empty until the next
-command that makes a copy. To have a copy on the new computer at once, run
-[`backup`](#hw-backup) after the restore.
+without a wallet and without a contact has nothing to lose, so `hw` asks
+nothing and makes no backup of it. That is the case when you restore on a new
+computer. `hw` then makes no copy at all, and `~/.hw/auto-backups` stays
+empty until the next command that makes a copy. To have a copy on the new
+computer at once, run [`backup`](#hw-backup) after the restore.
+
+A database that holds contacts and no wallet has its
+[address book](#the-address-book) to lose, which the restore replaces with
+that of the copy. `hw` asks nothing there either, and backs up the database
+and its labels first, as above. The answer names the two files, and
+[`importwallet`](#hw-importwallet) with the file of the labels brings the
+contacts back.
 
 The copy holds the history as its last sync left it, so run
 [`sync`](#hw-sync) afterwards. The settings in `~/.hw/config.toml` are not

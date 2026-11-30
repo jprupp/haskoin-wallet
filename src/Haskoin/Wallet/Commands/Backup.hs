@@ -53,6 +53,7 @@ import Haskoin.Wallet.Commands.Run (afterCommand, runDBResponse, runDBResponseOn
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Backup (CopyStamp (..), autoBackupRetention, backupsShown, copyDatabase, rollBackup, rollDatabaseCopy, rollLabelCopy, userBackup)
+import Haskoin.Wallet.Database.Contact (hasContacts)
 import Haskoin.Wallet.Database.Failure (databaseDamage, setDamagedAside)
 import Haskoin.Wallet.Database.File (DatabaseShown (..), WalletShown (..), databaseHeaderLength, databaseToRestore, heldNow, startsDatabase)
 import Haskoin.Wallet.Database.Migration (createDatabase, latestDatabaseVersion)
@@ -85,10 +86,10 @@ import System.Directory (canonicalizePath)
 --
 -- The answer tells, whether or not the copy before was made. With the
 -- copies of the database turned off, no copy is made before. Nor is one
--- when restoredatabase replaces a database without a wallet, which has
--- nothing to lose. No copy follows then either: the rule stays one
--- sentence, and the next command that changes the wallets or the labels
--- makes a copy.
+-- when restoredatabase replaces a database without a wallet and without
+-- a contact, which has nothing to lose. No copy follows then either: the
+-- rule stays one sentence, and the next command that changes the wallets
+-- or the labels makes a copy.
 backsUpBefore :: Response -> Bool
 backsUpBefore = \case
   ResponseDeleted {} -> True
@@ -340,9 +341,13 @@ changesLabels = \case
 -- done, in a transaction of its own, so that the copy holds the wallet
 -- as the command left it, and its name the counts of that database.
 --
--- A database without a wallet writes no copy. Its file would be empty,
--- as exportwallet refuses to write it, and it would push out a copy that
--- still holds a wallet.
+-- A database without a wallet and without a contact writes no copy. Its
+-- file would be empty, as exportwallet refuses to write it, and it would
+-- push out a copy that still holds something. So the newest copy still
+-- holds the last contact of an address book after its deletion, and
+-- brings it back. An address book without a wallet is copied as any
+-- other: a contact is of no wallet, and its copy is all that brings it
+-- back.
 --
 -- A send or a sendall that signed its transaction and could not send it
 -- answers with an error, so no copy follows. Its transaction is kept with its label
@@ -352,9 +357,8 @@ backUpLabels :: Config -> IO ()
 backUpLabels cfg =
   automaticCopy "The labels were not backed up." cfg $ do
     let database = databaseFile cfg
-    portfolios <- lift getAllPortfolios
-    unless (null portfolios) $ do
-      records <- databaseRecords portfolios
+    records <- databaseRecords =<< lift getAllPortfolios
+    unless (null records) $ do
       stamp <- copyStampNow
       void . liftEitherIO $ rollLabelCopy autoBackupRetention database stamp (encodeUtf8 (recordsText records))
 
@@ -370,8 +374,9 @@ backUpLabels cfg =
 --
 -- The labels go with the copy because a copy of the database only reads
 -- in an hw of its format, and the labels in importwallet of any hw to
--- come, and in other wallets. A database with no wallet has an empty file
--- of labels, which keeps the two files of every backup together.
+-- come, and in other wallets. A database with no wallet and no contact
+-- has an empty file of labels, which keeps the two files of every backup
+-- together.
 --
 -- The copy, its name and its labels are read in one transaction, which
 -- holds the database: they agree with each other. A copy to a file of the
@@ -415,13 +420,19 @@ cmdShowBackups cfg =
 -- restore, and a failure leaves the database as it was.
 --
 -- * The user is asked, with what the database holds and what the copy
---   holds, unless --yes. A database without a wallet has nothing to
---   lose, so nothing is asked then. That is the restore on a new
---   computer.
+--   holds, unless --yes. Nothing is asked of a database without a
+--   wallet. That is the restore on a new computer, which has nothing to
+--   lose.
 --
 -- * The database is copied into auto-backups with its labels
---   ('backUpBeforeLosing'), unless it holds no wallet. A restore of the
---   wrong copy is then undone by a restore of that one.
+--   ('backUpBeforeLosing'), unless it holds no wallet and no contact. A
+--   restore of the wrong copy is then undone by a restore of that one.
+--   A database without a wallet may hold an address book
+--   ('hasContacts'). The restore replaces it too, so it is copied first
+--   like a wallet. The question counts wallets and portfolios, and has
+--   nothing to say of a database without them: the backup alone keeps
+--   the address book, as the file kept aside does for a damaged
+--   database.
 --
 -- * The rows of the copy go in.
 --
@@ -466,7 +477,8 @@ cmdRestoreDatabase cfg file yes = do
       when (holdsWallet && not yes) $ do
         agreed <- askYes terminal (ScriptOption "--yes") (replaceQuestion current copy)
         unless agreed $ throwError "The database was not restored"
-      backup <- if holdsWallet then backUpBeforeLosing cfg "Nothing was restored" else return Nothing
+      holdsContact <- lift hasContacts
+      backup <- if holdsWallet || holdsContact then backUpBeforeLosing cfg "Nothing was restored" else return Nothing
       withExceptT (("The SQLite database " <> file <> " cannot be restored: ") <>) replaceRowsFromAttached
       restored <- heldNow
       return $ ResponseRestored file restored backup movedM

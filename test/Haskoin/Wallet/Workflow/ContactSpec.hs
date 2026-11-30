@@ -35,6 +35,7 @@ import Haskoin.Wallet.Tags (ShownTag (..), colorName, tagText)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Util (addrToString)
 import Haskoin.Wallet.Workflow.TestUtils
+import System.Directory (listDirectory)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import Test.Hspec
@@ -892,6 +893,29 @@ walletFileSpec =
         case listed of
           ResponseTags [use] -> (tagText (shownTag use.tagUseTag), colorName <$> shownTagColor use.tagUseTag, use.tagUseContacts) `shouldBe` ("rent", Just "yellow", 1)
           other -> expectationFailure (show other)
+
+    -- Neither home has a wallet: the address book is all that moves
+    it "is written by exportwallet in a home without a wallet, and put back by importwallet in another one" $
+      withHome $ \home -> withHome $ \fresh -> do
+        _ <- answer home ["newcontact", landlord, "Landlord", "--tag", "rent"] []
+        _ <- answer home ["exportwallet", home </> "book.jsonl"] []
+        _ <- answer fresh ["importwallet", home </> "book.jsonl"] []
+        (contactOf <$> hwJson fresh ["show", landlord] [])
+          `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord", ["rent"])
+
+    -- The home has no wallet. hw copied the address book after
+    -- newcontact, and made no copy after the deletion, of an address book
+    -- with nothing in it.
+    it "comes back from the copy hw made before the deletion, in a home without a wallet" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", landlord, "Landlord"] []
+        _ <- answer home ["deletecontact", landlord, "--yes"] []
+        let backups = home </> ".hw" </> "auto-backups"
+        copies <- listDirectory backups
+        case copies of
+          [copy] -> void (answer home ["importwallet", backups </> copy] [])
+          other -> expectationFailure ("Not one copy: " <> show other)
+        (listedOf <$> hwJson home ["contacts"] []) `shouldReturn` Right [("btc", ["Landlord"])]
 
     -- One line of the file: an addr record without an origin, marked as
     -- a contact, which ends with the date the contact was added, the

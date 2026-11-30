@@ -63,6 +63,7 @@ module Haskoin.Wallet.Database.Contact
     untagContact,
 
     -- * Reading the address book
+    hasContacts,
     networkContacts,
     contactsAmong,
 
@@ -87,7 +88,7 @@ import Data.List (sortOn)
 import Data.List.Split (chunksOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (catMaybes)
+import Data.Maybe (catMaybes, isJust)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -237,6 +238,13 @@ shownContact tags row =
       contactTags = tags,
       contactCreated = dBContactCreated row
     }
+
+-- | Whether the address book holds a contact, on any network. A database
+-- without a wallet may hold contacts, since a contact is of no wallet.
+-- What is done for a database that holds something asks this too:
+-- exportwallet writes its file, and restoredatabase backs it up first.
+hasContacts :: (MonadUnliftIO m) => DB m Bool
+hasContacts = isJust <$> P.selectFirst ([] :: [P.Filter DBContact]) []
 
 -- | The contacts of a network, in the order contacts lists them
 -- ('contactOrder'): by label, then by address. With a filter of tags,

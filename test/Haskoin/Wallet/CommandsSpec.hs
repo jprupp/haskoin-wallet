@@ -33,6 +33,7 @@ import Haskoin.Wallet.Database (DB, DBAddress (..))
 import Haskoin.Wallet.Database.Account (PortfolioView (..))
 import Haskoin.Wallet.Database.Address (genExtAddress)
 import Haskoin.Wallet.Database.Coin (refreshCoins)
+import Haskoin.Wallet.Database.Contact (addContactDated)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.File (DatabaseShown (..), WalletShown (..))
 import Haskoin.Wallet.Keys (AccountKind (..))
@@ -47,6 +48,7 @@ spec :: Spec
 spec = do
   switchSpec
   exportingSpec
+  exportingBookSpec
   workingSpec
   coinControlSpec
   deletingSpec
@@ -168,6 +170,34 @@ exportingSpec =
         hwAnswer wallet ["exportwallet", file, "--portfolio", "0"] `shouldReturn` ResponseFile file
         written <- readFile file
         ("bc560f95" `isInfixOf` written, "4435aa1c" `isInfixOf` written) `shouldBe` (False, True)
+
+-- The address book is of no wallet, so a database may hold contacts
+-- before its first wallet, or after its last one
+exportingBookSpec :: Spec
+exportingBookSpec =
+  describe "The command exportwallet in a database without a wallet" $ do
+    -- The file is the one record of the contact, added at fixtureTime,
+    -- 1 Nov 2023 at 00:00:00 UTC
+    it "writes the address book alone, a record for each contact" $
+      inScratchDirectory $ \dir -> do
+        book <- inWallet dir (addContactDated btc (otherAddr 0) "Landlord" fixtureTime)
+        let file = dir </> "book.jsonl"
+        hwAnswer book ["exportwallet", file] `shouldReturn` ResponseFile file
+        readFile file
+          `shouldReturn` "{\"type\":\"addr\",\"ref\":\"1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU\",\"label\":\"Landlord\",\"network\":\"btc\",\"contact\":true,\"added\":\"2023-11-01T00:00:00Z\"}\n"
+
+    -- The file would be empty
+    it "is refused when the database holds no contact either, with how to make a wallet" $
+      inScratchDirectory $ \dir -> do
+        empty <- inWallet dir (return ())
+        hwAnswer empty ["exportwallet", dir </> "book.jsonl"]
+          `shouldReturn` ResponseError "There is no wallet yet: newportfolio makes one, and recover or importwallet bring one back"
+
+    it "writes no file when it is refused" $
+      inScratchDirectory $ \dir -> do
+        empty <- inWallet dir (return ())
+        _ <- hwAnswer empty ["exportwallet", dir </> "book.jsonl"]
+        listDirectory dir `shouldReturn` ["portfolios.sqlite"]
 
 {- The commands that work in the active portfolio -}
 
@@ -436,6 +466,41 @@ labelCopiesSpec =
         _ <- hwAnswer wallet ["newcontact", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord"]
         _ <- hwAnswer wallet ["deletecontact", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "--yes"]
         map ("1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" `isInfixOf`) <$> labelCopiesIn dir `shouldReturn` [True, False]
+
+    -- The address book is all the database holds, so the contact is the
+    -- one line of the copy
+    it "are made after newcontact in a database without a wallet, and hold the contact it added" $
+      inScratchDirectory $ \dir -> do
+        book <- inWallet dir (return ())
+        _ <- hwAnswer book ["newcontact", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord"]
+        map ("{\"type\":\"addr\",\"ref\":\"1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU\",\"label\":\"Landlord\",\"network\":\"btc\",\"contact\":true,\"added\":\"" `isPrefixOf`) <$> labelCopiesIn dir
+          `shouldReturn` [True]
+
+    it "say in their name that the database holds no wallet and no portfolio" $
+      inScratchDirectory $ \dir -> do
+        book <- inWallet dir (return ())
+        _ <- hwAnswer book ["newcontact", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord"]
+        map countsOf <$> copyNamesIn ".jsonl" dir `shouldReturn` ["-wallets-0-portfolios-0.jsonl"]
+
+    -- One copy after each command: the landlord, then the landlord and
+    -- the dentist, then the landlord, who is left
+    it "are made after deletecontact in a database without a wallet, and hold the contacts left" $
+      inScratchDirectory $ \dir -> do
+        book <- inWallet dir (return ())
+        _ <- hwAnswer book ["newcontact", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord"]
+        _ <- hwAnswer book ["newcontact", "1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ", "Dentist"]
+        _ <- hwAnswer book ["deletecontact", "1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ", "--yes"]
+        map (\copy -> ("\"Landlord\"" `isInfixOf` copy, "\"Dentist\"" `isInfixOf` copy)) <$> labelCopiesIn dir
+          `shouldReturn` [(True, False), (True, True), (True, False)]
+
+    -- The copy after the deletion would be an empty file. The one made
+    -- before is the copy that brings the contact back.
+    it "are not made when the last contact of a database without a wallet is deleted, and the copy made before still holds it" $
+      inScratchDirectory $ \dir -> do
+        book <- inWallet dir (return ())
+        _ <- hwAnswer book ["newcontact", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord"]
+        _ <- hwAnswer book ["deletecontact", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "--yes"]
+        map ("\"Landlord\"" `isInfixOf`) <$> labelCopiesIn dir `shouldReturn` [True]
 
     -- The time in the name changes from run to run: the test looks at
     -- what comes after it
@@ -733,6 +798,21 @@ restoreSpec =
         createDirectory (dir </> "new")
         new <- versionedWalletIn (dir </> "new") (return ())
         backupMadeBy <$> hwAnswer new ["restoredatabase", copy, "--yes"] `shouldReturn` Right Nothing
+
+    -- The database has no wallet, and an address book to lose, which the
+    -- copy lacks
+    it "backs up first a database that holds a contact and no wallet, with the contact" $
+      inScratchDirectory $ \dir -> do
+        wallet <- versionedWalletIn dir testPortfolio
+        copy <- copyOf wallet dir
+        createDirectory (dir </> "book")
+        book <- versionedWalletIn (dir </> "book") (addContactDated btc (otherAddr 0) "Landlord" fixtureTime)
+        made <- backupMadeBy <$> hwAnswer book ["restoredatabase", copy, "--yes"]
+        case made of
+          Right (Just (_, labels)) ->
+            readFile labels
+              `shouldReturn` "{\"type\":\"addr\",\"ref\":\"1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU\",\"label\":\"Landlord\",\"network\":\"btc\",\"contact\":true,\"added\":\"2023-11-01T00:00:00Z\"}\n"
+          other -> expectationFailure ("No backup: " <> show other)
 
     it "makes no backup when the configuration sets autobackup-database to false" $
       inScratchDirectory $ \dir -> do
