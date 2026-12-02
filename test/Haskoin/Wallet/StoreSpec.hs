@@ -357,6 +357,16 @@ healthSpec = do
           storeOn <- webStores (storesAt (cs url))
           runExceptT (storeHealth (storeOn btcTest4)) `shouldReturn` Right ()
 
+    -- The same store, just started: it has not yet read the mempool of
+    -- its node, its one source
+    it "of the web store refuses a store whose JSON says that it is still loading its mempool, with when to try again" $
+      withServerAnswering
+        [r|{"blocks":{"blocks":160880,"diff":0,"headers":160880,"max":3,"ok":true},"last-block":{"age":335,"max":14400,"ok":true},"last-tx":{"age":1,"max":1800,"ok":true},"net":"btctest4","ok":true,"peers":{"count":5,"min":1,"ok":true},"pending-txs":{"count":0,"max":10000,"ok":true},"database":{"background-errors":0,"delayed-write-rate":0,"immutable-memtables":0,"live-data-bytes":11208732114,"ok":true,"pending-compaction-bytes":0,"running-compactions":0,"running-flushes":0,"size-bytes":11840220544,"text":"RocksDB writes at full speed. Its files hold 11.8 GB, 11.2 GB of them live data. Nothing waits to be compacted or flushed.","writes":"flowing"},"redis":{"ok":true,"text":"Redis answers."},"mempool":{"sources":1,"dirty":false,"known":0,"held":0,"sync":"syncing","text":"The store has 1 source to read a whole mempool from again, which it does when it may have missed a transaction. Its mempool is still syncing: it has not yet taken in all that its nodes have, and shows fewer unconfirmed transactions than its node until it has."},"time":"2026-11-12 16:54:00 UTC","version":"2.0.0"}|]
+        $ \_ url -> do
+          storeOn <- webStores (storesAt (cs url))
+          runExceptT (storeHealth (storeOn btcTest4))
+            `shouldReturn` Left (Unhealthy ("The store at " <> url <> " is still loading its unconfirmed transactions. Try again in a few minutes"))
+
     -- The addresses of btctest and of btctest4 are the same, so this
     -- store would answer about the addresses of a wallet on btctest
     it "of the web store refuses a store that says it serves another network than the one asked" $
@@ -493,6 +503,36 @@ healthSpec = do
     it "gives every reason when the store fails several checks" $
       said (report (Store.BlockHealth 800006 800000 3) blockNow txNow noneWaiting (Store.CountHealth 0 1))
         `shouldBe` "The store at https://api.haskoin.com/ says it is not healthy: its index is 6 blocks behind the chain it knows, and it has no peer"
+
+    -- A store returns fewer unconfirmed transactions than its nodes have
+    -- until it has read the mempool of each of them. hw waits for it.
+    describe "and a store that is still loading the mempool of its nodes" $ do
+      -- One source, nothing missed, nothing on its way, and not read yet
+      let mempoolIn state = Just (Store.MempoolHealth 1 False 0 0 state)
+          refusal = storeRefusal "https://api.haskoin.com/"
+
+      it "refuses a healthy store whose mempool is still loading, and says to try again in a few minutes" $
+        refusal (report atHeaders blockNow txNow noneWaiting eightPeers) {Store.mempool = mempoolIn Store.MempoolSyncing}
+          `shouldBe` Just "The store at https://api.haskoin.com/ is still loading its unconfirmed transactions. Try again in a few minutes"
+
+      it "takes a healthy store that has the mempool of its nodes" $
+        refusal (report atHeaders blockNow txNow noneWaiting eightPeers) {Store.mempool = mempoolIn Store.MempoolSynced}
+          `shouldBe` Nothing
+
+      -- Such a store has no node of its operator to read a whole mempool
+      -- from, and stays so for as long as it runs
+      it "takes a healthy store that cannot tell how its mempool stands" $
+        refusal (report atHeaders blockNow txNow noneWaiting eightPeers) {Store.mempool = Just (Store.MempoolHealth 0 False 0 0 Store.MempoolUnknown)}
+          `shouldBe` Nothing
+
+      it "takes a healthy store whose report says nothing of its mempool" $
+        refusal (report atHeaders blockNow txNow noneWaiting eightPeers) {Store.mempool = Nothing}
+          `shouldBe` Nothing
+
+      -- What to wait for is the peer: the mempool comes after it
+      it "gives only the reasons of a store that is not well and is still loading its mempool" $
+        refusal (report atHeaders blockNow txNow noneWaiting (Store.CountHealth 0 1)) {Store.mempool = mempoolIn Store.MempoolSyncing}
+          `shouldBe` Just "The store at https://api.haskoin.com/ says it is not healthy: it has no peer"
 
   describe "The health checks of the stores of several networks" $ do
     -- btc is up, btctest has no server, and the store of bch is down

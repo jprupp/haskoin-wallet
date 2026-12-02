@@ -122,8 +122,9 @@ data HealthFailure
     NoServer !String
   | -- | The server was reached, and the store of the network answers
     -- with an error, does not answer in time, sends an answer hw cannot
-    -- read, reports that it is not well, is not there at all, or is the
-    -- store of another network. The message says which.
+    -- read, reports that it is not well or that it is still loading the
+    -- unconfirmed transactions of its nodes, is not there at all, or is
+    -- the store of another network. The message says which.
     Unhealthy !String
   | -- | hw could not reach the server of the store at the address given:
     -- the connection failed or timed out, or its TLS handshake failed
@@ -160,14 +161,21 @@ checkHealth = withExceptT healthMessage . storeHealth
 -- that may have missed a transaction, answers every request rightly from
 -- what it has, and is well: it lists a transaction that it missed once a
 -- block has it. A store whose peers are all strangers on Bitcoin is in
--- that state for good.
+-- that state for good. One state of its mempool still keeps hw away from
+-- a healthy store for a while ('storeRefusal').
+--
+-- The warnings of the report are for the operator of the store, on how
+-- it is set up, such as a node given with its RPC and without its ZeroMQ
+-- socket. hw neither counts them nor shows them: a user of hw cannot act
+-- on them.
 storeIsWell :: Store.HealthCheck -> Bool
 storeIsWell health = Store.isOK health && health.redis /= Just False
 
 -- | The message of a store that answers its health check and is not well
 -- ('storeIsWell'), with each reason its report gives: one for each of the
 -- five checks that decide it. What the report says of transactions and
--- of the mempool of its nodes decides nothing, and is no reason here. hw
+-- of the mempool of its nodes decides nothing, and is no reason here: a
+-- mempool still loading has a message of its own ('storeRefusal'). hw
 -- said "The indexer health check has failed" before, whatever the
 -- reason, and the user could not tell a store that lost its node from one
 -- that is catching up, which only needs a moment.
@@ -202,6 +210,36 @@ unhealthyStore host health =
     counted :: Integer -> String -> String
     counted 1 what = "1 " <> what
     counted n what = show n <> " " <> what <> "s"
+
+-- | Why a store that answers its health check cannot serve hw, if it
+-- cannot: it is not well ('unhealthyStore'), or it is still loading the
+-- unconfirmed transactions of its nodes ('mempoolLoading'). A store that
+-- is not well gets that message alone, since it says what to wait for.
+storeRefusal :: Text -> Store.HealthCheck -> Maybe String
+storeRefusal host health
+  | not (storeIsWell health) = Just (unhealthyStore host health)
+  | mempoolLoading health = Just ("The store at " <> cs host <> " is still loading its unconfirmed transactions. Try again in a few minutes")
+  | otherwise = Nothing
+
+-- | Whether a store says that it has not yet taken in the mempool of each
+-- node of its operator: from its start, or from a loss of its mempool, as
+-- after a reorganisation it cannot follow block by block, until each of
+-- those nodes has had some twenty seconds to answer. haskoin-store 2.0.0
+-- has no option for that time. It
+-- returns fewer unconfirmed transactions than its nodes have until then.
+-- A sync would take a transaction of the wallet that the store does not
+-- return for one that left the network, and mark it dead
+-- ('Haskoin.Wallet.Sync.deadTransactions'), and the store may list the
+-- coins it spends as unspent. So every command that asks the store about
+-- its chain waits for it, as for a store that is not well: the wait is
+-- short, and the alternative is a balance that is wrong until the next
+-- sync.
+--
+-- A store that cannot tell (@MempoolUnknown@), having no node of its
+-- operator to read a whole mempool from, is taken: it stays so for as
+-- long as it runs. So is a report without the mempool.
+mempoolLoading :: Store.HealthCheck -> Bool
+mempoolLoading health = ((.sync) <$> health.mempool) == Just Store.MempoolSyncing
 
 -- | A number of seconds in round words, by the largest unit that gives a
 -- whole count of at least two: "45 seconds", "30 minutes", "4 hours",
@@ -757,8 +795,7 @@ webStore connections net host =
             -- another network says nothing of this one
             unless (health.network == net.name) $
               throwError (Unhealthy (otherNetworkStore host net health.network))
-            unless (storeIsWell health) $
-              throwError (Unhealthy (unhealthyStore host health)),
+            forM_ (storeRefusal host health) (throwError . Unhealthy),
       storeBestBlock = call (GetBlockBest (NoTx True)),
       storeBlocksAtHeights = \heights ->
         serial <$> call (GetBlockHeights (HeightsParam (fromIntegral <$> heights)) (NoTx True)),

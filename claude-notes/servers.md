@@ -13,9 +13,10 @@ tests of all this. The memory `host-per-network` has the decisions.
 - `webStores` (`Store.hs`) gives a network without a server a store that
   fails every question with `noServer`, so a command on one network needs no
   check of its own. `servedNetworks` sorts networks into up, down and none.
-- hw checks the network of a store in the health question of `webStore`, and
-  only `sync` and `recover` ask it. A command on one network (`fees`, `send`)
-  does not learn that its store has another network.
+- The health question of `webStore` checks the network of the store, then
+  `storeRefusal` (`Store.hs`): a store not well, or whose mempool is still
+  loading. `sync`, `recover`, `send`, `broadcast` and the sweeps ask it
+  (`checkHealth`). `fees` does not, and never learns its store's network.
 - A message names the address as the file has it, with its path: `The store
   at http://localhost:3000/btc/`.
 - A server that cannot be reached is not asked again for its other networks.
@@ -33,5 +34,9 @@ tests of all this. The memory `host-per-network` has the decisions.
 - Regtest: `withHomeOn` names the proxy of the container for btcreg and
   bchreg, and `none` for the six others. `storeOf chains chain` is the address
   that a message names.
+- A health answer of your own: `withServerAnswering` with its JSON, which
+  answers every question (`StoreSpec`, `Workflow/CommandLineSpec`). The fake
+  store reports no mempool, which is taken. `waitSynced` of `RegtestUtils.hs`
+  waits for a loading mempool too: some 20 s after a store starts or refills.
 - `regtest/rootfs/usr/local/bin/hw-home` writes the two regtest keys for the
   hw inside the image. It is part of the recipe: `regtest/build.sh services`.

@@ -170,7 +170,7 @@ Run each command below after `podman exec hw-regtest`.
 | `btc-cli ...`, `bch-cli ...` | `bitcoin-cli` of each node |
 | `regtest-ctl status` | a line for each service and each chain |
 | `regtest-ctl mine btc 101` | mines blocks, then waits for the store |
-| `regtest-ctl wait-synced [btc\|bch]` | waits until the store has the best block and the mempool of its node |
+| `regtest-ctl wait-synced [btc\|bch]` | waits until the store has the best block and the mempool of its node, and has loaded its mempool |
 | `regtest-ctl stop\|start\|kill\|restart SERVICE` | takes a service down, or brings it back |
 | `regtest-ctl restart-node btc\|bch` | starts a node again, with the options of the environment, and waits for its store |
 | `regtest-ctl forget-mempool btc\|bch` | makes a node forget its mempool |
@@ -200,7 +200,10 @@ them too.
 - **Wait for the store after every change of the chain.** The store learns
   of a block or a transaction a moment after its node. `regtest-ctl
   wait-synced` waits until the store has the best block and the mempool of
-  its node, and says it is healthy. `regtest-ctl mine` does so by itself.
+  its node, says it is healthy, and no longer says that its mempool is
+  still loading, which `hw` refuses: some twenty seconds after the store
+  starts, or after its mempool is emptied. `regtest-ctl mine` waits by
+  itself.
 - **A chain that replaces another must be longer.** A node keeps the chain
   it saw first until another one has more work, and so does the store. After
   `invalidateblock` takes N blocks off, mine at least N+1. With N blocks,

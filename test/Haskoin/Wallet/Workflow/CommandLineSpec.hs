@@ -1,6 +1,7 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE QuasiQuotes #-}
 
 -- | The command line of hw as the user meets it: the help, the version,
 -- a command line hw cannot parse, among them the commands and options
@@ -32,6 +33,7 @@ import System.Directory (createDirectory, createDirectoryLink, doesDirectoryExis
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import Test.Hspec
+import Text.RawString.QQ (r)
 import UnliftIO.Async (async, wait)
 
 spec :: Spec
@@ -1420,6 +1422,16 @@ commandLineSpec = do
         newTestPortfolio home
         failed <- errorOf <$> hwJson home ["sync"] []
         failed `shouldSatisfy` either (const False) (Text.isPrefixOf ("The store at " <> Text.pack url <> "btc/ gave an answer hw could not read: "))
+
+    -- The server answers every question with the health check of a
+    -- healthy store of btc that has not yet read the mempool of its node
+    it "refuses to sync with a store that is still loading its unconfirmed transactions, and says to try again in a few minutes" $
+      withServerAnswering
+        [r|{"blocks":{"blocks":160880,"diff":0,"headers":160880,"max":3,"ok":true},"last-block":{"age":335,"max":14400,"ok":true},"last-tx":{"age":1,"max":1800,"ok":true},"net":"btc","ok":true,"peers":{"count":5,"min":1,"ok":true},"pending-txs":{"count":0,"max":10000,"ok":true},"mempool":{"sources":1,"dirty":false,"known":0,"held":0,"sync":"syncing"},"time":"2026-11-12 16:54:00 UTC","version":"2.0.0"}|]
+        $ \home url -> do
+          newTestPortfolio home
+          (errorOf <$> hwJson home ["sync", "--network", "btc"] [])
+            `shouldReturn` Right (Text.pack ("The store at " <> url <> "btc/ is still loading its unconfirmed transactions. Try again in a few minutes"))
 
     -- 64 MiB is 67108864 bytes. The web client read a body in full: a
     -- store sending one without end filled the memory in seconds.

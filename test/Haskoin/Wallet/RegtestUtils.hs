@@ -797,8 +797,11 @@ resetClock chains chain = do
   forM_ (lookup chain times) $ setClock chains chain
 
 -- | Wait until the store of a chain has the best block of its node, has
--- every transaction of the mempool of its node, and says it is healthy:
--- a minute at most.
+-- every transaction of the mempool of its node, says it is healthy, and
+-- no longer says that its mempool is still loading, which hw waits for
+-- ('Haskoin.Wallet.Store.mempoolLoading'): a minute at most. A store
+-- says so for some twenty seconds after it starts, or after its mempool
+-- is emptied.
 --
 -- After blocks were taken off a chain, this waits a second for the store
 -- to settle: it moves to the new chain a moment after its node. A node
@@ -836,6 +839,7 @@ waitSynced chains chain = do
         ["its best block is " <> maybe "unknown" show (field "hash" =<< storeBest) <> " and the node has " <> Text.unpack best <> "." | (field "hash" =<< storeBest) /= Just (Json.String best)]
           <> ["its mempool lacks " <> Text.unpack (Text.intercalate ", " missing) <> "." | not (null missing)]
           <> ["its health check says " <> maybe "nothing" (show . Json.encode) health <> "." | (field "ok" =<< health) /= Just (Json.Bool True)]
+          <> ["its mempool is still loading." | (field "sync" =<< field "mempool" =<< health) == Just (Json.String "syncing")]
     -- Nothing while the store does not answer, as when it is starting
     fromStore path = do
       request <- parseRequest (regtestHost chains <> networkOf chain <> path)

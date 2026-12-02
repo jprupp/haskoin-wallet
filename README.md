@@ -10940,6 +10940,19 @@ hours`. To allow more, the operator of the server raises its
 `--block-timeout`. What a server says of its unconfirmed transactions does
 not make it unhealthy: a server that has every block answers rightly.
 
+`hw` still waits for one state of a healthy server. A server that has just
+started, or has lost its unconfirmed transactions, as after some
+reorganizations of the chain, loads them again from its nodes, which takes
+it some twenty seconds at least. Until it has them all, it shows fewer than the network has, and a
+payment of the wallet that is not confirmed yet would look gone. `sync` and
+`recover` skip its network then, as for a server that is not healthy, and a
+payment or a sweep on that network stops. Each says why:
+
+```console
+The store at http://localhost:3000/ is still loading its unconfirmed
+transactions. Try again in a few minutes
+```
+
 A healthy server may still not have the chain that the wallet synced with:
 after you change the server of a network, for example, or when a server
 starts again with an empty index. [`sync`](#hw-sync) refuses such a server,

@@ -14,7 +14,8 @@
 #   regtest-ctl ready                   exit 0 when everything answers
 #   regtest-ctl wait-synced [CHAIN] [SECONDS]
 #                                       wait until the store has the best
-#                                       block and the mempool of its node
+#                                       block and the mempool of its node,
+#                                       and has loaded its mempool
 #   regtest-ctl mine CHAIN COUNT [ADDRESS]
 #                                       mine blocks, then wait-synced
 #   regtest-ctl logs SERVICE [LINES]
@@ -166,9 +167,10 @@ ensure_wallet() {
 }
 
 # The store has the best block of its node and every transaction of the
-# mempool of its node, and says it is healthy.
+# mempool of its node, says it is healthy, and no longer says that its
+# mempool is still loading.
 synced() {
-  local chain=$1 node_best store_best node_pool store_pool
+  local chain=$1 node_best store_best node_pool store_pool health
   node_best=$(node_cli "$chain" getbestblockhash 2>/dev/null) || return 1
   store_best=$(curl -fsS --max-time 2 "$(store_url "$chain")/block/best?notx=true" 2>/dev/null | jq -r .hash) || return 1
   [ "$node_best" = "$store_best" ] || return 1
@@ -179,8 +181,12 @@ synced() {
   [ -z "$(comm -23 <(echo "$node_pool") <(echo "$store_pool") | tr -d '\n')" ] || return 1
   # The store checks its health once a second. After many blocks at once,
   # or a reorganisation of more than three, the last check may still say
-  # that the index is behind the headers, and hw then refuses to sync.
-  [ "$(curl -sS --max-time 2 "$(store_url "$chain")/health" 2>/dev/null | jq -r .ok)" = true ]
+  # that the index is behind the headers, and hw then refuses to sync. hw
+  # refuses too while the store says that its mempool is still loading:
+  # some twenty seconds after it starts, or after its mempool is emptied.
+  health=$(curl -sS --max-time 2 "$(store_url "$chain")/health" 2>/dev/null) || return 1
+  [ "$(echo "$health" | jq -r .ok)" = true ] || return 1
+  [ "$(echo "$health" | jq -r '.mempool.sync // "none"')" != syncing ]
 }
 
 wait_synced() {
@@ -326,5 +332,5 @@ case "$command" in
     wait_synced "$chain" 120
     ;;
   logs) tail -n "${2:-50}" "$LOG/${1:?Which service?}.log" ;;
-  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
