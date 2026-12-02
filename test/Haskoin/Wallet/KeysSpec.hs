@@ -470,7 +470,12 @@ passphraseSpec =
     -- it another normal form, and the passphrase another seed.
     it "is refused when it holds a code point that Unicode does not assign" $
       xPrvExport btc <$> masterKey (withPassphrase "caf\x0378")
-        `shouldBe` Left "mnemonicToSeed: the passphrase holds a code point that Unicode does not assign"
+        `shouldBe` Left "The passphrase holds a character that Unicode does not assign yet. A later version of Unicode could change it, and the passphrase would then give another wallet"
+
+    -- An "a" and 31 combining acute accents, U+0301: 31 > 30
+    it "is refused when it has more than 30 combining characters in a row" $
+      xPrvExport btc <$> masterKey (withPassphrase ("a" <> Text.replicate 31 "\x0301"))
+        `shouldBe` Left "The passphrase has more than 30 combining characters in a row, such as accents: no real text has so many"
 
 
 {- Against other implementations of BIP39 -}

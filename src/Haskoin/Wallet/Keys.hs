@@ -13,6 +13,7 @@ module Haskoin.Wallet.Keys where
 
 import Control.Applicative ((<|>))
 import Control.Monad (forM, forM_, zipWithM)
+import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Char (isAlphaNum, isAscii, isHexDigit)
 import Data.Maybe (isJust, mapMaybe)
@@ -348,8 +349,30 @@ sameKey a b = a.key == b.key && a.chain == b.chain
 -- The sentence and the passphrase are normalized to NFKD, as BIP39 asks,
 -- so that the seed is the same whatever form accented letters were typed
 -- in, and the one other BIP39 wallets derive.
+--
+-- haskoin-core refuses a passphrase whose normal form could change: one
+-- with a code point that Unicode does not assign yet, which a later
+-- version of Unicode may normalize otherwise, so that the passphrase
+-- would give another wallet. It refuses one with more than 30 combining
+-- characters in a row too, which no real text has. Its message names its
+-- function, which tells the user nothing, so hw says it in its own words
+-- ('passphraseRefusal').
 masterKey :: MnemonicPass -> Either String XPrvKey
-masterKey mnem = makeXPrvKey <$> mnemonicToSeed (mnemonicPass mnem) (mnemonicWords mnem)
+masterKey mnem = makeXPrvKey <$> first passphraseRefusal (mnemonicToSeed (mnemonicPass mnem) (mnemonicWords mnem))
+
+-- | A refusal of 'mnemonicToSeed', in the words of hw. haskoin-core
+-- exports no type of its errors, so its two refusals of a passphrase are
+-- known by their text: a test of each pins the words of hw, and fails
+-- when haskoin-core words one anew. Any other error is left as it is: the
+-- words of a mnemonic are checked before
+-- ('Haskoin.Wallet.Cli.Prompt.readMnemonic').
+passphraseRefusal :: String -> String
+passphraseRefusal err = case err of
+  "mnemonicToSeed: the passphrase holds a code point that Unicode does not assign" ->
+    "The passphrase holds a character that Unicode does not assign yet. A later version of Unicode could change it, and the passphrase would then give another wallet"
+  "mnemonicToSeed: the passphrase has more than 30 combining characters in a row" ->
+    "The passphrase has more than 30 combining characters in a row, such as accents: no real text has so many"
+  _ -> err
 
 {- The secret of a seed -}
 

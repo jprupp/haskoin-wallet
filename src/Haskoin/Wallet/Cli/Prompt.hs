@@ -403,13 +403,19 @@ askPassphraseOf term ws = retrying term (passphraseOf ws <$> askPassphrase term)
 -- in shares has printable ASCII characters only, code points 32 to 126:
 -- its format asks so, and haskoin-core decrypts a backup with no other.
 -- A passphrase with other characters has several encodings that look the
--- same on screen, and each would give another seed. A mnemonic takes any
--- passphrase, which BIP39 normalizes.
+-- same on screen, and each would give another seed.
+--
+-- A mnemonic takes a passphrase that BIP39 normalizes for good, as
+-- haskoin-core checks when it derives the seed ('masterKey'): the seed is
+-- derived here, which takes some milliseconds, so that a passphrase it
+-- refuses is asked again, as for a backup, and not refused once every
+-- question was answered.
 passphraseOf :: SeedWords -> Text -> Either String Text
 passphraseOf ws passphrase = case ws of
   BackupShares _
     | not (Text.all printableAscii passphrase) ->
         Left "The passphrase of a backup in shares has printable ASCII characters only, as its format asks"
+  MnemonicWords mnemonic -> passphrase <$ masterKey (MnemonicPass mnemonic passphrase)
   _ -> Right passphrase
   where
     printableAscii c = ord c >= 32 && ord c <= 126

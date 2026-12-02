@@ -347,6 +347,21 @@ newSeedSpec = do
                          []
                        )
 
+    -- Refused before it is typed a second time, as for a backup in shares
+    it "refuses a passphrase of a mnemonic with a character that Unicode does not assign yet, and asks for another" $
+      answering [testWords, testWords, "caf\x0378", testPassphrase, testPassphrase] askNewSeedSecret
+        `shouldReturn` ( Right (MnemonicSecret testMnemonic),
+                         [ mnemonicPrompt,
+                           "Type the mnemonic again, to check it",
+                           mnemonicPrompt,
+                           passphrasePrompt,
+                           "The passphrase holds a character that Unicode does not assign yet. A later version of Unicode could change it, and the passphrase would then give another wallet",
+                           passphrasePrompt,
+                           againPrompt
+                         ],
+                         []
+                       )
+
     it "takes the same words however they were typed the second time" $
       answerOf [testWords, Text.toUpper testWords, ""] askNewSeedSecret
         `shouldReturn` Right (MnemonicSecret (MnemonicPass testWords ""))
@@ -485,6 +500,19 @@ seedOnceSpec =
     it "takes a passphrase with an accent for a mnemonic" $
       answerOf [testWords, "caf\233"] askSeedSecret
         `shouldReturn` Right (MnemonicSecret (MnemonicPass testWords "caf\233"))
+
+    -- Unicode assigns no character to U+0378: a later version could
+    -- normalize it otherwise. The refusal is told, and asked again.
+    it "refuses a passphrase of a mnemonic with a character that Unicode does not assign yet, and asks for another" $
+      answering [testWords, "caf\x0378", "caf\233"] askSeedSecret
+        `shouldReturn` ( Right (MnemonicSecret (MnemonicPass testWords "caf\233")),
+                         [ mnemonicPrompt,
+                           passphrasePrompt,
+                           "The passphrase holds a character that Unicode does not assign yet. A later version of Unicode could change it, and the passphrase would then give another wallet",
+                           passphrasePrompt
+                         ],
+                         []
+                       )
 
 {- The signing key of an account -}
 

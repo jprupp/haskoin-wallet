@@ -810,6 +810,13 @@ sharesSeedSpec =
         _ <- answer home ["newportfolio", "--existing"] (testGroupShares <> ["TREZOR", "TREZOR"])
         receiveWith home ["--network", "btctest"] `shouldReturn` Text.unpack testGroupSharesTestnetAddr
 
+    -- Three attempts, each refused before the passphrase is typed again.
+    -- Unicode assigns no character to U+0378.
+    it "is not created from a mnemonic with a passphrase that holds a character Unicode does not assign yet" $
+      withHome $ \home ->
+        (errorOf <$> hwJson home ["newportfolio", "--existing"] (take 2 seedTwice <> replicate 3 "caf\x0378"))
+          `shouldReturn` Right "The passphrase holds a character that Unicode does not assign yet. A later version of Unicode could change it, and the passphrase would then give another wallet"
+
     -- Three attempts, each refused before the passphrase is typed again
     it "is not created with a passphrase that has an accent, which the format of the shares does not take" $
       withHome $ \home ->

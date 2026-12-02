@@ -2855,7 +2855,8 @@ share.
 >   not assign yet.** A later version of Unicode may give it another normal
 >   form, and the passphrase would then give another wallet. A passphrase
 >   with more than 30 combining characters in a row, such as accents, is
->   refused too: no real text has so many.
+>   refused too: no real text has so many. `hw` says why, and asks for
+>   another passphrase.
 
 #### `hw recover`
 
