@@ -1488,8 +1488,7 @@ placeAddress accounts readIn keypathM = do
       case readIn acc of
         Nothing -> return Nothing
         Just addr -> do
-          derivedM <- liftIO $ deriveChainAddress (accountKind acc) (accountXPubKey acc) (addrDeriv addrType) index
-          if derivedM /= Just addr
+          if deriveChainAddress (accountKind acc) (accountXPubKey acc) (addrDeriv addrType) index /= Just addr
             then return Nothing
             else do
               text <- liftEither $ addrToTextE (accountNetwork acc) addr

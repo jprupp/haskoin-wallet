@@ -220,7 +220,7 @@ vectorProblems v =
     addr <- maybeToEither "the address of the vector does not read on its network" (textToAddr v.vecNetwork v.vecAddress)
     let h = signedMessageHash v.vecMessage
         own = encodeSignature <$> signMessage addr key v.vecMessage
-        verified signature = verifyMessage addr signature v.vecMessage
+        verified signature = verifyMessage v.vecNetwork addr signature v.vecMessage
         ownVerified = (verified =<< own) == Right True
     return $
       require "the address is the P2PKH or the P2WPKH address of the key" (addr `elem` ownAddresses)
@@ -263,7 +263,7 @@ verificationProblems :: Verification -> Problems
 verificationProblems v =
   named v.verName $ reportSetupError $ do
     addr <- maybeToEither "invalid address" $ textToAddr v.verNetwork v.verAddress
-    let verdict = case verifyMessage addr v.verSignature v.verMessage of
+    let verdict = case verifyMessage v.verNetwork addr v.verSignature v.verMessage of
           Right True -> Valid
           Right False -> Invalid
           Left _ -> Refused
@@ -302,22 +302,22 @@ verifySpec =
     -- signmsg, checked apart from hw with the pure-Python verifier of the
     -- message-signing vectors
     it "finds the signature of signmsg valid for the message signed" $
-      verifyMessage (externalAddr 0) helloSignature "hello" `shouldBe` Right True
+      verifyMessage btc (externalAddr 0) helloSignature "hello" `shouldBe` Right True
 
     it "finds it invalid for a message that differs in one byte" $
-      verifyMessage (externalAddr 0) helloSignature "hello " `shouldBe` Right False
+      verifyMessage btc (externalAddr 0) helloSignature "hello " `shouldBe` Right False
 
     it "finds it invalid for another address of the wallet" $
-      verifyMessage (externalAddr 1) helloSignature "hello" `shouldBe` Right False
+      verifyMessage btc (externalAddr 1) helloSignature "hello" `shouldBe` Right False
 
     it "finds a signature whose r or s is outside the curve order invalid" $
       forM_ [(0, 1), (secp256k1Order, 1), (1, secp256k1Order)] $ \(r, s) ->
-        verifyMessage (externalAddr 0) (signatureOf 31 r s) "hello" `shouldBe` Right False
+        verifyMessage btc (externalAddr 0) (signatureOf 31 r s) "hello" `shouldBe` Right False
 
     -- 26 is below the format, 43 above the header bytes of BIP 137
     it "finds a signature invalid when its header byte is outside 27 to 42, whatever its low bits say" $
       forM_ [26, 43] $ \header ->
-        verifyMessage (externalAddr 0) (onBytes (\_ r s -> BS.cons header (r <> s)) helloSignature) "hello"
+        verifyMessage btc (externalAddr 0) (onBytes (\_ r s -> BS.cons header (r <> s)) helloSignature) "hello"
           `shouldBe` Right False
 
     -- The vector of bitcoinjs-message for "vires is numeris": its header
@@ -326,34 +326,46 @@ verifySpec =
     it "finds a signature of the recovery id 0 invalid at the header byte 43, though valid at 31" $ do
       let vires = "H8JawPtQOrybrSP1WHQnQPr67B9S3qrxBrl1mlzoTJOSHEpmnF7D3+t+LX0Xei9J20B5AIdPbeL3AaTBZ4N3bY0="
           signer = testAddress "1PMycacnJaSqwwJqjawXBErnLsZ7RkXUAs"
-      verifyMessage signer vires "vires is numeris" `shouldBe` Right True
-      verifyMessage signer (onBytes (\_ r s -> BS.cons 43 (r <> s)) vires) "vires is numeris" `shouldBe` Right False
+      verifyMessage btc signer vires "vires is numeris" `shouldBe` Right True
+      verifyMessage btc signer (onBytes (\_ r s -> BS.cons 43 (r <> s)) vires) "vires is numeris" `shouldBe` Right False
 
     -- 36 and 40 are the header bytes of BIP 137 for a P2SH-P2WPKH and a
     -- P2WPKH address, with the same recovery id as the signature: the key
     -- they recover is the one of the address, whatever the address
     it "takes the header bytes of BIP 137 for the compressed key they recover, whatever address of the key" $
       forM_ [36, 40] $ \header ->
-        verifyMessage (externalAddr 0) (onBytes (\_ r s -> BS.cons header (r <> s)) helloSignature) "hello"
+        verifyMessage btc (externalAddr 0) (onBytes (\_ r s -> BS.cons header (r <> s)) helloSignature) "hello"
           `shouldBe` Right True
 
     it "finds a signature of another key invalid for a SegWit address" $ do
       -- The P2WPKH example of BIP 173, and the P2SH address of Bitcoin
       -- Core's message_verify test
-      verifyMessage segwitAddr helloSignature "hello" `shouldBe` Right False
-      verifyMessage (testAddress "3B5fQsEXEaV8v6U3ejYc8XaKXAkyQj2MjV") helloSignature "hello" `shouldBe` Right False
+      verifyMessage btc segwitAddr helloSignature "hello" `shouldBe` Right False
+      verifyMessage btc (testAddress "3B5fQsEXEaV8v6U3ejYc8XaKXAkyQj2MjV") helloSignature "hello" `shouldBe` Right False
+
+    -- The P2SH-P2WPKH script of the key of /0/0, which signed
+    -- helloSignature, derived apart from hw with btc.py of the
+    -- message-signing vectors: the same script hash on both chains
+    it "finds the signature valid for the P2SH-P2WPKH address of its key on Bitcoin" $
+      verifyMessage btc (testAddress "3FF7dY9XAGQRzjgt7WBXxJz6scmFaFec3C") helloSignature "hello" `shouldBe` Right True
+
+    -- A coin sent to that script on Bitcoin Cash is spent without a
+    -- signature, so it is no address of the key there
+    it "finds the signature invalid for the P2SH-P2WPKH script of its key on Bitcoin Cash, which has no SegWit" $
+      fmap (\addr -> verifyMessage bch addr helloSignature "hello") (textToAddr bch "bitcoincash:pz22hddjhv6wkx0pcdtsnyprq7txj8gv4cldpskuv0")
+        `shouldBe` Just (Right False)
 
     it "refuses an address that is not of one key" $
       -- The Taproot example of BIP 350
-      verifyMessage (testAddress "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0") helloSignature "hello"
+      verifyMessage btc (testAddress "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0") helloSignature "hello"
         `shouldBe` Left "The address is not a P2PKH or a SegWit address of one key: a message can only be signed from one"
 
     it "refuses a signature that is not in base64" $
-      verifyMessage (externalAddr 0) "invalid signature, not in base64 encoding" "hello"
+      verifyMessage btc (externalAddr 0) "invalid signature, not in base64 encoding" "hello"
         `shouldBe` Left "The signature is not in base64"
 
     it "refuses a signature that is not 65 bytes" $
-      verifyMessage (externalAddr 0) (encodeSignature (BS.replicate 64 1)) "hello"
+      verifyMessage btc (externalAddr 0) (encodeSignature (BS.replicate 64 1)) "hello"
         `shouldBe` Left "The signature must be 65 bytes, not 64"
   where
     signatureOf header r s = encodeSignature $ BS.cons header (toBytes32 r <> toBytes32 s)
@@ -433,10 +445,10 @@ blockSpec =
       fileMessage "\xFEFFhello\n" `shouldBe` "hello"
 
     it "finds the reading that the key signed" $
-      signedReading (externalAddr 0) helloSignature ("hello\r" NonEmpty.:| ["hello"]) `shouldBe` Right (Just "hello")
+      signedReading btc (externalAddr 0) helloSignature ("hello\r" NonEmpty.:| ["hello"]) `shouldBe` Right (Just "hello")
 
     it "finds no reading when the key signed none" $
-      signedReading (externalAddr 0) helloSignature ("hello!\r" NonEmpty.:| ["hello!"]) `shouldBe` Right Nothing
+      signedReading btc (externalAddr 0) helloSignature ("hello!\r" NonEmpty.:| ["hello!"]) `shouldBe` Right Nothing
   where
     addr = externalAddrsText !! 0
 
@@ -450,7 +462,7 @@ propertiesSpec =
       forAll arbitraryPrivateKey $ \prv ->
         forAll arbitraryText $ \message ->
           let (addr, signature) = signedBy prv.key message
-           in verifyMessage addr signature message == Right True
+           in verifyMessage btc addr signature message == Right True
     prop "refuses to sign for the address of another key" $
       forAll arbitraryPrivateKey $ \prv1 ->
         forAll arbitraryPrivateKey $ \prv2 ->
@@ -462,27 +474,27 @@ propertiesSpec =
           forAll arbitraryText $ \other ->
             message /= other ==>
               let (addr, signature) = signedBy prv.key message
-               in verifyMessage addr signature other == Right False
+               in verifyMessage btc addr signature other == Right False
     prop "does not verify a signature for the address of another key" $
       forAll arbitraryPrivateKey $ \prv1 ->
         forAll arbitraryPrivateKey $ \prv2 ->
           prv1.key /= prv2.key ==>
             let (_, signature) = signedBy prv1.key "msg"
                 (addr2, _) = signedBy prv2.key "msg"
-             in verifyMessage addr2 signature "msg" == Right False
+             in verifyMessage btc addr2 signature "msg" == Right False
     prop "accepts a signature with a high S value, as Bitcoin Core does" $
       forAll arbitraryPrivateKey $ \prv ->
         forAll arbitraryText $ \message ->
           let (addr, signature) = signedBy prv.key message
-           in verifyMessage addr (highS signature) message == Right True
+           in verifyMessage btc addr (highS signature) message == Right True
     prop "verifies the signature of an uncompressed key for its own address only" $
       forAll arbitraryPrivateKey $ \prv ->
         forAll arbitraryText $ \message ->
           let (compressedAddr, signature) = signedBy prv.key message
               uncompressedAddr = pubKeyAddr (wrapPubKey False (derivePubKey prv.key))
               uncompressedSig = uncompressed signature
-           in verifyMessage uncompressedAddr uncompressedSig message == Right True
-                && verifyMessage compressedAddr uncompressedSig message == Right False
+           in verifyMessage btc uncompressedAddr uncompressedSig message == Right True
+                && verifyMessage btc compressedAddr uncompressedSig message == Right False
     -- A byte of r or s: the header byte has equivalents, 31, 35 and 39
     -- naming the same key, as BIP 137 marks the kinds of addresses
     prop "finds a signature with one byte of r or s altered invalid" $
@@ -491,7 +503,7 @@ propertiesSpec =
           forAll (choose (1, 64)) $ \position ->
             forAll (choose (1, 255)) $ \change ->
               let (addr, signature) = signedBy prv.key message
-               in verifyMessage addr (alteredAt position change signature) message == Right False
+               in verifyMessage btc addr (alteredAt position change signature) message == Right False
     prop "finds a signature with its header byte altered invalid, unless the new byte names the same compressed key" $
       forAll arbitraryPrivateKey $ \prv ->
         forAll arbitraryText $ \message ->
@@ -500,7 +512,7 @@ propertiesSpec =
                 header = BS.head (either error id (B64.decode (encodeUtf8 signature)))
                 altered = header `xor` change
                 sameKey = altered >= 31 && altered <= 42 && (altered - 27) `mod` 4 == (header - 27) `mod` 4
-             in verifyMessage addr (alteredAt 0 change signature) message == Right sameKey
+             in verifyMessage btc addr (alteredAt 0 change signature) message == Right sameKey
 
 {- Signatures -}
 

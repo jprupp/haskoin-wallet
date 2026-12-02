@@ -61,13 +61,13 @@ RUN apt-get update --error-on=any --snapshot "$SNAPSHOT" \
 # Packages built at once. Each may take 2 GiB of memory.
 ARG JOBS=3
 
-# haskoin-store 2.0.0, at a commit of the master branch of jprupp on
-# GitHub. The version has no tag yet: the commit is the newest one of
-# 2026-11-23, built on the haskoin-store-data that the stack.yaml of hw
-# pins. With a new commit, see that the keys refill_mempool of regtest-ctl
-# deletes still start as cachePrefix of its Manager.hs says.
-# git checks what it downloads against the hash of the commit.
-ARG HASKOIN_STORE_COMMIT=f46f35ab4367576db317d14c82378ea163057e6d
+# haskoin-store 2.0.0, the commit of its tag v2.0.0 on the GitHub of
+# jprupp, built on haskoin-store-data 4.0.0, the version that the
+# stack.yaml of hw pins. With a new commit, see that the keys
+# refill_mempool of regtest-ctl deletes still start as cachePrefix of its
+# Manager.hs says. git checks what it downloads against the hash of the
+# commit.
+ARG HASKOIN_STORE_COMMIT=106b264126e5ca0fccf7fba8d83e960d4b4aae65
 RUN git clone --quiet https://github.com/jprupp/haskoin-store.git /src/haskoin-store \
  && git -C /src/haskoin-store checkout --quiet --detach "$HASKOIN_STORE_COMMIT" \
  && test "$(git -C /src/haskoin-store rev-parse HEAD)" = "$HASKOIN_STORE_COMMIT"

@@ -390,8 +390,8 @@ updateAccountBalances accId = do
 createPortfolio :: (MonadUnliftIO m) => PublicSeed -> (DBWalletId, DBWallet) -> Natural -> ExceptT String (DB m) Portfolio
 createPortfolio seed held index = do
   keys <-
-    liftMaybe ("The seed has no keys for " <> cs (portfolioName index) <> ": a key at that index is invalid, and BIP32 skips it")
-      =<< liftIO (seedPortfolioKeys seed index)
+    liftMaybe ("The seed has no keys for " <> cs (portfolioName index) <> ": a key at that index is invalid, and BIP32 skips it") $
+      seedPortfolioKeys seed index
   createPortfolioWith held index "" keys
 
 -- | Create a whole portfolio of a wallet at an index, which must be free,
@@ -465,21 +465,16 @@ sharedPathClashes keys =
 nextPortfolioIndex :: (MonadUnliftIO m) => PublicSeed -> DBWalletId -> DB m Natural
 nextPortfolioIndex seed walletId = do
   taken <- map (portfolioIndex . snd) <$> getPortfolios walletId
-  let go index
-        | index `elem` taken = go (index + 1)
-        | otherwise = do
-            keys <- liftIO (seedPortfolioKeys seed index)
-            if isJust keys then return index else go (index + 1)
-  go 0
+  let free index = index `notElem` taken && isJust (seedPortfolioKeys seed index)
+  return (until free (+ 1) 0)
 
 {- The wallet of a seed -}
 
 -- | Whether the seed derives the key of an account of a portfolio at the
 -- index of the portfolio, along the path of its kind on its network
-seedDerives :: PublicSeed -> Portfolio -> DBAccount -> IO Bool
-seedDerives seed portfolio acc = do
-  derived <- seedAccountKey seed (accountKind acc) (accountNetwork acc) (portfolioIndex portfolio.portfolioRow)
-  return (derived == Just (accountXPubKey acc))
+seedDerives :: PublicSeed -> Portfolio -> DBAccount -> Bool
+seedDerives seed portfolio acc =
+  seedAccountKey seed (accountKind acc) (accountNetwork acc) (portfolioIndex portfolio.portfolioRow) == Just (accountXPubKey acc)
 
 -- | The wallet of a seed: the one whose master key has the fingerprint of
 -- the seed, if the database has it. newportfolio --existing and recover
@@ -496,8 +491,7 @@ seedWallet seed = do
     portfolios <- lift $ walletPortfolios held
     accounts <- fmap concat . forM portfolios $ \portfolio ->
       map ((portfolio,) . snd) <$> lift (portfolioAccountRows portfolio.portfolioId)
-    derived <- liftIO $ mapM (uncurry (seedDerives seed)) accounts
-    unless (and derived) $
+    unless (all (uncurry (seedDerives seed)) accounts) $
       throwError (cs (walletName (walletIndex wallet)) <> " has the fingerprint of this seed and other keys: it is of another seed with the same fingerprint. Nothing was changed")
   return foundM
 

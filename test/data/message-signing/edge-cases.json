@@ -1009,7 +1009,7 @@
       "messageHash": "0e89cc2e4b2b15773d22bbb8ab581cce71e50e03d724b0418223a6441a48dd93",
       "signature": "ILNk65LQefbpJ2EEiRRRaRmYkag+MiWYGcGXhJminVRGW5bfOumHocmf0SWeucy3tQKO5pSapP3PcXn+Md7QBHI=",
       "warnings": [],
-      "comment": "BIP-39 requires NFKD normalization of the passphrase, which hw applies before haskoin-core's mnemonicToSeed (haskoin-core does not normalize, as documented in anyToSeed). For this passphrase (ä/ö in NFC form) hw derives the key and address BIP-39 compliant wallets derive; before normalization was added it derived 1tNv4GaeVfs9qe6HtU1RtnWZd2PW84Sfb. Header byte 32 (recovery id 1)."
+      "comment": "BIP-39 requires NFKD normalization of the passphrase, which haskoin-core's mnemonicToSeed applies. For this passphrase (ä/ö in NFC form) hw derives the key and address BIP-39 compliant wallets derive; before normalization was added it derived 1tNv4GaeVfs9qe6HtU1RtnWZd2PW84Sfb. Header byte 32 (recovery id 1)."
     }
   ]
 }

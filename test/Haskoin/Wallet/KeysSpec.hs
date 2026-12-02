@@ -51,7 +51,7 @@ spec = do
       fingerprintToText . seedFingerprint <$> seedOf testMnemonic `shouldBe` Right testFingerprintText
     it "derives the public key of an account from the public side of the seed" $ do
       seed <- expectRight $ seedOf testMnemonic
-      (fmap (xPubExport btc) <$> seedAccountKey seed Bip44 btc 0) `shouldReturn` Just testAccountXPub
+      (xPubExport btc <$> seedAccountKey seed Bip44 btc 0) `shouldBe` Just testAccountXPub
     it "derives the keys and the fingerprint of the second wallet" $ do
       xPrvExport btc <$> signingKey Bip44 btc testMnemonic2 0 `shouldBe` Right testAccountXPrv2
       xPubExport btc . deriveXPubKey <$> signingKey Bip44 btc testMnemonic2 0 `shouldBe` Right testAccountXPub2
@@ -61,7 +61,7 @@ spec = do
       xPubExport btc . deriveXPubKey <$> signingKey Bip84 btc testMnemonic 0 `shouldBe` Right testSegwitAccountXPub
     it "derives the public key of the bip84 account from the public side of the seed" $ do
       seed <- expectRight $ seedOf testMnemonic
-      (fmap (xPubExport btc) <$> seedAccountKey seed Bip84 btc 0) `shouldReturn` Just testSegwitAccountXPub
+      (xPubExport btc <$> seedAccountKey seed Bip84 btc 0) `shouldBe` Just testSegwitAccountXPub
   kindSpec
   portfolioKeysSpec
   foreignKindSpec
@@ -213,17 +213,17 @@ portfolioKeysSpec =
 
     it "are those of another seed for another mnemonic" $ do
       second <- expectRight $ seedOf testMnemonic2
-      keys <- maybe (fail "The seed has no portfolio 0") return =<< seedPortfolioKeys second 0
+      keys <- maybe (fail "The seed has no portfolio 0") return (seedPortfolioKeys second 0)
       keyOf keys btc Bip44 `shouldBe` [testAccountXPub2]
 
     -- BIP32 says to skip an index whose child key is invalid
     it "are none at an index where a child key is invalid, so the seed has no portfolio there" $
-      (fmap length <$> seedPortfolioKeys seedWithoutIndex1 1) `shouldReturn` Nothing
+      (length <$> seedPortfolioKeys seedWithoutIndex1 1) `shouldBe` Nothing
   where
     portfolioKeys :: Natural -> IO [(Network, AccountKind, XPubKey)]
     portfolioKeys index = do
       seed <- expectRight $ seedOf testMnemonic
-      maybe (fail "The seed has no portfolio at the index") return =<< seedPortfolioKeys seed index
+      maybe (fail "The seed has no portfolio at the index") return (seedPortfolioKeys seed index)
     -- The keys of the accounts of a kind on a network, as their network
     -- writes them
     keyOf :: [(Network, AccountKind, XPubKey)] -> Network -> AccountKind -> [Text]
@@ -283,9 +283,9 @@ foreignKindSpec =
     -- apart from hw with the Python tool of the message-signing vectors
     it "have their keys derived from the public side of the seed, along their paths" $ do
       seed <- expectRight $ seedOf testMnemonic
-      (fmap (xPubExport btc) <$> seedForeignKey seed Bip49 btc 0) `shouldReturn` Just testWrappedAccountXPub
-      (fmap (xPubExport btc) <$> seedForeignKey seed Bip86 btc 0) `shouldReturn` Just testTaprootAccountXPub
-      (fmap (xPubExport btc) <$> seedForeignKey seed Bip44OfBitcoin bch 0) `shouldReturn` Just testAccountXPub
+      (xPubExport btc <$> seedForeignKey seed Bip49 btc 0) `shouldBe` Just testWrappedAccountXPub
+      (xPubExport btc <$> seedForeignKey seed Bip86 btc 0) `shouldBe` Just testTaprootAccountXPub
+      (xPubExport btc <$> seedForeignKey seed Bip44OfBitcoin bch 0) `shouldBe` Just testAccountXPub
 
     it "give a key its address: P2SH-P2WPKH for bip49, P2TR for bip86, P2PKH for the bip44 accounts of Bitcoin" $ do
       (addrToText btc =<< foreignAddress Bip49 btc (derivePubPath firstKey testWrappedAccountPub)) `shouldBe` Just (wrappedExternalAddrsText !! 0)
@@ -296,14 +296,18 @@ foreignKindSpec =
     it "give a key of bip86 no address on Bitcoin Cash, which has no SegWit" $
       foreignAddress Bip86 bch (derivePubPath firstKey testTaprootAccountPub) `shouldBe` Nothing
 
+    -- A P2SH-P2WPKH script on Bitcoin Cash is spent without a signature
+    it "give a key of bip49 no address on Bitcoin Cash, which has no SegWit" $
+      foreignAddress Bip49 bch (derivePubPath firstKey testWrappedAccountPub) `shouldBe` Nothing
+
     -- The vectors of BIP 49 and BIP 86, for the mnemonic of eleven times
     -- "abandon" and "about", without a passphrase. BIP 86 tweaks the key
     -- with an even y coordinate, which these vectors catch.
     it "derive the addresses of the test vectors of BIP 49 and BIP 86" $ do
       seed <- expectRight $ seedOf abandonMnemonic
-      wrapped <- maybe (fail "The key is invalid") return =<< seedForeignKey seed Bip49 btcTestnet3 0
+      wrapped <- maybe (fail "The key is invalid") return (seedForeignKey seed Bip49 btcTestnet3 0)
       (addrToText btcTestnet3 =<< foreignAddress Bip49 btcTestnet3 (derivePubPath firstKey wrapped)) `shouldBe` Just "2Mww8dCYPUpKHofjgcXcBCEGmniw9CoaiD2"
-      taproot <- maybe (fail "The key is invalid") return =<< seedForeignKey seed Bip86 btc 0
+      taproot <- maybe (fail "The key is invalid") return (seedForeignKey seed Bip86 btc 0)
       xPubExport btc taproot `shouldBe` "xpub6BgBgsespWvERF3LHQu6CnqdvfEvtMcQjYrcRzx53QJjSxarj2afYWcLteoGVky7D3UKDP9QyrLprQ3VCECoY49yfdDEHGCtMMj92pReUsQ"
       let addressAt path = addrToText btc =<< foreignAddress Bip86 btc (derivePubPath path taproot)
       addressAt (Deriv :/ 0 :/ 0) `shouldBe` Just "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr"
@@ -353,7 +357,7 @@ sharesSeedSpec = do
 
     it "derives the public key of its bip44 account 0 on Bitcoin from the public side of the seed, and its first address" $ do
       seed <- expectRight $ secretSeed testSharesSecret
-      account <- seedAccountKey seed Bip44 btc 0
+      let account = seedAccountKey seed Bip44 btc 0
       fmap (xPubExport btc) account `shouldBe` Just testSharesXPub
       fmap (addrToText btc . keyAddress Bip44 . derivePubPath (Deriv :/ 0 :/ 0)) account `shouldBe` Just (Just testSharesAddr)
 
@@ -461,6 +465,12 @@ passphraseSpec =
 
     it "gives the same seed whatever form its accents were typed in" $
       xPrvExport btc <$> masterKey (withPassphrase "cafe\769") `shouldBe` Right cafeMasterNormalized
+
+    -- Unicode assigns no character to U+0378. A later version could give
+    -- it another normal form, and the passphrase another seed.
+    it "is refused when it holds a code point that Unicode does not assign" $
+      xPrvExport btc <$> masterKey (withPassphrase "caf\x0378")
+        `shouldBe` Left "mnemonicToSeed: the passphrase holds a code point that Unicode does not assign"
 
 
 {- Against other implementations of BIP39 -}

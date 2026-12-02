@@ -2304,7 +2304,7 @@ spec = do
     -- first answer goes on, the second stops.
     it "asks whether to go on after 20 portfolios the store reports paid, naming the last one, and asks again 20 portfolios further" $
       inDatabaseE $ do
-        firstAddrs <- liftIO $ firstAddrsOfAccounts 40
+        let firstAddrs = firstAddrsOfAccounts 40
         asked <- liftIO $ newIORef []
         lift $
           dbShouldFailWith "The store reports payments to 40 portfolios of the seed, as far as portfolio39. The search stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time." $
@@ -2318,7 +2318,7 @@ spec = do
     -- A store that lies reports a payment at every index, without end
     it "creates nothing when the answer is no" $
       inDatabaseE $ do
-        firstAddrs <- liftIO $ firstAddrsOfAccounts 20
+        let firstAddrs = firstAddrsOfAccounts 20
         lift $ dbShouldFail $ recoverSeed cfg (const (toStore (paidStore [(addr, 1000) | addr <- firstAddrs]))) [btc] testSeed 1 stopLooking
         walletsHeld `dbShouldBeE` []
 
@@ -2326,7 +2326,7 @@ spec = do
     -- more than the search finds before it asks
     it "finds every paid portfolio when the answer is yes, those before the question and those after" $
       inDatabaseE $ do
-        firstAddrs <- liftIO $ firstAddrsOfAccounts 21
+        let firstAddrs = firstAddrsOfAccounts 21
         let store = toStore (paidStore [(addr, 1000) | addr <- firstAddrs])
         (recoveredPortfolios <$> recoverSeed cfg (const store) [btc] testSeed 1 keepLooking)
           `dbShouldBeE` [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
@@ -2515,7 +2515,7 @@ spec = do
     -- The store reports the bip49 accounts 0 to 19 of the seed paid at
     -- their first receiving address
     it "asks whether to go on after 20 accounts of a kind the store reports paid, as for the portfolios of the seed, and stops when the answer is no" $ do
-      firstAddrs <- firstAddrsOfWrappedAccounts 20
+      let firstAddrs = firstAddrsOfWrappedAccounts 20
       runExceptT (foreignFunds cfg (toStore (paidStore [(addr, 1000) | addr <- firstAddrs])) btc testSeed 1 stopLooking)
         `shouldReturn` Left "The store reports payments to 20 accounts of the seed on btc, as far as the account /49'/0'/19'. The search stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time."
 

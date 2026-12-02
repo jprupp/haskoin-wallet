@@ -412,9 +412,10 @@ healthSpec = do
     -- the transactions waiting, its peers, its Redis server, which
     -- answers here, and its database, which takes writes here. And what
     -- is no check: how it stands with the mempool of its nodes. Here it
-    -- has one source to read a whole mempool from, and has missed nothing.
+    -- has one source to read a whole mempool from, has read it whole and
+    -- has missed nothing. It has no warning for its operator.
     let report index block tx waiting peers =
-          Store.HealthCheck index block tx waiting peers "btc" "2.0.0" 1700000000 (Just True) (Just (database Store.WritesFlowing)) (Just (Store.MempoolHealth 1 False 0 0))
+          Store.HealthCheck index block tx waiting peers "btc" "2.0.0" 1700000000 (Just True) (Just (database Store.WritesFlowing)) (Just (Store.MempoolHealth 1 False 0 0 Store.MempoolSynced)) []
         -- The database of a store whose writes are in this state, with
         -- 11.8 GB of files and nothing else in hand
         database writes = Store.DatabaseHealth writes 0 0 0 0 0 11840220544 11208732114 0
@@ -446,11 +447,6 @@ healthSpec = do
       said (report atHeaders (Store.TimeHealth 18000 14400) txNow noneWaiting eightPeers)
         `shouldBe` "The store at https://api.haskoin.com/ says it is not healthy: its last block is 5 hours old, and it allows 4 hours"
 
-    -- 2400 seconds are 40 minutes, and 1800 are 30
-    it "says how old the last transaction is, and what the store allows" $
-      said (report atHeaders blockNow (Store.TimeHealth 2400 1800) noneWaiting eightPeers)
-        `shouldBe` "The store at https://api.haskoin.com/ says it is not healthy: its last transaction is 40 minutes old, and it allows 30 minutes"
-
     it "says that the Redis server of the store does not answer" $
       said (report atHeaders blockNow txNow noneWaiting eightPeers) {Store.redis = Just False}
         `shouldBe` "The store at https://api.haskoin.com/ says it is not healthy: its Redis server does not answer"
@@ -469,16 +465,30 @@ healthSpec = do
     -- missed transactions, and has 3 on their way, 1 of them held. It
     -- still answers every request.
     it "counts as well a store that has no source for the mempool of its nodes and may have missed transactions" $
-      storeIsWell (report atHeaders blockNow txNow noneWaiting eightPeers) {Store.mempool = Just (Store.MempoolHealth 0 True 3 1)} `shouldBe` True
+      storeIsWell (report atHeaders blockNow txNow noneWaiting eightPeers) {Store.mempool = Just (Store.MempoolHealth 0 True 3 1 Store.MempoolUnknown)} `shouldBe` True
 
     -- The one reason is the peer: the mempool is no check
     it "gives no reason about the mempool of a store that is not well" $
-      said (report atHeaders blockNow txNow noneWaiting (Store.CountHealth 0 1)) {Store.mempool = Just (Store.MempoolHealth 0 True 3 1)}
+      said (report atHeaders blockNow txNow noneWaiting (Store.CountHealth 0 1)) {Store.mempool = Just (Store.MempoolHealth 0 True 3 1 Store.MempoolUnknown)}
         `shouldBe` "The store at https://api.haskoin.com/ says it is not healthy: it has no peer"
 
-    it "says how many transactions wait to be indexed" $
-      said (report atHeaders blockNow txNow (Store.MaxHealth 12000 10000) eightPeers)
-        `shouldBe` "The store at https://api.haskoin.com/ says it is not healthy: 12000 transactions wait to be indexed, and it allows 10000"
+    -- 2400 seconds are 40 minutes, and the store allows 1800, 30 minutes.
+    -- A store that has every block answers every request rightly.
+    it "counts as well a store whose last transaction is older than it allows" $
+      storeIsWell (report atHeaders blockNow (Store.TimeHealth 2400 1800) noneWaiting eightPeers) `shouldBe` True
+
+    -- 12000 transactions wait, and the store allows 10000
+    it "counts as well a store with more transactions waiting to be indexed than it allows" $
+      storeIsWell (report atHeaders blockNow txNow (Store.MaxHealth 12000 10000) eightPeers) `shouldBe` True
+
+    -- The one reason is the peer: the checks of transactions decide nothing
+    it "gives no reason about the transactions of a store that is not well" $
+      said (report atHeaders blockNow (Store.TimeHealth 2400 1800) (Store.MaxHealth 12000 10000) (Store.CountHealth 0 1))
+        `shouldBe` "The store at https://api.haskoin.com/ says it is not healthy: it has no peer"
+
+    -- A warning is for the operator, and decides nothing
+    it "counts as well a store that has a warning for its operator" $
+      storeIsWell (report atHeaders blockNow txNow noneWaiting eightPeers) {Store.warnings = ["It has the RPC of its node and not its ZeroMQ socket"]} `shouldBe` True
 
     it "gives every reason when the store fails several checks" $
       said (report (Store.BlockHealth 800006 800000 3) blockNow txNow noneWaiting (Store.CountHealth 0 1))

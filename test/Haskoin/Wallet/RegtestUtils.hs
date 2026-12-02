@@ -858,7 +858,9 @@ startService chains service = void $ inContainer chains ["regtest-ctl", "start",
 
 -- | Start the store of a chain again with other limits on the age of its
 -- last block and of its last transaction, in seconds, as a haskoin-store
--- has them by default: it then says it is not healthy on a quiet chain
+-- has them by default. On a quiet chain, it then says it is not healthy
+-- when its last block is too old. A last transaction too old fails its
+-- check, which decides nothing.
 startStoreWith :: Regtest -> Chain -> Int -> Int -> IO ()
 startStoreWith chains chain blockAge txAge =
   startStoreIn chains chain [("STORE_BLOCK_TIMEOUT", show blockAge), ("STORE_TX_TIMEOUT", show txAge)]

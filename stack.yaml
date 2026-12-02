@@ -7,14 +7,16 @@ nix:
   - pkg-config
 extra-deps:
   - git: https://github.com/jprupp/haskoin-core.git
-    commit: 1e1d04d3ba18e67f59bea01e019f2083333b4e68
+    commit: 617518a9c88164f9ed4f54c24fb565c70780a78a
   - git: https://github.com/jprupp/haskoin-store-data.git
-    commit: 463732224a36bd7aec75d2a76a39a173ee6b2e97
+    commit: 9e76c575d3db68da1761618f008086532f6240aa
+  # Version 3.0.0, the last before 3.1: haskoin-core asks for a version
+  # below 3.1
   - git: https://github.com/jprupp/secp256k1-haskell.git
     commit: 04e8c76aef3f15a433691d78e9643f626777c25e
   # For the tests only: it runs the containers of the regtest chains
   - git: https://github.com/jprupp/podman-test.git
-    commit: 607ddbe2c503b67a25581ed9e167f94fdf27c785
+    commit: 8820601a83566e18ae9dd5432a4af88a0b068a2d
   - base16-2.0
   # haskoin-store-data asks for network 3.2.12 or later, and the resolver
   # has 3.2.9.0

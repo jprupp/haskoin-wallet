@@ -146,38 +146,42 @@ checkHealth :: Store -> ExceptT String IO ()
 checkHealth = withExceptT healthMessage . storeHealth
 
 -- | Whether a store can serve hw, by the report of its health check: it
--- passes every check of its report, and its Redis server answers.
--- haskoin-store-data counts a store whose Redis does not answer as
--- healthy, since it can still import blocks, but such a store answers no
--- request but this one.
+-- is healthy as haskoin-store-data counts it, and its Redis server
+-- answers. haskoin-store-data counts a store whose Redis does not answer
+-- as healthy, since it can still import blocks, but such a store answers
+-- no request but this one.
 --
--- The report also says how the store stands with the mempool of its
--- nodes (@MempoolHealth@), which is no check. A store that has
--- nothing to read a whole mempool from again, or that may have missed a
--- transaction, answers every request, and is well: it lists a
--- transaction that it missed once a block has it. A store whose peers
--- are all strangers on Bitcoin is in that state for good.
+-- A healthy store has the blocks of its nodes: its index keeps up with
+-- its headers, its last block is recent, it has enough peers, and its
+-- database takes writes. Nothing of its mempool decides it. The report
+-- has two checks of transactions, the age of the last one and the
+-- transactions waiting to be indexed, and says how the store stands with
+-- the mempool of its nodes (@MempoolHealth@). A store that fails them, or
+-- that may have missed a transaction, answers every request rightly from
+-- what it has, and is well: it lists a transaction that it missed once a
+-- block has it. A store whose peers are all strangers on Bitcoin is in
+-- that state for good.
 storeIsWell :: Store.HealthCheck -> Bool
 storeIsWell health = Store.isOK health && health.redis /= Just False
 
 -- | The message of a store that answers its health check and is not well
--- ('storeIsWell'), with each reason its report gives. The report has
--- seven checks, and says which of them fail. What it says of the mempool
--- of its nodes is no check, and is no reason here. hw said "The indexer
--- health check has failed" before, whatever the reason, and the user
--- could not tell a store that lost its node from one that is catching up,
--- which only needs a moment.
+-- ('storeIsWell'), with each reason its report gives: one for each of the
+-- five checks that decide it. What the report says of transactions and
+-- of the mempool of its nodes decides nothing, and is no reason here. hw
+-- said "The indexer health check has failed" before, whatever the
+-- reason, and the user could not tell a store that lost its node from one
+-- that is catching up, which only needs a moment.
 --
 -- The store of a quiet chain says it is not well too: one whose last
--- block or last transaction is older than the store allows. A test
--- network can stay that quiet for hours, with a store that has all of
--- its chain. The message gives the two ages then, so that the user sees
--- that nothing else is wrong.
+-- block is older than the store allows. A test network can stay that
+-- quiet for hours, with a store that has all of its chain. The message
+-- gives the two ages then, so that the user sees that nothing else is
+-- wrong.
 unhealthyStore :: Text -> Store.HealthCheck -> String
 unhealthyStore host health =
   "The store at " <> cs host <> " says it is not healthy: " <> intercalate ", and " reasons
   where
-    reasons = concat [behind, noPeers, waiting, oldBlock, oldTx, stopped, noRedis]
+    reasons = concat [behind, noPeers, oldBlock, stopped, noRedis]
     behind =
       [ "its index is " <> counted lag "block" <> " behind the chain it knows"
         | not (Store.isOK health.blocks),
@@ -187,12 +191,7 @@ unhealthyStore host health =
       [ if health.peers.count <= 0 then "it has no peer" else "it has " <> counted (toInteger health.peers.count) "peer" <> " and needs " <> show health.peers.min
         | not (Store.isOK health.peers)
       ]
-    waiting =
-      [ counted (toInteger health.pendingTxs.count) "transaction" <> " wait to be indexed, and it allows " <> show health.pendingTxs.max
-        | not (Store.isOK health.pendingTxs)
-      ]
     oldBlock = ["its last block is " <> aged health.lastBlock | not (Store.isOK health.lastBlock)]
-    oldTx = ["its last transaction is " <> aged health.lastTx | not (Store.isOK health.lastTx)]
     -- RocksDB stops the writes of the store when it falls behind with its
     -- compactions: the store then imports nothing
     stopped = ["its database takes no writes, so it imports nothing" | Just database <- [health.database], not (Store.isOK database)]

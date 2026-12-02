@@ -544,7 +544,7 @@ mismatch asked secret = typed <> " not match the " <> asked
 -- | The seed and the signing key of an account of a kind that the secret
 -- of a seed gives, if it gives its public key: 'matchAccounts' for one
 -- account
-matchAccount :: (MonadIO m) => AccountKind -> Network -> Natural -> XPubKey -> SeedSecret -> ExceptT String m (Maybe (PublicSeed, XPrvKey))
+matchAccount :: (Monad m) => AccountKind -> Network -> Natural -> XPubKey -> SeedSecret -> ExceptT String m (Maybe (PublicSeed, XPrvKey))
 matchAccount kind net index accPub secret = do
   matched <- matchAccounts net index [(kind, accPub)] secret
   return $ case matched of
@@ -555,11 +555,11 @@ matchAccount kind net index accPub secret = do
 -- that the secret of a seed gives, if it gives the public key of every
 -- one of them. The passphrase of a mnemonic is normalized as BIP39 asks
 -- ('Haskoin.Wallet.Keys.masterKey').
-matchAccounts :: (MonadIO m) => Network -> Natural -> [(AccountKind, XPubKey)] -> SeedSecret -> ExceptT String m (Maybe (PublicSeed, [(AccountKind, XPrvKey)]))
+matchAccounts :: (Monad m) => Network -> Natural -> [(AccountKind, XPubKey)] -> SeedSecret -> ExceptT String m (Maybe (PublicSeed, [(AccountKind, XPrvKey)]))
 matchAccounts net index accounts secret = do
   master <- liftEither (secretMasterKey secret)
   let seed = seedOfMaster master
-  derived <- liftIO $ mapM (\(kind, _) -> seedAccountKey seed kind net index) accounts
+  let derived = map (\(kind, _) -> seedAccountKey seed kind net index) accounts
   return $
     if not (null accounts) && derived == map (Just . snd) accounts
       then Just (seed, [(kind, accountKey kind net master index) | (kind, _) <- accounts])

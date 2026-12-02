@@ -141,8 +141,7 @@ legacyRefusal use net legacies = subject <> onBitcoin <> ". To " <> verb <> " " 
     twins = [twin | twin <- portfolioNetworks, isNothing twin.cashAddrPrefix, any (isJust . textToAddr twin . (.legacyTyped)) legacies]
     onBitcoin = case twins of
       -- No network of Bitcoin reads the legacy form of a script address
-      -- with a 32-byte hash, which Bitcoin Cash alone has. haskoin-core
-      -- reads that form from the version after the one stack.yaml pins.
+      -- with a 32-byte hash, which Bitcoin Cash alone has
       [] -> ""
       [twin] -> validOn <> ". To " <> verb <> " " <> them <> " on " <> twin.name <> ", give --network " <> twin.name
       _ -> validOn <> ". To " <> verb <> " " <> them <> " on one of them, give its --network"

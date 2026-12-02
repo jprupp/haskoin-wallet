@@ -237,8 +237,9 @@ them too.
   seconds for an answer that never comes.
 - **The store never calls itself unhealthy for a quiet chain here.** A
   haskoin-store fails its health check when the last block is older than
-  four hours, or the last transaction older than half an hour. `hw` then
-  refuses to sync. The stores of this container run with both limits at a
+  four hours. `hw` then refuses to sync. A last transaction older than half
+  an hour fails a check of its own, which does not make the store
+  unhealthy. The stores of this container run with both limits at a
   hundred years. Set `STORE_BLOCK_TIMEOUT` and `STORE_TX_TIMEOUT`, in
   seconds, to test that case.
 - **The store answers at once to a transaction it is handed.** It answers

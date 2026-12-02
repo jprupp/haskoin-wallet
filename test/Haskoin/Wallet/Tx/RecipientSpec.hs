@@ -105,13 +105,11 @@ legacyFormSpec =
 
     -- An address of a script with a 32-byte hash exists on Bitcoin Cash
     -- alone. Its legacy form is the one Bitcoin Cash Node 29.2.0 writes
-    -- with -usecashaddr=0. The haskoin-core that stack.yaml pins does not
-    -- read that form, so the text is no address at all. A later
-    -- haskoin-core reads it: the refusal is then the one of a legacy
-    -- form, which names no network of Bitcoin, and this literal changes.
-    it "is refused when it is the address of a 32-byte script hash" $
+    -- with -usecashaddr=0. Its CashAddr form was derived apart from hw with
+    -- btc.py of the message-signing vectors.
+    it "is refused when it is the address of a 32-byte script hash, with no network of Bitcoin it is valid on" $
       readRecipient bch UnitBitcoinCash "AuTpKqgd4jFk1bvGSPahaJT9xdug41sAds2jJeBxWdfoeGMM7a"
-        `shouldBe` Left "The address AuTpKqgd4jFk1bvGSPahaJT9xdug41sAds2jJeBxWdfoeGMM7a is not valid on bch"
+        `shouldBe` Left "AuTpKqgd4jFk1bvGSPahaJT9xdug41sAds2jJeBxWdfoeGMM7a is a legacy address. To pay it on bch, give its CashAddr form: bitcoincash:pvvxx9puznz3v6qyh5vjqv6kmgfkexzk0rx56faphrrr99syjqexyrusee847"
 
     -- The test networks of Bitcoin share the legacy form of their addresses
     it "is refused on a test network, with the test networks of Bitcoin it is valid on" $

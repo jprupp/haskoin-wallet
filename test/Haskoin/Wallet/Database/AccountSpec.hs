@@ -78,7 +78,7 @@ spec = do
 -- | The key of an account of a seed, at an index that has one, as the
 -- indexes of these tests all have
 keyOf :: PublicSeed -> AccountKind -> Network -> Natural -> IO XPubKey
-keyOf seed kind net index = maybe (fail "The child key at this index is invalid") return =<< seedAccountKey seed kind net index
+keyOf seed kind net index = maybe (fail "The child key at this index is invalid") return (seedAccountKey seed kind net index)
 
 -- | The key of an account written with another child number, as a file of
 -- a wallet can write it: the same public key and chain code, which give
@@ -102,7 +102,7 @@ chosenAccount cfg portfolio netM kindM = (\(_, acc) -> (dBAccountNetwork acc, dB
 -- one account replaced when given: the input of a portfolio created from
 -- the keys of a file
 portfolioKeysOf :: PublicSeed -> Natural -> IO [(Network, AccountKind, XPubKey)]
-portfolioKeysOf seed index = maybe (fail "The seed has no keys at this index") return =<< seedPortfolioKeys seed index
+portfolioKeysOf seed index = maybe (fail "The seed has no keys at this index") return (seedPortfolioKeys seed index)
 
 -- | The keys given, with the key of the account of the network and the
 -- type replaced

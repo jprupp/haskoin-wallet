@@ -36,7 +36,6 @@
 module Haskoin.Wallet.Database.Address where
 
 import Conduit (MonadUnliftIO)
-import Control.Exception (evaluate, try)
 import Control.Monad
 import Control.Monad.Except
 import Control.Monad.IO.Class (MonadIO (liftIO))
@@ -392,7 +391,7 @@ appendAddress :: (MonadUnliftIO m) => DBAccountId -> AddrType -> ExceptT String 
 appendAddress accId addrType = do
   acc <- getAccountById accId
   let next = dBAccountCount addrType acc
-  addrM <- liftIO $ deriveChainAddress (accountKind acc) (accountXPubKey acc) (addrDeriv addrType) (fromIntegral next)
+  let addrM = deriveChainAddress (accountKind acc) (accountXPubKey acc) (addrDeriv addrType) (fromIntegral next)
   lift $ P.update accId [dBAccountField addrType P.=. next + 1]
   case addrM of
     Just addr -> insertAddress (accountNetwork acc) accId addrType next addr
@@ -1122,10 +1121,9 @@ fromDBAddr net row = (,addrPath row) <$> textToAddrE net (dBAddressAddress row)
 -- that never gave the address out, such as the offline one. An index
 -- whose child key is invalid has no address, as BIP32 says, and is
 -- refused.
-derivedAddressAt :: (MonadIO m) => DBAccount -> AddrType -> KeyIndex -> ExceptT String m Address
-derivedAddressAt acc addrType index = do
-  addrM <- liftIO $ deriveChainAddress kind (accountXPubKey acc) (addrDeriv addrType) index
-  liftMaybe invalidIndex addrM
+derivedAddressAt :: (Monad m) => DBAccount -> AddrType -> KeyIndex -> ExceptT String m Address
+derivedAddressAt acc addrType index =
+  liftMaybe invalidIndex (deriveChainAddress kind (accountXPubKey acc) (addrDeriv addrType) index)
   where
     kind = accountKind acc
     invalidIndex =
@@ -1134,30 +1132,34 @@ derivedAddressAt acc addrType index = do
         <> ": the key at that index is invalid, and the chain skips it"
 
 -- | The address of a chain of an account of the kind at an index, or
--- Nothing when the child key at that index is invalid: haskoin-core throws
--- for such a key, where BIP32 says to skip the index
-deriveChainAddress :: AccountKind -> XPubKey -> SoftPath -> KeyIndex -> IO (Maybe Address)
+-- Nothing when the child key at that index is invalid, where BIP32 says
+-- to skip the index
+deriveChainAddress :: AccountKind -> XPubKey -> SoftPath -> KeyIndex -> Maybe Address
 deriveChainAddress kind = deriveChainAddressBy (Just . keyAddress kind)
 
 -- | 'deriveChainAddress', with the address of a key given by the function:
 -- for the accounts hw does not hold, whose addresses are of no kind of
 -- 'AccountKind'. Nothing as well when the function gives the key no
 -- address, as for a kind of address the network does not have.
-deriveChainAddressBy :: (XPubKey -> Maybe Address) -> XPubKey -> SoftPath -> KeyIndex -> IO (Maybe Address)
-deriveChainAddressBy addressOf pub chain i = do
-  derived <- try $ evaluate $ derivePubPath (chain :/ i) pub
-  return $ case derived of
-    Left (DerivationException _) -> Nothing
-    Right child -> addressOf child
+--
+-- The key of an account comes from outside, from a wallet file or the
+-- database, so the derivation is the one of haskoin-core with an error
+-- value, 'tryDerivePubPath', as haskoin-core asks for such a key: the
+-- one without throws out of pure code.
+deriveChainAddressBy :: (XPubKey -> Maybe Address) -> XPubKey -> SoftPath -> KeyIndex -> Maybe Address
+deriveChainAddressBy addressOf pub chain i =
+  addressOf =<< eitherToMaybe (tryDerivePubPath (chain :/ i) pub)
 
 -- | The addresses of a chain of the public key of an account of the kind
 -- from an index, as many as asked, with their indices; an index with an
 -- invalid child key is left out
-chainAddresses :: AccountKind -> XPubKey -> SoftPath -> Natural -> Natural -> IO [(Address, KeyIndex)]
+chainAddresses :: AccountKind -> XPubKey -> SoftPath -> Natural -> Natural -> [(Address, KeyIndex)]
 chainAddresses kind = chainAddressesBy (Just . keyAddress kind)
 
 -- | 'chainAddresses', with the address of a key given by the function
-chainAddressesBy :: (XPubKey -> Maybe Address) -> XPubKey -> SoftPath -> Natural -> Natural -> IO [(Address, KeyIndex)]
+chainAddressesBy :: (XPubKey -> Maybe Address) -> XPubKey -> SoftPath -> Natural -> Natural -> [(Address, KeyIndex)]
 chainAddressesBy addressOf pub chain firstIndex howMany =
-  fmap catMaybes . forM (genericTake howMany [fromIntegral firstIndex ..]) $ \i ->
-    fmap (\addr -> (addr, i)) <$> deriveChainAddressBy addressOf pub chain i
+  [ (addr, i)
+    | i <- genericTake howMany [fromIntegral firstIndex ..],
+      Just addr <- [deriveChainAddressBy addressOf pub chain i]
+  ]

@@ -4043,7 +4043,7 @@ paidElsewhereChain = Chain 800002 [(payment, Just 800000), (fundingTx 3 [(wrappe
 -- on btc, as many as given
 paidPortfoliosChain :: Natural -> IO Chain
 paidPortfoliosChain count = do
-  firstAddrs <- firstAddrsOfAccounts count
+  let firstAddrs = firstAddrsOfAccounts count
   return $ Chain 800002 [(fundingTx 1 [(addr, 50000) | addr <- firstAddrs], Just 800000)]
 
 -- | The first sentence of recover when no portfolio was paid: the eight
@@ -4124,7 +4124,7 @@ recoverSpec =
     -- The nine portfolios 0 to 8 are not paid before portfolio9 is, and
     -- the ten portfolios 0 to 9 before portfolio10 is
     it "are looked for until 10 portfolios in a row without a payment, without --portfolio-gap" $ do
-      addrs <- firstAddrsOfAccounts 11
+      let addrs = firstAddrsOfAccounts 11
       withChain (chainPaying (addrs !! 9)) $ \home _ ->
         (recoveredOf <$> hwJson home ["recover"] seedOnce) `shouldReturn` Right (Just 0, [9])
       withChain (chainPaying (addrs !! 10)) $ \home _ ->

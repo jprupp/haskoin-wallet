@@ -123,8 +123,8 @@ cmdVerifyMsg _ opts =
     (address, signature, readings) <- case opts.source of
       Given address signature message -> (address,signature,) <$> messageReadings message
       InSignedMessageFile file -> signedMessageFromFile file
-    addr <- liftEither $ signerAddress opts.network address
-    signed <- liftEither $ signedReading addr signature readings
+    (net, addr) <- liftEither $ signerAddress opts.network address
+    signed <- liftEither $ signedReading net addr signature readings
     -- On stderr, to keep the --json answer clean
     liftIO $ mapM_ warn $ verifyingNotes readings signed <> [note | Nothing <- [signed], note <- signedMessageAsMessage opts.source readings]
     return $ ResponseVerifyMsg (fromMaybe (NonEmpty.head readings) signed) signature address (isJust signed)
@@ -149,17 +149,22 @@ signedMessageAsMessage (Given _ _ (MessageInFile file)) readings
       ["The file " <> file <> " holds a signed message: a message with its address and its signature. hw checked the whole text of the file as the message. To check the signed message that the file holds, give the file alone: hw verifymsg --signed-message-file " <> file]
 signedMessageAsMessage _ _ = []
 
--- | The address a message is said to be signed by, read on the --network
--- when it is given. Without it, the address is read on a network that
--- can read it, whether hw shows that network or hides it.
+-- | The address a message is said to be signed by, with the network it is
+-- read on: the --network when it is given. Without it, the address is
+-- read on a network that can read it, whether hw shows that network or
+-- hides it.
 --
 -- The text of an address does not always name one network
--- ('readingNetworks'). This does not matter here. Every network that
--- reads the text reads the same key hash from it, and the message is
--- hashed the same way on each network ('signedMessageHash'). So the first
--- network that reads the address gives the answer that any other would.
--- Asking for --network, as hw did before, only made the user name a
--- network that changes nothing.
+-- ('readingNetworks'). This seldom matters here. Every network that reads
+-- the text reads the same hash from it, and the message is hashed the
+-- same way on each network ('signedMessageHash'). One kind of address
+-- differs: a P2SH-P2WPKH script is an address of a key only on a network
+-- with SegWit ('Haskoin.Wallet.Keys.MessageSigning.keyAddresses'). A
+-- legacy text of a script hash is read first on the Bitcoin network of
+-- its prefix, which has SegWit, and a CashAddr text only on Bitcoin Cash,
+-- so the first network that reads the address gives the answer. Asking
+-- for --network, as hw did before, only made the user name a network
+-- that changes nothing.
 --
 -- A hidden network reads the address as a shown one does. The check
 -- reads nothing of the wallet and answers with nothing of a network: the
@@ -169,10 +174,10 @@ signedMessageAsMessage _ _ = []
 -- network of the own wallet, and hide it again, to check the proof of
 -- somebody else. For the same reason the --network of verifymsg may name
 -- a hidden network ('Haskoin.Wallet.Cli.Command.networkNamedBy').
-signerAddress :: Maybe Network -> Text -> Either String Address
-signerAddress (Just net) typed = textToAddrE net typed
+signerAddress :: Maybe Network -> Text -> Either String (Network, Address)
+signerAddress (Just net) typed = (net,) <$> textToAddrE net typed
 signerAddress Nothing typed = case readingNetworks typed of
-  (_, addr) : _ -> Right addr
+  reading : _ -> Right reading
   [] -> Left (notAnAddress typed "any network")
 
 -- | The address, the signature and the readings of the message of the

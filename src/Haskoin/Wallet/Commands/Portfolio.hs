@@ -392,7 +392,7 @@ cmdCheckMnemonic cfg opts =
     accounts <- lift $ portfolioAccountRows portfolio.portfolioId
     secret <- askSeedSecret terminal
     seed <- liftEither $ secretSeed secret
-    matched <- liftIO $ and <$> mapM (seedDerives seed portfolio . snd) accounts
+    let matched = all (seedDerives seed portfolio . snd) accounts
     otherM <- if matched then return Nothing else otherWalletOf seed
     let (typed, theyMatch) = case secret of
           MnemonicSecret _ -> ("The mnemonic and passphrase", "they match ")

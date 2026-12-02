@@ -142,7 +142,7 @@ testWalletFile =
 -- the input of a test.
 portfolioFileOf :: PublicSeed -> Natural -> IO Text
 portfolioFileOf seed index = do
-  keys <- maybe (fail "portfolioFileOf: the seed has no keys at this index") return =<< seedPortfolioKeys seed index
+  keys <- maybe (fail "portfolioFileOf: the seed has no keys at this index") return (seedPortfolioKeys seed index)
   return $ Text.concat [keyLine (xPubExport net key) (origin net kind) (cs net.name) (purpose kind) | (net, kind, key) <- keys]
   where
     purpose Bip44 = "44"
@@ -860,7 +860,7 @@ refusalSpec =
     -- btctest
     it "is refused when it gives the accounts of two test networks at one path different keys, naming the path and the networks" $
       inDatabase $ do
-        other <- liftIO $ maybe (fail "The second test seed has no key there") return =<< seedAccountKey testSeed2 Bip44 btcTest4 0
+        other <- liftIO $ maybe (fail "The second test seed has no key there") return (seedAccountKey testSeed2 Bip44 btcTest4 0)
         let ownLine = keyLine testAccountXPubTest "pkh([bc560f95/44'/1'/0'])" "btctest4" "44"
             otherLine = keyLine (xPubExport btcTest4 other) "pkh([bc560f95/44'/1'/0'])" "btctest4" "44"
         dbShouldFailWith "The bip44 account /44'/1'/0' of portfolio0 of wallet0 has one key on btctest and would get another on btctest4: the networks of one path share its key" $

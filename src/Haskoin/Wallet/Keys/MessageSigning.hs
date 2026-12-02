@@ -118,8 +118,8 @@ encodeSignature = decodeUtf8 . B64.encode
 -- key, and it takes bytes past 42 that hw refuses, such as 43 for the
 -- recovery id 0 of an uncompressed key. hw follows BIP 137, as Sparrow
 -- does, so that a signature reads the same from every address of a key.
-verifyMessage :: Address -> Text -> Text -> Either String Bool
-verifyMessage addr signature message = do
+verifyMessage :: Network -> Address -> Text -> Text -> Either String Bool
+verifyMessage net addr signature message = do
   unless (isPubKeyAddress addr || isWitnessPubKeyAddress addr || isScriptAddress addr) $
     Left "The address is not a P2PKH or a SegWit address of one key: a message can only be signed from one"
   (header, r, s) <- decodeSignature signature
@@ -127,12 +127,15 @@ verifyMessage addr signature message = do
     Nothing -> False
     Just (compressed, recId) ->
       let signer = wrapPubKey compressed <$> recoverSigner (signedMessageHash message) recId (r <> s)
-       in maybe False (\key -> addr `elem` keyAddresses key) signer
+       in maybe False (\key -> addr `elem` keyAddresses net key) signer
 
--- | The addresses of a key a message can be signed from: its P2PKH
--- address, and, for a compressed key, its P2WPKH and P2SH-P2WPKH ones
-keyAddresses :: PublicKey -> [Address]
-keyAddresses key = pubKeyAddr key : catMaybes [pubKeyWitnessAddr key, pubKeyCompatWitnessAddr key]
+-- | The addresses of a key on a network that a message can be signed
+-- from: its P2PKH address, and, for a compressed key on a network with
+-- SegWit, its P2WPKH and P2SH-P2WPKH ones. On Bitcoin Cash a P2SH-P2WPKH
+-- script is no address of the key: a coin sent to it can be spent
+-- without its signature, and haskoin-core gives it no address there.
+keyAddresses :: Network -> PublicKey -> [Address]
+keyAddresses net key = pubKeyAddr key : catMaybes [pubKeyWitnessAddr key, pubKeyCompatWitnessAddr net key]
 
 -- | The reading of a message that the key of the address signed: the
 -- first one the signature is valid for, and Nothing when it is valid for
@@ -142,9 +145,9 @@ keyAddresses key = pubKeyAddr key : catMaybes [pubKeyWitnessAddr key, pubKeyComp
 --
 -- No reading is found valid that the key did not sign: each is checked
 -- as a message of its own, and the answer names the one that passed.
-signedReading :: Address -> Text -> NonEmpty Text -> Either String (Maybe Text)
-signedReading addr signature readings =
-  fmap fst . find snd . NonEmpty.zip readings <$> traverse (verifyMessage addr signature) readings
+signedReading :: Network -> Address -> Text -> NonEmpty Text -> Either String (Maybe Text)
+signedReading net addr signature readings =
+  fmap fst . find snd . NonEmpty.zip readings <$> traverse (verifyMessage net addr signature) readings
 
 -- | The header byte, r and s of a signature written in base64: 65 bytes
 decodeSignature :: Text -> Either String (Word8, BS.ByteString, BS.ByteString)

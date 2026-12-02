@@ -806,29 +806,29 @@ derivingSpec =
     -- 2^127 per index and no known example, so that path is covered by
     -- the hole test above and by reasoning alone
     it "derives the address of a chain at an index" $ do
-      deriveChainAddress Bip44 testAccountPub extDeriv 9 `shouldReturn` Just (externalAddr 9)
-      deriveChainAddress Bip44 testAccountPub intDeriv 0 `shouldReturn` Just (internalAddr 0)
+      deriveChainAddress Bip44 testAccountPub extDeriv 9 `shouldBe` Just (externalAddr 9)
+      deriveChainAddress Bip44 testAccountPub intDeriv 0 `shouldBe` Just (internalAddr 0)
 
     it "lists a window of a chain with the indices" $ do
       chainAddresses Bip44 testAccountPub extDeriv 2 3
-        `shouldReturn` [(externalAddr 2, 2), (externalAddr 3, 3), (externalAddr 4, 4)]
-      chainAddresses Bip44 testAccountPub intDeriv 5 0 `shouldReturn` []
+        `shouldBe` [(externalAddr 2, 2), (externalAddr 3, 3), (externalAddr 4, 4)]
+      chainAddresses Bip44 testAccountPub intDeriv 5 0 `shouldBe` []
 
     -- The first ten addresses of each chain of the bip84 account, derived
     -- apart from hw with the Python tool of the message-signing vectors
     it "derives the P2WPKH addresses of a bip84 account from its key, on both chains" $ do
-      deriveChainAddress Bip84 testSegwitAccountPub extDeriv 0 `shouldReturn` Just (segwitExternalAddr 0)
-      chainAddresses Bip84 testSegwitAccountPub extDeriv 0 10 `shouldReturn` zip (segwitExternalAddr <$> [0 .. 9]) [0 .. 9]
-      chainAddresses Bip84 testSegwitAccountPub intDeriv 0 10 `shouldReturn` zip (segwitInternalAddr <$> [0 .. 9]) [0 .. 9]
+      deriveChainAddress Bip84 testSegwitAccountPub extDeriv 0 `shouldBe` Just (segwitExternalAddr 0)
+      chainAddresses Bip84 testSegwitAccountPub extDeriv 0 10 `shouldBe` zip (segwitExternalAddr <$> [0 .. 9]) [0 .. 9]
+      chainAddresses Bip84 testSegwitAccountPub intDeriv 0 10 `shouldBe` zip (segwitInternalAddr <$> [0 .. 9]) [0 .. 9]
 
     -- The first five addresses of each chain of the bip49 and bip86
     -- accounts 0 of the test wallet, derived apart from hw with the same
     -- Python tool
     it "derives the addresses of an account of a kind hw does not hold, given how its keys are addressed" $ do
-      chainAddressesBy (foreignAddress Bip49 btc) testWrappedAccountPub extDeriv 0 5 `shouldReturn` zip (wrappedExternalAddr <$> [0 .. 4]) [0 .. 4]
-      chainAddressesBy (foreignAddress Bip49 btc) testWrappedAccountPub intDeriv 0 5 `shouldReturn` zip (wrappedInternalAddr <$> [0 .. 4]) [0 .. 4]
-      chainAddressesBy (foreignAddress Bip86 btc) testTaprootAccountPub extDeriv 0 5 `shouldReturn` zip (taprootExternalAddr <$> [0 .. 4]) [0 .. 4]
-      chainAddressesBy (foreignAddress Bip86 btc) testTaprootAccountPub intDeriv 0 5 `shouldReturn` zip (taprootInternalAddr <$> [0 .. 4]) [0 .. 4]
+      chainAddressesBy (foreignAddress Bip49 btc) testWrappedAccountPub extDeriv 0 5 `shouldBe` zip (wrappedExternalAddr <$> [0 .. 4]) [0 .. 4]
+      chainAddressesBy (foreignAddress Bip49 btc) testWrappedAccountPub intDeriv 0 5 `shouldBe` zip (wrappedInternalAddr <$> [0 .. 4]) [0 .. 4]
+      chainAddressesBy (foreignAddress Bip86 btc) testTaprootAccountPub extDeriv 0 5 `shouldBe` zip (taprootExternalAddr <$> [0 .. 4]) [0 .. 4]
+      chainAddressesBy (foreignAddress Bip86 btc) testTaprootAccountPub intDeriv 0 5 `shouldBe` zip (taprootInternalAddr <$> [0 .. 4]) [0 .. 4]
 
 jsonSpec :: Spec
 jsonSpec =

@@ -217,8 +217,8 @@ keyAddresses net key =
   where
     compressed = derivePublicKey (wrapSecKey True key)
     -- haskoin-core gives no SegWit address to an uncompressed key. The key
-    -- here is compressed, so both addresses exist.
-    segWitAddresses = catMaybes [pubKeyWitnessAddr compressed, pubKeyCompatWitnessAddr compressed]
+    -- here is compressed, so both addresses exist on a network with SegWit.
+    segWitAddresses = catMaybes [pubKeyWitnessAddr compressed, pubKeyCompatWitnessAddr net compressed]
 
 -- | The P2PKH address of the compressed encoding of the key's public key
 compressedKeyAddr :: SecKey -> Address

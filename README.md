@@ -2851,6 +2851,11 @@ share.
 > - **A passphrase with accents is normalized as BIP39 asks.** It gives the
 >   same wallet whatever form its accents were typed in, and the wallet that
 >   other wallets derive from it.
+> - **A passphrase is refused when it holds a code point that Unicode does
+>   not assign yet.** A later version of Unicode may give it another normal
+>   form, and the passphrase would then give another wallet. A passphrase
+>   with more than 30 combining characters in a row, such as accents, is
+>   refused too: no real text has so many.
 
 #### `hw recover`
 
@@ -10928,11 +10933,12 @@ The store at http://localhost:3000/ says it is not healthy: its index is 6
 blocks behind the chain it knows, and it has no peer
 ```
 
-A server also says it is not healthy when its last block or its last
-transaction is older than the age it allows. A test network can stay quiet
-for hours. The message then gives both ages, as in `its last block is 5 hours
-old, and it allows 4 hours`. To allow more, the operator of the server raises
-its `--block-timeout` and `--tx-timeout`.
+A server also says it is not healthy when its last block is older than the
+age it allows. A test network can stay quiet for hours. The message then
+gives both ages, as in `its last block is 5 hours old, and it allows 4
+hours`. To allow more, the operator of the server raises its
+`--block-timeout`. What a server says of its unconfirmed transactions does
+not make it unhealthy: a server that has every block answers rightly.
 
 A healthy server may still not have the chain that the wallet synced with:
 after you change the server of a network, for example, or when a server

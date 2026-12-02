@@ -5,26 +5,26 @@
 
 packages:
 - completed:
-    commit: 1e1d04d3ba18e67f59bea01e019f2083333b4e68
+    commit: 617518a9c88164f9ed4f54c24fb565c70780a78a
     git: https://github.com/jprupp/haskoin-core.git
     name: haskoin-core
     pantry-tree:
-      sha256: 206bb046b1af6aeb28f07113b6ca2c41da60739be48472d0bc0b5f6f246f778f
-      size: 11520
+      sha256: 948ac15156f4a53b7b5e8af58686a1a35713d8d060671ded94ef009f3932e0c5
+      size: 12142
     version: 3.0.0
   original:
-    commit: 1e1d04d3ba18e67f59bea01e019f2083333b4e68
+    commit: 617518a9c88164f9ed4f54c24fb565c70780a78a
     git: https://github.com/jprupp/haskoin-core.git
 - completed:
-    commit: 463732224a36bd7aec75d2a76a39a173ee6b2e97
+    commit: 9e76c575d3db68da1761618f008086532f6240aa
     git: https://github.com/jprupp/haskoin-store-data.git
     name: haskoin-store-data
     pantry-tree:
-      sha256: d76566f05dffbb205e9615874b5e8dc18d7b392f1bb154efc58691780ffe5380
+      sha256: 2328e172b4569565478d0cf6b2d8e7639dff87581849b619e0ddea86a867cbe8
       size: 1263
     version: 4.0.0
   original:
-    commit: 463732224a36bd7aec75d2a76a39a173ee6b2e97
+    commit: 9e76c575d3db68da1761618f008086532f6240aa
     git: https://github.com/jprupp/haskoin-store-data.git
 - completed:
     commit: 04e8c76aef3f15a433691d78e9643f626777c25e
@@ -38,15 +38,15 @@ packages:
     commit: 04e8c76aef3f15a433691d78e9643f626777c25e
     git: https://github.com/jprupp/secp256k1-haskell.git
 - completed:
-    commit: 607ddbe2c503b67a25581ed9e167f94fdf27c785
+    commit: 8820601a83566e18ae9dd5432a4af88a0b068a2d
     git: https://github.com/jprupp/podman-test.git
     name: podman-test
     pantry-tree:
-      sha256: 8cd08bcc7317035b4068d075bc669ede1b2fc20a351cc7c4c158ca64b03cc613
+      sha256: 7962c703bf38ddd01c1371a7589343fa98363df6a708bb34a6132090fc13b67e
       size: 960
     version: 0.1.0
   original:
-    commit: 607ddbe2c503b67a25581ed9e167f94fdf27c785
+    commit: 8820601a83566e18ae9dd5432a4af88a0b068a2d
     git: https://github.com/jprupp/podman-test.git
 - completed:
     hackage: base16-2.0@sha256:3cfa8002b7fd079be0552a116f27073e895b62a56d7a1cb7dd4f7a5ea3c8f6ae,3089

@@ -390,7 +390,7 @@ testSeed2 = forceRight $ seedOf testMnemonic2
 -- seed with such an index is known, the odds being one in 2^127.
 seedWithoutIndex1 :: PublicSeed
 seedWithoutIndex1 =
-  testSeed {seedAccountKey = \kind net index -> if index == 1 then return Nothing else seedAccountKey testSeed kind net index}
+  testSeed {seedAccountKey = \kind net index -> if index == 1 then Nothing else seedAccountKey testSeed kind net index}
 
 -- | The test wallet with the passphrase "café", its é composed as a keyboard
 -- types it, which NFKD splits into e and an accent: the fingerprint of the
@@ -418,21 +418,22 @@ account2Addr = testAddress "1CtzLtfkTFgv6tHN4zBHWHtrtCeBdD1KNt"
 -- derived, since they are too many to write out: a store or a chain that
 -- pays them has more paid accounts than a search finds before it asks
 -- whether to go on.
-firstAddrsOfAccounts :: Natural -> IO [Address]
+firstAddrsOfAccounts :: Natural -> [Address]
 firstAddrsOfAccounts = firstAddrsBy (seedAccountKey testSeed Bip44 btc) (Just . keyAddress Bip44)
 
 -- | The same for the bip49 accounts of the test seed, which hw does not
 -- hold. The first two are wrappedExternalAddr 0 and wrappedAccount1Addr.
-firstAddrsOfWrappedAccounts :: Natural -> IO [Address]
+firstAddrsOfWrappedAccounts :: Natural -> [Address]
 firstAddrsOfWrappedAccounts = firstAddrsBy (seedForeignKey testSeed Bip49 btc) (foreignAddress Bip49 btc)
 
 -- | The address at /0/0 of each of the first accounts, as many as asked,
 -- the key of an account and the address of a key given by the functions
-firstAddrsBy :: (Natural -> IO (Maybe XPubKey)) -> (XPubKey -> Maybe Address) -> Natural -> IO [Address]
+firstAddrsBy :: (Natural -> Maybe XPubKey) -> (XPubKey -> Maybe Address) -> Natural -> [Address]
 firstAddrsBy keyOfAccount addressOf count =
-  forM (genericTake count [0 ..]) $ \index -> do
-    key <- fromMaybe (error "firstAddrsBy: no key at the index") <$> keyOfAccount index
-    return $ fromMaybe (error "firstAddrsBy: no address for the key") (addressOf (derivePubPath (Deriv :/ 0 :/ 0 :: SoftPath) key))
+  [ fromMaybe (error "firstAddrsBy: no address for the key") (addressOf (derivePubPath (Deriv :/ 0 :/ 0 :: SoftPath) key))
+    | index <- genericTake count [0 ..],
+      let key = fromMaybe (error "firstAddrsBy: no key at the index") (keyOfAccount index)
+  ]
 
 -- | Portfolio 0 of the test wallet in the database, whole, created when
 -- missing

@@ -94,17 +94,28 @@ spec = aroundAll withRegtest $ do
           _ <- syncNow home
           spendableOf home Bch `shouldReturn` 100000
 
-  describe "sync, on a quiet chain whose store has the usual limit on the age of its last transaction" $ do
-    -- The blocks of the tests are dated in January 2026, so the last
-    -- transaction is older than any limit a store would have: here one
-    -- second. The age itself grows with the days, and is not checked.
-    it "says how old the last transaction of the store is, and what the store allows" $
+  describe "sync, on a quiet chain whose store has a short limit on the age of its last block or transaction" $ do
+    -- The blocks of the tests are dated in January 2026, so the last block
+    -- and the last transaction are older than any limit a store would
+    -- have: here one second. The age itself grows with the days, and is
+    -- not checked.
+    it "says how old the last block of the store is, and what the store allows" $
+      onChains $ \chains ->
+        paidOnBoth chains $ \home -> do
+          startStoreWith chains Btc 1 4000000000
+          failure <- notSyncedOn Btc =<< syncNow home
+          failure `shouldSatisfy` maybe False (Text.isPrefixOf (store chains <> " says it is not healthy: its last block is "))
+          failure `shouldSatisfy` maybe False (Text.isSuffixOf " old, and it allows 1 second")
+
+    -- A store that has every block answers rightly, whatever the age of
+    -- its last transaction
+    it "syncs the wallet from a store whose last transaction is older than it allows" $
       onChains $ \chains ->
         paidOnBoth chains $ \home -> do
           startStoreWith chains Btc 4000000000 1
-          failure <- notSyncedOn Btc =<< syncNow home
-          failure `shouldSatisfy` maybe False (Text.isPrefixOf (store chains <> " says it is not healthy: its last transaction is "))
-          failure `shouldSatisfy` maybe False (Text.isSuffixOf " old, and it allows 1 second")
+          waitSynced chains Btc
+          _ <- syncNow home
+          spendableOf home Btc `shouldReturn` 100000
 
   describe "recover, while the store of btcreg is down behind its proxy" $ do
     it "leaves btcreg out, with the status of the proxy" $

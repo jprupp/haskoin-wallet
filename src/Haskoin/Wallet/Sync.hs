@@ -147,7 +147,7 @@ usedChainAddresses store addressOf pub chain gap known place watch = go known.ch
     go asked used questioned
       | asked >= end = return []
       | otherwise = do
-          addrs <- liftIO $ chainAddressesBy addressOf pub chain asked (end - asked)
+          let addrs = chainAddressesBy addressOf pub chain asked (end - asked)
           bals <- fromStore $ storeBalances store (fst <$> addrs)
           let balanceOf = Map.fromList [(bal.address, bal) | bal <- bals, bal.txs /= 0]
               found = [(fromIntegral i, bal) | (addr, i) <- addrs, Just bal <- [Map.lookup addr balanceOf]]
@@ -366,8 +366,7 @@ recoverSeed cfg storeOn networks seed portfolioGap watch = do
     if index `elem` heldIndexes
       then return PassedOver
       else do
-        keysM <- liftIO $ seedPortfolioKeys seed index
-        case keysM of
+        case seedPortfolioKeys seed index of
           Nothing -> return PassedOver
           Just keys -> do
             failedSoFar <- liftIO $ readIORef failedRef
@@ -435,8 +434,7 @@ foreignPath net funds = foreignDeriv (foreignKind funds) net (foreignIndex funds
 foreignFundsOfKind :: (MonadIO m) => Config -> Store -> ForeignKind -> Network -> PublicSeed -> Natural -> Watcher m -> ExceptT String m [ForeignFunds]
 foreignFundsOfKind cfg store kind net seed accountGap watch =
   searchAccounts accountGap net (foreignDeriv kind net) watch $ \index -> do
-    keyM <- liftIO $ seedForeignKey seed kind net index
-    case keyM of
+    case seedForeignKey seed kind net index of
       Nothing -> return PassedOver
       Just key -> do
         receiving <- usedOn index key extDeriv

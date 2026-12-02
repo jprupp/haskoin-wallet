@@ -12,7 +12,6 @@
 module Haskoin.Wallet.Keys where
 
 import Control.Applicative ((<|>))
-import Control.Exception (evaluate, try)
 import Control.Monad (forM, forM_, zipWithM)
 import Data.ByteString (ByteString)
 import Data.Char (isAlphaNum, isAscii, isHexDigit)
@@ -265,12 +264,12 @@ foreignDeriv kind net a = Deriv :| purpose :| coin :| fromIntegral a
 
 -- | The address of a key of an account of a foreign kind on a network:
 -- P2SH-P2WPKH for BIP49, P2TR for BIP86, and P2PKH for the BIP44 accounts
--- of Bitcoin. Nothing on a network that has no such address: a Taproot
--- output has none on a network without SegWit, where no account of BIP86
--- is looked for ('foreignKindOnNetwork').
+-- of Bitcoin. Nothing on a network that has no such address: neither
+-- SegWit output has one on a network without SegWit, where no account of
+-- BIP49 or BIP86 is looked for ('foreignKindOnNetwork').
 foreignAddress :: ForeignKind -> Network -> XPubKey -> Maybe Address
 foreignAddress kind net key = case kind of
-  Bip49 -> Just (xPubCompatWitnessAddr key)
+  Bip49 -> xPubCompatWitnessAddr net key
   Bip86 -> taprootAddress net key
   Bip44OfBitcoin -> Just (xPubAddr key)
 
@@ -443,19 +442,19 @@ signingKey :: AccountKind -> Network -> MnemonicPass -> Natural -> Either String
 signingKey kind net mnem acc = (\master -> accountKey kind net master acc) <$> masterKey mnem
 
 -- | The public key of an account of a seed, or Nothing when the child key
--- at that index is invalid: haskoin-core throws for such a key, where BIP32
--- says to skip the index, as "Haskoin.Wallet.Database.Address" does for an address
-accountPubKey :: AccountKind -> Network -> XPrvKey -> Natural -> IO (Maybe XPubKey)
+-- at that index is invalid, where BIP32 says to skip the index, as
+-- "Haskoin.Wallet.Database.Address" does for an address
+accountPubKey :: AccountKind -> Network -> XPrvKey -> Natural -> Maybe XPubKey
 accountPubKey kind net master index = pubKeyAtPath master (accountDeriv kind net index)
 
 -- | The public key at a hardened path under a master key, or Nothing when
--- a child key on the way is invalid
-pubKeyAtPath :: XPrvKey -> HardPath -> IO (Maybe XPubKey)
-pubKeyAtPath master path = do
-  derived <- try $ evaluate $ deriveXPubKey $ derivePath path master
-  return $ case derived of
-    Left (DerivationException _) -> Nothing
-    Right pub -> Just pub
+-- a child key on the way is invalid. The master key comes from the
+-- mnemonic, the shares or the master key that the user gives, so the
+-- derivation is the one of haskoin-core with an error value,
+-- 'tryDerivePath', as haskoin-core asks for such a key: the one without
+-- throws out of pure code.
+pubKeyAtPath :: XPrvKey -> HardPath -> Maybe XPubKey
+pubKeyAtPath master path = deriveXPubKey <$> eitherToMaybe (tryDerivePath path master)
 
 -- | The fingerprint of a seed: the first four bytes of the hash of its
 -- master public key, which PSBTs and output descriptors write before a key
@@ -476,10 +475,10 @@ masterFingerprint = xPubFP
 -- "Haskoin.Wallet.Cli.Prompt" asks for.
 data PublicSeed = PublicSeed
   { seedFingerprint :: !Fingerprint,
-    seedAccountKey :: AccountKind -> Network -> Natural -> IO (Maybe XPubKey),
+    seedAccountKey :: AccountKind -> Network -> Natural -> Maybe XPubKey,
     -- | The public key of an account of a foreign kind, which recover
     -- looks for and hw never holds
-    seedForeignKey :: ForeignKind -> Network -> Natural -> IO (Maybe XPubKey)
+    seedForeignKey :: ForeignKind -> Network -> Natural -> Maybe XPubKey
   }
 
 -- | The public side of a seed, from its mnemonic
@@ -503,11 +502,10 @@ seedOfMaster master =
 -- network and kind ('portfolioAccounts'). Nothing when one of them is
 -- invalid: BIP32 says to skip such an index, so the seed has no portfolio
 -- there.
-seedPortfolioKeys :: PublicSeed -> Natural -> IO (Maybe [(Network, AccountKind, XPubKey)])
-seedPortfolioKeys seed index = do
-  keys <- forM portfolioAccounts $ \(net, kind) ->
-    fmap (\key -> (net, kind, key)) <$> seedAccountKey seed kind net index
-  return (sequence keys)
+seedPortfolioKeys :: PublicSeed -> Natural -> Maybe [(Network, AccountKind, XPubKey)]
+seedPortfolioKeys seed index =
+  forM portfolioAccounts $ \(net, kind) ->
+    (\key -> (net, kind, key)) <$> seedAccountKey seed kind net index
 
 {- Private keys of a sweep -}
 
