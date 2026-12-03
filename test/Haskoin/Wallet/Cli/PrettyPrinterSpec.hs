@@ -4083,18 +4083,6 @@ otherPortfolioSpec = do
 
 {- The address book -}
 
--- | The contact of the landlord: 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU, the
--- address of another wallet that the spending of the shared story pays
--- 40000 to, and that the payment received was paid from. It was added at
--- 'seenTime'.
-landlordContact :: Contact
-landlordContact = Contact "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" "Landlord" [] seenTime
-
--- | A transaction whose addresses of others include the contact given,
--- at the address of the landlord
-withContact :: Contact -> TxInfo -> TxInfo
-withContact contact info = info {txInfoContacts = Map.fromList [(otherAddr 0, contact)]}
-
 -- | The spending of the shared story, with the label given: 40000 to the
 -- address of the landlord, 9000 of change, 1000 of fee
 spendingLabelled :: Text -> TxInfo
@@ -4104,19 +4092,6 @@ spendingLabelled label = TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2
 -- the address of the landlord
 paidByLandlord :: TxInfo
 paidByLandlord = txOnChain paymentSummary 1 (Store.BlockRef 800000 1) 3 False ""
-
--- | The contact of the dentist, at 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ,
--- the address the batch payment pays 30000 to
-dentistContact :: Contact
-dentistContact = Contact "1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ" "Dentist" [] seenTime
-
--- | The batch payment, which pays 60000 to the address of the landlord
--- and 30000 to the address of the dentist, with the contacts given
-batchWith :: [Contact] -> TxInfo
-batchWith contacts =
-  (txOnChain batchSummary 2 (Store.BlockRef 800001 1) 2 False "")
-    { txInfoContacts = Map.fromList [(testAddress (contactAddress contact), contact) | contact <- contacts]
-    }
 
 -- | The batch payment with a third address paid: 50000 to the landlord,
 -- 30000 to the dentist, both contacts, and 10000 to a stranger, at

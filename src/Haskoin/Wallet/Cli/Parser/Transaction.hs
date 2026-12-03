@@ -153,8 +153,11 @@ dead, its label and its tags.
 
 Then come three addresses of the transaction: the one it spends the most from,
 the one it pays the most, and its change. Each has its value, and its path,
-label and tags when it is an address of the portfolio. One more column counts
-the addresses that have no column of their own. The lock time comes last.
+label and tags when it is an address of the portfolio. When it is an address
+of the address book, the label and the tags of its contact have columns of
+their own, and the contact comes before an address paid more. One more column
+counts the addresses that have no column of their own. The lock time comes
+last.
 Amounts are in satoshis. Each time takes three columns: the time in UTC, the
 time in local time, and the offset of that local time from UTC. The
 spreadsheet of exportsheet lists every address of every transaction, in a tab

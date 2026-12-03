@@ -22,7 +22,7 @@ import Haskoin.Wallet.Database.Coin (CoinLock (..), JsonCoin (..))
 import Haskoin.Wallet.Database.Portfolio (Place (..), PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Keys (AccountKind (..), legacyPath)
-import Haskoin.Wallet.Tags (ShownTag (..), TagColor (..))
+import Haskoin.Wallet.Tags (ShownTag (..), TagColor (..), plainTag)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.Size (PaidRate (..))
 import Test.Hspec
@@ -336,6 +336,8 @@ txSheetSpec =
     let sheetOfTxs txs = cetSheet (ResponseTxs [mainGroup txs])
         under headings info = cellsUnder headings <$> sheetOfTxs [ListedTx info (Just 9000)]
         spent = txOnChain spendSummary 2 (Store.BlockRef 800001 1) 2 False ""
+        -- The landlord, tagged rent in the address book
+        landlordRent = landlordContact {contactTags = [plainTag rentTag]}
         fromColumns = ["From address", "From path", "From label", "From value (sats)"]
         toColumns = ["To address", "To path", "To label", "To value (sats)"]
         changeColumns = ["Change address", "Change path", "Change value (sats)"]
@@ -349,8 +351,8 @@ txSheetSpec =
             "Direction", "Amount (sats)", "Fee (sats)", "Fee rate (sat/vB)", "Size (vB)", "Balance (sats)",
             "Status", "Confirmations", "Block", "Replaced by",
             "Transaction label", "Transaction tags",
-            "From address", "From path", "From label", "From tags", "From value (sats)",
-            "To address", "To path", "To label", "To tags", "To value (sats)",
+            "From address", "From path", "From label", "From tags", "From contact label", "From contact tags", "From value (sats)",
+            "To address", "To path", "To label", "To tags", "To contact label", "To contact tags", "To value (sats)",
             "Change address", "Change path", "Change tags", "Change value (sats)",
             "Other addresses",
             "Lock time"
@@ -370,10 +372,10 @@ txSheetSpec =
               -- Confirmed in block 800000, replaced by nothing
               <> [TextCell "confirmed", CountCell 3, CountCell 800000, EmptyCell]
               <> [TextCell "Salary", EmptyCell]
-              -- From, an address of another wallet
-              <> [TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", EmptyCell, EmptyCell, EmptyCell, EmptyCell]
+              -- From, an address of another wallet that is no contact
+              <> [TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", EmptyCell, EmptyCell, EmptyCell, EmptyCell, EmptyCell, EmptyCell]
               -- To, without a label or tags, and no change
-              <> [TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", EmptyCell, EmptyCell, SatoshiCell 50000]
+              <> [TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", EmptyCell, EmptyCell, EmptyCell, EmptyCell, SatoshiCell 50000]
               <> [EmptyCell, EmptyCell, EmptyCell, EmptyCell]
               -- No other address, no lock time
               <> [CountCell 0, EmptyCell]
@@ -393,9 +395,9 @@ txSheetSpec =
               <> [TextCell "confirmed", CountCell 2, CountCell 800001, EmptyCell]
               <> [EmptyCell, EmptyCell]
               -- From
-              <> [TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", EmptyCell, EmptyCell, SatoshiCell 50000]
-              -- To, then the change
-              <> [TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", EmptyCell, EmptyCell, EmptyCell, SatoshiCell 40000]
+              <> [TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", EmptyCell, EmptyCell, EmptyCell, EmptyCell, SatoshiCell 50000]
+              -- To, of no contact, then the change
+              <> [TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", EmptyCell, EmptyCell, EmptyCell, EmptyCell, EmptyCell, SatoshiCell 40000]
               <> [TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "/1/0", EmptyCell, SatoshiCell 9000]
               <> [CountCell 0, EmptyCell]
           ]
@@ -426,6 +428,38 @@ txSheetSpec =
     it "gives the label of the address a payment spends from in the column of its label" $
       under fromColumns (txOnChain spendFromRent 2 (Store.BlockRef 800001 1) 2 False "")
         `shouldBe` Just [[TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", TextCell "Rent", SatoshiCell 50000]]
+
+    -- The payment pays 40000 to 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU, the
+    -- address of the landlord, tagged rent in the address book
+    it "gives the label and the tags of the contact a payment pays in columns of their own, apart from those of an address of the portfolio" $
+      under ["To address", "To path", "To label", "To tags", "To contact label", "To contact tags", "To value (sats)"] (withContact landlordRent spent)
+        `shouldBe` Just [[TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", EmptyCell, EmptyCell, EmptyCell, TextCell "Landlord", TextCell "rent", SatoshiCell 40000]]
+
+    -- The batch payment pays 60000 to 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU,
+    -- a stranger, and 30000 to 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ, the
+    -- dentist. The row names one of the three addresses it spends from,
+    -- the dentist and its change: 2 + 1 + 0 = 3 others.
+    it "names a contact a payment pays before an address it pays more, and counts that address" $
+      under ["To address", "To contact label", "To value (sats)", "Other addresses"] (batchWith [dentistContact])
+        `shouldBe` Just [[TextCell "1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ", TextCell "Dentist", SatoshiCell 30000, CountCell 3]]
+
+    -- The payer spent from 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU and from
+    -- 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ. The landlord is the first in
+    -- one transaction, and the dentist the second in the other. Neither
+    -- address has a value, since the coins of the payer are nothing to
+    -- the portfolio.
+    it "names the contact a payment received came from, whichever address of its payer it is, and counts the other one" $ do
+      let paidFromTwo = txOnChain paymentSummary {summaryOtherInputs = Map.fromList [(otherAddr 0, 30000), (otherAddr 1, 21000)]} 1 (Store.BlockRef 800000 1) 3 False ""
+          fromCells = under ["From address", "From contact label", "Other addresses"]
+      (fromCells (withContact landlordContact paidFromTwo), fromCells paidFromTwo {txInfoContacts = Map.fromList [(otherAddr 1, dentistContact)]})
+        `shouldBe` ( Just [[TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", TextCell "Landlord", CountCell 1]],
+                     Just [[TextCell "1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ", TextCell "Dentist", CountCell 1]]
+                   )
+
+    -- The landlord paid the 50000 received at /0/0
+    it "gives the label and the tags of the contact a payment received came from" $
+      under ["From address", "From contact label", "From contact tags", "To address", "To contact label"] (withContact landlordRent (txOnChain paymentSummary 1 (Store.BlockRef 800000 1) 3 False ""))
+        `shouldBe` Just [[TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", TextCell "Landlord", TextCell "rent", TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", EmptyCell]]
 
     it "says an unconfirmed transaction is unconfirmed, with 0 confirmations and no block" $
       under ["Status", "Confirmations", "Block"] (txOnChain spendSummary 2 (Store.MemRef 1700000000) 0 False "")
@@ -528,8 +562,8 @@ pendingSheetSpec =
             "Direction", "Amount (sats)", "Fee (sats)", "Fee rate (sat/vB)", "Size (vB)", "Change in fee (sats)",
             "Status", "Replaces",
             "Transaction label", "Transaction tags",
-            "From address", "From path", "From label", "From tags", "From value (sats)",
-            "To address", "To path", "To label", "To tags", "To value (sats)",
+            "From address", "From path", "From label", "From tags", "From contact label", "From contact tags", "From value (sats)",
+            "To address", "To path", "To label", "To tags", "To contact label", "To contact tags", "To value (sats)",
             "Change address", "Change path", "Change tags", "Change value (sats)",
             "Other addresses",
             "Lock time",
@@ -550,9 +584,9 @@ pendingSheetSpec =
               <> [TextCell "not signed", EmptyCell]
               <> [EmptyCell, EmptyCell]
               -- From
-              <> [TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", EmptyCell, EmptyCell, SatoshiCell 50000]
-              -- To, then the change
-              <> [TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", EmptyCell, EmptyCell, EmptyCell, SatoshiCell 40000]
+              <> [TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", EmptyCell, EmptyCell, EmptyCell, EmptyCell, SatoshiCell 50000]
+              -- To, of no contact, then the change
+              <> [TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", EmptyCell, EmptyCell, EmptyCell, EmptyCell, EmptyCell, SatoshiCell 40000]
               <> [TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "/1/0", EmptyCell, SatoshiCell 9000]
               -- No other address, no lock time
               <> [CountCell 0, EmptyCell]
@@ -589,6 +623,8 @@ txAddressSheetSpec =
     let sheetOfAddresses infos = txAddressSheet (const cet) (ResponseTxs [mainGroup [ListedTx info (Just 9000) | info <- infos]])
         under headings infos = cellsUnder headings <$> sheetOfAddresses infos
         spent = txOnChain spendSummary 2 (Store.BlockRef 800001 1) 2 False ""
+        -- The landlord, tagged rent in the address book
+        landlordRent = landlordContact {contactTags = [plainTag rentTag]}
 
     it "is none for an answer that lists no transactions, such as coins" $
       txAddressSheet (const cet) (ResponseCoins []) `shouldBe` Nothing
@@ -603,6 +639,7 @@ txAddressSheetSpec =
             "Role", "Value (sats)",
             "Address", "Path", "Chain", "Address label", "Address tags",
             "Held by wallet", "Held by portfolio",
+            "Contact label", "Contact tags",
             "Transaction label", "Transaction tags"
           ]
 
@@ -619,15 +656,17 @@ txAddressSheetSpec =
               <> [TextCell "from", SatoshiCell 50000]
               <> [TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", TextCell "receiving", EmptyCell, EmptyCell]
               <> [TextCell "wallet0", TextCell "portfolio0"]
+              <> [EmptyCell, EmptyCell]
               <> [EmptyCell, EmptyCell],
             -- An address of another wallet has no type, path, chain,
-            -- label, tags or holder
+            -- label, tags or holder. This one is no contact either.
             [TextCell "wallet0", TextCell "portfolio0", TextCell "btc", EmptyCell]
               <> [TextCell "0000000000000000000000000000000000000000000000000000000000000002", TextCell "00000000"]
               <> seenTimeCells
               <> [TextCell "Outgoing", TextCell "confirmed"]
               <> [TextCell "to", SatoshiCell 40000]
               <> [TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", EmptyCell, EmptyCell, EmptyCell, EmptyCell]
+              <> [EmptyCell, EmptyCell]
               <> [EmptyCell, EmptyCell]
               <> [EmptyCell, EmptyCell],
             [TextCell "wallet0", TextCell "portfolio0", TextCell "btc", TextCell "bip44"]
@@ -637,6 +676,7 @@ txAddressSheetSpec =
               <> [TextCell "change", SatoshiCell 9000]
               <> [TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "/1/0", TextCell "change", EmptyCell, EmptyCell]
               <> [TextCell "wallet0", TextCell "portfolio0"]
+              <> [EmptyCell, EmptyCell]
               <> [EmptyCell, EmptyCell]
           ]
 
@@ -743,6 +783,40 @@ txAddressSheetSpec =
             [TextCell "portfolio0", TextCell "change", TextCell "bip44", TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "/1/0", TextCell "change", EmptyCell, TextCell "wallet0", TextCell "portfolio0"]
           ]
 
+    -- The payment pays 40000 to 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU, the
+    -- address of the landlord, tagged rent in the address book. It
+    -- spends from /0/0 and sends its change to /1/0.
+    it "gives the label and the tags of a contact on the row of its address, and none on the rows of the addresses of the portfolio" $
+      under ["Role", "Address label", "Contact label", "Contact tags"] [withContact landlordRent spent]
+        `shouldBe` Just
+          [ [TextCell "from", EmptyCell, EmptyCell, EmptyCell],
+            [TextCell "to", EmptyCell, TextCell "Landlord", TextCell "rent"],
+            [TextCell "change", EmptyCell, EmptyCell, EmptyCell]
+          ]
+
+    -- The batch payment pays 60000 to 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU,
+    -- a stranger, and 30000 to 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ, the
+    -- dentist. Its first row under to is the address the row of the
+    -- transaction names.
+    it "lists a contact first under its role, before an address paid more" $
+      under ["Role", "Value (sats)", "Address", "Contact label"] [batchWith [dentistContact]]
+        `shouldBe` Just
+          [ [TextCell "from", SatoshiCell 50000, TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", EmptyCell],
+            [TextCell "from", SatoshiCell 30000, TextCell "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", EmptyCell],
+            [TextCell "from", SatoshiCell 20000, TextCell "1Dg6Kg7kQuyiZz41HRWXKUWKRu6ZyEf1Nr", EmptyCell],
+            [TextCell "to", SatoshiCell 30000, TextCell "1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ", TextCell "Dentist"],
+            [TextCell "to", SatoshiCell 60000, TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", EmptyCell],
+            [TextCell "change", SatoshiCell 9000, TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", EmptyCell]
+          ]
+
+    -- The landlord paid the 50000 received at /0/0
+    it "gives the label and the tags of the contact a payment received came from on the row of its address" $
+      under ["Role", "Address", "Contact label", "Contact tags"] [withContact landlordRent (txOnChain paymentSummary 1 (Store.BlockRef 800000 1) 3 False "")]
+        `shouldBe` Just
+          [ [TextCell "from", TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", TextCell "Landlord", TextCell "rent"],
+            [TextCell "to", TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", EmptyCell, EmptyCell]
+          ]
+
     it "repeats the label of the transaction on each of its rows" $
       under ["Role", "Transaction label"] [txOnChain spendSummary 2 (Store.BlockRef 800001 1) 2 False "Rent of May"]
         `shouldBe` Just [[TextCell "from", TextCell "Rent of May"], [TextCell "to", TextCell "Rent of May"], [TextCell "change", TextCell "Rent of May"]]
@@ -777,6 +851,7 @@ pendingAddressSheetSpec =
             "Role", "Value (sats)",
             "Address", "Path", "Chain", "Address label", "Address tags",
             "Held by wallet", "Held by portfolio",
+            "Contact label", "Contact tags",
             "Transaction label", "Transaction tags",
             "Created (UTC)", "Created (local)", "Created (offset)"
           ]
@@ -793,12 +868,14 @@ pendingAddressSheetSpec =
               <> [TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", TextCell "receiving", EmptyCell, EmptyCell]
               <> [TextCell "wallet0", TextCell "portfolio0"]
               <> [EmptyCell, EmptyCell]
+              <> [EmptyCell, EmptyCell]
               <> seenTimeCells,
             [TextCell "wallet0", TextCell "portfolio0", TextCell "btc", EmptyCell]
               <> [TextCell "a1075db5c0ffee00000000000000000000000000000000000000000000000001", TextCell "a1075db5", EmptyCell, EmptyCell]
               <> [TextCell "Outgoing", TextCell "not signed"]
               <> [TextCell "to", SatoshiCell 40000]
               <> [TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", EmptyCell, EmptyCell, EmptyCell, EmptyCell]
+              <> [EmptyCell, EmptyCell]
               <> [EmptyCell, EmptyCell]
               <> [EmptyCell, EmptyCell]
               <> seenTimeCells,
@@ -808,6 +885,7 @@ pendingAddressSheetSpec =
               <> [TextCell "change", SatoshiCell 9000]
               <> [TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "/1/0", TextCell "change", EmptyCell, EmptyCell]
               <> [TextCell "wallet0", TextCell "portfolio0"]
+              <> [EmptyCell, EmptyCell]
               <> [EmptyCell, EmptyCell]
               <> seenTimeCells
           ]
@@ -846,6 +924,17 @@ contactSheetSpec =
           contacts = headingsOf (cetSheet (ResponseContacts []))
           addresses = headingsOf (cetSheet (ResponseAddresses []))
       filter (`elem` addresses) contacts `shouldBe` filter (`elem` contacts) addresses
+
+    -- Network, Address, Contact label and Contact tags are in all three,
+    -- and the three columns of Created in the sheet of the addresses of
+    -- pending transactions too
+    it "gives the columns it shares with the sheets of the addresses of transactions in the same order as they do" $ do
+      let headingsOf = maybe [] sheetHeadings
+          contacts = headingsOf (cetSheet (ResponseContacts []))
+          sharedOrders sheet = (filter (`elem` headingsOf sheet) contacts, filter (`elem` contacts) (headingsOf sheet))
+          (ofTxs, inTxs) = sharedOrders (txAddressSheet (const cet) (ResponseTxs []))
+          (ofPending, inPending) = sharedOrders (txAddressSheet (const cet) (ResponsePendingTxs Nothing []))
+      (ofTxs, ofPending) `shouldBe` (inTxs, inPending)
 
 walletSheetSpec :: Spec
 walletSheetSpec = do

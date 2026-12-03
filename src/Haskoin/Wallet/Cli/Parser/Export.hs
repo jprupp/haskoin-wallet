@@ -36,13 +36,14 @@ and the same order as its --csv file. So rows copied from one fit the other.
 Two more tabs hold the addresses of the transactions and of the pending
 transactions. In the tab of the transactions, the row of a transaction names
 three addresses: the one it spends the most from, the one it pays the most,
-and its change. These two tabs have a row for every address of every
-transaction. A row gives the role of the address (from, to or change), its
-value and the address. When the wallet holds the address, the row also gives
-its path, its chain and its label, and the wallet and the portfolio that hold
-it. Each row repeats the txid, the time, the direction and the status of its
-transaction. Only the spreadsheet has these rows: no --csv option writes
-them.
+and its change, with a contact of the address book first. These two tabs have
+a row for every address of every transaction. A row gives the role of the
+address (from, to or change), its value and the address. When the wallet
+holds the address, the row also gives its path, its chain and its label, and
+the wallet and the portfolio that hold it. When the address is in the address
+book, the row gives the label and the tags of its contact. Each row repeats
+the txid, the time, the direction and the status of its transaction. Only the
+spreadsheet has these rows: no --csv option writes them.
 
 The tabs hold every portfolio of every wallet. Each row starts with the
 columns that say where it belongs: its wallet, its portfolio, its network and

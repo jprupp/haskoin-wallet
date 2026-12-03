@@ -2345,7 +2345,7 @@ csvSpec =
         let file = home </> "pending.csv"
         _ <- answer home ["pendingtxs", "--csv", file] []
         linesOf file
-          `shouldReturn` ["Wallet,Portfolio,Network,Type,Nosighash,Short nosighash,Txid,Short txid,Direction,Amount (sats),Fee (sats),Fee rate (sat/vB),Size (vB),Change in fee (sats),Status,Replaces,Transaction label,Transaction tags,From address,From path,From label,From tags,From value (sats),To address,To path,To label,To tags,To value (sats),Change address,Change path,Change tags,Change value (sats),Other addresses,Lock time,Created (UTC),Created (local),Created (offset)"]
+          `shouldReturn` ["Wallet,Portfolio,Network,Type,Nosighash,Short nosighash,Txid,Short txid,Direction,Amount (sats),Fee (sats),Fee rate (sat/vB),Size (vB),Change in fee (sats),Status,Replaces,Transaction label,Transaction tags,From address,From path,From label,From tags,From contact label,From contact tags,From value (sats),To address,To path,To label,To tags,To contact label,To contact tags,To value (sats),Change address,Change path,Change tags,Change value (sats),Other addresses,Lock time,Created (UTC),Created (local),Created (offset)"]
 
     -- 50000 at /0/0 is the largest total, before 30000 at /0/1
     it "writes the rows --max allows, the first ones of the listing" $

@@ -41,6 +41,7 @@ import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Database.Account (AccountKeys (..), NetworkView (..), PortfolioView (..), createPortfolio, nextPortfolioIndex, poolAccountOf, seedWallet)
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Portfolio (..), PortfolioRef (..), getWallets, insertWallet, portfolioAt, portfolioPool, walletIndex)
 import Haskoin.Wallet.Config (Config (..), configOfText)
+import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database.Coin (JsonCoin (..))
 import Haskoin.Wallet.Database (DB, DBAccount (..), DBAccountId, DBAddress (..), DBPendingTx (..), DBVersion (..), DBWallet (..), DBWalletId, Pool (..), hashBytes, migrateAll, poolNetworkName)
 import Haskoin.Wallet.Keys.Entropy (Sources (..), systemEntropy)
@@ -731,6 +732,31 @@ internalSummary =
 paidToPortfolio1 :: TxInfo
 paidToPortfolio1 =
   TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty (Map.fromList [(otherAddr 0, HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ 0 :/ 4)) "Holidays")]) noTxTags Map.empty
+
+-- | The contact of the landlord: 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU, the
+-- address of another wallet that the spending of the shared story pays
+-- 40000 to, and that the payment received was paid from. It was added at
+-- 'seenTime'.
+landlordContact :: Contact
+landlordContact = Contact "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" "Landlord" [] seenTime
+
+-- | A transaction whose addresses of others include the contact given,
+-- at the address of the landlord
+withContact :: Contact -> TxInfo -> TxInfo
+withContact contact info = info {txInfoContacts = Map.fromList [(otherAddr 0, contact)]}
+
+-- | The contact of the dentist, at 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ,
+-- the address the batch payment pays 30000 to
+dentistContact :: Contact
+dentistContact = Contact "1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ" "Dentist" [] seenTime
+
+-- | The batch payment, which pays 60000 to the address of the landlord
+-- and 30000 to the address of the dentist, with the contacts given
+batchWith :: [Contact] -> TxInfo
+batchWith contacts =
+  (txOnChain batchSummary 2 (Store.BlockRef 800001 1) 2 False "")
+    { txInfoContacts = Map.fromList [(testAddress (contactAddress contact), contact) | contact <- contacts]
+    }
 
 -- | The payment of 'spendSummary' as portfolio1 of the same wallet sees
 -- it, when its 40000 go to the address /0/4 of the bip44 account of

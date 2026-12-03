@@ -167,6 +167,8 @@ Addresses:
   `label`, `tag`, `untag` and `show` take a contact by its address, and
   `txs --address-tag` lists the transactions at the contacts of a tag.
   `exportwallet`, `importwallet` and `exportsheet` carry the address book.
+  The CSV files of transactions and the spreadsheet name the contact of an
+  address beside it.
 
 Payments:
 

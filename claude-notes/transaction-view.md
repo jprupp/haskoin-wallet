@@ -40,6 +40,10 @@ sending. The memory `output-views` has the decisions of the maintainer.
 - A contact in the short views: `mainPayee` ranks it before a stranger, and
   `addressesBelow` gives a line to each contact the second line does not
   name, in any listing. Tests: `addressBookSpec` of `PrettyPrinterSpec.hs`.
+- A contact in the sheets: `txAddresses` of `Export/Sheet.hs` ranks it first
+  under its role, for the row and the tab of addresses; `contactNameColumns`
+  gives its label and tags. A transaction with contacts, in a test:
+  `withContact`, `batchWith` and the contacts of `TestUtils.hs`.
 - "and N more" in the short views: `purposeOf` puts it after the last line
   that names an address paid, and counts the addresses paid that no line names.
 - The fee rate is not a field: `summaryFeeRate` makes a `PaidRate`

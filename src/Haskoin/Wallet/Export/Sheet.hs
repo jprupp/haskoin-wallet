@@ -65,13 +65,14 @@
 --
 -- 3. A heading means one thing. Two sheets give the columns they share
 --    in the same order. So the label of an address is Address label in
---    every sheet, and that of a transaction is Transaction label. The
---    tags follow the same rule. Those of an address are Address tags,
---    right after its label, and those of a transaction are Transaction
---    tags, right after its label. A cell holds the tags of its row with a
---    space between them, which a tag never has, so a filter of the
---    spreadsheet that looks for a word finds the rows of a tag. The
---    screen calls Incoming, Outgoing and Internal the type of a
+--    every sheet, that of a transaction is Transaction label, and that of
+--    a contact of the address book is Contact label. The tags follow the
+--    same rule. Those of an address are Address tags, right after its
+--    label, those of a transaction are Transaction tags, right after its
+--    label, and those of a contact Contact tags. A cell holds the tags
+--    of its row with a space between them, which a tag never has, so a
+--    filter of the spreadsheet that looks for a word finds the rows of a
+--    tag. The screen calls Incoming, Outgoing and Internal the type of a
 --    transaction. A sheet keeps Type for the type of the account, and
 --    names that column Direction.
 --
@@ -114,12 +115,14 @@
 -- A sheet has a fixed number of columns. No number of columns holds
 -- every address of every transaction. So the addresses are given twice.
 --
--- The row of a transaction names three of them, each with its path, its
--- label and its value (@mainAddressColumns@). They are the address it
--- spends the most from, the one it pays the most, and its change. It
--- counts the others in one column. Three addresses tell an ordinary
--- payment at a glance. More of them would widen every row for the few
--- transactions that have more.
+-- The row of a transaction names three of them (@mainAddressColumns@):
+-- the address it spends the most from, the one it pays the most, and its
+-- change. A contact of the address book comes first under From and To,
+-- since it says who paid or who was paid. Each address comes with its
+-- value, and with its path and its label, or with the label of its
+-- contact. The row counts the others in one column. Three addresses tell
+-- an ordinary payment at a glance. More of them would widen every row for
+-- the few transactions that have more.
 --
 -- A sheet of its own then has a row for each address of each transaction
 -- ('txAddressSheet'). It leaves none out, whatever their number. A
@@ -148,7 +151,7 @@ module Haskoin.Wallet.Export.Sheet
   )
 where
 
-import Control.Monad (mfilter)
+import Control.Monad (mfilter, (<=<))
 import Data.Containers.ListUtils (nubOrd)
 import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
@@ -233,6 +236,12 @@ sheetOf columns elements =
 -- columns shared by two listings whose elements differ
 through :: (element -> part) -> [Column part] -> [Column element]
 through part columns = [Column heading (cell . part) | Column heading cell <- columns]
+
+-- | The columns of the elements that may hold what the columns given
+-- read, empty for an element that does not, as an address of a
+-- transaction that is not in the address book
+throughMaybe :: (element -> Maybe part) -> [Column part] -> [Column element]
+throughMaybe part columns = [Column heading (maybe EmptyCell cell . part) | Column heading cell <- columns]
 
 -- | The sheet of the answer of a listing, which is one of portfolios,
 -- addresses, balances, coins, txs, pendingtxs and contacts. Nothing for any other
@@ -749,9 +758,17 @@ data TxAddresses = TxAddresses
     changeAddresses :: ![TxAddress]
   }
 
--- | The addresses of a transaction ('spentFrom', 'paidTo'), the largest
--- value first under each role. An address whose value hw does not know,
--- one another wallet spends from, comes after those it knows.
+-- | The addresses of a transaction ('spentFrom', 'paidTo'), under each
+-- role the contacts of the address book first, then the largest value
+-- first. An address whose value hw does not know, one another wallet
+-- spends from, comes after those it knows.
+--
+-- A contact comes first because the row of a transaction names the first
+-- address of each role, and a contact tells whom the transaction paid, or
+-- who paid it. The screen names a contact before a stranger too, whatever
+-- each is paid. A payment of 0.01 to the landlord and of 0.05 to a
+-- stranger then names the landlord in the file as it does on the screen,
+-- and counts the stranger.
 --
 -- What tells change from a payment is what tells it in the verbose view
 -- ('paidTo'). The change of a payment the portfolio makes is at a change
@@ -762,22 +779,23 @@ data TxAddresses = TxAddresses
 -- of the portfolio has none either: no output of it is told to be the
 -- change.
 txAddresses :: TxInfo -> TxAddresses
-txAddresses info = TxAddresses (largestFirst (spentFrom info)) (largestFirst to) (largestFirst change)
+txAddresses info = TxAddresses (ranked (spentFrom info)) (ranked to) (ranked change)
   where
     (to, change) = paidTo info
-    -- The sort keeps the order of addresses of the same value, so that
-    -- the same transaction always gives the same order
-    largestFirst = sortOn (Down . txAddressValue)
+    -- The sort keeps the order of addresses of the same rank, so that the
+    -- same transaction always gives the same order
+    ranked = sortOn (\address -> (isNothing (txAddressContact address), Down (txAddressValue address)))
 
 -- | The columns of the addresses the row of a transaction names. They
 -- give the address it spends the most from, the one it pays the most,
--- its change, and the count of the addresses those leave out. The sheet
+-- its change, and the count of the addresses those leave out. A contact
+-- comes before the others under its role ('txAddresses'). The sheet
 -- of the addresses has a row for each of them all ('txAddressSheet').
 mainAddressColumns :: [Column (Place, TxInfo)]
 mainAddressColumns =
   mainAddressOf "From" True spentAddresses
     <> mainAddressOf "To" True paidAddresses
-    -- A change address has no label. It may have tags.
+    -- A change address has no label, and is no contact. It may have tags.
     <> mainAddressOf "Change" False changeAddresses
     <> [Column "Other addresses" $ \(_, info) -> countCell (unnamedAddresses (txAddresses info))]
 
@@ -788,8 +806,11 @@ unnamedAddresses addresses = sum [length (drop 1 (role addresses)) | role <- [sp
 
 -- | The columns of the first address of a role, under the name given,
 -- in the order of the sheet of the addresses. They give the address in
--- full, its path, its label when the flag asks for it, its tags, and
--- what the transaction spends from it or pays it.
+-- full, its path, its label, its tags, the label and the tags of its
+-- contact, and what the transaction spends from it or pays it. The flag
+-- says whether the role names somebody: the address a transaction spends
+-- from or pays may have a label, of the wallet or of a contact. Its
+-- change has neither, and so no column for them.
 --
 -- An address of the portfolio comes with its path and its label. An
 -- address of another portfolio comes without them. The row has no column
@@ -797,6 +818,11 @@ unnamedAddresses addresses = sum [length (drop 1 (role addresses)) | role <- [sp
 -- portfolio of the row. The sheet of the addresses names that portfolio.
 -- The value is empty for an address another wallet spends from, since
 -- its coins are nothing to this one.
+--
+-- The label and the tags of a contact have columns of their own, as in
+-- the sheet of the addresses ('contactNameColumns'). In the columns of
+-- the label and the tags of an address of the portfolio, a contact would
+-- read as an address of the wallet.
 mainAddressOf :: Text -> Bool -> (TxAddresses -> [TxAddress]) -> [Column (Place, TxInfo)]
 mainAddressOf name labelled role =
   [ Column (name <> " address") $ \(place, info) -> maybe EmptyCell (addressCell (placeNetwork place) . txAddress) (mainOf info),
@@ -804,12 +830,16 @@ mainAddressOf name labelled role =
   ]
     <> [Column (name <> " label") $ \(_, info) -> maybe EmptyCell (textCell . heldLabel) (ownOf info) | labelled]
     <> [Column (name <> " tags") $ \(_, info) -> maybe EmptyCell (tagsCell . txAddressShownTags) (mainOf info)]
+    <> (if labelled then ofRole (throughMaybe (txAddressContact <=< mainOf . snd) contactNameColumns) else [])
     <> [Column (name <> " value (sats)") $ \(_, info) -> maybe EmptyCell satoshiCell (txAddressValue =<< mainOf info)]
   where
     mainOf = listToMaybe . role . txAddresses
     -- Where the address is, when it is of the portfolio of the
     -- transaction
     ownOf info = mfilter (isNothing . heldIn) (txAddressHeld =<< mainOf info)
+    -- Columns of the role, by the name of the role: Contact label is
+    -- From contact label in the columns of From
+    ofRole columns = [Column (name <> " " <> Text.toLower heading) cell | Column heading cell <- columns]
 
 {- The sheet of the addresses of transactions -}
 
@@ -826,12 +856,12 @@ data TxAddressRow = TxAddressRow
 
 -- | The rows of a transaction in the sheet of the addresses: one for each
 -- address it spends from, then for each it pays, then for each it sends
--- change to, the largest value first under each role ('txAddresses'). So
--- the first row of a role is the address the row of the transaction
--- names. An address that several outputs pay has a row for each output,
--- one after the other, with what that output pays ('eachOutput'), as the
--- verbose view has a line for each. An input or an output that has no
--- address, such as a note in the chain, has no row.
+-- change to. Under each role, a contact comes first, then the largest
+-- value ('txAddresses'). So the first row of a role is the address the
+-- row of the transaction names. An address that several outputs pay has a
+-- row for each output, one after the other, with what that output pays
+-- ('eachOutput'), as the verbose view has a line for each. An input or an
+-- output that has no address, such as a note in the chain, has no row.
 txAddressRows :: (Place, TxInfo) -> [TxAddressRow]
 txAddressRows (place, info) =
   [ TxAddressRow place info role address
@@ -864,7 +894,8 @@ txAddressAccountColumns = through rowPlace placeColumns <> [typeColumn (maybe []
 
 -- | The columns of the address of a row: what the transaction does with
 -- it, its value there, the address in full, then its path, its chain,
--- its label and its tags, and the wallet and the portfolio that hold it.
+-- its label and its tags, the wallet and the portfolio that hold it, and
+-- the label and the tags of its contact.
 --
 -- The value comes before the address, as in the sheet of the coins. The
 -- role and the value then stand side by side, and read as "from 50000".
@@ -876,6 +907,13 @@ txAddressAccountColumns = through rowPlace placeColumns <> [typeColumn (maybe []
 -- For a payment between two portfolios it is the other one. The row of a
 -- transaction leaves the path of such an address out, since nothing
 -- there says whose path it is. Here the two columns say it.
+--
+-- The last two columns are those of an address of the address book, as
+-- its own sheet names them ('contactNameColumns'). They say whom the
+-- transaction paid, or who paid it, so that its user finds the payments
+-- to or from a contact, or the contacts of a tag, without looking each
+-- address up in the sheet of the address book. They are empty for an
+-- address of the wallet, which the address book never names.
 txAddressOwnColumns :: [Column TxAddressRow]
 txAddressOwnColumns =
   [ Column "Role" (TextCell . rowRole),
@@ -888,6 +926,7 @@ txAddressOwnColumns =
     Column "Held by wallet" (maybe EmptyCell (TextCell . walletName . refWallet) . holder),
     Column "Held by portfolio" (maybe EmptyCell (TextCell . portfolioName . refPortfolio) . holder)
   ]
+    <> throughMaybe (txAddressContact . rowAddress) contactNameColumns
   where
     -- The portfolio that holds the address: another one when the address
     -- says so, or else the portfolio of the transaction
@@ -939,18 +978,27 @@ pendingAddressRowColumns zoneAt =
 -- one piece, which is what a formula matches with the address columns of
 -- the sheets of transactions. The second holds it in fours, for the eye.
 --
--- The label and the tags are under Contact label and Contact tags. A
--- heading means one thing in every sheet, and Address label is the label
--- of an address of the wallet.
+-- The label and the tags are under Contact label and Contact tags
+-- ('contactNameColumns').
 contactColumns :: ZoneAt -> [Column (Network, Contact)]
 contactColumns zoneAt =
   [ Column "Network" (\(net, _) -> TextCell (cs net.name)),
     Column "Address" (TextCell . contactAddress . snd),
-    Column "Address in fours" (TextCell . inFours . contactAddress . snd),
-    Column "Contact label" (textCell . contactLabel . snd),
-    Column "Contact tags" (tagsCell . contactTags . snd)
+    Column "Address in fours" (TextCell . inFours . contactAddress . snd)
   ]
+    <> through snd contactNameColumns
     <> timeColumns zoneAt "Created" (Just . contactCreated . snd)
+
+-- | The columns of the label and the tags of a contact: Contact label and
+-- Contact tags. The sheet of the address book has them, and so do the
+-- sheets of transactions, for an address that is a contact. A heading
+-- means one thing in every sheet, and Address label is the label of an
+-- address of the wallet.
+contactNameColumns :: [Column Contact]
+contactNameColumns =
+  [ Column "Contact label" (textCell . contactLabel),
+    Column "Contact tags" (tagsCell . contactTags)
+  ]
 
 {- The spreadsheet of the wallet -}
 

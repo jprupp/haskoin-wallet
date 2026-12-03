@@ -1011,6 +1011,12 @@ sheetSpec =
         -- A line without its last three fields: when the contact was
         -- added, which is the time of the test
         withoutCreated = Text.intercalate "," . reverse . drop 3 . reverse . Text.splitOn ","
+        -- The fields of each row of a CSV file under the headings given.
+        -- No field of the files of these tests holds a comma.
+        fieldsUnder headings file = do
+          rows <- map (Text.splitOn ",") <$> linesOf file
+          let columns = zip (concat (take 1 rows)) [0 :: Int ..]
+          return [[maybe "" (row !!) (lookup heading columns) | heading <- headings] | row <- drop 1 rows]
 
     it "is written by contacts --csv, a row for each contact, with its address in one piece and in fours" $
       withHome $ \home -> do
@@ -1023,3 +1029,24 @@ sheetSpec =
           `shouldBe` ( ["Network,Address,Address in fours,Contact label,Contact tags,Created (UTC),Created (local),Created (offset)"],
                        ["btc,bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4,bc1q w508 d6qe jxtd g4y5 r3za rvar y0c5 xw7k v8f3 t4,Alice,friends kyc"]
                      )
+
+    -- The payment of the paid chain was paid from the address of the
+    -- landlord, at the first receiving address of the wallet
+    it "names the contact a payment received came from in the row of the payment, in the file of txs --csv" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        _ <- answer home ["newcontact", landlord, "Landlord", "--tag", "rent"] []
+        let file = home </> "txs.csv"
+        _ <- answer home ["txs", "--csv", file] []
+        fieldsUnder ["From address", "From label", "From contact label", "From contact tags", "To contact label"] file
+          `shouldReturn` [["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "", "Landlord", "rent", ""]]
+
+    -- The payment signed pays 20000 to the address of the landlord
+    it "names the contact a pending payment pays in the row of the payment, in the file of pendingtxs --csv" $
+      withChain paidChain $ \home _ -> do
+        _ <- answer home ["newcontact", landlord, "Landlord", "--tag", "rent"] []
+        _ <- paymentSigned home
+        let file = home </> "pending.csv"
+        _ <- answer home ["pendingtxs", "--csv", file] []
+        fieldsUnder ["To address", "To label", "To contact label", "To contact tags", "To value (sats)"] file
+          `shouldReturn` [["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "", "Landlord", "rent", "20000"]]

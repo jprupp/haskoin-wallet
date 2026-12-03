@@ -1359,14 +1359,15 @@ where to look in the others.
   the coin, and the file of `txs` with the txid.
 - **A heading means one thing.** The columns that two listings share have the
   same headings, in the same order. The label of an address is `Address label`
-  everywhere, and the label of a transaction is `Transaction label`. The
-  [tags](#tags-on-addresses-and-transactions) come right after the label, as
-  `Address tags` and `Transaction tags`. The tags of a row share one cell, in
-  alphabetical order, with a space between them. A tag contains no space, so a
-  filter of the spreadsheet that looks for a word finds the rows that have the
-  tag. `Type` is always the type of the account. So the column that says
-  `Incoming`, `Outgoing` or `Internal` is `Direction`, although the screen
-  calls it the type of a transaction.
+  everywhere, the label of a transaction is `Transaction label`, and the label
+  of a contact of the [address book](#the-address-book) is `Contact label`.
+  The [tags](#tags-on-addresses-and-transactions) come right after the label,
+  as `Address tags`, `Transaction tags` and `Contact tags`. The tags of a row
+  share one cell, in alphabetical order, with a space between them. A tag
+  contains no space, so a filter of the spreadsheet that looks for a word finds
+  the rows that have the tag. `Type` is always the type of the account. So the
+  column that says `Incoming`, `Outgoing` or `Internal` is `Direction`,
+  although the screen calls it the type of a transaction.
 - **The date when `hw` created the element comes last.** A portfolio, an
   address and a pending transaction have such a date. The time of a
   transaction is different: a history is sorted by it, so it comes right after
@@ -1834,6 +1835,7 @@ alone, since their recipient has no amount: it takes what remains.
 | The Tab key | Writes the address of a contact where a payment takes a recipient |
 | [`exportwallet`](#hw-exportwallet), [`importwallet`](#hw-importwallet) | Write the address book to a file with the labels, and read it back |
 | `contacts --csv`, [`exportsheet`](#hw-exportsheet) | Write the address book to a spreadsheet |
+| `--csv` on `txs` and `pendingtxs`, the tabs of transactions of `exportsheet` | Give the label and the tags of the contact beside its address |
 | [`exportjournal`](#hw-exportjournal) | Names the entry of a payment after the contact it pays, and writes the label of the contact below the amount it was paid. Files that payment under the account you gave a tag of the contact. Files a payment received under the account of a tag of the contact it came from |
 
 **A contact that becomes your own address.** A wallet of the database may come
@@ -7478,6 +7480,12 @@ file has a fixed number of columns. So the file names three addresses of each
 transaction: the one it spends the most from, the one it pays the most, and
 its change. `--verbose` lists them under From, To and Change. Each has its
 value, and its path, label and tags when it is an address of the portfolio.
+When it is an address of the [address book](#the-address-book), the label and
+the tags of its contact are in columns of their own: `From contact label`,
+`From contact tags`, `To contact label` and `To contact tags`. A contact comes
+before the other addresses, whatever each is paid, as on the screen. So a
+payment of 0.01 to your landlord and of 0.05 to a stranger says `Landlord` in
+the file, and counts the stranger.
 `Other addresses` counts the addresses that `--verbose` lists and that have no
 column of their own. So for a payment received, it does not count the
 addresses of others that the payer paid. The lock time comes last. The
@@ -9432,11 +9440,12 @@ to one address, even when the transaction paid more to another address.
 | `Value (sats)` | What the transaction spends from the address or pays it |
 | `Address`, `Path`, `Chain`, `Address label`, `Address tags` | The address in full. Then its path, its chain, its label and its tags, when the wallet holds the address |
 | `Held by wallet`, `Held by portfolio` | The portfolio that holds the address, empty for an address of another wallet |
+| `Contact label`, `Contact tags` | The label and the tags of the contact, when the address is in the [address book](#the-address-book). Filter on a label to find every payment to or from that contact. Its rows `to` give what each payment paid it |
 | `Transaction label`, `Transaction tags` | The label and the tags of the transaction, repeated on each of its rows |
 
-Under each role, the address with the largest value comes first. It is the
-address that the row of the transaction names, in the tab of the
-transactions. Only the spreadsheet has these rows: no `--csv` option writes
+Under each role, a contact of the address book comes first, then the address
+with the largest value. The first is the address that the row of the
+transaction names, in the tab of the transactions. Only the spreadsheet has these rows: no `--csv` option writes
 them to a file.
 
 In every tab, the tags of a row share one cell, with a space between them. A
@@ -9487,7 +9496,8 @@ You can give `--tag` several times. A tab then holds the rows that have any
 one of the tags. With `--untagged` too, it also holds the rows that have no
 tag. `exportsheet` has no `--address-tag`. To find the transactions by the
 tags of their addresses, filter the spreadsheet on the column `From tags`,
-`To tags` or `Change tags`.
+`To tags` or `Change tags`. For the tags of their contacts, filter it on
+`From contact tags` or `To contact tags`.
 
 > **Good to know**
 >
