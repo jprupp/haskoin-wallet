@@ -55,9 +55,11 @@ module Haskoin.Wallet.Cli.Completion
     pendingHashes,
     idsToBump,
     txidsToConfirm,
+    listedTxids,
     coinsToLock,
     coinsToUnlock,
     coinsToSpend,
+    listedCoins,
     labelTargets,
     tagTargets,
     untagTargets,
@@ -69,6 +71,7 @@ module Haskoin.Wallet.Cli.Completion
     RecipientForm (..),
     recipientContacts,
     addressesToSpendFrom,
+    addressesWithCoins,
     Looked (..),
     Typed (..),
     optionsTyped,
@@ -355,10 +358,24 @@ replaceableOf pool = do
 -- report refuses it: telling them apart would read each one, and the
 -- refusal says what to do.
 txidsToConfirm :: String -> IO [String]
-txidsToConfirm typed
+txidsToConfirm = txidsOfHistory EveryPortfolio (optionsTyped [])
+
+-- | The transactions of the history of the active portfolio, for the
+-- --after of txs, which lists them: on the network and of the type typed,
+-- or on every shown network
+listedTxids :: String -> IO [String]
+listedTxids typed = do
+  options <- typedOptions
+  txidsOfHistory ActivePortfolioOnly options typed
+
+-- | The transactions of the history of the accounts the options name in
+-- the portfolios looked in, by their ids, among those that start with
+-- the word typed
+txidsOfHistory :: Looked -> Typed -> String -> IO [String]
+txidsOfHistory looked options typed
   | not (all isHexDigit typed) = return []
   | otherwise = readForCompletion $ \cfg -> do
-      accounts <- accountsTyped cfg EveryPortfolio (optionsTyped [])
+      accounts <- accountsTyped cfg looked options
       history <- concat <$> sequence [txidsStarting pool typed askedFor | pool <- poolsOf accounts]
       mapM (offeredHash walletLookup typed) (fewEnough (nub history))
 
@@ -380,6 +397,11 @@ coinsToUnlock = coinsWhere EveryPortfolio ((== Just LockedByUser) . jsonCoinLock
 -- whose coins can be spent.
 coinsToSpend :: String -> IO [String]
 coinsToSpend = coinsWhere ActivePortfolioOnly jsonCoinSpendable
+
+-- | Every coin of the active portfolio, for the --after of coins, which
+-- lists them, locked or not
+listedCoins :: String -> IO [String]
+listedCoins = coinsWhere ActivePortfolioOnly (const True)
 
 -- | The coins of the portfolios looked in that start with the word typed
 -- and pass the test, as the shell offers them ('offeredCoin'), each once.
@@ -659,6 +681,16 @@ addressesToSpendFrom typed = do
       candidates <- fewEnough <$> coinAddressesStarting accId (addressStart typed) askedFor
       totals <- fromRight Map.empty <$> runExceptT (coinTotalsAtAddresses (accountNetwork acc) accId candidates)
       return (Map.keys (Map.filter ((> 0) . coinsSpendable) totals))
+    return $ fewEnough (nub (offeredAddresses typed (concat found)))
+
+-- | The addresses of the active portfolio that hold coins, for the
+-- --after of balances, which lists those alone
+addressesWithCoins :: String -> IO [String]
+addressesWithCoins typed = do
+  options <- typedOptions
+  readForCompletion $ \cfg -> do
+    accounts <- accountsTyped cfg ActivePortfolioOnly options
+    found <- forM accounts $ \(accId, _) -> coinAddressesStarting accId (addressStart typed) askedFor
     return $ fewEnough (nub (offeredAddresses typed (concat found)))
 
 {- The address book -}

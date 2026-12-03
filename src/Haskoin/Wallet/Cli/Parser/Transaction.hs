@@ -15,7 +15,7 @@ module Haskoin.Wallet.Cli.Parser.Transaction
 where
 
 import Haskoin.Wallet.Cli.Command (Command (..))
-import Haskoin.Wallet.Cli.Completion (pendingHashes)
+import Haskoin.Wallet.Cli.Completion (listedTxids, pendingHashes)
 import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Options (afterOption, deleteYesOption, fileArgument, hashRefReader, listingOutputOption, networkOptionWith, pagingOptions, txTagFilterOptionsOf)
 import Haskoin.Wallet.Database.Tag (TxTagFilter (..))
@@ -171,7 +171,7 @@ of its own.
             txVerboseHelp
             "Show each transaction on one row of a table: its short id, time, type, amount, balance, confirmations and tags. The last column says what the transaction is for: its label, the path of an address of the wallet, or the address paid."
             "transactions"
-          <*> pagingOptions (afterOption "TXID" hashRefReader "Start after this transaction, by its txid or its short id")
+          <*> pagingOptions (afterOption "TXID" hashRefReader listedTxids "Start after this transaction, by its txid or its short id")
     }
 
 -- | The help of --verbose, the same in txs and in pendingtxs
@@ -271,7 +271,7 @@ in UTC, the time in local time, and the offset of that local time from UTC.
             txVerboseHelp
             "Show each transaction on one row of a table: its short id, wallet when there are several, portfolio, network, time, type, amount, status, fee rate and tags, then what it is for."
             "pending transactions"
-          <*> pagingOptions (afterOption "HASH" hashRefReader "Start after this pending transaction, by either of its hashes or its short id")
+          <*> pagingOptions (afterOption "HASH" hashRefReader pendingHashes "Start after this pending transaction, by either of its hashes or its short id")
     }
 
 {- exporttx -}

@@ -11193,22 +11193,25 @@ Tab offers each command the values that it takes from your wallet:
   `--portfolio` name a wallet and a portfolio of a file. The database does
   not know them, so Tab offers no value there.
 - The hashes of your pending transactions. `signtx` offers those to sign,
-  `broadcast` those signed and not sent yet, and `exporttx` and `deletetx`
-  all of them.
+  `broadcast` those signed and not sent yet, and `exporttx`, `deletetx` and
+  `pendingtxs --after` all of them.
 - The transactions `bumpfee` can replace: your own payments on Bitcoin that
   are not in a block yet.
 - Your coins. `lockcoin` offers the coins that you have not locked and that
   no pending transaction locks. `unlockcoin` offers the coins you locked.
-  `--coin` offers the coins of the active portfolio that you can spend now.
-  After a short id and a colon, such as `a1075db5:`, Tab completes the index.
+  `--coin` offers the coins of the active portfolio that you can spend now,
+  and `coins --after` all the coins of the active portfolio. After a short id
+  and a colon, such as `a1075db5:`, Tab completes the index.
 - Your addresses. `label` offers the receiving addresses. `show`, `signmsg`,
   `tag` and `untag` offer all of them. `--spend-from` offers the addresses of
   the active portfolio that hold coins you can spend now. `--change-back`
   offers every address of the active portfolio, and the words `largest` and
-  `smallest`.
+  `smallest`. `addresses --after` offers every address of the active
+  portfolio, and `balances --after` those that hold coins.
 - Your transactions. `label`, `tag`, `untag` and `show` offer them by their
   txid, and the pending ones by the hash `pendingtxs` shows. `show` offers
-  your coins too. `report --payment` offers the transactions of the history.
+  your coins too. `report --payment` offers the transactions of the history,
+  and `txs --after` those of the active portfolio.
 - The contacts of your [address book](#the-address-book). `send`, `sendall`,
   `preparetx` and `preparesendall` offer them for a recipient, and
   `deletecontact`, `label`, `tag`, `untag`, `show` and `contacts --after` for

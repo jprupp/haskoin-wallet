@@ -13,7 +13,7 @@ where
 
 import Haskoin
 import Haskoin.Wallet.Cli.Command (Command (..))
-import Haskoin.Wallet.Cli.Completion (coinsToLock, coinsToUnlock)
+import Haskoin.Wallet.Cli.Completion (coinsToLock, coinsToUnlock, listedCoins)
 import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Options (addressTagFilterOption, afterOption, coinReader, listingOutputOption, listingTargetOption, networkOptionWith, pagingOptions)
 import Haskoin.Wallet.ShortId (CoinRef (..))
@@ -131,7 +131,7 @@ time, and the offset of that local time from UTC.
             "Show every detail of each coin: the full count of its confirmations, the label of its transaction, the coin in full and its short id, the block that holds it, the time of its transaction, and its address in full with its path."
             "Show each coin on one row of a table: its short id, the time of its transaction, its value, state and confirmations, its address and path, and the tags and the label of the address."
             "coins"
-          <*> pagingOptions (afterOption "TXID:INDEX" coinReader "Start after this coin, with its txid in full or by its short id")
+          <*> pagingOptions (afterOption "TXID:INDEX" coinReader listedCoins "Start after this coin, with its txid in full or by its short id")
     }
 
 -- | --locked of coins: only the locked coins

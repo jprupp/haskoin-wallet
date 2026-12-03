@@ -713,6 +713,13 @@ commandLineSpec = do
         run <- hw home (tabAfter ["exporttx", take 4 txid]) []
         runOut run `shouldBe` Text.pack (take 8 txid) <> "\n"
 
+    it "offers a pending transaction after pendingtxs --after by the hash pendingtxs shows" $
+      withChain paidChain $ \home _ -> do
+        _ <- paymentSigned home
+        txid <- txidOf =<< onePendingTx home
+        run <- hw home (tabAfter ["pendingtxs", "--after", take 4 txid]) []
+        runOut run `shouldBe` Text.pack (take 8 txid) <> "\n"
+
     -- The coin of the paid chain, as coins lists it, TXID:0, and as it is
     -- offered to bash, by the short id of its txid, a16ab47f. bash inserts
     -- a word as it is, so the colon goes escaped: a16ab47f\:0.
@@ -911,6 +918,33 @@ commandLineSpec = do
         synced home
         run <- hw home (tabAfter ["report", "receipt.pdf", "--payment", "a16a"]) []
         runOut run `shouldBe` "a16ab47f\n"
+
+    it "offers a transaction of the history by its short id after txs --after" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        run <- hw home (tabAfter ["txs", "--after", "a16a"]) []
+        runOut run `shouldBe` "a16ab47f\n"
+
+    it "offers a coin of the active portfolio after coins --after" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        run <- hw home (tabAfter ["coins", "--after", "a16ab47fe"]) []
+        runOut run `shouldBe` "a16ab47fec4dadea83515835516e9240df6507475dd0f0c8cd4eba835cfd080e\\:0\n"
+
+    it "offers an address of the active portfolio after addresses --after" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        run <- hw home (tabAfter ["addresses", "--after", "1KEn"]) []
+        runOut run `shouldBe` "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\n"
+
+    -- 1KEn7jEX... holds the payment of the paid chain. receive gives out
+    -- bip44/0/1, which holds nothing, and balances does not list it.
+    it "offers after balances --after only the addresses that hold coins" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        _ <- answer home ["receive", "--type", "bip44"] []
+        run <- hw home (tabAfter ["balances", "--after", "1"]) []
+        runOut run `shouldBe` "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\n"
 
     it "offers a transaction by its short id when the word typed is the whole short id" $
       withChain paidChain $ \home _ -> do

@@ -15,6 +15,7 @@ where
 import Control.Applicative (Alternative (..), optional)
 import Data.Text (Text)
 import Haskoin.Wallet.Cli.Command (Command (..), Receive (..), Target (..))
+import Haskoin.Wallet.Cli.Completion (activeAddresses, addressesWithCoins)
 import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Options (addressTagFilterOption, afterOption, listingOutputOption, listingTargetOption, networkMaybeOption, pagingOptions, tagOption, typeOptionWith)
 import Text.RawString.QQ (r)
@@ -166,7 +167,7 @@ with the rest of its section, then with the sections that follow. With
             "Show every detail of each address: its transactions, what it received, its total, what it can spend of it and what it cannot, its confirmed and unconfirmed balances, its coins, and when it was created."
             "Show each address on one row of a table: its path, the address, its total, what it can spend of it and what it received, its transactions, its tags and its label."
             "addresses"
-          <*> pagingOptions (afterOption "ADDRESS" str "Start after this address")
+          <*> pagingOptions (afterOption "ADDRESS" str activeAddresses "Start after this address")
     }
 
 -- | --change of addresses: the change addresses, in place of the receiving
@@ -261,5 +262,5 @@ local time, and the offset of that local time from UTC.
             "Show every detail of each address: its total and its coins, its spendable amount, what pending transactions lock, what you lock, what a tag locks, and what is not spendable yet."
             "Show each address on one row of a table: its path, the address, its total, spendable and unspendable amounts, its tags and its label."
             "addresses that hold coins"
-          <*> pagingOptions (afterOption "ADDRESS" str "Start after this address")
+          <*> pagingOptions (afterOption "ADDRESS" str addressesWithCoins "Start after this address")
     }

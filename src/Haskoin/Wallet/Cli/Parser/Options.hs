@@ -356,12 +356,14 @@ orderFlags reverseHelp usualHelp =
       <|> flag' UsualOrder (long "no-reverse" <> help usualHelp)
 
 -- | The --after option of a listing: the row to start after, read as the
--- listing shows it, with the help that names the row
-afterOption :: String -> ReadM after -> String -> Args (Maybe after)
-afterOption name reader what =
+-- listing shows it, with the rows the shell offers for it and the help
+-- that names the row
+afterOption :: String -> ReadM after -> (String -> IO [String]) -> String -> Args (Maybe after)
+afterOption name reader rows what =
   optional . option reader $
     long "after"
       <> metavar name
+      <> completer (mkCompleter rows)
       <> help (what <> ", to read the listing in pages of --max rows")
 
 -- | --max of addresses: the most rows the listing shows
