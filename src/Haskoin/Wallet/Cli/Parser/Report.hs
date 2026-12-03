@@ -309,7 +309,7 @@ reportPriceOption =
   option (eitherReader (readNetworkPrice readNetwork . cs)) $
     long "price"
       <> metavar "NETWORK=PRICE"
-      <> help "The price of one coin of a network in the currency of --currency, such as btc=87500 or bch=420.50. Give it once for each network the wallets hold coins on. The report then states the value of each balance and their total. With --payment: the one price of the network of the payment."
+      <> help "The price of one coin of a network in the currency of --currency, such as btc=87500 or bch=420.50: at most 12 digits before the point and 8 after it, with no separator of thousands. Give it once for each network the wallets hold coins on. The report then states the value of each balance and their total. With --payment: the one price of the network of the payment."
 
 -- | A day a report takes, with the option named: the day of a balance
 -- statement with --date, and the first and the last day of the period

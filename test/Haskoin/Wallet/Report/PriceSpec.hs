@@ -31,12 +31,25 @@ spec = do
     it "is refused with a comma, which half of the world reads as a decimal point" $
       readPrice "87,500" `shouldBe` Left "The price 87,500 does not read: give a number with a point before its decimals, such as 87500 or 87500.50"
 
-    it "is refused with a sign, a unit or nothing before its point" $
-      [either (const "refused") show (readPrice typed) | typed <- ["-5", "5 CHF", ".5", "5.", "", "1e3"]]
-        `shouldBe` ["refused", "refused", "refused", "refused", "refused", "refused"]
+    it "is refused with a sign, a unit or nothing" $
+      [either (const "refused") show (readPrice typed) | typed <- ["-5", "5 CHF", "", "1e3"]]
+        `shouldBe` ["refused", "refused", "refused", "refused"]
 
-    it "is refused with more than eight decimals" $
-      either (const "refused") show (readPrice "1.123456789") `shouldBe` "refused"
+    it "is refused with nothing before its point, which is said" $
+      readPrice ".5" `shouldBe` Left "The price .5 has no digit before its point: write 0.5"
+
+    it "is refused with nothing after its point, which is said" $
+      readPrice "5." `shouldBe` Left "The price 5. has no digit after its point: write 5"
+
+    it "is refused with more than eight decimals, which is said" $
+      readPrice "1.123456789" `shouldBe` Left "The price 1.123456789 has 9 decimals: a price takes 8 at most"
+
+    -- 1000000000000000 has 16 digits
+    it "is refused with more than twelve digits before its point, which is said" $
+      readPrice "1000000000000000" `shouldBe` Left "The price 1000000000000000 is too large: a price takes 12 digits before its point at most"
+
+    it "is taken with twelve digits before its point and eight decimals" $
+      readPrice "999999999999.12345678" `shouldBe` Right (Price 99999999999912345678 8)
 
   describe "The price of a network as typed" $ do
     it "is the name of the network, an equals sign and the price" $

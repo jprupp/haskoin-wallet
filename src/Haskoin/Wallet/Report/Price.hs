@@ -41,19 +41,25 @@ data Price = Price
 -- some, as in 87500 and 87500.50. It has no sign, no unit and no
 -- separator of thousands: 87,500 could be read as 87.5 in half of the
 -- world. Eight decimals are the most a price takes, and twelve digits
--- before the point.
+-- before the point. A price of digits that breaks one of these rules is
+-- told which, since the general refusal asks for what it has already.
 readPrice :: Text -> Either String Price
 readPrice typed =
   case Text.splitOn "." typed of
-    [whole] | wellFormed whole "" -> Right (Price (number whole) 0)
-    [whole, decimals] | wellFormed whole decimals, not (Text.null decimals) -> Right (Price (number (whole <> decimals)) (Text.length decimals))
-    _ -> Left ("The price " <> Text.unpack typed <> " does not read: give a number with a point before its decimals, such as 87500 or 87500.50")
+    [whole] | digits whole -> sized whole ""
+    [whole, decimals]
+      | digits (whole <> decimals) && Text.null whole -> refused ("has no digit before its point: write 0" <> typedText)
+      | digits (whole <> decimals) && Text.null decimals -> refused ("has no digit after its point: write " <> Text.unpack whole)
+      | digits whole && digits decimals -> sized whole decimals
+    _ -> refused "does not read: give a number with a point before its decimals, such as 87500 or 87500.50"
   where
-    wellFormed whole decimals =
-      not (Text.null whole)
-        && Text.all isDigit (whole <> decimals)
-        && Text.length whole <= 12
-        && Text.length decimals <= 8
+    typedText = Text.unpack typed
+    refused reason = Left ("The price " <> typedText <> " " <> reason)
+    digits part = not (Text.null part) && Text.all isDigit part
+    sized whole decimals
+      | Text.length whole > 12 = refused "is too large: a price takes 12 digits before its point at most"
+      | Text.length decimals > 8 = refused ("has " <> show (Text.length decimals) <> " decimals: a price takes 8 at most")
+      | otherwise = Right (Price (number (whole <> decimals)) (Text.length decimals))
     number = Text.foldl' (\total digit -> total * 10 + toInteger (fromEnum digit - fromEnum '0')) 0
 
 -- | The price of a network as --price takes it: the name of the network,

@@ -10277,7 +10277,8 @@ confirmation states the value of each amount and of their total, with the
 price beside it. A payment is in one asset, so it takes one price, that of
 its network. You choose the price for the day of the payment. A value is the
 balance times the price, rounded to the hundredth. Type a price with a point
-before its decimals and no thousands separator, as in `87500.50`.
+before its decimals and no thousands separator, as in `87500.50`. A price
+takes at most 12 digits before its point and 8 after it.
 
 **The title.** A report says at its top what kind of asset it is about. A
 balance statement is titled "Digital Asset Balance Statement", under the line
