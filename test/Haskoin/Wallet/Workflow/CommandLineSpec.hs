@@ -316,6 +316,13 @@ commandLineSpec = do
         runExit run `shouldBe` ExitFailure 1
         runErr run `shouldSatisfy` Text.isPrefixOf "Prepare a payment, without signing it\n"
 
+    -- The help alone would hide what is wrong
+    it "of a command typed alone is not shown when an option before the command has a wrong value: hw says what is wrong" $
+      withHome $ \home -> do
+        run <- hw home ["--unit", "eur", "txs"] []
+        runExit run `shouldBe` ExitFailure 1
+        runErr run `shouldSatisfy` Text.isPrefixOf "Error: option --unit: eur is not a unit hw knows: btc, bch, bit or sat\n"
+
     -- The word is refused as without --help
     it "is not shown for a word that names no command: the word is refused, and hw exits with 1" $
       withHome $ \home -> do
@@ -397,6 +404,14 @@ commandLineSpec = do
         run <- hw home ["txs", "--tabular", "--csv", home </> "txs.csv"] []
         runExit run `shouldBe` ExitFailure 1
         runErr run `shouldSatisfy` Text.isInfixOf "Invalid option `--csv'"
+
+    -- The option read -1 as its value: -- would not make it a number of rows
+    it "does not say so of a value that starts with a dash and that its option refuses" $
+      withHome $ \home -> do
+        run <- hw home ["addresses", "--max", "-1"] []
+        runExit run `shouldBe` ExitFailure 1
+        unwrapped (runErr run) `shouldSatisfy` Text.isPrefixOf "Error: option --max: -1 is not a number of rows: give a whole number, 1 or more  Usage:"
+        runErr run `shouldNotSatisfy` Text.isInfixOf "put -- before it"
 
     -- A message to sign is free text: no option of hw has a space
     it "says how to give an argument that starts with a dash, when no option can be the word" $

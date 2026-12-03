@@ -25,6 +25,7 @@ module Haskoin.Wallet.Cli.Parser.Help
     commandHelp,
     logo,
     usageError,
+    parserErrorText,
     usageParts,
     mentionedCommands,
     commandName,
@@ -148,8 +149,16 @@ usageError parserHelp program command =
     readMore = case command of
       Just c -> "for the help of " <> c.name <> "."
       Nothing -> "for the list of commands."
-    -- The documents of optparse-applicative have its own styles
-    plainText = String.renderString . layoutPretty (LayoutOptions Unbounded) . unAnnotate
+
+-- | What optparse-applicative says is wrong with a command line it could
+-- not parse, as one line of plain text: empty when it says nothing
+parserErrorText :: O.ParserHelp -> String
+parserErrorText = maybe "" plainText . O.unChunk . O.helpError
+
+-- | A document of optparse-applicative as plain text on one line: its
+-- documents have its own styles
+plainText :: Doc ann -> String
+plainText = String.renderString . layoutPretty (LayoutOptions Unbounded) . unAnnotate
 
 -- | The logo of a program: the bits of each letter of its name as a row
 -- of squares, and the name after the last row ("Haskoin.Wallet.Logo").

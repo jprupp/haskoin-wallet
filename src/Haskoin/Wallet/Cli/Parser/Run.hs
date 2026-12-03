@@ -82,8 +82,11 @@ runProgram program = do
               command = commandWord (programValueOptions program) args >>= commandNamed program
           case command of
             -- As optparse-applicative did: a command typed alone that
-            -- needs arguments gets its help, as a failure
-            Just c | typedAlone c args -> leaveWithHelp args stderr code (const (commandHelp program c))
+            -- needs arguments gets its help, as a failure. A command
+            -- typed alone that fails for another reason, as the value of
+            -- an option before it, gets that reason: hw --unit eur txs
+            -- printed the help of txs, with no word of the unit.
+            Just c | typedAlone c args && lacksArguments parserHelp -> leaveWithHelp args stderr code (const (commandHelp program c))
             _ -> leave stderr code (const (usageError (explained args command parserHelp) program command))
       where
         (parsedArgs, valueOption) = completionRequest program args
@@ -113,11 +116,17 @@ runProgram program = do
     explained :: [String] -> Maybe (CommandSpec cmd) -> O.ParserHelp -> O.ParserHelp
     explained args command parserHelp
       | "--version" `elem` beforeCommand = parserHelp {O.helpError = stringChunk "Invalid option `--version'"}
-      | any noOptionCanBe options = parserHelp {O.helpError = O.helpError parserHelp <> stringChunk dashedArgument}
+      | any refusedAsOption (filter noOptionCanBe options) = parserHelp {O.helpError = O.helpError parserHelp <> stringChunk dashedArgument}
       | otherwise = parserHelp
       where
         options = takeWhile (/= "--") args
         beforeCommand = maybe [] (\c -> takeWhile (/= c.name) options) command
+        -- Not a value that its option refuses, as the -1 of --max -1:
+        -- that value is read, and -- is no way to give it
+        refusedAsOption word = parserErrorText parserHelp == "Invalid option `" <> word <> "'"
+
+    -- The parser failed for the arguments that the command needs
+    lacksArguments = ("Missing:" `isPrefixOf`) . parserErrorText
 
     dashedArgument = ". To give an argument that starts with a dash, put -- before it, and the options before --"
 
