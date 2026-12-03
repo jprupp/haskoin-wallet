@@ -27,13 +27,13 @@ import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Prompt
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Cli.Wrap (warn)
-import Haskoin.Wallet.Commands.Contact (readingNetworks)
 import Haskoin.Wallet.Commands.Run (runDBResponse, runResponse)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.FileIO
+import Haskoin.Wallet.Keys (readingNetworks)
 import Haskoin.Wallet.Keys.MessageSigning
 import Haskoin.Wallet.Util
 

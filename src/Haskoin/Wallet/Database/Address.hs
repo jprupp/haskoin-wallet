@@ -64,7 +64,7 @@ import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Portfolio (Portfolio (..), portfolioText)
 import Haskoin.Wallet.Database.Tag (TagFilter (..), addressKept, isTagFiltered, noTagFilter)
-import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), addressKind, checkKindOnNetwork, keyAddress, kindNamed, kindNames, poolPathText)
+import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), addressKind, checkKindOnNetwork, keyAddress, kindNamed, kindNames, poolPathText, readingNetworks)
 import Haskoin.Wallet.Tags (ShownTag, Tag, tagText)
 import Haskoin.Wallet.Util (addrToTextE, readNatural, rowLimit, textToAddrE)
 import Numeric.Natural (Natural)
@@ -708,6 +708,17 @@ chooseOnNetwork cfg netM everywhere =
 onSeveralNetworks :: Text -> [Network] -> String
 onSeveralNetworks addrTxt networks =
   "The address " <> cs addrTxt <> " is on " <> networksText (nub networks) <> ": give the --network"
+
+-- | Refuse a text given to --after that is an address on no network, such
+-- as a path or a word. A listing goes on after the address of one of its
+-- rows, and the refusal says so: "not among the addresses listed" would
+-- read as untrue for a path whose address the listing shows. A path is
+-- not taken there: --after is a cursor, which a listing gives back as an
+-- address.
+afterAnAddress :: Text -> Either String ()
+afterAnAddress text
+  | null (readingNetworks text) = Left (cs text <> " is not an address: --after takes the address of a row of the listing")
+  | otherwise = Right ()
 
 -- | The section a listing goes on in after the address --after names,
 -- among the sections of the listing, each given with its network and the

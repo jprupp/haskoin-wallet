@@ -19,7 +19,6 @@ module Haskoin.Wallet.Commands.Contact
     notHeldToShow,
     contactAnswer,
     cmdNewContact,
-    readingNetworks,
     cmdDeleteContact,
     contactsListing,
   )
@@ -237,13 +236,6 @@ contactNetwork cfg netM typed =
         Right
         (listToMaybe [reading | reading <- readings, fst reading == configDefaultNetwork cfg])
 
--- | The networks of a portfolio that read a text as an address, each with
--- the address it reads. The text of an address does not always name one
--- network: one that starts with 1 reads on btc and on bch, and one that
--- starts with m on every test network.
-readingNetworks :: Text -> [(Network, Address)]
-readingNetworks typed = [(net, addr) | net <- portfolioNetworks, Just addr <- [textToAddr net typed]]
-
 -- | Delete a contact from the address book, by its address, and answer
 -- with the contact as it was. The contact is found as label finds it:
 -- on --network, or the only one, or else on the default network.
@@ -317,6 +309,7 @@ contactsListing cfg netM kept paging = do
   (from, startM) <- case paging.pagingAfter of
     Nothing -> return (listed, Nothing)
     Just typed -> do
+      liftEither (afterAnAddress typed)
       held <- forM listed $ \net -> do
         contacts <- rowsOf net
         let named = [address | Just addr <- [textToAddr net typed], Right address <- [contactText net addr]]

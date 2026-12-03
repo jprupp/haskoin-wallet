@@ -280,6 +280,21 @@ listingSpec = do
         (errorOf <$> hwJson home ["addresses", "--after", Text.unpack (internalAddrsText !! 0)] [])
           `shouldReturn` Right ("The address " <> internalAddrsText !! 0 <> " is not among the addresses listed")
 
+    -- Every view writes the path of an address first, but --after is a
+    -- cursor that a listing gives as an address
+    it "refuses a path after --after, and says that it takes an address" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        (errorOf <$> hwJson home ["addresses", "--after", "bip44/0/0"] [])
+          `shouldReturn` Right "bip44/0/0 is not an address: --after takes the address of a row of the listing"
+
+    it "refuses a word that is no address after balances --after, and says that it takes an address" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["balances", "--after", "nonsense"] [])
+          `shouldReturn` Right "nonsense is not an address: --after takes the address of a row of the listing"
+
     -- portfolio1 is a portfolio of its own, without any row. pendingtxs
     -- lists every portfolio, as "The pending transactions pendingtxs
     -- lists" checks.

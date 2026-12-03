@@ -143,6 +143,13 @@ instance FromJSON AccountKind where
 portfolioNetworks :: [Network]
 portfolioNetworks = [btc, bch, btcTestnet3, btcTest4, btcRegTest, bchTest3, bchTest4, bchRegTest]
 
+-- | The networks of a portfolio that read a text as an address, each with
+-- the address it reads. The text of an address does not always name one
+-- network: one that starts with 1 reads on btc and on bch, and one that
+-- starts with m on every test network.
+readingNetworks :: Text -> [(Network, Address)]
+readingNetworks typed = [(net, addr) | net <- portfolioNetworks, Just addr <- [textToAddr net typed]]
+
 -- | The place of a network among those of a portfolio, which orders
 -- whatever hw groups by network
 networkRank :: Network -> Int

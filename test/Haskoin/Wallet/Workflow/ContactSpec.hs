@@ -438,6 +438,12 @@ listingSpec =
         threeContacts home
         (listedOf <$> hwJson home ["contacts", "--after", alice, "--max", "1"] []) `shouldReturn` Right [("btc", ["landlord"])]
 
+    it "refuses to go on after a word that is no address, and says that --after takes an address" $
+      withHome $ \home -> do
+        threeContacts home
+        (errorOf <$> hwJson home ["contacts", "--after", "landlord"] [])
+          `shouldReturn` Right "landlord is not an address: --after takes the address of a row of the listing"
+
     it "refuses to go on after an address that is no contact" $
       withHome $ \home -> do
         threeContacts home

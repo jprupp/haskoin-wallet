@@ -87,6 +87,7 @@ addressesListing cfg portfolio target internal kept paging = do
   (from, startM) <- case paging.pagingAfter of
     Nothing -> return (listed, Nothing)
     Just text -> do
+      liftEither (afterAnAddress text)
       tried <- forM accounts $ \(accId, acc) -> lift (runExceptT (listedAddress (accountNetwork acc) accId addrType text))
       found <- liftEither $ sectionOfAddress text (zip (accountNetwork . snd <$> accounts) (either (const Nothing) Just <$> tried))
       case (found, tried) of
@@ -139,6 +140,7 @@ balancesListing cfg portfolio target kept paging = do
   (from, startM) <- case paging.pagingAfter of
     Nothing -> return (sections, Nothing)
     Just text -> do
+      liftEither (afterAnAddress text)
       held <- forM networks $ \(net, onNet) ->
         if isJust (textToAddr net text) then (net,) . listToMaybe <$> coinBalancesAt net (fst <$> onNet) [text] else return (net, Nothing)
       found <- liftEither $ sectionOfAddress text held

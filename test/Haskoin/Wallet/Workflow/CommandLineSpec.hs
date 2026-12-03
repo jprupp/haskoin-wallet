@@ -1598,7 +1598,7 @@ keyMistakes =
     ("deletetx, as the transaction", ["deletetx", key], "The hash (a private key, not shown) is not valid"),
     ("lockcoin, as the coin", ["lockcoin", key <> ":0"], "The coin (a private key, not shown):0 is not valid"),
     ("preparesweep --coin", ["preparesweep", "--coin", key <> ":0", "--sweep-to", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "--fee-rate", "10"], "option --coin: The coin (a private key, not shown):0 is not valid"),
-    ("addresses --after, in a listing", ["addresses", "--after", key], "The address (a private key, not shown) is not among the addresses listed"),
+    ("addresses --after, in a listing", ["addresses", "--after", key], "(a private key, not shown) is not an address: --after takes the address of a row of the listing"),
     ("a command line with the key alone", [key], "Invalid argument `(a private key, not shown)'")
   ]
   where

@@ -5485,7 +5485,9 @@ hw addresses --reverse                      # from the first address of each sec
 >   `/0/0`, so a path starts with the type of its account, such as
 >   `bip84/0/0`. The title of the section gives the portfolio and the network.
 > - **`--after ADDRESS` starts after that address, in its section.** The
->   listing then goes on with the sections that follow.
+>   listing then goes on with the sections that follow. `--after` takes the
+>   address, not its path: it is the cursor of a script, which reads the
+>   address of the last row of a page.
 
 #### `hw balances`
 
