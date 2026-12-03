@@ -223,6 +223,8 @@ Read a file before any work on what its line names.
   scratchpad: `.stack-work/dist/*/*/build/spec/spec --match "/Module/"`.
 - A regtest spec run that way is all pending, "not built": podman keeps its
   images under the real `HOME`. Run it with `haskell-dev test --match`.
+- A test fails on CI alone: the temporary directory has a longer name there,
+  so a path may be wider than 80 columns. Run it that way with a long `TMPDIR`.
 - The regtest containers are pods of podman-test (`Test.Podman`). What a killed
   run left: `podman pod ps --filter label=podman-test.run`, then `podman pod rm`.
 - Regtests all fail with "The store of btc is not in step with its node": the
@@ -232,8 +234,6 @@ Read a file before any work on what its line names.
 - A whole run ends with code 1, no failure and 7, 8 or 110 pending: regtest
   pods did not start. Run the named group with `--match`, or `Regtest --jobs 4`.
 - All 295 regtests pending: podman has no image. `regtest/build.sh services`.
-- `MemorySpec` failed once in a whole run, on `waitForProcess: does not exist
-  (No child processes)`, and passed alone and in the next whole run.
 - `haskell-dev docs` (about 40 seconds) must end with `nothing to report`.
 - A link in a Haddock comment: `'name'` when the module imports or exports the
   name, `'Module.name'` for an exported name of another module, `@name@` otherwise.

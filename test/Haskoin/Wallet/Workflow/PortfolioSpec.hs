@@ -3596,14 +3596,16 @@ otherBuildSpec =
 
     -- The listing goes through a pager on a terminal, which cuts a long
     -- line at the edge of the screen: the refusal is no part of it
-    -- A command to copy is indented, and stays whole
+    -- A command to copy is indented, and stays whole. So does a word
+    -- wider than the screen, alone on its line: the path of the database
+    -- is one where the temporary directory has a long name.
     it "is refused by a listing as by any command: an answer on the output that starts with Error, wrapped but for its commands, and nothing else" $
       withHome $ \home -> do
         withoutOpenedTags home
         run <- hw home ["pendingtxs"] []
         (Text.take 7 (runOut run), runErr run) `shouldBe` ("Error: ", "")
         let sentences = filter (not . Text.isPrefixOf " ") (Text.lines (runOut run))
-        maximum (map Text.length sentences) `shouldSatisfy` (<= 80)
+        [line | line <- sentences, Text.length line > 80, length (Text.words line) > 1] `shouldBe` []
 
     it "makes that command exit with 1, with no trace of an exception" $
       withHome $ \home -> do
