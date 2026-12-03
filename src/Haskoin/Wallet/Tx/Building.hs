@@ -618,8 +618,9 @@ controlledCoins coins control
 
 -- | Deduct the fee from the recipients in equal parts; the first recipient
 -- also pays the remainder, like Bitcoin Core. A recipient whose share is
--- more than its amount is refused by that amount, as the user typed it:
--- the builder knows no network to write its address with.
+-- more than its amount is refused by that amount, in satoshis as the
+-- other refusals of the builder give their amounts: the builder knows no
+-- network to write its address with, and no unit of the command.
 recipientsPayFee :: Word64 -> [(Address, Natural)] -> Either String [(Address, Natural)]
 recipientsPayFee fee recipients = zipWithM pay (remainder : repeat 0) recipients
   where

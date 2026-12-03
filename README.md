@@ -1431,9 +1431,10 @@ that time, as in `UTC+01:00`. A time in summer has the offset of summer time.
 >   with CR LF.** These are three bytes, `EF BB BF`, before the first heading.
 >   Excel needs them to read the file as UTF-8, or a label in another script
 >   comes out garbled. CR LF ends each line, as the format asks. A script
->   that reads the file must skip the mark, or its first column is not named
->   `Wallet`. In Python, open the file with `encoding="utf-8-sig"`. A script
->   can also read `--json` instead.
+>   that reads the file must skip the mark, or the name of its first column
+>   starts with the mark: the script then finds no column `Wallet`, or
+>   `Network` in the file of `contacts`. In Python, open the file with
+>   `encoding="utf-8-sig"`. A script can also read `--json` instead.
 > - **The file reveals your history.** Its addresses, amounts and labels tell
 >   whoever reads it what you hold and whom you paid. `hw` makes the file
 >   readable by you alone.
@@ -10370,9 +10371,10 @@ confirmation, it works the reference out from the transaction, the names,
 the purpose, the amounts and the price. Two reports with the same reference
 state the same figures, so you and a tax office can tell which one you both
 have. The labels of a statement are not in its reference: a statement made
-again after you change a label keeps its reference. A report for a past day or a past period keeps its reference however
-often you make it, as long as nothing in it changes. So does a payment
-confirmation, while its transaction gains confirmations.
+again after you change a label keeps its reference. A report for a past day
+or a past period keeps its reference however often you make it, as long as
+nothing in it changes. So does a payment confirmation, while its transaction
+gains confirmations.
 
 **The blocks.** A report names the blocks it rests on, on each network, by
 their height and their hash: the block the last sync reached, and the last
