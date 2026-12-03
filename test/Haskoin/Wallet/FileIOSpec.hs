@@ -14,7 +14,7 @@ import Haskoin (btc)
 import Haskoin.Wallet.Database.Coin (JsonCoin)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.TestUtils (inScratchDirectory, underUmask)
-import System.Directory (createDirectory, createFileLink, getPermissions, listDirectory, setOwnerWritable, setPermissions)
+import System.Directory (createDirectory, createFileLink, getPermissions, listDirectory, pathIsSymbolicLink, setOwnerWritable, setPermissions)
 import System.FilePath ((</>))
 import System.Posix.Files (fileMode, getFileStatus)
 import Test.Hspec
@@ -187,13 +187,42 @@ spec = do
         privateFile (dir </> "portfolios.sqlite")
         readFile (dir </> "portfolios.sqlite") `shouldReturn` "a database"
 
-  describe "A file replaced" $
+  describe "A file replaced" $ do
     it "is left as it was when the new one could not be filled" $
       inScratchDirectory $ \dir -> do
         let file = dir </> "doc.json"
         writeJsonFile file document `shouldReturn` Right ()
         placeFile InPlaceOfFile file (\_ -> throwIO (ErrorCall "no contents"))
           `shouldThrow` (== ErrorCall "no contents")
+        readJsonFile file `shouldReturn` Right document
+        listDirectory dir `shouldReturn` ["doc.json"]
+
+    -- As a configuration file kept in a folder under version control
+    it "through a link, is the file the link leads to" $
+      inScratchDirectory $ \dir -> do
+        createDirectory (dir </> "vault")
+        writeJsonFile (dir </> "vault" </> "doc.json") document `shouldReturn` Right ()
+        createFileLink ("vault" </> "doc.json") (dir </> "doc.json")
+        replaceJsonFile (dir </> "doc.json") renamed `shouldReturn` Right ()
+        readJsonFile (dir </> "vault" </> "doc.json") `shouldReturn` Right renamed
+
+    it "through a link, leaves the link in place" $
+      inScratchDirectory $ \dir -> do
+        createDirectory (dir </> "vault")
+        writeJsonFile (dir </> "vault" </> "doc.json") document `shouldReturn` Right ()
+        createFileLink ("vault" </> "doc.json") (dir </> "doc.json")
+        replaceJsonFile (dir </> "doc.json") renamed `shouldReturn` Right ()
+        pathIsSymbolicLink (dir </> "doc.json") `shouldReturn` True
+        listDirectory (dir </> "vault") `shouldReturn` ["doc.json"]
+
+    -- A file made read-only on purpose, in a folder the user can write
+    it "is refused when it is read-only, with the reason, and left as it was" $
+      inScratchDirectory $ \dir -> do
+        let file = dir </> "doc.json"
+        writeJsonFile file document `shouldReturn` Right ()
+        writable <- getPermissions file
+        setPermissions file (setOwnerWritable False writable)
+        replaceJsonFile file renamed `shouldReturn` Left ("The file " <> file <> " could not be written: permission denied")
         readJsonFile file `shouldReturn` Right document
         listDirectory dir `shouldReturn` ["doc.json"]
 

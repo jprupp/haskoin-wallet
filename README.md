@@ -4219,6 +4219,12 @@ sections say what each setting does:
 > - **`setconfig` does not set `hw` up.** It changes a configuration file that
 >   exists already. The [setup](#set-up-hw) writes the first file: run `hw`
 >   alone, without a command.
+> - **The configuration file may be a link.** You can keep it in another
+>   folder, under version control for instance, and leave a link to it at
+>   `~/.hw/config.toml`. `setconfig` writes into the file that the link leads
+>   to, and the link stays. A file that you made read-only stays as it is:
+>   `setconfig` refuses to change it, with `The file
+>   /home/you/.hw/config.toml could not be written: permission denied`.
 > - **Four settings have a question and no option.** They are the two
 >   automatic backups, the requests at once and the gap. No command takes
 >   them as an option for one run. A script sets them in
@@ -7020,7 +7026,10 @@ It asks this before it asks for the mnemonic. `--yes` answers the question in
 advance, for [scripts](#scripts): `signtx` then signs the file in place. A
 script gives `--yes` or `--output`. Otherwise the question takes the line of
 the mnemonic as its answer, reads it as a no, and `signtx` stops. With
-`--output`, the `--input` file stays as it is, even with `--yes`.
+`--output`, the `--input` file stays as it is, even with `--yes`. A file that
+you cannot write, made read-only for instance, is refused before the question:
+`The file payment.psbt could not be written: permission denied`. Through a
+link, the signed transaction goes into the file that the link leads to.
 
 One mnemonic signs a transaction that spends `bip44` and `bip84` coins
 together, since it gives the keys of both accounts.

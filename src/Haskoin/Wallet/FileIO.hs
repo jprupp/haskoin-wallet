@@ -66,6 +66,13 @@ checkFileToWrite path = do
   when taken $ throwError ("The file " <> path <> " exists already, and hw never overwrites a file: give another name, or delete it first")
   tryFileAt path
 
+-- | Refuse a file that a replacement could not write, before the command
+-- does its work: one the user cannot write ('replacedFile'), with the
+-- reason of the system. signtx asks so before the user types a secret, as
+-- 'checkFileToWrite' does for a new file.
+checkFileToReplace :: (MonadIO m) => FilePath -> ExceptT String m ()
+checkFileToReplace file = liftEither . first (couldNotWrite file) =<< liftIO (systemReason (void (replacedFile file)))
+
 -- | Whether something has the path: a file, or a link, even one to
 -- nothing, which the write would follow. The system said "file exists"
 -- of a link to nothing, which seemed free.
@@ -118,20 +125,43 @@ data Placement
 -- step, and the directory is put on the disk after, so that a crash
 -- leaves either the whole file or none of it. A free path is taken first,
 -- with an empty file, so that no file written there in the meantime is
--- lost: a crash before the step leaves that empty file. A write that fails
--- is the exception of the system, and leaves nothing behind. The file can
--- be read and written by its owner alone, the mode a new file is made
--- with.
+-- lost: a crash before the step leaves that empty file. A file replaced is
+-- the one a link leads to, and one the user cannot write is refused
+-- ('replacedFile'). A write that fails is the exception of the system, and
+-- leaves nothing behind. The file can be read and written by its owner
+-- alone, the mode a new file is made with.
 placeFile :: Placement -> FilePath -> (FilePath -> IO ()) -> IO ()
-placeFile placement file fill = do
-  claimed <- case placement of
-    AtFreePath -> True <$ claimPath file
-    InPlaceOfFile -> return False
+placeFile placement path fill = do
+  (file, claimed) <- case placement of
+    AtFreePath -> (path, True) <$ claimPath path
+    InPlaceOfFile -> (\file -> (file, False)) <$> replacedFile path
   let unclaim = when claimed $ ignoringFailure (D.removeFile file)
   new <- newFileNextTo file `onException` unclaim
   (fill new >> syncFile new >> D.renameFile new file)
     `onException` (ignoringFailure (D.removeFile new) >> unclaim)
   syncDirectory (takeDirectory file)
+
+-- | The file that a replacement takes the place of. Through a link, it is
+-- the file the link leads to, so that the link stays: a user keeps the
+-- configuration file in a folder under version control, for instance,
+-- and links it into ~\/.hw. The new file is then made next to that file,
+-- on its drive, where it takes the path in one step. The rename alone
+-- would replace the link with a file, and the file it leads to would keep
+-- the old contents.
+--
+-- A file the user cannot write is refused with the reason of the system,
+-- \"permission denied\", as a file made read-only on purpose: the rename
+-- needs only the directory, and would replace it all the same. A path
+-- with no file, or a link to nothing, is taken as it is.
+replacedFile :: FilePath -> IO FilePath
+replacedFile path = do
+  exists <- D.doesFileExist path
+  if not exists
+    then return path
+    else do
+      file <- D.canonicalizePath path
+      closeFd =<< openFd file WriteOnly defaultFileFlags
+      return file
 
 -- | Take a path with an empty file, which the file written replaces. The
 -- system refuses with "file exists" when the path is taken, of a

@@ -30,6 +30,7 @@ import Numeric.Natural (Natural)
 import System.Directory (copyFile, doesFileExist)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
+import System.Posix.Files (setFileMode)
 import Test.Hspec
 
 spec :: Spec
@@ -921,6 +922,18 @@ inputFileSpec = do
         run `shouldSatisfy` printed "The transaction was not signed: give an --output file to write it to"
         run `shouldNotSatisfy` askedMnemonic
         BS.readFile (home </> "payment.psbt") `shouldReturn` original
+
+    -- The mnemonic would be typed for nothing: the file cannot take the
+    -- signed transaction
+    it "refuse an --input file that is read-only before the question and the mnemonic, with the reason" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        writeTxFile (home </> "payment.psbt") unsignedPayment
+        setFileMode (home </> "payment.psbt") 0o400
+        run <- hw home ["signtx", "--input", home </> "payment.psbt"] (["y"] <> seedOnce)
+        run `shouldSatisfy` printed (Text.pack ("The file " <> home </> "payment.psbt" <> " could not be written: permission denied"))
+        runErr run `shouldNotSatisfy` Text.isInfixOf "Replace "
+        run `shouldNotSatisfy` askedMnemonic
 
     it "do not ask with --output, and leave the --input file as it was" $
       withHome $ \home -> do

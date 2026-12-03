@@ -52,7 +52,7 @@ import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Tx.SignData (TxFile (..), TxSignData (..))
 import Haskoin.Wallet.Workflow.TestUtils
 import Numeric.Natural (Natural)
-import System.Directory (copyFile, doesDirectoryExist, doesFileExist, listDirectory, removeDirectoryRecursive)
+import System.Directory (copyFile, createDirectory, createFileLink, doesDirectoryExist, doesFileExist, listDirectory, pathIsSymbolicLink, removeDirectoryRecursive, removeFile)
 import System.Exit (ExitCode (..))
 import System.FilePath (takeDirectory, (</>))
 import System.Posix.Files (fileMode, getFileStatus, setFileMode)
@@ -1884,6 +1884,29 @@ setConfigSpec =
         _ <- answer home ["setconfig", "--unit", "sat", "--type", "bip84"] []
         readFile (configOf home)
           `shouldReturn` "# The store of the tests\nhost-btc = \"http://127.0.0.1:1/btc/\"\n\n# I count in bits\nunit = \"sat\"  # for now\ndefault-type = \"bip84\"\n"
+
+    -- The user keeps the file in a folder under version control, and
+    -- links it into the data directory
+    it "are written into the file that a link to the configuration file leads to, and the link stays" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        createDirectory (home </> "vault")
+        writeFile (home </> "vault" </> "my.toml") "host-btc = \"http://127.0.0.1:1/btc/\"\n"
+        removeFile (configOf home)
+        createFileLink (".." </> "vault" </> "my.toml") (configOf home)
+        _ <- answer home ["setconfig", "--unit", "sat"] []
+        readFile (home </> "vault" </> "my.toml") `shouldReturn` "host-btc = \"http://127.0.0.1:1/btc/\"\nunit = \"sat\"\n"
+        pathIsSymbolicLink (configOf home) `shouldReturn` True
+
+    -- The user made the file read-only on purpose
+    it "are refused for a configuration file that is read-only, which stays as it was" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        writeFile (configOf home) "host-btc = \"http://127.0.0.1:1/btc/\"\n"
+        setFileMode (configOf home) 0o400
+        (errorOf <$> hwJson home ["setconfig", "--unit", "sat"] [])
+          `shouldReturn` Right (Text.pack ("The file " <> configOf home <> " could not be written: permission denied"))
+        readFile (configOf home) `shouldReturn` "host-btc = \"http://127.0.0.1:1/btc/\"\n"
 
     -- The file of a user who wrote the table of the README by hand. A line
     -- at the end of the file would be read as the account of a tag.

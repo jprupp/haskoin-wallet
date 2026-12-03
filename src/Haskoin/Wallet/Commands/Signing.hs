@@ -111,13 +111,15 @@ transactionToSign cfg givenM signing = do
 -- | The file a command writes its signed transaction to: the --output
 -- file, which must be free, or the --input file, which is replaced only
 -- if the user agrees: by an answer, or in advance with --yes, which lets
--- a script sign a file in place. Asked once nothing else can refuse the
+-- a script sign a file in place. An --input file the user cannot write is
+-- refused before the question ('checkFileToReplace'). Asked once nothing else can refuse the
 -- transaction, and before the user types a secret. An --output file
 -- leaves the --input file as it is, with --yes too.
 signedFileOf :: Signing -> ExceptT String (DB IO) SignedFile
 signedFileOf signing = case (signing.input, signing.output) of
   (_, Just file) -> NewFile file <$ checkFileToWrite file
   (Just file, Nothing) -> do
+    checkFileToReplace file
     replacing <- if signing.yes then return True else askYes terminal (ScriptOption "--yes or --output") (replaceQuestion file)
     unless replacing $ throwError "The transaction was not signed: give an --output file to write it to"
     return (ReplacedFile file)
