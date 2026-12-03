@@ -289,6 +289,13 @@ listingSpec = do
         (errorOf <$> hwJson home ["addresses", "--after", "bip44/0/0"] [])
           `shouldReturn` Right "bip44/0/0 is not an address: --after takes the address of a row of the listing"
 
+    -- The payment of the wallet in block 800001, a94ab55b, spent the coin
+    -- of the payment to the wallet, a16ab47f:0, copied from a listing of before
+    it "refuses a coin that was spent after coins --after, with the transaction that spent it" $
+      withChain spentChain $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["coins", "--after", "a16ab47f:0"] []) `shouldReturn` Right "The coin a16ab47f:0 was spent by the transaction a94ab55b. hw show a94ab55b shows it"
+
     it "refuses a word that is no address after balances --after, and says that it takes an address" $
       withChain paidChain $ \home _ -> do
         synced home

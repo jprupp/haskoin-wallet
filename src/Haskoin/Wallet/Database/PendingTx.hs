@@ -934,24 +934,17 @@ inHistoryRefusal pool txid = do
 missingCoinRefusal :: (MonadUnliftIO m) => Pool -> Tx -> OutPoint -> ExceptT String (DB m) String
 missingCoinRefusal pool tx outpoint = do
   sentM <- lift $ P.get (txInfoKey pool (txHash tx))
-  parentM <- lift $ P.get (txInfoKey pool outpoint.hash)
-  case (sentM, parentM) of
-    (Just sent, _) | not (dBTxInfoDead sent) -> inHistoryRefusal pool (txHash tx)
-    (_, Just parent)
-      | dBTxInfoDead parent ->
-          return $
-            (spends (shortCoinText outpoint) <> ", but the network dropped the transaction that made this coin, so the coin does not exist. ")
-              <> ("hw show " <> shortHashText outpoint.hash <> " shows that transaction")
-      | otherwise -> do
-          spenders <- liveSpenders pool (dBTxInfoStanding parent) (Set.singleton outpoint)
-          return $ case spenders of
-            spender : _ ->
-              (spends (shortCoinText outpoint) <> ", which the transaction " <> shortHashText spender <> " spent already. ")
-                <> ("hw show " <> shortHashText spender <> " shows it")
-            [] -> notHeld
-    _ -> return notHeld
+  case sentM of
+    Just sent | not (dBTxInfoDead sent) -> inHistoryRefusal pool (txHash tx)
+    _ -> maybe notHeld fateRefusal <$> coinFate pool outpoint
   where
     spends coin = "The transaction spends the coin " <> coin
+    fateRefusal (SpentBy spender) =
+      (spends (shortCoinText outpoint) <> ", which the transaction " <> shortHashText spender <> " spent already. ")
+        <> ("hw show " <> shortHashText spender <> " shows it")
+    fateRefusal MakerDropped =
+      (spends (shortCoinText outpoint) <> ", but the network dropped the transaction that made this coin, so the coin does not exist. ")
+        <> ("hw show " <> shortHashText outpoint.hash <> " shows that transaction")
     notHeld =
       (spends (cs (txHashToHex outpoint.hash) <> ":" <> show outpoint.index) <> ", which the wallet does not have. ")
         <> "hw sync finds the coins received since the last sync: run it, then import the file again. "

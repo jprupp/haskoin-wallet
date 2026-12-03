@@ -27,9 +27,11 @@ module Haskoin.Wallet.Commands.ShortId
   )
 where
 
-import Control.Monad (unless)
+import Control.Monad (forM, unless)
 import Control.Monad.Except (ExceptT (..), catchError, runExceptT, throwError)
 import Control.Monad.Trans.Class (lift)
+import Data.List (nub)
+import Data.Maybe (catMaybes, fromMaybe)
 import Haskoin
 import Haskoin.Wallet.Commands.Scope (shownAmong)
 import Haskoin.Wallet.Config
@@ -103,22 +105,48 @@ noTransaction named = "The wallet has no transaction " <> hashRefText named
 -- | The coin a command names, by its txid in full or by its short id, and
 -- its index, among the coins of every portfolio: what lockcoin,
 -- unlockcoin and --coin take
-walletCoinOf :: CoinRef -> ExceptT String (DB IO) OutPoint
-walletCoinOf named = coinNamed ("The wallet has no coin " <> coinRefText named) named
+walletCoinOf :: Config -> CoinRef -> ExceptT String (DB IO) OutPoint
+walletCoinOf cfg named = coinNamed cfg ("The wallet has no coin " <> coinRefText named) named
 
 -- | The coin a command names, as 'walletCoinOf' finds it, with the answer
 -- to an id that matches no coin. A full txid is looked up as a short id
 -- is, so both get the same answer: a payment said of a full one that the
 -- portfolio had no such coin on the network of the payment, which sent
--- the user to look for it elsewhere.
-coinNamed :: String -> CoinRef -> ExceptT String (DB IO) OutPoint
-coinNamed none = \case
-  CoinRef (FullHash hash) index -> do
-    let outpoint = OutPoint hash index
-    held <- lift (coinsWith (shortIdOf hash) index)
-    unless (outpoint `elem` held) $ throwError none
-    return outpoint
-  CoinRef (ShortHash short) index -> liftEither . pickCoin none short index =<< lift (coinsWith short index)
+-- the user to look for it elsewhere. A coin that is gone gets what
+-- became of it instead ('goneCoin').
+coinNamed :: Config -> String -> CoinRef -> ExceptT String (DB IO) OutPoint
+coinNamed cfg none named =
+  held named `catchError` \failure ->
+    if failure /= none then throwError failure else throwError . fromMaybe none =<< goneCoin cfg named
+  where
+    held = \case
+      CoinRef (FullHash hash) index -> do
+        let outpoint = OutPoint hash index
+        found <- lift (coinsWith (shortIdOf hash) index)
+        unless (outpoint `elem` found) $ throwError none
+        return outpoint
+      CoinRef (ShortHash short) index -> liftEither . pickCoin none short index =<< lift (coinsWith short index)
+
+-- | What became of a coin the wallet no longer holds, as the history of
+-- the portfolios on the networks hw shows tells it ('coinFate'): the
+-- transaction that spent it, or that the network dropped the transaction
+-- that made it. Nothing when no history tells, or when the histories
+-- tell of several coins, for a short id that several transactions share.
+-- The coin is named as the user typed it.
+goneCoin :: Config -> CoinRef -> ExceptT String (DB IO) (Maybe String)
+goneCoin cfg named@(CoinRef ref index) = do
+  txids <- case ref of
+    FullHash hash -> return [hash]
+    ShortHash short -> lift (walletTxidsWith short)
+  pools <- onShownNetworks cfg (.poolNetwork) <$> lift allPools
+  fates <- forM [(pool, OutPoint txid index) | txid <- txids, pool <- pools] $ \(pool, outpoint) ->
+    fmap ((,) outpoint) <$> coinFate pool outpoint
+  return $ case nub (catMaybes fates) of
+    [(_, SpentBy spender)] ->
+      Just ("The coin " <> coinRefText named <> " was spent by the transaction " <> shortHashText spender <> ". hw show " <> shortHashText spender <> " shows it")
+    [(outpoint, MakerDropped)] ->
+      Just ("The coin " <> coinRefText named <> " does not exist: the network dropped the transaction that made it. hw show " <> shortHashText outpoint.hash <> " shows that transaction")
+    _ -> Nothing
 
 -- | The views of a transaction the user named, among those of every
 -- portfolio that holds it: those on the networks hw shows ('shownAmong')

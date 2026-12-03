@@ -63,7 +63,7 @@ coinsListing cfg portfolio target locked kept paging = do
   (from, startM) <- case paging.pagingAfter of
     Nothing -> return (sections, Nothing)
     Just named -> do
-      outpoint <- coinNamed ("The coin " <> coinRefText named <> " is not among those listed") named
+      outpoint <- coinNamed cfg ("The coin " <> coinRefText named <> " is not among those listed") named
       blocks <- forM networks $ \(_, onNet) -> lift (runExceptT (coinBlock (fst <$> onNet) outpoint))
       case [(i, block) | (i, Right block) <- zip [0 :: Int ..] blocks] of
         (i, block) : _ -> return (drop i sections, Just (block, outpoint))
@@ -76,12 +76,12 @@ coinsListing cfg portfolio target locked kept paging = do
 cmdLockCoin :: Config -> CoinRef -> Maybe Network -> IO Response
 cmdLockCoin cfg named netM =
   runDBResponse cfg $ do
-    held <- walletCoin cfg netM =<< walletCoinOf named
+    held <- walletCoin cfg netM =<< walletCoinOf cfg named
     coinAnswer held =<< lockCoin held
 
 -- | Unlock a coin the user locked, and show it
 cmdUnlockCoin :: Config -> CoinRef -> Maybe Network -> IO Response
 cmdUnlockCoin cfg named netM =
   runDBResponse cfg $ do
-    held <- walletCoin cfg netM =<< walletCoinOf named
+    held <- walletCoin cfg netM =<< walletCoinOf cfg named
     coinAnswer held =<< unlockCoin held

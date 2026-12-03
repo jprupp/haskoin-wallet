@@ -1878,6 +1878,33 @@ noteSpender search (tid, summary)
 spenderSearchChunk :: Int
 spenderSearchChunk = 100
 
+-- | What became of a coin that the pool does not hold, as its history
+-- tells: a live transaction spent it, or the network dropped the
+-- transaction that made it, so that it never came to be
+data CoinFate
+  = -- | Spent by this transaction of the history
+    SpentBy TxHash
+  | -- | Made by a transaction that the network dropped
+    MakerDropped
+  deriving (Eq, Show)
+
+-- | What became of a coin that the pool does not hold, from the history
+-- of the pool: Nothing when the history has not the transaction that
+-- made it, or has it and nothing that spent the coin, as for an index
+-- that the transaction has not. A user who copies a coin from a listing
+-- of an hour ago learns so whether the id is wrong or the coin is gone,
+-- and importtx why a file spends a coin the wallet does not hold. The
+-- spender is looked for from the transaction that made the coin
+-- ('liveSpenders').
+coinFate :: (MonadUnliftIO m) => Pool -> OutPoint -> ExceptT String (DB m) (Maybe CoinFate)
+coinFate pool outpoint = do
+  parentM <- lift $ P.get (txInfoKey pool outpoint.hash)
+  case parentM of
+    Nothing -> return Nothing
+    Just parent
+      | dBTxInfoDead parent -> return (Just MakerDropped)
+      | otherwise -> fmap SpentBy . listToMaybe <$> liveSpenders pool (dBTxInfoStanding parent) (Set.singleton outpoint)
+
 -- | The live transactions of the pool that spend the coins given, each
 -- once, in the order they are found: the search of 'replacementsOf', which
 -- starts where the dead transaction stands in txs.

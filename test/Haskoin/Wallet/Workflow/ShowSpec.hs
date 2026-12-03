@@ -337,6 +337,19 @@ coinSpec =
         synced home
         (errorOf <$> hwJson home ["show", "ab000000:0"] []) `shouldReturn` Right "The wallet has no coin ab000000:0"
 
+    -- The payment of the wallet in block 800001, a94ab55b, spent the coin
+    -- of the payment to the wallet, a16ab47f:0
+    it "is refused once spent, with the transaction that spent it" $
+      withChain spentChain $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["show", "a16ab47f:0"] []) `shouldReturn` Right "The coin a16ab47f:0 was spent by the transaction a94ab55b. hw show a94ab55b shows it"
+
+    -- The payment to the wallet has one output, at index 0
+    it "is refused at an index that its transaction does not have, as a coin the wallet never had" $
+      withChain spentChain $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["show", "a16ab47f:7"] []) `shouldReturn` Right "The wallet has no coin a16ab47f:7"
+
 {- An address by its text -}
 
 addressSpec :: Spec

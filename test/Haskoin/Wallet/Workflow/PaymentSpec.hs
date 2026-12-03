@@ -11,7 +11,7 @@ module Haskoin.Wallet.Workflow.PaymentSpec (spec) where
 
 import Control.Monad (forM_, void)
 import qualified Data.Aeson as Json
-import Data.IORef (modifyIORef, readIORef)
+import Data.IORef (modifyIORef, readIORef, writeIORef)
 import Data.List (isSuffixOf, sort)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust)
@@ -380,6 +380,23 @@ receivingSpec = do
         synced home
         _ <- answer home ["lockcoin", coinArg twoCoins 0] []
         (locks . coinsShown <$> hwJson home ["unlockcoin", shortCoinArg twoCoins 0] []) `shouldReturn` Right [(firstCoin, Nothing)]
+
+    -- The payment of the wallet in block 800001, a94ab55b, spent the coin
+    -- of the payment to the wallet, a16ab47f:0
+    it "is not locked once spent, and the refusal names the transaction that spent it" $
+      withChain spentChain $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["lockcoin", "a16ab47f:0"] []) `shouldReturn` Right "The coin a16ab47f:0 was spent by the transaction a94ab55b. hw show a94ab55b shows it"
+
+    -- The payment to the wallet, a16ab47f, is unconfirmed, and the network
+    -- forgets it, as when its sender replaced it: the next sync sees it go
+    it "is not locked once the network dropped the transaction that made it, and the refusal says so" $
+      withChain (Chain 800002 [(payment, Nothing)]) $ \home chain -> do
+        synced home
+        writeIORef chain (Chain 800002 [])
+        _ <- answer home ["sync"] []
+        (errorOf <$> hwJson home ["lockcoin", "a16ab47f:0"] [])
+          `shouldReturn` Right "The coin a16ab47f:0 does not exist: the network dropped the transaction that made it. hw show a16ab47f shows that transaction"
 
     -- No transaction of the wallet has a txid that starts with 00000000
     it "is not found by a short id that matches no coin of the wallet" $
@@ -1177,6 +1194,14 @@ coinControlSpec =
         synced home
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--spend-from", textOf (otherAddr 1), "--fee-rate", "10"] [])
           `shouldReturn` Right "The address 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ is not in portfolio0 of wallet0 on btc"
+
+    -- The payment of the wallet in block 800001, a94ab55b, spent the coin
+    -- of the payment to the wallet, a16ab47f:0
+    it "is refused a --coin that was spent, with the transaction that spent it" $
+      withChain spentChain $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--coin", "a16ab47f:0", "--fee-rate", "10"] [])
+          `shouldReturn` Right "The coin a16ab47f:0 was spent by the transaction a94ab55b. hw show a94ab55b shows it"
 
     -- The txid of fakeTxHash 9 starts with 00000000
     it "is refused a --coin the wallet does not have, with the same words for its full txid and its short id" $

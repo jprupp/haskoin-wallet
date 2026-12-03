@@ -84,7 +84,7 @@ cmdShow cfg target fileScope shownM =
         orFileNamed (hashRefText named) (shownTxs cfg target named)
       Just (ShownCoin named) -> do
         refuseType "a coin"
-        held <- orFileNamed (coinRefText named) (walletCoin cfg target.network =<< walletCoinOf named)
+        held <- orFileNamed (coinRefText named) (walletCoin cfg target.network =<< walletCoinOf cfg named)
         coinAnswer held =<< shownCoin held
   where
     namesFile = \case

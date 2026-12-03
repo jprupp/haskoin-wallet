@@ -5876,6 +5876,22 @@ as in the table.
 [`show TXID:INDEX`](#hw-show) shows one coin, with every detail, and the
 account that holds it.
 
+**A coin that is gone.** A coin copied from a listing of before may be gone
+since. `show`, `lockcoin`, `unlockcoin`, `--coin` and `coins --after` then
+say what became of it, and name the transaction to look at:
+
+```console
+$ hw lockcoin a16ab47f:0
+Error: The coin a16ab47f:0 was spent by the transaction a94ab55b. hw show
+a94ab55b shows it
+```
+
+When the network dropped the transaction that made the coin, as when its
+sender replaced it, they say `The coin a16ab47f:0 does not exist: the network
+dropped the transaction that made it`. A coin that the wallet never had, or an
+index that the transaction does not have, is `The wallet has no coin
+a16ab47f:7`.
+
 **Before the first sync.** Until the portfolio has synced on a network, `hw`
 knows nothing about what its addresses hold there, and has no coin to list.
 When the portfolio has addresses on such a network, the listing shows one

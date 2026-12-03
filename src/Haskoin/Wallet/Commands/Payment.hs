@@ -595,7 +595,7 @@ cmdPrepareTx cfg choice opts =
 -- Bitcoin, and --unit btc on one of Bitcoin Cash ('paymentUnit').
 preparePayment :: Config -> (Network -> Store) -> UnitChoice -> PrepareTx -> ExceptT String (DB IO) Prepared
 preparePayment cfg storeOn choice opts = do
-  coins <- mapM walletCoinOf opts.coins
+  coins <- mapM (walletCoinOf cfg) opts.coins
   (pool, namedAddrs, taggedAddrs) <- controlledPool cfg opts.network coins opts.spendFrom opts.spendFromTags
   let net = pool.poolNetwork
       spendFrom = chosenAddresses opts.coinType namedAddrs taggedAddrs
@@ -787,7 +787,7 @@ cmdPrepareSendAll cfg choice opts =
 -- unit of the network, as for preparetx ('paymentUnit').
 prepareSendAll :: Config -> (Network -> Store) -> UnitChoice -> PrepareSendAll -> ExceptT String (DB IO) Prepared
 prepareSendAll cfg storeOn choice opts = do
-  coins <- mapM walletCoinOf opts.coins
+  coins <- mapM (walletCoinOf cfg) opts.coins
   (pool, namedAddrs, taggedAddrs) <- controlledPool cfg opts.network coins opts.spendFrom opts.spendFromTags
   let net = pool.poolNetwork
       spendFrom = chosenAddresses opts.coinType namedAddrs taggedAddrs
