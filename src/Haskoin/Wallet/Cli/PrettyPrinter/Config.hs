@@ -36,7 +36,7 @@ keyRowsDoc settings = [field pad key <> pretty value | (key, value) <- settings]
 
 -- | The settings of the configuration file in the rows of
 -- 'keyRowsDoc', each value as the answers of setconfig and showconfig
--- show it ('shownValue')
+-- show it (@shownValue@)
 settingRowsDoc :: [(Text, Toml.Value)] -> [Doc Style]
 settingRowsDoc settings = keyRowsDoc [(key, shownValue value) | (key, value) <- settings]
 
