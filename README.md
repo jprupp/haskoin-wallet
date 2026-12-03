@@ -9277,9 +9277,9 @@ reads the two directories of backups:
   of the database and of the labels.
 - `~/.hw/user-backups`, the copies [`backup`](#hw-backup) wrote.
 
-In each directory, and for each kind of copy, the database and the labels,
-it gives the number of copies, how long ago `hw` made the newest one, and
-the name of that one:
+For each kind of automatic copy, the database and the labels, and for the
+user backups, it gives the number of copies, how long ago `hw` made the newest
+one, and the name of that one:
 
 ```console
 $ hw showbackups

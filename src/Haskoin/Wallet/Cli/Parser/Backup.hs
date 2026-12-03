@@ -89,9 +89,10 @@ nothing:
                        the labels
   ~/.hw/user-backups   the copies `backup` wrote
 
-In each directory, and for each kind of copy, the database and the labels,
-it gives the number of copies, the name of the newest one, and how long ago
-hw made it. It also says when the key autobackup-database or
+For each kind of automatic copy, the database and the labels, and for the
+user backups, it gives the number of copies, the name of the newest one, and
+how long ago hw made it. A user backup counts once, by its copy of the
+database. It also says when the key autobackup-database or
 autobackup-labels of config.toml turns a kind off.
 
 showbackups runs when the database is damaged too, since it reads the two
