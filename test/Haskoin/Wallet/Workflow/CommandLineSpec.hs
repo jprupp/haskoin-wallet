@@ -382,7 +382,7 @@ commandLineSpec = do
       withHome $ \home -> do
         run <- hw home ["newportfolio", "--shares", "20"] []
         runExit run `shouldBe` ExitFailure 1
-        runErr run `shouldSatisfy` Text.isInfixOf "Error: option --shares: The --shares value has to be between 1 and 16"
+        runErr run `shouldSatisfy` Text.isInfixOf "Error: option --shares: 20 is not a number from 1 to 16"
         runErr run `shouldSatisfy` Text.isInfixOf "Usage: hw newportfolio"
 
     it "ends with the help to read" $

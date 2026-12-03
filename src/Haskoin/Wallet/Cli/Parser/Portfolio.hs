@@ -162,7 +162,7 @@ matchOption =
 -- sheet of that mnemonic.
 entropyOption :: Args (Maybe Natural)
 entropyOption =
-  optional . option (maybeReader f) $
+  optional . option (eitherReader f) $
     short 'e'
       <> long "entropy"
       <> metavar "BYTES"
@@ -175,9 +175,9 @@ or 33 words. The default is 16.
 |]
   where
     valid = ["16", "20", "24", "28", "32"]
-    f s
-      | s `elem` valid = fromIntegral <$> readNatural (cs s)
-      | otherwise = Nothing
+    f s = case readNatural (cs s) of
+      Just n | s `elem` valid -> Right n
+      _ -> Left (notANumberFrom "of bytes of entropy: 16, 20, 24, 28 or 32" s)
 
 -- | --dice of newportfolio: rolls of a die, mixed into the entropy of the
 -- system
@@ -200,7 +200,7 @@ and uses no roll twice.
 -- and mnemonicsheet a page to write each of them on.
 sharesOption :: String -> Args (Maybe Natural)
 sharesOption about =
-  optional . option (eitherReader $ upToSixteen "--shares" . cs) $
+  optional . option (eitherReader $ upToSixteen "from 1 to 16" . cs) $
     short 's'
       <> long "shares"
       <> metavar "INT"
@@ -228,7 +228,7 @@ of them are needed to rebuild the seed.
 -- with the help of the command about it
 thresholdOption :: String -> Args (Maybe Natural)
 thresholdOption about =
-  optional . option (eitherReader $ upToSixteen "--threshold" . cs) $
+  optional . option (eitherReader $ upToSixteen "from 2 to the number of shares" . cs) $
     long "threshold"
       <> metavar "INT"
       <> help about
@@ -292,14 +292,20 @@ take it in place of the mnemonic and the passphrase. Whoever has it can spend
 the funds of the wallet.
 |]
 
--- | A number of shares, from 1 to 16: the format has four bits for it
+-- | A number of shares, from 1 to 16: the format has four bits for it.
+-- The refusal gives the limits the help of the option gives.
 upToSixteen :: String -> Text -> Either String Natural
-upToSixteen name typed =
+upToSixteen limits typed =
   case readNatural typed of
-    Just n
-      | n >= 1 && n <= 16 -> Right n
-      | otherwise -> Left ("The " <> name <> " value has to be between 1 and 16")
-    Nothing -> Left ("Could not parse the " <> name <> " option")
+    Just n | n >= 1 && n <= 16 -> Right n
+    _ -> Left (notANumberFrom limits (cs typed))
+
+-- | The refusal of a number option, in one form for every one of them:
+-- the value typed, and the numbers the option takes, as its help gives
+-- them. A word that is no number gets it too: the limits tell what to
+-- type.
+notANumberFrom :: String -> String -> String
+notANumberFrom limits typed = typed <> " is not a number " <> limits
 
 {- recover -}
 
@@ -411,7 +417,7 @@ portfolios that were created on an offline computer and never paid.
     portfolioGap arg =
       case readNatural (cs arg) of
         Just n | n >= 1 && n <= maxPortfolioGap -> Right n
-        _ -> Left $ "The portfolio gap is a number of portfolios, from 1 to " <> show maxPortfolioGap
+        _ -> Left (notANumberFrom ("from 1 to " <> show maxPortfolioGap) arg)
     -- Every portfolio searched is a scan of the receiving chain of each of
     -- its accounts at the store. A larger gap keeps recover asking about
     -- portfolios nobody created: 100 is ten times the default.

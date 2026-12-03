@@ -236,7 +236,7 @@ newMnemonicSpec =
       withHome $ \home -> do
         run <- hw home ["newportfolio", "--entropy", "17"] []
         runExit run `shouldBe` ExitFailure 1
-        runErr run `shouldSatisfy` Text.isInfixOf "option --entropy: cannot parse value `17'"
+        unwrapped (runErr run) `shouldSatisfy` Text.isInfixOf "option --entropy: 17 is not a number of bytes of entropy: 16, 20, 24, 28 or 32"
 
     -- The rolls are asked once the entropy of the system is read. None are
     -- typed here, and no mnemonic is made without them.
@@ -434,7 +434,20 @@ newSharesSpec =
         forM_ ["0", "17"] $ \shares -> do
           run <- hw home ["newportfolio", "--shares", shares, "--threshold", "2"] [""]
           runExit run `shouldBe` ExitFailure 1
-          runErr run `shouldSatisfy` Text.isInfixOf "The --shares value has to be between 1 and 16"
+          runErr run `shouldSatisfy` Text.isInfixOf ("option --shares: " <> Text.pack shares <> " is not a number from 1 to 16")
+
+    -- The help of --threshold gives the same limits
+    it "is refused a --threshold that is no number of shares, with the limits the help gives" $
+      withHome $ \home -> do
+        run <- hw home ["newportfolio", "--shares", "3", "--threshold", "0"] [""]
+        runExit run `shouldBe` ExitFailure 1
+        runErr run `shouldSatisfy` Text.isInfixOf "option --threshold: 0 is not a number from 2 to the number of shares"
+
+    it "is refused a --shares that is no number, in the words of a number out of range" $
+      withHome $ \home -> do
+        run <- hw home ["newportfolio", "--shares", "two"] [""]
+        runExit run `shouldBe` ExitFailure 1
+        runErr run `shouldSatisfy` Text.isInfixOf "option --shares: two is not a number from 1 to 16"
 
     -- 16 bytes for the seed and 12 for the random value that splits it:
     -- 224 bits, about 135 rolls of 5/3 bits
@@ -4172,7 +4185,7 @@ recoverSpec =
         forM_ ["0", "101"] $ \gap -> do
           run <- hw home ["recover", "--portfolio-gap", gap] seedOnce
           runExit run `shouldBe` ExitFailure 1
-          unwrapped (runErr run) `shouldSatisfy` Text.isInfixOf "The portfolio gap is a number of portfolios, from 1 to 100"
+          unwrapped (runErr run) `shouldSatisfy` Text.isInfixOf ("option --portfolio-gap: " <> Text.pack gap <> " is not a number from 1 to 100")
         -- 100 is taken: recover goes on to the store, out of reach here
         run <- hw home ["recover", "--portfolio-gap", "100"] seedOnce
         run `shouldSatisfy` printed "The store at http://127.0.0.1:1/btc/ could not be reached: the connection failed"
