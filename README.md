@@ -6265,7 +6265,7 @@ $ hw sendall 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU --fee-rate 10 --label "closing t
 
 1 coin stays in the portfolio:
 
-3b273748:1  14 Nov 2023 23:13      0.00030000 btc  locked by you, 3 confirmations
+3b273748:1  14 Nov 2026 23:13      0.00030000 btc  locked by you, 3 confirmations
   at 1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg  bip44/0/1
   you locked it
 
