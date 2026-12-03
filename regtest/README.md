@@ -8,7 +8,7 @@ of the build against it. Nothing in it touches a real network.
 |---|---|---|
 | Bitcoin Core 32.1 | the node of `btcreg` | RPC 18443, peers 18444 |
 | Bitcoin Cash Node 29.2.0 | the node of `bchreg` | RPC 18453, peers 18454 |
-| haskoin-store 2.0.0 | one for each chain, fed by its node | 3001 and 3002 |
+| haskoin-store 2.1.0 | one for each chain, fed by its node | 3001 and 3002 |
 | Valkey | the Redis of both stores, which keep their mempools in it | 6379 |
 | nginx | serves both stores under one host, each under the name of its network | 3000 |
 | `hw` | the wallet, in the second image only | |
@@ -169,7 +169,7 @@ Run each command below after `podman exec hw-regtest`.
 |---|---|
 | `btc-cli ...`, `bch-cli ...` | `bitcoin-cli` of each node |
 | `regtest-ctl status` | a line for each service and each chain |
-| `regtest-ctl mine btc 101` | mines blocks, then waits for the store |
+| `regtest-ctl mine btc 101` | mines blocks, and waits for the store after each 50 |
 | `regtest-ctl wait-synced [btc\|bch]` | waits until the store has the best block and the mempool of its node, and has loaded its mempool |
 | `regtest-ctl stop\|start\|kill\|restart SERVICE` | takes a service down, or brings it back |
 | `regtest-ctl restart-node btc\|bch` | starts a node again, with the options of the environment, and waits for its store |
@@ -200,10 +200,24 @@ them too.
 - **Wait for the store after every change of the chain.** The store learns
   of a block or a transaction a moment after its node. `regtest-ctl
   wait-synced` waits until the store has the best block and the mempool of
-  its node, says it is healthy, and no longer says that its mempool is
-  still loading, which `hw` refuses: some twenty seconds after the store
-  starts, or after its mempool is emptied. `regtest-ctl mine` waits by
-  itself.
+  its node, says it is healthy, and says that its mempool is synced. `hw`
+  refuses a store that says that its mempool is still loading: about a
+  second after the store starts, after its mempool is emptied, or after
+  its chain moved by more than two blocks at once. `regtest-ctl mine` waits
+  by itself.
+- **Wait for the store after its node starts again.** A store that lost
+  both its peer and the RPC of its node, as during a restart, says
+  `unknown`, which `hw` takes, then that its mempool is still loading when
+  the node is back. `regtest-ctl restart-node` and `forget-mempool` wait
+  until the store says that its mempool is synced, and not for the best
+  block: after blocks were taken off, the store keeps the longer chain.
+- **Mine 50 blocks at most at once.** A store that moves by more than 50
+  blocks at once says that its mempool is synced, then starts its shared
+  mempool again about a second later, and says that it is still loading
+  for ten seconds more. A wait that ended in between lets `hw` be refused.
+  `regtest-ctl mine` and `mineTo` of the tests wait for the store after
+  each 50 blocks. A chain that replaces another is mined the same way, so
+  take off fewer than 50 blocks.
 - **A chain that replaces another must be longer.** A node keeps the chain
   it saw first until another one has more work, and so does the store. After
   `invalidateblock` takes N blocks off, mine at least N+1. With N blocks,
@@ -252,7 +266,7 @@ them too.
 
 ## What haskoin-store does that a test must know
 
-These were seen with the tests on haskoin-store 2.0.0. The helpers take them
+These were seen with the tests on haskoin-store 2.1.0. The helpers take them
 into account. A change of them belongs in haskoin-store.
 
 - **It tells why a node refuses a transaction, because it has the RPC of
@@ -280,6 +294,14 @@ into account. A change of them belongs in haskoin-store.
   node, and calls `refill-mempool` once when one is missing.
 - **It never compares its mempool with the one of its node.** A transaction
   its node dropped stays in the store, as the rules above say.
+- **It gives a node that is its peer time to name its mempool.** The
+  protocol has no word for the end of the answer, so the store waits
+  `--mempool-wait` seconds, twenty by default, before it says that its
+  mempool is synced. The RPC of its node says when it has answered, and is
+  not waited for, but each store here is a peer of its node too.
+  `regtest-ctl` gives both stores `--mempool-wait 1`: set
+  `STORE_MEMPOOL_WAIT` for another wait. With twenty, a run of all the
+  tests took twenty minutes. With one, it takes five.
 - **It has no option that empties or fills its mempool at start.** A store
   given an option that it does not know does not start. The tests then fail
   with "The store of btc is not in step with its node after a minute".

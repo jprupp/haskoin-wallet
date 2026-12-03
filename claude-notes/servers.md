@@ -37,6 +37,6 @@ tests of all this. The memory `host-per-network` has the decisions.
 - A health answer of your own: `withServerAnswering` with its JSON, which
   answers every question (`StoreSpec`, `Workflow/CommandLineSpec`). The fake
   store reports no mempool, which is taken. `waitSynced` of `RegtestUtils.hs`
-  waits for a loading mempool too: some 20 s after a store starts or refills.
+  waits for a loading mempool too: ~1 s with `STORE_MEMPOOL_WAIT` of the image.
 - `regtest/rootfs/usr/local/bin/hw-home` writes the two regtest keys for the
   hw inside the image. It is part of the recipe: `regtest/build.sh services`.

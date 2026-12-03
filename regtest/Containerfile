@@ -30,6 +30,15 @@
 # the archive, with the keys that Ubuntu Base holds.
 ARG SNAPSHOT=20261112T000000Z
 
+# haskoin-store 2.1.0, the commit of its tag v2.1.0 on the GitHub of
+# jprupp, built on haskoin-store-data 4.0.0, the version that the
+# stack.yaml of hw pins. With a new commit, see that the keys
+# refill_mempool of regtest-ctl deletes still start as cachePrefix of its
+# Manager.hs says. git checks what it downloads against the hash of the
+# commit. The stage that builds the store and the image that names it
+# both take it from here.
+ARG HASKOIN_STORE_COMMIT=425cf25461ae9909fc52d853c4a037612a0dfa2d
+
 # ---------------------------------------------------------------------------
 FROM scratch AS base
 # ADD unpacks a local archive. verify.sh checked its signature.
@@ -61,13 +70,7 @@ RUN apt-get update --error-on=any --snapshot "$SNAPSHOT" \
 # Packages built at once. Each may take 2 GiB of memory.
 ARG JOBS=3
 
-# haskoin-store 2.0.0, the commit of its tag v2.0.0 on the GitHub of
-# jprupp, built on haskoin-store-data 4.0.0, the version that the
-# stack.yaml of hw pins. With a new commit, see that the keys
-# refill_mempool of regtest-ctl deletes still start as cachePrefix of its
-# Manager.hs says. git checks what it downloads against the hash of the
-# commit.
-ARG HASKOIN_STORE_COMMIT=106b264126e5ca0fccf7fba8d83e960d4b4aae65
+ARG HASKOIN_STORE_COMMIT
 RUN git clone --quiet https://github.com/jprupp/haskoin-store.git /src/haskoin-store \
  && git -C /src/haskoin-store checkout --quiet --detach "$HASKOIN_STORE_COMMIT" \
  && test "$(git -C /src/haskoin-store rev-parse HEAD)" = "$HASKOIN_STORE_COMMIT"
@@ -146,7 +149,7 @@ COPY --from=store-build /out/haskoin-store /usr/local/bin/
 COPY rootfs/ /
 
 # What the image holds, for "podman inspect" and for /etc/regtest-versions
-ARG HASKOIN_STORE_COMMIT=f46f35ab4367576db317d14c82378ea163057e6d
+ARG HASKOIN_STORE_COMMIT
 RUN { echo "ubuntu-base 26.04.1, packages of $SNAPSHOT"; \
       echo "bitcoin-core 32.1"; \
       echo "bitcoin-cash-node 29.2.0"; \

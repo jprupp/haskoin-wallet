@@ -222,22 +222,26 @@ storeRefusal host health
   | otherwise = Nothing
 
 -- | Whether a store says that it has not yet taken in the mempool of each
--- node of its operator: from its start, or from a loss of its mempool, as
--- after a reorganisation it cannot follow block by block, until each of
--- those nodes has had some twenty seconds to answer. haskoin-store 2.0.0
--- has no option for that time. It
--- returns fewer unconfirmed transactions than its nodes have until then.
+-- node of its operator: from its start, from a loss of its mempool, or
+-- from a move of its chain by more than two blocks at once, until each of
+-- those nodes has answered. In haskoin-store 2.1.0, a node reached
+-- through its RPC says when it has, a moment later; a node reached as a
+-- peer is given the time of the store's @--mempool-wait@, twenty seconds
+-- by default, since the protocol has no word for it. The store
+-- returns other unconfirmed transactions than its nodes have until then.
 -- A sync would take a transaction of the wallet that the store does not
 -- return for one that left the network, and mark it dead
 -- ('Haskoin.Wallet.Sync.deadTransactions'), and the store may list the
 -- coins it spends as unspent. So every command that asks the store about
--- its chain waits for it, as for a store that is not well: the wait is
--- short, and the alternative is a balance that is wrong until the next
--- sync.
+-- its chain refuses it until then, as it refuses a store that is not
+-- well: the wait is short, and the alternative is a balance that is wrong
+-- until the next sync.
 --
 -- A store that cannot tell (@MempoolUnknown@), having no node of its
--- operator to read a whole mempool from, is taken: it stays so for as
--- long as it runs. So is a report without the mempool.
+-- operator to read a whole mempool from, is taken: a store that has none
+-- stays so for as long as it runs. One that lost its node for a moment,
+-- as when the node restarts, says so too until the node is back, with the
+-- mempool that it had. So is a report without the mempool taken.
 mempoolLoading :: Store.HealthCheck -> Bool
 mempoolLoading health = ((.sync) <$> health.mempool) == Just Store.MempoolSyncing
 

@@ -613,12 +613,23 @@ mine chains chain count = mineTo chains chain count =<< minerAddress chains chai
 -- | Mine blocks on a chain, paid to the address, and wait for the store.
 -- The clock of the node is first set ten minutes for each block after its
 -- start, so that the blocks of one call share the time of the last.
+--
+-- The blocks come 50 at most at once, with a wait for the store after
+-- each 50. A store that moves by more than 50 blocks at once starts its
+-- shared mempool again about a second after it said that its mempool is
+-- synced, and says that it is loading for ten seconds more: a wait that
+-- ended in between let hw be refused.
 mineTo :: Regtest -> Chain -> Int -> Text -> IO ()
 mineTo chains chain count address = do
   height <- heightOf chains chain
   setClock chains chain (epoch + 600 * (height + fromIntegral count))
-  void $ rpc chains chain "generatetoaddress" [Json.Number (fromIntegral count), Json.String address]
-  waitSynced chains chain
+  forM_ (steps count) $ \step -> do
+    void $ rpc chains chain "generatetoaddress" [Json.Number (fromIntegral step), Json.String address]
+    waitSynced chains chain
+  where
+    steps n
+      | n <= 50 = [n]
+      | otherwise = 50 : steps (n - 50)
 
 -- | Mine one block dated now, by the clock of this computer, and wait for
 -- the store. Every other block of the tests is dated in January 2026,
@@ -719,7 +730,9 @@ raiseFeeFromNode chains txid = do
 --
 -- The store does not follow: it keeps the chain it has until its node
 -- shows one with more work. So mine more blocks afterwards than were
--- taken off, and nothing waits for the store here.
+-- taken off, and nothing waits for the store here. Take off fewer than
+-- 50: 'mineTo' waits for the store after each 50 blocks, and the store
+-- is not on the chain of its node until that chain is the longer.
 takeOff :: Regtest -> Chain -> Int -> IO Text
 takeOff chains chain count = do
   height <- heightOf chains chain
@@ -739,8 +752,8 @@ giveBack chains chain lowest = do
 unsettle :: Regtest -> Chain -> IO ()
 unsettle chains chain = atomicModifyIORef' (regtestUnsettled chains) (\chains' -> (chain : filter (/= chain) chains', ()))
 
--- | Make the node of a chain forget its mempool, and set its clock again.
--- Its store keeps what it has: a store does not learn that its node
+-- | Make the node of a chain forget its mempool, wait for its store, and
+-- set its clock again. Its store keeps what it has: a store does not learn that its node
 -- dropped a transaction.
 forgetMempool :: Regtest -> Chain -> IO ()
 forgetMempool chains chain = do
@@ -762,7 +775,7 @@ forgetStoreMempool chains chain = do
   waitSynced chains chain
 
 -- | Empty the mempool of the store of a chain, which then asks its node
--- for its mempool again. haskoin-store 2.0.0 keeps its mempool in Valkey
+-- for its mempool again. haskoin-store 2.1.0 keeps its mempool in Valkey
 -- alone, and fills it again by itself when its keys are gone: the control
 -- script deletes them. Up to ten seconds later the store holds what its
 -- node holds, and no more: it reads the mempool of its node at most that
@@ -771,8 +784,9 @@ refillStoreMempool :: Regtest -> Chain -> IO ()
 refillStoreMempool chains chain = void $ inContainer chains ["regtest-ctl", "refill-mempool", chainName chain]
 
 -- | Start the node of a chain again with more options, such as
--- @-minrelaytxfee=0.0002@, and set its clock again. The options last
--- until the chains are next reset.
+-- @-minrelaytxfee=0.0002@, wait for its store, and set its clock again.
+-- The options last until the chains are next reset. The store reads the
+-- mempool of its node again, and hw refuses it until it has.
 restartNode :: Regtest -> Chain -> String -> IO ()
 restartNode chains chain more = do
   options <- nodeOptions chains chain more
@@ -798,10 +812,13 @@ resetClock chains chain = do
 
 -- | Wait until the store of a chain has the best block of its node, has
 -- every transaction of the mempool of its node, says it is healthy, and
--- no longer says that its mempool is still loading, which hw waits for
--- ('Haskoin.Wallet.Store.mempoolLoading'): a minute at most. A store
--- says so for some twenty seconds after it starts, or after its mempool
--- is emptied.
+-- says that its mempool is synced: a minute at most. hw refuses a store
+-- that says that its mempool is still loading
+-- ('Haskoin.Wallet.Store.mempoolLoading'), for about a second after it
+-- starts, after its mempool is emptied, or after its chain moved by more
+-- than two blocks at once: the container gives it @--mempool-wait 1@. A
+-- store that says @unknown@ has lost both ways to its node, and says that
+-- it is loading when the node is back.
 --
 -- After blocks were taken off a chain, this waits a second for the store
 -- to settle: it moves to the new chain a moment after its node. A node
@@ -835,11 +852,12 @@ waitSynced chains chain = do
       health <- fromStore "/health"
       let live = [textOf txid | Just (Json.Array txs) <- [held], tx <- toList txs, field "deleted" tx /= Just (Json.Bool True), Just txid <- [field "txid" tx]]
           missing = filter (`notElem` live) pool
+          mempoolSync = field "sync" =<< field "mempool" =<< health
       return $
         ["its best block is " <> maybe "unknown" show (field "hash" =<< storeBest) <> " and the node has " <> Text.unpack best <> "." | (field "hash" =<< storeBest) /= Just (Json.String best)]
           <> ["its mempool lacks " <> Text.unpack (Text.intercalate ", " missing) <> "." | not (null missing)]
           <> ["its health check says " <> maybe "nothing" (show . Json.encode) health <> "." | (field "ok" =<< health) /= Just (Json.Bool True)]
-          <> ["its mempool is still loading." | (field "sync" =<< field "mempool" =<< health) == Just (Json.String "syncing")]
+          <> ["its mempool is " <> maybe "not in its health check" (Text.unpack . textOf) mempoolSync <> ", not synced." | mempoolSync /= Just (Json.String "synced")]
     -- Nothing while the store does not answer, as when it is starting
     fromStore path = do
       request <- parseRequest (regtestHost chains <> networkOf chain <> path)

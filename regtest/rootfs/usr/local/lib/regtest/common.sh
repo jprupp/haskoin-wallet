@@ -56,6 +56,14 @@ STORE_TX_TIMEOUT=${STORE_TX_TIMEOUT:-3153600000}
 # it refuses.
 STORE_NODE_RPC=${STORE_NODE_RPC:-on}
 
+# The seconds a store gives a node that is its peer to name its whole
+# mempool, before it says that its mempool is synced: hw refuses a store
+# until then. Twenty by default, since the protocol has no word for the end
+# of the answer. The nodes here are on the same computer and answer at once,
+# and the RPC of the node says when it has answered, so one is enough. With
+# twenty, every test waited twenty seconds at its reset.
+STORE_MEMPOOL_WAIT=${STORE_MEMPOOL_WAIT:-1}
+
 # The options of the Haskell runtime of a store. By itself a store takes
 # every core, and 64 MiB of allocation area for each: more than a gigabyte
 # on a large computer, for each of the two stores of each container that a

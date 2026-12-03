@@ -17,7 +17,8 @@
 #                                       block and the mempool of its node,
 #                                       and has loaded its mempool
 #   regtest-ctl mine CHAIN COUNT [ADDRESS]
-#                                       mine blocks, then wait-synced
+#                                       mine blocks, 50 at most at once,
+#                                       and wait-synced after each 50
 #   regtest-ctl logs SERVICE [LINES]
 #
 # The services are valkey, node-btc, node-bch, store-btc, store-bch and
@@ -89,6 +90,7 @@ run() {
         --redis-url "redis://127.0.0.1:$REDIS_PORT" \
         $(node_rpc_option "$BTC_RPC_PORT") \
         --block-timeout "$STORE_BLOCK_TIMEOUT" --tx-timeout "$STORE_TX_TIMEOUT" \
+        --mempool-wait "$STORE_MEMPOOL_WAIT" \
         ${BTC_STORE_OPTIONS:-} +RTS $STORE_RTS -RTS
       ;;
     store-bch)
@@ -99,6 +101,7 @@ run() {
         --redis-url "redis://127.0.0.1:$REDIS_PORT" \
         $(node_rpc_option "$BCH_RPC_PORT") \
         --block-timeout "$STORE_BLOCK_TIMEOUT" --tx-timeout "$STORE_TX_TIMEOUT" \
+        --mempool-wait "$STORE_MEMPOOL_WAIT" \
         ${BCH_STORE_OPTIONS:-} +RTS $STORE_RTS -RTS
       ;;
     proxy) run_proxy ;;
@@ -167,10 +170,10 @@ ensure_wallet() {
 }
 
 # The store has the best block of its node and every transaction of the
-# mempool of its node, says it is healthy, and no longer says that its
-# mempool is still loading.
+# mempool of its node, says it is healthy, and says that its mempool is
+# synced.
 synced() {
-  local chain=$1 node_best store_best node_pool store_pool health
+  local chain=$1 node_best store_best node_pool store_pool
   node_best=$(node_cli "$chain" getbestblockhash 2>/dev/null) || return 1
   store_best=$(curl -fsS --max-time 2 "$(store_url "$chain")/block/best?notx=true" 2>/dev/null | jq -r .hash) || return 1
   [ "$node_best" = "$store_best" ] || return 1
@@ -183,10 +186,37 @@ synced() {
   # or a reorganisation of more than three, the last check may still say
   # that the index is behind the headers, and hw then refuses to sync. hw
   # refuses too while the store says that its mempool is still loading:
-  # some twenty seconds after it starts, or after its mempool is emptied.
-  health=$(curl -sS --max-time 2 "$(store_url "$chain")/health" 2>/dev/null) || return 1
+  # about a second after it starts, after its mempool is emptied, or after
+  # its chain moved by more than two blocks at once (STORE_MEMPOOL_WAIT).
+  mempool_synced "$chain"
+}
+
+# The store says it is healthy, and that its mempool is synced with its
+# node. The health check of the store runs once a second, but the state of
+# the mempool is read when it is served. The store says "unknown" while it
+# has lost both ways to its node, its peer and its RPC, as when the node
+# restarts: hw takes such a store, which then says that it is still loading
+# when its node is back, so "unknown" is not synced here.
+mempool_synced() {
+  local health
+  health=$(curl -sS --max-time 2 "$(store_url "$1")/health" 2>/dev/null) || return 1
   [ "$(echo "$health" | jq -r .ok)" = true ] || return 1
-  [ "$(echo "$health" | jq -r '.mempool.sync // "none"')" != syncing ]
+  [ "$(echo "$health" | jq -r '.mempool.sync')" = synced ]
+}
+
+# Mine blocks, and wait for the store after each 50 at most. A store that
+# moves by more than 50 blocks at once starts its shared mempool again
+# about a second after it said that its mempool is synced (farthest, in
+# the Fleet/Member.hs of haskoin-store), and says that it is still loading
+# for ten seconds more: a wait that ended in between let hw be refused.
+mine_blocks() {
+  local chain=$1 count=$2 address=$3 step
+  while [ "$count" -gt 0 ]; do
+    step=$(( count < 50 ? count : 50 ))
+    node_cli "$chain" generatetoaddress "$step" "$address" >/dev/null || die "Could not mine on $chain"
+    wait_synced "$chain" 120 || return 1
+    count=$(( count - step ))
+  done
 }
 
 wait_synced() {
@@ -244,6 +274,12 @@ restart_node() {
   # had before the node stopped, a second after it lost it.
   wait_for 90 node_has_peer "$chain" || die "The store of $chain did not find its node again"
   wait_for 90 store_has_peer "$chain" || die "The store of $chain does not say it has its node again"
+  # A store that lost both its peer and the RPC of its node reads the
+  # mempool of its node again when the node is back, and says that it is
+  # still loading until the node answered: hw refuses it. Only the mempool
+  # is waited for: after blocks were taken off, the store stays on the
+  # longer chain until a longer one is mined.
+  wait_for 90 mempool_synced "$chain" || die "The store of $chain did not load the mempool of its node again"
 }
 
 # Make the node of a chain forget its mempool: it is stopped, the file of
@@ -328,9 +364,8 @@ case "$command" in
   mine)
     chain=$(chain_of "${1:?Which chain?}")
     address=${3:-$(node_cli "$chain" getnewaddress)}
-    node_cli "$chain" generatetoaddress "${2:?How many blocks?}" "$address" >/dev/null || die "Could not mine on $chain"
-    wait_synced "$chain" 120
+    mine_blocks "$chain" "${2:?How many blocks?}" "$address"
     ;;
   logs) tail -n "${2:-50}" "$LOG/${1:?Which service?}.log" ;;
-  *) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

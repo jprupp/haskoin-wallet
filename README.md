@@ -10942,9 +10942,10 @@ hours`. To allow more, the operator of the server raises its
 not make it unhealthy: a server that has every block answers rightly.
 
 `hw` still waits for one state of a healthy server. A server that has just
-started, or has lost its unconfirmed transactions, as after some
-reorganizations of the chain, loads them again from its nodes, which takes
-it some twenty seconds at least. Until it has them all, it shows fewer than the network has, and a
+started, has lost its unconfirmed transactions, or has followed the chain
+by more than two blocks at once, loads them again from its nodes. That
+takes it from a second to some twenty seconds, as its operator set it up.
+Until it has them all, it may show fewer than the network has, and a
 payment of the wallet that is not confirmed yet would look gone. `sync` and
 `recover` skip its network then, as for a server that is not healthy, and a
 payment or a sweep on that network stops. Each says why:
