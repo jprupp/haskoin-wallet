@@ -192,14 +192,14 @@ responsePrinter choice view naming code shown layout answer =
     -- that it is gone, when the command turned it on or off
     ResponseSetConfig settings file journalM ->
       renderIO . vcat $
-        keyRowsDoc settings
+        settingRowsDoc settings
           <> ["Written to" <+> styled UserText file]
           <> [journalSwitchDoc switched | Just switched <- [journalM]]
     -- The keys of the file, then the active portfolio of the database,
     -- apart from them. No key asked for leaves the file out too.
     ResponseShowConfig settings file active ->
       renderIO . vcat . intersperse mempty $
-        [vcat (keyRowsDoc settings <> ["Read from" <+> styled UserText file]) | not (null settings)]
+        [vcat (settingRowsDoc settings <> ["Read from" <+> styled UserText file]) | not (null settings)]
           <> maybeToList (activeShownDoc active)
     ResponseFile f -> renderIO $ "Written to" <+> styled UserText f
     ResponseBackup database labels ->

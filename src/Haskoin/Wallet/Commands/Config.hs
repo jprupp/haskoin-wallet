@@ -25,9 +25,7 @@ where
 import Control.Monad.Except (ExceptT (..), runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Data.Maybe (catMaybes, listToMaybe)
-import Data.String.Conversions (cs)
 import Data.Text (Text)
-import qualified Data.Text as Text
 import Haskoin
 import Haskoin.Wallet.Amounts (unitName)
 import Haskoin.Wallet.Cli.Command
@@ -36,7 +34,6 @@ import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Cli.SetConfig (askSetConfig)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
 import Haskoin.Wallet.Config
-import Haskoin.Wallet.Config.TomlEdit (tomlValue)
 import Haskoin.Wallet.Config.View (viewName)
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Portfolio
@@ -97,7 +94,7 @@ cmdSetConfig cfg opts =
     let changes = settingChanges opts shown
         file = configFile (configDataDirectory cfg)
     writeSettings cfg changes
-    return $ ResponseSetConfig [(key, shownValue value) | (key, value) <- changes] file (journalSwitch cfg opts.journal)
+    return $ ResponseSetConfig changes file (journalSwitch cfg opts.journal)
 
 -- | What the answer of setconfig says of the journal hw keeps, given
 -- what the command wrote for the key journal: where the journal is from
@@ -146,16 +143,6 @@ checkOneHostEach hosts = case [net | (net, _) <- hosts, length (filter ((== net)
   net : _ -> Left ("The network " <> net.name <> " is given to --host twice")
   [] -> Right ()
 
--- | A value of the configuration file as the answer of setconfig shows
--- it: a name without its quotes, the elements of a list with commas
--- between them, as in "btc, bch, btctest4", and any other value as the
--- file writes it
-shownValue :: Toml.Value -> Text
-shownValue = \case
-  Toml.Text name -> name
-  Toml.List elements -> Text.intercalate ", " (shownValue <$> elements)
-  value -> tomlValue value
-
 -- | Show the settings setconfig writes, as the configuration has them,
 -- and the active portfolio, which switch changes. Each switch asks for
 -- one of them, and no switch for all of them ('showsEverything'). A user
@@ -190,41 +177,30 @@ cmdShowConfig cfg opts =
   where
     included switchGiven = showsEverything opts || switchGiven
     keys =
-      [(defaultNetworkKey, cs (configDefaultNetwork cfg).name) | included opts.askedNetwork]
-        <> [(defaultTypeKey, kindName (configDefaultType cfg)) | included opts.askedType]
-        <> [(unitKey, unitName (configUnit cfg)) | included opts.askedUnit]
-        <> [(listingViewKey, viewName (configListingView cfg)) | included opts.askedView]
-        <> [(listingReverseKey, switchText (configListingReverse cfg)) | included opts.askedReverse]
-        <> [(shownNetworksKey, shownNetworksText (configShownNetworks cfg)) | included opts.askedShownNetworks]
-        <> [(journalKey, switchText (configJournal cfg)) | included opts.askedJournal]
+      [(defaultNetworkKey, Toml.Text (networkName (configDefaultNetwork cfg))) | included opts.askedNetwork]
+        <> [(defaultTypeKey, Toml.Text (kindName (configDefaultType cfg))) | included opts.askedType]
+        <> [(unitKey, Toml.Text (unitName (configUnit cfg))) | included opts.askedUnit]
+        <> [(listingViewKey, Toml.Text (viewName (configListingView cfg))) | included opts.askedView]
+        <> [(listingReverseKey, Toml.Bool (configListingReverse cfg)) | included opts.askedReverse]
+        <> [(shownNetworksKey, Toml.List (Toml.Text . networkName <$> configShownNetworks cfg)) | included opts.askedShownNetworks]
+        <> [(journalKey, Toml.Bool (configJournal cfg)) | included opts.askedJournal]
         <> [row | showsEverything opts, row <- backupRows]
         <> [row | included opts.askedHosts, row <- hostRows]
         <> [row | showsEverything opts, row <- serverRows]
     backupRows =
-      [ (autoBackupDatabaseKey, switchText (configAutoBackupDatabase cfg)),
-        (autoBackupLabelsKey, switchText (configAutoBackupLabels cfg))
+      [ (autoBackupDatabaseKey, Toml.Bool (configAutoBackupDatabase cfg)),
+        (autoBackupLabelsKey, Toml.Bool (configAutoBackupLabels cfg))
       ]
-    hostRows = [(hostKey net, hostText (networkHost cfg net)) | net <- configShownNetworks cfg]
+    hostRows = [(hostKey net, Toml.Text (hostText (networkHost cfg net))) | net <- configShownNetworks cfg]
     serverRows =
-      [ (parallelRequestsKey, countText (configParallelRequests cfg)),
-        (gapKey, countText (configGap cfg))
+      [ (parallelRequestsKey, Toml.Integer (toInteger (configParallelRequests cfg))),
+        (gapKey, Toml.Integer (toInteger (configGap cfg)))
       ]
-    countText = Text.pack . show
     -- --portfolio names the wallet too, so it wins over --wallet
     activeShownNow
       | included opts.askedPortfolio = ActivePortfolioShown <$> activePortfolioRef
       | opts.askedWallet = ActiveWalletShown . fmap refWallet <$> activePortfolioRef
       | otherwise = return ActiveNotAsked
-
--- | A switch of the configuration, as the file writes it and as the
--- answers of setconfig and showconfig give it: true or false
-switchText :: Bool -> Text
-switchText switch = if switch then "true" else "false"
-
--- | The networks hw shows, as the answers of setconfig and showconfig
--- give them: their names in a line, as in "btc, bch, btctest4"
-shownNetworksText :: [Network] -> Text
-shownNetworksText networks = Text.intercalate ", " [cs net.name | net <- networks]
 
 -- | The networks hw shows once setconfig has shown the first ones given
 -- and hidden the second ones: those of the configuration, with the ones

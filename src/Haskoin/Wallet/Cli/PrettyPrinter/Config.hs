@@ -8,6 +8,7 @@
 -- hw keeps, and the active portfolio, which showconfig shows.
 module Haskoin.Wallet.Cli.PrettyPrinter.Config
   ( keyRowsDoc,
+    settingRowsDoc,
     journalSwitchDoc,
     activeShownDoc,
   )
@@ -20,8 +21,10 @@ import Haskoin.Wallet.Cli.PrettyPrinter.Base (field, sentence, styled, text, wor
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (refText)
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Cli.Style
+import Haskoin.Wallet.Config.TomlEdit (tomlValue)
 import Haskoin.Wallet.Database.Portfolio
 import Prettyprinter (Doc, pretty, (<+>))
+import qualified Toml
 
 -- | The keys of the configuration file with their values, a key on each
 -- line, padded to the longest one, as setconfig and showconfig answer.
@@ -30,6 +33,22 @@ keyRowsDoc :: [(Text, Text)] -> [Doc Style]
 keyRowsDoc settings = [field pad key <> pretty value | (key, value) <- settings]
   where
     pad = fromIntegral (maximum (0 : (Text.length . fst <$> settings)))
+
+-- | The settings of the configuration file in the rows of
+-- 'keyRowsDoc', each value as the answers of setconfig and showconfig
+-- show it ('shownValue')
+settingRowsDoc :: [(Text, Toml.Value)] -> [Doc Style]
+settingRowsDoc settings = keyRowsDoc [(key, shownValue value) | (key, value) <- settings]
+
+-- | A value of the configuration file as the answers of setconfig and
+-- showconfig show it on the screen: a name without its quotes, the
+-- elements of a list with commas between them, as in "btc, bch,
+-- btctest4", and any other value as the file writes it
+shownValue :: Toml.Value -> Text
+shownValue = \case
+  Toml.Text name -> name
+  Toml.List elements -> Text.intercalate ", " (shownValue <$> elements)
+  value -> tomlValue value
 
 -- | What setconfig says of the journal hw keeps for ledger, once it
 -- turned it on or off: where the file is, for the user to include it in

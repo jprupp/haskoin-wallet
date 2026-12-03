@@ -57,6 +57,7 @@ import Data.Aeson
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
 import Data.Aeson.Types (Pair, Parser)
+import Data.Foldable (toList)
 import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import Haskoin
@@ -66,6 +67,7 @@ import Haskoin.Wallet.Database.Account (PortfolioView)
 import Haskoin.Wallet.Database.Address (AddressFunds, CoinBalance (..), addressWithCoinBalance, addressWithFunds, parseAddressWithCoinBalance, parseAddressWithFunds)
 import Haskoin.Wallet.Database.Coin (JsonCoin, LeftCoin)
 import Haskoin.Wallet.Database.File (DatabaseShown, databaseShownPairs, parseDatabaseShown)
+import Haskoin.Wallet.Config.TomlEdit (tomlValue)
 import Haskoin.Wallet.Contacts (Contact, Holder)
 import Haskoin.Wallet.Database.Tag (TagDeleted (..), TagUse)
 import Haskoin.Wallet.Database.PendingTx (Retag (..))
@@ -79,6 +81,7 @@ import Haskoin.Wallet.Tx.FeeRates (FeeRates)
 import Haskoin.Wallet.Tx.Sweep (UnsweptCoin (..), UnsweptReason (..))
 import Haskoin.Wallet.Util (hidingSecKeys)
 import Numeric.Natural (Natural)
+import qualified Toml
 
 -- | The secret newportfolio made and shows once: a mnemonic, or the shares
 -- of a backup. hw keeps neither.
@@ -320,11 +323,11 @@ data Response
   | -- | The settings setconfig wrote to the configuration file: each key
     -- with its new value, and the file. Then what it changed about the
     -- journal hw keeps, when it turned it on or off.
-    ResponseSetConfig ![(Text, Text)] !FilePath !(Maybe JournalSwitch)
+    ResponseSetConfig ![(Text, Toml.Value)] !FilePath !(Maybe JournalSwitch)
   | -- | The settings showconfig read from the configuration file: each
     -- key asked for with its value, in one order whatever was asked,
     -- and the file. Then what it says of the active portfolio.
-    ResponseShowConfig ![(Text, Text)] !FilePath !ActiveShown
+    ResponseShowConfig ![(Text, Toml.Value)] !FilePath !ActiveShown
   | -- | The file the command wrote
     ResponseFile !FilePath
   | -- | The two files of a backup in the user-backups directory: the copy
@@ -530,8 +533,28 @@ typed kind fields = object (("type" .= kind) : fields)
 -- | The keys of the configuration file in the JSON of setconfig and of
 -- showconfig: an object for each key, with its value, in the order of
 -- the answer
-keyValues :: [(Text, Text)] -> [Value]
-keyValues settings = [object ["key" .= key, "value" .= value] | (key, value) <- settings]
+keyValues :: [(Text, Toml.Value)] -> [Value]
+keyValues settings = [object ["key" .= key, "value" .= settingJson value] | (key, value) <- settings]
+
+-- | A value of the configuration file in JSON, in the type its key has
+-- in the file: a text, a boolean, a number or a list. A script then reads
+-- the networks hw shows as a list, not a text to split at its commas. hw
+-- writes no other type of TOML, which would be its text in the file.
+settingJson :: Toml.Value -> Value
+settingJson = \case
+  Toml.Text name -> toJSON name
+  Toml.Bool switch -> toJSON switch
+  Toml.Integer number -> toJSON number
+  Toml.List elements -> toJSON (settingJson <$> elements)
+  value -> toJSON (tomlValue value)
+
+-- | A value of the configuration file back from its JSON ('settingJson')
+settingOfJson :: Value -> Parser Toml.Value
+settingOfJson = \case
+  String name -> return (Toml.Text name)
+  Bool switch -> return (Toml.Bool switch)
+  Array elements -> Toml.List <$> mapM settingOfJson (toList elements)
+  number -> Toml.Integer <$> parseJSON number
 
 -- | What showconfig says of the active portfolio, back from its JSON. A
 -- key that is there, even null, says what was asked for, so a key left
@@ -834,8 +857,8 @@ instance FromJSON Response where
       heldGroup entry = do
         (net, contacts) <- parseContactGroup entry
         (,) net <$> mapM (\(contact, holderM) -> maybe (fail "A contact without the address of the wallet") (return . (,) contact) holderM) contacts
-      keyValue :: (FromJSON v) => Value -> Parser (Text, v)
-      keyValue = withObject "setting" $ \entry -> (,) <$> entry .: "key" <*> entry .: "value"
+      keyValue :: Value -> Parser (Text, Toml.Value)
+      keyValue = withObject "setting" $ \entry -> (,) <$> entry .: "key" <*> (settingOfJson =<< entry .: "value")
       -- A transaction with where it is, which names its network
       heldTx = withObject "transaction of a portfolio" $ \entry -> do
         place <- parsePlace entry

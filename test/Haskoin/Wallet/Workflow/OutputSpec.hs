@@ -3009,7 +3009,7 @@ keptJournalSpec =
       withHome $ \home -> do
         newTestPortfolio home
         hwJson home ["setconfig", "--journal"] []
-          `shouldReturn` ResponseSetConfig [("journal", "true")] (configOf home) (Just (JournalSwitch True (keptJournalOf home)))
+          `shouldReturn` ResponseSetConfig [("journal", Toml.Bool True)] (configOf home) (Just (JournalSwitch True (keptJournalOf home)))
 
     -- The journal is on before the wallet syncs the payment of 50000
     it "is written after a sync, with the transactions the sync found" $
@@ -3248,8 +3248,8 @@ keptJournalSpec =
         _ <- answer home ["setconfig", "--journal"] []
         later <- hwJson home ["showconfig", "--journal"] []
         (earlier, later)
-          `shouldBe` ( ResponseShowConfig [("journal", "false")] (configOf home) ActiveNotAsked,
-                       ResponseShowConfig [("journal", "true")] (configOf home) ActiveNotAsked
+          `shouldBe` ( ResponseShowConfig [("journal", Toml.Bool False)] (configOf home) ActiveNotAsked,
+                       ResponseShowConfig [("journal", Toml.Bool True)] (configOf home) ActiveNotAsked
                      )
 
 {- The balance statement of report -}

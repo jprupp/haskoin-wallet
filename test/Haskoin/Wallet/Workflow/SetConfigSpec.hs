@@ -138,7 +138,7 @@ typedSpec =
       withHome $ \home -> do
         _ <- hw home ["setconfig"] keepAll
         hwJson home ["setconfig"] (answering 4 "sat")
-          `shouldReturn` ResponseSetConfig [("unit", "sat")] (configOf home) Nothing
+          `shouldReturn` ResponseSetConfig [("unit", Toml.Text "sat")] (configOf home) Nothing
 
     it "changes nothing for an answer that names the value the file sets already" $
       withHome $ \home -> do

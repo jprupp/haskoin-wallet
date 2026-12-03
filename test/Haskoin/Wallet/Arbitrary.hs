@@ -36,6 +36,7 @@ import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Sweep (UnsweptCoin (..), UnsweptReason (..))
 import Numeric.Natural
 import Test.QuickCheck
+import qualified Toml
 
 genNatural :: Test.QuickCheck.Gen Natural
 genNatural = arbitrarySizedNatural
@@ -442,8 +443,8 @@ arbitraryResponse net =
       ResponseSwitched <$> arbitraryPortfolioView,
       ResponseChecked <$> arbitraryPortfolioRef <*> arbitrary <*> arbitraryText <*> arbitraryMaybe arbitraryText,
       ResponseDeleted <$> arbitraryText <*> arbitraryMaybe arbitraryBackupFiles,
-      ResponseSetConfig <$> resize 4 (listOf ((,) <$> arbitraryText <*> arbitraryText)) <*> (cs <$> arbitraryText) <*> oneof [pure Nothing, Just <$> (JournalSwitch <$> arbitrary <*> (cs <$> arbitraryText))],
-      ResponseShowConfig <$> resize 4 (listOf ((,) <$> arbitraryText <*> arbitraryText)) <*> (cs <$> arbitraryText) <*> arbitraryActiveShown,
+      ResponseSetConfig <$> resize 4 (listOf arbitrarySetting) <*> (cs <$> arbitraryText) <*> oneof [pure Nothing, Just <$> (JournalSwitch <$> arbitrary <*> (cs <$> arbitraryText))],
+      ResponseShowConfig <$> resize 4 (listOf arbitrarySetting) <*> (cs <$> arbitraryText) <*> arbitraryActiveShown,
       ResponseFile <$> (cs <$> arbitraryText),
       ResponseBackup <$> (cs <$> arbitraryText) <*> (cs <$> arbitraryText),
       ResponseRestored <$> (cs <$> arbitraryText) <*> arbitraryDatabaseShown <*> arbitraryMaybe arbitraryBackupFiles <*> arbitraryMaybe (cs <$> arbitraryText),
@@ -666,3 +667,16 @@ arbitraryKeyBytes = KeyBytes <$> arbitraryBS
 arbitraryFeeRates :: Gen FeeRates
 arbitraryFeeRates = FeeRates <$> arbitraryNatural <*> arbitraryNatural <*> arbitraryNatural <*> arbitrary <*> arbitrary <*> arbitrary
 
+
+-- | A key of the configuration file with a value in one of the types hw
+-- writes there: a text, a switch, a number or a list of names
+arbitrarySetting :: Gen (Text, Toml.Value)
+arbitrarySetting = (,) <$> arbitraryText <*> value
+  where
+    value =
+      oneof
+        [ Toml.Text <$> arbitraryText,
+          Toml.Bool <$> arbitrary,
+          Toml.Integer <$> arbitrary,
+          Toml.List <$> resize 4 (listOf (Toml.Text <$> arbitraryText))
+        ]

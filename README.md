@@ -4313,11 +4313,15 @@ The active wallet is wallet0.
 the options. With both `--portfolio` and `--wallet`, it shows the portfolio,
 which names its wallet too.
 
-With `--json`, the answer gives the settings as the answer of `setconfig`
-does, in the list `settings`, with the path of the file. The key `activeportfolio` gives the active
-portfolio as two indexes: that of its wallet, and its own. The key
-`activewallet` gives the index of its wallet. Each of these two keys is there
-only when you ask for it, and is `null` in a database without a wallet:
+With `--json`, the answer gives the settings in the list `settings`, with the
+path of the file. Each setting is an object with its `key` and its `value`. A
+value has the type its key has in `config.toml`: `listing-reverse` is `true`
+or `false`, `shown-networks` is a list such as `["btc", "bch"]`, and `gap` is
+a number. `setconfig --json` gives the keys it wrote the same way. The key
+`activeportfolio` gives the active portfolio as two indexes: that of its
+wallet, and its own. The key `activewallet` gives the index of its wallet.
+Each of these two keys is there only when you ask for it, and is `null` in a
+database without a wallet:
 
 ```console
 $ hw showconfig --portfolio --json

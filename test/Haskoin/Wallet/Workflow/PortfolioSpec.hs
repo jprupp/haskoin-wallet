@@ -2137,22 +2137,38 @@ showConfigSpec =
         _ <- answer home ["setconfig", "--network", "bch", "--type", "bip84", "--unit", "sat", "--tabular", "--reverse", "--hide-network", "btctest", "--host", "bch=none"] []
         hwJson home ["showconfig"] []
           `shouldReturn` ResponseShowConfig
-            [ ("default-network", "bch"),
-              ("default-type", "bip84"),
-              ("unit", "sat"),
-              ("listing-view", "tabular"),
-              ("listing-reverse", "true"),
-              ("shown-networks", "btc, bch"),
-              ("journal", "false"),
-              ("autobackup-database", "true"),
-              ("autobackup-labels", "true"),
-              ("host-btc", "http://127.0.0.1:1/btc/"),
-              ("host-bch", "none"),
-              ("parallel-requests", "1"),
-              ("gap", "20")
+            [ ("default-network", Toml.Text "bch"),
+              ("default-type", Toml.Text "bip84"),
+              ("unit", Toml.Text "sat"),
+              ("listing-view", Toml.Text "tabular"),
+              ("listing-reverse", Toml.Bool True),
+              ("shown-networks", Toml.List [Toml.Text "btc", Toml.Text "bch"]),
+              ("journal", Toml.Bool False),
+              ("autobackup-database", Toml.Bool True),
+              ("autobackup-labels", Toml.Bool True),
+              ("host-btc", Toml.Text "http://127.0.0.1:1/btc/"),
+              ("host-bch", Toml.Text "none"),
+              ("parallel-requests", Toml.Integer 1),
+              ("gap", Toml.Integer 20)
             ]
             (configOf home)
             (ActivePortfolioShown (Just (PortfolioRef 0 0)))
+
+    -- A script reads each value in the type its key has in config.toml:
+    -- a boolean, a list of networks, a number
+    it "are given in JSON in the type their keys have in the file" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        setShownNetworks home ["btc", "bch"]
+        hwJsonValue home ["showconfig", "--reverse", "--shown-networks"] []
+          `shouldReturn` Json.object
+            [ "type" Json..= ("showconfig" :: Text),
+              "settings"
+                Json..= [ Json.object ["key" Json..= ("listing-reverse" :: Text), "value" Json..= False],
+                          Json.object ["key" Json..= ("shown-networks" :: Text), "value" Json..= (["btc", "bch"] :: [Text])]
+                        ],
+              "file" Json..= configOf home
+            ]
 
     -- Each of them is set in the file to a value other than the one hw
     -- takes without it. btc alone is shown, so its server is the one shown.
@@ -2186,13 +2202,13 @@ showConfigSpec =
         setShownNetworks home ["btc", "btctest4"]
         setConfigKey home "journal" (Toml.Bool True)
         let keysByOption =
-              [ ("--network", ("default-network", "btc")),
-                ("--type", ("default-type", "bip84")),
-                ("--unit", ("unit", "sat")),
-                ("--view", ("listing-view", "verbose")),
-                ("--reverse", ("listing-reverse", "true")),
-                ("--shown-networks", ("shown-networks", "btc, btctest4")),
-                ("--journal", ("journal", "true"))
+              [ ("--network", ("default-network", Toml.Text "btc")),
+                ("--type", ("default-type", Toml.Text "bip84")),
+                ("--unit", ("unit", Toml.Text "sat")),
+                ("--view", ("listing-view", Toml.Text "verbose")),
+                ("--reverse", ("listing-reverse", Toml.Bool True)),
+                ("--shown-networks", ("shown-networks", Toml.List [Toml.Text "btc", Toml.Text "btctest4"])),
+                ("--journal", ("journal", Toml.Bool True))
               ]
         forM_ keysByOption $ \(option, keyValue) ->
           hwJson home ["showconfig", option] [] `shouldReturn` ResponseShowConfig [keyValue] (configOf home) ActiveNotAsked
