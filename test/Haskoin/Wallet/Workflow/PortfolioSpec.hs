@@ -4317,8 +4317,9 @@ messageSpec =
     -- as bitcoincash:qzvzk6v4gdxt705vcmt3nxwwl7j3pfzercknlz3k4u; it is
     -- typed here without its prefix, and in the legacy form. The signature
     -- is checked apart from hw as above: the key it recovers is the one of
-    -- the address in both forms, m/44'/145'/0'/0/0 of the test seed.
-    it "is signed by the key of a Bitcoin Cash address however it is written" $
+    -- the address in both forms, m/44'/145'/0'/0/0 of the test seed. The
+    -- answer names the address with its prefix, which says its network.
+    it "is signed by the key of a Bitcoin Cash address however it is written, and names it as hw writes it" $
       withHome $ \home -> do
         newTestPortfolio home
         _ <- answer home ["receive", "--network", "bch"] []
@@ -4327,7 +4328,16 @@ messageSpec =
             `shouldReturn` ResponseSignMsg
               "hello"
               "H98t/71A7/ED0lRtdsnAiVwcgUv+5sZr7WJwpHS3YFcCcTKtSG/rx2ooIXOTMbdhApTDjcfGjTu3Sjgh6Pl5qQc="
-              (Text.pack written)
+              "bitcoincash:qzvzk6v4gdxt705vcmt3nxwwl7j3pfzercknlz3k4u"
+
+    -- The address /0/0 of the bip84 account, typed in capitals, which a
+    -- bech32 address may be written in
+    it "names a SegWit address typed in capitals in small letters, as hw writes it" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive", "--type", "bip84"] []
+        hwJson home ["signmsg", Text.unpack (Text.toUpper (segwitExternalAddrsText !! 0)), "hello"] seedOnce
+          `shouldReturn` ResponseSignMsg "hello" segwitHelloSignature (segwitExternalAddrsText !! 0)
 
     it "is signed by the key of the address at a path of the active portfolio, which the answer names" $
       withHome $ \home -> do

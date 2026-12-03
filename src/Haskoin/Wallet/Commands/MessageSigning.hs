@@ -56,20 +56,23 @@ cmdSignMsg cfg opts =
   runDBResponse cfg $ do
     -- Before the mnemonic is asked, not after
     for_ opts.output checkFileToWrite
-    (portfolio, acc, path, signer) <- case opts.address of
+    (portfolio, acc, path, addr) <- case opts.address of
       NamedByAddress typed -> do
         unless (readsAsAddress typed) $ throwError (notToSignWith typed)
         (portfolio, accId, row) <- addressByTextOr (notHeldToSign typed) cfg opts.network typed
         acc <- getAccountById accId
-        return (portfolio, acc, addrPath row, typed)
+        addr <- liftEither $ textToAddrE (accountNetwork acc) typed
+        return (portfolio, acc, addrPath row, addr)
       NamedByPath kind addrType index -> do
         portfolio <- requireActivePortfolio
         (_, acc) <- chooseAccount cfg portfolio opts.network (Just kind)
         derived <- derivedAddressAt acc addrType index
-        stored <- liftEither $ addrToTextE (accountNetwork acc) derived
-        return (portfolio, acc, addrDeriv addrType :/ index, stored)
+        return (portfolio, acc, addrDeriv addrType :/ index, derived)
     let net = accountNetwork acc
-    addr <- liftEither $ textToAddrE net signer
+    -- The address as hw writes it everywhere, however it was typed: with
+    -- the prefix of Bitcoin Cash, which says its network, and a bech32
+    -- address in small letters. The block is what the user hands on.
+    signer <- liftEither $ addrToTextE net addr
     -- Read, and warned about, before the mnemonic is asked, so that the
     -- user can stop. On stderr, to keep the armored block and the --json
     -- output clean.

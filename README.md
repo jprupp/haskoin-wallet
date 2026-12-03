@@ -9101,7 +9101,9 @@ instead, with its type, such as `bip84/0/3`. `addresses` shows the path on the
 online computer. `signmsg` derives the address at the path from the public key
 of the account, as [`show`](#hw-show) does. The path is in the active
 portfolio, on `--network` or the default network. The signed message names the
-address, so you see which address signed.
+address, so you see which address signed. It writes the address as `hw` shows
+it, however you typed it: a Bitcoin Cash address with its prefix, such as
+`bitcoincash:`, which says its network.
 
 ```console
 hw signmsg MYADDRESS "I control this address" --output signed.txt

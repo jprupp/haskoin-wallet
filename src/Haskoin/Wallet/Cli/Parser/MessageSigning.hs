@@ -58,8 +58,10 @@ instead, with its type, such as bip84/0/3. addresses shows the path on the
 online computer. signmsg derives the address at the path from the public key
 of the account, as show does. The path is in the active portfolio, on
 --network or the default network. The signed message names the address, so
-you see which address signed. Sign with an address you gave out: a payment to
-an address far past the others would not be found.
+you see which address signed. It writes the address as hw shows it, however
+you typed it: a Bitcoin Cash address with its prefix, which says its network.
+Sign with an address you gave out: a payment to an address far past the
+others would not be found.
 
 signmsg prints the signed message as a block of text: the message between two
 marker lines, then the address and the signature. With --output, hw writes
