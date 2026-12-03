@@ -185,14 +185,18 @@ deleteContactNotice contact holderM =
 --
 -- Where it stands tells the user what the deletion costs. An unsigned
 -- transaction is prepared again in a moment. A signed one took the
--- mnemonic. One in conflict can only be deleted.
+-- mnemonic. One in conflict can only be deleted, and another transaction
+-- spent a coin of it: only the others can be spent again.
 deleteTxNotice :: PendingTx -> [String]
 deleteTxNotice held =
   [ "The pending transaction " <> shortHashText (shownHash tx) <> " will be deleted from the wallet, with its label and its tags.",
     standing,
-    "The coins it spends can be spent again, and its change address is free again."
+    freed
   ]
   where
+    freed
+      | held.pendingTxConflicted = "The coins it spends that no other transaction spent can be spent again, and its change address is free again."
+      | otherwise = "The coins it spends can be spent again, and its change address is free again."
     tx = txSignDataTx held.pendingTxData
     standing
       | held.pendingTxConflicted = "It is in conflict with another transaction, and can no longer be sent."

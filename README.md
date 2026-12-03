@@ -7853,6 +7853,10 @@ Delete the pending transaction? [y/N] y
 ...
 ```
 
+For a transaction in conflict, the question says that only the coins that no
+other transaction spent can be spent again: the other transaction holds the
+rest.
+
 `--yes` answers the question in advance, for [scripts](#scripts). `hw` refuses
 a transaction that the server still knows, without asking.
 

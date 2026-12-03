@@ -174,6 +174,16 @@ signingSpec = do
         run <- hw home ["deletetx", nosig] ["n"]
         take 1 (drop 2 (Text.lines (runErr run))) `shouldBe` ["It is in conflict with another transaction, and can no longer be sent."]
 
+    -- The other transaction spent the one coin of the payment
+    it "is asked about without a word that its coins can be spent again, when another transaction spent one of them" $
+      withChain paidChain $ \home chain -> do
+        nosig <- paymentSigned home
+        let other = spendingTx [(txHash payment, 0)] [(otherAddr 1, 40000)]
+        modifyIORef chain $ \c -> c {chainTxs = c.chainTxs <> [(other, Nothing)]}
+        _ <- hw home ["sync"] []
+        run <- hw home ["deletetx", nosig] ["n"]
+        unwrapped (runErr run) `shouldSatisfy` Text.isInfixOf "It is in conflict with another transaction, and can no longer be sent. The coins it spends that no other transaction spent can be spent again, and its change address is free again."
+
     it "is deleted by deletetx once the user answers yes" $
       withChain paidChain $ \home _ -> do
         nosig <- paymentSigned home
