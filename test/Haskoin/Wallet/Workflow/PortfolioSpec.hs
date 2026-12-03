@@ -4417,6 +4417,13 @@ messageSpec =
               `shouldReturn` ResponseVerifyMsg "hello" signature "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn" True
           other -> expectationFailure ("Not a signed message: " <> show other)
 
+    -- The path the refusal of an unknown address points to needs a wallet
+    -- too, so both say that there is none
+    it "is refused from an address in a database without a wallet, which is said" $
+      withHome $ \home ->
+        (errorOf <$> hwJson home ["signmsg", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "hello"] [])
+          `shouldReturn` Right "There is no wallet yet: newportfolio makes one, and recover or importwallet bring one back"
+
     it "is refused at a path of a type the network does not have, before the mnemonic is asked" $
       withHome $ \home -> do
         newTestPortfolio home

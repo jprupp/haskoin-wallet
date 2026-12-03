@@ -61,6 +61,9 @@ cmdSignMsg cfg opts =
     (portfolio, acc, path, addr) <- case opts.address of
       NamedByAddress typed -> do
         unless (readsAsAddress typed) $ throwError (notToSignWith typed)
+        -- Without a wallet, the refusal of an address it lacks would
+        -- point to a path, which needs a wallet too
+        _ <- requireActivePortfolio
         (portfolio, accId, row) <- addressByTextOr (notHeldToSign typed) cfg opts.network typed
         acc <- getAccountById accId
         addr <- liftEither $ textToAddrE (accountNetwork acc) typed
