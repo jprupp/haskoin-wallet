@@ -401,6 +401,13 @@ listingSpec = do
         newerId <- txidOf =<< txOf =<< answer home ["signtx", newer] seedOnce
         (keysOf <$> hwJson home ["pendingtxs", "--after", newerId] []) `shouldReturn` Right [olderId]
 
+    -- No pending transaction has a hash that starts with 00000000
+    it "refuses a pending transaction --after names that the wallet does not have, by the hash typed" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["pendingtxs", "--after", "00000000"] [])
+          `shouldReturn` Right "The pending transaction 00000000 is not among those listed"
+
 -- | The key listing-view of the configuration file, for a user who always
 -- wants the same view, and --compact, which brings back the compact view
 listingViewSpec :: Spec

@@ -7670,7 +7670,10 @@ sync failed. Unlike the other listings, `pendingtxs` is not
 limited to the [active portfolio](#the-active-portfolio). Each pending
 transaction waits for you to sign, send or delete it, and one that you forgot
 in another portfolio keeps its coins locked. The commands that take a pending
-transaction find its portfolio by themselves, so none needs a `switch`.
+transaction find its portfolio by themselves, so none needs a `switch`. They
+refuse a hash that names no pending transaction by that hash. A transaction
+that a sync has seen on the network is no longer pending: they say so, and
+[`txs`](#hw-txs) shows where it stands.
 `--network` shows one network only. `pendingtxs` does not list a transaction
 that is pending on a [hidden network](#shown-and-hidden-networks): it locks
 coins of that network alone.

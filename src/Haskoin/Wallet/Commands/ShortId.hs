@@ -16,6 +16,9 @@
 module Haskoin.Wallet.Commands.ShortId
   ( pendingHashOf,
     pendingTxNamed,
+    pendingTxNamedOr,
+    namingPending,
+    noLongerPending,
     chainTxidOf,
     walletTxHashOf,
     walletCoinOf,
@@ -24,7 +27,7 @@ module Haskoin.Wallet.Commands.ShortId
   )
 where
 
-import Control.Monad.Except (ExceptT (..))
+import Control.Monad.Except (ExceptT (..), catchError, runExceptT, throwError)
 import Control.Monad.Trans.Class (lift)
 import Haskoin
 import Haskoin.Wallet.Commands.Scope (shownAmong)
@@ -45,12 +48,38 @@ pendingHashOf = fullHashOf noPendingTx pendingNamed pendingHashesWith
 -- which must exist, on a network hw shows. One on a hidden network is
 -- refused, with the command that shows its network: exporttx, deletetx,
 -- signtx, signsweep and broadcast all take a pending transaction by its
--- hash, and none of them works on a hidden network.
+-- hash, and none of them works on a hidden network. A hash that names
+-- none is refused by name ('namingPending').
 pendingTxNamed :: Config -> HashRef -> ExceptT String (DB IO) PendingTx
-pendingTxNamed cfg named = do
-  held <- requirePendingTx =<< pendingHashOf named
+pendingTxNamed cfg named = pendingTxNamedOr (noLongerPending named) cfg named
+
+-- | 'pendingTxNamed', with the refusal of a transaction of the history,
+-- which broadcast words for a payment sent
+pendingTxNamedOr :: String -> Config -> HashRef -> ExceptT String (DB IO) PendingTx
+pendingTxNamedOr inHistory cfg named = do
+  held <- namingPending inHistory none named (requirePendingTx =<< pendingHashOf named)
   _ <- shownAmong cfg ("The pending transaction " <> hashRefText named) (.poolNetwork) [held.pendingTxPool]
   return held
+  where
+    none = "The wallet has no pending transaction " <> hashRefText named <> ": hw pendingtxs lists them"
+
+-- | Look up the pending transaction a hash names, with the refusals of a
+-- hash that names none, which name it as typed: the first for a
+-- transaction of the history, the second for any other hash. A sync has
+-- taken a transaction it saw on the network off the pending ones, so the
+-- user who names one by habit learns where it went.
+namingPending :: String -> String -> HashRef -> ExceptT String (DB IO) a -> ExceptT String (DB IO) a
+namingPending inHistory none named action =
+  action `catchError` \failure ->
+    if failure /= noPendingTx
+      then throwError failure
+      else do
+        found <- lift $ runExceptT (chainTxidOf named)
+        throwError (either (const none) (const inHistory) found)
+
+-- | The refusal of a transaction of the history named as a pending one
+noLongerPending :: HashRef -> String
+noLongerPending named = "The transaction " <> hashRefText named <> " is not pending: a sync has seen it on the network. hw txs shows where it stands"
 
 -- | The transaction on the chain that txs --after names, by its txid in
 -- full or by its short id, among those of every portfolio. The listing

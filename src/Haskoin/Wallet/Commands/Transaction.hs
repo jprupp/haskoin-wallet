@@ -16,7 +16,7 @@ module Haskoin.Wallet.Commands.Transaction
   )
 where
 
-import Control.Monad (forM, when, (<=<))
+import Control.Monad (forM, when)
 import Control.Monad.Except (ExceptT (..), runExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
@@ -30,7 +30,7 @@ import Haskoin.Wallet.Commands.Answer (SectionSync (..), groupOf, grouped, secti
 import Haskoin.Wallet.Commands.Deletion (confirmDeletion, deleteTxNotice)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
 import Haskoin.Wallet.Commands.Scope (listedPools)
-import Haskoin.Wallet.Commands.ShortId (chainTxidOf, pendingHashOf, pendingTxNamed)
+import Haskoin.Wallet.Commands.ShortId (chainTxidOf, namingPending, noLongerPending, pendingHashOf, pendingTxNamed)
 import Haskoin.Wallet.Commands.TxFile (TxFileRead (..), notInWallet, readTxFileIn, writeTxFile)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Contacts (Contact (..))
@@ -138,7 +138,10 @@ pendingTxsListing cfg netM kept paging = do
 -- its short views to show them (the type t'TxTags').
 pendingListing :: Maybe [Pool] -> TxTagFilter -> Paging HashRef -> ExceptT String (DB IO) Sections
 pendingListing poolsM kept paging = do
-  start <- forM paging.pagingAfter (fmap snd . pendingCursor poolsM <=< pendingHashOf)
+  start <- forM paging.pagingAfter $ \named ->
+    -- The refusals name the hash as typed, as those of txs --after do
+    let notListed = "The pending transaction " <> hashRefText named <> " is not among those listed"
+     in namingPending (noLongerPending named) notListed named (snd <$> (pendingCursor poolsM =<< pendingHashOf named))
   activeM <- activePortfolioRef
   return . oneSection paging.pagingMax $
     Listing

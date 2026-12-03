@@ -105,7 +105,14 @@ signingSpec = do
     it "is not found by a short id that matches no pending transaction, as a hash that matches none" $
       withChain paidChain $ \home _ -> do
         _ <- paymentSigned home
-        (errorOf <$> hwJson home ["deletetx", "00000000"] []) `shouldReturn` Right "The pending transaction does not exist"
+        (errorOf <$> hwJson home ["deletetx", "00000000"] []) `shouldReturn` Right "The wallet has no pending transaction 00000000: hw pendingtxs lists them"
+
+    -- The payment that paid the wallet is in a block of the chain
+    it "is not found by the txid of a transaction of the history, which is said to be pending no longer" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["exporttx", shortOf (txidArg payment), home </> "payment.psbt"] [])
+          `shouldReturn` Right ("The transaction " <> Text.pack (shortOf (txidArg payment)) <> " is not pending: a sync has seen it on the network. hw txs shows where it stands")
 
     -- It held the coin of 50000 and the change address
     it "is deleted by its txid once signed, and deletetx answers with both its hashes" $

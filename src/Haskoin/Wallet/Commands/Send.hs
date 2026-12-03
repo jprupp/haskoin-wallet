@@ -34,7 +34,7 @@ import Haskoin.Wallet.Commands.Answer (seenFromPlace)
 import Haskoin.Wallet.Commands.Payment (Prepared (..), preparePayment, prepareSendAll)
 import Haskoin.Wallet.Commands.Run (keepSoFar, runDBResponse)
 import Haskoin.Wallet.Commands.Scope (shownAmong)
-import Haskoin.Wallet.Commands.ShortId (chainTxidOf, pendingTxNamed)
+import Haskoin.Wallet.Commands.ShortId (pendingTxNamedOr)
 import Haskoin.Wallet.Commands.Signing (signWalletTx)
 import Haskoin.Wallet.Commands.Sync (terminalWatcher)
 import Haskoin.Wallet.Commands.TxFile (TxFileRead (..), fileNetwork, heldTxRead, readTxFileIn)
@@ -63,22 +63,11 @@ import UnliftIO (withRunInIO)
 cmdBroadcast :: Config -> UnitChoice -> Maybe HashRef -> Maybe FilePath -> Bool -> Maybe Network -> IO Response
 cmdBroadcast cfg choice namedM fileM yes givenM =
   case (namedM, fileM) of
-    (Just named, Nothing) -> sending (heldTxRead <$> pendingToSend named)
+    (Just named, Nothing) -> sending (heldTxRead <$> pendingTxNamedOr (sentAlready named) cfg named)
     (Nothing, Just file) -> sending (notSeenYet =<< readTxFileIn (commandNetwork cfg givenM) file)
     (Nothing, Nothing) -> return $ ResponseError "Give the TXID of a pending transaction or an --input file"
     (Just _, Just _) -> return $ ResponseError "Can not specify both a TXID and an --input file"
   where
-    -- The pending transaction named. A hash that names a transaction of
-    -- the history gets an answer of its own. A sync has seen that
-    -- transaction on the network and took it off the pending ones, so
-    -- "The pending transaction does not exist" left the user of a payment
-    -- that stays unconfirmed with nothing to do next.
-    pendingToSend named =
-      pendingTxNamed cfg named `catchError` \failure -> do
-        inHistory <- lift $ runExceptT (chainTxidOf named)
-        throwError $ case inHistory of
-          Right _ | failure == noPendingTx -> sentAlready named
-          _ -> failure
     -- A file of a transaction that a sync has seen on the network gets
     -- the answer of its txid, by its short id. The store takes such a
     -- transaction again and says nothing, so "Sent" would tell a user who
@@ -89,6 +78,9 @@ cmdBroadcast cfg choice namedM fileM yes givenM =
       seen <- lift $ elem txid <$> walletTxidsWith (shortIdOf txid)
       when seen $ throwError (sentAlready (ShortHash (shortIdOf txid)))
       return fileRead
+    -- A hash of a transaction of the history: a sync has seen it on the
+    -- network and took it off the pending ones. The user of a payment
+    -- that stays unconfirmed learns what to do next.
     sentAlready named =
       "The transaction "
         <> hashRefText named
