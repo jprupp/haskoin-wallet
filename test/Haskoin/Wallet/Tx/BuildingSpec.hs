@@ -574,14 +574,16 @@ errorSpec =
       pay [100000] [(otherAddr 0, 350000)] `shouldBe` Left "The coins do not cover the amount and the fee"
     it "fails when a recipient cannot pay its share of the fee" $
       -- Fee: 226 bytes * 10 = 2260, 1130 each: more than the 1000 sent
-      recipientsPayFor [350000] [(otherAddr 0, 349000), (otherAddr 1, 1000)] `shouldBe` Left "Recipients can't pay for the fee"
+      recipientsPayFor [350000] [(otherAddr 0, 349000), (otherAddr 1, 1000)]
+        `shouldBe` Left "The recipient paid 1000 satoshis would pay 1130 satoshis of the fee, more than it gets. Raise its amount, or leave out --recipients-pay for the sender to pay the fee"
     it "fails when the fee leaves a recipient with dust" $
       -- The whole coin is sent: 2000 - 1920 = 80 left to the recipient
       recipientsPayFor [2000] [(otherAddr 0, 2000)]
         `shouldBe` Left "A recipient would get 80 satoshis, less than the dust limit of 546 satoshis for its kind of address. Nodes do not relay an output that small"
     it "fails when the fee exceeds what a recipient is sent" $
       -- Fee: 226 bytes * 10 = 2260, more than the 1000 sent: nothing is left
-      recipientsPayFor [400000] [(otherAddr 0, 1000)] `shouldBe` Left "Recipients can't pay for the fee"
+      recipientsPayFor [400000] [(otherAddr 0, 1000)]
+        `shouldBe` Left "The fee takes the whole amount of the recipients, who would get nothing. Raise their amounts, or leave out --recipients-pay for the sender to pay the fee"
     it "fails when a chosen coin has no derivation path" $ do
       -- A coin held by an address that is not in the wallet
       let found = wallet (coinsOf $ fundingTx 1 [(otherAddr 5, 400000)]) []

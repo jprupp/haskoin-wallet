@@ -530,7 +530,7 @@ choosePayment gen strategy found recipients feeByte payer coinControl changeType
     SenderPays -> return recipients
     RecipientsPay -> do
       -- A fee at or above the amount leaves the recipients nothing
-      when (selection.paid == 0) $ Left "Recipients can't pay for the fee"
+      when (selection.paid == 0) $ Left ("The fee takes the whole amount of the recipients, who would get nothing. Raise their amounts, " <> senderPays)
       recipientsPayFee (payment.amount - selection.paid) recipients
   -- The change is never below the dust limit: below it, it goes to the fee
   forM_ paidRecipients $ \(addr, amount) ->
@@ -616,10 +616,18 @@ controlledCoins coins control
     controlled = filter ((`elem` control) . (.outpoint)) coins
 
 -- | Deduct the fee from the recipients in equal parts; the first recipient
--- also pays the remainder, like Bitcoin Core
+-- also pays the remainder, like Bitcoin Core. A recipient whose share is
+-- more than its amount is refused by that amount, as the user typed it:
+-- the builder knows no network to write its address with.
 recipientsPayFee :: Word64 -> [(Address, Natural)] -> Either String [(Address, Natural)]
 recipientsPayFee fee recipients = zipWithM pay (remainder : repeat 0) recipients
   where
     (each, remainder) = fromIntegral fee `quotRem` fromIntegral (length recipients) :: (Natural, Natural)
     pay extra (addr, amount) =
-      (addr,) <$> maybeToEither "Recipients can't pay for the fee" (amount `safeSubtract` (each + extra))
+      (addr,) <$> maybeToEither (shareRefused amount (each + extra)) (amount `safeSubtract` (each + extra))
+    shareRefused amount share =
+      "The recipient paid " <> show amount <> " satoshis would pay " <> show share <> " satoshis of the fee, more than it gets. Raise its amount, " <> senderPays
+
+-- | The way out of a fee the recipients cannot pay: the sender pays it
+senderPays :: String
+senderPays = "or leave out --recipients-pay for the sender to pay the fee"

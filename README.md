@@ -6414,7 +6414,7 @@ control, below, explains both.
 |---|---|
 | `--network NET` | Names the network of the payment. Without it, the network is that of the coins chosen with `--coin`, `--spend-from` or `--spend-from-tag`, or else the default network. With those options, you need it only to tell apart the test networks, which share their keys. |
 | `--fee-rate RATE` | Sets the fee rate: a number of satoshis per virtual byte, or `low`, `median` or `high`. Without it, `hw` shows [the rates](#hw-fees) and asks. |
-| `--recipients-pay` | Makes the recipients pay the fee. `hw` takes it out of the amounts paid, in equal shares. |
+| `--recipients-pay` | Makes the recipients pay the fee. `hw` takes it out of the amounts paid, in equal shares. A recipient whose share is more than its amount is refused, by that amount. |
 | `--repeat-address` | Pays an address in several outputs, each a coin of its own: an address given more than once, or one that also takes the change. Without it, `hw` refuses such a payment. |
 | `--min-conf N` | Filter: spends only the coins that have at least N confirmations, among every coin or among the chosen coins. The default is 0. |
 | `--coin-type TYPE` | Filter: spends only the coins of one type, `bip44` or `bip84`, among every coin or among the chosen coins. Without it, the payment spends coins of both types. |
