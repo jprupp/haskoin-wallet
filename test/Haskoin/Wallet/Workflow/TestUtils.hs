@@ -550,7 +550,7 @@ givenTwice address = "The address " <> address <> " is given more than once. To 
 
 -- | The refusal of a file that exists already
 alreadyExists :: FilePath -> Text
-alreadyExists file = "Path '" <> Text.pack file <> "' already exists"
+alreadyExists file = "The file " <> Text.pack file <> " exists already, and hw never overwrites a file: give another name, or delete it first"
 
 -- | The refusal of a file to read that does not exist
 noSuchFile :: FilePath -> Text

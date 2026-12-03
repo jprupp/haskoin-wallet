@@ -114,7 +114,7 @@ spec = do
         inDatabaseFile database $ createTables migrateAll
         _ <- cmdBackup (configIn dir) (Just copy)
         cmdBackup (configIn dir) (Just copy)
-          `shouldReturn` ResponseError (cs $ "Path '" <> copy <> "' already exists")
+          `shouldReturn` ResponseError (cs $ "The file " <> copy <> " exists already, and hw never overwrites a file: give another name, or delete it first")
 
     it "says why it could not copy the database into a directory that does not exist" $
       inScratchDirectory $ \dir -> do

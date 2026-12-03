@@ -39,11 +39,12 @@ import System.Posix.Unistd (fileSynchronise)
 {- Paths -}
 
 -- | Refuse a path where a command cannot write the file the user asked
--- for, before the command does its work: a path that is taken, the name
--- @-@, and a free path where the system refuses a file, as in a directory
--- that does not exist or that the user cannot write to, or at a link to
--- nothing. The write checks the path again, since a file can take it in
--- the meantime.
+-- for, before the command does its work: an empty name, the name @-@, a
+-- folder, a path that is taken, by a file or a link, even a link to
+-- nothing, and a free path where the system refuses a file, as in a
+-- directory that does not exist or that the user cannot write to. Each
+-- refusal says what to do. The write checks the path again, since a file
+-- can take it in the meantime.
 --
 -- The free path is tried as the write takes it ('claimPath'): an empty
 -- file is made there, then removed at once. A command that asks for a
@@ -57,10 +58,22 @@ import System.Posix.Unistd (fileSynchronise)
 -- who means a file named @-@ writes it with its directory, @.\/-@.
 checkFileToWrite :: (MonadIO m) => FilePath -> ExceptT String m ()
 checkFileToWrite path = do
+  when (null path) $ throwError "The file name is empty: give the name of a new file"
   when (path == "-") $ throwError "hw writes files only, not the standard output: give a file name in place of -"
-  exist <- liftIO $ D.doesPathExist path
-  when exist $ throwError $ "Path '" <> path <> "' already exists"
+  folder <- liftIO $ D.doesDirectoryExist path
+  when folder $ throwError (path <> " is a folder: give the name of a new file")
+  taken <- liftIO $ pathTaken path
+  when taken $ throwError ("The file " <> path <> " exists already, and hw never overwrites a file: give another name, or delete it first")
   tryFileAt path
+
+-- | Whether something has the path: a file, or a link, even one to
+-- nothing, which the write would follow. The system said "file exists"
+-- of a link to nothing, which seemed free.
+pathTaken :: FilePath -> IO Bool
+pathTaken path = (||) <$> D.doesPathExist path <*> (D.pathIsSymbolicLink path `catch` noPath)
+  where
+    noPath :: IOException -> IO Bool
+    noPath _ = return False
 
 -- | Refuse a path where the system refuses a new file, with its reason:
 -- an empty file is made there as the write makes it ('claimPath'), then

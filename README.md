@@ -1942,6 +1942,15 @@ file that exists, even one that appeared while the command ran. `signtx` and
 or with `--yes`. The only files `hw` removes are the older ones of its own
 [automatic backups](#automatic-backups).
 
+```console
+$ hw backup copy.sqlite
+Error: The file copy.sqlite exists already, and hw never overwrites a file: give
+another name, or delete it first
+```
+
+A link takes its name as a file does, even a link to nothing. A folder is
+refused as a folder: give the name of a new file in it.
+
 The exceptions are two files of `hw`'s own, which you do not name. The first
 is the [journal it keeps](#a-journal-kept-up-to-date) for ledger in `~/.hw`,
 when you turn it on. `hw` replaces it after each command that changes it, and

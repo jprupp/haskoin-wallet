@@ -104,7 +104,18 @@ spec = do
       inScratchDirectory $ \dir -> do
         writeFile (dir </> "taken.txt") ""
         runExceptT (checkFileToWrite (dir </> "taken.txt"))
-          `shouldReturn` Left ("Path '" <> dir </> "taken.txt" <> "' already exists")
+          `shouldReturn` Left ("The file " <> dir </> "taken.txt" <> " exists already, and hw never overwrites a file: give another name, or delete it first")
+
+    it "is refused when a folder has it, which is said" $
+      inScratchDirectory $ \dir -> do
+        createDirectory (dir </> "reports")
+        runExceptT (checkFileToWrite (dir </> "reports"))
+          `shouldReturn` Left (dir </> "reports" <> " is a folder: give the name of a new file")
+
+    -- The system answered "no such file or directory" for the name ""
+    it "is refused when it is empty, which is said" $
+      runExceptT (checkFileToWrite "")
+        `shouldReturn` Left "The file name is empty: give the name of a new file"
 
     it "is taken when it is free" $
       inScratchDirectory $ \dir ->
@@ -127,12 +138,12 @@ spec = do
           `shouldReturn` Left ("The file " <> dir </> "nofolder" </> "signed.txt" <> " could not be written: no such file or directory")
 
     -- A link to nothing: the path seems free, and the write would follow
-    -- the link
-    it "is refused when it is a link to nothing" $
+    -- the link. The link takes the name as a file does.
+    it "is refused when it is a link to nothing, as a name taken" $
       inScratchDirectory $ \dir -> do
         createFileLink (dir </> "nowhere" </> "x") (dir </> "dangling.csv")
         runExceptT (checkFileToWrite (dir </> "dangling.csv"))
-          `shouldReturn` Left ("The file " <> dir </> "dangling.csv" <> " could not be written: file exists")
+          `shouldReturn` Left ("The file " <> dir </> "dangling.csv" <> " exists already, and hw never overwrites a file: give another name, or delete it first")
 
   describe "A new file" $ do
     -- It is written next to its path, then takes it
