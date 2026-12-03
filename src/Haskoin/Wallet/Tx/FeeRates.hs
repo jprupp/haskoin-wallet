@@ -233,6 +233,11 @@ recentFeeRates :: Natural -> Store -> ExceptT String IO FeeRates
 recentFeeRates atATime store = do
   latest <- storeLatestBlocks store
   let blocks = take blocksRead [b | b <- latest, b.fee > 0]
-  when (null blocks) $ throwError "No recent block of the store holds a transaction paying a fee"
+  when (null blocks) $ throwError noFeesPaid
   txs <- inParallel atATime [storeBlockTransactions store (headerHash b.header) | b <- blocks]
-  maybe (throwError "The recent blocks of the store hold no transaction paying a fee") return (feeRatesOf (zip blocks txs))
+  maybe (throwError noFeesPaid) return (feeRatesOf (zip blocks txs))
+
+-- | The refusal of rates when no recent block paid a fee. On a real
+-- network that is a store behind it; on a test chain, a quiet chain.
+noFeesPaid :: String
+noFeesPaid = "No recent block of the store holds a transaction paying a fee: the chain is quiet, or the store is behind"

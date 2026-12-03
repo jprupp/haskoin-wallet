@@ -264,8 +264,13 @@ cmdFees cfg netM =
   runResponse $ do
     let net = commandNetwork cfg netM
     storeOn <- liftIO $ webStores cfg
-    rates <- recentFeeRates (configParallelRequests cfg) (storeOn net)
+    rates <- withExceptT goingOn $ recentFeeRates (configParallelRequests cfg) (storeOn net)
     return $ ResponseFees net rates
+  where
+    -- A payment needs no rates of the store: it takes a --fee-rate
+    goingOn refusal
+      | refusal == noFeesPaid = refusal <> ". A payment can still name its rate with --fee-rate"
+      | otherwise = refusal
 
 -- | A transaction just prepared, as the wallet keeps it: what preparetx,
 -- preparesendall and bumpfee answer with, and what send and sendall go on

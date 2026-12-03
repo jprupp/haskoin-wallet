@@ -6089,6 +6089,9 @@ hw fees --network bch
 >
 > - **Choosing a fee rate needs the server.** Without `--fee-rate`, `hw` reads
 >   the rates of recent blocks, and stops if it cannot reach the server.
+> - **A chain where no recent block paid a fee has no rates.** A test chain
+>   of your own is often so. On a real network, it means a server that is
+>   behind. `fees` says so, and a payment still takes `--fee-rate`.
 > - **`hw` asks you to confirm a rate above 100 satoshis per virtual byte,**
 >   since such a rate is more often a typo than a choice.
 

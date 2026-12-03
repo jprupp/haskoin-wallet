@@ -157,6 +157,12 @@ feesSpec =
               `shouldBe` ("btc", 9, 12, 118, 800000, 800001)
           other -> expectationFailure $ "Not a fees answer: " <> show other
 
+    -- A test chain where nobody pays, or a store behind its network
+    it "are refused when no recent block paid a fee, with the way a payment goes on" $
+      withChain (Chain 800002 []) $ \home _ ->
+        (errorOf <$> hwJson home ["fees"] [])
+          `shouldReturn` Right "No recent block of the store holds a transaction paying a fee: the chain is quiet, or the store is behind. A payment can still name its rate with --fee-rate"
+
     -- The configuration file of the test home names btc, and the fake store
     -- serves the same chain on every network
     it "are those of the --network given" $

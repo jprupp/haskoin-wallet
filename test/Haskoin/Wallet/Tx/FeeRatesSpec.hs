@@ -80,7 +80,7 @@ storeSpec =
 
     it "fail when no recent block holds a fee" $ do
       rates <- runExceptT $ recentFeeRates 2 (toStore emptyStore {fakeLatestBlocks = [withFees 800010 0, withFees 800009 0]})
-      rates `shouldBe` Left "No recent block of the store holds a transaction paying a fee"
+      rates `shouldBe` Left "No recent block of the store holds a transaction paying a fee: the chain is quiet, or the store is behind"
 
     it "fail as the store does when it cannot be reached" $ do
       rates <- runExceptT $ recentFeeRates 2 (toStore emptyStore) {storeLatestBlocks = throwError "The store could not be reached"}
