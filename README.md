@@ -6359,7 +6359,7 @@ control, below, explains both.
 | `--repeat-address` | Pays an address in several outputs, each a coin of its own: an address given more than once, or one that also takes the change. Without it, `hw` refuses such a payment. |
 | `--min-conf N` | Filter: spends only the coins that have at least N confirmations, among every coin or among the chosen coins. The default is 0. |
 | `--coin-type TYPE` | Filter: spends only the coins of one type, `bip44` or `bip84`, among every coin or among the chosen coins. Without it, the payment spends coins of both types. |
-| `--strategy STRATEGY` | Sets how the coins are selected: `least-waste`, the default, `random-draw`, `largest-first` or `smallest-first`. |
+| `--strategy STRATEGY` | Sets how the coins are selected: `least-waste`, the default, `random-draw`, `largest-first` or `smallest-first`. The paragraph below the table says what each one does. |
 | `--coin TXID:INDEX` | Chooser: adds a coin to the chosen coins. Give its txid in full or by its [short id](#short-ids). Repeat it for several coins. |
 | `--spend-from ADDRESS` | Chooser: adds the coins at an address to the chosen coins. Give the address or its path, such as `bip44/1/0`. Repeat it for several addresses. |
 | `--spend-from-tag TAG` | Chooser: adds to the chosen coins the coins at every address of the portfolio that has the [tag](#tags-on-addresses-and-transactions). Repeat it for several tags. It is the only way to spend the coins of a tag that [locks its coins](#hw-tag). |
@@ -6373,6 +6373,22 @@ control, below, explains both.
 | `--label LABEL` | Gives the transaction a label. The `--output` file carries the label, and the label stays on the transaction once the network has it. |
 | `--tag TAG` | Puts a [tag](#tags-on-addresses-and-transactions) on the transaction, as [`tag`](#hw-tag) does afterwards. Repeat it for several tags. It does not choose the coins to spend: `--spend-from-tag` does. |
 | `--yes` | Answers yes to the questions about a high fee rate, about a wallet behind the chain, and about coins of different tags. |
+
+**How `hw` selects the coins.** Each coin pays the fee of its own
+input. `--strategy` decides which coins a payment spends, among the coins it
+may spend:
+
+- `least-waste`, the default, tries the three others, and a set of coins that
+  pays the amount exactly, with no change. It keeps the set that wastes the
+  least fee. The waste of a set is the fee that its inputs pay above what they
+  would pay at a long-term rate of 10 sat/vB, plus what its change costs: the
+  change output now, and its input when you spend it. A set without change
+  counts instead what it pays above the fee. So at a low fee rate the payment
+  spends more coins, which joins small coins while it is cheap, and at a high
+  fee rate it spends few.
+- `random-draw` spends coins in random order.
+- `largest-first` spends the fewest coins, for the lowest fee now.
+- `smallest-first` spends the smallest coins first, to join them.
 
 **What the payment is for.** `--label` and `--tag` record it, at the moment
 you make the payment. A label is a text of your own, such as
