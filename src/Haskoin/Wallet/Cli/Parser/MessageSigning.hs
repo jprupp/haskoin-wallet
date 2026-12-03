@@ -94,7 +94,7 @@ signMsgArg :: Args Text
 signMsgArg =
   strArgument $
     metavar "MESSAGE"
-      <> help "The message to sign. Quote it if it has spaces."
+      <> help "The message to sign. Quote it if it has spaces. A message that starts with a dash goes after --, with the options before --: hw signmsg ADDRESS -- \"-1 btc to Bob\"."
 
 -- | The message of signmsg or of verifymsg: its argument, or the file
 -- that --message-file names in its place. The help of the option says
@@ -224,4 +224,4 @@ verifyMsgArg :: Args Text
 verifyMsgArg =
   strArgument $
     metavar "MESSAGE"
-      <> help "The message, exactly as it was signed"
+      <> help "The message, exactly as it was signed. A message that starts with a dash goes after --, with the options before --."

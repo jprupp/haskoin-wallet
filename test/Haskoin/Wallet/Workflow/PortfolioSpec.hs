@@ -4386,6 +4386,14 @@ messageSpec =
         signed <- hwJson home ["signmsg", textOf (externalAddr 0), "hello"] seedOnce
         signed `shouldBe` ResponseSignMsg "hello" helloSignature (externalAddrsText !! 0)
 
+    -- -- ends the options: the message after it is an argument
+    it "is signed for a message that starts with a dash, given after --" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        signed <- hw home ["signmsg", textOf (externalAddr 0), "--", "-1 btc to Bob"] seedOnce
+        take 2 (Text.lines (runOut signed)) `shouldBe` ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "-1 btc to Bob"]
+
     -- hw stores the address /0/0 of the bip44 account of portfolio0 on bch
     -- as bitcoincash:qzvzk6v4gdxt705vcmt3nxwwl7j3pfzercknlz3k4u; it is
     -- typed here without its prefix, and in the legacy form. The signature

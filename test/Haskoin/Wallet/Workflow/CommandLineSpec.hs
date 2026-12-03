@@ -391,6 +391,19 @@ commandLineSpec = do
         runExit run `shouldBe` ExitFailure 1
         runErr run `shouldSatisfy` Text.isInfixOf "Invalid option `--csv'"
 
+    -- A message to sign is free text: no option of hw has a space
+    it "says how to give an argument that starts with a dash, when no option can be the word" $
+      withHome $ \home -> do
+        run <- hw home ["signmsg", textOf (externalAddr 0), "-1 btc to Bob"] []
+        runExit run `shouldBe` ExitFailure 1
+        unwrapped (runErr run) `shouldSatisfy` Text.isInfixOf "Error: Invalid option `-1 btc to Bob'. To give an argument that starts with a dash, put -- before it, and the options before --"
+
+    -- A mistyped option is no argument to put after --
+    it "says nothing of -- for a word that an option could be" $
+      withHome $ \home -> do
+        run <- hw home ["txs", "--verbos"] []
+        runErr run `shouldNotSatisfy` Text.isInfixOf "put -- before it"
+
     it "names the unknown command, and suggests the closest one" $
       withHome $ \home -> do
         run <- hw home ["preparetxx"] []

@@ -9213,7 +9213,12 @@ hw signmsg MYADDRESS "I control this address" --output signed.txt
 hw signmsg bip84/0/3 "I control this address"   # on the offline computer
 hw signmsg bip44/0/0 "I control this address" --network bch
 hw signmsg MYADDRESS --message-file statement.txt --output signed.txt
+hw signmsg MYADDRESS --output signed.txt -- "-1 btc to Bob"
 ```
+
+**A message that starts with a dash goes after `--`.** `hw` would read it as
+an option, and refuse it: `--` ends the options, so they come before it.
+[`verifymsg`](#hw-verifymsg) takes such a message the same way.
 
 **`--message-file` signs the text of a file.** Use it for a text of several
 lines, or a long one. The shell cannot pass every text as an argument: it
@@ -9261,6 +9266,7 @@ a signature that `hw` does not, or the other way around.
 hw verifymsg --signed-message-file signed.txt
 hw verifymsg ADDRESS SIGNATURE "I control this address"
 hw verifymsg ADDRESS SIGNATURE --message-file statement.txt
+hw verifymsg ADDRESS SIGNATURE -- "-1 btc to Bob"   # a message that starts with a dash
 ```
 
 `verifymsg` reads two kinds of file, and each option is named after what its

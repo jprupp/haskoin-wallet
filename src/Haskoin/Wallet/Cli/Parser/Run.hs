@@ -30,6 +30,7 @@ module Haskoin.Wallet.Cli.Parser.Run
 where
 
 import Control.Applicative (empty, (<|>))
+import Data.Char (isAlpha, isSpace)
 import Data.List (find, isPrefixOf, isSuffixOf, nubBy, stripPrefix)
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Haskoin.Wallet.Cli.Pager (Paged (..), Shown (..), pagerCommand, withPager)
@@ -83,7 +84,7 @@ runProgram program = do
             -- As optparse-applicative did: a command typed alone that
             -- needs arguments gets its help, as a failure
             Just c | typedAlone c args -> leaveWithHelp args stderr code (const (commandHelp program c))
-            _ -> leave stderr code (const (usageError (namingVersion args parserHelp) program command))
+            _ -> leave stderr code (const (usageError (explained args parserHelp) program command))
       where
         (parsedArgs, valueOption) = completionRequest program args
         scriptRequest = any ("-completion-script" `isSuffixOf`) args
@@ -99,14 +100,24 @@ runProgram program = do
     -- The command is the last word, and only options of the program come
     -- before it: hw --version txs failed for its --version, and got the
     -- help of txs with no word of the option
-    -- --version goes alone, and no parser of optparse-applicative knows
-    -- it. After a command, it refuses the option by its name. Before the
-    -- command, it names the command as the invalid argument instead, a
-    -- command the user typed right: hw names the option there too.
-    namingVersion :: [String] -> O.ParserHelp -> O.ParserHelp
-    namingVersion args parserHelp
-      | "--version" `elem` takeWhile (/= "--") args = parserHelp {O.helpError = stringChunk "Invalid option `--version'"}
+    -- What the parser says, with what it leaves out. --version goes
+    -- alone, and no parser of optparse-applicative knows it. After a
+    -- command, it refuses the option by its name. Before the command, it
+    -- names the command as the invalid argument instead, a command the
+    -- user typed right: hw names the option there too.
+    --
+    -- An argument that starts with a dash, as a message to sign, is
+    -- refused as an invalid option. When no option can be the word, the
+    -- refusal says how to give it: after --, which ends the options.
+    explained :: [String] -> O.ParserHelp -> O.ParserHelp
+    explained args parserHelp
+      | "--version" `elem` options = parserHelp {O.helpError = stringChunk "Invalid option `--version'"}
+      | any noOptionCanBe options = parserHelp {O.helpError = O.helpError parserHelp <> stringChunk dashedArgument}
       | otherwise = parserHelp
+      where
+        options = takeWhile (/= "--") args
+
+    dashedArgument = ". To give an argument that starts with a dash, put -- before it, and the options before --"
 
     typedAlone :: CommandSpec cmd -> [String] -> Bool
     typedAlone c args = case break (== c.name) args of
@@ -262,6 +273,19 @@ commandNamed program word = find ((== word) . (.name)) (concatMap (.commands) pr
 -- | The options of the program that take a value: the word after them
 programValueOptions :: Program cmd opts -> [String]
 programValueOptions program = [nameText n | row <- program.globals.rows, Just _ <- [row.valueName], n <- row.names]
+
+-- | Whether a word starts with a dash and no option can be it: every
+-- option is a dash and a letter, or two dashes and a letter, and a word
+-- that holds a space is a value. So "-1 btc to Bob" and "- I agree" are
+-- values, but "-hello" could be the option -h with its value.
+noOptionCanBe :: String -> Bool
+noOptionCanBe word = case word of
+  '-' : '-' : c : _ -> not (isAlpha c) || hasSpaceBeforeValue
+  '-' : c : _ -> not (isAlpha c) || any isSpace word
+  _ -> False
+  where
+    -- --label=two words is an option and its value
+    hasSpaceBeforeValue = any isSpace (takeWhile (/= '=') word)
 
 -- | Whether the words are options that go with any command, each with its
 -- value when it takes one, typed apart or against it, and nothing else:
