@@ -22,6 +22,8 @@ module Haskoin.Wallet.Workflow.OutputSpec (spec) where
 
 import Codec.Archive.Zip (findEntryByPath, fromEntry, toArchive)
 import Control.Monad (forM_, replicateM_, void)
+import qualified Data.Aeson as Json
+import qualified Data.Aeson.Types as Json (parseEither)
 import Data.Bits ((.&.))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
@@ -1465,6 +1467,26 @@ balancesListSpec =
         synced home
         _ <- answer home ["receive"] []
         (balancesOf <$> hwJson home ["balances"] []) `shouldReturn` Right [(externalAddrsText !! 0, 50000, 50000, 0)]
+
+    -- The payment of 50000 from another wallet is not confirmed yet, so
+    -- none of it can be spent, and nothing locks it
+    it "give in JSON the total of a network with its unspendable value and the value not spendable yet" $
+      withChain (Chain 800002 [(payment, Nothing)]) $ \home _ -> do
+        synced home
+        answered <- hwJsonValue home ["balances"] []
+        Json.parseEither (Json.withObject "answer" (\o -> mapM (Json.withObject "group" (Json..: "total")) =<< o Json..: "groups")) answered
+          `shouldBe` Right
+            [ Json.object
+                [ "total" Json..= (50000 :: Int),
+                  "spendable" Json..= (0 :: Int),
+                  "unspendable" Json..= (50000 :: Int),
+                  "lockedbytx" Json..= (0 :: Int),
+                  "lockedbyuser" Json..= (0 :: Int),
+                  "lockedbytag" Json..= (0 :: Int),
+                  "lockedbytokens" Json..= (0 :: Int),
+                  "notspendableyet" Json..= (50000 :: Int)
+                ]
+            ]
 
     it "count the coin a pending payment spends as unspendable" $
       withChain paidChain $ \home _ -> do

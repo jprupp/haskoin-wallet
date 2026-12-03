@@ -176,17 +176,25 @@ addressWithCoinBalance net addr balance tags =
   object $
     ["tags" .= tags]
       <> addressTypePairs net addr
-      <> addressPairs
-        addr
-        [ "total" .= coinBalanceTotal balance,
-          "spendable" .= coinBalanceSpendable balance,
-          "unspendable" .= coinBalanceUnspendable balance,
-          "lockedbytx" .= coinBalanceLockedByTx balance,
-          "lockedbyuser" .= coinBalanceLockedByUser balance,
-          "lockedbytag" .= coinBalanceLockedByTag balance,
-          "lockedbytokens" .= coinBalanceLockedByTokens balance,
-          "notspendableyet" .= coinBalanceNotSpendableYet balance
-        ]
+      <> addressPairs addr (coinBalancePairs balance)
+
+-- | The balance of some coins in JSON, as balances gives it for an
+-- address and for the total of a network: the total, the spendable and
+-- the unspendable values, and the parts of the unspendable one, as
+-- balances --verbose shows them. The unspendable value and the value not
+-- spendable yet follow from the others, and are written all the same: a
+-- script that adds the locks alone misses the coins not spendable yet.
+coinBalancePairs :: CoinBalance -> [Pair]
+coinBalancePairs balance =
+  [ "total" .= coinBalanceTotal balance,
+    "spendable" .= coinBalanceSpendable balance,
+    "unspendable" .= coinBalanceUnspendable balance,
+    "lockedbytx" .= coinBalanceLockedByTx balance,
+    "lockedbyuser" .= coinBalanceLockedByUser balance,
+    "lockedbytag" .= coinBalanceLockedByTag balance,
+    "lockedbytokens" .= coinBalanceLockedByTokens balance,
+    "notspendableyet" .= coinBalanceNotSpendableYet balance
+  ]
 
 -- | An address and the balance of its coins, as 'addressWithCoinBalance'
 -- writes them. The unspendable value and the value not spendable yet

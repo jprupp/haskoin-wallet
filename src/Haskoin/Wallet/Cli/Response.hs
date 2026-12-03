@@ -64,7 +64,7 @@ import Haskoin
 import Haskoin.Wallet.Database.Backup (BackupsShown, backupsShownPairs, parseBackupsShown)
 import Haskoin.Wallet.Database (DBAddress)
 import Haskoin.Wallet.Database.Account (PortfolioView)
-import Haskoin.Wallet.Database.Address (AddressFunds, CoinBalance (..), addressWithCoinBalance, addressWithFunds, parseAddressWithCoinBalance, parseAddressWithFunds)
+import Haskoin.Wallet.Database.Address (AddressFunds, CoinBalance (..), addressWithCoinBalance, coinBalancePairs, addressWithFunds, parseAddressWithCoinBalance, parseAddressWithFunds)
 import Haskoin.Wallet.Database.Coin (JsonCoin, LeftCoin)
 import Haskoin.Wallet.Database.File (DatabaseShown, databaseShownPairs, parseDatabaseShown)
 import Haskoin.Wallet.Config.TomlEdit (tomlValue)
@@ -599,18 +599,6 @@ parseGroup :: (Network -> Object -> Parser [row]) -> Object -> Parser (Group row
 parseGroup rowsOf o = do
   place <- parsePlace o
   Group place <$> o .: "accounts" <*> o .: "synced" <*> rowsOf (placeNetwork place) o
-
--- | The balance of the coins of a network, as the JSON of balances gives
--- it for a group
-coinBalancePairs :: CoinBalance -> [Pair]
-coinBalancePairs balance =
-  [ "total" .= coinBalanceTotal balance,
-    "spendable" .= coinBalanceSpendable balance,
-    "lockedbytx" .= coinBalanceLockedByTx balance,
-    "lockedbyuser" .= coinBalanceLockedByUser balance,
-    "lockedbytag" .= coinBalanceLockedByTag balance,
-    "lockedbytokens" .= coinBalanceLockedByTokens balance
-  ]
 
 -- | The balance of the coins of a network back from the keys
 -- 'coinBalancePairs' writes
