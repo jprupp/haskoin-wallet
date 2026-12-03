@@ -305,7 +305,9 @@ cutAddressNote path =
       <> wordsOf ("gave out at " <> cs (poolPathText path) <> " on the online computer.")
       <> wordsOf "If they match, that address is of this account, and you can give it out."
       <> wordsOf "If they differ, the online computer may have been tampered with, and you should not give the address out."
-      <> wordsOf "Nobody can make another address with the same ends."
+      -- As long as these: a look-alike address has the few characters a
+      -- person compares in common with the true one (newcontact --help)
+      <> wordsOf "Nobody can make another address with the same ends as long as these."
       <> wordsOf "This screen is for checking only, so the middle of the address is hidden."
       <> wordsOf "Give out the address as"
       <> [commandWord "receive"]

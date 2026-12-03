@@ -394,9 +394,9 @@ generated itself, and the offline computer generated none. So `show ADDRESS`
 refuses the address there, although it is an address of the wallet, and says
 to give its path.
 
-The ends are enough, since nobody can make another address with the same ends.
-`hw` hides the middle so that nobody pays an address that the wallet never
-gave out. See [`show`](#hw-show).
+The ends are enough, since nobody can make another address with the same ends
+as long as these. `hw` hides the middle so that nobody pays an address that the
+wallet never gave out. See [`show`](#hw-show).
 
 ## Keep your funds safe
 
@@ -4976,8 +4976,8 @@ Compare both ends with the address that receive gave out at bip44/0/308 on the
 online computer. If they match, that address is of this account, and you can
 give it out. If they differ, the online computer may have been tampered with,
 and you should not give the address out. Nobody can make another address with
-the same ends. This screen is for checking only, so the middle of the address is
-hidden. Give out the address as receive showed it.
+the same ends as long as these. This screen is for checking only, so the middle
+of the address is hidden. Give out the address as receive showed it.
 ```
 
 The two ends are enough for the check. They carry at least 128 bits. To make

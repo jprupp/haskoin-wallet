@@ -1380,7 +1380,7 @@ addressSpec =
         `shouldBe` [ "bip44/0/3  1yQZuJjA6w7h.........Cv22rKCas7F1",
                      "  Account  : portfolio0  btc  bip44",
                      "",
-                     "Compare both ends with the address that receive gave out at bip44/0/3 on the online computer. If they match, that address is of this account, and you can give it out. If they differ, the online computer may have been tampered with, and you should not give the address out. Nobody can make another address with the same ends. This screen is for checking only, so the middle of the address is hidden. Give out the address as receive showed it."
+                     "Compare both ends with the address that receive gave out at bip44/0/3 on the online computer. If they match, that address is of this account, and you can give it out. If they differ, the online computer may have been tampered with, and you should not give the address out. Nobody can make another address with the same ends as long as these. This screen is for checking only, so the middle of the address is hidden. Give out the address as receive showed it."
                    ]
 
     -- The rows of # stand for the rows of a code

@@ -98,7 +98,7 @@ pathSpec =
         run <- hw home ["show", "/0/3"] []
         run
           `shouldSatisfy` printedSentence
-            "Compare both ends with the address that receive gave out at bip44/0/3 on the online computer. If they match, that address is of this account, and you can give it out. If they differ, the online computer may have been tampered with, and you should not give the address out. Nobody can make another address with the same ends. This screen is for checking only, so the middle of the address is hidden. Give out the address as receive showed it."
+            "Compare both ends with the address that receive gave out at bip44/0/3 on the online computer. If they match, that address is of this account, and you can give it out. If they differ, the online computer may have been tampered with, and you should not give the address out. Nobody can make another address with the same ends as long as these. This screen is for checking only, so the middle of the address is hidden. Give out the address as receive showed it."
 
     it "is cut in JSON too, which holds nowhere the whole address, so that no script pays it" $
       withHome $ \home -> do
