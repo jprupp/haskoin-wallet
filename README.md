@@ -463,7 +463,9 @@ wallet never gave out. See [`show`](#hw-show).
 `hw --help` lists the commands, and `hw COMMAND --help` explains one. Once
 `hw` is [set up](#set-up-hw), `hw` alone lists the commands too, as
 `hw --help` does. `hw --version` shows the version of `hw` and of its
-database format.
+database format. It goes alone: with a command, before it or after it, `hw`
+refuses it with ``Invalid option `--version'``. A word that names no command is
+refused with `--help` too, as without it.
 
 Two colours in the list name the commands that ask for a mnemonic or private
 keys:

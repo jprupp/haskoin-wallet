@@ -310,6 +310,19 @@ commandLineSpec = do
         runErr run `shouldSatisfy` Text.isPrefixOf "Prepare a payment, without signing it\n"
         runErr run `shouldSatisfy` Text.isInfixOf "Options:"
 
+    it "of a command is shown when it is typed alone after an option of every command, as a failure" $
+      withHome $ \home -> do
+        run <- hw home ["--json", "preparetx"] []
+        runExit run `shouldBe` ExitFailure 1
+        runErr run `shouldSatisfy` Text.isPrefixOf "Prepare a payment, without signing it\n"
+
+    -- The word is refused as without --help
+    it "is not shown for a word that names no command: the word is refused, and hw exits with 1" $
+      withHome $ \home -> do
+        run <- hw home ["nosuch", "--help"] []
+        runExit run `shouldBe` ExitFailure 1
+        runErr run `shouldSatisfy` Text.isInfixOf "Error: Invalid argument `nosuch'"
+
     -- Typing hw alone asks what hw does: it is no mistake, and the help
     -- is the answer, where hw | less finds it
     it "of the program is shown when nothing is typed, as an answer, and hw exits with success" $
@@ -357,6 +370,13 @@ commandLineSpec = do
         run <- hw home ["sync", "--version"] []
         runExit run `shouldBe` ExitFailure 1
         runErr run `shouldSatisfy` Text.isInfixOf "Invalid option `--version'"
+
+    -- txs needs no argument: the help of txs would hide the reason
+    it "is refused before a command as after it" $
+      withHome $ \home -> do
+        run <- hw home ["--version", "txs"] []
+        runExit run `shouldBe` ExitFailure 1
+        runErr run `shouldSatisfy` Text.isInfixOf "Error: Invalid option `--version'"
 
   describe "A command line hw cannot parse" $ do
     it "names --tabular when it follows --verbose in txs, since the two are a choice" $

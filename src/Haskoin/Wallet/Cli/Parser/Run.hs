@@ -31,13 +31,14 @@ where
 
 import Control.Applicative (empty, (<|>))
 import Data.List (find, isPrefixOf, isSuffixOf, nubBy, stripPrefix)
-import Data.Maybe (fromMaybe, isNothing, listToMaybe)
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Haskoin.Wallet.Cli.Pager (Paged (..), Shown (..), pagerCommand, withPager)
 import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Completion
 import Haskoin.Wallet.Cli.Parser.Help
 import Haskoin.Wallet.Cli.Style (Output, Style, outputOf, putDoc)
 import qualified Options.Applicative as O
+import Options.Applicative.Help (stringChunk)
 import Prettyprinter (Doc, pretty)
 import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitSuccess, exitWith)
@@ -47,10 +48,15 @@ import System.IO (Handle, stderr, stdout)
 -- that go with any command. A request for help or for the version, a
 -- command typed alone that needs arguments, and a command line that
 -- cannot be parsed print what they have to, and leave.
+--
+-- A help asked for a word that names no command is parsed instead, so
+-- the word is refused as without --help: hw nosuch --help printed the
+-- help of the program, and exited with success.
 runProgram :: Program cmd opts -> IO (cmd, opts)
 runProgram program = do
   args <- getArgs
   case requestOf (programValueOptions program) args of
+    HelpOf (Just word) | isNothing (commandNamed program word) -> parse args
     HelpOf word -> leaveWithHelp args stdout ExitSuccess (helpOf word)
     Version -> leave stdout ExitSuccess (const (pretty program.version))
     BashScript name -> putStr (bashScript program.name name) >> exitSuccess
@@ -77,7 +83,7 @@ runProgram program = do
             -- As optparse-applicative did: a command typed alone that
             -- needs arguments gets its help, as a failure
             Just c | typedAlone c args -> leaveWithHelp args stderr code (const (commandHelp program c))
-            _ -> leave stderr code (const (usageError parserHelp program command))
+            _ -> leave stderr code (const (usageError (namingVersion args parserHelp) program command))
       where
         (parsedArgs, valueOption) = completionRequest program args
         scriptRequest = any ("-completion-script" `isSuffixOf`) args
@@ -90,8 +96,22 @@ runProgram program = do
         kept = keptByBash args
         afterKept word = fromMaybe word (stripPrefix kept word)
 
+    -- The command is the last word, and only options of the program come
+    -- before it: hw --version txs failed for its --version, and got the
+    -- help of txs with no word of the option
+    -- --version goes alone, and no parser of optparse-applicative knows
+    -- it. After a command, it refuses the option by its name. Before the
+    -- command, it names the command as the invalid argument instead, a
+    -- command the user typed right: hw names the option there too.
+    namingVersion :: [String] -> O.ParserHelp -> O.ParserHelp
+    namingVersion args parserHelp
+      | "--version" `elem` takeWhile (/= "--") args = parserHelp {O.helpError = stringChunk "Invalid option `--version'"}
+      | otherwise = parserHelp
+
     typedAlone :: CommandSpec cmd -> [String] -> Bool
-    typedAlone c args = dropWhile (/= c.name) args == [c.name]
+    typedAlone c args = case break (== c.name) args of
+      (before, [_]) -> programOptionsOnly program before
+      _ -> False
 
     -- Show a help on the handle and leave with the code. On a terminal,
     -- the help goes through the pager, unless the arguments turn it off.
@@ -242,6 +262,19 @@ commandNamed program word = find ((== word) . (.name)) (concatMap (.commands) pr
 -- | The options of the program that take a value: the word after them
 programValueOptions :: Program cmd opts -> [String]
 programValueOptions program = [nameText n | row <- program.globals.rows, Just _ <- [row.valueName], n <- row.names]
+
+-- | Whether the words are options that go with any command, each with its
+-- value when it takes one, typed apart or against it, and nothing else:
+-- what may come before a command typed alone
+programOptionsOnly :: Program cmd opts -> [String] -> Bool
+programOptionsOnly program = go
+  where
+    valueOptions = programValueOptions program
+    switches = [nameText n | row <- program.globals.rows, Nothing <- [row.valueName], n <- row.names]
+    go (opt : _ : rest) | opt `elem` valueOptions = go rest
+    go (word : rest) | word `elem` switches || isJust (attachedValue (valueNames program Nothing) word) = go rest
+    go [] = True
+    go _ = False
 
 -- | Whether the arguments are options that go with any command, with
 -- their values, and nothing else, as in hw --json: no command, and no
