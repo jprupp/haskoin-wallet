@@ -2115,7 +2115,7 @@ setConfigSpec =
         forM_ ["--wallet", "--portfolio"] $ \option -> do
           run <- hw home ["setconfig", option, "1"] []
           runExit run `shouldBe` ExitFailure 1
-          runErr run `shouldSatisfy` Text.isInfixOf ("Invalid option `" <> Text.pack option <> "'")
+          runErr run `shouldSatisfy` Text.isInfixOf ("Error: " <> Text.pack option <> " is not an option of hw setconfig\n")
         configKeysOf home `shouldReturn` earlier
 
 {- Showing the defaults -}
@@ -2299,7 +2299,7 @@ showConfigSpec =
         newTestPortfolio home
         run <- hw home ["showconfig", "--unit", "sat"] []
         runExit run `shouldBe` ExitFailure 1
-        runErr run `shouldSatisfy` Text.isInfixOf "Invalid argument `sat'"
+        runErr run `shouldSatisfy` Text.isInfixOf "Error: \"sat\" is one argument too many: hw showconfig takes no argument\n"
 
     it "leave the configuration file as it was" $
       withHome $ \home -> do

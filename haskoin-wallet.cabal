@@ -98,6 +98,7 @@ library
       Haskoin.Wallet.Cli.Parser.Options
       Haskoin.Wallet.Cli.Parser.Payment
       Haskoin.Wallet.Cli.Parser.Portfolio
+      Haskoin.Wallet.Cli.Parser.Refusal
       Haskoin.Wallet.Cli.Parser.Report
       Haskoin.Wallet.Cli.Parser.Run
       Haskoin.Wallet.Cli.Parser.Send

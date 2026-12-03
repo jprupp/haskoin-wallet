@@ -37,6 +37,9 @@ spec = do
       optionsTyped ["receive", "--network", "bch", "--type", "bip44"] `shouldBe` Typed Nothing (Just bch) (Just Bip44)
       optionsTyped ["receive", "-n", "bch", "-t", "bip84"] `shouldBe` Typed Nothing (Just bch) (Just Bip84)
 
+    it "name the network typed in capitals, as the command reads it" $
+      optionsTyped ["receive", "--network", "BCH"] `shouldBe` Typed Nothing (Just bch) Nothing
+
     it "name all three together, whatever their order" $
       optionsTyped ["receive", "-t", "bip84", "--network", "bch", "--wallet", "2"] `shouldBe` Typed (Just 2) (Just bch) (Just Bip84)
 

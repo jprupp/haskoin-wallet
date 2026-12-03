@@ -81,7 +81,7 @@ where
 
 import Control.Monad (forM)
 import Control.Monad.Except (ExceptT, runExceptT)
-import Data.Char (isDigit, isHexDigit)
+import Data.Char (isDigit, isHexDigit, toLower)
 import Data.Either (fromRight, rights)
 import Data.Function (on)
 import Data.List (isPrefixOf, nub, nubBy, stripPrefix)
@@ -188,11 +188,12 @@ typedOptions = do
 -- Words after -- are arguments.
 -- bash breaks --wallet=N into words, which 'completionParts' joins again;
 -- zsh and fish pass it whole. A value that does not read is as no option.
+-- A network reads in capitals too, as the command reads it.
 optionsTyped :: [String] -> Typed
 optionsTyped typed =
   Typed
     { typedWallet = typedIndex "wallet" =<< valueOf "--wallet" Nothing,
-      typedNetwork = netByName =<< valueOf "--network" (Just "-n"),
+      typedNetwork = netByName . map toLower =<< valueOf "--network" (Just "-n"),
       typedKind = kindNamed . cs =<< valueOf "--type" (Just "-t")
     }
   where

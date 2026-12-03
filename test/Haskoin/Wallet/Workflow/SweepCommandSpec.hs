@@ -597,7 +597,7 @@ notSignedSpec = do
         withChain oldKeyChain $ \home _ -> do
           withFirstAddress home
           run <- hw home (["sweep", option, value] <> plain) []
-          run `shouldSatisfy` printed ("Invalid option `" <> Text.pack option <> "'")
+          run `shouldSatisfy` printed (Text.pack option <> " is not an option of hw sweep")
 
 {- A sweep that was signed and not sent -}
 

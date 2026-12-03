@@ -58,6 +58,7 @@ module Haskoin.Wallet.Cli.Parser.Options
 where
 
 import Control.Applicative (Alternative (..), optional)
+import Data.Char (toLower)
 import Data.List (intercalate, stripPrefix)
 import Data.Maybe (fromMaybe)
 import Data.String.Conversions (cs)
@@ -124,9 +125,10 @@ networkOptionSaying said =
       <> completer (listIOCompleter shownNetworkNames)
       <> help said
 
--- | The network of a name typed, or the names a network has
+-- | The network of a name typed, or the names a network has. Capitals
+-- count as small letters, as in a unit: --network BTC is btc.
 readNetwork :: String -> Either String Network
-readNetwork typed = maybe (Left ("Invalid network name. Select one of the following: " <> everyNetwork)) Right (netByName typed)
+readNetwork typed = maybe (Left ("Invalid network name. Select one of the following: " <> everyNetwork)) Right (netByName (map toLower typed))
 
 -- | The names of every network of a portfolio, as the help of
 -- --show-network lists them. It is the one place of the help that names

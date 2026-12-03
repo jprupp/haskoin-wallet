@@ -7,6 +7,7 @@
 -- | The help of the program and of its commands, and the report of a
 -- command line that cannot be parsed, laid out from the specifications of
 -- "Haskoin.Wallet.Cli.Parser.Args" and styled with "Haskoin.Wallet.Cli.Style".
+-- "Haskoin.Wallet.Cli.Parser.Refusal" says why a command line is refused.
 --
 -- Each thing the user may type has one look wherever it appears: a
 -- command, an option, a metavar. The help finds them in its own text too,
@@ -32,6 +33,7 @@ module Haskoin.Wallet.Cli.Parser.Help
   )
 where
 
+import Control.Monad (guard)
 import Data.Char (isSpace)
 import Data.List (isPrefixOf, isSuffixOf, nub)
 import Data.List.Split (splitWhen)
@@ -40,6 +42,7 @@ import Data.Maybe (catMaybes, fromMaybe, isNothing, mapMaybe)
 import qualified Data.Set as Set
 import qualified Data.Text as Text
 import Haskoin.Wallet.Cli.Parser.Args
+import Haskoin.Wallet.Cli.Parser.Refusal (Refusal, refusalSentence, refusalSuggestions)
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Logo (nameBits)
 import qualified Options.Applicative.Help.Chunk as O
@@ -130,25 +133,36 @@ commandHelp program command =
             ]
         ]
 
--- | The report of a command line optparse-applicative could not parse:
--- what is wrong, as it says it, its suggestions, the usage of the command
--- named, or of the program when none was, and where to read more
-usageError :: O.ParserHelp -> Program cmd opts -> Maybe (CommandSpec cmd) -> Doc Style
-usageError parserHelp program command =
+-- | The report of a command line that cannot be parsed: why hw refuses
+-- it, what the user may have meant, the usage of the command named, or of
+-- the program when none was, and where to read more
+usageError :: Refusal -> Program cmd opts -> Maybe (CommandSpec cmd) -> Doc Style
+usageError refusal program command =
   sections
-    [ fmap (errorDoc . Text.pack . plainText) (O.unChunk (O.helpError parserHelp)),
-      fmap (vcat . map (literalLine known) . lines . plainText) (O.unChunk (O.helpSuggestions parserHelp)),
+    [ errorDoc (Text.pack sentence) <$ guard (not (null sentence)),
+      suggested known (refusalSuggestions refusal),
       Just (maybe (programUsage program) (commandUsage program) command),
       Just (annotate Muted (fillSep (map pretty (words "Type") <> [typed] <> map pretty (words readMore))))
     ]
   where
     known = knownWords program
+    sentence = refusalSentence refusal
     typed = case command of
       Just c -> pretty program.name <+> commandName c <+> annotate Option "--help"
       Nothing -> pretty program.name <+> annotate Option "--help"
     readMore = case command of
       Just c -> "for the help of " <> c.name <> "."
       Nothing -> "for the list of commands."
+
+-- | What the user may have meant, each on a line of its own, styled as
+-- the help styles a command or an option. Nothing without a suggestion.
+suggested :: KnownWords -> [String] -> Maybe (Doc Style)
+suggested known = \case
+  [] -> Nothing
+  [one] -> Just (vcat ["Did you mean this?", offered one])
+  several -> Just (vcat ("Did you mean one of these?" : map offered several))
+  where
+    offered = indent 4 . styledWord known
 
 -- | What optparse-applicative says is wrong with a command line it could
 -- not parse, as one line of plain text: empty when it says nothing

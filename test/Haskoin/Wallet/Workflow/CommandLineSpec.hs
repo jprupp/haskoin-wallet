@@ -303,6 +303,13 @@ commandLineSpec = do
         runExit run `shouldBe` ExitSuccess
         runOut run `shouldSatisfy` Text.isInfixOf "Usage: hw sync"
 
+    -- Before, hw txs -vh listed the transactions and showed no help
+    it "of a command is shown with -h among flags typed as one word, and hw exits with success" $
+      withHome $ \home -> do
+        run <- hw home ["txs", "-vh"] []
+        (runExit run, runErr run) `shouldBe` (ExitSuccess, "")
+        runOut run `shouldSatisfy` Text.isPrefixOf "List the transactions of a portfolio\n\nUsage: hw txs "
+
     it "of a command is shown when it is typed alone and needs arguments, as a failure" $
       withHome $ \home -> do
         run <- hw home ["preparetx"] []
@@ -328,7 +335,7 @@ commandLineSpec = do
       withHome $ \home -> do
         run <- hw home ["nosuch", "--help"] []
         runExit run `shouldBe` ExitFailure 1
-        runErr run `shouldSatisfy` Text.isInfixOf "Error: Invalid argument `nosuch'"
+        runErr run `shouldSatisfy` Text.isInfixOf "Error: \"nosuch\" is not a command of hw\n"
 
     -- Typing hw alone asks what hw does: it is no mistake, and the help
     -- is the answer, where hw | less finds it
@@ -376,34 +383,47 @@ commandLineSpec = do
       withHome $ \home -> do
         run <- hw home ["sync", "--version"] []
         runExit run `shouldBe` ExitFailure 1
-        runErr run `shouldSatisfy` Text.isInfixOf "Invalid option `--version'"
+        runErr run `shouldSatisfy` Text.isInfixOf "Error: --version goes alone, without a command: hw --version\n"
 
     -- txs needs no argument: the help of txs would hide the reason
     it "is refused before a command as after it" $
       withHome $ \home -> do
         run <- hw home ["--version", "txs"] []
         runExit run `shouldBe` ExitFailure 1
-        runErr run `shouldSatisfy` Text.isInfixOf "Error: Invalid option `--version'"
+        runErr run `shouldSatisfy` Text.isInfixOf "Error: --version goes alone, without a command: hw --version\n"
 
     -- The user corrects the first wrong word first
     it "leaves the refusal to the first option that is wrong, when it follows that option after a command" $
       withHome $ \home -> do
         run <- hw home ["txs", "--bogus", "--version"] []
         runExit run `shouldBe` ExitFailure 1
-        runErr run `shouldSatisfy` Text.isInfixOf "Error: Invalid option `--bogus'"
+        runErr run `shouldSatisfy` Text.isInfixOf "Error: --bogus is not an option of hw txs\n"
 
   describe "A command line hw cannot parse" $ do
-    it "names --tabular when it follows --verbose in txs, since the two are a choice" $
+    it "names --verbose and --tabular in txs as two options that cannot go together, since the two are a choice" $
       withHome $ \home -> do
         run <- hw home ["txs", "--verbose", "--tabular"] []
         runExit run `shouldBe` ExitFailure 1
-        runErr run `shouldSatisfy` Text.isInfixOf "Invalid option `--tabular'"
+        runErr run `shouldSatisfy` Text.isPrefixOf "Error: --verbose and --tabular cannot go together\n\nUsage: hw txs "
 
-    it "names --csv when it follows --tabular in txs, since the screen and the file are a choice" $
+    it "names --tabular and --csv in txs as two options that cannot go together, since the screen and the file are a choice" $
       withHome $ \home -> do
         run <- hw home ["txs", "--tabular", "--csv", home </> "txs.csv"] []
         runExit run `shouldBe` ExitFailure 1
-        runErr run `shouldSatisfy` Text.isInfixOf "Invalid option `--csv'"
+        runErr run `shouldSatisfy` Text.isPrefixOf "Error: --tabular and --csv cannot go together\n"
+
+    it "says that an option was given twice, and does not call it invalid" $
+      withHome $ \home -> do
+        run <- hw home ["txs", "--max", "1", "--max", "2"] []
+        runExit run `shouldBe` ExitFailure 1
+        runErr run `shouldSatisfy` Text.isPrefixOf "Error: --max was given twice\n"
+
+    -- balances is typed alone, and its help would hide the reason
+    it "says that an option of every command was given twice before a command typed alone" $
+      withHome $ \home -> do
+        run <- hw home ["--unit", "sat", "--unit", "bit", "balances"] []
+        runExit run `shouldBe` ExitFailure 1
+        runErr run `shouldSatisfy` Text.isPrefixOf "Error: --unit was given twice\n\nUsage: hw balances "
 
     -- The option read -1 as its value: -- would not make it a number of rows
     it "does not say so of a value that starts with a dash and that its option refuses" $
@@ -418,7 +438,7 @@ commandLineSpec = do
       withHome $ \home -> do
         run <- hw home ["signmsg", textOf (externalAddr 0), "-1 btc to Bob"] []
         runExit run `shouldBe` ExitFailure 1
-        unwrapped (runErr run) `shouldSatisfy` Text.isInfixOf "Error: Invalid option `-1 btc to Bob'. To give an argument that starts with a dash, put -- before it, and the options before --"
+        unwrapped (runErr run) `shouldSatisfy` Text.isInfixOf "Error: \"-1 btc to Bob\" starts with a dash, so it is read as an option. To give an argument that starts with a dash, put -- before it, and the options before --"
 
     -- A mistyped option is no argument to put after --
     it "says nothing of -- for a word that an option could be" $
@@ -430,8 +450,60 @@ commandLineSpec = do
       withHome $ \home -> do
         run <- hw home ["preparetxx"] []
         runExit run `shouldBe` ExitFailure 1
-        runErr run `shouldSatisfy` Text.isInfixOf "Invalid argument `preparetxx'"
-        runErr run `shouldSatisfy` Text.isInfixOf "Did you mean this?\n    preparetx"
+        runErr run `shouldSatisfy` Text.isPrefixOf "Error: \"preparetxx\" is not a command of hw\n\nDid you mean this?\n    preparetx\n\nUsage: hw COMMAND "
+
+    -- Before, -u, -j and -h were offered among the commands, and tag,
+    -- which shares one letter with tx
+    it "suggests commands alone for a mistyped command, and no option" $
+      withHome $ \home -> do
+        run <- hw home ["tx"] []
+        runErr run `shouldSatisfy` Text.isPrefixOf "Error: \"tx\" is not a command of hw\n\nDid you mean this?\n    txs\n\nUsage: "
+
+    -- Before, newcontact alone was offered: the opposite command
+    it "suggests first the command that the word shortens: deletecontact for delcontact, before newcontact" $
+      withHome $ \home -> do
+        run <- hw home ["delcontact", "LANDLORD"] []
+        runErr run `shouldSatisfy` Text.isInfixOf "\n\nDid you mean one of these?\n    deletecontact\n    newcontact\n\nUsage: "
+
+    it "suggests the nearest command first: sync before send for sinc" $
+      withHome $ \home -> do
+        run <- hw home ["sinc"] []
+        runErr run `shouldSatisfy` Text.isInfixOf "\n\nDid you mean one of these?\n    sync\n    send\n\nUsage: "
+
+    it "suggests every command that starts with the word: the three that sign for sign" $
+      withHome $ \home -> do
+        run <- hw home ["sign"] []
+        runErr run `shouldSatisfy` Text.isInfixOf "\n\nDid you mean one of these?\n    signtx\n    signmsg\n    signsweep\n\nUsage: "
+
+    it "suggests --help for help typed as a command" $
+      withHome $ \home -> do
+        run <- hw home ["help"] []
+        runExit run `shouldBe` ExitFailure 1
+        runErr run `shouldSatisfy` Text.isPrefixOf "Error: \"help\" is not a command of hw\n\nDid you mean this?\n    --help\n\nUsage: "
+
+    it "suggests a command for its name typed in capitals" $
+      withHome $ \home -> do
+        run <- hw home ["TXS"] []
+        runErr run `shouldSatisfy` Text.isPrefixOf "Error: \"TXS\" is not a command of hw\n\nDid you mean this?\n    txs\n\nUsage: "
+
+    it "suggests no command for a word that is close to none" $
+      withHome $ \home -> do
+        run <- hw home ["frobnicate"] []
+        runErr run `shouldSatisfy` Text.isPrefixOf "Error: \"frobnicate\" is not a command of hw\n\nUsage: "
+
+    it "suggests the option of the command that a mistyped option is closest to" $
+      withHome $ \home ->
+        forM_ [(["sync", "--ful"], "--ful", "sync", "--full"), (["portfolios", "--tabluar"], "--tabluar", "portfolios", "--tabular"), (["recover", "--portfoliogap", "3"], "--portfoliogap", "recover", "--portfolio-gap")] $
+          \(typed, option, command, meant) -> do
+            run <- hw home typed []
+            runExit run `shouldBe` ExitFailure 1
+            runErr run `shouldSatisfy` Text.isPrefixOf ("Error: " <> option <> " is not an option of hw " <> command <> "\n\nDid you mean this?\n    " <> meant <> "\n\nUsage: hw " <> command <> " ")
+
+    -- --full is an option of sync
+    it "suggests no option of another command" $
+      withHome $ \home -> do
+        run <- hw home ["txs", "--ful"] []
+        runErr run `shouldSatisfy` Text.isPrefixOf "Error: --ful is not an option of hw txs\n\nUsage: "
 
     it "says what is wrong with the value of an option, then the usage of the command" $
       withHome $ \home -> do
@@ -500,7 +572,7 @@ commandLineSpec = do
       withHome $ \home -> do
         run <- hw home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--new-change"] []
         runExit run `shouldBe` ExitFailure 1
-        runErr run `shouldSatisfy` Text.isInfixOf "Invalid option `--new-change'"
+        runErr run `shouldSatisfy` Text.isInfixOf "Error: --new-change is not an option of hw preparetx\n"
 
     -- recover searches every network
     it "refuses --network for recover, and --account-gap, which --portfolio-gap replaces" $
@@ -508,7 +580,7 @@ commandLineSpec = do
         forM_ [("--network", "btc"), ("--account-gap", "2")] $ \(option, value) -> do
           run <- hw home ["recover", option, value] []
           runExit run `shouldBe` ExitFailure 1
-          runErr run `shouldSatisfy` Text.isInfixOf ("Invalid option `" <> Text.pack option <> "'")
+          runErr run `shouldSatisfy` Text.isInfixOf ("Error: " <> Text.pack option <> " is not an option of hw recover\n")
 
   describe "The completion the shell asks for" $ do
     it "offers an option of every command after the command" $
@@ -1720,7 +1792,7 @@ refusesOptions home options commands =
   forM_ commands $ \command -> forM_ options $ \option -> do
     run <- hw home [command, option, "1"] []
     (command, option, runExit run) `shouldBe` (command, option, ExitFailure 1)
-    (command, option, Text.isInfixOf ("Invalid option `" <> Text.pack option <> "'") (runErr run)) `shouldBe` (command, option, True)
+    (command, option, Text.isInfixOf (Text.pack ("Error: " <> option <> " is not an option of hw " <> command <> "\n")) (runErr run)) `shouldBe` (command, option, True)
 
 -- A command given a private key in the place of something else, and the
 -- refusal it prints
@@ -1736,7 +1808,7 @@ keyMistakes =
     ("lockcoin, as the coin", ["lockcoin", key <> ":0"], "The coin (a private key, not shown):0 is not valid"),
     ("preparesweep --coin", ["preparesweep", "--coin", key <> ":0", "--sweep-to", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "--fee-rate", "10"], "option --coin: The coin (a private key, not shown):0 is not valid"),
     ("addresses --after, in a listing", ["addresses", "--after", key], "(a private key, not shown) is not an address: --after takes the address of a row of the listing"),
-    ("a command line with the key alone", [key], "Invalid argument `(a private key, not shown)'")
+    ("a command line with the key alone", [key], "\"(a private key, not shown)\" is not a command of hw")
   ]
   where
     key = "KwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98617"

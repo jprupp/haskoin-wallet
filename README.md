@@ -464,8 +464,51 @@ wallet never gave out. See [`show`](#hw-show).
 `hw` is [set up](#set-up-hw), `hw` alone lists the commands too, as
 `hw --help` does. `hw --version` shows the version of `hw` and of its
 database format. It goes alone: with a command, before it or after it, `hw`
-refuses it with ``Invalid option `--version'``. A word that names no command is
-refused with `--help` too, as without it.
+refuses it, and says so. A word that names no command is refused with `--help`
+too, as without it.
+
+**A command line that `hw` cannot read.** `hw` then says why, shows the usage
+line of the command, and exits with 1. It says which word is not a command or
+not an option, which option was given twice, and which two options cannot go
+together. For a mistyped command or option, it offers the closest ones: first
+those that the word shortens, then those that differ by a letter or two.
+
+```console
+$ hw delcontact 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj
+Error: "delcontact" is not a command of hw
+
+Did you mean one of these?
+    deletecontact
+    newcontact
+
+Usage: hw COMMAND [-u|--unit UNIT] [-j|--json] [--no-pager]
+       hw COMMAND --help
+       hw --version
+
+Type hw --help for the list of commands.
+$ hw sync --ful
+Error: --ful is not an option of hw sync
+
+Did you mean this?
+    --full
+
+Usage: hw sync [-n|--network NETWORK] [--full] [--new-chain]
+
+Type hw sync --help for the help of sync.
+$ hw txs --verbose --tabular
+Error: --verbose and --tabular cannot go together
+
+Usage: hw txs [-n|--network NETWORK] [--tag TAG]... [--address-tag TAG]...
+              [--untagged]
+              [--compact | (-v|--verbose) | --tabular | --csv FILENAME]
+              [--after TXID] [--max INT] [--reverse | --no-reverse]
+
+Type hw txs --help for the help of txs.
+```
+
+An option of a command goes after the command: `hw sync --full`, not
+`hw --full sync`. A value of several words goes between quotes, or `hw` reads
+each word as an argument.
 
 Two colours in the list name the commands that ask for a mnemonic or private
 keys:
@@ -685,6 +728,9 @@ hw receive                                  # the active portfolio, on btc, bip4
 hw receive --type bip84                     # the same portfolio, a native SegWit address
 hw receive --network bch                    # the same portfolio, on Bitcoin Cash
 ```
+
+The name of a network may be typed in capitals: `--network BTC` is
+`--network btc`.
 
 [`setconfig`](#hw-setconfig) writes the defaults to the configuration file,
 so that you do not have to edit it:

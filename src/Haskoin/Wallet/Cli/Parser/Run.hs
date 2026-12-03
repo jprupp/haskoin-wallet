@@ -2,7 +2,9 @@
 
 -- | Running the command line of a program: show its help when asked, or
 -- have optparse-applicative parse the arguments, and report what is wrong
--- with them. The help is shown before anything is parsed. -h or --help
+-- with them. The parser says only which word it cannot place, and hw
+-- says why in its own words ("Haskoin.Wallet.Cli.Parser.Refusal"). The
+-- help is shown before anything is parsed. -h or --help
 -- anywhere before a -- shows the help of the command named first, or of
 -- the program when none is. A command line without arguments shows the
 -- help of the program too: whoever types the name alone asks what the
@@ -22,6 +24,9 @@ module Haskoin.Wallet.Cli.Parser.Run
   ( runProgram,
     Request (..),
     requestOf,
+    Parsed (..),
+    parseArguments,
+    refusalOfArguments,
     pagerOff,
     commandWord,
     commandNamed,
@@ -30,16 +35,18 @@ module Haskoin.Wallet.Cli.Parser.Run
 where
 
 import Control.Applicative (empty, (<|>))
-import Data.Char (isAlpha, isSpace)
 import Data.List (find, isPrefixOf, isSuffixOf, nubBy, stripPrefix)
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Haskoin.Wallet.Cli.Pager (Paged (..), Shown (..), pagerCommand, withPager)
 import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Completion
 import Haskoin.Wallet.Cli.Parser.Help
+import Haskoin.Wallet.Cli.Parser.Refusal (ParserSaid (..), Refusal, refusalOf)
 import Haskoin.Wallet.Cli.Style (Output, Style, outputOf, putDoc)
 import qualified Options.Applicative as O
-import Options.Applicative.Help (stringChunk)
+import qualified Options.Applicative.BashCompletion as O (bashCompletionParser)
+import qualified Options.Applicative.Common as O (runParserInfo)
+import qualified Options.Applicative.Internal as O (runP)
 import Prettyprinter (Doc, pretty)
 import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitSuccess, exitWith)
@@ -69,25 +76,23 @@ runProgram program = do
       Nothing -> programHelp output program
 
     parse args =
-      case O.execParserPure parserPrefs (programInfo program) parsedArgs of
-        O.Success result -> return result
+      case parseArguments program parsedArgs of
+        Parsed result -> return result
+        HelpAsked -> leaveWithHelp args stdout ExitSuccess (helpOf (commandWord (programValueOptions program) args))
         -- The shell asked what completes a word, or for the script of zsh
         -- or fish: optparse-applicative answers, and hw leaves
-        O.CompletionInvoked completion -> do
+        Completion completion -> do
           answer <- O.execCompletion completion =<< getProgName
           putStr (if scriptRequest then answer else unlines (map offered (offeredOnce (lines answer))))
           exitSuccess
-        O.Failure failure -> do
-          let (parserHelp, code, _) = O.execFailure failure program.name
-              command = commandWord (programValueOptions program) args >>= commandNamed program
-          case command of
-            -- As optparse-applicative did: a command typed alone that
-            -- needs arguments gets its help, as a failure. A command
-            -- typed alone that fails for another reason, as the value of
-            -- an option before it, gets that reason: hw --unit eur txs
-            -- printed the help of txs, with no word of the unit.
-            Just c | typedAlone c args && lacksArguments parserHelp -> leaveWithHelp args stderr code (const (commandHelp program c))
-            _ -> leave stderr code (const (usageError (explained args command parserHelp) program command))
+        Unparsed said -> case (said, namedCommand program args) of
+          -- As optparse-applicative did: a command typed alone that
+          -- needs arguments gets its help, as a failure. A command
+          -- typed alone that fails for another reason, as the value of
+          -- an option before it, gets that reason: hw --unit eur txs
+          -- printed the help of txs, with no word of the unit.
+          (Missing _, Just c) | typedAlone c args -> leaveWithHelp args stderr (ExitFailure 1) (const (commandHelp program c))
+          (_, command) -> leave stderr (ExitFailure 1) (const (usageError (refusalOf program command args said) program command))
       where
         (parsedArgs, valueOption) = completionRequest program args
         scriptRequest = any ("-completion-script" `isSuffixOf`) args
@@ -99,36 +104,6 @@ runProgram program = do
         offered word = valueOption <> (if enrichedRequest args then word else escapedForBash (afterKept word))
         kept = keptByBash args
         afterKept word = fromMaybe word (stripPrefix kept word)
-
-    -- What the parser says, with what it leaves out. --version goes
-    -- alone, and no parser of optparse-applicative knows it. After a
-    -- command, it refuses the option by its name. Before the command, it
-    -- names the command as the invalid argument instead, a command the
-    -- user typed right: hw names the option there too.
-    --
-    -- An argument that starts with a dash, as a message to sign, is
-    -- refused as an invalid option. When no option can be the word, the
-    -- refusal says how to give it: after --, which ends the options.
-    --
-    -- A --version after the command is left to the parser, which names
-    -- the first option it refuses: hw txs --bogus --version is refused
-    -- for --bogus.
-    explained :: [String] -> Maybe (CommandSpec cmd) -> O.ParserHelp -> O.ParserHelp
-    explained args command parserHelp
-      | "--version" `elem` beforeCommand = parserHelp {O.helpError = stringChunk "Invalid option `--version'"}
-      | any refusedAsOption (filter noOptionCanBe options) = parserHelp {O.helpError = O.helpError parserHelp <> stringChunk dashedArgument}
-      | otherwise = parserHelp
-      where
-        options = takeWhile (/= "--") args
-        beforeCommand = maybe [] (\c -> takeWhile (/= c.name) options) command
-        -- Not a value that its option refuses, as the -1 of --max -1:
-        -- that value is read, and -- is no way to give it
-        refusedAsOption word = parserErrorText parserHelp == "Invalid option `" <> word <> "'"
-
-    -- The parser failed for the arguments that the command needs
-    lacksArguments = ("Missing:" `isPrefixOf`) . parserErrorText
-
-    dashedArgument = ". To give an argument that starts with a dash, put -- before it, and the options before --"
 
     -- The command is the last word, and only options of the program come
     -- before it: hw --version txs failed for its --version, and got the
@@ -159,6 +134,63 @@ offeredOnce :: [String] -> [String]
 offeredOnce = nubBy (\one other -> wordOf one == wordOf other)
   where
     wordOf = takeWhile (/= '\t')
+
+-- | What optparse-applicative makes of the arguments
+data Parsed a
+  = -- | What the arguments say
+    Parsed a
+  | -- | A request for help that 'requestOf' does not see: -h among flags
+    -- typed as one word, as -vh
+    HelpAsked
+  | -- | A request of the shell for what completes a word
+    Completion O.CompletionResult
+  | -- | A command line it cannot parse, and what it says of it
+    Unparsed ParserSaid
+
+-- | Have optparse-applicative parse the arguments of the program: pure,
+-- so that a test reads a command line as hw does.
+--
+-- It is @execParserPure@ of the library, which gives a failure as a text
+-- laid out. Here the failure is kept as the parser holds it, so that the
+-- refusal of hw rests on which word the parser could not place, and not
+-- on the wording of a text of the library.
+parseArguments :: Program cmd opts -> [String] -> Parsed (cmd, opts)
+parseArguments program args =
+  case O.runP (O.runParserInfo withCompletion args) parserPrefs of
+    (Right (Right (helpTyped, result)), _) -> if helpTyped then HelpAsked else Parsed result
+    (Right (Left completion), _) -> Completion completion
+    (Left failure, context) -> Unparsed (said failure context)
+  where
+    info = programInfo program
+    withCompletion = info {O.infoParser = (Left <$> O.bashCompletionParser info parserPrefs) <|> (Right <$> O.infoParser info)}
+    said failure context = case failure of
+      O.UnexpectedError word _
+        | "-" `isPrefixOf` word, word /= "-", refusedBeforeDashes -> UnexpectedOption word
+        | otherwise -> UnexpectedArgument word
+      O.ExpectsArgError typed -> LacksValue typed
+      O.MissingError _ _ -> Missing text
+      _ -> Said text
+      where
+        -- What the parser lists as missing, and what the reader of a
+        -- value refuses, are laid out by the library alone
+        (parserHelp, _, _) = O.execFailure (O.parserFailure parserPrefs info failure context) program.name
+        text = parserErrorText parserHelp
+    -- After --, a word is an argument, whatever it starts with. The
+    -- parser stops at the first word it cannot place. So the word is
+    -- before the -- when the words before it are refused for a word too.
+    refusedBeforeDashes = case break (== "--") args of
+      (_, []) -> True
+      (before, _) -> case O.runP (O.runParserInfo withCompletion before) parserPrefs of
+        (Left (O.UnexpectedError _ _), _) -> True
+        _ -> False
+
+-- | Why hw refuses the arguments, from what the parser says of them
+refusalOfArguments :: Program cmd opts -> [String] -> ParserSaid -> Refusal
+refusalOfArguments program args = refusalOf program (namedCommand program args) args
+
+-- | The command the arguments name, when they name one
+namedCommand :: Program cmd opts -> [String] -> Maybe (CommandSpec cmd)
+namedCommand program args = commandWord (programValueOptions program) args >>= commandNamed program
 
 -- | Print the document on the handle, styled or plain as the handle
 -- takes it, and leave with the code. The document may differ between the
@@ -269,11 +301,13 @@ valueNames program command = [name | row <- rows, Just _ <- [row.valueName], nam
   where
     rows = program.globals.rows <> maybe [] (.args.rows) command
 
--- | The command named by the arguments: the first word before -- that is
--- neither an option nor the value of one of the options that take one
+-- | The command named by the arguments: the first word that is neither an
+-- option nor the value of one of the options that take one. After --, no
+-- word is an option, so the first one is the command, as for the parser.
 commandWord :: [String] -> [String] -> Maybe String
-commandWord valueOptions = go . takeWhile (/= "--")
+commandWord valueOptions = go
   where
+    go ("--" : rest) = listToMaybe rest
     go (opt : _ : rest) | opt `elem` valueOptions = go rest
     go (word : rest)
       | "-" `isPrefixOf` word = go rest
@@ -287,19 +321,6 @@ commandNamed program word = find ((== word) . (.name)) (concatMap (.commands) pr
 -- | The options of the program that take a value: the word after them
 programValueOptions :: Program cmd opts -> [String]
 programValueOptions program = [nameText n | row <- program.globals.rows, Just _ <- [row.valueName], n <- row.names]
-
--- | Whether a word starts with a dash and no option can be it: every
--- option is a dash and a letter, or two dashes and a letter, and a word
--- that holds a space is a value. So "-1 btc to Bob" and "- I agree" are
--- values, but "-hello" could be the option -h with its value.
-noOptionCanBe :: String -> Bool
-noOptionCanBe word = case word of
-  '-' : '-' : c : _ -> not (isAlpha c) || hasSpaceBeforeValue
-  '-' : c : _ -> not (isAlpha c) || any isSpace word
-  _ -> False
-  where
-    -- --label=two words is an option and its value
-    hasSpaceBeforeValue = any isSpace (takeWhile (/= '=') word)
 
 -- | Whether the words are options that go with any command, each with its
 -- value when it takes one, typed apart or against it, and nothing else:
@@ -334,19 +355,21 @@ parserPrefs = O.prefs O.subparserInline
 -- | The parser optparse-applicative runs: the command, by its name, and
 -- the options that go with any command, before or after it.
 --
--- It also knows -h, --help and --version, only so that the shell
--- completes them. 'requestOf' finds them before anything is parsed. They
--- are hidden, so that no error of the parser names them.
-programInfo :: Program cmd opts -> O.ParserInfo (cmd, opts)
+-- It also knows -h, --help and --version, so that the shell completes
+-- them. 'requestOf' finds them before anything is parsed. They are
+-- hidden, so that no error of the parser names them. The result says
+-- first whether the parser read -h all the same.
+programInfo :: Program cmd opts -> O.ParserInfo (Bool, (cmd, opts))
 programInfo program = O.info (run <|> versionAlone) mempty
   where
-    run = (,) <$> commands <*> program.globals.parser <* helpFlag
+    run = (\command options helpTyped -> (helpTyped, (command, options))) <$> commands <*> program.globals.parser <*> helpFlag
     commands =
       O.subparser $
         mconcat [O.command c.name (O.info c.args.parser mempty) | group <- program.groups, c <- group.commands]
           <> O.metavar program.commandUsage
-    -- Never read: -h and --help before -- are found first, and after --
-    -- they are arguments
+    -- -h and --help before -- are found first, and after -- they are
+    -- arguments. What is left is -h among flags typed as one word, as in
+    -- hw txs -vh, which ran txs and showed no help.
     helpFlag = O.switch (O.short 'h' <> O.long "help" <> O.hidden)
     -- An alternative to the command and the other options. The parser
     -- drops it once one of them is typed, so the shell completes

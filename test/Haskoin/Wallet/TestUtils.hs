@@ -51,9 +51,8 @@ import Haskoin.Wallet.Store
 import Haskoin.Wallet.Sync (ScanQuestion, SyncRes (..), Watcher (Watcher))
 import Haskoin.Wallet.Sync.Status (Status, Step, noStatus)
 import Haskoin.Wallet.Cli.Parser (Command, program)
-import qualified Options.Applicative as O
-import Haskoin.Wallet.Cli.Parser.Args (Args (..), CommandSpec (..))
-import Haskoin.Wallet.Cli.Parser.Run (commandNamed)
+import Haskoin.Wallet.Cli.Parser.Refusal (refusalSentence)
+import Haskoin.Wallet.Cli.Parser.Run (Parsed (..), parseArguments, refusalOfArguments)
 import Haskoin.Wallet.Cli.Response (AccountCounts (..), BackupFiles (..), Group (..), Response (..))
 import Haskoin.Wallet.Export.Sheet (Cell (..), Sheet (..))
 import Haskoin.Wallet.Cli.Style (Style, renderPlain)
@@ -324,19 +323,15 @@ storedVersions = do
   rows <- rawSql "select version, typeof(version) from d_b_version" []
   return [(value, storageClass) | (Single value, Single storageClass) <- rows]
 
--- | What the command line reads from the words typed after hw: the command
--- the first word names, with its options, or the first line of why the
--- words are refused, as hw prints it after "Error: "
+-- | What the command line reads from the words typed after hw: the
+-- command, with its options, or why the words are refused, as hw prints
+-- it after "Error: "
 parsedLine :: [String] -> Either String Command
-parsedLine [] = Left "No command"
-parsedLine (name : rest) =
-  case commandNamed program name of
-    Nothing -> Left ("hw has no command " <> name)
-    Just command ->
-      case O.execParserPure O.defaultPrefs (O.info command.args.parser mempty) rest of
-        O.Success parsed -> Right parsed
-        O.Failure failure -> Left (takeWhile (/= '\n') (fst (O.renderFailure failure "hw")))
-        O.CompletionInvoked _ -> Left "A request of the shell"
+parsedLine typed = case parseArguments program typed of
+  Parsed (command, _) -> Right command
+  Unparsed said -> Left (refusalSentence (refusalOfArguments program typed said))
+  Completion _ -> Left "A request of the shell"
+  HelpAsked -> Left "A request for help"
 
 -- | Portfolio 0 of a seed, whole, as newportfolio creates it, with the
 -- wallet of the seed: both are created when the database does not have

@@ -11,7 +11,7 @@ module Haskoin.Wallet.Cli.ParserSpec (spec) where
 import Data.Either (isLeft, isRight)
 import Data.Maybe (isJust)
 import Data.Time (fromGregorian)
-import Haskoin (bch, btc, txHashToHex)
+import Haskoin (bch, bchTest4, btc, txHashToHex)
 import Haskoin.Wallet.Cli.Listing (ListingOrder (..), Paging (..))
 import Haskoin.Wallet.Database.Tag (TagFilter (..), TxTagFilter (..), noTxTagFilter)
 import Haskoin.Wallet.Cli.Parser
@@ -158,7 +158,7 @@ spec = do
 
     -- The argument and --portfolio are one value, given once
     it "refuse switch with both a portfolio as its argument and --portfolio" $
-      parsedLine ["switch", "1", "--portfolio", "2"] `shouldBe` Left "Invalid option `--portfolio'"
+      parsedLine ["switch", "1", "--portfolio", "2"] `shouldBe` Left "--portfolio and the argument PORTFOLIO cannot go together"
 
     it "refuse a portfolio of switch that is neither an index nor a name" $
       parsedLine ["switch", "one"] `shouldBe` Left "The portfolio one is not an index, such as 0, or a name, such as portfolio0"
@@ -196,7 +196,7 @@ spec = do
         `shouldBe` Left "The portfolio 18446744073709551617 is too large: the index of a portfolio is below 2147483648, which is 2^31"
 
     it "leave out --account, which the active portfolio replaces" $
-      parsedLine ["receive", "--account", "main"] `shouldBe` Left "Invalid option `--account'"
+      parsedLine ["receive", "--account", "main"] `shouldBe` Left "--account is not an option of hw receive"
 
     -- switch takes portfolio0 of the wallet then ('switchTo')
     it "make switch take --wallet alone, without a portfolio" $
@@ -459,7 +459,7 @@ spec = do
         other -> expectationFailure ("Not a verifymsg: " <> show other)
 
     it "refuse --change-back without its address" $
-      preparedWith ["--change-back"] `shouldBe` Left "The option `--change-back` expects an argument."
+      preparedWith ["--change-back"] `shouldBe` Left "--change-back needs a value: --change-back ADDRESS|PATH|largest|smallest"
 
     it "make --coin-type and --change-type take bip44 or bip84" $
       ((\opts -> (opts.coinType, opts.changeType)) <$> preparedWith ["--coin-type", "bip84", "--change-type", "bip44"])
@@ -469,7 +469,118 @@ spec = do
       preparedWith ["--coin-type", "bip49"] `shouldBe` Left "option --coin-type: The type of an account is bip44 or bip84"
 
     it "leave out --new-change: the change goes to a new address unless --change-back says" $
-      preparedWith ["--new-change"] `shouldBe` Left "Invalid option `--new-change'"
+      preparedWith ["--new-change"] `shouldBe` Left "--new-change is not an option of hw preparetx"
+
+  describe "A command line that cannot be parsed, and why" $ do
+    it "names two options of which a command takes one, in the order typed" $
+      parsedLine ["txs", "--verbose", "--tabular"] `shouldBe` Left "--verbose and --tabular cannot go together"
+
+    it "says that an option was given twice" $ do
+      parsedLine ["txs", "--max", "1", "--max", "2"] `shouldBe` Left "--max was given twice"
+      parsedLine ["receive", "--network", "btcreg", "--network", "bchreg"] `shouldBe` Left "--network was given twice"
+
+    it "says that an option was given twice with its value typed against it" $
+      parsedLine ["txs", "--max=1", "--max=2"] `shouldBe` Left "--max was given twice"
+
+    it "names both names of an option given twice by two names" $
+      parsedLine ["txs", "--json", "-j"] `shouldBe` Left "--json and -j are the same option, given twice"
+
+    it "says that an option of every command was given twice, before and after the command" $
+      parsedLine ["--unit", "sat", "txs", "--unit", "bit"] `shouldBe` Left "--unit was given twice"
+
+    -- showconfig has a switch named as the option of every command
+    it "says that --unit of showconfig was given twice" $ do
+      parsedLine ["showconfig", "--unit", "--unit"] `shouldBe` Left "--unit was given twice"
+      parsedLine ["--unit", "sat", "showconfig", "--unit", "--unit"] `shouldBe` Left "--unit was given twice"
+
+    it "takes twice an option that may be repeated" $
+      parsedLine ["receive", "--tag", "rent", "--tag", "cold"] `shouldBe` Right (CommandReceive (Receive (Target Nothing Nothing) Nothing [rentTag, coldTag]))
+
+    it "says that a command has no such option" $
+      parsedLine ["sync", "--ful"] `shouldBe` Left "--ful is not an option of hw sync"
+
+    it "says that hw has no such option, when no command is named" $
+      parsedLine ["--bogus"] `shouldBe` Left "--bogus is not an option of hw"
+
+    -- A mistyped --full, more likely than -f with a value
+    it "shows whole a word of one dash and several letters that is no option" $
+      parsedLine ["sync", "-full"] `shouldBe` Left "-full is not an option of hw sync"
+
+    it "says where an option of a command goes, when it is typed before the command" $
+      parsedLine ["--full", "sync"] `shouldBe` Left "--full is an option of hw sync: type it after the command"
+
+    -- 2 is in the place of the command: hw cannot tell that txs is meant
+    it "says that an option of commands is none of hw itself, when no command is found after it" $
+      parsedLine ["--max", "2", "txs"] `shouldBe` Left "--max is not an option of hw itself: an option of a command goes after the command"
+
+    -- txs has no --full: sync has
+    it "does not send an option before the command after a command that has none of that name" $
+      parsedLine ["--full", "txs"] `shouldBe` Left "--full is not an option of hw txs"
+
+    it "says that a flag takes no value" $
+      parsedLine ["sync", "--full=1"] `shouldBe` Left "--full takes no value"
+
+    it "names the letter that is no option among flags typed as one word, with the word" $
+      parsedLine ["txs", "-vt"] `shouldBe` Left "-t (typed in -vt) is not an option of hw txs"
+
+    it "says that a flag was given twice in one word" $
+      parsedLine ["txs", "-jj"] `shouldBe` Left "-j was given twice"
+
+    -- After --, a word is an argument, whatever it starts with
+    it "takes a word after -- as an argument, and not as an option" $ do
+      parsedLine ["sync", "--", "--new-chain"] `shouldBe` Left "\"--new-chain\" is one argument too many: hw sync takes no argument"
+      parsedLine ["sync", "-n", "btc", "--", "-n"] `shouldBe` Left "\"-n\" is one argument too many: hw sync takes no argument"
+
+    it "takes the first word after -- as the command, when none comes before" $ do
+      parsedLine ["--", "sync"] `shouldBe` Right (CommandSync Nothing Incremental)
+      parsedLine ["--", "txs", "foo"] `shouldBe` Left "\"foo\" is one argument too many: hw txs takes no argument"
+
+    -- hw txs -vh ran txs before, and showed no help
+    it "takes -h among flags typed as one word as a request for help" $
+      parsedLine ["txs", "-vh"] `shouldBe` Left "A request for help"
+
+    it "says how to give an argument that starts with a dash to a command that takes arguments" $
+      parsedLine ["switch", "-1"] `shouldBe` Left "\"-1\" starts with a dash, so it is read as an option. To give an argument that starts with a dash, put -- before it, and the options before --"
+
+    -- -- would not help: txs takes no argument
+    it "says only that a word with a dash is no option, for a command that takes no argument" $
+      parsedLine ["txs", "-5"] `shouldBe` Left "-5 is not an option of hw txs"
+
+    it "takes a dash alone as an argument" $
+      parsedLine ["txs", "-"] `shouldBe` Left "\"-\" is one argument too many: hw txs takes no argument"
+
+    it "says that --version goes alone, before a command and after it" $ do
+      parsedLine ["--version", "txs"] `shouldBe` Left "--version goes alone, without a command: hw --version"
+      parsedLine ["txs", "--version"] `shouldBe` Left "--version goes alone, without a command: hw --version"
+
+    it "names the value that an option typed last lacks" $
+      parsedLine ["txs", "--max"] `shouldBe` Left "--max needs a value: --max INT"
+
+    it "says that a word names no command" $
+      parsedLine ["tx"] `shouldBe` Left "\"tx\" is not a command of hw"
+
+    it "shows an empty word in the place of the command as empty quotes" $
+      parsedLine [""] `shouldBe` Left "\"\" is not a command of hw"
+
+    it "says that a command takes no argument" $
+      parsedLine ["txs", "foo"] `shouldBe` Left "\"foo\" is one argument too many: hw txs takes no argument"
+
+    it "names the option that stands for an argument typed after it" $ do
+      parsedLine ["switch", "--portfolio", "2", "1"] `shouldBe` Left "\"1\" is one argument too many: --portfolio takes the place of PORTFOLIO"
+      parsedLine ["signmsg", "bip84/0/0", "--message-file", "note.txt", "I agree"] `shouldBe` Left "\"I agree\" is one argument too many: --message-file takes the place of MESSAGE"
+
+    it "names the arguments that an option typed after them stands for" $ do
+      parsedLine ["signmsg", "bip84/0/0", "I agree", "--message-file", "note.txt"] `shouldBe` Left "--message-file and the argument MESSAGE cannot go together"
+      parsedLine ["verifymsg", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "SIGNATURE", "I agree", "--signed-message-file", "signed.txt"]
+        `shouldBe` Left "--signed-message-file and the arguments ADDRESS, SIGNATURE and MESSAGE cannot go together"
+
+    it "leaves to the reader of a value what it refuses" $
+      parsedLine ["txs", "--max", "0"] `shouldBe` Left "option --max: 0 is not a number of rows: give a whole number, 1 or more"
+
+  describe "The name of a network" $ do
+    it "is read with capitals as with small letters, as a unit is" $ do
+      parsedLine ["sync", "--network", "BTC"] `shouldBe` Right (CommandSync (Just btc) Incremental)
+      parsedLine ["sync", "-n", "BchTest4"] `shouldBe` Right (CommandSync (Just bchTest4) Incremental)
 
   describe "The options of sync" $ do
     it "sync what changed on every network, with no option" $
@@ -589,7 +700,7 @@ spec = do
 
     -- send writes no file: the transaction it makes is sent, not carried
     it "leave out --output" $
-      parsedLine ["send", payment, "--output", "unsigned.psbt"] `shouldBe` Left "Invalid option `--output'"
+      parsedLine ["send", payment, "--output", "unsigned.psbt"] `shouldBe` Left "--output is not an option of hw send"
 
     it "need a recipient" $
       parsedLine ["send"] `shouldBe` Left "Missing: ADDRESS:AMOUNT"
@@ -704,7 +815,7 @@ spec = do
 
     -- sendall writes no file: the transaction it makes is sent, not carried
     it "leave out --output" $
-      parsedLine ["sendall", recipient, "--output", "unsigned.psbt"] `shouldBe` Left "Invalid option `--output'"
+      parsedLine ["sendall", recipient, "--output", "unsigned.psbt"] `shouldBe` Left "--output is not an option of hw sendall"
 
     it "need a recipient" $
       parsedLine ["sendall"] `shouldBe` Left "Missing: ADDRESS[:AMOUNT]"
@@ -761,7 +872,7 @@ spec = do
     -- A tab of addresses keeps its rows by the tags of the address with
     -- --tag already
     it "have no --address-tag" $
-      parsedLine ["exportsheet", "business.ods", "--address-tag", "kyc"] `shouldBe` Left "Invalid option `--address-tag'"
+      parsedLine ["exportsheet", "business.ods", "--address-tag", "kyc"] `shouldBe` Left "--address-tag is not an option of hw exportsheet"
 
   describe "The options of report" $ do
     it "name the file, the report and the day the report is for" $
@@ -912,16 +1023,16 @@ spec = do
       parsedLine ["txs"] `shouldBe` Right (CommandTxs Nothing noTxTagFilter (OnScreen Nothing) (Paging Nothing Nothing Nothing))
 
     it "refuses --reverse and --no-reverse together" $
-      parsedLine ["txs", "--reverse", "--no-reverse"] `shouldBe` Left "Invalid option `--no-reverse'"
+      parsedLine ["txs", "--reverse", "--no-reverse"] `shouldBe` Left "--reverse and --no-reverse cannot go together"
 
     -- -r is --recipients-pay in preparetx, send and bumpfee
     it "gives --reverse no short letter" $
-      parsedLine ["txs", "-r"] `shouldBe` Left "Invalid option `-r'"
+      parsedLine ["txs", "-r"] `shouldBe` Left "-r is not an option of hw txs"
 
     -- portfolios lists the wallets and their portfolios by their numbers,
     -- and takes no --after and no --max either
     it "gives portfolios no --reverse" $
-      parsedLine ["portfolios", "--reverse"] `shouldBe` Left "Invalid option `--reverse'"
+      parsedLine ["portfolios", "--reverse"] `shouldBe` Left "--reverse is not an option of hw portfolios"
 
     it "puts the word of show, which may be left out, before its options" $
       usageOf "show" `shouldBe` "[PATH|ADDRESS|HASH|TXID:INDEX|FILENAME] [-n|--network NETWORK] [-t|--type TYPE] [--wallet FINGERPRINT] [-p|--portfolio INT]"
@@ -988,7 +1099,7 @@ spec = do
       parsedLine ["label", "Savings"] `shouldBe` Right (CommandLabel (Label "Savings" Nothing (Target Nothing Nothing)))
 
     it "are two at most" $
-      parsedLine ["label", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Rent", "October"] `shouldBe` Left "Invalid argument `October'"
+      parsedLine ["label", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Rent", "October"] `shouldBe` Left "\"October\" is one argument too many. A value of several words goes between quotes"
 
     it "are shown in the usage line as two words to give, the first of them what to label" $
       usageOf "label" `shouldBe` "ADDRESS|TXID|PATH|portfolio|wallet LABEL [-n|--network NETWORK] [-t|--type TYPE]"

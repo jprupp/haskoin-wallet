@@ -9,7 +9,8 @@
 -- t'CommandSpec'. Each of its options is made once, as the row of the help
 -- that describes it and the parser that reads it, with the builders of
 -- "Haskoin.Wallet.Cli.Parser.Args". "Haskoin.Wallet.Cli.Parser.Run" runs the
--- command line, and "Haskoin.Wallet.Cli.Parser.Help" lays out the help.
+-- command line, "Haskoin.Wallet.Cli.Parser.Help" lays out the help, and
+-- "Haskoin.Wallet.Cli.Parser.Refusal" says why a command line is refused.
 --
 -- This module is the way in. 'program' lists every command, in the groups
 -- of the help, and 'parserMain' reads the command line into a 'Command'

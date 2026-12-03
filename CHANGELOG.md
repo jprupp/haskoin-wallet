@@ -262,6 +262,9 @@ Using `hw`:
   asks for a mnemonic or private keys has a colour of its own: magenta when it
   can run on an offline computer, yellow when it needs the server. A help
   longer than the screen goes through a pager.
+- **A command line that `hw` cannot read gets its reason**: the option given
+  twice, the two options that cannot go together, or the closest commands and
+  options to a mistyped one.
 - **A logo.** The name `hw` as its bits, a row of eight squares for each
   letter. The help of `hw` starts with it, and each PDF report has it at the
   top right of its first page.
