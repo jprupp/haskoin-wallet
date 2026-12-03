@@ -39,9 +39,16 @@ import System.Posix.Unistd (fileSynchronise)
 {- Paths -}
 
 -- | Refuse a path where a command cannot write the file the user asked
--- for, before the command does its work: a path that is taken, and the
--- name @-@. The write checks a taken path again, since a file can take
--- the path in the meantime.
+-- for, before the command does its work: a path that is taken, the name
+-- @-@, and a free path where the system refuses a file, as in a directory
+-- that does not exist or that the user cannot write to, or at a link to
+-- nothing. The write checks the path again, since a file can take it in
+-- the meantime.
+--
+-- The free path is tried as the write takes it ('claimPath'): an empty
+-- file is made there, then removed at once. A command that asks for a
+-- mnemonic finds out so before it asks, and the user does not type the
+-- secret for a signature that would be thrown away.
 --
 -- Other programs read @-@ as the standard output, and hw wrote a file of
 -- that name, awkward to read and to delete. hw does not write a file to
@@ -53,6 +60,7 @@ checkFileToWrite path = do
   when (path == "-") $ throwError "hw writes files only, not the standard output: give a file name in place of -"
   exist <- liftIO $ D.doesPathExist path
   when exist $ throwError $ "Path '" <> path <> "' already exists"
+  liftEitherIO $ first (couldNotWrite path) <$> systemReason (claimPath path >> D.removeFile path)
 
 {- Failures -}
 

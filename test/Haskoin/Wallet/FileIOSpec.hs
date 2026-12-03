@@ -14,7 +14,7 @@ import Haskoin (btc)
 import Haskoin.Wallet.Database.Coin (JsonCoin)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.TestUtils (inScratchDirectory, underUmask)
-import System.Directory (createDirectory, getPermissions, listDirectory, setOwnerWritable, setPermissions)
+import System.Directory (createDirectory, createFileLink, getPermissions, listDirectory, setOwnerWritable, setPermissions)
 import System.FilePath ((</>))
 import System.Posix.Files (fileMode, getFileStatus)
 import Test.Hspec
@@ -114,6 +114,25 @@ spec = do
     it "is taken when it is a file named - written with its directory" $
       inScratchDirectory $ \dir ->
         runExceptT (checkFileToWrite (dir </> "-")) `shouldReturn` Right ()
+
+    it "leaves nothing behind when it is taken" $
+      inScratchDirectory $ \dir -> do
+        _ <- runExceptT (checkFileToWrite (dir </> "free.txt"))
+        listDirectory dir `shouldReturn` []
+
+    -- Found before a command asks for a secret, not when it writes
+    it "is refused when its directory does not exist, with the reason of the system" $
+      inScratchDirectory $ \dir ->
+        runExceptT (checkFileToWrite (dir </> "nofolder" </> "signed.txt"))
+          `shouldReturn` Left ("The file " <> dir </> "nofolder" </> "signed.txt" <> " could not be written: no such file or directory")
+
+    -- A link to nothing: the path seems free, and the write would follow
+    -- the link
+    it "is refused when it is a link to nothing" $
+      inScratchDirectory $ \dir -> do
+        createFileLink (dir </> "nowhere" </> "x") (dir </> "dangling.csv")
+        runExceptT (checkFileToWrite (dir </> "dangling.csv"))
+          `shouldReturn` Left ("The file " <> dir </> "dangling.csv" <> " could not be written: file exists")
 
   describe "A new file" $ do
     -- It is written next to its path, then takes it

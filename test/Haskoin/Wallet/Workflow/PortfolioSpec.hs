@@ -4463,6 +4463,15 @@ messageSpec =
         run `shouldNotSatisfy` askedMnemonic
         readFile file `shouldReturn` "kept\n"
 
+    it "is refused for an --output file in a directory that does not exist, before the mnemonic is asked" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        let file = home </> "nofolder" </> "signed.txt"
+        run <- hw home ["signmsg", textOf (externalAddr 0), "hello", "--output", file] seedOnce
+        run `shouldSatisfy` printedSentence (Text.pack ("The file " <> file <> " could not be written: no such file or directory"))
+        run `shouldNotSatisfy` askedMnemonic
+
     -- A text file ends its last line with a line break, which is no part
     -- of the text: the signature is the one of "hello"
     it "signs the text of a file, without the line break that ends the file" $
@@ -4785,8 +4794,9 @@ backupSpec = do
       withHome $ \home -> do
         newTestPortfolio home
         let copy = home </> "missing" </> "copy.sqlite"
+        -- Found by the check of the path, before the copy starts
         (errorOf <$> hwJson home ["backup", copy] [])
-          `shouldReturn` Right ("The database could not be copied to " <> Text.pack copy <> ": no such file or directory")
+          `shouldReturn` Right ("The file " <> Text.pack copy <> " could not be written: no such file or directory")
 
     it "is copied by backup into the user-backups of hw without a file, with its labels beside it" $
       withHome $ \home -> do

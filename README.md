@@ -1952,6 +1952,11 @@ wallet in `~/.hw/mnemonic-sheets`. `deletewallet` removes it with its wallet.
 power loss leaves no half-written file. The file is readable by its owner
 alone.
 
+`hw` checks that it can write the file before it starts the work of the
+command, and before it asks for a mnemonic or a key. A folder that does not
+exist, or that you cannot write to, stops the command there, so you do not
+type a secret for a file that cannot be written.
+
 **`hw` writes files only, never the standard output.** Many programs read `-`
 as the standard output. `hw` refuses `-` as the name of a file to write: the
 answer of a command already goes to the standard output, and a stream is not
