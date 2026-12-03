@@ -88,8 +88,8 @@ cmdBumpFee cfg choice opts =
       Just (FeeRateOf _) -> return ()
       _ ->
         liftIO . tell terminal $
-          "The transaction pays " <> paidRateText (summaryFeeRate stuck.sentSummary)
-            <> " satoshis per virtual byte: a replacement must pay at least "
+          "The transaction pays " <> rateWords (paidRateText (summaryFeeRate stuck.sentSummary))
+            <> ": a replacement must pay at least "
             <> show (minimumRate stuck)
     feeByte <- chooseFeeRate cfg net store (minimumRate stuck) opts.feeRate
     when (feeByte < minimumRate stuck) $

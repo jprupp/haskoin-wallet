@@ -94,7 +94,7 @@ storeSpec =
 
 -- | The --fee-rate option, read
 choiceSpec :: Spec
-choiceSpec =
+choiceSpec = do
   describe "A fee rate choice" $ do
     it "is a level by its name" $ do
       readFeeRateChoice "low" `shouldBe` Right (FeeLevelOf Low)
@@ -106,6 +106,14 @@ choiceSpec =
 
     it "is nothing else" $
       readFeeRateChoice "fast" `shouldBe` Left "Give a number of satoshis per virtual byte, or low, median or high"
+
+  describe "A fee rate in words" $ do
+    it "says satoshi in the singular for a rate of 1" $
+      rateWords "1" `shouldBe` "1 satoshi per virtual byte"
+
+    it "says satoshis in the plural for any other rate, a rate with decimals too" $
+      (rateWords "2", rateWords "8.6", rateWords "0.5")
+        `shouldBe` ("2 satoshis per virtual byte", "8.6 satoshis per virtual byte", "0.5 satoshis per virtual byte")
 
 -- | The question of the fee rate when none is given, on rates of low 9,
 -- median 12 and high 118. The lowest rate is 1 for a new transaction, and

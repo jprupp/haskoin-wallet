@@ -165,8 +165,16 @@ levelString = Text.unpack . levelName
 -- | A fee rate in words: 1 satoshi per virtual byte, 2 satoshis per
 -- virtual byte
 perByte :: Natural -> String
-perByte 1 = "1 satoshi per virtual byte"
-perByte rate = show rate <> " satoshis per virtual byte"
+perByte = rateWords . show
+
+-- | A fee rate in words, from the number as hw writes it, such as "1" or
+-- "8.6" ('Haskoin.Wallet.Tx.Size.paidRateText'): "1 satoshi per virtual
+-- byte" in the singular, and the plural for any other rate. 1 sat\/vB is
+-- the usual rate on Bitcoin Cash, so the singular is met at every payment
+-- there.
+rateWords :: String -> String
+rateWords "1" = "1 satoshi per virtual byte"
+rateWords rate = rate <> " satoshis per virtual byte"
 
 {- Computing them -}
 

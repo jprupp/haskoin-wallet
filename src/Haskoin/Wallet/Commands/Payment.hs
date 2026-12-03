@@ -124,7 +124,7 @@ confirmFeeRate yes feeByte = do
   when (feeByte > highFeeRate && not yes) $ do
     accepted <-
       askYes terminal (ScriptOption "--yes") $
-        "The fee rate of " <> show feeByte <> " satoshis per virtual byte is above " <> show highFeeRate
+        "The fee rate of " <> perByte feeByte <> " is above " <> show highFeeRate
           <> ", the most hw takes without asking. Prepare the transaction anyway?"
     unless accepted $ throwError "The transaction was not prepared: give a lower --fee-rate"
 
@@ -246,7 +246,7 @@ chooseFeeRate cfg net store lowest choice = do
     Just (FeeLevelOf level) -> do
       let rate = rateAt level rates
       when (rate < lowest) $ throwError (levelTooLow level rate)
-      liftIO . tell terminal $ "The " <> cs (levelName level) <> " rate recent blocks paid: " <> show rate <> " satoshis per virtual byte"
+      liftIO . tell terminal $ "The " <> cs (levelName level) <> " rate recent blocks paid: " <> perByte rate
       return rate
     _ -> do
       now <- liftIO getCurrentTime
@@ -254,8 +254,8 @@ chooseFeeRate cfg net store lowest choice = do
       askAnswer terminal (ScriptOption "--fee-rate") (feeRateQuestion lowest rates) (feeRateAnswer lowest rates)
   where
     levelTooLow level rate =
-      "The " <> cs (levelName level) <> " rate recent blocks paid, " <> show rate
-        <> " satoshis per virtual byte, is below " <> show lowest <> ": give a --fee-rate of at least " <> show lowest
+      "The " <> cs (levelName level) <> " rate recent blocks paid, " <> perByte rate
+        <> ", is below " <> show lowest <> ": give a --fee-rate of at least " <> show lowest
 
 -- | Show the fee rates recent blocks paid on the network, read from the
 -- store. No wallet is needed.
