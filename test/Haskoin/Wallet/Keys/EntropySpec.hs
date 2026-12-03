@@ -497,7 +497,7 @@ generateSpec =
     -- 16 xor the dice 0x80 x 16 is 0xff x 16
     it "is the mnemonic of the entropy read after the sample, mixed with the dice rolls" $
       fromFixed [goodSample, entropy7f] (Just entropy80) 16
-        `shouldReturn` (Right ("fixed", zooWrong), [readingSystemMessage, "system 64", "system 16", "dice 16"])
+        `shouldReturn` (Right ("fixed and rolls of a die", zooWrong), [readingSystemMessage, "system 64", "system 16", "dice 16"])
 
     it "is the mnemonic of the entropy of the system alone without dice" $
       fromFixed [goodSample, entropy7f] Nothing 16

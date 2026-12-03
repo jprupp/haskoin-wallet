@@ -2649,7 +2649,7 @@ hw newportfolio --existing --match          # the same, and never a new wallet
 | `--existing` | Asks for a mnemonic you have already, and adds a portfolio to its wallet, instead of making a new mnemonic. |
 | `--match` | With `--existing`, refuses a mnemonic that is of no wallet of the database, instead of creating a new wallet. |
 | `--entropy BYTES` | Sets how many bytes of entropy the mnemonic has: 16, 20, 24, 28 or 32, for 12, 15, 18, 21 or 24 words. The default is 16. A backup in shares takes 16 or 32. |
-| `--dice` | Mixes rolls of a six-sided die, which you type, into the entropy of the operating system. |
+| `--dice` | Mixes rolls of a six-sided die, which you type, into the entropy of the operating system. The mnemonic then says that it comes `from /dev/random and rolls of a die`. |
 | `--shares N` | Prints the N shares of a backup instead of a mnemonic, in the [SLIP39] format. |
 | `--threshold T` | Sets how many of the shares are needed to rebuild the seed. |
 | `--one-line` | Prints the words on one line, without numbers, to copy them. Each share of a backup gets a line of its own. |

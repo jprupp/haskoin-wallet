@@ -46,7 +46,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin (Mnemonic)
 import Haskoin.Crypto.Keys.Slip39
-import Haskoin.Wallet.Keys.Entropy (Sources (..), checkSource, mixDice, readingSystem)
+import Haskoin.Wallet.Keys.Entropy (Sources (..), checkSource, mixDice, readingSystem, withDice)
 import Numeric.Natural (Natural)
 
 {- New shares -}
@@ -174,7 +174,7 @@ genShares sources bytes count thresholdM = do
   randoms <- mapM (fmap snd . readSystem sources . fromIntegral) sizes
   diceM <- traverse ($ (bytes + fromIntegral (sum sizes))) (askDice sources)
   mnemonics <- liftEither $ newShares threshold shares (identifierOf identifierBytes) system randoms diceM
-  return (source, threshold, mnemonics)
+  return (withDice diceM source, threshold, mnemonics)
   where
     -- The identifier has 15 bits: the two bytes as a number, without its
     -- highest bit

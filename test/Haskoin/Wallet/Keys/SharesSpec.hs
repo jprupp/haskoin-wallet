@@ -230,7 +230,7 @@ generateSpec =
     -- 16 bytes for the entropy and 12 for the random part: 28
     it "ask for the dice once, for the entropy and every random value together, after the system is read" $
       fromFixed [goodSample, BS.replicate 16 0x00, BS.pack [0x00, 0x2a], BS.replicate 12 0x00] (Just (seed16 <> part12)) 16 3 (Just 2)
-        `shouldReturn` (Right ("fixed", 2, twoOfThree), [readingSystemMessage, "system 64", "system 16", "system 2", "system 12", "dice 28"])
+        `shouldReturn` (Right ("fixed and rolls of a die", 2, twoOfThree), [readingSystemMessage, "system 64", "system 16", "system 2", "system 12", "dice 28"])
 
     it "ask for the dice of the entropy alone for one share" $ do
       (_, logged) <- fromFixed [goodSample, seed16, BS.pack [0x04, 0xd2]] (Just (BS.replicate 16 0x00)) 16 1 Nothing

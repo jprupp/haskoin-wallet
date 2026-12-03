@@ -20,6 +20,7 @@ module Haskoin.Wallet.Keys.Entropy
     Sources (..),
     readingSystem,
     genMnemonic,
+    withDice,
   )
 where
 
@@ -244,7 +245,14 @@ genMnemonic sources bytes = do
   (source, system) <- readSystem sources bytes
   diceM <- traverse ($ bytes) (askDice sources)
   mnem <- liftEither $ newMnemonic system diceM
-  return (source, mnem)
+  return (withDice diceM source, mnem)
+
+-- | The name of the sources of a new secret: that of the system, and the
+-- dice when the user rolled them. The rolls are mixed into the entropy
+-- of the system, never used alone ('mixDice'), so both are named, and the
+-- user sees that the rolls went in.
+withDice :: Maybe a -> Text -> Text
+withDice diceM source = maybe source (const (source <> " and rolls of a die")) diceM
 
 {- Patterns in random bytes -}
 
