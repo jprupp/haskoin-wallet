@@ -1773,8 +1773,9 @@ contact that has no label. A payment that has a label of its own shows that
 label after the address, in place of the label of the contact, since it says
 what the payment is for.
 
-**The address, twice.** Every view of a contact gives its address in one piece,
-and again in groups of four characters:
+**The address, twice.** Every view of the address book gives the address of a
+contact in one piece, and again in groups of four characters. The views of a
+transaction give it in one piece, followed by the label of its contact:
 
 ```console
 $ hw contacts --network btc
