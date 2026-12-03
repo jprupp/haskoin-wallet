@@ -16,7 +16,7 @@ module Haskoin.Wallet.Commands.Send
   )
 where
 
-import Control.Monad (unless)
+import Control.Monad (unless, when)
 import Control.Monad.Except (ExceptT (..), catchError, runExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
@@ -43,6 +43,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
+import Haskoin.Wallet.Database.TxInfo (walletTxidsWith)
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Sync
@@ -63,7 +64,7 @@ cmdBroadcast :: Config -> UnitChoice -> Maybe HashRef -> Maybe FilePath -> Bool 
 cmdBroadcast cfg choice namedM fileM yes givenM =
   case (namedM, fileM) of
     (Just named, Nothing) -> sending (heldTxRead <$> pendingToSend named)
-    (Nothing, Just file) -> sending (readTxFileIn (commandNetwork cfg givenM) file)
+    (Nothing, Just file) -> sending (notSeenYet =<< readTxFileIn (commandNetwork cfg givenM) file)
     (Nothing, Nothing) -> return $ ResponseError "Give the TXID of a pending transaction or an --input file"
     (Just _, Just _) -> return $ ResponseError "Can not specify both a TXID and an --input file"
   where
@@ -78,6 +79,16 @@ cmdBroadcast cfg choice namedM fileM yes givenM =
         throwError $ case inHistory of
           Right _ | failure == noPendingTx -> sentAlready named
           _ -> failure
+    -- A file of a transaction that a sync has seen on the network gets
+    -- the answer of its txid, by its short id. The store takes such a
+    -- transaction again and says nothing, so "Sent" would tell a user who
+    -- is not sure the payment left that it left now.
+    notSeenYet :: TxFileRead -> ExceptT String (DB IO) TxFileRead
+    notSeenYet fileRead@(TxFileRead (TxFile _ tsd _ _) _) = do
+      let txid = txHash (txSignDataTx tsd)
+      seen <- lift $ elem txid <$> walletTxidsWith (shortIdOf txid)
+      when seen $ throwError (sentAlready (ShortHash (shortIdOf txid)))
+      return fileRead
     sentAlready named =
       "The transaction "
         <> hashRefText named

@@ -1244,3 +1244,31 @@ notPublishedSpec = do
         _ <- answer home ["sync"] []
         _ <- hwJson home ["broadcast", txid, "--yes"] []
         (length . inMempool <$> readIORef chain) `shouldReturn` 1
+
+    -- The file of the payment, written while it was signed and pending,
+    -- gets the answer its txid gets. The store would take it again and say
+    -- nothing, and "Sent" would tell that the payment left now.
+    it "says so for the file of the payment too, which names it by its short id" $
+      withChain paidChain $ \home _ -> do
+        let file = home </> "signed.psbt"
+        nosig <- paymentSigned home
+        _ <- answer home ["exporttx", nosig, file] []
+        txid <- txidOf =<< txOf =<< answer home ["broadcast", nosig, "--yes"] []
+        _ <- answer home ["sync"] []
+        (errorOf <$> hwJson home ["broadcast", "--input", file, "--yes"] [])
+          `shouldReturn` Right
+            ( "The transaction "
+                <> Text.pack (take 8 txid)
+                <> " is not pending: it was sent, and a sync has seen it on the network, so there is nothing to send."
+                <> " txs shows where it stands. A payment of Bitcoin that stays unconfirmed is replaced with bumpfee"
+            )
+
+    it "sends nothing more to the store for the file of the payment" $
+      withChain paidChain $ \home chain -> do
+        let file = home </> "signed.psbt"
+        nosig <- paymentSigned home
+        _ <- answer home ["exporttx", nosig, file] []
+        _ <- answer home ["broadcast", nosig, "--yes"] []
+        _ <- answer home ["sync"] []
+        _ <- hwJson home ["broadcast", "--input", file, "--yes"] []
+        (length . inMempool <$> readIORef chain) `shouldReturn` 1
