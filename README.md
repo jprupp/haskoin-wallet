@@ -6488,7 +6488,9 @@ Its options are of two kinds, choosers and filters.
   those of every `--coin`, of every `--spend-from` and of every
   `--spend-from-tag`. The payment spends every chosen coin that can be spent,
   and no other coin, whatever `--strategy` says. With `--select`, the strategy
-  selects among the chosen coins instead.
+  selects among the chosen coins instead. When the chosen coins that can be
+  spent do not cover the payment, the refusal names the others, each with
+  why it cannot be spent now.
 - **A filter narrows the coins that may be spent, and never adds a coin.** The
   filters are `--min-conf` and `--coin-type`. Without a chooser, a filter
   applies to every coin of the portfolio, and the strategy selects among the

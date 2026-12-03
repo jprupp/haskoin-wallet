@@ -77,7 +77,7 @@ import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Tags (Tag, tagText)
 import Haskoin.Wallet.Tx.Building (ChangeTo (..), CoinControl (..), PreparedPayment (..), buildTxSignData, candidateCoins)
-import Haskoin.Wallet.Tx.CoinSelection (FeePayer (..), coinKind, coinsDoNotCover)
+import Haskoin.Wallet.Tx.CoinSelection (FeePayer (..), chosenDoNotCover, coinKind, coinsDoNotCover)
 import Haskoin.Wallet.Tx.Dust (DustReport (dustCoins), SizedCoin (coin), dustQuestion, isDustCoin, spendingAmounts)
 import Haskoin.Wallet.Tx.FeeRates
 import Haskoin.Wallet.Tx.LockTime (isStale, lockTimeFor)
@@ -635,9 +635,10 @@ preparePayment cfg storeOn choice opts = do
   heightM <- lockTimeHeight opts.yes net
   feeByte <- chooseFeeRate cfg net (storeOn net) 1 opts.feeRate
   confirmFeeRate opts.yes feeByte
-  (control, left) <-
+  -- The chosen coins it may not spend, with why, as a refusal lists them
+  (control, left, heldM) <-
     if not controlled
-      then return (NoCoinControl, [])
+      then return (NoCoinControl, [], Nothing)
       else do
         spendable <- spendableCoinsOpening opts.spendFromTags pool opts.minConf
         unspendable <- unspendableCoinsOpening opts.spendFromTags pool opts.minConf
@@ -646,13 +647,19 @@ preparePayment cfg storeOn choice opts = do
         (chosen, held) <- liftEither $ chosenCoins coins spendFrom named spendable unspendable
         refuseOtherType opts.coinType (chosen <> (fst <$> held))
         let outpoints = (.outpoint) <$> chosen
-        return (if opts.select then SelectAmongChosen outpoints else SpendChosen outpoints, leftOutpoints [] held [])
+        return
+          ( if opts.select then SelectAmongChosen outpoints else SpendChosen outpoints,
+            leftOutpoints [] held [],
+            if null held then Nothing else Just (heldCoinsText named held)
+          )
   gen <- liftIO initStdGen
   let (lockTime, buildGen) = lockTimeFor heightM gen
-      -- The coins the payment may spend: those of the type of
-      -- --coin-type among the spendable ones, and of coin control
+      -- The coins chosen that it may not spend, or else what the coins
+      -- it may spend hold: those of the type of --coin-type among the
+      -- spendable ones, and of coin control
       withWhatCoinsHold :: String -> ExceptT String (DB IO) String
       withWhatCoinsHold failure
+        | failure == chosenDoNotCover = return (failure <> maybe "" (". Some of them cannot be spent now: " <>) heldM)
         | failure /= coinsDoNotCover = return failure
         | otherwise = do
             spendable <- spendableCoinsOpening opts.spendFromTags pool opts.minConf

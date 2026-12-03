@@ -37,6 +37,7 @@ module Haskoin.Wallet.Tx.CoinSelection
     Selection (..),
     selectCoins,
     coinsDoNotCover,
+    chosenDoNotCover,
     spendCoins,
     waste,
     coinKind,
@@ -186,13 +187,20 @@ selectCoins strategy gen payment candidates
 coinsDoNotCover :: String
 coinsDoNotCover = "The coins do not cover the amount and the fee"
 
+-- | The refusal of coins chosen under coin control without --select that
+-- do not cover the payment. The command adds the chosen coins it may not
+-- spend now, each with why (@withWhatCoinsHold@ of
+-- "Haskoin.Wallet.Commands.Payment").
+chosenDoNotCover :: String
+chosenDoNotCover = "The chosen coins do not cover the amount and the fee"
+
 -- | Spend exactly the given coins, under coin control without --select.
 -- The strategy does not apply. The coins must cover the payment; a coin
 -- worth less than the fee of its input is spent all the same.
 spendCoins :: Payment -> [Store.Unspent] -> Either String Selection
 spendCoins payment coins
   | not (covered payment coins) =
-      Left "The chosen coins do not cover the amount and the fee"
+      Left chosenDoNotCover
   | otherwise = Right $ selectionOf payment coins
 
 {- Values and the split -}

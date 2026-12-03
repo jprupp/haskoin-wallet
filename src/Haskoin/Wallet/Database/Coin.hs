@@ -134,6 +134,7 @@ module Haskoin.Wallet.Database.Coin
     lockNames,
     leftOfOtherType,
     chosenCoins,
+    heldCoinsText,
   )
 where
 
@@ -1653,13 +1654,24 @@ chosenCoins outpoints addrs named spendable unspendable = do
   when (null chosenSpendable) $
     Left $ case chosenHeld of
       [] -> "The addresses chosen with --spend-from or --spend-from-tag hold no coins"
-      _ -> "None of the coins chosen can be spent now: " <> intercalate "; " (heldText <$> chosenHeld) <> opening
+      _ -> "None of the coins chosen can be spent now: " <> heldCoinsText named chosenHeld
   return (chosenSpendable, chosenHeld)
   where
     held = (.outpoint) <$> (spendable <> (fst <$> unspendable))
     chosen coin = coin.outpoint `elem` outpoints || maybe False (`elem` addrs) coin.address
     chosenSpendable = filter chosen spendable
     chosenHeld = filter (chosen . fst) unspendable
+
+-- | Coins chosen that a payment may not spend now, as a refusal lists
+-- them: each by its outpoint, with why, then what opens the locks of the
+-- tags among the reasons
+heldCoinsText ::
+  -- | What the refusal names for each coin, from 'lockNames'
+  LockNames ->
+  [(Store.Unspent, LeftReason)] ->
+  String
+heldCoinsText named chosenHeld = intercalate "; " (heldText <$> chosenHeld) <> opening
+  where
     lockingTags (coin, reason) = if reason == Locked LockedByTag then Map.findWithDefault [] coin.outpoint named.namedTags else []
     heldText chosenCoin@(coin, reason) =
       coinText coin.outpoint <> ", " <> leftReasonText (lockingTags chosenCoin) (Map.lookup coin.outpoint named.namedHolders) reason

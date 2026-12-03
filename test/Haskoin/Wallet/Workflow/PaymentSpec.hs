@@ -1163,6 +1163,15 @@ coinControlSpec =
           `shouldReturn` Right ("None of the coins chosen can be spent now: " <> Text.pack (coinArg twoAddressesTx 1) <> ", you locked it")
         (txsOf <$> hwJson home ["pendingtxs"] []) `shouldReturn` Right []
 
+    -- The coin of 50000 is locked, and the coin of 30000 cannot pay
+    -- 40000 alone
+    it "is refused with the chosen coins it cannot spend and why, when the others do not cover it" $
+      withChain (confirmedChain twoAddressesTx) $ \home _ -> do
+        synced home
+        _ <- answer home ["lockcoin", coinArg twoAddressesTx 0] []
+        (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0004", "--coin", coinArg twoAddressesTx 0, "--coin", coinArg twoAddressesTx 1, "--fee-rate", "10"] [])
+          `shouldReturn` Right ("The chosen coins do not cover the amount and the fee. Some of them cannot be spent now: " <> Text.pack (coinArg twoAddressesTx 0) <> ", you locked it")
+
     it "is refused a --spend-from address that is not in the portfolio" $
       withChain paidChain $ \home _ -> do
         synced home
