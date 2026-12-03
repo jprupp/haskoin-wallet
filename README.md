@@ -7671,7 +7671,9 @@ In the compact view, each pending transaction takes two lines, as in `txs`:
    own below, as in `txs`.
 
 `--verbose` names the replaced transactions in full, in yellow too. A
-transaction with the status `conflicted` can no longer be sent.
+transaction with the status `conflicted` can no longer be sent: a coin it
+spends was spent by another transaction. `broadcast` refuses it at once, and
+names the [`deletetx`](#hw-deletetx) that deletes it.
 [`show HASH`](#hw-show) shows one pending transaction in full.
 
 When a transaction belongs to another portfolio than the active one, its paths

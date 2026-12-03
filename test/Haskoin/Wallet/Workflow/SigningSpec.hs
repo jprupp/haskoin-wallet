@@ -1223,6 +1223,34 @@ notPublishedSpec = do
         _ <- hwJson home ["broadcast", nosig, "--yes"] []
         onePendingState home `shouldReturn` Just (True, False)
 
+  -- Another transaction spends the coin of the signed payment, and the
+  -- sync sees it: the payment is in conflict
+  describe "broadcast of a payment in conflict" $ do
+    it "is refused at once, with the command that deletes it" $
+      withChain paidChain $ \home chain -> do
+        nosig <- paymentSigned home
+        txid <- txidOf =<< onePendingTx home
+        let other = spendingTx [(txHash payment, 0)] [(otherAddr 1, 40000)]
+        modifyIORef chain $ \c -> c {chainTxs = c.chainTxs <> [(other, Nothing)]}
+        _ <- hw home ["sync"] []
+        (errorOf <$> hwJson home ["broadcast", nosig, "--yes"] [])
+          `shouldReturn` Right
+            ( "The transaction "
+                <> Text.pack (take 8 txid)
+                <> " is in conflict: a coin it spends was spent by another transaction, or is gone. It can no longer be sent: delete it with deletetx "
+                <> Text.pack (take 8 txid)
+            )
+
+    -- The mempool holds the other transaction alone
+    it "sends nothing to the store" $
+      withChain paidChain $ \home chain -> do
+        nosig <- paymentSigned home
+        let other = spendingTx [(txHash payment, 0)] [(otherAddr 1, 40000)]
+        modifyIORef chain $ \c -> c {chainTxs = c.chainTxs <> [(other, Nothing)]}
+        _ <- hw home ["sync"] []
+        _ <- hwJson home ["broadcast", nosig, "--yes"] []
+        (map txHash . inMempool <$> readIORef chain) `shouldReturn` [txHash other]
+
   describe "broadcast of a payment that a sync has seen on the network" $ do
     -- The payment is in the history now, and no longer pending: the user
     -- who names it is told so, rather than that no transaction has its id
