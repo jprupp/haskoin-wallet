@@ -172,7 +172,7 @@ shownFile cfg target fileScope file = do
   unless (exists || '/' `elem` file) $
     throwError $
       file
-        <> " is not a path, an address, a transaction or a coin, and no file has that name: show takes a path such as /0/3,"
+        <> " is not a path, an address, a transaction or a coin, and no file has that name: show takes a path such as bip84/0/3,"
         <> " an address of the wallet, a txid or a nosigHash, a coin TXID:INDEX, or a file of a transaction, of a wallet or of a database,"
         <> " each hash in full or by its short id, its first 8 digits"
   when (isJust target.kind) $ throwError "show takes no --type with a file"

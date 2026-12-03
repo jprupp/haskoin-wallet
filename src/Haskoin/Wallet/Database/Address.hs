@@ -1082,9 +1082,11 @@ readChainPath text =
     _ -> Left (notChainPath text)
 
 -- | The refusal of a path typed that is not that of an address, with the
--- two forms
+-- two forms and the largest index. One sentence serves every path that is
+-- refused: it states the whole rule, and picks no reason by the look of
+-- the path.
 notChainPath :: Text -> String
-notChainPath text = "The path " <> cs text <> " is not that of an address: /0/i is the receiving address i, and /1/i the change address i"
+notChainPath text = "The path " <> cs text <> " is not that of an address: /0/i is the receiving address i, and /1/i the change address i, where i is 2147483647 at most"
 
 -- | Whether a word has the shape of a path that 'readChainPath' reads or
 -- refuses: a slash, and nothing but digits, slashes and the m, h and '

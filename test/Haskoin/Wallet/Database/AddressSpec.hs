@@ -776,7 +776,7 @@ pathSpec =
     -- an index of 2^31 or more, and 4294967296, which is 0 in 32 bits
     it "refuses every other path, naming the two forms" $
       forM_ ["/2/3", "/0/3'", "/0", "/0/3/1", "0/3", "m/0/3", "M/0/3", "/0/-1", "/0/2147483648", "/0/4294967296", "/0/", "/00/3", "/0/3 ", "", "abc"] $ \typed ->
-        readChainPath typed `shouldBe` Left ("The path " <> cs typed <> " is not that of an address: /0/i is the receiving address i, and /1/i the change address i")
+        readChainPath typed `shouldBe` Left ("The path " <> cs typed <> " is not that of an address: /0/i is the receiving address i, and /1/i the change address i, where i is 2147483647 at most")
 
     it "reads a path that starts with the type of its account, as the views write it, in any case" $ do
       readTypedChainPath "bip84/0/3" `shouldBe` Just (Right (Just Bip84, AddrExternal, 3))
@@ -790,7 +790,7 @@ pathSpec =
       readTypedChainPath "bip49/0/3" `shouldBe` Just (Left "The path bip49/0/3 is of no type of account hw holds: a path starts with bip44 or bip84, such as bip84/0/3, or with no type, such as /0/3")
 
     it "refuses a path after a type that is not that of an address, naming the path as typed" $
-      readTypedChainPath "bip84/0/3'" `shouldBe` Just (Left "The path bip84/0/3' is not that of an address: /0/i is the receiving address i, and /1/i the change address i")
+      readTypedChainPath "bip84/0/3'" `shouldBe` Just (Left "The path bip84/0/3' is not that of an address: /0/i is the receiving address i, and /1/i the change address i, where i is 2147483647 at most")
 
     -- A letter in front of a path is read as a type only in the form bipN
     -- and right before the first slash. Every other word names something

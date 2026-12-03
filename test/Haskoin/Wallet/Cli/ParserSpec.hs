@@ -421,7 +421,7 @@ spec = do
 
     it "refuse a --spend-from word of the shape of a path that is no path, with the two forms of a path" $
       preparedWith ["--spend-from", "m/1/0"]
-        `shouldBe` Left "option --spend-from: The path m/1/0 is not that of an address: /0/i is the receiving address i, and /1/i the change address i"
+        `shouldBe` Left "option --spend-from: The path m/1/0 is not that of an address: /0/i is the receiving address i, and /1/i the change address i, where i is 2147483647 at most"
 
     it "make --spend-from of preparesendall take the path of an address too" $
       case parsedLine ["preparesendall", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "--spend-from", "bip44/1/0"] of
@@ -1092,7 +1092,7 @@ spec = do
       readLabelled "bip44/1/2" `shouldBe` Right (LabelledPath (Just Bip44) AddrInternal 2)
 
     it "is refused for a word of the shape of a path that is no path, with the two forms of a path" $
-      readLabelled "m/0/3" `shouldBe` Left "The path m/0/3 is not that of an address: /0/i is the receiving address i, and /1/i the change address i"
+      readLabelled "m/0/3" `shouldBe` Left "The path m/0/3 is not that of an address: /0/i is the receiving address i, and /1/i the change address i, where i is 2147483647 at most"
 
   describe "The words of label" $ do
     it "are what to label, then its label" $
@@ -1166,8 +1166,8 @@ spec = do
     -- A word of digits and slashes, with perhaps the m, h and ' of a BIP32
     -- path, was meant as a path
     it "is refused as a path for another word of digits and slashes" $ do
-      readShown "m/0/3" `shouldBe` Left "The path m/0/3 is not that of an address: /0/i is the receiving address i, and /1/i the change address i"
-      readShown "m/44h/0'/0/3" `shouldBe` Left "The path m/44h/0'/0/3 is not that of an address: /0/i is the receiving address i, and /1/i the change address i"
+      readShown "m/0/3" `shouldBe` Left "The path m/0/3 is not that of an address: /0/i is the receiving address i, and /1/i the change address i, where i is 2147483647 at most"
+      readShown "m/44h/0'/0/3" `shouldBe` Left "The path m/44h/0'/0/3 is not that of an address: /0/i is the receiving address i, and /1/i the change address i, where i is 2147483647 at most"
 
     it "is a coin for a txid by its short id, a colon and an index" $
       case readShown "a1075db5:1" of

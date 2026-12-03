@@ -177,7 +177,7 @@ pathSpec =
         forM_ ["/2/0", "/0/3'", "/0", "/0/3/1", "0/3", "m/0/3", "/0/2147483648"] $ \path -> do
           run <- hw home ["show", path] []
           runExit run `shouldBe` ExitFailure 1
-          unwrapped (runErr run) `shouldSatisfy` Text.isInfixOf ("The path " <> Text.pack path <> " is not that of an address: /0/i is the receiving address i, and /1/i the change address i")
+          unwrapped (runErr run) `shouldSatisfy` Text.isInfixOf ("The path " <> Text.pack path <> " is not that of an address: /0/i is the receiving address i, and /1/i the change address i, where i is 2147483647 at most")
 
 {- The newest receiving address -}
 
@@ -1003,4 +1003,4 @@ refusedSpec =
       withHome $ \home -> do
         newTestPortfolio home
         (errorOf <$> hwJson home ["show", "a1075db"] [])
-          `shouldReturn` Right "a1075db is not a path, an address, a transaction or a coin, and no file has that name: show takes a path such as /0/3, an address of the wallet, a txid or a nosigHash, a coin TXID:INDEX, or a file of a transaction, of a wallet or of a database, each hash in full or by its short id, its first 8 digits"
+          `shouldReturn` Right "a1075db is not a path, an address, a transaction or a coin, and no file has that name: show takes a path such as bip84/0/3, an address of the wallet, a txid or a nosigHash, a coin TXID:INDEX, or a file of a transaction, of a wallet or of a database, each hash in full or by its short id, its first 8 digits"
