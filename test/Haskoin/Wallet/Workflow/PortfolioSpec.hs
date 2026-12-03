@@ -3592,14 +3592,28 @@ onlyLabelCopy home = do
 -- back by another user of the computer
 unwritableDatabaseSpec :: Spec
 unwritableDatabaseSpec =
-  describe "A database the user may not write" $
-    it "is refused by a command in the words of SQLite, with no trace of an exception" $
+  describe "A database the user may not write" $ do
+    it "is refused by a command that names the file to give the right to write to, with no trace of an exception" $
       withHome $ \home -> do
         newTestPortfolio home
         setFileMode (databaseOf home) 0o400
         run <- hw home ["receive"] []
         (runExit run, unwrapped (runOut run), runErr run)
-          `shouldBe` (ExitFailure 1, "Error: SQLite could not use the database " <> Text.pack (databaseOf home) <> " (attempt to write a readonly database)", "")
+          `shouldBe` (ExitFailure 1, "Error: The database " <> Text.pack (databaseOf home) <> " cannot be written: give yourself the right to write the file", "")
+
+    -- The folder of a disk mounted read-only, or one that lost the right
+    -- to be written: SQLite writes its journal there, beside the database,
+    -- for a command that only reads too. The database cannot be opened,
+    -- which every command refuses on stderr, as a damaged one.
+    it "is refused by a command that only reads, which names the folder when the folder cannot be written" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        let folder = takeDirectory (databaseOf home)
+        setFileMode folder 0o500
+        run <- hw home ["addresses"] []
+        setFileMode folder 0o700
+        (runExit run, unwrapped (runErr run))
+          `shouldBe` (ExitFailure 1, "The folder " <> Text.pack folder <> " cannot be written, and hw needs to write there: SQLite keeps the journal of the database beside it, even for a command that only reads. Give yourself the right to write to the folder, or mount its disk with writing allowed")
 
 {- The bip84 account of a portfolio -}
 

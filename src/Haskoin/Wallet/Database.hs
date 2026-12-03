@@ -205,8 +205,10 @@ data DatabaseFailure
     -- build of hw made it, at the same format version. That happens
     -- between builds of an unreleased version, whose tables still change.
     DatabaseOfOtherBuild !String
-  | -- | Any other failure, such as a full disk or a file the user may
-    -- not write
+  | -- | SQLite may not write the database, or the journal it keeps in
+    -- the folder of the database, even for a command that only reads
+    DatabaseReadOnly !String
+  | -- | Any other failure, such as a full disk
     DatabaseFailed !String
   deriving (Eq, Show)
 
@@ -223,6 +225,7 @@ databaseFailure failure = case seError failure of
   ErrorCorrupt -> DatabaseDamaged said
   ErrorNotAConnection -> DatabaseDamaged said
   ErrorError | any (`isPrefixOf` said) ["no such table", "no such column"] -> DatabaseOfOtherBuild said
+  ErrorReadOnly -> DatabaseReadOnly said
   _ -> DatabaseFailed said
   where
     said = sqliteWords failure

@@ -52,7 +52,7 @@ import Haskoin.Wallet.Database (DatabaseFailure (..), databaseInUse, tryDatabase
 import Haskoin.Wallet.Database.Backup (autoBackupDirectory, databaseCopyTime, labelCopyTime, rollingFiles, stampText, userBackupDirectory)
 import Haskoin.Wallet.Database.Migration (checkDatabaseFile, moveAsideCommand, recreateSteps, shellWord)
 import Haskoin.Wallet.FileIO (privateDirectory, systemReason)
-import System.Directory (doesFileExist, doesPathExist, renameFile)
+import System.Directory (doesFileExist, doesPathExist, getPermissions, renameFile, writable)
 import System.FilePath (takeBaseName, takeDirectory, takeExtension, (</>))
 
 {- What a command answers -}
@@ -76,7 +76,42 @@ databaseFailureExplained cfg failure = do
         _ -> False
   newest <- if named then newestBackup database else return Nothing
   labels <- if named then newestLabels database else return Nothing
-  return (databaseFailureText database newest labels failure)
+  unwritable <- case failure of
+    DatabaseReadOnly _ -> unwritablePart database
+    _ -> return Nothing
+  return $ maybe (databaseFailureText database newest labels failure) (unwritableText database) unwritable
+
+-- | What of the database the user may not write, which SQLite needs to
+-- write even for a command that only reads: the folder, where SQLite
+-- keeps its journal beside the database, or the file itself
+data UnwritablePart = UnwritableFolder | UnwritableFile
+
+-- | The part of the database that the user may not write, as the system
+-- tells it, the folder first: a disk mounted read-only makes both
+-- unwritable, and the folder is what to fix then. Nothing when both may
+-- be written, or when the system does not tell.
+unwritablePart :: FilePath -> IO (Maybe UnwritablePart)
+unwritablePart database = do
+  folder <- mayWrite (takeDirectory database)
+  file <- mayWrite database
+  return $ case (folder, file) of
+    (False, _) -> Just UnwritableFolder
+    (_, False) -> Just UnwritableFile
+    _ -> Nothing
+  where
+    mayWrite path = either (const True) writable <$> systemReason (getPermissions path)
+
+-- | What hw says of a database it may not write: the folder or the file
+-- to give the right to write to. The words of SQLite, "attempt to write a
+-- readonly database", name neither, and the database is not read-only:
+-- what holds it is.
+unwritableText :: FilePath -> UnwritablePart -> String
+unwritableText database UnwritableFolder =
+  "The folder "
+    <> takeDirectory database
+    <> " cannot be written, and hw needs to write there: SQLite keeps the journal of the database beside it, even for a command that only reads. Give yourself the right to write to the folder, or mount its disk with writing allowed"
+unwritableText database UnwritableFile =
+  "The database " <> database <> " cannot be written: give yourself the right to write the file"
 
 -- | What hw says of a failure of SQLite on the database file given,
 -- whose newest backup and whose newest copy of the labels are the next
@@ -89,6 +124,11 @@ databaseFailureExplained cfg failure = do
 --
 -- * A database of another build: no backup of the database helps, since
 --   that build made the backups too. The wallet is created again.
+--
+-- * A database SQLite may not write: 'databaseFailureExplained' names
+--   the folder or the file to give the right to write to
+--   (@unwritableText@). When the system tells neither, the words of
+--   SQLite, as for any other failure.
 --
 -- * Any other failure: the words of SQLite, which name the cause, such
 --   as "database or disk is full".
@@ -103,8 +143,10 @@ databaseFailureText database newest labels failure = case failure of
   DatabaseOfOtherBuild said ->
     intercalate "\n" . recreating database labels $
       "The database " <> database <> " does not have the tables of this hw (" <> said <> "), so another build of hw made it. Use the hw that made it, or move the database aside and create the wallet again"
-  DatabaseFailed said -> "SQLite could not use the database " <> database <> " (" <> said <> ")"
+  DatabaseReadOnly said -> sqliteFailed said
+  DatabaseFailed said -> sqliteFailed said
   where
+    sqliteFailed said = "SQLite could not use the database " <> database <> " (" <> said <> ")"
     broken = brokenDatabaseDirectory database
     isDamaged said = "The database " <> database <> " is damaged: SQLite cannot read it (" <> said <> ")."
     damaged said = case newest of

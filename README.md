@@ -2264,11 +2264,17 @@ since that build made the backups too.
 >
 > - **`hw` tells a damaged database by what SQLite says, and checks nothing
 >   more.** A file that SQLite reads is taken as sound.
-> - **Other failures of the database get a sentence too.** A full disk, or a
->   database file that you may not write, stops the command with the words of
->   SQLite, as in `SQLite could not use the database
->   /home/you/.hw/portfolios.sqlite (attempt to write a readonly database)`.
+> - **Other failures of the database get a sentence too.** A full disk stops
+>   the command with the words of SQLite, as in `SQLite could not use the
+>   database /home/you/.hw/portfolios.sqlite (database or disk is full)`.
 >   Nothing is moved then.
+> - **`hw` must be able to write `~/.hw`, even for a command that only
+>   reads.** SQLite keeps the journal of the database there, beside it. A
+>   directory you may not write, such as one on a disk mounted read-only,
+>   stops every command with `The folder /home/you/.hw cannot be written`.
+>   A database file you may not write stops it with `The database
+>   /home/you/.hw/portfolios.sqlite cannot be written`. Each sentence says
+>   what to give the right to write to.
 
 ### A journal kept up to date
 
