@@ -489,6 +489,36 @@ onChosenNetwork cfg netM controlled net refusal
       refusal <> ". The payment is on " <> net.name <> ", the network of the coins, addresses or tags given"
   | otherwise = refusal
 
+-- | Refuse the tags of --spend-from-tag whose coins --coin-type all
+-- left out, when no address chosen holds a coin. The user knows that the
+-- tags have coins, and read "The addresses chosen [...] hold no coins" as
+-- false: the refusal says which filter left the coins out, and how many.
+refuseEmptiedByType ::
+  Maybe AccountKind ->
+  -- | The tags of --spend-from-tag
+  [Tag] ->
+  -- | The addresses chosen ('chosenAddresses')
+  [Address] ->
+  -- | The addresses of the tags, of either type
+  [Address] ->
+  -- | Every coin of the pool
+  [Store.Unspent] ->
+  Either String ()
+refuseEmptiedByType kindM tags chosen tagged coins =
+  for_ kindM $ \kind ->
+    case filter (heldBy tagged) coins of
+      left@(coin : _) | not (any (heldBy chosen) coins) ->
+        Left $
+          (theTags <> " no " <> cs (kindName kind) <> " coin: --coin-type " <> cs (kindName kind))
+            <> (" left out " <> show (length left) <> " " <> cs (kindName (coinKind coin)) <> (if length left == 1 then " coin" else " coins"))
+            <> (" of the " <> if single then "tag" else "tags")
+      _ -> Right ()
+  where
+    heldBy :: [Address] -> Store.Unspent -> Bool
+    heldBy addrs coin = maybe False (`elem` addrs) coin.address
+    single = length tags == 1
+    theTags = (if single then "The tag " else "The tags ") <> intercalateAnd (cs . tagText <$> tags) <> (if single then " has" else " have")
+
 -- | Refuse the coins chosen with --coin or --spend-from that --coin-type
 -- leaves out. The filter never adds a coin to those the choosers chose.
 -- It only narrows them, and a chosen coin it would drop means the two
@@ -612,6 +642,7 @@ preparePayment cfg storeOn choice opts = do
         spendable <- spendableCoinsOpening opts.spendFromTags pool opts.minConf
         unspendable <- unspendableCoinsOpening opts.spendFromTags pool opts.minConf
         named <- lockNames opts.spendFromTags net
+        when (null coins) . liftEither $ refuseEmptiedByType opts.coinType opts.spendFromTags spendFrom taggedAddrs (spendable <> (fst <$> unspendable))
         (chosen, held) <- liftEither $ chosenCoins coins spendFrom named spendable unspendable
         refuseOtherType opts.coinType (chosen <> (fst <$> held))
         let outpoints = (.outpoint) <$> chosen
@@ -746,6 +777,7 @@ prepareSendAll cfg storeOn choice opts = do
     if controlled
       then do
         named <- lockNames opts.spendFromTags net
+        when (null coins) . liftEither $ refuseEmptiedByType opts.coinType opts.spendFromTags spendFrom taggedAddrs (spendable <> (fst <$> unspendable))
         (sent, held) <- liftEither $ chosenCoins coins spendFrom named spendable unspendable
         refuseOtherType opts.coinType (sent <> (fst <$> held))
         return (sent, leftOutpoints [] unspendable (notSent sent spendable))

@@ -6502,7 +6502,9 @@ refuses a coin of the other type than `--coin-type` when `--coin` names it,
 or when it is at an address that `--spend-from` names, since the two options
 disagree about it. `hw` does not refuse a tag for that reason. A tag names a
 group, and the filter narrows the group as it narrows the coins of the
-portfolio. A chosen coin that has too few confirmations for `--min-conf` is
+portfolio. When the filter leaves out every coin of the tags, the refusal
+says so, as in `The tag kyc has no bip84 coin: --coin-type bip84 left out 1
+bip44 coin of the tag`. A chosen coin that has too few confirmations for `--min-conf` is
 not refused either. The payment does not spend it, and the answer lists it as
 [`coins`](#hw-coins) shows it, with the reason.
 

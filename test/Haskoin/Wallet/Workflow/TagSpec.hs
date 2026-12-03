@@ -1039,6 +1039,22 @@ coinControlSpec =
         spentFromWallet prepared `shouldBe` Map.fromList [(externalAddr 0, 50000)]
         paidToWallet prepared `shouldBe` Map.fromList [(internalAddr 0, 27740)]
 
+    -- The tag is on the second bip44 address, which holds 30000: the
+    -- portfolio has no bip84 coin
+    it "is refused when --coin-type leaves out every coin of the tag, saying how many it left out" $
+      withChain (confirmedChain twoAddressesTx) $ \home _ -> do
+        syncedTagged [] ["kyc"] home
+        (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--spend-from-tag", "kyc", "--coin-type", "bip84", "--fee-rate", "10"] [])
+          `shouldReturn` Right "The tag kyc has no bip84 coin: --coin-type bip84 left out 1 bip44 coin of the tag"
+
+    -- Each tag is on one of the two bip44 addresses, which hold 50000
+    -- and 30000
+    it "is refused when --coin-type leaves out every coin of the tags of preparesendall, naming them all" $
+      withChain (confirmedChain twoAddressesTx) $ \home _ -> do
+        syncedTagged ["kyc"] ["p2p"] home
+        (errorOf <$> hwJson home ["preparesendall", textOf (otherAddr 0), "--spend-from-tag", "kyc", "--spend-from-tag", "p2p", "--coin-type", "bip84", "--fee-rate", "10"] [])
+          `shouldReturn` Right "The tags kyc and p2p have no bip84 coin: --coin-type bip84 left out 2 bip44 coins of the tags"
+
     it "is refused a word that is no tag" $
       withChain (confirmedChain twoAddressesTx) $ \home _ -> do
         synced home
