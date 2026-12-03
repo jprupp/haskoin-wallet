@@ -503,13 +503,12 @@ The help of a command has no logo. It starts with what the command does.
 
 On a terminal, a help goes through `less`, as a [listing](#listings) does. A
 long help, such as that of `preparetx`, then starts at its first line. The
-arrow keys scroll it, `/` searches it and `q` quits it. A help that fits on
-the screen is shown as it is. The same applies to the help that `hw` shows
-when you type a command without its arguments. `--no-pager` prints a help as
-it is. The environment
-variable `HW_PAGER` or `PAGER` names another pager, for a help and for a
-listing. The lines of a help wrap at the edge of the screen. A help that is
-piped or written to a file goes through no pager.
+arrow keys scroll it, `/` searches it and `q` quits it. `less` shows a help
+that fits on the screen as it is. The same applies to the help that `hw` shows
+when you type a command without its arguments. `--no-pager` prints a help as it
+is. The environment variable `HW_PAGER` or `PAGER` names another pager, for a
+help and for a listing. The lines of a help wrap at the edge of the screen. A
+help that is piped or written to a file goes through no pager.
 
 ### Options of every command
 
@@ -1193,14 +1192,15 @@ listing has no title, since the command line already says which section it
 is. `balances` is the exception: it keeps its title, which gives the total of
 the network.
 
-**The pager.** On a terminal, `hw` shows a listing such as `hw txs` through
-the pager `less`. The arrow keys scroll the listing, `/` searches it and `q`
-quits it. A listing that fits on the screen is printed as it is, without the
-pager. To use another pager, name it in the environment variable `HW_PAGER` or
-`PAGER`. `hw` reads `HW_PAGER` first, so that variable names a pager for `hw`
-alone. An empty value, or `cat`, turns the pager off, as `--no-pager` does for
-one command. The [configuration file](#the-configuration-file) has no setting
-for the pager.
+**The pager.** On a terminal, `hw` shows a listing such as `hw txs` through the
+pager `less`. The arrow keys scroll the listing, `/` searches it and `q` quits
+it. `less` prints a listing that fits on the screen as it is, and ends by
+itself. To use another pager, name it in the environment variable `HW_PAGER` or
+`PAGER`. `hw` starts that pager for every listing, a short one too, and what
+the pager does with a short listing is up to it. `hw` reads `HW_PAGER` first,
+so that variable names a pager for `hw` alone. An empty value, or `cat`, turns
+the pager off, as `--no-pager` does for one command. The
+[configuration file](#the-configuration-file) has no setting for the pager.
 
 The pager does not wrap a line, so that the columns of a view stay lined up.
 It cuts a line wider than the screen at the edge of the screen, and marks the
