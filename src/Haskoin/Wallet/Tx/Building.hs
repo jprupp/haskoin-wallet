@@ -55,6 +55,7 @@ module Haskoin.Wallet.Tx.Building
   ( BuiltTx (..),
     PreparedPayment (..),
     WalletCoins (..),
+    candidateCoins,
     ChosenPayment (..),
     ChangeTo (..),
     CoinControl (..),

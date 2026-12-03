@@ -80,7 +80,7 @@ beforeSyncSpec = do
       withChainAwayAfterSending paidChain $ \home _ -> do
         _ <- sentPayment home
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 1) "0.0001", "--fee-rate", "10"] [])
-          `shouldReturn` Right "The coins do not cover the amount and the fee. A transaction sent from this wallet took 0.00050000 btc of the portfolio on btc, in 1 coin: run hw sync to get its change"
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00010000 btc, and it may spend no coin. A transaction sent from this wallet took 0.00050000 btc of the portfolio on btc, in 1 coin: run hw sync to get its change"
 
     it "is refused the same way when it is a payment of everything" $
       withChainAwayAfterSending paidChain $ \home _ -> do
@@ -94,7 +94,7 @@ beforeSyncSpec = do
       withChain paidChain $ \home _ -> do
         _ <- paymentSigned home
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 1) "0.0001", "--fee-rate", "10"] [])
-          `shouldReturn` Right "The coins do not cover the amount and the fee. The portfolio holds 0.00050000 btc more on btc, in 1 coin it cannot spend now: hw coins says why"
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00010000 btc, and it may spend no coin. The portfolio holds 0.00050000 btc more on btc, in 1 coin it cannot spend now: hw coins says why"
 
     -- A payment of everything pays no address of the portfolio
     it "is not promised a change when the payment sent left none" $
@@ -102,7 +102,7 @@ beforeSyncSpec = do
         synced home
         _ <- answer home ["sendall", textOf (otherAddr 0), "--fee-rate", "10"] seedOnce
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 1) "0.0001", "--fee-rate", "10"] [])
-          `shouldReturn` Right "The coins do not cover the amount and the fee. A transaction sent from this wallet took 0.00050000 btc of the portfolio on btc, in 1 coin: run hw sync to bring the coins up to date"
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00010000 btc, and it may spend no coin. A transaction sent from this wallet took 0.00050000 btc of the portfolio on btc, in 1 coin: run hw sync to bring the coins up to date"
 
     -- The user locked the coin of 30000, so the payment sent spent the
     -- coin of 50000
@@ -112,7 +112,7 @@ beforeSyncSpec = do
         _ <- answer home ["lockcoin", coinArg twoCoinsTx 1] []
         _ <- answer home ["send", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] seedOnce
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 1) "0.0001", "--fee-rate", "10"] [])
-          `shouldReturn` Right "The coins do not cover the amount and the fee. The portfolio holds 0.00030000 btc more on btc, in 1 coin it cannot spend now: hw coins says why. A transaction sent from this wallet took 0.00050000 btc of the portfolio on btc, in 1 coin: run hw sync to get its change"
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00010000 btc, and it may spend no coin. The portfolio holds 0.00030000 btc more on btc, in 1 coin it cannot spend now: hw coins says why. A transaction sent from this wallet took 0.00050000 btc of the portfolio on btc, in 1 coin: run hw sync to get its change"
 
     -- Each payment spends the coin its --coin names: 50000 + 30000 = 80000
     it "is told how many payments were sent, and the coins of all of them" $
@@ -121,7 +121,7 @@ beforeSyncSpec = do
         _ <- answer home ["send", fixedTo (otherAddr 0) "0.0002", "--coin", coinArg twoCoinsTx 0, "--fee-rate", "10"] seedOnce
         _ <- answer home ["send", fixedTo (otherAddr 0) "0.0001", "--coin", coinArg twoCoinsTx 1, "--fee-rate", "10"] seedOnce
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 1) "0.0001", "--fee-rate", "10"] [])
-          `shouldReturn` Right "The coins do not cover the amount and the fee. 2 transactions sent from this wallet took 0.00080000 btc of the portfolio on btc, in 2 coins: run hw sync to get their change"
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00010000 btc, and it may spend no coin. 2 transactions sent from this wallet took 0.00080000 btc of the portfolio on btc, in 2 coins: run hw sync to get their change"
 
     -- The payment sent spends both coins. Another transaction then spends
     -- the coin of 50000, and the network keeps that one. The sync marks
@@ -134,7 +134,7 @@ beforeSyncSpec = do
         modifyIORef chain (takingTx (spendingTx [(txHash twoCoinsTx, 0)] [(otherAddr 1, 40000)]))
         _ <- answer home ["sync"] []
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 1) "0.0001", "--fee-rate", "10"] [])
-          `shouldReturn` Right "The coins do not cover the amount and the fee. The portfolio holds 0.00030000 btc more on btc, in 1 coin it cannot spend now: hw coins says why"
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00010000 btc, and it may spend no coin. The portfolio holds 0.00030000 btc more on btc, in 1 coin it cannot spend now: hw coins says why"
 
 {- Fee rates -}
 
@@ -420,7 +420,7 @@ receivingSpec = do
         -- The refusal says what the portfolio holds and cannot spend: the
         -- coin of 50000 satoshis, which is locked
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0004", "--fee-rate", "10"] [])
-          `shouldReturn` Right "The coins do not cover the amount and the fee. The portfolio holds 0.00050000 btc more on btc, in 1 coin it cannot spend now: hw coins says why"
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00040000 btc, and the coins it may spend hold 0.00020000 btc. The portfolio holds 0.00050000 btc more on btc, in 1 coin it cannot spend now: hw coins says why"
 
     -- A payment of 40000 spends the coin of 50000, which --coin names, and
     -- its file is written before lockcoin locks the coin. Once deletetx
@@ -559,7 +559,7 @@ receivingSpec = do
         modifyIORef network mine
         _ <- answer home ["sync"] []
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] [])
-          `shouldReturn` Right "The coins do not cover the amount and the fee. The portfolio holds 0.00030000 btc more on btc, in 1 coin it cannot spend now: hw coins says why"
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00020000 btc, and it may spend no coin. The portfolio holds 0.00030000 btc more on btc, in 1 coin it cannot spend now: hw coins says why"
 
     it "is named by sync with the coin that took its lock, each by its short id" $
       withChain chain $ \home network -> do
@@ -858,7 +858,7 @@ paymentSpec =
       withChain paidChain $ \home _ -> do
         synced home
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.001", "--fee-rate", "10"] [])
-          `shouldReturn` Right "The coins do not cover the amount and the fee"
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00100000 btc, and the coins it may spend hold 0.00050000 btc"
 
     -- The coin is of portfolio1, which switch made active
     it "is from the active portfolio with a --coin of it" $
@@ -928,7 +928,7 @@ minConfSpec =
         -- The refusal says what the portfolio holds and cannot spend: the
         -- coin of 50000 satoshis, which has fewer confirmations
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--min-conf", "4", "--fee-rate", "10"] [])
-          `shouldReturn` Right "The coins do not cover the amount and the fee. The portfolio holds 0.00050000 btc more on btc, in 1 coin it cannot spend now: hw coins says why"
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00020000 btc, and it may spend no coin. The portfolio holds 0.00050000 btc more on btc, in 1 coin it cannot spend now: hw coins says why"
         (txsOf <$> hwJson home ["pendingtxs"] []) `shouldReturn` Right []
 
     -- Smallest first would spend the coin of 30000 alone, but it has 1
@@ -955,7 +955,7 @@ minConfSpec =
         -- The refusal says what the portfolio holds and cannot spend: the
         -- unconfirmed change, 27740 satoshis
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 1) "0.0001", "--min-conf", "1", "--fee-rate", "10"] [])
-          `shouldReturn` Right "The coins do not cover the amount and the fee. The portfolio holds 0.00027740 btc more on btc, in 1 coin it cannot spend now: hw coins says why"
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00010000 btc, and it may spend no coin. The portfolio holds 0.00027740 btc more on btc, in 1 coin it cannot spend now: hw coins says why"
 
     it "lists a coin of --coin with fewer confirmations than --min-conf asks as not spendable yet" $
       withChain olderAndNewerChain $ \home _ -> do
@@ -1315,7 +1315,7 @@ bothTypesSpec =
       withChain (confirmedChain bothTypesTx) $ \home _ -> do
         syncedBothTypes home
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0004", "--coin-type", "bip84", "--fee-rate", "10"] [])
-          `shouldReturn` Right "The coins do not cover the amount and the fee"
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00040000 btc, and the coins it may spend hold 0.00030000 btc"
 
     it "refuses a coin of the other type chosen with --coin under --coin-type, naming it" $
       withChain (confirmedChain bothTypesTx) $ \home _ -> do
@@ -1720,6 +1720,21 @@ bitcoinCashSpec =
         cashSynced home
         (errorOf <$> hwJson home ["preparetx", "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu:0.0002", "--network", "bch", "--fee-rate", "10"] [])
           `shouldReturn` Right "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu is a legacy address, which is valid on btc too. To pay it on btc, give --network btc. To pay it on bch, give its CashAddr form: bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a"
+
+    -- The portfolio holds a coin of 50000. ADDRESS:1000 asks for 1000
+    -- bitcoins, as the unit of the command is btc.
+    it "is refused with what it sends, in the unit of the command, and what the coins it may spend hold" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "1000", "--fee-rate", "10"] [])
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 1000.00000000 btc, and the coins it may spend hold 0.00050000 btc"
+
+    -- The coin of 50000 is the whole amount, and leaves nothing for the fee
+    it "is refused with the two ways to pay the fee from the amount, when the coins hold the amount and not the fee" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0005", "--fee-rate", "10"] [])
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00050000 btc, and the coins it may spend hold 0.00050000 btc. To take the fee out of the amount, give --recipients-pay, or send everything with sendall"
 
     -- The default network is btc, and the only coin of the wallet is on
     -- bch: the coin sets the network of the payment, which nothing typed

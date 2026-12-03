@@ -36,13 +36,13 @@ module Haskoin.Wallet.Commands.Payment
   )
 where
 
-import Control.Monad (filterM, forM, unless, void, when)
+import Control.Monad (filterM, forM, unless, void, when, (<=<))
 import Control.Monad.Except (ExceptT (..), catchError, throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Either (isLeft)
 import Data.Foldable (for_)
-import Data.List (intercalate, nub, partition)
+import Data.List (intercalate, isPrefixOf, nub, partition)
 import Data.Maybe (fromMaybe, isJust, isNothing, maybeToList)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
@@ -76,8 +76,8 @@ import Haskoin.Wallet.Keys
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Tags (Tag, tagText)
-import Haskoin.Wallet.Tx.Building (ChangeTo (..), CoinControl (..), PreparedPayment (..), buildTxSignData)
-import Haskoin.Wallet.Tx.CoinSelection (coinKind, coinsDoNotCover)
+import Haskoin.Wallet.Tx.Building (ChangeTo (..), CoinControl (..), PreparedPayment (..), buildTxSignData, candidateCoins)
+import Haskoin.Wallet.Tx.CoinSelection (FeePayer (..), coinKind, coinsDoNotCover)
 import Haskoin.Wallet.Tx.Dust (DustReport (dustCoins), SizedCoin (coin), dustQuestion, isDustCoin, spendingAmounts)
 import Haskoin.Wallet.Tx.FeeRates
 import Haskoin.Wallet.Tx.LockTime (isStale, lockTimeFor)
@@ -649,15 +649,40 @@ preparePayment cfg storeOn choice opts = do
         return (if opts.select then SelectAmongChosen outpoints else SpendChosen outpoints, leftOutpoints [] held [])
   gen <- liftIO initStdGen
   let (lockTime, buildGen) = lockTimeFor heightM gen
+      -- The coins the payment may spend: those of the type of
+      -- --coin-type among the spendable ones, and of coin control
+      withWhatCoinsHold :: String -> ExceptT String (DB IO) String
+      withWhatCoinsHold failure
+        | failure /= coinsDoNotCover = return failure
+        | otherwise = do
+            spendable <- spendableCoinsOpening opts.spendFromTags pool opts.minConf
+            mayPay <- liftEither (candidateCoins (filter (\coin -> maybe True (== coinKind coin) opts.coinType) spendable) control)
+            return (notCoveredRefusal unit opts.feePayer (sum (snd <$> recipients)) (sum (fromIntegral . (.value) <$> mayPay)))
   prepared <-
     buildTxSignData cfg buildGen opts.strategy pool opts.coinType recipients feeByte lockTime opts.feePayer opts.minConf opts.spendFromTags control changeTo
-      `catchError` tellingHeldBack unit pool opts.minConf opts.spendFromTags (== coinsDoNotCover)
+      `catchError` (tellingHeldBack unit pool opts.minConf opts.spendFromTags (coinsDoNotCover `isPrefixOf`) <=< withWhatCoinsHold)
   -- The change has its address only now, and nothing is kept yet
   liftEither $ checkChangeApart net opts.repeatAddress recipients prepared.changePaid
   confirmPaymentMixing opts.yes unit pool opts.spendFromTags prepared.signData
   taggedPrepared opts.tags
     =<< changeTaggedPrepared opts.tagChange
     =<< keepPreparedLeaving pool prepared.changeChosen opts.spendFromTags opts.output (withLabel opts.label prepared.signData) left
+
+-- | The refusal of a payment that the coins it may spend do not cover,
+-- with what it sends and what those coins hold. The user sees there what
+-- hw understood: ADDRESS:1000 asks for 1000 coins, not 1000 satoshis.
+-- When the coins hold the amount, the fee is what they miss, and the
+-- refusal gives the two ways to pay it from the amount.
+notCoveredRefusal :: AmountUnit -> FeePayer -> Natural -> Natural -> String
+notCoveredRefusal unit payer sent held =
+  coinsDoNotCover <> ": the payment sends " <> amountWithUnit unit sent <> holding <> feeFromAmount
+  where
+    holding
+      | held == 0 = ", and it may spend no coin"
+      | otherwise = ", and the coins it may spend hold " <> amountWithUnit unit held
+    feeFromAmount
+      | payer == SenderPays && held > 0 && sent <= held = ". To take the fee out of the amount, give --recipients-pay, or send everything with sendall"
+      | otherwise = ""
 
 -- | Fail as a payment failed, and, when it failed for want of coins, as
 -- the test given says, say what the portfolio holds on the network that

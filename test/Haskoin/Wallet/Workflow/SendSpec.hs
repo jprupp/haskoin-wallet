@@ -576,7 +576,7 @@ inOnes =
         oneLeavesLine = "  total 0.00027740 btc, spendable 0.00027740 btc, 1 coin",
         -- 100000 satoshis from a portfolio that holds 50000
         oneRefused = [fixedTo (otherAddr 0) "0.001", "--fee-rate", "10"],
-        oneRefusal = "The coins do not cover the amount and the fee",
+        oneRefusal = "The coins do not cover the amount and the fee: the payment sends 0.00100000 btc, and the coins it may spend hold 0.00050000 btc",
         -- Both coins are named with --coin, and the one of 50000 pays
         oneAroundLocked = [fixedTo (otherAddr 0) "0.0002", "--coin", coinArg twoAddressesTx 0, "--coin", coinArg twoAddressesTx 1, "--fee-rate", "10"],
         oneAroundLockedLine = "  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00020000 btc\n"

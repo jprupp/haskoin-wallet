@@ -1454,7 +1454,7 @@ commandLineSpec = do
       withChain paidChain $ \home _ -> do
         synced home
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.001", "--fee-rate", "10"] [])
-          `shouldReturn` Right "The coins do not cover the amount and the fee"
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00100000 btc, and the coins it may spend hold 0.00050000 btc"
         (addressesOf <$> hwJson home ["addresses", "--change"] []) `shouldReturn` Right []
         (txsOf <$> hwJson home ["pendingtxs"] []) `shouldReturn` Right []
 

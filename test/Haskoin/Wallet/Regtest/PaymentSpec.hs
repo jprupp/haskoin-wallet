@@ -238,7 +238,7 @@ spec = aroundAll withRegtest $ do
             _ <- payFromNode chains chain address 100000
             _ <- syncNow home
             (errorOf =<< hwJson home ["preparetx", "--network", net, "--yes", outsideAddress chain <> ":0.0003", "--fee-rate", "10"] [])
-              `shouldReturn` Text.pack ("The coins do not cover the amount and the fee. The portfolio holds 0.00100000 " <> coin <> " more on " <> net <> ", in 1 coin it cannot spend now: hw coins says why")
+              `shouldReturn` Text.pack ("The coins do not cover the amount and the fee: the payment sends 0.00030000 " <> coin <> ", and it may spend no coin. The portfolio holds 0.00100000 " <> coin <> " more on " <> net <> ", in 1 coin it cannot spend now: hw coins says why")
 
     describe ("The coins of a coinbase on " <> net) $ do
       -- The first block pays the wallet 50 coins. 98 more blocks make it

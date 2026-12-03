@@ -1207,7 +1207,7 @@ lockingTagSpec =
       withChain (confirmedChain twoAddressesTx) $ \home _ -> do
         _ <- savingsLocksSecond home
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0006", "--fee-rate", "10"] [])
-          `shouldReturn` Right "The coins do not cover the amount and the fee. The portfolio holds 0.00030000 btc more on btc, in 1 coin it cannot spend now: hw coins says why"
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00060000 btc, and the coins it may spend hold 0.00050000 btc. The portfolio holds 0.00030000 btc more on btc, in 1 coin it cannot spend now: hw coins says why"
 
     -- The coin of 30000 pays 20000: a fee of 2260, and 30000 - 20000 -
     -- 2260 = 7740 of change

@@ -1107,7 +1107,9 @@ On a network, the accounts of a portfolio work as one:
 
 **An amount without a unit is in whole coins**, unless `--unit` or the
 configuration names another unit. `ADDRESS:1000` asks for 1000 BTC, not 1000
-satoshis. Write the unit, as in `ADDRESS:1000sat`, or give `--unit sat`.
+satoshis. Write the unit, as in `ADDRESS:1000sat`, or give `--unit sat`. When
+the coins do not cover a payment, the refusal says what the payment sends, as
+in `the payment sends 1000.00000000 btc`.
 
 **The whole coin has the name of its chain.** It is `btc` on Bitcoin and `bch`
 on Bitcoin Cash, on their test networks too. `hw` shows an amount of Bitcoin
@@ -6206,9 +6208,10 @@ change:
 
 ```console
 $ hw send 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ:0.0001 --fee-rate 10
-Error: The coins do not cover the amount and the fee. A transaction sent from
-this wallet took 0.00050000 btc of the portfolio on btc, in 1 coin: run hw sync
-to get its change
+Error: The coins do not cover the amount and the fee: the payment sends
+0.00010000 btc, and it may spend no coin. A transaction sent from this wallet
+took 0.00050000 btc of the portfolio on btc, in 1 coin: run hw sync to get its
+change
 ```
 
 **When the payment does not go through.** What `send` leaves in the wallet
@@ -6546,8 +6549,10 @@ the reason names each tag that the payment did not name:
 
 ```console
 $ hw preparetx ADDRESS:0.0006 --fee-rate 10
-Error: The coins do not cover the amount and the fee. The portfolio holds
-0.00030000 btc more on btc, in 1 coin it cannot spend now: hw coins says why
+Error: The coins do not cover the amount and the fee: the payment sends
+0.00060000 btc, and the coins it may spend hold 0.00050000 btc. The portfolio
+holds 0.00030000 btc more on btc, in 1 coin it cannot spend now: hw coins says
+why
 $ hw preparetx ADDRESS:0.0002 --coin 3b273748:1 --fee-rate 10
 Error: None of the coins chosen can be spent now:
 3b273748d0c04a80d77cc5530af411b3b907480b5d25f1146ae684dd9ef753ab:1, the tag
