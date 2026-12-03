@@ -64,7 +64,7 @@ import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Portfolio (Portfolio (..), portfolioText)
 import Haskoin.Wallet.Database.Tag (TagFilter (..), addressKept, isTagFiltered, noTagFilter)
-import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), addressKind, checkKindOnNetwork, keyAddress, kindNamed, kindNames, poolPathText, readingNetworks)
+import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), addressKind, checkKindOnNetwork, keyAddress, kindName, kindNamed, kindNames, poolPathText, readingNetworks)
 import Haskoin.Wallet.Tags (ShownTag, Tag, tagText)
 import Haskoin.Wallet.Util (addrToTextE, readNatural, rowLimit, textToAddrE)
 import Numeric.Natural (Natural)
@@ -413,9 +413,22 @@ checkGap cfg accId addrType = do
   used <- lift $ afterLastUsed accId addrType
   let gap = configGap cfg
   when (fromIntegral (dBAccountCount addrType acc) >= used + gap) $
-    throwError $ case addrType of
-      AddrExternal -> "The last " <> show gap <> " receiving addresses await a payment: reuse one of them, listed by hw addresses"
-      AddrInternal -> "The last " <> show gap <> " change addresses are held by pending transactions: send or delete some of them"
+    throwError (gapReached addrType (accountNetwork acc) (accountKind acc) gap)
+
+-- | The refusal of an address past the gap. The gap is of one account, so
+-- the refusal names it: an account of the other type still gives
+-- addresses. A receiving address is given out again with show, and the
+-- gap is a key of the configuration file.
+gapReached :: AddrType -> Network -> AccountKind -> Natural -> String
+gapReached addrType net kind gap = case addrType of
+  AddrExternal
+    | gap == 1 -> "The last receiving address of " <> account <> " awaits a payment. Give it out again with hw show PATH (hw addresses lists it), or raise gap in the configuration file"
+    | otherwise -> "The last " <> show gap <> " receiving addresses of " <> account <> " await a payment. Give one of them out again with hw show PATH (hw addresses lists them), or raise gap in the configuration file"
+  AddrInternal
+    | gap == 1 -> "The last change address of " <> account <> " is held by a pending transaction: send or delete it"
+    | otherwise -> "The last " <> show gap <> " change addresses of " <> account <> " are held by pending transactions: send or delete some of them"
+  where
+    account = net.name <> " " <> cs (kindName kind)
 
 -- | How far hw generates past the last used address of a chain on its
 -- own: a thousand addresses. A scan asks whether to go on each time it
