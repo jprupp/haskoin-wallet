@@ -83,7 +83,8 @@ import Control.Monad (forM)
 import Control.Monad.Except (ExceptT, runExceptT)
 import Data.Char (isDigit, isHexDigit)
 import Data.Either (fromRight, rights)
-import Data.List (isPrefixOf, nub, stripPrefix)
+import Data.Function (on)
+import Data.List (isPrefixOf, nub, nubBy, stripPrefix)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, listToMaybe)
 import Data.String.Conversions (cs)
@@ -405,14 +406,17 @@ listedCoins = coinsWhere ActivePortfolioOnly (const True)
 
 -- | The coins of the portfolios looked in that start with the word typed
 -- and pass the test, as the shell offers them ('offeredCoin'), each once.
--- Among more than 'offeredAtMost' that start with the word, locked or
--- not, none.
+-- Among more than 'offeredAtMost' that start with the word in all the
+-- accounts looked in, locked or not, none. They are counted before the
+-- test: the database gives some of the coins of an account that has
+-- more, and counting what passes the test among those would offer a part
+-- of the matches as if they were all.
 coinsWhere :: Looked -> (JsonCoin -> Bool) -> String -> IO [String]
 coinsWhere looked keep typed = do
   options <- typedOptions
   readForCompletion $ \cfg -> do
-    coins <- walletCoinsStarting cfg looked options typed
-    mapM (offeredCoin typed) (fewEnough (nub [jsonCoinOutpoint coin | coin <- coins, keep coin]))
+    coins <- nubBy ((==) `on` jsonCoinOutpoint) <$> walletCoinsStarting cfg looked options typed
+    mapM (offeredCoin typed) [jsonCoinOutpoint coin | coin <- fewEnough coins, keep coin]
 
 -- | The coins of the accounts the options name in the portfolios looked
 -- in, that start with the word typed, in the form typed ('coinAsTyped'):
@@ -420,12 +424,13 @@ coinsWhere looked keep typed = do
 -- gives one more than 'offeredAtMost' of them at most from each account,
 -- and a colon and an index after the digits are matched here, among
 -- those. Whether a coin is locked, and whether it can be spent now, are
--- those of the listing.
+-- those of the listing. The caller counts the coins of all the accounts
+-- against 'offeredAtMost'.
 walletCoinsStarting :: Config -> Looked -> Typed -> String -> DB IO [JsonCoin]
 walletCoinsStarting cfg looked options typed = do
   accounts <- accountsTyped cfg looked options
   fmap concat . forM accounts $ \(accId, acc) -> do
-    rows <- fewEnough <$> coinsStarting accId (takeWhile isHexDigit (take 64 typed)) askedFor
+    rows <- coinsStarting accId (takeWhile isHexDigit (take 64 typed)) askedFor
     listed <- fromRight [] <$> runExceptT (spendingOf (accountNetwork acc) >>= \rules -> mapM (toJsonCoin rules (accountPool acc)) rows)
     return [coin | coin <- listed, typed `isPrefixOf` coinAsTyped typed (jsonCoinOutpoint coin)]
 
@@ -671,17 +676,23 @@ addressesOf looked chains typed = do
 -- | The addresses of the active portfolio that hold coins that can be
 -- spent now, for --spend-from, among the addresses that hold coins and
 -- start with the word typed. Coin control refuses addresses of another
--- portfolio, and addresses that hold none.
+-- portfolio, and addresses that hold none. Among more than
+-- 'offeredAtMost' addresses with coins in all the accounts, none: they
+-- are counted before the coins that can be spent now, as for the coins
+-- ('coinsWhere').
 addressesToSpendFrom :: String -> IO [String]
 addressesToSpendFrom typed = do
   options <- typedOptions
   readForCompletion $ \cfg -> do
     accounts <- accountsTyped cfg ActivePortfolioOnly options
-    found <- forM accounts $ \(accId, acc) -> do
-      candidates <- fewEnough <$> coinAddressesStarting accId (addressStart typed) askedFor
-      totals <- fromRight Map.empty <$> runExceptT (coinTotalsAtAddresses (accountNetwork acc) accId candidates)
-      return (Map.keys (Map.filter ((> 0) . coinsSpendable) totals))
-    return $ fewEnough (nub (offeredAddresses typed (concat found)))
+    candidates <- forM accounts $ \(accId, acc) -> (\addrs -> (accId, acc, addrs)) <$> coinAddressesStarting accId (addressStart typed) askedFor
+    if length (concat [addrs | (_, _, addrs) <- candidates]) > offeredAtMost
+      then return []
+      else do
+        found <- forM candidates $ \(accId, acc, addrs) -> do
+          totals <- fromRight Map.empty <$> runExceptT (coinTotalsAtAddresses (accountNetwork acc) accId addrs)
+          return (Map.keys (Map.filter ((> 0) . coinsSpendable) totals))
+        return $ fewEnough (nub (offeredAddresses typed (concat found)))
 
 -- | The addresses of the active portfolio that hold coins, for the
 -- --after of balances, which lists those alone

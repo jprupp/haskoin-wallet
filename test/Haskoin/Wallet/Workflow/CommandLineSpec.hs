@@ -11,7 +11,7 @@
 module Haskoin.Wallet.Workflow.CommandLineSpec (spec) where
 
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
-import Control.Monad (forM_, replicateM_)
+import Control.Monad (forM_, replicateM, replicateM_)
 import Control.Monad.IO.Class (liftIO)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
@@ -865,6 +865,28 @@ commandLineSpec = do
         synced home
         run <- hw home (tabAfter ["lockcoin", take 8 (coinOf 7)]) []
         runOut run `shouldBe` "61ade1c9\\:0\n"
+
+    -- The bip44 account holds twenty-two coins, those of the twenty-one
+    -- payments and the one of bothTypesTx, and the bip84 account one
+    it "offers no coin when more than twenty start with the word typed in all the accounts together" $ do
+      let Chain height payments = manyCoins 21
+      withChain (Chain height ((bothTypesTx, Just 800000) : payments)) $ \home _ -> do
+        syncedBothTypes home
+        run <- hw home (tabAfter ["lockcoin", ""]) []
+        Text.lines (runOut run) `shouldSatisfy` all (Text.isPrefixOf "-")
+
+    -- The bip44 account holds coins at twenty-one addresses: its first
+    -- receiving address, paid by bothTypesTx, and twenty more that a
+    -- block pays. The bip84 account holds a coin at one.
+    it "offers no address to spend from when more than twenty hold coins in all the accounts together" $
+      withChain (confirmedChain bothTypesTx) $ \home chain -> do
+        syncedBothTypes home
+        given <- replicateM 20 (addressesOf <$> answer home ["receive"] [])
+        let paid = [testAddress text | Right [(text, _)] <- given]
+        modifyIORef chain (mine . takingTx (fundingTx 31 [(addr, 1000) | addr <- paid]))
+        _ <- answer home ["sync"] []
+        run <- hw home (tabAfter ["preparetx", "--spend-from", ""]) []
+        runOut run `shouldBe` ""
 
     -- The first receiving address is paid, and twenty more are given out
     it "offers nothing when more than twenty addresses start with the word typed" $
