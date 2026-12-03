@@ -194,7 +194,8 @@ Read a file before any work on what its line names.
 - `haskell-dev test WORD` matches the name hspec gives a spec, which has no
   `Spec` at its end: `Workflow.Tag` runs `Workflow/TagSpec.hs`. `Workflow.TagSpec`
   matches nothing: the run says `No spec module has` and fails. With `--match`,
-  the words are left aside: only the match runs.
+  the words are left aside: only the match runs. End its path with `/` to run
+  one module: `"/Haskoin.Wallet.Workflow.Sweep"` runs `SweepCommandSpec` too.
 - `hw` by hand in a scratch `HOME` needs `.hw/config.toml` with the keys
   `useStore` of `HwTestUtils.hs` writes, and holds no coin. For the output of
   a funded wallet, as a README block needs, print `hw home args` from a
@@ -231,8 +232,7 @@ Read a file before any work on what its line names.
 - All 295 regtests pending: podman has no image. `regtest/build.sh services`.
 - `MemorySpec` failed once in a whole run, on `waitForProcess: does not exist
   (No child processes)`, and passed alone and in the next whole run.
-- `haskell-dev docs` runs Haddock on every module each time, in about 40
-  seconds, and ends with a check that must say `nothing to report`.
+- `haskell-dev docs` (about 40 seconds) must end with `nothing to report`.
 - A link in a Haddock comment: `'name'` when the module imports or exports the
   name, `'Module.name'` for an exported name of another module, `@name@` otherwise.
 - A type named like its constructor is `t'Name'`, read after a space only: write
