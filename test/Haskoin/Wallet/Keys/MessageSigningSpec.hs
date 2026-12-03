@@ -418,6 +418,21 @@ blockSpec =
         (Text.unlines ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "Line one", "  -----BEGIN SIGNATURE-----  ", "Line three", "-----BEGIN BITCOIN SIGNATURE-----", addr, helloSignature, "-----END BITCOIN SIGNATURE-----"])
         `shouldBe` Right (addr, helloSignature, "Line one\n  -----BEGIN SIGNATURE-----  \nLine three")
 
+    -- Only the signature tells where the message ends, so each signature
+    -- marker that an address and a signature follow gives a block
+    it "gives the two blocks that a text with two signature markers may hold, the one that ends at the last marker first" $
+      signedMessageBlocks
+        (Text.unlines ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "one", "-----BEGIN BITCOIN SIGNATURE-----", "address1", "signature1", "-----END BITCOIN SIGNATURE-----", "two", "-----BEGIN BITCOIN SIGNATURE-----", "address2", "signature2", "-----END BITCOIN SIGNATURE-----"])
+        `shouldBe` Right
+          ( ("address2", "signature2", "one\n-----BEGIN BITCOIN SIGNATURE-----\naddress1\nsignature1\n-----END BITCOIN SIGNATURE-----\ntwo")
+              NonEmpty.:| [("address1", "signature1", "one")]
+          )
+
+    it "gives no block for a signature marker that no address and signature follow" $
+      signedMessageBlocks
+        (Text.unlines ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "Line one", "-----BEGIN BITCOIN SIGNATURE-----", "Line three", "-----BEGIN BITCOIN SIGNATURE-----", addr, helloSignature, "-----END BITCOIN SIGNATURE-----"])
+        `shouldBe` Right (NonEmpty.singleton (addr, helloSignature, "Line one\n-----BEGIN BITCOIN SIGNATURE-----\nLine three"))
+
     it "reads the block hw 0.10 printed, with its own markers" $
       readSignedMessageBlock
         (Text.unlines ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "hello", "-----BEGIN SIGNATURE-----", addr, helloSignature, "-----END BITCOIN SIGNED MESSAGE-----"])

@@ -1,3 +1,4 @@
+{-# LANGUAGE NoFieldSelectors #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE TupleSections #-}
@@ -5,19 +6,23 @@
 -- | signmsg and verifymsg: a message signed with the key of an address of
 -- the wallet, and the check of a signed message, whoever signed it
 -- ("Haskoin.Wallet.Keys.MessageSigning"). verifymsg needs no wallet.
+--
+-- NoFieldSelectors: the fields of t'CheckedMessage' are named as the
+-- variables of the commands, and are read with a dot.
 module Haskoin.Wallet.Commands.MessageSigning
   ( cmdSignMsg,
     cmdVerifyMsg,
   )
 where
 
+import Control.Applicative ((<|>))
 import Control.Monad (unless)
 import Control.Monad.Except (ExceptT (..), throwError)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Data.Bifunctor (first)
 import Data.Char (isSpace)
 import Data.Either (isRight)
-import Data.Foldable (for_)
+import Data.Foldable (find, for_)
 import Data.List.NonEmpty (NonEmpty)
 import qualified Data.List.NonEmpty as NonEmpty
 import Data.Maybe (fromMaybe, isJust)
@@ -129,17 +134,44 @@ notHeldToSign typed =
 cmdVerifyMsg :: Config -> VerifyMsg -> IO Response
 cmdVerifyMsg _ opts =
   runResponse $ do
-    (address, signature, readings) <- case opts.source of
+    candidates <- case opts.source of
       -- A copy from a mail or a chat adds white space around the two, and
       -- a mail breaks the line of a long signature, as the block of a
-      -- --signed-message-file may (@readSignedMessageBlock@)
-      Given address signature message -> (Text.strip address,Text.filter (not . isSpace) signature,) <$> messageReadings message
+      -- --signed-message-file may (@signedMessageBlocks@)
+      Given address signature message -> NonEmpty.singleton . (Text.strip address,Text.filter (not . isSpace) signature,) <$> messageReadings message
       InSignedMessageFile file -> signedMessageFromFile file
-    (net, addr) <- liftEither $ signerAddress opts.network address
-    signed <- liftEither $ signedReading net addr signature readings
+    checked <- liftEither $ signedAmong (checkedMessage opts.network <$> candidates)
     -- On stderr, to keep the --json answer clean
-    liftIO $ mapM_ warn $ verifyingNotes readings signed <> [note | Nothing <- [signed], note <- signedMessageAsMessage opts.source readings]
-    return $ ResponseVerifyMsg (fromMaybe (NonEmpty.head readings) signed) signature address (isJust signed)
+    liftIO $ mapM_ warn $ verifyingNotes checked.readings checked.signed <> [note | Nothing <- [checked.signed], note <- signedMessageAsMessage opts.source checked.readings]
+    return $ ResponseVerifyMsg (fromMaybe (NonEmpty.head checked.readings) checked.signed) checked.signature checked.address (isJust checked.signed)
+
+-- | A signed message that verifymsg checked: its address and its
+-- signature as read, the readings of its message, and the reading that
+-- the key of the address signed, if any
+data CheckedMessage = CheckedMessage
+  { address :: Text,
+    signature :: Text,
+    readings :: NonEmpty Text,
+    signed :: Maybe Text
+  }
+
+-- | Check a signed message as read: the reading of its message that the
+-- key of its address signed ('signedReading'), or why hw cannot check it
+checkedMessage :: Maybe Network -> (Text, Text, NonEmpty Text) -> Either String CheckedMessage
+checkedMessage netM (address, signature, readings) = do
+  (net, addr) <- signerAddress netM address
+  CheckedMessage address signature readings <$> signedReading net addr signature readings
+
+-- | The answer for a file that may be read as several signed messages
+-- ('signedMessageBlocks'): the first one found signed. A signature that
+-- is valid proves what the answer states, the address and the message,
+-- whichever way the file is read. When none is signed, the answer is
+-- that of the first that hw could check, and else the refusal of the
+-- first: the one that signmsg would have written.
+signedAmong :: NonEmpty (Either String CheckedMessage) -> Either String CheckedMessage
+signedAmong checks = fromMaybe (NonEmpty.head checks) (find isSigned checks <|> find isRight checks)
+  where
+    isSigned = either (const False) (isJust . (.signed))
 
 -- | The readings of the message verifymsg checks: the one typed, or
 -- those of the text of the --message-file ('fileMessage')
@@ -192,10 +224,10 @@ signerAddress Nothing typed = case readingNetworks typed of
   reading : _ -> Right reading
   [] -> Left (notAnAddress typed "any network")
 
--- | The address, the signature and the readings of the message of the
--- output of signmsg saved in a file ('readSignedMessage'), or what is
--- wrong with the file
-signedMessageFromFile :: FilePath -> ExceptT String IO (Text, Text, NonEmpty Text)
+-- | The signed messages that the output of signmsg saved in a file may
+-- hold, each with its address, its signature and the readings of its
+-- message ('readSignedMessage'), or what is wrong with the file
+signedMessageFromFile :: FilePath -> ExceptT String IO (NonEmpty (Text, Text, NonEmpty Text))
 signedMessageFromFile file = do
   content <- liftEitherIO $ readTextFile file
   liftEither $ first (("The file " <> file <> " ") <>) (readSignedMessage content)

@@ -163,7 +163,10 @@ block of text that signmsg prints, which other wallets write too, or the
 --json answer of signmsg. In the block, the message is everything between the
 first marker line and the last signature marker line, exactly as it is, so a
 message may hold a marker line too. After the signature marker come the
-address, then the signature.
+address, then the signature. When text with a signature marker of its own
+follows the block, as a second block does, the signature is not valid for the
+message read that way: hw then checks the message that ends at each earlier
+signature marker, and answers with the first one whose signature is valid.
 
 A file saved on Windows, or by a mail program, may end each line with a
 carriage return that the signer did not write. When the signature is not

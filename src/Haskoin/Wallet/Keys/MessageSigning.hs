@@ -16,10 +16,10 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Base64 as B64
 import Data.Char (isSpace)
 import Data.Either (isRight)
-import Data.List (find, intercalate)
+import Data.List (find, inits, intercalate, tails)
 import Data.List.NonEmpty (NonEmpty)
 import qualified Data.List.NonEmpty as NonEmpty
-import Data.Maybe (catMaybes, fromMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isNothing, mapMaybe)
 import qualified Data.Serialize as S
 import Data.String.Conversions (cs)
 import Data.Text (Text)
@@ -233,38 +233,55 @@ signedMessageText :: Text -> Text -> Text -> Text
 signedMessageText address signature message = Text.unlines (signedMessageBlock address signature message)
 
 -- | The address, the signature and the message of an armored block, such
--- as signmsg prints, or why the text is not one. A marker line is five dashes, words and five dashes:
--- the message is every line between the first BEGIN ... SIGNED MESSAGE
--- marker and the last BEGIN ... SIGNATURE marker, taken as it is, line
--- endings included. The signature part, up to the END marker, holds the
--- address and then the signature, which may be wrapped on several lines;
--- its blank lines and "Key: value" headers, which some wallets write, are
--- passed over. Text outside the markers, such as a quoting email, is left
--- aside. hw 0.10 printed the markers "BEGIN SIGNATURE" and "END BITCOIN
--- SIGNED MESSAGE", which read as well.
---
--- The signature marker is the last one, since signmsg writes the message
--- whole and the signature part after it: a message may hold any marker
--- line, and hw reads back every block it writes. The first marker cut
--- such a message at its marker line, and took the next line for the
--- address. Text after the block that holds a signature marker of its
--- own, as a second block, is read as part of the first.
+-- as signmsg prints, or why the text is not one: the first of the blocks
+-- that the text may hold ('signedMessageBlocks'), which is the block as
+-- signmsg writes it.
 readSignedMessageBlock :: Text -> Either String (Text, Text, Text)
-readSignedMessageBlock content =
+readSignedMessageBlock = fmap NonEmpty.head . signedMessageBlocks
+
+-- | The blocks that a text may hold, each with its address, its signature
+-- and its message, or why the text holds none. A marker line is five
+-- dashes, words and five dashes: the message is every line between the
+-- first BEGIN ... SIGNED MESSAGE marker and a BEGIN ... SIGNATURE marker,
+-- taken as it is, line endings included. The signature part, up to the
+-- next marker line, holds the address and then the signature, which may
+-- be wrapped on several lines; its blank lines and "Key: value" headers,
+-- which some wallets write, are passed over. Text outside the markers,
+-- such as a quoting email, is left aside. hw 0.10 printed the markers
+-- "BEGIN SIGNATURE" and "END BITCOIN SIGNED MESSAGE", which read as well.
+--
+-- A text with several signature markers has one block for each marker
+-- that an address and a signature follow, and the text alone does not
+-- tell which one was signed. A message may hold a marker line, and even a
+-- whole block that it quotes: the message then ends at the last marker.
+-- A file may also hold a second block, or a mail the signature of its
+-- own program, after the block: the message then ends at the first
+-- marker. Only the signature tells, so verifymsg checks the blocks in
+-- turn. The block that ends at the last marker comes first, since signmsg
+-- writes the message whole and the signature part after it: hw reads
+-- back every block it writes. The others follow, the nearest to the end
+-- first.
+--
+-- The first marker alone cut a message at its marker line, and took the
+-- next line for the address. The last marker alone found the first of two
+-- blocks not valid.
+signedMessageBlocks :: Text -> Either String (NonEmpty (Text, Text, Text))
+signedMessageBlocks content =
   case break (isMarker beginsMessage) (Text.splitOn "\n" content) of
     (_, []) -> Left noMessageMarker
     (_, _ : afterBegin) ->
-      case break (isMarker beginsSignature) (reverse afterBegin) of
-        (_, []) -> Left "no \"-----BEGIN BITCOIN SIGNATURE-----\" line after the message"
-        (afterSignatureLine, _ : messageLines) ->
-          case filter isValue (takeWhile (not . isMarker ends) (reverse afterSignatureLine)) of
-            address : signatureLines@(_ : _) ->
-              Right (Text.strip address, Text.concat (Text.strip <$> signatureLines), Text.intercalate "\n" (reverse messageLines))
-            _ -> Left "the signature part of the block must hold the address, then the signature"
+      case reverse [(messageLines, part) | (messageLines, line : part) <- zip (inits afterBegin) (tails afterBegin), isMarker beginsSignature line] of
+        [] -> Left "no \"-----BEGIN BITCOIN SIGNATURE-----\" line after the message"
+        endings -> case mapMaybe block endings of
+          [] -> Left "the signature part of the block must hold the address, then the signature"
+          written : others -> Right (written NonEmpty.:| others)
   where
+    block (messageLines, part) = case filter isValue (takeWhile (isNothing . markerWords) part) of
+      address : signatureLines@(_ : _) ->
+        Just (Text.strip address, Text.concat (Text.strip <$> signatureLines), Text.intercalate "\n" messageLines)
+      _ -> Nothing
     beginsMessage ws = take 1 ws == ["BEGIN"] && drop (length ws - 2) ws == ["SIGNED", "MESSAGE"]
     beginsSignature ws = take 1 ws == ["BEGIN"] && drop (length ws - 1) ws == ["SIGNATURE"]
-    ends ws = take 1 ws == ["END"]
     isMarker kind line = maybe False kind (markerWords line)
     isValue line = not (Text.null (Text.strip line)) && not (isHeader line)
     -- "Version: Bitcoin-qt (1.0)": a first word ending with a colon. No
@@ -342,11 +359,14 @@ withoutByteOrderMark content = fromMaybe content (Text.stripPrefix "\xFEFF" cont
 
 {- A signed message in a file -}
 
--- | The address, the signature and the readings of the message of a file
--- that holds the output of signmsg: its --json answer, or its armored
--- block ('readSignedMessageBlock', 'lineEndReadings'). The message of the
--- answer has one reading: JSON writes a line break of the message as an
--- escape, which no change of the line ends of the file touches.
+-- | The signed messages that a file with the output of signmsg may hold,
+-- each with its address, its signature and the readings of its message.
+-- The --json answer of signmsg holds one. Its armored block may be read
+-- as several, when the text has several signature markers: the first is
+-- the block as signmsg writes it ('signedMessageBlocks',
+-- 'lineEndReadings'). The message of the answer has one reading: JSON
+-- writes a line break of the message as an escape, which no change of the
+-- line ends of the file touches.
 --
 -- A byte order mark at the start is passed over. Some editors of Windows
 -- write it first, and the first line then read as no marker line.
@@ -357,11 +377,11 @@ withoutByteOrderMark content = fromMaybe content (Text.stripPrefix "\xFEFF" cont
 --
 -- Left is what is wrong with the file, written to follow its name:
 -- @The file signed.txt@, then @holds ...@ or @could not be read: ...@.
-readSignedMessage :: Text -> Either String (Text, Text, NonEmpty Text)
+readSignedMessage :: Text -> Either String (NonEmpty (Text, Text, NonEmpty Text))
 readSignedMessage content = case Json.decodeStrict' (encodeUtf8 text) of
-  Just json -> (\(address, signature, message) -> (address, signature, NonEmpty.singleton message)) <$> readSignMsgAnswer json
-  Nothing -> case readSignedMessageBlock text of
-    Right (address, signature, message) -> Right (address, signature, lineEndReadings message)
+  Just json -> NonEmpty.singleton . withReadings NonEmpty.singleton <$> readSignMsgAnswer json
+  Nothing -> case signedMessageBlocks text of
+    Right blocks -> Right (withReadings lineEndReadings <$> blocks)
     Left reason
       | reason /= noMessageMarker -> notRead reason
       | "{" `Text.isPrefixOf` Text.stripStart text ->
@@ -369,6 +389,7 @@ readSignedMessage content = case Json.decodeStrict' (encodeUtf8 text) of
       | otherwise -> notRead (noMessageMarker <> ", and no --json answer of signmsg at the start of the file")
   where
     text = withoutByteOrderMark content
+    withReadings readingsOf (address, signature, message) = (address, signature, readingsOf message)
     notRead reason = Left ("could not be read: " <> reason)
 
 -- | The address, the signature and the message of the --json answer of

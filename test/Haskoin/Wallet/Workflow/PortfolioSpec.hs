@@ -4699,6 +4699,37 @@ verifySpec =
           ResponseVerifyMsg m _ a valid -> (m, a, valid) `shouldBe` ("Line one\n-----BEGIN BITCOIN SIGNATURE-----\nLine three", externalAddrsText !! 0, True)
           other -> expectationFailure $ "Not a verifymsg answer: " <> show other
 
+    -- The signature is that of "hello", the message of the first block.
+    -- Read up to the last signature marker, the message would be the
+    -- first block and the start of the second one.
+    it "finds the signed message valid in a file that holds a second signed message after it" $
+      withHome $ \home -> do
+        let file = home </> "two.txt"
+            block message = ["-----BEGIN BITCOIN SIGNED MESSAGE-----", message, "-----BEGIN BITCOIN SIGNATURE-----", externalAddrsText !! 0, helloSignature, "-----END BITCOIN SIGNATURE-----"]
+        writeFile file (Text.unpack (Text.unlines (block "hello" <> [""] <> block "another message")))
+        hwJson home ["verifymsg", "--signed-message-file", file] []
+          `shouldReturn` ResponseVerifyMsg "hello" helloSignature (externalAddrsText !! 0) True
+
+    -- A mail program signs the mail that carries the block
+    it "finds the signed message valid in a file that ends with a signature of another kind" $
+      withHome $ \home -> do
+        let file = home </> "mail.txt"
+        writeFile file . Text.unpack . Text.unlines $
+          ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "hello", "-----BEGIN BITCOIN SIGNATURE-----", externalAddrsText !! 0, helloSignature, "-----END BITCOIN SIGNATURE-----"]
+            <> ["", "-----BEGIN PGP SIGNATURE-----", "", "iQEzBAEBCAAdFiEE", "=abcd", "-----END PGP SIGNATURE-----"]
+        hwJson home ["verifymsg", "--signed-message-file", file] []
+          `shouldReturn` ResponseVerifyMsg "hello" helloSignature (externalAddrsText !! 0) True
+
+    -- The signature is that of "hello", and the message is "bye"
+    it "says of the signed message that its signature is not valid, in a file that ends with a signature of another kind" $
+      withHome $ \home -> do
+        let file = home </> "mail.txt"
+        writeFile file . Text.unpack . Text.unlines $
+          ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "bye", "-----BEGIN BITCOIN SIGNATURE-----", externalAddrsText !! 0, helloSignature, "-----END BITCOIN SIGNATURE-----"]
+            <> ["", "-----BEGIN PGP SIGNATURE-----", "", "iQEzBAEBCAAdFiEE", "=abcd", "-----END PGP SIGNATURE-----"]
+        hwJson home ["verifymsg", "--signed-message-file", file] []
+          `shouldReturn` ResponseVerifyMsg "bye" helloSignature (externalAddrsText !! 0) False
+
     it "refuses a file that holds no block" $
       withHome $ \home -> do
         let file = home </> "plain.txt"

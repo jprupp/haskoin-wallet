@@ -9280,8 +9280,12 @@ file holds:
 `--signed-message-file` reads the block of text that `signmsg` prints, or its
 `--json` answer. In the block, the message is every line between the first
 `BEGIN` line and the last one, so a message may hold a line that is a marker
-too. In place of the `--json` answer, `hw` also reads any JSON object that has
-`address`, `message` and `signature`.
+too. When text with a signature marker of its own follows the block, as a
+second block does, the signature is not valid for the message read that way.
+`hw` then checks the message that ends at each earlier signature marker, and
+answers with the first one whose signature is valid. In place of the `--json`
+answer, `hw` also reads any JSON object that has `address`, `message` and
+`signature`.
 
 `--message-file` reads the message as [`signmsg --message-file`](#hw-signmsg)
 does: the text of the file, without the line break that ends the file.
