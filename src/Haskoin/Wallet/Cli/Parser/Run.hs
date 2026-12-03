@@ -84,7 +84,7 @@ runProgram program = do
             -- As optparse-applicative did: a command typed alone that
             -- needs arguments gets its help, as a failure
             Just c | typedAlone c args -> leaveWithHelp args stderr code (const (commandHelp program c))
-            _ -> leave stderr code (const (usageError (explained args parserHelp) program command))
+            _ -> leave stderr code (const (usageError (explained args command parserHelp) program command))
       where
         (parsedArgs, valueOption) = completionRequest program args
         scriptRequest = any ("-completion-script" `isSuffixOf`) args
@@ -97,9 +97,6 @@ runProgram program = do
         kept = keptByBash args
         afterKept word = fromMaybe word (stripPrefix kept word)
 
-    -- The command is the last word, and only options of the program come
-    -- before it: hw --version txs failed for its --version, and got the
-    -- help of txs with no word of the option
     -- What the parser says, with what it leaves out. --version goes
     -- alone, and no parser of optparse-applicative knows it. After a
     -- command, it refuses the option by its name. Before the command, it
@@ -109,16 +106,24 @@ runProgram program = do
     -- An argument that starts with a dash, as a message to sign, is
     -- refused as an invalid option. When no option can be the word, the
     -- refusal says how to give it: after --, which ends the options.
-    explained :: [String] -> O.ParserHelp -> O.ParserHelp
-    explained args parserHelp
-      | "--version" `elem` options = parserHelp {O.helpError = stringChunk "Invalid option `--version'"}
+    --
+    -- A --version after the command is left to the parser, which names
+    -- the first option it refuses: hw txs --bogus --version is refused
+    -- for --bogus.
+    explained :: [String] -> Maybe (CommandSpec cmd) -> O.ParserHelp -> O.ParserHelp
+    explained args command parserHelp
+      | "--version" `elem` beforeCommand = parserHelp {O.helpError = stringChunk "Invalid option `--version'"}
       | any noOptionCanBe options = parserHelp {O.helpError = O.helpError parserHelp <> stringChunk dashedArgument}
       | otherwise = parserHelp
       where
         options = takeWhile (/= "--") args
+        beforeCommand = maybe [] (\c -> takeWhile (/= c.name) options) command
 
     dashedArgument = ". To give an argument that starts with a dash, put -- before it, and the options before --"
 
+    -- The command is the last word, and only options of the program come
+    -- before it: hw --version txs failed for its --version, and got the
+    -- help of txs with no word of the option
     typedAlone :: CommandSpec cmd -> [String] -> Bool
     typedAlone c args = case break (== c.name) args of
       (before, [_]) -> programOptionsOnly program before

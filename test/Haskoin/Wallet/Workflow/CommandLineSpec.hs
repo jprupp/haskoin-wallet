@@ -378,6 +378,13 @@ commandLineSpec = do
         runExit run `shouldBe` ExitFailure 1
         runErr run `shouldSatisfy` Text.isInfixOf "Error: Invalid option `--version'"
 
+    -- The user corrects the first wrong word first
+    it "leaves the refusal to the first option that is wrong, when it follows that option after a command" $
+      withHome $ \home -> do
+        run <- hw home ["txs", "--bogus", "--version"] []
+        runExit run `shouldBe` ExitFailure 1
+        runErr run `shouldSatisfy` Text.isInfixOf "Error: Invalid option `--bogus'"
+
   describe "A command line hw cannot parse" $ do
     it "names --tabular when it follows --verbose in txs, since the two are a choice" $
       withHome $ \home -> do
