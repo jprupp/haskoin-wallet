@@ -234,26 +234,32 @@ signedMessageText address signature message = Text.unlines (signedMessageBlock a
 
 -- | The address, the signature and the message of an armored block, such
 -- as signmsg prints, or why the text is not one. A marker line is five dashes, words and five dashes:
--- the message is every line between the BEGIN ... SIGNED MESSAGE marker and
--- the BEGIN ... SIGNATURE marker, taken as it is, line endings included.
--- The signature part, up to the END marker, holds the address and then the
--- signature, which may be wrapped on several lines; its blank lines and
--- "Key: value" headers, which some wallets write, are passed over. Text
--- outside the markers, such as a quoting email, is left aside. hw 0.10
--- printed the markers "BEGIN SIGNATURE" and "END BITCOIN SIGNED MESSAGE",
--- which read as well. A message holding a marker line itself cannot be told
--- from the end of the message.
+-- the message is every line between the first BEGIN ... SIGNED MESSAGE
+-- marker and the last BEGIN ... SIGNATURE marker, taken as it is, line
+-- endings included. The signature part, up to the END marker, holds the
+-- address and then the signature, which may be wrapped on several lines;
+-- its blank lines and "Key: value" headers, which some wallets write, are
+-- passed over. Text outside the markers, such as a quoting email, is left
+-- aside. hw 0.10 printed the markers "BEGIN SIGNATURE" and "END BITCOIN
+-- SIGNED MESSAGE", which read as well.
+--
+-- The signature marker is the last one, since signmsg writes the message
+-- whole and the signature part after it: a message may hold any marker
+-- line, and hw reads back every block it writes. The first marker cut
+-- such a message at its marker line, and took the next line for the
+-- address. Text after the block that holds a signature marker of its
+-- own, as a second block, is read as part of the first.
 readSignedMessageBlock :: Text -> Either String (Text, Text, Text)
 readSignedMessageBlock content =
   case break (isMarker beginsMessage) (Text.splitOn "\n" content) of
     (_, []) -> Left noMessageMarker
     (_, _ : afterBegin) ->
-      case break (isMarker beginsSignature) afterBegin of
+      case break (isMarker beginsSignature) (reverse afterBegin) of
         (_, []) -> Left "no \"-----BEGIN BITCOIN SIGNATURE-----\" line after the message"
-        (messageLines, _ : afterSignatureLine) ->
-          case filter isValue (takeWhile (not . isMarker ends) afterSignatureLine) of
+        (afterSignatureLine, _ : messageLines) ->
+          case filter isValue (takeWhile (not . isMarker ends) (reverse afterSignatureLine)) of
             address : signatureLines@(_ : _) ->
-              Right (Text.strip address, Text.concat (Text.strip <$> signatureLines), Text.intercalate "\n" messageLines)
+              Right (Text.strip address, Text.concat (Text.strip <$> signatureLines), Text.intercalate "\n" (reverse messageLines))
             _ -> Left "the signature part of the block must hold the address, then the signature"
   where
     beginsMessage ws = take 1 ws == ["BEGIN"] && drop (length ws - 2) ws == ["SIGNED", "MESSAGE"]

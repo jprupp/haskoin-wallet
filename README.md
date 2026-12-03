@@ -9262,9 +9262,10 @@ file holds:
 | `--message-file` | The message alone | `ADDRESS` and `SIGNATURE` |
 
 `--signed-message-file` reads the block of text that `signmsg` prints, or its
-`--json` answer. In the block, the message is every line between the two
-`BEGIN` lines. In place of the `--json` answer, `hw` also reads any JSON
-object that has `address`, `message` and `signature`.
+`--json` answer. In the block, the message is every line between the first
+`BEGIN` line and the last one, so a message may hold a line that is a marker
+too. In place of the `--json` answer, `hw` also reads any JSON object that has
+`address`, `message` and `signature`.
 
 `--message-file` reads the message as [`signmsg --message-file`](#hw-signmsg)
 does: the text of the file, without the line break that ends the file.

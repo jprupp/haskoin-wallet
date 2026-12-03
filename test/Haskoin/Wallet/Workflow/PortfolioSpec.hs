@@ -4671,6 +4671,19 @@ verifySpec =
         hwJson home ["verifymsg", "--signed-message-file", file] []
           `shouldReturn` ResponseVerifyMsg "hello" helloSignature (externalAddrsText !! 0) True
 
+    -- The message holds the marker that starts the signature part
+    it "reads the file signmsg --output wrote of a message that holds a line that is the signature marker" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        let file = home </> "signed.txt"
+            message = "Line one\n-----BEGIN BITCOIN SIGNATURE-----\nLine three"
+        _ <- hw home ["signmsg", textOf (externalAddr 0), message, "--output", file] seedOnce
+        checked <- hwJson home ["verifymsg", "--signed-message-file", file] []
+        case checked of
+          ResponseVerifyMsg m _ a valid -> (m, a, valid) `shouldBe` ("Line one\n-----BEGIN BITCOIN SIGNATURE-----\nLine three", externalAddrsText !! 0, True)
+          other -> expectationFailure $ "Not a verifymsg answer: " <> show other
+
     it "refuses a file that holds no block" $
       withHome $ \home -> do
         let file = home </> "plain.txt"

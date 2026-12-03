@@ -161,8 +161,9 @@ With --signed-message-file, hw reads the address, the signature and the
 message from one file, which holds the output of signmsg. The file holds the
 block of text that signmsg prints, which other wallets write too, or the
 --json answer of signmsg. In the block, the message is everything between the
-first marker line and the signature marker line, exactly as it is. After the
-signature marker come the address, then the signature.
+first marker line and the last signature marker line, exactly as it is, so a
+message may hold a marker line too. After the signature marker come the
+address, then the signature.
 
 A file saved on Windows, or by a mail program, may end each line with a
 carriage return that the signer did not write. When the signature is not

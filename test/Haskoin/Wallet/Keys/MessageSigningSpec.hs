@@ -402,6 +402,22 @@ blockSpec =
         readSignedMessageBlock (Text.unlines (signedMessageBlock addr helloSignature message))
           == Right (addr, helloSignature, message)
 
+    -- signmsg writes the message whole, then the signature part
+    it "reads back a message that holds a line that is the signature marker" $
+      readSignedMessageBlock
+        (Text.unlines ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "Line one", "-----BEGIN BITCOIN SIGNATURE-----", "Line three", "-----BEGIN BITCOIN SIGNATURE-----", addr, helloSignature, "-----END BITCOIN SIGNATURE-----"])
+        `shouldBe` Right (addr, helloSignature, "Line one\n-----BEGIN BITCOIN SIGNATURE-----\nLine three")
+
+    it "reads back a message that ends with a line that is the signature marker" $
+      readSignedMessageBlock
+        (Text.unlines ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "Line one", "-----BEGIN BITCOIN SIGNATURE-----", "-----BEGIN BITCOIN SIGNATURE-----", addr, helloSignature, "-----END BITCOIN SIGNATURE-----"])
+        `shouldBe` Right (addr, helloSignature, "Line one\n-----BEGIN BITCOIN SIGNATURE-----")
+
+    it "reads back a message that holds the signature marker of hw 0.10, with spaces around it" $
+      readSignedMessageBlock
+        (Text.unlines ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "Line one", "  -----BEGIN SIGNATURE-----  ", "Line three", "-----BEGIN BITCOIN SIGNATURE-----", addr, helloSignature, "-----END BITCOIN SIGNATURE-----"])
+        `shouldBe` Right (addr, helloSignature, "Line one\n  -----BEGIN SIGNATURE-----  \nLine three")
+
     it "reads the block hw 0.10 printed, with its own markers" $
       readSignedMessageBlock
         (Text.unlines ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "hello", "-----BEGIN SIGNATURE-----", addr, helloSignature, "-----END BITCOIN SIGNED MESSAGE-----"])
