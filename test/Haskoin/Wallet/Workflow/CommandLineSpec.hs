@@ -631,6 +631,32 @@ commandLineSpec = do
         hidden <- hw home (tabAfter ["show", "qzvz"]) []
         runOut hidden `shouldBe` ""
 
+    -- The first receiving address of btc, 1KEn7…, and that of bch,
+    -- qzvzk6…, are handed out
+    it "offers label the addresses of the network --network names only" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        _ <- answer home ["receive", "--network", "bch"] []
+        run <- hw home (tabAfter ["label", "--network", "bch", "1KEn"]) []
+        runOut run `shouldBe` ""
+
+    it "offers show the addresses of the network --network names only" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        _ <- answer home ["receive", "--network", "bch"] []
+        run <- hw home (tabAfter ["show", "--network", "btc", "qzvz"]) []
+        runOut run `shouldBe` ""
+
+    -- 1KEn7… is the first receiving address of the bip44 account
+    it "offers tag the addresses of the type --type names only" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        run <- hw home (tabAfter ["tag", "--type", "bip84", "1KEn"]) []
+        runOut run `shouldBe` ""
+
     it "offers the two types after --type" $
       withHome $ \home -> do
         run <- hw home (tabAfter ["receive", "--type", ""]) []

@@ -503,18 +503,36 @@ tagNames typed = readForCompletion $ \_ ->
 -- and the contacts of the address book: label, tag and untag work on a
 -- contact as on an address of the wallet
 addressesAndTxs :: [AddrType] -> String -> IO [String]
-addressesAndTxs chains typed = readForCompletion $ \cfg -> do
-  accounts <- accountsTyped cfg EveryPortfolio (optionsTyped [])
+addressesAndTxs chains typed = do
+  options <- typedOptions
+  readForCompletion $ \cfg -> offeredTargets typed =<< addressAndTxTargets cfg options chains typed
+
+-- | The addresses of the chains given, of the accounts the options typed
+-- name in every portfolio, the contacts of the address book on the
+-- networks they name, and the transactions of those networks, pending or
+-- in the history, that start with the word typed: what label, tag, untag
+-- and show offer. --network and --type narrow them as they narrow the
+-- values of the other commands; a transaction or a contact has a network
+-- and no type.
+addressAndTxTargets :: Config -> Typed -> [AddrType] -> String -> DB IO [Target]
+addressAndTxTargets cfg options chains typed = do
+  accounts <- accountsTyped cfg EveryPortfolio options
   addresses <- concat <$> sequence [addressesStarting accId chain (addressStart typed) askedFor | (accId, _) <- accounts, chain <- chains]
-  contacts <- bookAddressesStarting cfg (optionsTyped []) typed
+  contacts <- bookAddressesStarting cfg options typed
   held <- shownPending cfg
-  let pending = [hash | p <- held, let hash = shownHash (txOf p), typed `isPrefixOf` hexOf hash]
+  let pending =
+        [ hash
+          | p <- held,
+            maybe True (== p.pendingTxPool.poolNetwork) options.typedNetwork,
+            let hash = shownHash (txOf p),
+            typed `isPrefixOf` hexOf hash
+        ]
   -- A word that is no hexadecimal number starts no txid
   history <-
     if all isHexDigit typed
       then concat <$> sequence [txidsStarting pool typed askedFor | pool <- poolsOf accounts]
       else return []
-  offeredTargets typed (map TargetAddress (offeredAddresses typed (addresses <> contacts)) <> map TargetTx (pending <> history))
+  return (map TargetAddress (offeredAddresses typed (addresses <> contacts)) <> map TargetTx (pending <> history))
 
 {- What show shows -}
 
@@ -523,31 +541,23 @@ addressesAndTxs chains typed = readForCompletion $ \cfg -> do
 -- pending transactions, by the hash
 -- pendingtxs shows, the transactions of the history, by their ids, and the
 -- coins, as coins lists them. Every portfolio counts, since an address, a
--- transaction and a coin tell where they are. Among more than
--- 'offeredAtMost' of them all, none. A path is not offered: it is short to
--- type, as receive shows it. The files show takes are offered beside these
--- by the parser of show, which knows what show reads as a file.
+-- transaction and a coin tell where they are, and --network and --type
+-- narrow them ('addressAndTxTargets'). Among more than 'offeredAtMost' of
+-- them all, none. A path is not offered: it is short to type, as receive
+-- shows it. The files show takes are offered beside these by the parser
+-- of show, which knows what show reads as a file.
 shownTargets :: String -> IO [String]
-shownTargets typed = readForCompletion $ \cfg -> do
-  accounts <- accountsTyped cfg EveryPortfolio (optionsTyped [])
-  addresses <- concat <$> sequence [addressesStarting accId chain (addressStart typed) askedFor | (accId, _) <- accounts, chain <- [AddrExternal, AddrInternal]]
-  contacts <- bookAddressesStarting cfg (optionsTyped []) typed
-  held <- shownPending cfg
-  let pending = [hash | p <- held, let hash = shownHash (txOf p), typed `isPrefixOf` hexOf hash]
-  -- A word that is no hexadecimal number starts no txid, and one that is
-  -- not one, or one with a colon and an index, starts no coin
-  history <-
-    if all isHexDigit typed
-      then concat <$> sequence [txidsStarting pool typed askedFor | pool <- poolsOf accounts]
-      else return []
-  coins <-
-    if startsLikeCoin typed
-      then walletCoinsStarting cfg EveryPortfolio (optionsTyped []) typed
-      else return []
-  offeredTargets typed $
-    map TargetAddress (offeredAddresses typed (addresses <> contacts))
-      <> map TargetTx (pending <> history)
-      <> map (TargetCoin . jsonCoinOutpoint) coins
+shownTargets typed = do
+  options <- typedOptions
+  readForCompletion $ \cfg -> do
+    targets <- addressAndTxTargets cfg options [AddrExternal, AddrInternal] typed
+    -- A word that is no hexadecimal number, or one with a colon and an
+    -- index, starts no coin
+    coins <-
+      if startsLikeCoin typed
+        then walletCoinsStarting cfg EveryPortfolio options typed
+        else return []
+    offeredTargets typed (targets <> map (TargetCoin . jsonCoinOutpoint) coins)
 
 -- | What label and show are offered, before it is written as the shell
 -- offers it: an address, written already ('offeredAddresses'), a
