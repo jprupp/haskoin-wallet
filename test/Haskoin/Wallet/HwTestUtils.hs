@@ -34,6 +34,7 @@ module Haskoin.Wallet.HwTestUtils
     hwAtKeyboard,
     hwThenShell,
     whileHwWaitsAt,
+    hwSignalledAt,
     centralEurope,
     hwJson,
     hwJsonValue,
@@ -68,7 +69,7 @@ module Haskoin.Wallet.HwTestUtils
 where
 
 import Control.Exception (IOException, try)
-import Control.Monad (filterM, join, when)
+import Control.Monad (filterM, join, unless, when)
 import Control.Monad.Except (ExceptT, runExceptT, throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import qualified Data.Aeson as Json
@@ -102,10 +103,11 @@ import System.FilePath (takeDirectory, (</>))
 import qualified System.IO as IO
 import System.Posix.IO (closeFd, dup, fdToHandle)
 import System.Posix.IO.ByteString (fdWrite)
-import System.Posix.Terminal (openPseudoTerminal)
+import System.Posix.Signals (Signal, signalProcess)
+import System.Posix.Terminal (TerminalMode (EnableEcho), getTerminalAttributes, openPseudoTerminal, terminalMode)
 import System.Posix.Types (ProcessID)
 import qualified System.Process as Process
-import System.Process.Typed (byteStringInput, createPipe, getStderr, nullStream, proc, readProcess, readProcessStderr, readProcessStdout, setEnv, setStderr, setStdin, setStdout, setWorkingDir, unsafeProcessHandle, useHandleClose, useHandleOpen, withProcessTerm)
+import System.Process.Typed (byteStringInput, createPipe, getStderr, nullStream, proc, readProcess, readProcessStderr, readProcessStdout, setEnv, setStderr, setStdin, setStdout, setWorkingDir, unsafeProcessHandle, useHandleClose, useHandleOpen, waitExitCode, withProcessTerm)
 import System.Timeout (timeout)
 import qualified Toml
 import UnliftIO.Async (wait, withAsync)
@@ -456,21 +458,58 @@ whileHwWaitsAt home args prompt look = do
           . setWorkingDir home
           $ proc binary args
   withProcessTerm process $ \running -> do
-    shown <- timeout 60000000 (shownUpToPrompt (getStderr running) BS.empty)
+    shown <- timeout 60000000 (shownUpTo prompt (getStderr running))
     pid <- Process.getPid (unsafeProcessHandle running)
     case (shown, pid) of
-      (Just seen, Just waiting) | asked seen -> look waiting
+      (Just seen, Just waiting) | prompt `shownIn` seen -> look waiting
       (Just seen, _) -> fail $ "hw " <> unwords args <> " ended without asking, after: " <> show seen
       (Nothing, _) -> fail $ "hw " <> unwords args <> " did not ask within a minute"
+
+-- | Run hw in a home with its input and its error output on a terminal,
+-- as a user has it, and send it a signal once it shows the prompt given
+-- there: how hw ended, and whether the terminal echoes what is typed
+-- after it. A terminal echoes when it is opened. A prompt that does not
+-- show within a minute fails the test.
+hwSignalledAt :: Signal -> FilePath -> [String] -> Text -> IO (ExitCode, Bool)
+hwSignalledAt signal home args prompt = do
+  binary <- hwBinary
+  (screenFd, terminalFd) <- openPseudoTerminal
+  screen <- fdToHandle screenFd
+  terminal <- fdToHandle terminalFd
+  let process =
+        setStdin (useHandleOpen terminal)
+          . setStdout nullStream
+          . setStderr (useHandleOpen terminal)
+          . setEnv [("HOME", home), ("TERM", "xterm")]
+          . setWorkingDir home
+          $ proc binary args
+  done <- timeout 60000000 $ withProcessTerm process $ \running -> do
+    seen <- shownUpTo prompt screen
+    unless (prompt `shownIn` seen) $ fail ("hw " <> unwords args <> " ended without asking, after: " <> show seen)
+    mapM_ (signalProcess signal) =<< Process.getPid (unsafeProcessHandle running)
+    code <- waitExitCode running
+    echoes <- terminalMode EnableEcho <$> getTerminalAttributes terminalFd
+    return (code, echoes)
+  IO.hClose screen
+  IO.hClose terminal
+  maybe (fail $ "hw " <> unwords args <> " did not ask within a minute") return done
+
+-- | What a program writes on a handle, read as it comes, up to the text
+-- given, or all of it when it ends first: a prompt ends with no new line
+shownUpTo :: Text -> IO.Handle -> IO BS.ByteString
+shownUpTo prompt output = go BS.empty
   where
-    asked seen = encodeUtf8 prompt `BS.isInfixOf` seen
-    -- A prompt ends with no new line, so the output is read as it comes
-    shownUpToPrompt :: IO.Handle -> BS.ByteString -> IO BS.ByteString
-    shownUpToPrompt output seen
-      | asked seen = return seen
+    go seen
+      | prompt `shownIn` seen = return seen
       | otherwise = do
-          more <- BS.hGetSome output 4096
-          if BS.null more then return seen else shownUpToPrompt output (seen <> more)
+          more <- try (BS.hGetSome output 4096) :: IO (Either IOException BS.ByteString)
+          case more of
+            Right bytes | not (BS.null bytes) -> go (seen <> bytes)
+            _ -> return seen
+
+-- | Whether a text is among the bytes a program wrote
+shownIn :: Text -> BS.ByteString -> Bool
+shownIn text seen = encodeUtf8 text `BS.isInfixOf` seen
 
 -- | The arguments the completion script of bash passes hw when Tab is
 -- pressed after the words typed after hw. They are the index of the last

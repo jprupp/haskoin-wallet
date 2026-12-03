@@ -9,7 +9,8 @@
 -- read: they work without a wallet, and leave the data directory as it is.
 module Haskoin.Wallet.Main where
 
-import Control.Exception (IOException, finally, try)
+import Control.Concurrent (myThreadId, throwTo)
+import Control.Exception (Exception (..), IOException, asyncExceptionFromException, asyncExceptionToException, catch, finally, try)
 import Control.Monad (when)
 import Control.Monad.Except (ExceptT (..), runExceptT)
 import Data.String.Conversions (cs)
@@ -47,12 +48,44 @@ import System.Environment (getArgs)
 import System.Exit (exitFailure, exitSuccess)
 import Prettyprinter (vcat)
 import System.IO (stdout)
+import System.Posix.Signals (Handler (..), Signal, installHandler, raiseSignal, sigHUP, sigTERM)
 
 {- The program -}
 
 -- | Run hw on the arguments of the process: see the header of this module
 clientMain :: IO ()
-clientMain = runCommand `finally` forgetTypedSecrets
+clientMain = endingOnSignals (runCommand `finally` forgetTypedSecrets)
+
+{- Signals -}
+
+-- | Run hw so that a kill (SIGTERM) or the end of its terminal (SIGHUP)
+-- ends it as Ctrl-C does. GHC turns Ctrl-C alone into an exception, whose
+-- way out runs the steps that put things back: the echo of the terminal
+-- after a secret ("Haskoin.Wallet.Cli.Prompt") and what was typed ahead
+-- of it. A kill at the question of the mnemonic left the terminal without
+-- echo, and the user then typed commands that did not show.
+--
+-- Once those steps ran, hw ends by the same signal, with the action the
+-- system gives it, so that the shell sees how it ended: 143 for a kill.
+-- A second signal while the steps run ends hw at once.
+endingOnSignals :: IO () -> IO ()
+endingOnSignals run = do
+  mainThread <- myThreadId
+  forM_ [sigTERM, sigHUP] $ \signal ->
+    installHandler signal (CatchOnce (throwTo mainThread (EndedBySignal signal))) Nothing
+  run `catch` \(EndedBySignal signal) -> do
+    _ <- installHandler signal Default Nothing
+    raiseSignal signal
+
+-- | The signal that ends hw, as an exception of the main thread. It is
+-- asynchronous, as Ctrl-C is: the steps that catch every synchronous
+-- failure of a command, to report it, let it pass.
+newtype EndedBySignal = EndedBySignal Signal
+  deriving (Show)
+
+instance Exception EndedBySignal where
+  toException = asyncExceptionToException
+  fromException = asyncExceptionFromException
 
 -- | What 'clientMain' runs before it forgets what was typed ahead of a
 -- secret ("Haskoin.Wallet.Cli.Prompt"): hw ends through an exit from

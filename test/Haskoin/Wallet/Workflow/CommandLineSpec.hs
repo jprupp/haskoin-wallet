@@ -31,6 +31,7 @@ import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Workflow.TestUtils
 import System.Directory (createDirectory, createDirectoryLink, doesDirectoryExist, doesFileExist, doesPathExist, listDirectory, removeDirectoryRecursive, renameDirectory)
 import System.Exit (ExitCode (..))
+import System.Posix.Signals (sigHUP, sigTERM)
 import System.FilePath ((</>))
 import Test.Hspec
 import Text.RawString.QQ (r)
@@ -46,7 +47,7 @@ spec = do
 -- command and keeps it in its history: so would go the last line of a
 -- secret pasted with a line too many.
 typedAheadSpec :: Spec
-typedAheadSpec =
+typedAheadSpec = do
   describe "What is typed ahead on the terminal while hw runs" $ do
     -- The mnemonic, the passphrase and one more line, pasted at once
     it "is not left for the shell by a command that asked for a secret" $
@@ -70,6 +71,24 @@ typedAheadSpec =
         (run, left) <- hwThenShell home ["portfolios"] [("", "hw addresses\n")]
         runExit run `shouldBe` ExitSuccess
         left `shouldBe` "hw addresses"
+
+  -- hw hides what is typed at the question of the mnemonic. A signal that
+  -- ends it there must put the echo back, as Ctrl-C does, and hw then
+  -- ends by that signal.
+  describe "A signal that ends hw at the question of the mnemonic" $ do
+    -- SIGTERM is 15: a shell shows 143
+    it "puts the echo of the terminal back when hw is killed" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        hwSignalledAt sigTERM home ["signmsg", "bip44/0/0", "hello"] "Mnemonic, or a share of a backup:"
+          `shouldReturn` (ExitFailure (-15), True)
+
+    -- A terminal that closes sends SIGHUP, 1
+    it "puts the echo of the terminal back when its terminal hangs up" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        hwSignalledAt sigHUP home ["signmsg", "bip44/0/0", "hello"] "Mnemonic, or a share of a backup:"
+          `shouldReturn` (ExitFailure (-1), True)
 
 commandLineSpec :: Spec
 commandLineSpec = do
