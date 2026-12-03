@@ -1237,9 +1237,9 @@ the path of an address that the portfolio holds.
 **Tags.** A [tag](#tags-on-addresses-and-transactions) is a word you put on
 addresses and transactions to group them. Every listing except `portfolios`
 shows the tags of its rows. The compact and the verbose views write each tag
-between brackets after the label, as in `[kyc]`. The compact view of a
-transaction writes its tags at the end of its first line. A table has a `Tags`
-column.
+between brackets after the label of an address, as in `[kyc]`. The compact
+view of a transaction writes its tags at the end of its first line, and the
+verbose view in a field, `Tags`. A table has a `Tags` column.
 It is the last column but one, before the label or the description. It is as
 wide as the widest set of tags in the database: that of an address in the
 tables of addresses, balances and coins, that of a transaction in those of
@@ -1598,15 +1598,16 @@ every tag, [`renametag`](#hw-renametag) gives one a new name, and
 only a help to the eye. No command behaves differently for it. A tag without
 one is shown in the colour of the text.
 
-**How they are shown.** The compact and the verbose views write each tag
-between brackets after the label, as in `"Wages"  [cold] [kyc]`. The brackets
-set a tag apart from the words around it, even on a screen without colours.
-The compact view of a transaction writes the tags of the transaction at the
-end of its first line, as in `3 confirmations  [salary]`. The lines below are
-about the addresses of the transaction, so the line of a tag says what the tag
-is on. The verbose view gives them a field, `Tags`, without brackets. A
-table has a `Tags` column, and a [CSV file](#listings) the columns
-`Address tags` and `Transaction tags`. With `--json`, an address and a
+**How they are shown.** The compact and the verbose views write each tag of an
+address between brackets after its label, as in `"Wages"  [cold] [kyc]`. The
+brackets set a tag apart from the words around it, even on a screen without
+colours. The compact view of a transaction writes the tags of the transaction
+at the end of its first line, as in `3 confirmations  [salary]`. The lines
+below are about the addresses of the transaction, so the line of a tag says
+what the tag is on. The verbose view gives them a field, `Tags`, without
+brackets: the field holds the tags alone, with no other words to set them
+apart from. A table has a `Tags` column, and a [CSV file](#listings) the
+columns `Address tags` and `Transaction tags`. With `--json`, an address and a
 transaction give their tags under `tags`, each with its `name` and its
 `color`. A coin gives the tags of its address under `addresstags`.
 
