@@ -7232,8 +7232,13 @@ Lists the transactions of the active portfolio, grouped by network, as of the
 last sync. `--network` shows one network only. On each network, the
 transactions are listed in the order of the chain, the newest first. The
 unconfirmed ones come first, each above the ones it spends from. The confirmed
-ones follow, by their block and their place in it. The balance of the
-portfolio changed in that order. So the balance beside each transaction is a
+ones follow, by their block and their place in it. A block of Bitcoin keeps a
+transaction after the ones it spends from. A block of Bitcoin Cash is sorted by
+txid, so there a transaction may come before one it spends from: `txs` then
+lists it above that one, and leaves the others in their place. With `--json`,
+`position` under `block` gives the place in the block, so on Bitcoin Cash it
+does not always give the order of the rows. The balance of the portfolio
+changed in the order of `txs`. So the balance beside each transaction is a
 balance that the portfolio really held. `--reverse` lists the same rows from
 the last to the first: the oldest transaction comes first and the unconfirmed
 ones last, each with the same balance. [`show TXID`](#hw-show) shows one
