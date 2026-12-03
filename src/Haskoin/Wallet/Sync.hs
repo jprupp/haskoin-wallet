@@ -39,7 +39,7 @@ import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (find, genericLength, nub, partition, sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (isNothing)
+import Data.Maybe (isJust, isNothing)
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.String.Conversions (cs)
@@ -1069,8 +1069,13 @@ pruneRawTxs full refreshed retired
 
 -- | The pending transactions of the pool after a sync, given the
 -- transactions the store listed. A signed one the store lists has reached
--- the network and is retired, and so is one the network has under another
--- id ('recordStanding'). Each takes its label to the id the network has it
+-- the network and is retired, and so is one the history holds from an
+-- earlier sync, and one the network has under another id
+-- ('recordStanding'). An incremental sync lists only what changed, so a
+-- transaction the history held before it became pending was never listed
+-- again: importtx took the signed file of a payment the network had, and
+-- the row stayed until a full sync. importtx now refuses such a file;
+-- a row it took before stays retired here. Each takes its label to the id the network has it
 -- under. The store is asked whether the others can still spend their
 -- coins, and those that cannot are counted for the user. One the user sent
 -- that the store does not list is sent again, unless it is in conflict,
@@ -1103,7 +1108,10 @@ pruneRawTxs full refreshed retired
 syncPending :: (MonadUnliftIO m) => Store -> Store -> Pool -> Set TxHash -> ExceptT String (DB m) (Natural, [(TxHash, String)], Natural, [TxHash])
 syncPending store plainStore pool seen = do
   held <- pendingTxs pool
-  let (listed, waiting) = partition reached held
+  inHistory <- filterM (fmap isJust . liveSummary pool . txHash . txOf) (filter (isSigned . txOf) held)
+  let known = seen <> Set.fromList (txHash . txOf <$> inHistory)
+      reached p = isSigned (txOf p) && txHash (txOf p) `Set.member` known
+      (listed, waiting) = partition reached held
   (elsewhere, conflicted) <- recordStanding store waiting
   let done = [(p, txHash (txOf p)) | p <- listed] <> elsewhere
       settled = Set.fromList (pendingTxKey <$> (fst <$> elsewhere) <> conflicted)
@@ -1119,7 +1127,6 @@ syncPending store plainStore pool seen = do
       txHash . txOf . fst <$> done
     )
   where
-    reached p = isSigned (txOf p) && txHash (txOf p) `Set.member` seen
     -- The id of the transaction once the store took it, or the
     -- transaction with what the store said when it did not publish it
     sendAgain tx = do

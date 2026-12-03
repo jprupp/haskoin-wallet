@@ -896,6 +896,15 @@ heldCoinRefusal pool hold outpoint holder = do
       ("The transaction spends the coin " <> coin <> ", and " <> named <> " replaces the payment this coin comes from: ")
         <> ("the coin goes once the replacement is sent. " <> frees)
 
+-- | The refusal of a transaction the history of the pool holds: the
+-- network has it already, so there is nothing to import
+inHistoryRefusal :: (MonadUnliftIO m) => Pool -> TxHash -> ExceptT String (DB m) String
+inHistoryRefusal pool txid = do
+  place <- poolPlace pool
+  return $
+    ("The network has this transaction already: it is in the history of " <> placeText place)
+      <> (", and there is nothing to import. hw show " <> shortHashText txid <> " shows it")
+
 -- | Why a transaction cannot become pending in the pool, for a coin of the
 -- pool it spends that the pool does not hold, with what to do next. The
 -- history of the pool tells four cases apart.
@@ -927,11 +936,7 @@ missingCoinRefusal pool tx outpoint = do
   sentM <- lift $ P.get (txInfoKey pool (txHash tx))
   parentM <- lift $ P.get (txInfoKey pool outpoint.hash)
   case (sentM, parentM) of
-    (Just sent, _) | not (dBTxInfoDead sent) -> do
-      place <- poolPlace pool
-      return $
-        ("The network has this transaction already: it is in the history of " <> placeText place)
-          <> (", and there is nothing to import. hw show " <> shortHashText (txHash tx) <> " shows it")
+    (Just sent, _) | not (dBTxInfoDead sent) -> inHistoryRefusal pool (txHash tx)
     (_, Just parent)
       | dBTxInfoDead parent ->
           return $

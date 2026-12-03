@@ -503,6 +503,19 @@ sweepSpec =
         prepared <- txOf =<< answer home (outsideSweep home keys) []
         txRow prepared `shouldBe` (TxExternal, 0, Nothing)
 
+    -- The sweep pays the wallet from a key outside it, as the payment of
+    -- somebody else does. It is signed, written to a file, then sent: the
+    -- sync that follows the sending puts it in the history.
+    it "that pays the wallet is refused by importtx once the network has it" $
+      withChain oldKeyChain $ \home _ -> do
+        nosig <- sweepPrepared home
+        txid <- txidOf =<< txOf =<< answer home ["signsweep", nosig, "--key-file", home </> "keys.txt"] []
+        _ <- answer home ["exporttx", txid, home </> "signed.psbt"] []
+        _ <- answer home ["broadcast", txid, "--yes"] []
+        (errorOf <$> hwJson home ["importtx", home </> "signed.psbt"] [])
+          `shouldReturn` Right (Text.pack ("The network has this transaction already: it is in the history of portfolio0 of wallet0 on btc, and there is nothing to import. hw show " <> shortOf txid <> " shows it"))
+        (txsOf <$> hwJson home ["pendingtxs"] []) `shouldReturn` Right []
+
     it "that pays outside the wallet is not imported by importtx" $
       withChain oldKeyChain $ \home _ -> do
         newTestPortfolio home

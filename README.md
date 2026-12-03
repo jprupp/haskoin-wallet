@@ -7843,6 +7843,12 @@ error names the coin, and says why the wallet does not hold it and what to do:
 | saw another transaction spend the coin | `The transaction spends the coin a16ab47f:0, which the transaction 9e87df76 spent already`. [`show 9e87df76`](#hw-show) shows that transaction. It may be this very payment: the unsigned file of a legacy payment has another id than the signed payment. |
 | saw the network drop the transaction that made the coin | `The transaction spends the coin a16ab47f:0, but the network dropped the transaction that made this coin, so the coin does not exist`. This happens when the sender replaced that transaction. |
 
+`importtx` refuses the file of a transaction that the history holds, whether
+it spends coins of the wallet or pays the wallet from outside: `The network
+has this transaction already: it is in the history of portfolio0 of wallet0 on
+btc, and there is nothing to import`. This is the signed file of a payment to
+you that the payer sent, imported after a sync saw the payment.
+
 `importtx` also refuses a file that spends a coin that another pending
 transaction spends already. The error names the coin and that transaction,
 with its portfolio when it is not the active one:

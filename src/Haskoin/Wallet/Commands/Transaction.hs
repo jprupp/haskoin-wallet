@@ -16,7 +16,7 @@ module Haskoin.Wallet.Commands.Transaction
   )
 where
 
-import Control.Monad (forM, when)
+import Control.Monad (forM, forM_, when)
 import Control.Monad.Except (ExceptT (..), runExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
@@ -195,6 +195,8 @@ pendingListing poolsM kept paging = do
 -- or signed where the file is not, changes nothing. The command says so
 -- on stderr and answers with the transaction as the wallet holds it, as
 -- any import does: importing a file twice is no mistake.
+--
+-- A transaction the history holds is refused ('refuseListedAlready').
 cmdImportTx :: Config -> FilePath -> IO Response
 cmdImportTx cfg file =
   runDBResponse cfg $ do
@@ -202,6 +204,7 @@ cmdImportTx cfg file =
     activeM <- lift activePortfolioId
     (poolM, completed) <- transactionPool cfg activeM netM tsd
     pool <- liftMaybe (notInWallet <> ". " <> sweepStaysInFile) poolM
+    refuseListedAlready pool completed
     (pendingHash, did) <- importedTx pool completed
     held <- requirePendingTx pendingHash
     when (did == HeldAlready) $ liftIO $ tell terminal (heldAlreadyNotice held)
@@ -210,6 +213,18 @@ cmdImportTx cfg file =
     sweepStaysInFile =
       "A sweep that pays no address of the wallet stays in its file: \
       \hw signsweep --input signs it there, and hw broadcast --input sends it"
+
+-- | Refuse the file of a transaction the history of the pool holds: the
+-- network has it already ('inHistoryRefusal'). As a pending transaction it
+-- would wait for a sync with nothing new to list. A payment that spends
+-- coins of the wallet was refused so before, for its coins; one that
+-- pays the wallet from outside, as the signed file of a payment the payer
+-- sent, was taken.
+refuseListedAlready :: Pool -> TxSignData -> ExceptT String (DB IO) ()
+refuseListedAlready pool tsd = do
+  let txid = txHash (txSignDataTx tsd)
+  listed <- liveSummary pool txid
+  forM_ listed $ \_ -> throwError =<< inHistoryRefusal pool txid
 
 -- | What importtx says of a file that brings nothing new: the wallet
 -- holds the transaction, and how far along it is there

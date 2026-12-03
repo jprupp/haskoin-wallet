@@ -479,6 +479,26 @@ spec = do
         pendingHashes pool `dbShouldBeE` []
         liftIO $ syncResRebroadcast res `shouldBe` 0
 
+    -- An earlier sync stored the transaction in the history, in block
+    -- 800000, before it became pending, as for the signed file of a
+    -- payment the network had, imported by an hw that took such a file.
+    -- The next sync finds nothing new to list.
+    it "retires a pending transaction that an earlier sync stored in the history" $
+      inDatabaseE $ do
+        pool <- account
+        let mined = txHash pendingTx
+            minedStore =
+              paymentStore
+                { fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.BlockRef 800000 1) mined])],
+                  fakeTransactions = [creditTx mined (Store.BlockRef 800000 1) (externalAddr 0) 50000],
+                  fakeUnspents = [coinOf mined (Just 800000) (externalAddr 0) 50000],
+                  fakeRawTransactions = [(mined, pendingTx)]
+                }
+        _ <- syncWith minedStore pool
+        lift $ P.insert_ $ pendingRow pool pendingTx
+        _ <- syncWith minedStore pool
+        pendingHashes pool `dbShouldBeE` []
+
     it "gives the label of a pending transaction it retires to that transaction in the history" $
       inDatabaseE $ do
         pool <- account
