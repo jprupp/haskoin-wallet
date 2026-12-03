@@ -20,7 +20,7 @@ import Control.Monad (unless, when)
 import Control.Monad.Except (ExceptT (..), catchError, runExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
-import Data.Maybe (listToMaybe, maybeToList)
+import Data.Maybe (isJust, listToMaybe, maybeToList)
 import Data.String.Conversions (cs)
 import Haskoin
 import Haskoin.Wallet.Amounts (UnitChoice)
@@ -43,7 +43,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
-import Haskoin.Wallet.Database.TxInfo (walletTxidsWith)
+import Haskoin.Wallet.Database.TxInfo (allPools, liveSummary)
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Sync
@@ -72,10 +72,15 @@ cmdBroadcast cfg choice namedM fileM yes givenM =
     -- the answer of its txid, by its short id. The store takes such a
     -- transaction again and says nothing, so "Sent" would tell a user who
     -- is not sure the payment left that it left now.
+    --
+    -- A transaction that the network dropped since is sent: the history
+    -- keeps it, marked so, the wallet no longer holds it as pending, and
+    -- its file is the one way to send it again.
     notSeenYet :: TxFileRead -> ExceptT String (DB IO) TxFileRead
     notSeenYet fileRead@(TxFileRead (TxFile _ tsd _ _) _) = do
       let txid = txHash (txSignDataTx tsd)
-      seen <- lift $ elem txid <$> walletTxidsWith (shortIdOf txid)
+      pools <- lift allPools
+      seen <- or <$> mapM (fmap isJust . (`liveSummary` txid)) pools
       when seen $ throwError (sentAlready (ShortHash (shortIdOf txid)))
       return fileRead
     -- A hash of a transaction of the history: a sync has seen it on the

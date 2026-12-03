@@ -1330,3 +1330,19 @@ notPublishedSpec = do
         _ <- answer home ["sync"] []
         _ <- hwJson home ["broadcast", "--input", file, "--yes"] []
         (length . inMempool <$> readIORef chain) `shouldReturn` 1
+
+    -- The network forgets the payment, as a node does with one that stays
+    -- unconfirmed too long, and the next sync marks it dropped in the
+    -- history. Its file is then the one way to send it again.
+    it "sends the file of a payment that the network dropped since" $
+      withChain paidChain $ \home chain -> do
+        let file = home </> "signed.psbt"
+        nosig <- paymentSigned home
+        _ <- answer home ["exporttx", nosig, file] []
+        _ <- answer home ["broadcast", nosig, "--yes"] []
+        _ <- answer home ["sync"] []
+        modifyIORef chain (\held -> held {chainTxs = [entry | entry@(_, Just _) <- chainTxs held]})
+        _ <- answer home ["sync"] []
+        run <- hw home ["broadcast", "--input", file, "--yes"] []
+        (runExit run, runErr run) `shouldBe` (ExitSuccess, "")
+        (length . inMempool <$> readIORef chain) `shouldReturn` 1
