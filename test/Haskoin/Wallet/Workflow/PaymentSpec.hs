@@ -1169,12 +1169,15 @@ coinControlSpec =
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--spend-from", textOf (otherAddr 1), "--fee-rate", "10"] [])
           `shouldReturn` Right "The address 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ is not in portfolio0 of wallet0 on btc"
 
-    it "is refused a --coin the portfolio does not have" $
+    -- The txid of fakeTxHash 9 starts with 00000000
+    it "is refused a --coin the wallet does not have, with the same words for its full txid and its short id" $
       withChain paidChain $ \home _ -> do
         synced home
         let unknown = Text.unpack (txHashToHex (fakeTxHash 9)) <> ":0"
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--coin", unknown, "--fee-rate", "10"] [])
-          `shouldReturn` Right ("The portfolio has no coin " <> Text.pack unknown <> " on the network of the payment")
+          `shouldReturn` Right ("The wallet has no coin " <> Text.pack unknown)
+        (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--coin", "00000000:0", "--fee-rate", "10"] [])
+          `shouldReturn` Right "The wallet has no coin 00000000:0"
 
     it "lists nothing left in the portfolio without coin control" $
       withChain paidChain $ \home _ -> do

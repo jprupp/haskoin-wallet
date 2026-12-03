@@ -27,6 +27,7 @@ module Haskoin.Wallet.Commands.ShortId
   )
 where
 
+import Control.Monad (unless)
 import Control.Monad.Except (ExceptT (..), catchError, runExceptT, throwError)
 import Control.Monad.Trans.Class (lift)
 import Haskoin
@@ -106,10 +107,17 @@ walletCoinOf :: CoinRef -> ExceptT String (DB IO) OutPoint
 walletCoinOf named = coinNamed ("The wallet has no coin " <> coinRefText named) named
 
 -- | The coin a command names, as 'walletCoinOf' finds it, with the answer
--- to a short id that matches no coin
+-- to an id that matches no coin. A full txid is looked up as a short id
+-- is, so both get the same answer: a payment said of a full one that the
+-- portfolio had no such coin on the network of the payment, which sent
+-- the user to look for it elsewhere.
 coinNamed :: String -> CoinRef -> ExceptT String (DB IO) OutPoint
 coinNamed none = \case
-  CoinRef (FullHash hash) index -> return (OutPoint hash index)
+  CoinRef (FullHash hash) index -> do
+    let outpoint = OutPoint hash index
+    held <- lift (coinsWith (shortIdOf hash) index)
+    unless (outpoint `elem` held) $ throwError none
+    return outpoint
   CoinRef (ShortHash short) index -> liftEither . pickCoin none short index =<< lift (coinsWith short index)
 
 -- | The views of a transaction the user named, among those of every
