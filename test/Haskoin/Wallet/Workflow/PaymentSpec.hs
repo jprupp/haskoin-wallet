@@ -1721,6 +1721,22 @@ bitcoinCashSpec =
         (errorOf <$> hwJson home ["preparetx", "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu:0.0002", "--network", "bch", "--fee-rate", "10"] [])
           `shouldReturn` Right "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu is a legacy address, which is valid on btc too. To pay it on btc, give --network btc. To pay it on bch, give its CashAddr form: bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a"
 
+    -- The default network is btc, and the only coin of the wallet is on
+    -- bch: the coin sets the network of the payment, which nothing typed
+    -- names. The address is the example of BIP 173, on btc.
+    it "is refused an address of the default network, when --coin chose another network, naming the network of the payment and why" $
+      withChain (confirmedChain cashCoinTx) $ \home _ -> do
+        cashSynced home
+        (errorOf <$> hwJson home ["preparetx", "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4:0.0002", "--coin", coinArg cashCoinTx 0, "--fee-rate", "10"] [])
+          `shouldReturn` Right "The address bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4 is not valid on bch. The payment is on bch, the network of the coins, addresses or tags given"
+
+    -- The default network is btc: the coin sets the network
+    it "is refused an address of the default network when it pays everything, if --coin chose another network, naming the network of the payment and why" $
+      withChain (confirmedChain cashCoinTx) $ \home _ -> do
+        cashSynced home
+        (errorOf <$> hwJson home ["preparesendall", "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", "--coin", coinArg cashCoinTx 0, "--fee-rate", "10"] [])
+          `shouldReturn` Right "The address bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4 is not valid on bch. The payment is on bch, the network of the coins, addresses or tags given"
+
     it "is refused the same way when it pays everything to a recipient in the legacy form" $
       withChain (confirmedChain cashCoinTx) $ \home _ -> do
         cashSynced home

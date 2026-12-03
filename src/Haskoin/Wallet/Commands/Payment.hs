@@ -43,7 +43,7 @@ import Control.Monad.Trans.Class (lift)
 import Data.Either (isLeft)
 import Data.Foldable (for_)
 import Data.List (intercalate, nub, partition)
-import Data.Maybe (fromMaybe, isJust, maybeToList)
+import Data.Maybe (fromMaybe, isJust, isNothing, maybeToList)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import Data.Time (getCurrentTime)
@@ -478,6 +478,17 @@ paymentNetwork cfg netM held = case (netM, held) of
     | configDefaultNetwork cfg `elem` several -> Right (configDefaultNetwork cfg)
     | otherwise -> Left ("The coins, addresses or tags given are on " <> networksText several <> ": give the --network")
 
+-- | A refusal of the recipients of a payment, which names the network of
+-- the payment when the coins of coin control chose it over the default
+-- network. Nothing the user typed names that network, and "The address
+-- ... is not valid on bch" blamed an address of the default network that
+-- was right there.
+onChosenNetwork :: Config -> Maybe Network -> Bool -> Network -> String -> String
+onChosenNetwork cfg netM controlled net refusal
+  | isNothing netM && controlled && net /= configDefaultNetwork cfg =
+      refusal <> ". The payment is on " <> net.name <> ", the network of the coins, addresses or tags given"
+  | otherwise = refusal
+
 -- | Refuse the coins chosen with --coin or --spend-from that --coin-type
 -- leaves out. The filter never adds a coin to those the choosers chose.
 -- It only narrows them, and a chosen coin it would drop means the two
@@ -589,7 +600,7 @@ preparePayment cfg storeOn choice opts = do
         (Nothing, NamedByPath {}) -> throwError (refused <> "it has none at " <> addressNamedText named)
   -- Before the transaction is built, not after
   for_ opts.output checkFileToWrite
-  recipients <- liftEither $ readPayments net unit opts.recipients
+  recipients <- withExceptT (onChosenNetwork cfg opts.network controlled net) . liftEither $ readPayments net unit opts.recipients
   liftEither $ checkPaidOnce net opts.repeatAddress recipients
   heightM <- lockTimeHeight opts.yes net
   feeByte <- chooseFeeRate cfg net (storeOn net) 1 opts.feeRate
@@ -721,7 +732,7 @@ prepareSendAll cfg storeOn choice opts = do
   for_ opts.coinType $ liftEither . checkKindOnNetwork net
   -- Before the transaction is built, not after
   for_ opts.output checkFileToWrite
-  recipients <- liftEither $ readRecipients net unit opts.recipients
+  recipients <- withExceptT (onChosenNetwork cfg opts.network controlled net) . liftEither $ readRecipients net unit opts.recipients
   liftEither $ checkSharing recipients
   liftEither $ checkPaidOnce net opts.repeatAddress recipients
   when (controlled && isJust opts.dustCoins) $

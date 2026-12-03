@@ -6891,7 +6891,9 @@ payment: the networks where the portfolio has an address at that path.
 >   address at that path, and a tag for each network where the portfolio has
 >   an address with that tag. When you give `--network`, it must agree with
 >   them. You need `--network` when the coins are on several test networks
->   and none of them is the default network.
+>   and none of them is the default network. When the coins set a network
+>   other than the default one, the refusal of a recipient also names the
+>   network of the payment.
 > - **The type of the change and the coins depend on each other.** The fee
 >   depends on the type of the change output, and the type of the change
 >   depends on the coins selected. When there are coins of both types to
