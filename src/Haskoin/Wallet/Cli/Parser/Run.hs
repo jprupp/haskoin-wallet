@@ -25,6 +25,7 @@ module Haskoin.Wallet.Cli.Parser.Run
     pagerOff,
     commandWord,
     commandNamed,
+    optionsAlone,
   )
 where
 
@@ -241,6 +242,16 @@ commandNamed program word = find ((== word) . (.name)) (concatMap (.commands) pr
 -- | The options of the program that take a value: the word after them
 programValueOptions :: Program cmd opts -> [String]
 programValueOptions program = [nameText n | row <- program.globals.rows, Just _ <- [row.valueName], n <- row.names]
+
+-- | Whether the arguments are options that go with any command, with
+-- their values, and nothing else, as in hw --json: no command, and no
+-- request for a help, the version or a script of a shell. Plain hw, with
+-- no argument, is a request for the help.
+optionsAlone :: Program cmd opts -> [String] -> Bool
+optionsAlone program args =
+  requestOf valueOptions args == Parse && isNothing (commandWord valueOptions args)
+  where
+    valueOptions = programValueOptions program
 
 -- | How optparse-applicative parses. After the command, it reads the
 -- options of the command and the options that go with any command

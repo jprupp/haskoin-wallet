@@ -53,6 +53,7 @@ module Haskoin.Wallet.Cli.Parser
   ( -- * The command line
     GlobalOptions (..),
     parserMain,
+    generalOptionsAlone,
     program,
 
     -- * What a command line is read into
@@ -80,7 +81,7 @@ import Haskoin.Wallet.Cli.Parser.MessageSigning (signMsgCommand, verifyMsgComman
 import Haskoin.Wallet.Cli.Parser.Payment (feesCommand, prepareSendAllCommand, prepareTxCommand)
 import Haskoin.Wallet.Cli.Parser.Portfolio (checkMnemonicCommand, deletePortfolioCommand, deleteWalletCommand, mnemonicSheetCommand, newPortfolioCommand, portfoliosCommand, recoverCommand, switchCommand)
 import Haskoin.Wallet.Cli.Parser.Report (reportCommand)
-import Haskoin.Wallet.Cli.Parser.Run (runProgram)
+import Haskoin.Wallet.Cli.Parser.Run (optionsAlone, runProgram)
 import Haskoin.Wallet.Cli.Parser.Send (broadcastCommand, sendAllCommand, sendCommand)
 import Haskoin.Wallet.Cli.Parser.Show (showCommand)
 import Haskoin.Wallet.Cli.Parser.Signing (signTxCommand)
@@ -113,6 +114,11 @@ data GlobalOptions = GlobalOptions
 -- they have to and leave.
 parserMain :: IO (Command, GlobalOptions)
 parserMain = withUnitToSet <$> runProgram program
+
+-- | Whether a command line holds options that go with any command and
+-- nothing else, as hw --json: it names no command
+generalOptionsAlone :: [String] -> Bool
+generalOptionsAlone = optionsAlone program
 
 -- | setconfig writes the unit that --unit names. --unit is one of the
 -- options of every command, which the parser of a command does not see. A

@@ -67,6 +67,18 @@ beforeSetupSpec =
         run <- hw home ["setconfig", "--unit", "sat"] []
         unwrapped (runErr run) `shouldBe` notSetUpIn home
 
+    -- Options that go with any command, and no command: the parser said
+    -- "Missing: COMMAND"
+    it "is refused the same when it is options alone, as hw --json" $
+      withNewHome $ \home -> do
+        run <- hw home ["--json"] []
+        unwrapped (runErr run) `shouldBe` notSetUpIn home
+
+    it "is refused the same when it is an option with its value alone, as hw --unit sat" $
+      withNewHome $ \home -> do
+        run <- hw home ["--unit", "sat", "--no-pager"] []
+        unwrapped (runErr run) `shouldBe` notSetUpIn home
+
     it "still shows its help" $
       withNewHome $ \home -> do
         run <- hw home ["receive", "--help"] []

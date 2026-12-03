@@ -265,11 +265,13 @@ The last lines say what to run next. `hw` has no wallet yet, and
 [`newportfolio`](#hw-newportfolio) creates one.
 [A first payment](#a-first-payment) starts there.
 
-Until `hw` is set up, it refuses every command:
+Until `hw` is set up, it refuses every command, and options alone such as
+`hw --json`:
 
 ```console
 $ hw portfolios
-hw is not set up yet: there is no configuration file at /home/you/.hw/config.toml. Run hw without a command to set it up.
+hw is not set up yet: there is no configuration file at
+/home/you/.hw/config.toml. Run hw without a command to set it up.
 ```
 
 ### A first payment

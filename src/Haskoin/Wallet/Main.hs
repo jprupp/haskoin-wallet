@@ -32,7 +32,7 @@ import Haskoin.Wallet.Cli.Pager (Paged (..), Shown (..), pagerCommand, tableShow
 import Haskoin.Wallet.Database.Migration (Hooks (..), checkDatabaseFile, migrateDB)
 import Haskoin.Wallet.Database.Backup (backupDatabase, migrationBackupDirectory)
 import Haskoin.Wallet.Cli.Command (addressCodeOf, csvFileOf, txShownOf, viewOf, wordsLayoutOf, wrapsLines)
-import Haskoin.Wallet.Cli.Parser (GlobalOptions (..), parserMain)
+import Haskoin.Wallet.Cli.Parser (GlobalOptions (..), generalOptionsAlone, parserMain)
 import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Cli.Prompt (forgetTypedSecrets)
 import Haskoin.Wallet.Cli.PrettyPrinter (prettyPrinter)
@@ -104,6 +104,12 @@ runCommand = do
   -- "Haskoin.Wallet.Cli.Setup".
   firstRun <- needsSetup
   when firstRun $ setupMain >> exitSuccess
+  -- Options alone, as hw --json, name no command. Before the setup, they
+  -- get the refusal every command gets, which says to run plain hw,
+  -- rather than the usage error of the parser. Once hw is set up, the
+  -- parser says that the command is missing.
+  optionsOnly <- generalOptionsAlone <$> getArgs
+  when optionsOnly $ either dieWith (const (return ())) =<< initConfig
   (cmd, GlobalOptions unitGiven json noPager) <- parserMain
   -- Only a command reads the configuration and touches the database:
   -- help, --version and usage errors leave ~/.hw as it is, and a
