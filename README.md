@@ -175,12 +175,13 @@ every answer later.
     [ ] bchtest4  Bitcoin Cash, test network 4
     [ ] bchreg    Bitcoin Cash, a test chain of your own
 
-   Up and Down move. Space checks or unchecks. Enter confirms.
+   Up and Down move. Space checks or unchecks. Enter confirms. Escape cancels.
 ```
 
 The arrow keys move the `>`. Space checks or unchecks the network under it,
-and Enter confirms. The next three questions are lists: move to a row and
-press Enter. The questions after them are lines to type.
+and Enter confirms. Escape leaves the setup, and nothing is written. The next
+three questions are lists: move to a row and press Enter. The questions after
+them are lines to type.
 
 | Question | What it sets | If you only press Enter |
 |---|---|---|
@@ -3995,7 +3996,7 @@ it. hw writes your answers after the last question.
     [ ] bchtest4  Bitcoin Cash, test network 4
     [ ] bchreg    Bitcoin Cash, a test chain of your own
 
-   Up and Down move. Space checks or unchecks. Enter confirms.
+   Up and Down move. Space checks or unchecks. Enter confirms. Escape cancels.
 ```
 
 The first nine questions are menus, with the keys of the

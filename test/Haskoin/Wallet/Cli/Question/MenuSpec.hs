@@ -142,7 +142,7 @@ checklistSpec =
                      "  > [x] bch       Bitcoin Cash",
                      "    [ ] btctest4  Bitcoin, test network 4",
                      "",
-                     "   Up and Down move. Space checks or unchecks. Enter confirms."
+                     "   Up and Down move. Space checks or unchecks. Enter confirms. Escape cancels."
                    ]
 
 {- A list -}
@@ -166,7 +166,7 @@ listSpec =
                      "  > bch       Bitcoin Cash",
                      "    btctest4  Bitcoin, test network 4",
                      "",
-                     "   Up and Down move. Enter confirms."
+                     "   Up and Down move. Enter confirms. Escape cancels."
                    ]
 
 {- The screen -}

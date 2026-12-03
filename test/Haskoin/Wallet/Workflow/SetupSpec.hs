@@ -593,8 +593,8 @@ keyboardSpec =
     it "says below each menu which keys it takes" $
       withNewHome $ \home -> do
         run <- atKeyboard home allEnter
-        runErr run `shouldSatisfy` Text.isInfixOf "   Up and Down move. Space checks or unchecks. Enter confirms.\r\n"
-        runErr run `shouldSatisfy` Text.isInfixOf "   Up and Down move. Enter confirms.\r\n"
+        runErr run `shouldSatisfy` Text.isInfixOf "   Up and Down move. Space checks or unchecks. Enter confirms. Escape cancels.\r\n"
+        runErr run `shouldSatisfy` Text.isInfixOf "   Up and Down move. Enter confirms. Escape cancels.\r\n"
 
     -- Space on btc, Down, Space on bch: nothing is checked. Then Space
     -- checks bch again, where the cursor is. bch alone is checked, so the

@@ -212,13 +212,14 @@ pickedRow :: Menu a -> Either String (Row a)
 pickedRow menu = maybe (Left "There is nothing to choose from") Right (listToMaybe (drop menu.menuCursor menu.menuRows))
 
 -- | The lines of a checklist: a row on each, with @>@ on the row under
--- the cursor and @[x]@ on a checked one, then the keys it takes
+-- the cursor and @[x]@ on a checked one, then the keys it takes. Escape
+-- is among them: a user who did not mean to answer looks for the way out.
 checklistLines :: Menu a -> [Doc Style]
 checklistLines menu =
   [ rowLine (at == menu.menuCursor) (Just row.rowChecked) pad row
     | (at, row) <- zip [0 ..] menu.menuRows
   ]
-    <> [mempty, hint "Up and Down move. Space checks or unchecks. Enter confirms."]
+    <> [mempty, hint "Up and Down move. Space checks or unchecks. Enter confirms. Escape cancels."]
   where
     pad = nameWidth menu.menuRows
 
@@ -229,7 +230,7 @@ listLines menu =
   [ rowLine (at == menu.menuCursor) Nothing pad row
     | (at, row) <- zip [0 ..] menu.menuRows
   ]
-    <> [mempty, hint "Up and Down move. Enter confirms."]
+    <> [mempty, hint "Up and Down move. Enter confirms. Escape cancels."]
   where
     pad = nameWidth menu.menuRows
 
