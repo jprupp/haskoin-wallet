@@ -69,7 +69,7 @@ import Haskoin.Wallet.Database.Coin (JsonCoin, LeftCoin)
 import Haskoin.Wallet.Database.File (DatabaseShown, databaseShownPairs, parseDatabaseShown)
 import Haskoin.Wallet.Config.TomlEdit (tomlValue)
 import Haskoin.Wallet.Contacts (Contact, Holder)
-import Haskoin.Wallet.Database.Tag (TagDeleted (..), TagUse)
+import Haskoin.Wallet.Database.Tag (TagUse)
 import Haskoin.Wallet.Database.PendingTx (Retag (..))
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), ActiveAfter, Place (..), PortfolioRef (..), accountRefNetwork, parsePlace, parsePortfolioRef, placePairs, portfolioRefPairs)
 import Haskoin.Wallet.Database.TxInfo (ListedTx, TxInfo)
@@ -495,9 +495,11 @@ data Response
     -- own, and not a renamed tag with a mark, so that a script tells the
     -- two apart by the type of the answer.
     ResponseTagMerged !Tag !TagUse
-  | -- | A tag deleted from the whole database, with how many addresses,
-    -- transactions and contacts had it
-    ResponseTagDeleted !Tag !TagDeleted
+  | -- | A tag deleted from the whole database, as it was: with its colour,
+    -- with how many addresses, transactions and contacts had it, and with
+    -- whether it locked its coins. The answers of renametag give a tag the
+    -- same way.
+    ResponseTagDeleted !TagUse
   | -- | A contact of the address book on its network, as it is now: what
     -- newcontact answers, and label, tag, untag and show for an address
     -- of the address book
@@ -733,8 +735,7 @@ instance ToJSON Response where
     ResponseTags uses -> typed "tags" ["tags" .= uses]
     ResponseTagRenamed old use -> typed "tagrenamed" ["from" .= old, "tag" .= use]
     ResponseTagMerged old use -> typed "tagmerged" ["from" .= old, "tag" .= use]
-    ResponseTagDeleted tag had ->
-      typed "tagdeleted" ["tag" .= tag, "addresses" .= had.deletedFromAddresses, "txs" .= had.deletedFromTxs, "contacts" .= had.deletedFromContacts]
+    ResponseTagDeleted use -> typed "tagdeleted" ["tag" .= use]
     ResponseContact net contact -> typed "contact" ["network" .= net.name, "contact" .= contact]
     ResponseContacts groups -> typed "contacts" ["groups" .= (contactGroupJson <$> groups)]
     ResponseContactDeleted net contact -> typed "contactdeleted" ["network" .= net.name, "contact" .= contact]
@@ -830,7 +831,7 @@ instance FromJSON Response where
       "tags" -> ResponseTags <$> o .: "tags"
       "tagrenamed" -> ResponseTagRenamed <$> o .: "from" <*> o .: "tag"
       "tagmerged" -> ResponseTagMerged <$> o .: "from" <*> o .: "tag"
-      "tagdeleted" -> ResponseTagDeleted <$> o .: "tag" <*> (TagDeleted <$> o .: "addresses" <*> o .: "txs" <*> o .: "contacts")
+      "tagdeleted" -> ResponseTagDeleted <$> o .: "tag"
       "contact" -> ResponseContact <$> network o <*> o .: "contact"
       "contacts" -> ResponseContacts <$> (mapM parseContactGroup =<< o .: "groups")
       "contactdeleted" -> ResponseContactDeleted <$> network o <*> o .: "contact"

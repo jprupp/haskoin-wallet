@@ -330,8 +330,10 @@ cmdRenameTag cfg opts =
 
 -- | Delete a tag from the whole database: from every address and every
 -- transaction that has it, in every portfolio, and from every contact of
--- the address book, with its colour. The answer says how many had it. A word that is no tag is refused, since
--- there is nothing to delete, and the user most likely mistyped it.
+-- the address book, with its colour. The answer gives the tag as it was,
+-- as tags gives it, with how many had it. A word that is no tag is
+-- refused, since there is nothing to delete, and the user most likely
+-- mistyped it.
 --
 -- The user is asked first, unless --yes, and told how many have the tag
 -- ('confirmDeletion', 'deleteTagNotice'). The command deletes no funds,
@@ -347,4 +349,6 @@ cmdDeleteTag cfg tag yes =
       [use] -> return use
       _ -> throwError (noSuchTag tag)
     confirmDeletion yes (deleteTagNotice use) ("Delete the tag " <> cs (tagText tag) <> "?")
-    ResponseTagDeleted tag <$> lift (deleteTag tag)
+    had <- lift (deleteTag tag)
+    -- The counts of what the deletion took the tag off
+    return $ ResponseTagDeleted use {tagUseAddresses = had.deletedFromAddresses, tagUseTxs = had.deletedFromTxs, tagUseContacts = had.deletedFromContacts}

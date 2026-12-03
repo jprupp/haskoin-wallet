@@ -27,7 +27,7 @@ import Haskoin.Wallet.Cli.Response (Group (..), Response (..))
 import Haskoin.Wallet.Contacts (Contact (..), Holder (..))
 import Haskoin.Wallet.Database.Portfolio (Place (..), PortfolioRef (..))
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..))
-import Haskoin.Wallet.Database.Tag (TagDeleted (..), TagUse (..))
+import Haskoin.Wallet.Database.Tag (TagUse (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.WalletFile (ImportReport (..))
@@ -290,7 +290,7 @@ changeSpec =
         _ <- answer home ["newcontact", alice, "Alice", "--tag", "rent"] []
         deleted <- hwJson home ["deletetag", "rent", "--yes"] []
         case deleted of
-          ResponseTagDeleted tag had -> (tagText tag, had) `shouldBe` ("rent", TagDeleted 0 0 2)
+          ResponseTagDeleted use -> (tagText (shownTag use.tagUseTag), use.tagUseAddresses, use.tagUseTxs, use.tagUseContacts) `shouldBe` ("rent", 0, 0, 2)
           other -> expectationFailure (show other)
         (contactOf <$> hwJson home ["show", landlord] [])
           `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord", [])

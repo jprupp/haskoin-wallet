@@ -220,7 +220,7 @@ responsePrinter choice view naming code shown layout answer =
     ResponseTags uses -> renderIO (tagUsesDoc uses)
     ResponseTagRenamed old use -> renderIO (tagRenamedDoc old use)
     ResponseTagMerged old use -> renderIO (tagMergedDoc old use)
-    ResponseTagDeleted tag had -> renderIO (tagDeletedDoc tag had)
+    ResponseTagDeleted use -> renderIO (tagDeletedDoc use)
     ResponseContact net contact -> renderIO =<< contactAnswerDoc net contact
     ResponseContactDeleted _ contact -> renderIO (contactDeletedDoc contact)
     ResponseDerivedAddr ref path addr -> renderIO $ derivedAddrDoc naming ref path addr

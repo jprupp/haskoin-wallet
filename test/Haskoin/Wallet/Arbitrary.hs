@@ -29,7 +29,7 @@ import Haskoin.Wallet.WalletFile (AccountImport (..), FileRecord (..), FileShown
 import Haskoin.Wallet.Tx.FeeRates (FeeRates (..))
 import Haskoin.Wallet.Sync
 import Haskoin.Wallet.Contacts (Contact (..), Holder (..))
-import Haskoin.Wallet.Database.Tag (TagDeleted (..), TagUse (..))
+import Haskoin.Wallet.Database.Tag (TagUse (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Tags (ShownTag (..), Tag, readTag, tagColors)
 import Haskoin.Wallet.Tx.SignData
@@ -463,7 +463,7 @@ arbitraryResponse net =
       ResponseTags <$> resize 5 (listOf arbitraryTagUse),
       ResponseTagRenamed <$> arbitraryTag <*> arbitraryTagUse,
       ResponseTagMerged <$> arbitraryTag <*> arbitraryTagUse,
-      ResponseTagDeleted <$> arbitraryTag <*> (TagDeleted <$> arbitraryNatural <*> arbitraryNatural <*> arbitraryNatural),
+      ResponseTagDeleted <$> arbitraryTagUse,
       ResponseContact net <$> arbitraryContact net,
       ResponseContacts <$> resize 3 (listOf ((,) net <$> resize 5 (listOf ((,) <$> arbitraryContact net <*> arbitraryMaybe arbitraryHolder)))),
       ResponseContactDeleted net <$> arbitraryContact net,

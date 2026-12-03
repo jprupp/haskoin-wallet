@@ -39,7 +39,7 @@ import Haskoin.Wallet.Database.Coin (CoinLock (..), JsonCoin (..), LeftCoin (..)
 import Haskoin.Wallet.Database.PendingTx (Retag (..))
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), ActiveAfter (..), Place (..), PortfolioRef (..), WalletNaming (..))
 import Haskoin.Wallet.Database.TxInfo
-import Haskoin.Wallet.Database.Tag (TagDeleted (..), TagUse (..), TagWidths (..))
+import Haskoin.Wallet.Database.Tag (TagUse (..), TagWidths (..))
 import Haskoin.Wallet.Tags (ShownTag (..), TagColor (..), plainTag)
 import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), MnemonicPass (..), PoolPath (..), legacyPath)
 import Haskoin.Wallet.Database.File (DatabaseShown (..), PortfolioShown (..), WalletShown (..))
@@ -4497,7 +4497,7 @@ addressBookSpec = do
                    ]
 
     it "are counted among what a deleted tag was on" $
-      renderedLines (tagDeletedDoc kycTag (TagDeleted 1 0 2))
+      renderedLines (tagDeletedDoc (TagUse (plainTag kycTag) 1 0 2 False))
         `shouldBe` [ "Deleted the tag kyc",
                      "  It was on 1 address, 2 contacts"
                    ]

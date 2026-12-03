@@ -26,7 +26,7 @@ import Haskoin.Wallet.Database (DBAddress (..))
 import Haskoin.Wallet.Database.Address (CoinBalance (..))
 import Haskoin.Wallet.Database.Coin (CoinLock (..), JsonCoin (..), LeftReason (..))
 import Haskoin.Wallet.Database.PendingTx (Retag (..))
-import Haskoin.Wallet.Database.Tag (TagDeleted (..), TagUse (..))
+import Haskoin.Wallet.Database.Tag (TagUse (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.WalletFile (ImportReport (..))
@@ -385,11 +385,31 @@ deleteTagSpec =
         _ <- answer home ["tag", secondAddress, "kyc"] []
         deleted <- hwJson home ["deletetag", "kyc", "--yes"] []
         case deleted of
-          ResponseTagDeleted tag had -> (tagText tag, had) `shouldBe` ("kyc", TagDeleted 2 0 0)
+          ResponseTagDeleted use -> (tagText (shownTag use.tagUseTag), use.tagUseAddresses, use.tagUseTxs, use.tagUseContacts) `shouldBe` ("kyc", 2, 0, 0)
           other -> expectationFailure (show other)
         (addressTagsOf <$> hwJson home ["addresses"] [])
           `shouldReturn` Right [("1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", []), ("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", ["cold"])]
         (tagUsesOf <$> hwJson home ["tags"] []) `shouldReturn` Right [("cold", Nothing, 1, 0)]
+
+    -- The answer of renametag gives the tag in the same object
+    it "gives in JSON the deleted tag as tags gives it, with its colour and whether it locked its coins" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        _ <- answer home ["tag", firstAddress, "kyc", "--color", "red"] []
+        _ <- answer home ["tag", "kyc", "--lock-coins"] []
+        hwJsonValue home ["deletetag", "kyc", "--yes"] []
+          `shouldReturn` Json.object
+            [ "type" Json..= ("tagdeleted" :: Text),
+              "tag"
+                Json..= Json.object
+                  [ "name" Json..= ("kyc" :: Text),
+                    "color" Json..= ("red" :: Text),
+                    "addresses" Json..= (1 :: Int),
+                    "txs" Json..= (0 :: Int),
+                    "contacts" Json..= (0 :: Int),
+                    "lockscoins" Json..= True
+                  ]
+            ]
 
     it "is refused a word that is no tag" $
       withChain paidChain $ \home _ -> do

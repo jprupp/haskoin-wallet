@@ -21,7 +21,7 @@ import qualified Data.Text as Text
 import Haskoin.Wallet.Cli.PrettyPrinter.Base (counted, styled, tagWord, text)
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (hwLine, metavarWord)
 import Haskoin.Wallet.Cli.Style
-import Haskoin.Wallet.Database.Tag (TagDeleted (..), TagUse (..))
+import Haskoin.Wallet.Database.Tag (TagUse (..))
 import Haskoin.Wallet.Tags (ShownTag (..), Tag, colorName, tagText)
 import Haskoin.Wallet.WalletFile (FileTag (..), recordFileTags)
 import Haskoin.Wallet.WalletFile.Bip329 (Record (..))
@@ -121,12 +121,13 @@ nowOnLine use = held <> (if use.tagUseLocksCoins then ", and it" <+> styled Wait
       (0, 0, 0) -> "Nothing has it"
       _ -> "It is on" <+> usesWords use.tagUseAddresses use.tagUseTxs use.tagUseContacts
 
--- | What deletetag did: the tag it deleted, and what had it
-tagDeletedDoc :: Tag -> TagDeleted -> Doc Style
-tagDeletedDoc tag had =
+-- | What deletetag did: the tag it deleted, and what had it. Its colour
+-- and its lock are left out: the tag is gone.
+tagDeletedDoc :: TagUse -> Doc Style
+tagDeletedDoc use =
   vcat
-    [ "Deleted the tag" <+> text (cs (tagText tag)),
-      indent 2 $ case (had.deletedFromAddresses, had.deletedFromTxs, had.deletedFromContacts) of
+    [ "Deleted the tag" <+> text (cs (tagText (shownTag use.tagUseTag))),
+      indent 2 $ case (use.tagUseAddresses, use.tagUseTxs, use.tagUseContacts) of
         (0, 0, 0) -> "Nothing had it"
-        _ -> "It was on" <+> usesWords had.deletedFromAddresses had.deletedFromTxs had.deletedFromContacts
+        _ -> "It was on" <+> usesWords use.tagUseAddresses use.tagUseTxs use.tagUseContacts
     ]

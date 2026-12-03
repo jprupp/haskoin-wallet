@@ -8405,7 +8405,10 @@ Deleted the tag cold
 ```
 
 Any answer but `y` or `yes` deletes nothing, and `hw` exits with an error.
-`--yes` answers the question in advance, for [scripts](#scripts).
+`--yes` answers the question in advance, for [scripts](#scripts). With
+`--json`, the answer has the type `tagdeleted`, and gives the tag as it was
+under `tag`, as [`tags`](#hw-tags) gives it: its colour, how many had it, and
+whether it locked its coins.
 
 `deletetag` also deletes the lock of a tag that
 [locks its coins](#hw-tag). Before it asks, it then adds the line
