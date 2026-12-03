@@ -283,23 +283,38 @@ exportTxCommand =
     { name = "exporttx",
       secretUse = NoSecret,
       summary = "Write a pending transaction to a file",
-      details = importExportTxDetails,
+      details = exportTxDetails,
       args =
         CommandExportTx
           <$> pendingHashArg
           <*> fileArgument "The file to write. It must not exist yet."
     }
 
--- | The details that the helps of exporttx and importtx share: the two
--- commands are the two ends of one file
-importExportTxDetails :: String
-importExportTxDetails =
+-- | The details of exporttx: what it writes, what the file holds, then
+-- what importtx does with the file on the other computer
+exportTxDetails :: String
+exportTxDetails = unlines [exportTxParagraph, txFileParagraphs, importTxParagraphs]
+
+-- | The details of importtx: what it does first, then how exporttx writes
+-- the file and what the file holds. The two commands are the two ends of
+-- one file, so their helps share the text, each starting with its own.
+importTxDetails :: String
+importTxDetails = unlines [importTxParagraphs, exportTxParagraph, txFileParagraphs]
+
+-- | What exporttx does, in the helps of exporttx and importtx
+exportTxParagraph :: String
+exportTxParagraph =
   [r|
 exporttx writes a pending transaction to a file, signed or not, to carry it to
 another computer, such as the offline computer that signs it. Name the
 transaction by the hash that pendingtxs shows: its nosigHash, or its txid once
 it is signed, in full or by its short id.
+|]
 
+-- | What a transaction file holds, in the helps of exporttx and importtx
+txFileParagraphs :: String
+txFileParagraphs =
+  [r|
 The file is a PSBT, the format of BIP 174, which most wallets read. It
 carries the transaction, the whole transaction that each of its coins comes
 from, the public keys of the portfolio in it with their derivation paths, and
@@ -312,7 +327,12 @@ labels of the addresses of the portfolio in it, and the labels of the coins it
 spends, as the wallet has them when it writes the file. They go in the
 proprietary fields of the format, under the identifier hw, which other
 software ignores. bitcoin-cli decodepsbt shows the file too.
+|]
 
+-- | What importtx does, in the helps of exporttx and importtx
+importTxParagraphs :: String
+importTxParagraphs =
+  [r|
 importtx adds the transaction of a file to the pending transactions of a
 portfolio, and locks the coins it spends. When the wallet holds the
 transaction already, the file takes its place, as when an offline computer
@@ -364,7 +384,7 @@ importTxCommand =
     { name = "importtx",
       secretUse = NoSecret,
       summary = "Add a transaction file to the pending transactions",
-      details = importExportTxDetails,
+      details = importTxDetails,
       args =
         CommandImportTx
           <$> fileArgument "The transaction file to add"

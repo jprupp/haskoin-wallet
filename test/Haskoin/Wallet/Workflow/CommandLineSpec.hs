@@ -108,6 +108,15 @@ commandLineSpec = do
         run <- hw home ["preparetx", "--help"] []
         runOut run `shouldSatisfy` Text.isSuffixOf "See also: signtx, broadcast, send, pendingtxs, deletetx, tag, bumpfee, coins,\n          balances, untag\n"
 
+    -- exporttx and importtx are the two ends of one file, and their helps
+    -- share the text of both: each starts with its own command.
+    it "of importtx starts its text with what importtx does, and that of exporttx with exporttx" $
+      withHome $ \home -> do
+        importHelp <- hw home ["importtx", "--help"] []
+        exportHelp <- hw home ["exporttx", "--help"] []
+        runOut importHelp `shouldSatisfy` Text.isInfixOf "Show this help text\n\nimporttx adds the transaction of a file"
+        runOut exportHelp `shouldSatisfy` Text.isInfixOf "Show this help text\n\nexporttx writes a pending transaction"
+
     -- btctest is the testnet3 of Bitcoin, which haskoin-core deprecates.
     -- The testnet3 of Bitcoin Cash, bchtest3, is not deprecated. The words
     -- are compared, as the help breaks the sentence.
