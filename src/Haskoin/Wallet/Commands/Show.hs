@@ -12,11 +12,12 @@ module Haskoin.Wallet.Commands.Show
 where
 
 import Control.Monad (unless, when)
-import Control.Monad.Except (ExceptT (..), throwError)
+import Control.Monad.Except (ExceptT (..), catchError, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import qualified Data.ByteString as BS
 import Data.Maybe (isJust)
+import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8')
 import Haskoin
 import Haskoin.Wallet.Cli.Command
@@ -42,7 +43,7 @@ import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Signing (parseOutsideTxSignData, parseTxFile)
 import Haskoin.Wallet.Util
 import Haskoin.Wallet.WalletFile (AccountImport (..), FileShown (..), ImportScope (..), fileShown, holdsAnything, readWalletFile, wholeFile)
-import System.Directory (doesPathExist)
+import System.Directory (doesFileExist, doesPathExist)
 
 -- | Show what the word names, as its shape tells ('Shown'), or without a
 -- word the newest receiving address of the account. Nothing is generated
@@ -74,16 +75,16 @@ cmdShow cfg target fileScope shownM =
         addressAtPath cfg (Target target.network (Just kind)) addrType index
       Just (ShownAddress typed) -> do
         refuseType "an address"
-        named <- namedAddress (notHeldToShow cfg typed) cfg target.network typed
+        named <- orFileNamed (Text.unpack typed) (namedAddress (notHeldToShow cfg typed) cfg target.network typed)
         case named of
           OwnAddress accId addr -> addressAnswer accId addr
           BookAddress net contact -> return (ResponseContact net contact)
       Just (ShownTx named) -> do
         refuseType "a transaction"
-        shownTxs cfg target named
+        orFileNamed (hashRefText named) (shownTxs cfg target named)
       Just (ShownCoin named) -> do
         refuseType "a coin"
-        held <- walletCoin cfg target.network =<< walletCoinOf named
+        held <- orFileNamed (coinRefText named) (walletCoin cfg target.network =<< walletCoinOf named)
         coinAnswer held =<< shownCoin held
   where
     namesFile = \case
@@ -92,6 +93,20 @@ cmdShow cfg target fileScope shownM =
     refuseType what =
       when (isJust target.kind) $
         throwError ("show takes no --type with " <> what)
+
+-- | Look up what a word names in the wallet, and when the wallet refuses
+-- it while a file has the word as its name, say how to show the file. The
+-- shape of the word decides what it names ('readShown'): a file named
+-- like a short id goes with its directory, as ./a1075db5. A user who
+-- names a transaction file by the short id of its transaction meets this.
+orFileNamed :: String -> ExceptT String (DB IO) a -> ExceptT String (DB IO) a
+orFileNamed word action =
+  action `catchError` \refusal -> do
+    file <- liftIO $ doesFileExist word
+    throwError $
+      if file
+        then refusal <> ". A file has that name: to show it, run hw show ./" <> word
+        else refusal
 
 -- | The refusal of show --wallet or --portfolio with anything but a file
 -- of a wallet. The two options name a wallet and a portfolio of such a

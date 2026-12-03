@@ -5331,7 +5331,8 @@ an answer of the type `databasefile`.
 >   them, `show` names them. Switch to one of them, and run `show` again.
 > - **A file named like a hash, an address or a path is taken for one.** Type
 >   its directory before it, as in `hw show ./a1075db5`. Tab offers such a file
->   once you type `./`.
+>   once you type `./`. When the wallet has no transaction, coin or address of
+>   that name, the refusal names the file and that command.
 > - **A word that is none of these and names no file is refused**, with the
 >   forms `show` takes. A short id with a digit missing gets this answer, for
 >   instance.

@@ -460,7 +460,20 @@ fileSpec =
         synced home
         _ <- answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10", "--output", home </> "a1075db5"] []
         (placeOf <$> hwJson home ["show", "./a1075db5"] []) `shouldReturn` Right mainPlace
-        (errorOf <$> hwJson home ["show", "a1075db5"] []) `shouldReturn` Right "The wallet has no transaction a1075db5"
+
+    it "is named in the refusal of the short id its name looks like, with the command that shows it" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        _ <- answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10", "--output", home </> "a1075db5"] []
+        (errorOf <$> hwJson home ["show", "a1075db5"] [])
+          `shouldReturn` Right "The wallet has no transaction a1075db5. A file has that name: to show it, run hw show ./a1075db5"
+
+    it "is named in the refusal of the coin its name looks like, with the command that shows it" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        writeFile (home </> "ab000000:1") ""
+        (errorOf <$> hwJson home ["show", "ab000000:1"] [])
+          `shouldReturn` Right "The wallet has no coin ab000000:1. A file has that name: to show it, run hw show ./ab000000:1"
 
     -- portfolio0 pays 20000 of its coin of 50000 to the first receiving
     -- address of portfolio1, with 2260 of fee: 22260 leave it. The signer
