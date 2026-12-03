@@ -122,7 +122,7 @@ spec = do
             copy = dir </> "missing" </> "copy.sqlite"
         inDatabaseFile database $ createTables migrateAll
         cmdBackup (configIn dir) (Just copy)
-          `shouldReturn` ResponseError (cs $ "The database could not be copied to " <> copy <> ": no such file or directory")
+          `shouldReturn` ResponseError (cs $ "The file " <> copy <> " could not be written: no such file or directory")
 
     it "says why it could not copy a file that is not a database, and leaves no file behind" $
       inScratchDirectory $ \dir -> do
