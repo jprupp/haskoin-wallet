@@ -271,7 +271,7 @@ listingSpec = do
         newTestPortfolio home
         run <- hw home ["addresses", "--max", "0"] []
         runExit run `shouldBe` ExitFailure 1
-        runErr run `shouldSatisfy` Text.isInfixOf "option --max: cannot parse value `0'"
+        unwrapped (runErr run) `shouldSatisfy` Text.isInfixOf "option --max: 0 is not a number of rows: give a whole number, 1 or more"
 
     it "refuses to start after a row that is not in it" $
       withHome $ \home -> do

@@ -386,10 +386,11 @@ the environment variable HW_PAGER or PAGER names.
 |]
 
 -- | --unit, an option of every command: the unit of the amounts of this
--- command, in place of the one of the configuration
+-- command, in place of the one of the configuration. A word that is no
+-- unit is refused with the units, as the help names them.
 unitOption :: Args (Maybe AmountUnit)
 unitOption =
-  optional . option (maybeReader (readUnit . cs)) $
+  optional . option (eitherReader unitNamed) $
     short 'u'
       <> long "unit"
       <> metavar "UNIT"
@@ -404,3 +405,6 @@ satoshis. Without it, the unit is the one that the key unit of config.toml
 names, or btc. setconfig --unit sets that key. In hw showconfig --unit, the
 option takes no value and shows that key.
 |]
+  where
+    unitNamed :: String -> Either String AmountUnit
+    unitNamed word = maybe (Left (word <> " is not a unit hw knows: btc, bch, bit or sat")) Right (readUnit (cs word))

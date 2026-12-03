@@ -1451,7 +1451,7 @@ commandLineSpec = do
       withHome $ \home -> do
         run <- hw home ["portfolios", "--unit", "eur"] []
         runExit run `shouldBe` ExitFailure 1
-        runErr run `shouldSatisfy` Text.isInfixOf "option --unit: cannot parse value `eur'"
+        runErr run `shouldSatisfy` Text.isInfixOf "option --unit: eur is not a unit hw knows: btc, bch, bit or sat"
         doesFileExist (home </> ".hw" </> "portfolios.sqlite") `shouldReturn` False
 
     -- An output has an index of 32 bits. The index 2^32 wrapped around to

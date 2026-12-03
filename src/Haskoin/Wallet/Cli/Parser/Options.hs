@@ -369,15 +369,16 @@ afterOption name reader rows what =
 -- | --max of addresses: the most rows the listing shows
 maxOption :: Args (Maybe Natural)
 maxOption =
-  optional . option (maybeReader $ readCount . cs) $
+  optional . option (eitherReader readCount) $
     long "max"
       <> metavar "INT"
       <> help "Show this many rows at most. Without it, every row."
   where
     -- A listing of no row at all is not asked for
-    readCount s = case readNatural s of
-      Just n | n > 0 -> Just n
-      _ -> Nothing
+    readCount :: String -> Either String Natural
+    readCount s = case readNatural (cs s) of
+      Just n | n > 0 -> Right n
+      _ -> Left (s <> " is not a number of rows: give a whole number, 1 or more")
 
 -- | Where a listing goes, and how it shows each element: in a few lines
 -- with --compact, with every detail with --verbose, on one row of a table

@@ -410,13 +410,16 @@ rcptPayOption = recipientsPayOption "The recipients pay the fee, in equal shares
 -- not refused, since a coin gains confirmations while the user waits.
 minConfOption :: Args Natural
 minConfOption =
-  option (maybeReader $ readNatural . cs) $
+  option (eitherReader readConfirmations) $
     short 'm'
       <> long "min-conf"
       <> metavar "INT"
       <> value 0
       <> showConfig
       <> help "Filter: spend only the coins that have at least this many confirmations. A filter narrows the coins that may be spent and never adds one. It applies to every coin of the portfolio, or to the coins that --coin, --spend-from and --spend-from-tag choose. At 0, the payment may spend unconfirmed coins that the wallet's own transactions made: its change, and what its portfolios pay each other. It never spends an unconfirmed payment from somebody else."
+  where
+    readConfirmations :: String -> Either String Natural
+    readConfirmations s = maybe (Left (s <> " is not a number of confirmations: give a whole number, 0 or more")) Right (readNatural (cs s))
 
 -- | --strategy of preparetx: how the coins of the payment are chosen
 coinSelectionOption :: Args CoinSelection

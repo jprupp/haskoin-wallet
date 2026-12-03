@@ -985,7 +985,7 @@ minConfSpec =
       withHome $ \home -> do
         run <- hw home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--min-conf", "1.5", "--fee-rate", "10"] []
         runExit run `shouldBe` ExitFailure 1
-        runErr run `shouldSatisfy` Text.isInfixOf "option --min-conf: cannot parse value `1.5'"
+        unwrapped (runErr run) `shouldSatisfy` Text.isInfixOf "option --min-conf: 1.5 is not a number of confirmations: give a whole number, 0 or more"
 
 {- A high fee rate -}
 
