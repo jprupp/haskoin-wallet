@@ -10219,8 +10219,9 @@ and at the foot of each page. `hw` works it out from the date or the period,
 the holder, the balances or the transactions, and the prices. For a payment
 confirmation, it works the reference out from the transaction, the names,
 the purpose, the amounts and the price. Two reports with the same reference
-state the same thing, so you and a tax office can tell which one you both
-have. A report for a past day or a past period keeps its reference however
+state the same figures, so you and a tax office can tell which one you both
+have. The labels of a statement are not in its reference: a statement made
+again after you change a label keeps its reference. A report for a past day or a past period keeps its reference however
 often you make it, as long as nothing in it changes. So does a payment
 confirmation, while its transaction gains confirmations.
 
