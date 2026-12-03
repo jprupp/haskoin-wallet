@@ -542,7 +542,7 @@ addressAndTxTargets cfg options chains typed = do
 -- pendingtxs shows, the transactions of the history, by their ids, and the
 -- coins, as coins lists them. Every portfolio counts, since an address, a
 -- transaction and a coin tell where they are, and --network and --type
--- narrow them ('addressAndTxTargets'). Among more than 'offeredAtMost' of
+-- narrow them (@addressAndTxTargets@). Among more than 'offeredAtMost' of
 -- them all, none. A path is not offered: it is short to type, as receive
 -- shows it. The files show takes are offered beside these by the parser
 -- of show, which knows what show reads as a file.
@@ -689,7 +689,7 @@ addressesOf looked chains typed = do
 -- portfolio, and addresses that hold none. Among more than
 -- 'offeredAtMost' addresses with coins in all the accounts, none: they
 -- are counted before the coins that can be spent now, as for the coins
--- ('coinsWhere').
+-- (@coinsWhere@).
 addressesToSpendFrom :: String -> IO [String]
 addressesToSpendFrom typed = do
   options <- typedOptions

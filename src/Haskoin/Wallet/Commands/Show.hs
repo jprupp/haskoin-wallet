@@ -97,7 +97,7 @@ cmdShow cfg target fileScope shownM =
 -- | Look up what a word names in the wallet, and when the wallet refuses
 -- it while a file has the word as its name, say how to show the file. The
 -- shape of the word decides what it names ('readShown'): a file named
--- like a short id goes with its directory, as ./a1075db5. A user who
+-- like a short id goes with its directory, as .\/a1075db5. A user who
 -- names a transaction file by the short id of its transaction meets this.
 orFileNamed :: String -> ExceptT String (DB IO) a -> ExceptT String (DB IO) a
 orFileNamed word action =

@@ -196,7 +196,7 @@ pendingListing poolsM kept paging = do
 -- on stderr and answers with the transaction as the wallet holds it, as
 -- any import does: importing a file twice is no mistake.
 --
--- A transaction the history holds is refused ('refuseListedAlready').
+-- A transaction the history holds is refused (@refuseListedAlready@).
 cmdImportTx :: Config -> FilePath -> IO Response
 cmdImportTx cfg file =
   runDBResponse cfg $ do

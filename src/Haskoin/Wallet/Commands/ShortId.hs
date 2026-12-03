@@ -113,7 +113,7 @@ walletCoinOf cfg named = coinNamed cfg ("The wallet has no coin " <> coinRefText
 -- is, so both get the same answer: a payment said of a full one that the
 -- portfolio had no such coin on the network of the payment, which sent
 -- the user to look for it elsewhere. A coin that is gone gets what
--- became of it instead ('goneCoin').
+-- became of it instead (@goneCoin@).
 coinNamed :: Config -> String -> CoinRef -> ExceptT String (DB IO) OutPoint
 coinNamed cfg none named =
   held named `catchError` \failure ->
