@@ -17,7 +17,7 @@ outside the wallet with their private keys. For the view of a sweep, see
   command as `sweep` in backticks, or the word is read as plain text.
 - A sweep that pays an address of the wallet is of the portfolio of that
   address: kept as pending (`storePrepared`), and a payment received
-  (`TxCredit`) in its summary.
+  (`TxIncoming`) in its summary.
 - A sweep that pays no portfolio is of none: `parseOutsideTxSignData`, type
   `TxExternal`, nothing kept. It needs `--network` and `--output`.
 - The answer is `ResponseSweep`: the place when a portfolio holds the sweep,

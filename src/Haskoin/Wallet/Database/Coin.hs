@@ -186,7 +186,7 @@ import Haskoin.Wallet.Database.PendingTx (CoinHold (..), PendingTx, intercalateA
 import Haskoin.Wallet.Database.RawTx (getRawTx, lookupRawTx)
 import Haskoin.Wallet.ShortId (ShortId, shortHashText, shortIdKey)
 import Haskoin.Wallet.Database.TxInfo (coinLabel, liveSummaries, spentTxids, walletTransaction)
-import Haskoin.Wallet.Util (rowLimit)
+import Haskoin.Wallet.Util (jsonTime, rowLimit)
 import Numeric.Natural (Natural)
 
 {- Coins as the user sees them -}
@@ -354,7 +354,7 @@ jsonCoinPairs net c =
     "change" .= jsonCoinChange c,
     "path" .= (pathInAccount <$> jsonCoinPath c),
     "type" .= (pathKind <$> jsonCoinPath c),
-    "time" .= jsonCoinTime c
+    "time" .= (jsonTime <$> jsonCoinTime c)
   ]
 
 -- | A coin row as the user sees it: its confirmations counted from the best

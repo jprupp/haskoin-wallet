@@ -623,7 +623,7 @@ accountPlaceName naming place acc =
 -- The summary of a transaction is made against the addresses of every
 -- account of the pool. A payment from a BIP44 address of the portfolio to
 -- a BIP84 one is then one internal transaction, and a payment that spends
--- coins of both types is one debit.
+-- coins of both types is one outgoing transaction.
 --
 -- The sync also settles where txs lists each transaction (the type
 -- t'Haskoin.Wallet.Database.TxInfo.Standing'). A summary is stored at the

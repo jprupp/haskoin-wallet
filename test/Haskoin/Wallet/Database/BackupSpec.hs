@@ -15,6 +15,7 @@ module Haskoin.Wallet.Database.BackupSpec (spec) where
 import Control.Exception (finally)
 import Control.Monad (forM_)
 import Control.Monad.IO.Class (liftIO)
+import Data.Aeson (Value (Null), object, (.=))
 import Data.Bits ((.&.))
 import qualified Data.ByteString.Char8 as C8
 import Data.List (isPrefixOf, isSuffixOf, sort)
@@ -23,7 +24,7 @@ import Data.Text (Text)
 import Data.Time (UTCTime (..), defaultTimeLocale, fromGregorian, parseTimeOrError)
 import qualified Database.Persist as P
 import Database.Persist.Sql (PersistValue (..), transactionSave)
-import Haskoin.Wallet.Database.Backup (BackupsShown (..), CopiesShown (..), CopyStamp (..), Retention (..), autoBackupDirectory, autoBackupRetention, backupDatabase, backupsShown, databaseCopyName, databaseCopyStamp, labelCopyName, labelCopyStamp, migrationBackupDirectory, retained, rollBackup, rollDatabaseCopy, rollLabelCopy, userBackup, userBackupDirectory)
+import Haskoin.Wallet.Database.Backup (BackupsShown (..), CopiesShown (..), CopyStamp (..), Retention (..), autoBackupDirectory, autoBackupRetention, backupDatabase, backupsShown, backupsShownPairs, databaseCopyName, databaseCopyStamp, labelCopyName, labelCopyStamp, migrationBackupDirectory, retained, rollBackup, rollDatabaseCopy, rollLabelCopy, userBackup, userBackupDirectory)
 import Haskoin.Wallet.Commands (cmdBackup, cmdExportWallet)
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.FileIO (newFileNextTo)
@@ -768,6 +769,40 @@ newestAlone count = Retention {keptNewest = count, keptHourly = 0, keptDaily = 0
 backupsShownSpec :: Spec
 backupsShownSpec =
   describe "What showbackups shows" $ do
+    -- The copy was made at 10:05:33.123: the name of its file keeps the
+    -- milliseconds, which tell two copies of one second apart
+    it "gives the time of a copy in JSON to the second, as every time of an answer" $
+      object
+        ( backupsShownPairs
+            BackupsShown
+              { backupsAutoDirectory = "/home/someone/.hw/auto-backups",
+                backupsDatabaseOn = True,
+                backupsDatabase = CopiesShown 1 (Just ("portfolios-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3.sqlite", copyTime1)),
+                backupsLabelsOn = False,
+                backupsLabels = CopiesShown 0 Nothing,
+                backupsUserDirectory = "/home/someone/.hw/user-backups",
+                backupsUser = CopiesShown 0 Nothing
+              }
+        )
+        `shouldBe` object
+          [ "automatic"
+              .= object
+                [ "directory" .= ("/home/someone/.hw/auto-backups" :: Text),
+                  "database"
+                    .= object
+                      [ "enabled" .= True,
+                        "copies" .= (1 :: Int),
+                        "newest"
+                          .= object
+                            [ "file" .= ("portfolios-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3.sqlite" :: Text),
+                              "time" .= ("2026-11-14T10:05:33Z" :: Text)
+                            ]
+                      ],
+                  "labels" .= object ["enabled" .= False, "copies" .= (0 :: Int), "newest" .= Null]
+                ],
+            "user" .= object ["directory" .= ("/home/someone/.hw/user-backups" :: Text), "copies" .= (0 :: Int), "newest" .= Null]
+          ]
+
     it "is no copy of any kind in a data directory without the two directories" $
       inScratchDirectory $ \dir ->
         backupsShown True True (dir </> "portfolios.sqlite")

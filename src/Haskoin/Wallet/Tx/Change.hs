@@ -55,7 +55,7 @@ import Haskoin.Wallet.Keys (PoolPath (..))
 -- change address as one.
 changeOf :: TxSummary -> Maybe (Address, PoolPath)
 changeOf summary
-  | summaryType summary == TxDebit =
+  | summaryType summary == TxOutgoing =
       changeAmong summary [(addr, myOutputsPath paid) | (addr, paid) <- Map.assocs (summaryMyOutputs summary)]
   | otherwise = Nothing
 

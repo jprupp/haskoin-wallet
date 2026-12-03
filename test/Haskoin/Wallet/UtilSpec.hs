@@ -7,11 +7,12 @@ module Haskoin.Wallet.UtilSpec (spec) where
 
 import Control.Monad.Except (runExceptT)
 import Control.Monad.State (evalState, execState)
-import Data.Aeson (Value (String), decodeStrict, object, (.=))
+import Data.Aeson (Result (..), Value (String), decodeStrict, fromJSON, object, (.=))
 import Data.Aeson.Types (parseEither)
 import Data.Int (Int64)
 import Data.List (sort)
 import qualified Data.Map.Strict as Map
+import Data.Time (addUTCTime)
 import Data.String.Conversions (cs)
 import Haskoin
 import Haskoin.Wallet.TestUtils
@@ -33,6 +34,21 @@ spec = do
   numberSpec
   shuffleSpec
   addressMapSpec
+  jsonTimeSpec
+
+-- | 'seenTime' is 14 Nov 2023 22:13:20 UTC
+jsonTimeSpec :: Spec
+jsonTimeSpec =
+  describe "A time in a JSON answer" $ do
+    it "is text in UTC, to the second" $
+      jsonTime seenTime `shouldBe` String "2023-11-14T22:13:20Z"
+
+    -- 0.9 second after seenTime
+    it "leaves the fraction of a second out, and does not round up" $
+      jsonTime (addUTCTime 0.9 seenTime) `shouldBe` String "2023-11-14T22:13:20Z"
+
+    it "is read back as the same time" $
+      fromJSON (jsonTime seenTime) `shouldBe` Success seenTime
 
 jsonSpec :: Spec
 jsonSpec =

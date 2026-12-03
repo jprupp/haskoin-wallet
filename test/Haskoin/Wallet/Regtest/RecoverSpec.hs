@@ -78,7 +78,7 @@ spec = aroundAll withRegtest $ do
         withHomeOn chains $ \home -> do
           _ <- recoverWith home testMnemonic []
           switchTo home 0 3
-          txsOn home Btc `shouldReturn` [(TxCredit, 100000, Just 1)]
+          txsOn home Btc `shouldReturn` [(TxIncoming, 100000, Just 1)]
 
     -- m/44'/1'/12'/0/0: recover stops after 10 portfolios without a payment
     it "finds nothing when portfolio12 alone was paid" $
@@ -120,7 +120,7 @@ spec = aroundAll withRegtest $ do
           mine chains Btc 1
           withHomeOn chains $ \home -> do
             _ <- recoverWith home testMnemonic []
-            txsOn home Btc `shouldReturn` [(TxDebit, -100000, Just 1), (TxCredit, 100000, Just 2)]
+            txsOn home Btc `shouldReturn` [(TxOutgoing, -100000, Just 1), (TxIncoming, 100000, Just 2)]
 
     it "finds nothing when the one payment of the mnemonic was replaced in a reorganisation" $
       onChains $ \chains ->

@@ -215,7 +215,7 @@ sweepBuilderSpec =
       (signed, info) <- expectRight $ signTxWithKeys btc tsd [(Bip44, accountPub)] noneHeld [sweptKey]
       isSigned signed.txSignDataTx `shouldBe` True
       -- The wallet receives one of the two outputs, and spends no coin
-      info.txInfoSummary.summaryType `shouldBe` TxCredit
+      info.txInfoSummary.summaryType `shouldBe` TxIncoming
       info.txInfoSummary.summaryAmount `shouldBe` 746425
     it "estimates the size of the signed transaction part by part, every signature counted as 72 bytes" $ do
       tsd <- expectRight $ build destinations
@@ -740,7 +740,7 @@ fetchSpec =
 sweepIntoWalletSpec :: Spec
 sweepIntoWalletSpec =
   describe "Sweeping into the wallet" $ do
-    it "keeps the sweep pending, signs it in place and reports the credit" $
+    it "keeps the sweep pending, signs it in place and reports the incoming transaction" $
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         pool <- testPool
@@ -768,7 +768,7 @@ sweepIntoWalletSpec =
         -- 108 + 108 of witness data, 220 in quarters rounded up to 55, make
         -- 566 virtual bytes, a fee of 5660, so (1000000 - 5660) / 2 =
         -- 497170 each
-        liftIO $ (info.txInfoSummary.summaryType, info.txInfoSummary.summaryAmount, info.txInfoSummary.summaryFee) `shouldBe` (TxCredit, 497170, 5660)
+        liftIO $ (info.txInfoSummary.summaryType, info.txInfoSummary.summaryAmount, info.txInfoSummary.summaryFee) `shouldBe` (TxIncoming, 497170, 5660)
         liftIO $ Map.keys info.txInfoSummary.summaryMyOutputs `shouldBe` [externalAddr 1]
         -- Paid into the wallet or not, a sweep has no change
         liftIO $ info.txInfoSummary.summaryChangeInFee `shouldBe` Nothing

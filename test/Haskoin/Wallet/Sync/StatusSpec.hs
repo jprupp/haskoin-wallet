@@ -176,7 +176,7 @@ spec = do
 
     it "gives the answers of all the batches, in the order asked" $ do
       steps <- newIORef []
-      let paid tid = creditTx tid (Store.BlockRef 800000 1) (externalAddr 0) 1000
+      let paid tid = incomingTx tid (Store.BlockRef 800000 1) (externalAddr 0) 1000
           store = toStore emptyStore {fakeTransactions = paid <$> manyIds}
       answer <- runExceptT $ storeTransactions (telling steps store) manyIds
       (map (.txid) <$> answer) `shouldBe` Right manyIds

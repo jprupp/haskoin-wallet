@@ -275,7 +275,7 @@ signingSpec = do
         modifyIORef chain mine
         (spendableOn btc <$> hwJson online ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 27740)]
         (txsOf <$> hwJson online ["pendingtxs"] []) `shouldReturn` Right []
-        (txsOf <$> hwJson online ["txs"] []) `shouldReturn` Right [(TxDebit, -22260, Just 1), (TxCredit, 50000, Just 4)]
+        (txsOf <$> hwJson online ["txs"] []) `shouldReturn` Right [(TxOutgoing, -22260, Just 1), (TxIncoming, 50000, Just 4)]
         (addressesOf <$> hwJson online ["addresses", "--change"] []) `shouldReturn` Right [(internalAddrsText !! 0, "")]
 
     -- Prepared without a file, the transaction is written out by exporttx
@@ -396,7 +396,7 @@ signingSpec = do
         shown <- txOf reviewed
         pendingState shown `shouldBe` Just (True, False)
         -- 20000 paid and 2260 of fee leave the portfolio
-        txRow shown `shouldBe` (TxDebit, -22260, Nothing)
+        txRow shown `shouldBe` (TxOutgoing, -22260, Nothing)
         spentFromWallet shown `shouldBe` Map.fromList [(externalAddr 0, 50000)]
         paidToOthers shown `shouldBe` Map.fromList [(otherAddr 0, 20000)]
         paidToWallet shown `shouldBe` Map.fromList [(internalAddr 0, 27740)]
@@ -413,7 +413,7 @@ signingSpec = do
         reviewed <- hwJson signer ["show", signer </> "signed.psbt"] []
         placeOf reviewed `shouldBe` Right mainPlace
         shown <- txOf reviewed
-        txRow shown `shouldBe` (TxDebit, -50000, Nothing)
+        txRow shown `shouldBe` (TxOutgoing, -50000, Nothing)
         spentFromWallet shown `shouldBe` Map.fromList [(externalAddr 0, 50000)]
         paidToOthers shown `shouldBe` Map.fromList [(otherAddr 0, 48080)]
 
@@ -521,7 +521,7 @@ signingSpec = do
         synced second
         _ <- answer first ["preparetx", fixedTo (otherAddr 0) "0.0002", "--output", first </> "unsigned.psbt", "--fee-rate", "10"] []
         (placeOf <$> hwJson second ["importtx", first </> "unsigned.psbt"] []) `shouldReturn` Right mainPlace
-        (txsOf <$> hwJson second ["pendingtxs"] []) `shouldReturn` Right [(TxDebit, -22260, Nothing)]
+        (txsOf <$> hwJson second ["pendingtxs"] []) `shouldReturn` Right [(TxOutgoing, -22260, Nothing)]
 
     it "has its change address among the addresses of the second computer once it is imported there" $
       withChain paidChain $ \first _ -> withHomeOnStoreOf first $ \second -> do

@@ -25,7 +25,7 @@ sending. The memory `output-views` has the decisions of the maintainer.
 - `spentFrom` and `paidTo` of `Tx/Addresses.hs` make the address lists, for
   the screen and for the spreadsheets.
 - To or Change: `changeOf` of `Tx/Change.hs` names the one change output of
-  a payment (`TxDebit`), and its header has the rule. Any other address of
+  a payment (`TxOutgoing`), and its header has the rule. Any other address of
   the portfolio is under To. An `Internal` transaction has no Change: all
   under To, a change address marked. `mainPayee` ranks the short views.
 - A summary keeps one total for an address. What each output pays an address
@@ -51,6 +51,9 @@ sending. The memory `output-views` has the decisions of the maintainer.
   the JSON `feebyte`. The stored summary is that JSON, so it carries
   `feebyte`, which is never read. In a test, use `feeRateText` of `TestUtils.hs`.
   `paymentSummary` and `spendSummary` pay 1000 for 226 vB: "4.4 sat/vB".
+- A word or a key of `summaryPairs` renamed: the rows a database holds keep
+  the old one, and fail with "does not decode" until `sync --full`, which
+  writes the live summaries again and drops the dead ones it cannot read.
 
 ## A transaction that is not sent yet
 

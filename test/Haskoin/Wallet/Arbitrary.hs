@@ -293,7 +293,7 @@ arbitraryMyInputs =
     <*> resize 10 (listOf arbitraryOutPoint)
 
 arbitraryTxType :: Gen TxType
-arbitraryTxType = oneof [pure TxDebit, pure TxInternal, pure TxCredit, pure TxExternal]
+arbitraryTxType = oneof [pure TxOutgoing, pure TxInternal, pure TxIncoming, pure TxExternal]
 
 arbitraryStoreOutput :: Network -> Gen Store.StoreOutput
 arbitraryStoreOutput net =
@@ -665,7 +665,7 @@ arbitraryKeyBytes = KeyBytes <$> arbitraryBS
 
 -- | The fee rates recent blocks paid, as fees answers them
 arbitraryFeeRates :: Gen FeeRates
-arbitraryFeeRates = FeeRates <$> arbitraryNatural <*> arbitraryNatural <*> arbitraryNatural <*> arbitrary <*> arbitrary <*> arbitrary
+arbitraryFeeRates = FeeRates <$> arbitraryNatural <*> arbitraryNatural <*> arbitraryNatural <*> arbitrary <*> arbitrary <*> arbitraryUTCTime
 
 
 -- | A key of the configuration file with a value in one of the types hw

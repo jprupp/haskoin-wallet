@@ -26,7 +26,7 @@ spec = aroundAll withRegtest $
         onChains $ \chains ->
           withManyPayments chains chain 120 $ \home -> do
             listed <- txsOn home chain
-            [(kind, amount) | (kind, amount, _) <- listed] `shouldBe` replicate 120 (TxCredit, 10000)
+            [(kind, amount) | (kind, amount, _) <- listed] `shouldBe` replicate 120 (TxIncoming, 10000)
 
       it "holds a coin for each of its 120 payments, all of them spendable" $
         onChains $ \chains ->

@@ -239,12 +239,12 @@ spec = do
 
     -- 40000 paid + 1000 of fee = 41000 left the payer
     it "states the fee the payer paid on top, and what left the payer in all" $
-      fmap (\report -> (factsNamed "Network fee" report, factsNamed "Total debited" report)) (reportOf ofSpent)
+      fmap (\report -> (factsNamed "Network fee" report, factsNamed "Total with fee" report)) (reportOf ofSpent)
         `shouldBe` Right ([["0.00001000 BTC, paid by the payer on top of the amount"]], [["0.00041000 BTC"]])
 
     -- The transaction pays 60000 to the address left out
-    it "of one address out of two states what the other payments add up to, and no total debited" $
-      fmap (\report -> (factsNamed "Other payments" report, factsNamed "Total debited" report)) (reportOf (ofBatch ["1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ"]))
+    it "of one address out of two states what the other payments add up to, and no total with the fee" $
+      fmap (\report -> (factsNamed "Other payments" report, factsNamed "Total with fee" report)) (reportOf (ofBatch ["1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ"]))
         `shouldBe` Right ([["0.00060000 BTC, which this confirmation leaves out"]], [])
 
     it "names the transaction by its id, whole" $

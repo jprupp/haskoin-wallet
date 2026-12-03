@@ -58,7 +58,7 @@ import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
 import Data.Aeson.Types (Pair, Parser)
 import Data.Foldable (toList)
-import Data.Maybe (mapMaybe)
+import Data.Maybe (isJust, mapMaybe)
 import Data.Text (Text)
 import Haskoin
 import Haskoin.Wallet.Database.Backup (BackupsShown, backupsShownPairs, parseBackupsShown)
@@ -571,9 +571,13 @@ activeShown o = do
     (Nothing, Nothing) -> ActiveNotAsked
 
 instance ToJSON NewSecret where
-  toJSON = \case
-    NewMnemonic source ws -> object ["entropysource" .= source, "mnemonic" .= ws]
-    NewShares source threshold shares -> object ["entropysource" .= source, "threshold" .= threshold, "shares" .= shares]
+  toJSON = object . newSecretPairs
+
+-- | The keys of a secret hw made
+newSecretPairs :: NewSecret -> [Pair]
+newSecretPairs = \case
+  NewMnemonic source ws -> ["entropysource" .= source, "mnemonic" .= ws]
+  NewShares source threshold shares -> ["entropysource" .= source, "threshold" .= threshold, "shares" .= shares]
 
 instance FromJSON NewSecret where
   parseJSON = withObject "new secret" $ \o -> do
@@ -581,6 +585,25 @@ instance FromJSON NewSecret where
     case sharesM of
       Just shares -> NewShares <$> o .: "entropysource" <*> o .: "threshold" <*> return shares
       Nothing -> NewMnemonic <$> o .: "entropysource" <*> o .: "mnemonic"
+
+-- | The secrets of an answer, all under its key "secret": the mnemonic or
+-- the shares hw made, and the master private key that --show-master-key
+-- asked for, under "masterkey". A script that keeps an answer then has
+-- one key to take out of it. Null when the answer has no secret.
+secretsJson :: Maybe NewSecret -> Maybe Text -> Value
+secretsJson Nothing Nothing = Null
+secretsJson secretM masterKeyM =
+  object (maybe [] newSecretPairs secretM <> ["masterkey" .= key | Just key <- [masterKeyM]])
+
+-- | The secrets of an answer back from its key "secret" ('secretsJson'),
+-- which an answer without a secret may lack
+parseSecrets :: Object -> Parser (Maybe NewSecret, Maybe Text)
+parseSecrets o =
+  o .:? "secret" >>= \case
+    Nothing -> return (Nothing, Nothing)
+    Just secrets -> do
+      made <- secrets .:? "entropysource" :: Parser (Maybe Value)
+      (,) <$> traverse (const (parseJSON (Object secrets))) made <*> secrets .:? "masterkey"
 
 instance ToJSON AccountCounts where
   toJSON counts = object ["type" .= countsKind counts, "external" .= countsExternal counts, "internal" .= countsInternal counts]
@@ -611,22 +634,20 @@ instance ToJSON Response where
   toJSON = \case
     -- No private key that the error quotes goes to a script
     ResponseError err -> typed "error" ["error" .= hidingSecKeys err]
-    -- The master private key is a key only when it was asked for, the
-    -- warning only when there is one, and the sheet only when one was
-    -- written
+    -- The master private key is beside the mnemonic under "secret", and
+    -- only when it was asked for ('secretsJson'). The warning is a key
+    -- only when there is one, and the sheet only when one was written.
     ResponseNewPortfolio secretM masterKeyM view active warningM sheetM ->
       typed
         "newportfolio"
-        ( ["secret" .= secretM]
-            <> ["masterkey" .= key | Just key <- [masterKeyM]]
-            <> ["portfolio" .= view, "activeportfolio" .= active]
+        ( ["secret" .= secretsJson secretM masterKeyM, "portfolio" .= view, "activeportfolio" .= active]
             <> ["warning" .= warning | Just warning <- [warningM]]
             <> ["mnemonicsheet" .= sheet | Just sheet <- [sheetM]]
         )
     ResponsePortfolio view -> typed "portfolio" ["portfolio" .= view]
     ResponseSwitched view -> typed "switch" ["portfolio" .= view]
     ResponseChecked ref result text masterKeyM ->
-      typed "checked" (portfolioRefPairs ref <> ["result" .= result, "text" .= text] <> ["masterkey" .= key | Just key <- [masterKeyM]])
+      typed "checked" (portfolioRefPairs ref <> ["result" .= result, "text" .= text] <> ["secret" .= secretsJson Nothing masterKeyM | isJust masterKeyM])
     -- The backup is a key only when one was made
     ResponseDeleted text backupM -> typed "deleted" (("text" .= text) : ["backup" .= backup | Just backup <- [backupM]])
     -- The journal is a key only when the command turned it on or off
@@ -745,10 +766,10 @@ instance FromJSON Response where
     kind <- o .: "type"
     case kind :: Text of
       "error" -> ResponseError <$> o .: "error"
-      "newportfolio" -> ResponseNewPortfolio <$> o .:? "secret" <*> o .:? "masterkey" <*> o .: "portfolio" <*> o .: "activeportfolio" <*> o .:? "warning" <*> o .:? "mnemonicsheet"
+      "newportfolio" -> uncurry ResponseNewPortfolio <$> parseSecrets o <*> o .: "portfolio" <*> o .: "activeportfolio" <*> o .:? "warning" <*> o .:? "mnemonicsheet"
       "portfolio" -> ResponsePortfolio <$> o .: "portfolio"
       "switch" -> ResponseSwitched <$> o .: "portfolio"
-      "checked" -> ResponseChecked <$> parsePortfolioRef o <*> o .: "result" <*> o .: "text" <*> o .:? "masterkey"
+      "checked" -> ResponseChecked <$> parsePortfolioRef o <*> o .: "result" <*> o .: "text" <*> (snd <$> parseSecrets o)
       "deleted" -> ResponseDeleted <$> o .: "text" <*> o .:? "backup"
       "setconfig" -> ResponseSetConfig <$> (mapM keyValue =<< o .: "settings") <*> o .: "file" <*> o .:? "journal"
       "showconfig" -> ResponseShowConfig <$> (mapM keyValue =<< o .: "settings") <*> o .: "file" <*> activeShown o

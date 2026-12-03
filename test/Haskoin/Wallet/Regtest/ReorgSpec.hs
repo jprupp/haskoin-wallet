@@ -42,7 +42,7 @@ spec = aroundAll withRegtest $
             _ <- takeOff chains chain 1
             mine chains chain 2
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxCredit, 100000, Just 2)]
+            txsOn home chain `shouldReturn` [(TxIncoming, 100000, Just 2)]
 
       it "can be spent again when the block that replaced its own holds it" $
         onChains $ \chains ->
@@ -58,7 +58,7 @@ spec = aroundAll withRegtest $
             _ <- takeOff chains chain 1
             mineLeavingMempool chains chain 2
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxCredit, 100000, Just 0)]
+            txsOn home chain `shouldReturn` [(TxIncoming, 100000, Just 0)]
 
       -- A payment of somebody else that has no block can be replaced
       it "cannot be spent while the blocks that replaced its own leave it out" $
@@ -77,14 +77,14 @@ spec = aroundAll withRegtest $
             _ <- syncNow home
             mine chains chain 1
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxCredit, 100000, Just 1)]
+            txsOn home chain `shouldReturn` [(TxIncoming, 100000, Just 1)]
 
       it "is dead when its payer spent the coin elsewhere in the chain that replaced its block" $
         onChains $ \chains ->
           withReceived chains chain $ \received -> do
             _ <- replaceWithRival chains chain (receivedRivalHome received) (receivedRival received)
             _ <- syncNow (receivedHome received)
-            txsOn (receivedHome received) chain `shouldReturn` [(TxCredit, 100000, Nothing)]
+            txsOn (receivedHome received) chain `shouldReturn` [(TxIncoming, 100000, Nothing)]
 
       it "leaves no coin when its payer spent the coin elsewhere in the chain that replaced its block" $
         onChains $ \chains ->
@@ -102,7 +102,7 @@ spec = aroundAll withRegtest $
             _ <- syncNow (receivedHome received)
             firstChainBack chains chain lowest
             _ <- syncNow (receivedHome received)
-            txsOn (receivedHome received) chain `shouldReturn` [(TxCredit, 100000, Just 4)]
+            txsOn (receivedHome received) chain `shouldReturn` [(TxIncoming, 100000, Just 4)]
 
       it "can be spent again when the chain that held it comes back longer" $
         onChains $ \chains ->
@@ -123,7 +123,7 @@ spec = aroundAll withRegtest $
             _ <- takeOff chains chain 1
             mine chains chain 2
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxDebit, -32260, Just 2), (TxCredit, 100000, Just 3)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Just 2), (TxIncoming, 100000, Just 3)]
 
       it "is unconfirmed again when the blocks that replaced its own leave it out" $
         onChains $ \chains ->
@@ -132,7 +132,7 @@ spec = aroundAll withRegtest $
             _ <- takeOff chains chain 1
             mineLeavingMempool chains chain 2
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxDebit, -32260, Just 0), (TxCredit, 100000, Just 3)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Just 0), (TxIncoming, 100000, Just 3)]
 
       -- The wallet made the payment, so nobody else can replace it
       it "leaves its change spendable when the blocks that replaced its own leave it out" $
@@ -153,7 +153,7 @@ spec = aroundAll withRegtest $
             mine chains chain 2
             forgetStoreMempool chains chain
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxDebit, -32260, Nothing), (TxCredit, 100000, Just 3)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Nothing), (TxIncoming, 100000, Just 3)]
 
       it "gives its coin back when the node and the store both forgot it after its block was replaced" $
         onChains $ \chains ->
@@ -188,7 +188,7 @@ spec = aroundAll withRegtest $
             _ <- paid chains home
             _ <- replaceWithRival chains chain other rival
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxDebit, -44520, Just 1), (TxDebit, -32260, Nothing), (TxCredit, 100000, Just 4)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -44520, Just 1), (TxOutgoing, -32260, Nothing), (TxIncoming, 100000, Just 4)]
 
       it "names its rival as its replacement on the computer that made it" $
         onChains $ \chains ->
@@ -220,7 +220,7 @@ spec = aroundAll withRegtest $
             _ <- syncNow home
             firstChainBack chains chain lowest
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxDebit, -44520, Nothing), (TxDebit, -32260, Just 4), (TxCredit, 100000, Just 5)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -44520, Nothing), (TxOutgoing, -32260, Just 4), (TxIncoming, 100000, Just 5)]
 
     -- sync --full reads the portfolio anew from the store. The store has
     -- forgotten the payment that the rival replaced, and the wallet has
@@ -233,7 +233,7 @@ spec = aroundAll withRegtest $
             _ <- takeOff chains chain 1
             mine chains chain 2
             _ <- answer home ["sync", "--full"] []
-            txsOn home chain `shouldReturn` [(TxDebit, -32260, Just 2), (TxCredit, 100000, Just 3)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Just 2), (TxIncoming, 100000, Just 3)]
 
       it "keeps a payment dead, under the rival that took its place" $
         onChains $ \chains ->
@@ -243,7 +243,7 @@ spec = aroundAll withRegtest $
             _ <- replaceWithRival chains chain other rival
             _ <- syncNow home
             _ <- answer home ["sync", "--full"] []
-            txsOn home chain `shouldReturn` [(TxDebit, -44520, Just 1), (TxDebit, -32260, Nothing), (TxCredit, 100000, Just 4)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -44520, Just 1), (TxOutgoing, -32260, Nothing), (TxIncoming, 100000, Just 4)]
 
       -- The wallet learns of the reorganisation from the full sync itself
       it "finds a payment dead, under its rival, when no plain sync came first" $
@@ -253,7 +253,7 @@ spec = aroundAll withRegtest $
             _ <- paid chains home
             _ <- replaceWithRival chains chain other rival
             _ <- answer home ["sync", "--full"] []
-            txsOn home chain `shouldReturn` [(TxDebit, -44520, Just 1), (TxDebit, -32260, Nothing), (TxCredit, 100000, Just 4)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -44520, Just 1), (TxOutgoing, -32260, Nothing), (TxIncoming, 100000, Just 4)]
 
     describe ("A reorganisation of six blocks on " <> networkOf chain) $ do
       -- The payment received was in block 102 and the payment made in
@@ -267,7 +267,7 @@ spec = aroundAll withRegtest $
             _ <- takeOff chains chain 6
             mine chains chain 7
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxDebit, -32260, Just 7), (TxCredit, 100000, Just 7)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Just 7), (TxIncoming, 100000, Just 7)]
 
       it "leaves the change of the payment as the one coin of the wallet" $
         onChains $ \chains ->
@@ -321,14 +321,14 @@ spec = aroundAll withRegtest $
           withPaidWallet chains chain $ \home -> do
             startedAgain chains home 3
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxDebit, -32260, Just 1), (TxCredit, 100000, Just 2)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Just 1), (TxIncoming, 100000, Just 2)]
 
       it "leaves every transaction of the wallet dead once sync follows it with --new-chain" $
         onChains $ \chains ->
           withPaidWallet chains chain $ \home -> do
             startedAgain chains home 3
             followed home
-            txsOn home chain `shouldReturn` [(TxDebit, -32260, Nothing), (TxCredit, 100000, Nothing)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Nothing), (TxIncoming, 100000, Nothing)]
 
       it "leaves the wallet without a coin once sync follows it with --new-chain" $
         onChains $ \chains ->
@@ -370,7 +370,7 @@ spec = aroundAll withRegtest $
           withPaidWallet chains Btc $ \home -> do
             _ <- undone chains home
             listed <- txsOn home Btc
-            listed `shouldMatchList` [(TxDebit, -30452, Just 2), (TxDebit, -34520, Nothing), (TxCredit, 100000, Just 3)]
+            listed `shouldMatchList` [(TxOutgoing, -30452, Just 2), (TxOutgoing, -34520, Nothing), (TxIncoming, 100000, Just 3)]
 
       it "names the first payment as what took the place of the replacement" $
         onChains $ \chains ->

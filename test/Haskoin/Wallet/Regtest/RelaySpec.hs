@@ -99,7 +99,7 @@ spec = aroundAll withRegtest $ do
           withPaidWallet chains chain $ \home -> do
             _ <- twice chains home
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxDebit, -22260, Just 0), (TxDebit, -32260, Just 0), (TxCredit, 100000, Just 1)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -22260, Just 0), (TxOutgoing, -32260, Just 0), (TxIncoming, 100000, Just 1)]
 
       -- 67740 - 22260 = 45480
       it "leaves the change of the second payment as the one coin of the wallet, once a block holds both" $
@@ -170,4 +170,4 @@ spec = aroundAll withRegtest $ do
         withPaidWallet chains Btc $ \home -> do
           _ <- everyKind chains home
           _ <- syncNow home
-          txsOn home Btc `shouldReturn` [(TxDebit, -2415, Just 0), (TxCredit, 100000, Just 1)]
+          txsOn home Btc `shouldReturn` [(TxOutgoing, -2415, Just 0), (TxIncoming, 100000, Just 1)]

@@ -497,7 +497,7 @@ fileSpec =
       withHome $ \signer -> withChain paidChain $ \online _ -> do
         transferFile online
         twoPortfoliosSigner signer
-        (seenBy <$> hwJson signer ["show", online </> "transfer.psbt"] []) `shouldReturn` Right (mainPlace, TxDebit, -22260)
+        (seenBy <$> hwJson signer ["show", online </> "transfer.psbt"] []) `shouldReturn` Right (mainPlace, TxOutgoing, -22260)
 
     -- The portfolio that pays locks its coins and signs
     it "is shown as the portfolio that pays sees it, though the portfolio it pays is active" $
@@ -505,7 +505,7 @@ fileSpec =
         transferFile online
         twoPortfoliosSigner signer
         switchTo signer 0 1
-        (seenBy <$> hwJson signer ["show", online </> "transfer.psbt"] []) `shouldReturn` Right (mainPlace, TxDebit, -22260)
+        (seenBy <$> hwJson signer ["show", online </> "transfer.psbt"] []) `shouldReturn` Right (mainPlace, TxOutgoing, -22260)
 
     -- Its paths and its labels are of portfolio0, which pays it
     it "says on the screen that the portfolio that pays is not the active one, when the portfolio it pays is active" $
@@ -555,7 +555,7 @@ fileSpec =
       withHome $ \home -> do
         file <- withTwoPortfoliosPaidFile home
         switchTo home 0 1
-        (seenBy <$> hwJson home ["show", file] []) `shouldReturn` Right (portfolio1Place, TxCredit, 10000)
+        (seenBy <$> hwJson home ["show", file] []) `shouldReturn` Right (portfolio1Place, TxIncoming, 10000)
 
     -- portfolio0 of wallet1, the wallet of the second test mnemonic, is
     -- active

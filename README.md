@@ -2454,6 +2454,19 @@ or that another `hw` command is using. A command line that `hw` cannot read
 gets no JSON: stdout stays empty, and the error and the usage of the command
 go to stderr.
 
+**One form for each kind of value.** A script needs one parser for each:
+
+- A time is text in UTC, to the second, such as `"2026-11-17T23:04:10Z"`. It
+  is `null` when there is none: a transaction that is in no block has no
+  time.
+- An amount is a number of satoshis, whatever the unit of the screen.
+- The `"type"` of a transaction is `"incoming"`, `"outgoing"`, `"internal"`
+  or `"external"`: the words of the screen and of the spreadsheet, in lower
+  case.
+- Every key is in lower case, without a separator. A secret is under
+  `"secret"` and nowhere else: the mnemonic or the shares that `newportfolio`
+  made, and the master private key that `--show-master-key` asked for.
+
 **The exit code.** `hw` exits with 0 when the command did what it was asked,
 and with 1 when it did not. These are failures:
 
@@ -2826,8 +2839,9 @@ Created portfolio0 of wallet0
 
 The key is alone on its line, which has no indent. It has 111 characters, so
 the terminal wraps it on the screen, and still copies it as one line. With
-`--json`, the answer has it under `masterkey`. A backup in shares has a master
-private key too, and `--shares` shows it the same way.
+`--json`, the answer has it under `masterkey`, inside `secret`, where the
+mnemonic is too. A backup in shares has a master private key too, and
+`--shares` shows it the same way.
 
 Whoever has this key can spend the funds of the wallet. It is not a backup:
 it does not give the mnemonic back. Write the mnemonic down all the same.
@@ -3178,8 +3192,9 @@ xprv...
 `hw` prints the key only when the mnemonic and the passphrase match the active
 portfolio. A passphrase typed with a mistake gives the key of another wallet,
 which signs nothing for this one. The key is alone on its line, which has no
-indent. With `--json`, the answer has it under `masterkey`. The shares of a
-backup give their key the same way.
+indent. With `--json`, the answer has it under `masterkey`, inside `secret`,
+as the answer of `newportfolio` does. The shares of a backup give their key
+the same way.
 
 Whoever has this key can spend the funds of the wallet. It is not a backup:
 it does not give the mnemonic back.

@@ -589,7 +589,7 @@ feeRateText = paidRateText . summaryFeeRate
 paymentSummary :: TxSummary
 paymentSummary =
   TxSummary
-    { summaryType = TxCredit,
+    { summaryType = TxIncoming,
       summaryAmount = 50000,
       summaryFee = 1000,
       summaryChangeInFee = Nothing,
@@ -608,7 +608,7 @@ paymentSummary =
 spendSummary :: TxSummary
 spendSummary =
   TxSummary
-    { summaryType = TxDebit,
+    { summaryType = TxOutgoing,
       summaryAmount = -41000,
       summaryFee = 1000,
       summaryChangeInFee = Nothing,
@@ -1792,8 +1792,8 @@ emptied addr amount = Store.Balance addr 0 0 0 2 amount
 
 -- | A transaction of the store paying an amount to one of our addresses,
 -- funded by somebody else, with a fee of 1000
-creditTx :: TxHash -> Store.BlockRef -> Address -> Word64 -> Store.Transaction
-creditTx tid block addr amount = payoutTx tid block [(addr, amount)]
+incomingTx :: TxHash -> Store.BlockRef -> Address -> Word64 -> Store.Transaction
+incomingTx tid block addr amount = payoutTx tid block [(addr, amount)]
 
 -- | A transaction of the store paying several addresses, funded by somebody
 -- else, with a fee of 1000

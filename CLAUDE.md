@@ -234,7 +234,7 @@ Read a file before any work on what its line names.
 - A whole run ends with code 1, no failure and 7, 8 or 110 pending: regtest
   pods did not start. Run the named group with `--match`, or `Regtest --jobs 4`.
 - All 295 regtests pending: podman has no image. `regtest/build.sh services`.
-- `haskell-dev docs` (about 40 seconds) must end with `nothing to report`.
+- A time in a JSON answer goes through `jsonTime` (`Util.hs`), never `.=`.
 - A link in a Haddock comment: `'name'` when the module imports or exports the
   name, `'Module.name'` for an exported name of another module, `@name@` otherwise.
 - A type named like its constructor is `t'Name'`, read after a space only: write

@@ -487,7 +487,7 @@ paymentReport prepared payment =
             ]
         | otherwise ->
             [ Fact "Network fee" [amount (paymentFee payment) <> ", paid by the payer on top of the amount"],
-              Fact "Total debited" [amount (total + paymentFee payment)]
+              Fact "Total with fee" [amount (total + paymentFee payment)]
             ]
       PaymentReceived ->
         [Fact "Other payments" [amount (paymentLeftOut payment) <> " to other addresses of the recipient, which this receipt leaves out"] | partial]

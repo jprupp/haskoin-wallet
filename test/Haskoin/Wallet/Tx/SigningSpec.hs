@@ -145,7 +145,7 @@ fileSpec = do
 -- | The transaction of the tests below: the wallet's coin of 1 BTC at its
 -- first external address, spent to another wallet (0.5 BTC) and back to the
 -- wallet's first internal address (0.4 BTC), with a fee of 0.1 BTC. It is
--- the hw/btc/debit vector of test/data/tx-signing.
+-- the hw/btc/outgoing vector of test/data/tx-signing.
 simpleTransaction :: TxSignData
 simpleTransaction =
   TxSignData tx [simpleFunding] [legacyPath (Deriv :/ 0 :/ 0)] [legacyPath (Deriv :/ 1 :/ 0)] Nothing Nothing [] noLabel
@@ -221,7 +221,7 @@ analysisSpec =
     it "describes an unsigned transaction with an estimated size" $ do
       info <- expectRight $ parseTxSignData btc [(Bip44, accountPub)] unsigned
       txInfoHash info `shouldBe` Nothing
-      info.txInfoSummary.summaryType `shouldBe` TxDebit
+      info.txInfoSummary.summaryType `shouldBe` TxOutgoing
       info.txInfoSummary.summaryAmount `shouldBe` (-60000000)
       info.txInfoSummary.summaryFee `shouldBe` 10000000
       -- The estimate: 10 bytes, 148 for the input and 34 for each output
@@ -451,7 +451,7 @@ signingSpec =
       info.txInfoSummary.summarySize `shouldBe` 144
       -- 10000 / 144 = 69.44
       (info.txInfoSummary.summaryType, info.txInfoSummary.summaryAmount, info.txInfoSummary.summaryFee, feeRateText info.txInfoSummary)
-        `shouldBe` (TxDebit, -70000, 10000, "69.4")
+        `shouldBe` (TxOutgoing, -70000, 10000, "69.4")
 
     -- The payment of the bip84 account with its paths named as those of
     -- the bip44 account: /0/0 of the bip44 account is another address than
@@ -474,7 +474,7 @@ signingSpec =
       (signed, info) <- expectRight $ signWalletTx btc bothTypesUnsigned testPoolPrvKeys
       isSigned signed.txSignDataTx `shouldBe` True
       verifySignedTx btc signed `shouldBe` Right ()
-      (info.txInfoSummary.summaryType, info.txInfoSummary.summaryAmount, info.txInfoSummary.summaryFee) `shouldBe` (TxDebit, -42950, 2950)
+      (info.txInfoSummary.summaryType, info.txInfoSummary.summaryAmount, info.txInfoSummary.summaryFee) `shouldBe` (TxOutgoing, -42950, 2950)
 
     -- The public keys at m/44'/0'/0'/0/0 and m/84'/0'/0'/0/0 of the test
     -- wallet, derived apart from hw with the Python tool of the
@@ -739,9 +739,9 @@ walletTransaction = do
       fee = coinsTotal - paid
       net = toInteger backToWallet - toInteger coinsTotal
       kind
-        | net > 0 = TxCredit
+        | net > 0 = TxIncoming
         | negate net == toInteger fee = TxInternal
-        | otherwise = TxDebit
+        | otherwise = TxOutgoing
       -- The addresses of other wallets are P2PKH ones
       kindOf addr = maybe Bip44 (.pathKind) (lookup addr walletPaths)
   return

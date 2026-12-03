@@ -66,7 +66,7 @@ import Haskoin.Wallet.Database.Portfolio (Portfolio (..), portfolioText)
 import Haskoin.Wallet.Database.Tag (TagFilter (..), addressKept, isTagFiltered, noTagFilter)
 import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), addressKind, checkKindOnNetwork, keyAddress, kindName, kindNamed, kindNames, poolPathText, readingNetworks)
 import Haskoin.Wallet.Tags (ShownTag, Tag, tagText)
-import Haskoin.Wallet.Util (addrToTextE, readNatural, rowLimit, textToAddrE)
+import Haskoin.Wallet.Util (addrToTextE, jsonTime, readNatural, rowLimit, textToAddrE)
 import Numeric.Natural (Natural)
 
 {- The two chains -}
@@ -229,7 +229,7 @@ addressPairs addr moreBalances =
     "label" .= dBAddressLabel addr,
     "balance" .= object (balancePairs stored <> moreBalances),
     "internal" .= dBAddressInternal addr,
-    "created" .= dBAddressCreated addr
+    "created" .= jsonTime (dBAddressCreated addr)
   ]
   where
     stored =

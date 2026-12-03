@@ -99,6 +99,7 @@ import Haskoin (Fingerprint)
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Migration (StoredVersion (..), latestDatabaseVersion, storedVersion)
 import Haskoin.Wallet.Database.Portfolio (activePortfolioId, getPortfolios, getWallets, portfolioIndex, walletFingerprint, walletIndex)
+import Haskoin.Wallet.Util (jsonTime)
 import Numeric.Natural (Natural)
 import UnliftIO.Exception (tryAny)
 
@@ -299,7 +300,7 @@ instance ToJSON PortfolioShown where
       [ "portfolio" .= portfolioShownIndex portfolio,
         "active" .= portfolioShownActive portfolio,
         "description" .= portfolioShownDescription portfolio,
-        "created" .= portfolioShownCreated portfolio
+        "created" .= jsonTime (portfolioShownCreated portfolio)
       ]
 
 instance FromJSON PortfolioShown where

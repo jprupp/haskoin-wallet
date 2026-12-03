@@ -9,7 +9,8 @@
 -- amount, its fee, and the inputs and outputs that are the portfolio's,
 -- whichever of its accounts on the network has them. A payment from a
 -- BIP44 address of the portfolio to a BIP84 one moves nothing out of it,
--- and is one internal transaction, not a debit and a credit. A 'TxStatus' says where the
+-- and is one internal transaction, not an outgoing and an incoming one. A
+-- 'TxStatus' says where the
 -- transaction stands: on the chain, as the store reports it, or in
 -- preparation, held among the pending transactions. The two together, a
 -- t'TxInfo', are what hw prints and writes as JSON. The summaries of the
@@ -90,18 +91,24 @@ import Numeric.Natural (Natural)
 
 {- Summaries -}
 
--- | What a transaction does to the portfolio: a credit brings money in, a
--- debit sends money out, an internal transaction moves money between the
--- portfolio's own addresses on the network, of either kind, and costs its
--- fee. A payment to another portfolio of the same wallet is a debit here
--- and a credit there.
+-- | What a transaction does to the portfolio: an incoming transaction
+-- brings money in, an outgoing one sends money out, an internal
+-- transaction moves money between the portfolio's own addresses on the
+-- network, of either kind, and costs its fee. A payment to another
+-- portfolio of the same wallet is outgoing here and incoming there.
+--
+-- The words say the direction of the money and nothing else, where the
+-- words of accounting mean one thing on a bank statement and the opposite
+-- in a journal. hw has one set of words, on the screen, in a file and in
+-- JSON.
 --
 -- An external transaction does nothing to the portfolio: it neither
 -- spends from one of its addresses nor pays one. hw meets one only in a
 -- file, a sweep between addresses of other wallets for instance, never
 -- in the history of a portfolio. It is a type of its own because the
--- portfolio gains 0 by it, which read as a debit of nothing.
-data TxType = TxDebit | TxInternal | TxCredit | TxExternal
+-- portfolio gains 0 by it, which read as an outgoing transaction of
+-- nothing.
+data TxType = TxOutgoing | TxInternal | TxIncoming | TxExternal
   deriving (Show, Eq)
 
 -- | The type of a transaction. The four words have the same length,
@@ -109,25 +116,25 @@ data TxType = TxDebit | TxInternal | TxCredit | TxExternal
 -- sent as well as after, unlike "sent" and "received".
 typeWord :: TxType -> String
 typeWord = \case
-  TxDebit -> "Outgoing"
-  TxCredit -> "Incoming"
+  TxOutgoing -> "Outgoing"
+  TxIncoming -> "Incoming"
   TxInternal -> "Internal"
   TxExternal -> "External"
 
 instance Json.ToJSON TxType where
   toJSON =
     Json.String . \case
-      TxDebit -> "debit"
+      TxOutgoing -> "outgoing"
       TxInternal -> "internal"
-      TxCredit -> "credit"
+      TxIncoming -> "incoming"
       TxExternal -> "external"
 
 instance Json.FromJSON TxType where
   parseJSON =
     Json.withText "txtype" $ \case
-      "debit" -> return TxDebit
+      "outgoing" -> return TxOutgoing
       "internal" -> return TxInternal
-      "credit" -> return TxCredit
+      "incoming" -> return TxIncoming
       "external" -> return TxExternal
       _ -> fail "Invalid TxType"
 
@@ -266,9 +273,9 @@ walletTransaction summaries = not (Set.null spentByWallet) && all spendsWalletCo
 -- that does not involve it is external, which the amount cannot tell.
 txType :: Integer -> Natural -> TxType
 txType amount fee
-  | amount > 0 = TxCredit
+  | amount > 0 = TxIncoming
   | abs amount == fromIntegral fee = TxInternal
-  | otherwise = TxDebit
+  | otherwise = TxOutgoing
 
 {- Status -}
 
@@ -832,7 +839,7 @@ statusPairs :: TxStatus -> [Pair]
 statusPairs (OnChain status) =
   [ "txid" .= chainTxid status,
     "block" .= chainBlock status,
-    "time" .= chainTime status,
+    "time" .= (jsonTime <$> chainTime status),
     "confirmations" .= chainConfirmations status,
     "dead" .= chainDead status,
     "replacedby" .= chainReplacedBy status,
@@ -851,7 +858,7 @@ statusPairs (Pending status) =
           "signed" .= pendingSigned status,
           "online" .= pendingOnline status,
           "conflicted" .= pendingConflicted status,
-          "created" .= pendingCreated status,
+          "created" .= (jsonTime <$> pendingCreated status),
           "replaces" .= pendingReplaces status
         ]
   ]
@@ -1212,7 +1219,7 @@ counterpartAddresses :: TxSummary -> [Address]
 counterpartAddresses summary = nubOrd (paid <> Map.keys (summaryOtherInputs summary))
   where
     paid = case summaryType summary of
-      TxCredit -> []
+      TxIncoming -> []
       _ -> Map.keys (summaryOtherOutputs summary)
 
 -- | The addresses of the portfolio a summary spends from or pays, each by
@@ -2156,7 +2163,7 @@ coinLabel pool tid = do
       rowM <- P.get (txInfoKey pool tid)
       let summaryM = decodeSummary pool.poolNetwork tid . dBTxInfoBlob =<< maybe (Left "no such transaction") Right rowM
       return $ case summaryM of
-        Right summary | summaryType summary /= TxDebit -> label
+        Right summary | summaryType summary /= TxOutgoing -> label
         _ -> ""
 
 -- | The labels the coins of the transactions show ('coinLabel'), by

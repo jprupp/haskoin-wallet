@@ -3981,7 +3981,7 @@ paymentReportSpec =
         let file = home </> "confirmation.pdf"
         _ <- confirmationOf home file (txidArg paymentSpent) []
         texts <- textsOf file
-        texts `shouldSatisfy` isInfixOf ["Network fee", "0.00001000 BTC, paid by the payer on top of the amount", "Total debited", "0.00041000 BTC"]
+        texts `shouldSatisfy` isInfixOf ["Network fee", "0.00001000 BTC, paid by the payer on top of the amount", "Total with fee", "0.00041000 BTC"]
 
     it "names the transaction by its txid, whole, when it was asked for by its short id" $
       withChain paidChain $ \home _ -> do

@@ -31,6 +31,7 @@ module Haskoin.Wallet.Workflow.PortfolioSpec (spec) where
 
 import Control.Monad (forM_, replicateM_)
 import qualified Data.Aeson as Json
+import qualified Data.Aeson.KeyMap as KeyMap
 import Data.Bits ((.&.))
 import qualified Data.ByteString as BS
 import Data.IORef (modifyIORef, writeIORef)
@@ -326,6 +327,15 @@ newMnemonicSpec =
           other -> fail ("No master private key: " <> show other)
         (checkedOf <$> hwJson home ["checkmnemonic"] [key])
           `shouldReturn` Right (True, "The master private key matched portfolio0 of wallet0")
+
+    -- A script that keeps an answer has one key to take out of it
+    it "has that key in JSON under secret, beside the mnemonic, and not at the top of the answer" $
+      withHome $ \home -> do
+        made <- hwJsonValue home ["newportfolio", "--show-master-key"] [""]
+        let keysOf = \case Json.Object o -> sort (KeyMap.keys o); _ -> []
+            secret = case made of Json.Object o -> KeyMap.lookup "secret" o; _ -> Nothing
+        (maybe [] keysOf secret, keysOf made)
+          `shouldBe` (["entropysource", "masterkey", "mnemonic"], ["activeportfolio", "mnemonicsheet", "portfolio", "secret", "type"])
 
     it "comes without its master private key when --show-master-key is not given" $
       withHome $ \home -> do
@@ -1596,10 +1606,35 @@ checkMnemonicSpec =
         (checkedMasterKeyOf <$> hwJson home ["checkmnemonic", "--show-master-key"] seedOnce)
           `shouldReturn` Right (Just "xprv9s21ZrQH143K4PVwc7FKujfAkFhbjYRar1ht5iBN6kk8Ycr93yc7dgT8Q31MJge3xAsja5oVberk2gSvrWJ9Ft1pnUNoFuGNmQMuhxAL14R")
 
+    it "has that key in JSON under secret, as the answer of newportfolio has its secrets" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        hwJsonValue home ["checkmnemonic", "--show-master-key"] seedOnce
+          `shouldReturn` Json.object
+            [ "type" Json..= ("checked" :: Text),
+              "wallet" Json..= (0 :: Int),
+              "portfolio" Json..= (0 :: Int),
+              "result" Json..= True,
+              "text" Json..= ("The mnemonic and passphrase matched portfolio0 of wallet0" :: Text),
+              "secret" Json..= Json.object ["masterkey" Json..= ("xprv9s21ZrQH143K4PVwc7FKujfAkFhbjYRar1ht5iBN6kk8Ycr93yc7dgT8Q31MJge3xAsja5oVberk2gSvrWJ9Ft1pnUNoFuGNmQMuhxAL14R" :: Text)]
+            ]
+
     it "comes without a master private key when --show-master-key is not given" $
       withHome $ \home -> do
         newTestPortfolio home
         (checkedMasterKeyOf <$> hwJson home ["checkmnemonic"] seedOnce) `shouldReturn` Right Nothing
+
+    it "has no key secret in JSON when --show-master-key is not given" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        hwJsonValue home ["checkmnemonic"] seedOnce
+          `shouldReturn` Json.object
+            [ "type" Json..= ("checked" :: Text),
+              "wallet" Json..= (0 :: Int),
+              "portfolio" Json..= (0 :: Int),
+              "result" Json..= True,
+              "text" Json..= ("The mnemonic and passphrase matched portfolio0 of wallet0" :: Text)
+            ]
 
     -- Another passphrase gives the key of another wallet, which would be
     -- kept as the key of this one

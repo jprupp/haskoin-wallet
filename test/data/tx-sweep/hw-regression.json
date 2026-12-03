@@ -2,7 +2,7 @@
   "description": "Regression vectors produced by hw's signTxWithKeys and independently verified with ../tx-signing/tools/verify_vectors.py. The wallet is the test mnemonic of SigningSpec.hs, account 0; the swept keys are fixed test secrets. The funding transactions spend a fake outpoint, so these transactions exist on no blockchain.",
   "vectors": [
     {
-      "name": "hw/btc/sweep-credit",
+      "name": "hw/btc/sweep-incoming",
       "network": "btc",
       "account": {
         "mnemonic": "snow senior nerve virus fabric now fringe clip marble interest analyst can",
@@ -31,14 +31,14 @@
         "tx": "01000000028b0ff3b0c181064aeb03e20dff161221a3789f677fb68b1af7ccd66f8d8db4dc000000006b483045022100a492ef4f987b8e563f53c9a7f690c66eef8ddc57997e006da9fcb0015f401f5f0220395365dc0a71c8ed435a53f7bd7121e49b7a8bf946ddd3f377b6e4810c17244d012103defdea4cdb677750a420fee807eacf21eb9898ae79b9768766e4faa04a2d4a34ffffffff8b0ff3b0c181064aeb03e20dff161221a3789f677fb68b1af7ccd66f8d8db4dc010000008b4830450221008d2c7feb262ce166d7707a2d69201fa091dd59206944399921c4544beab6c18f022043cc927c5a63b8a091d76d0049df2ceebdb50af8bdca7939d3284c5d8c7de9e80141041be68a5a028f2601d0e80d468c344ba331d611b96c358b6032e8b4da0547fc11bebc47511ade7308b3ca6265f9400779c076329c75146bc6ff1822f5d1f30e79ffffffff01f07be111000000001976a914c80d55223e2f1061363add2a7b0363c285bf298d88ac00000000",
         "txid": "5b5305db982977c8aca393095ceb15a12e6740031ba9cf2f6e64c27f2c4b75b3",
         "txInfo": {
-          "type": "credit",
+          "type": "incoming",
           "amount": 299990000,
           "fee": 10000,
           "size": 372,
           "feeByte": 26.8
         }
       },
-      "comment": "Sweep (signTxWithKeys): two coins of external keys, one compressed and one uncompressed WIF, swept to the wallet's own address (/0/0): the type is credit."
+      "comment": "Sweep (signTxWithKeys): two coins of external keys, one compressed and one uncompressed WIF, swept to the wallet's own address (/0/0): the type is incoming."
     },
     {
       "name": "hw/btc/sweep-p2pkh-and-p2wpkh",
@@ -104,14 +104,14 @@
         "tx": "0100000002cfb75c3297cd1fc3282970064b1cf1b6c8f495e5637b878d807b2f5ada140ab8000000006a473044022058121c2917f08646a369c5811d23a9be7862dc935042728fc27d5ac7ed80eac102206435e2e456ee289fa3d54a083f19b7ac7b303f2e4e5a269951cae8ba0d6059180121032f6437022256c854e0090e7d6c8b65e96606ef7f405399e0f0187c93097ac0f9ffffffffcfb75c3297cd1fc3282970064b1cf1b6c8f495e5637b878d807b2f5ada140ab8010000006a473044022041d1ca816edaf78c484ace2d639a7c753e12680b59b21ebb63762c636345ff6c0220081a2719c0071a6ccf3ca04c1f9d33a393ce95424252316ec125df5117333763012103defdea4cdb677750a420fee807eacf21eb9898ae79b9768766e4faa04a2d4a34ffffffff01f07be111000000001976a91457cf49b9749f5cd69641216d97ef678a692b4f8e88ac00000000",
         "txid": "c97ed817258d831e11ecf6b609c1106c9beb11cde2bf245ab163e01ed5f84632",
         "txInfo": {
-          "type": "debit",
+          "type": "outgoing",
           "amount": -100000000,
           "fee": 10000,
           "size": 338,
           "feeByte": 29.5
         }
       },
-      "comment": "A sweep that also spends a coin of the wallet's own address (/0/0, given as an input path) whose key is in the key file. The wallet's coin counts as its own input, so the amount is negative and the type is debit."
+      "comment": "A sweep that also spends a coin of the wallet's own address (/0/0, given as an input path) whose key is in the key file. The wallet's coin counts as its own input, so the amount is negative and the type is outgoing."
     },
     {
       "name": "hw/bch/sweep-p2pkh",

@@ -83,7 +83,7 @@ noting seen net _ info = liftIO $ modifyIORef seen (<> [(net.name, pendingFlags 
 -- | A store that knows the transaction of the signing data, in its mempool
 storeKnowing :: TxSignData -> FakeStore
 storeKnowing tsd =
-  emptyStore {fakeTransactions = [creditTx (txHash (txSignDataTx tsd)) (Store.MemRef 1700000000) (otherAddr 0) 1]}
+  emptyStore {fakeTransactions = [incomingTx (txHash (txSignDataTx tsd)) (Store.MemRef 1700000000) (otherAddr 0) 1]}
 
 -- | A store that saw the transaction of the signing data and then dropped
 -- it, replaced in its mempool by another transaction: it still lists it,
@@ -1309,7 +1309,7 @@ conflictsSpec =
   describe "The conflicts of a transaction, from what the store reports of the coins it spends" $ do
     -- The coin of 'funding', as the store reports its transaction, and a
     -- payment from it
-    let parent = creditTx (txHash funding) (Store.BlockRef 800000 1) (externalAddr 0) 20000
+    let parent = incomingTx (txHash funding) (Store.BlockRef 800000 1) (externalAddr 0) 20000
         coin = OutPoint (txHash funding) 0
         spend = spendingTx [(txHash funding, 0)] [(otherAddr 0, 19000)]
     it "are none while the coins it spends are unspent" $

@@ -21,7 +21,6 @@ import Data.List (genericLength, intersperse, nub)
 import qualified Data.Map.Strict as Map
 import Data.String.Conversions (cs)
 import Data.Time (UTCTime, diffUTCTime, utcToLocalZonedTime)
-import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts
@@ -209,7 +208,7 @@ feeRatesDoc net now rates =
       indent 2 $ "the latest block was mined" <+> age
     ]
   where
-    latest = posixSecondsToUTCTime (fromIntegral rates.ratesLatestTime)
+    latest = rates.ratesLatestTime
     age
       | diffUTCTime now latest >= 3600 = styled Waiting (agoText now latest)
       | otherwise = text (agoText now latest)

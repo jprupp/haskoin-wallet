@@ -50,7 +50,7 @@ spec = aroundAll withRegtest $ do
           withCoinsOfKey chains chain [outsideKeyLegacy, outsideKeyLegacyUncompressed] $ \home -> do
             _ <- sweptToWallet chains home
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxCredit, 196280, Just 0)]
+            txsOn home chain `shouldReturn` [(TxIncoming, 196280, Just 0)]
 
       -- The fee counts the longer input of the uncompressed key, since
       -- the key file says which key each coin has. The node measures the
@@ -89,7 +89,7 @@ spec = aroundAll withRegtest $ do
             address <- receiveOn home chain "bip44"
             _ <- sweep chains chain home keys ["--key-file", keys, "--sweep-to", Text.unpack address, "--fee-rate", "10"]
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxCredit, 196280, Just 0)]
+            txsOn home chain `shouldReturn` [(TxIncoming, 196280, Just 0)]
 
     -- No portfolio of the wallet is paid, so the sweep goes from file to
     -- file, in a home without a wallet. The coin is named by its address,
@@ -167,7 +167,7 @@ spec = aroundAll withRegtest $ do
         withCoinsOfKey chains Btc [outsideKeySegwit, outsideKeyNested] $ \home -> do
           _ <- sweptToWallet chains home
           _ <- syncNow home
-          txsOn home Btc `shouldReturn` [(TxCredit, 197960, Just 0)]
+          txsOn home Btc `shouldReturn` [(TxIncoming, 197960, Just 0)]
 
   describe "A sweep on btcreg of the coins of every kind of address of a key" $ do
     -- Four coins of 100000: 10.5 + 148 + 180 + 68 + 91 + 34 = 531.5, which
@@ -181,4 +181,4 @@ spec = aroundAll withRegtest $ do
           txid <- sweep chains Btc home keys ["--key-file", keys, "--sweep-to", Text.unpack address, "--fee-rate", "10"]
           _ <- syncNow home
           mempoolOf chains Btc `shouldReturn` [Text.pack txid]
-          txsOn home Btc `shouldReturn` [(TxCredit, 394680, Just 0)]
+          txsOn home Btc `shouldReturn` [(TxIncoming, 394680, Just 0)]

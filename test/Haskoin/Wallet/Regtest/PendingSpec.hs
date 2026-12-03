@@ -99,7 +99,7 @@ spec = aroundAll withRegtest $
             _ <- sentPayment chains home
             _ <- replaceWithRival chains chain (receivedRivalHome received) (receivedRival received)
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxCredit, 100000, Nothing)]
+            txsOn home chain `shouldReturn` [(TxIncoming, 100000, Nothing)]
 
       it "is deleted with deletetx" $
         onChains $ \chains ->
@@ -166,7 +166,7 @@ spec = aroundAll withRegtest $
             _ <- syncNow home
             waitSynced chains chain
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxDebit, -32260, Just 0), (TxCredit, 100000, Just 1)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Just 0), (TxIncoming, 100000, Just 1)]
 
     describe ("A payment on " <> networkOf chain <> " that the network no longer takes for its fee") $ do
       -- The node now relays nothing under 20 satoshis per byte, and the
@@ -279,7 +279,7 @@ spec = aroundAll withRegtest $
           withPaidWallet chains chain $ \home -> do
             _ <- forgotten chains home
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxDebit, -32260, Just 0), (TxCredit, 100000, Just 1)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Just 0), (TxIncoming, 100000, Just 1)]
 
       it "is refused by broadcast, which says that it was sent already" $
         onChains $ \chains ->

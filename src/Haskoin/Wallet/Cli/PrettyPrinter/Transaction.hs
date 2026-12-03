@@ -354,7 +354,7 @@ mainPayee info =
     first : others -> Just (Payee (paidWord (txInfoSummary info)) first (txAddress <$> others))
   where
     kind = summaryType (txInfoSummary info)
-    rank row = (kind == TxCredit && not (ofViewed row), kind == TxDebit && ofViewed row, kind == TxInternal && onChangeChain row, isNothing (txAddressContact row), Down (txAddressValue row))
+    rank row = (kind == TxIncoming && not (ofViewed row), kind == TxOutgoing && ofViewed row, kind == TxInternal && onChangeChain row, isNothing (txAddressContact row), Down (txAddressValue row))
     onChangeChain row = maybe False (isIntPath . pathInAccount . (.heldPath)) (txAddressHeld row)
     ofViewed row = maybe False (isNothing . (.heldIn)) (txAddressHeld row)
 
@@ -362,7 +362,7 @@ mainPayee info =
 -- "at" for a payment the wallet receives, which it is paid at, and "to"
 -- for the others
 paidWord :: TxSummary -> Text
-paidWord summary = if summaryType summary == TxCredit then "at" else "to"
+paidWord summary = if summaryType summary == TxIncoming then "at" else "to"
 
 -- | Whom a transaction pays: "at bip44\/0\/3 \"Rent\"", "to bip84\/0\/5 of
 -- portfolio1", "to 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU". An

@@ -44,7 +44,7 @@ spec = aroundAll withRegtest $ do
       onChains $ \chains ->
         withTokenWallet chains $ \home _ -> do
           _ <- syncNow home
-          txsOn home Bch `shouldReturn` [(TxCredit, 50000, Just 1), (TxCredit, 30000, Just 2)]
+          txsOn home Bch `shouldReturn` [(TxIncoming, 50000, Just 1), (TxIncoming, 30000, Just 2)]
 
   describe "A sendall on bchreg from a portfolio with a coin that holds tokens" $ do
     let sendAllNobody chains home = payAllWithSendAll chains Bch home testMnemonic [outsideAddress Bch, "--fee-rate", "10"]
@@ -107,7 +107,7 @@ spec = aroundAll withRegtest $ do
         withKeyCoins chains $ \home _ -> do
           _ <- sweptToWallet chains home
           _ <- syncNow home
-          txsOn home Bch `shouldReturn` [(TxCredit, 98080, Just 0)]
+          txsOn home Bch `shouldReturn` [(TxIncoming, 98080, Just 0)]
 
     it "leaves the coin with its 100 tokens, as the node says once the sweep has a block" $
       onChains $ \chains ->

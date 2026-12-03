@@ -60,6 +60,7 @@ import Haskoin.Wallet.Database.Tag (deleteAccountTags, deletePortfolioTxAddresse
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Keys.Descriptor (accountDescriptor, descriptorText, slip132Key)
 import Haskoin.Wallet.Keys
+import Haskoin.Wallet.Util (jsonTime)
 import Numeric.Natural (Natural)
 
 {- The fields of an account -}
@@ -721,7 +722,7 @@ instance ToJSON AccountKeys where
     object
       [ "type" .= keysKind keys,
         "derivation" .= pathToStr (keysPath keys),
-        "xPubKey" .= keysXPubKey keys,
+        "xpubkey" .= keysXPubKey keys,
         "descriptor" .= keysDescriptor keys,
         "slip132" .= keysSlip132 keys
       ]
@@ -730,7 +731,7 @@ instance FromJSON AccountKeys where
   parseJSON = withObject "account" $ \o -> do
     text <- o .: "derivation"
     path <- maybe (fail ("Not the path of an account: " <> text)) return (parseHard text)
-    AccountKeys <$> o .: "type" <*> return path <*> o .: "xPubKey" <*> o .: "descriptor" <*> o .:? "slip132"
+    AccountKeys <$> o .: "type" <*> return path <*> o .: "xpubkey" <*> o .: "descriptor" <*> o .:? "slip132"
 
 instance ToJSON NetworkView where
   toJSON view =
@@ -776,7 +777,7 @@ instance ToJSON PortfolioView where
              "description" .= viewDescription view,
              "walletdescription" .= viewWalletDescription view,
              "fingerprint" .= viewFingerprint view,
-             "created" .= viewCreated view,
+             "created" .= jsonTime (viewCreated view),
              "networks" .= viewNetworks view,
              "usedonhidden" .= viewUsedOnHidden view
            ]

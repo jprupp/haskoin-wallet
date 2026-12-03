@@ -296,7 +296,7 @@ def vector_problems(v):
     my_out = sum(o["value"] for o in tx["outs"] if o["script"] in {own_script(v, h) for h in own_outputs})
     fee = in_sum - out_sum
     amount = my_out - my_in
-    kind = "credit" if amount > 0 else "internal" if -amount == fee else "debit"
+    kind = "incoming" if amount > 0 else "internal" if -amount == fee else "outgoing"
     info = expected["txInfo"]
     size = virtual_size(tx, bytes.fromhex(expected["tx"]))
     if (info["type"], info["amount"], info["fee"]) != (kind, amount, fee):

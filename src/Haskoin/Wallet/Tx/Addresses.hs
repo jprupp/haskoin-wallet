@@ -121,8 +121,8 @@ spentFrom info =
 paidTo :: TxInfo -> ([TxAddress], [TxAddress])
 paidTo info =
   case summaryType summary of
-    TxDebit -> (toOthers <> paidInWallet, change)
-    TxCredit
+    TxOutgoing -> (toOthers <> paidInWallet, change)
+    TxIncoming
       | txInPreparation info -> (toWallet <> toOthers, [])
       | otherwise -> (toWallet, [])
     TxInternal -> (toWallet <> toOthers, [])

@@ -38,7 +38,7 @@ spec = aroundAll withRegtest $ do
         onChains $ \chains ->
           withSignerAndOnline chains chain "bip44" $ \signer online -> do
             _ <- payNobody chains chain signer online
-            txsOn online chain `shouldReturn` [(TxDebit, -32260, Just 0), (TxCredit, 100000, Just 1)]
+            txsOn online chain `shouldReturn` [(TxOutgoing, -32260, Just 0), (TxIncoming, 100000, Just 1)]
 
       it "is no longer pending on the online computer once it is sent" $
         onChains $ \chains ->
@@ -61,4 +61,4 @@ spec = aroundAll withRegtest $ do
         withSignerAndOnline chains Btc "bip84" $ \signer online -> do
           _ <- payNobody chains Btc signer online
           _ <- syncNow online
-          txsOn online Btc `shouldReturn` [(TxDebit, -31440, Just 0), (TxCredit, 100000, Just 1)]
+          txsOn online Btc `shouldReturn` [(TxOutgoing, -31440, Just 0), (TxIncoming, 100000, Just 1)]

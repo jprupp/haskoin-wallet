@@ -75,6 +75,7 @@ import Data.Time (UTCTime)
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef, parsePortfolioRef, portfolioRefPairs)
 import Haskoin.Wallet.Keys (PoolPath (..))
 import Haskoin.Wallet.Tags (ShownTag)
+import Haskoin.Wallet.Util (jsonTime)
 
 -- | A contact as an answer shows it: an address of the address book,
 -- with its label and its tags. Its network comes with the answer, which
@@ -98,7 +99,7 @@ instance ToJSON Contact where
       [ "address" .= contactAddress contact,
         "label" .= contactLabel contact,
         "tags" .= contactTags contact,
-        "created" .= contactCreated contact
+        "created" .= jsonTime (contactCreated contact)
       ]
 
 instance FromJSON Contact where

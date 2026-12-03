@@ -106,7 +106,7 @@
       },
       "expect": "error",
       "error": "The transaction is already signed",
-      "comment": "The signed hw/btc/sweep-credit transaction: every input already carries a signature."
+      "comment": "The signed hw/btc/sweep-incoming transaction: every input already carries a signature."
     },
     {
       "name": "edge/sweep-p2sh-unknown-redeem",

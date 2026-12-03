@@ -56,7 +56,7 @@ spec = do
 stuckSummary :: TxSummary
 stuckSummary =
   TxSummary
-    { summaryType = TxDebit,
+    { summaryType = TxOutgoing,
       summaryAmount = -22260,
       summaryFee = 2260,
       summaryChangeInFee = Just 0,

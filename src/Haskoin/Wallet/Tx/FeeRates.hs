@@ -19,13 +19,14 @@ import Data.Ord (comparing)
 import Data.Ratio ((%))
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Data.Word (Word32)
+import Data.Time (UTCTime)
+import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Data.List (maximumBy)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Tx.Size (checkFeeRate, storeTxSize)
-import Haskoin.Wallet.Util (readNatural)
+import Haskoin.Wallet.Util (jsonTime, readNatural)
 import Numeric.Natural (Natural)
 
 {- The rates -}
@@ -33,14 +34,14 @@ import Numeric.Natural (Natural)
 -- | The fee rates the transactions of recent blocks paid, in satoshis per
 -- virtual byte: the rates below which a quarter, half and nine tenths of
 -- the virtual bytes of those blocks paid less. With them, the blocks they
--- come from, and when the latest of them was mined, as a Unix time.
+-- come from, and when the latest of them was mined.
 data FeeRates = FeeRates
   { rateLow :: !Natural,
     rateMedian :: !Natural,
     rateHigh :: !Natural,
     ratesFromHeight :: !BlockHeight,
     ratesToHeight :: !BlockHeight,
-    ratesLatestTime :: !Word32
+    ratesLatestTime :: !UTCTime
   }
   deriving (Eq, Show)
 
@@ -52,7 +53,7 @@ instance ToJSON FeeRates where
         "high" .= r.rateHigh,
         "fromheight" .= r.ratesFromHeight,
         "toheight" .= r.ratesToHeight,
-        "latesttime" .= r.ratesLatestTime
+        "latesttime" .= jsonTime r.ratesLatestTime
       ]
 
 instance FromJSON FeeRates where
@@ -193,7 +194,7 @@ feeRatesOf blocks
             rateHigh = at High,
             ratesFromHeight = minimum heights,
             ratesToHeight = maximum heights,
-            ratesLatestTime = (maximumBy (comparing (.height)) (fst <$> blocks)).header.timestamp
+            ratesLatestTime = posixSecondsToUTCTime (fromIntegral (maximumBy (comparing (.height)) (fst <$> blocks)).header.timestamp)
           }
   where
     paying = sortOn fst [(txRate tx, storeTxSize tx) | (_, txs) <- blocks, tx <- txs, tx.fee > 0]

@@ -217,6 +217,7 @@ import Data.Time.Calendar.WeekDate (toWeekDate)
 import Database.Persist.Sql (PersistValue (PersistText))
 import qualified Database.Sqlite as Sqlite
 import Haskoin.Wallet.FileIO (Placement (..), placeFile, privateDirectory, readFileBytes, systemReason, writeFileBytes)
+import Haskoin.Wallet.Util (jsonTime)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, listDirectory, removeFile)
 import System.FilePath (splitExtension, takeBaseName, takeDirectory, (</>))
 import System.IO.Error (catchIOError, isDoesNotExistError)
@@ -719,7 +720,7 @@ copiesShownPairs copies =
     "newest" .= (newestJson <$> copiesNewest copies)
   ]
   where
-    newestJson (file, time) = object ["file" .= file, "time" .= time]
+    newestJson (file, time) = object ["file" .= file, "time" .= jsonTime time]
 
 -- | The copies of one kind back from the keys 'copiesShownPairs' writes
 parseCopiesShown :: Object -> Parser CopiesShown

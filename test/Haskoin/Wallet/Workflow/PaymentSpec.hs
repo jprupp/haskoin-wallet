@@ -20,7 +20,7 @@ import Data.Text.Encoding (encodeUtf8)
 import qualified Database.Persist as P
 import Haskoin
 import Haskoin.Wallet.Cli.Response (Response (..))
-import Haskoin.Wallet.Database (DBRawTx, runDBWith)
+import Haskoin.Wallet.Database (DBRawTx, DBTxInfo, EntityField (DBTxInfoBlob), runDBWith)
 import Haskoin.Wallet.Database.Coin (CoinLock (..), LeftReason (..))
 import Haskoin.Wallet.Database.Portfolio (Place (..), PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
@@ -302,7 +302,7 @@ receivingSpec = do
     it "is listed by txs, with its confirmations" $
       withChain paidChain $ \home _ -> do
         synced home
-        (txsOf <$> hwJson home ["txs"] []) `shouldReturn` Right [(TxCredit, 50000, Just 3)]
+        (txsOf <$> hwJson home ["txs"] []) `shouldReturn` Right [(TxIncoming, 50000, Just 3)]
 
     it "gives a coin, which coins lists" $
       withChain paidChain $ \home _ -> do
@@ -644,6 +644,19 @@ receivingSpec = do
         prepared <- txOf =<< answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] []
         spentFromWallet prepared `shouldBe` Map.fromList [(externalAddr 0, 50000)]
 
+    -- Another build of hw wrote the summary of the payment in words this
+    -- one does not read. The chain did not change, so only a full sync
+    -- writes the summary again. The payment brings 50000 satoshis in, and
+    -- is 3 blocks deep: 800000 under the best block 800002.
+    it "writes again with --full a stored summary that hw cannot read, which txs refuses" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        unreadableSummaries home
+        (errorOf <$> hwJson home ["txs"] [])
+          `shouldReturn` Right ("The stored summary of transaction " <> txHashToHex (txHash payment) <> " does not decode")
+        _ <- answer home ["sync", "--full"] []
+        (txsOf <$> hwJson home ["txs"] []) `shouldReturn` Right [(TxIncoming, 50000, Just 3)]
+
     -- The payment was sent, and the network forgot it: its node dropped
     -- it, and the store no longer takes it. A sync hands the store every
     -- payment the network lacks.
@@ -703,6 +716,13 @@ receivingSpec = do
 -- that lost them
 dropRawTxs :: FilePath -> IO ()
 dropRawTxs home = runDBWith 100 (home </> ".hw" </> "portfolios.sqlite") $ P.deleteWhere ([] :: [P.Filter DBRawTx])
+
+-- | Make every stored summary of the database of a home one that hw
+-- cannot read, as a build of hw with other words for a summary left them
+unreadableSummaries :: FilePath -> IO ()
+unreadableSummaries home =
+  runDBWith 100 (home </> ".hw" </> "portfolios.sqlite") $
+    P.updateWhere ([] :: [P.Filter DBTxInfo]) [DBTxInfoBlob P.=. encodeUtf8 "{\"type\": \"word of another build\"}"]
 
 {- Amounts and fees -}
 

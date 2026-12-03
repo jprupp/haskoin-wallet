@@ -125,7 +125,7 @@ spec = do
       inDatabaseE $ do
         pool <- account
         -- The store saw the payment 600 seconds after seenTime
-        let paidLater = paymentStore {fakeTransactions = [seenAt 1700000600 (creditTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000)]}
+        let paidLater = paymentStore {fakeTransactions = [seenAt 1700000600 (incomingTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000)]}
         _ <- syncWith paidLater pool
         accIds <- accountIds pool
         -- 22:13:20 UTC + 600 seconds = 22:23:20 UTC
@@ -465,7 +465,7 @@ spec = do
       inDatabaseE $ do
         pool <- account
         let store = toStore paymentStore
-            tooMany = store {storeTransactions = \tids -> (<> [creditTx (fakeTxHash 9) (Store.BlockRef 800000 9) (otherAddr 0) 1000]) <$> storeTransactions store tids}
+            tooMany = store {storeTransactions = \tids -> (<> [incomingTx (fakeTxHash 9) (Store.BlockRef 800000 9) (otherAddr 0) 1000]) <$> storeTransactions store tids}
         lift $
           dbShouldFailWith "The store returned a transaction it was not asked for: 0000000000000000000000000000000000000000000000000000000000000009" $
             sync cfg tooMany pool Incremental noQuestion
@@ -490,7 +490,7 @@ spec = do
             minedStore =
               paymentStore
                 { fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.BlockRef 800000 1) mined])],
-                  fakeTransactions = [creditTx mined (Store.BlockRef 800000 1) (externalAddr 0) 50000],
+                  fakeTransactions = [incomingTx mined (Store.BlockRef 800000 1) (externalAddr 0) 50000],
                   fakeUnspents = [coinOf mined (Just 800000) (externalAddr 0) 50000],
                   fakeRawTransactions = [(mined, pendingTx)]
                 }
@@ -759,7 +759,7 @@ spec = do
         ((pendingFlags <$>) <$> pendingTxsAfter pool Nothing Nothing)
           `dbShouldBeE` [Just ((sweepHash, False, False, True))]
 
-    it "follows a payment the wallet made: the coin goes, the change comes, the summary is a debit" $
+    it "follows a payment the wallet made: the coin goes, the change comes, the summary is outgoing" $
       inDatabaseE $ do
         pool <- account
         -- The change address, /1/0, and the coin to spend
@@ -773,12 +773,12 @@ spec = do
         -- The store lists it, confirmed
         res <- syncWith changeSpentStore pool
         liftIO $ (syncResTxUpdates res, syncResCoinUpdates res) `shouldBe` (1, 2)
-        -- A debit of 41000: 40000 paid and 1000 of fee, 9000 of change to /1/0
+        -- An outgoing transaction of 41000: 40000 paid and 1000 of fee, 9000 of change to /1/0
         txInfos <- txsAfter pool Nothing Nothing
         spend <- liftMaybe "The payment has no summary" $ find ((== Just (txHash changeSpendTx)) . txInfoHash) txInfos
         let summary = txInfoSummary spend
         liftIO $ do
-          summaryType summary `shouldBe` TxDebit
+          summaryType summary `shouldBe` TxOutgoing
           summaryAmount summary `shouldBe` -41000
           summaryFee summary `shouldBe` 1000
           Map.toList (summaryOtherOutputs summary) `shouldBe` [(otherAddr 0, 40000)]
@@ -1607,7 +1607,7 @@ spec = do
                           (Just (fakeTxHash 3), Store.BlockRef 800001 1, -71000)
                         ]
         spent <- summaryOf pool (fakeTxHash 3)
-        liftIO $ (summaryType spent, summaryAmount spent, summaryFee spent) `shouldBe` (TxDebit, -71000, 1000)
+        liftIO $ (summaryType spent, summaryAmount spent, summaryFee spent) `shouldBe` (TxOutgoing, -71000, 1000)
 
     it "names in that outgoing transaction the coin of each account it spends, and the change" $
       inDatabaseE $ do
@@ -2706,7 +2706,7 @@ spec = do
   describe "Telling the dead transactions" $ do
     -- Two known transactions; the store still lists the second
     let known = Set.fromList [fakeTxHash 1, fakeTxHash 2]
-        alive = creditTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000
+        alive = incomingTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000
         listedRef = Store.TxRef (Store.BlockRef 800001 1) (fakeTxHash 2)
 
     it "counts a fetched transaction the store reports deleted as dead" $
@@ -2787,7 +2787,7 @@ paymentStore =
       fakeBlockTxs = [],
       fakeBalances = [Store.Balance (externalAddr 0) 50000 0 1 1 50000],
       fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.BlockRef 800000 1) (fakeTxHash 1)])],
-      fakeTransactions = [creditTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000],
+      fakeTransactions = [incomingTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000],
       fakeUnspents = [coinOf (fakeTxHash 1) (Just 800000) (externalAddr 0) 50000],
       fakeRawTransactions = [(fakeTxHash 1, fundingTx 1 [(externalAddr 0, 50000)])]
     }
@@ -2798,7 +2798,7 @@ mempoolStore =
   paymentStore
     { fakeBalances = [Store.Balance (externalAddr 0) 0 50000 1 1 50000],
       fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.MemRef 1700000000) (fakeTxHash 1)])],
-      fakeTransactions = [creditTx (fakeTxHash 1) (Store.MemRef 1700000000) (externalAddr 0) 50000],
+      fakeTransactions = [incomingTx (fakeTxHash 1) (Store.MemRef 1700000000) (externalAddr 0) 50000],
       fakeUnspents = [coinOf (fakeTxHash 1) Nothing (externalAddr 0) 50000]
     }
 
@@ -2809,7 +2809,7 @@ replacedStore =
   paymentStore
     { fakeBalances = [],
       fakeTxRefs = [],
-      fakeTransactions = [replaced $ creditTx (fakeTxHash 1) (Store.MemRef 1700000000) (externalAddr 0) 50000],
+      fakeTransactions = [replaced $ incomingTx (fakeTxHash 1) (Store.MemRef 1700000000) (externalAddr 0) 50000],
       fakeUnspents = []
     }
 
@@ -2827,8 +2827,8 @@ sameAmountReplacedStore =
   mempoolStore
     { fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.MemRef 1700000100) (fakeTxHash 2)])],
       fakeTransactions =
-        [ replaced $ creditTx (fakeTxHash 1) (Store.MemRef 1700000000) (externalAddr 0) 50000,
-          creditTx (fakeTxHash 2) (Store.MemRef 1700000100) (externalAddr 0) 50000
+        [ replaced $ incomingTx (fakeTxHash 1) (Store.MemRef 1700000000) (externalAddr 0) 50000,
+          incomingTx (fakeTxHash 2) (Store.MemRef 1700000100) (externalAddr 0) 50000
         ],
       fakeUnspents = [coinOf (fakeTxHash 2) Nothing (externalAddr 0) 50000],
       fakeRawTransactions = [(fakeTxHash 2, fundingTx 2 [(externalAddr 0, 50000)])]
@@ -2840,7 +2840,7 @@ sameAmountReplacedStore =
 replacementLostStore :: FakeStore
 replacementLostStore =
   paymentStore
-    { fakeTransactions = [seenAt 1700003700 (creditTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000)]
+    { fakeTransactions = [seenAt 1700003700 (incomingTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000)]
     }
 
 -- | The coin of 'paymentStore' spent in the mempool by transaction 3, which
@@ -2895,8 +2895,8 @@ twoPaymentsStore =
           )
         ],
       fakeTransactions =
-        [ creditTx (fakeTxHash 2) (Store.BlockRef 800001 1) (externalAddr 0) 30000,
-          creditTx (fakeTxHash 3) (Store.BlockRef 800002 1) (externalAddr 0) 20000
+        [ incomingTx (fakeTxHash 2) (Store.BlockRef 800001 1) (externalAddr 0) 30000,
+          incomingTx (fakeTxHash 3) (Store.BlockRef 800002 1) (externalAddr 0) 20000
         ],
       fakeUnspents =
         [ coinOf (fakeTxHash 2) (Just 800001) (externalAddr 0) 30000,
@@ -2922,7 +2922,7 @@ oldPaymentStore =
           <> [(externalAddr 1, [Store.TxRef (Store.BlockRef 700000 1) (fakeTxHash 4)])],
       fakeTransactions =
         fakeTransactions twoPaymentsStore
-          <> [creditTx (fakeTxHash 4) (Store.BlockRef 700000 1) (externalAddr 1) 10000],
+          <> [incomingTx (fakeTxHash 4) (Store.BlockRef 700000 1) (externalAddr 1) 10000],
       fakeUnspents =
         fakeUnspents twoPaymentsStore
           <> [coinOf (fakeTxHash 4) (Just 700000) (externalAddr 1) 10000],
@@ -2941,7 +2941,7 @@ latePaymentStore =
           <> [(externalAddr 1, [Store.TxRef lateBlock (fakeTxHash 4)])],
       fakeTransactions =
         fakeTransactions twoPaymentsStore
-          <> [creditTx (fakeTxHash 4) lateBlock (externalAddr 1) 10000]
+          <> [incomingTx (fakeTxHash 4) lateBlock (externalAddr 1) 10000]
     }
   where
     lateBlock = Store.BlockRef 800001 5
@@ -2962,7 +2962,7 @@ threePaymentsStore =
         ],
       fakeTransactions =
         fakeTransactions twoPaymentsStore
-          <> [creditTx (fakeTxHash 6) (Store.BlockRef 800001 5) (externalAddr 0) 40000],
+          <> [incomingTx (fakeTxHash 6) (Store.BlockRef 800001 5) (externalAddr 0) 40000],
       fakeUnspents =
         fakeUnspents twoPaymentsStore
           <> [coinOf (fakeTxHash 6) (Just 800001) (externalAddr 0) 40000],
@@ -2997,7 +2997,7 @@ backInMempoolStore =
         ],
       fakeTransactions =
         fakeTransactions twoPaymentsStore
-          <> [creditTx (fakeTxHash 6) (Store.MemRef 1700000000) (externalAddr 0) 40000],
+          <> [incomingTx (fakeTxHash 6) (Store.MemRef 1700000000) (externalAddr 0) 40000],
       fakeUnspents =
         fakeUnspents twoPaymentsStore
           <> [coinOf (fakeTxHash 6) Nothing (externalAddr 0) 40000]
@@ -3038,8 +3038,8 @@ spentBeforePaidStore =
           )
         ],
       fakeTransactions =
-        [ creditTx (fakeTxHash 2) (Store.BlockRef 800001 1) (externalAddr 0) 30000,
-          creditTx (fakeTxHash 3) (Store.BlockRef 800002 5) (externalAddr 0) 20000,
+        [ incomingTx (fakeTxHash 2) (Store.BlockRef 800001 1) (externalAddr 0) 30000,
+          incomingTx (fakeTxHash 3) (Store.BlockRef 800002 5) (externalAddr 0) 20000,
           spendingStoreTx (fakeTxHash 8) (Store.BlockRef 800002 1) (fakeTxHash 3, 0) (externalAddr 0) [(otherAddr 0, 19000)]
         ]
     }
@@ -3059,7 +3059,7 @@ rivalStore =
         ],
       fakeTransactions =
         fakeTransactions leftOutStore
-          <> [creditTx (fakeTxHash 9) (Store.BlockRef 800002 1) (externalAddr 0) 15000],
+          <> [incomingTx (fakeTxHash 9) (Store.BlockRef 800002 1) (externalAddr 0) 15000],
       fakeUnspents =
         fakeUnspents leftOutStore
           <> [coinOf (fakeTxHash 9) (Just 800002) (externalAddr 0) 15000],
@@ -3083,8 +3083,8 @@ oneMovedStore =
           )
         ],
       fakeTransactions =
-        [ creditTx (fakeTxHash 2) (Store.BlockRef 800001 1) (externalAddr 0) 30000,
-          creditTx (fakeTxHash 3) (Store.BlockRef 800002 4) (externalAddr 0) 20000
+        [ incomingTx (fakeTxHash 2) (Store.BlockRef 800001 1) (externalAddr 0) 30000,
+          incomingTx (fakeTxHash 3) (Store.BlockRef 800002 4) (externalAddr 0) 20000
         ]
     }
 
@@ -3105,8 +3105,8 @@ twoUnconfirmedStore =
         ],
       fakeTransactions =
         fakeTransactions twoPaymentsStore
-          <> [ creditTx (fakeTxHash 6) (Store.MemRef 1700000000) (externalAddr 0) 10000,
-               creditTx (fakeTxHash 7) (Store.MemRef 1700000100) (externalAddr 0) 5000
+          <> [ incomingTx (fakeTxHash 6) (Store.MemRef 1700000000) (externalAddr 0) 10000,
+               incomingTx (fakeTxHash 7) (Store.MemRef 1700000100) (externalAddr 0) 5000
              ],
       fakeUnspents =
         fakeUnspents twoPaymentsStore
@@ -3136,8 +3136,8 @@ oneReplacedStore =
         ],
       fakeTransactions =
         fakeTransactions twoPaymentsStore
-          <> [ replaced $ creditTx (fakeTxHash 6) (Store.MemRef 1700000000) (externalAddr 0) 10000,
-               creditTx (fakeTxHash 7) (Store.MemRef 1700000100) (externalAddr 0) 5000
+          <> [ replaced $ incomingTx (fakeTxHash 6) (Store.MemRef 1700000000) (externalAddr 0) 10000,
+               incomingTx (fakeTxHash 7) (Store.MemRef 1700000100) (externalAddr 0) 5000
              ],
       fakeUnspents =
         fakeUnspents twoPaymentsStore
@@ -3187,7 +3187,7 @@ movedStore =
     { fakeBest = blockAt 800003 7,
       fakeBlocks = [blockAt 800002 9, blockAt 800003 7],
       fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.BlockRef 800001 3) (fakeTxHash 1)])],
-      fakeTransactions = [creditTx (fakeTxHash 1) (Store.BlockRef 800001 3) (externalAddr 0) 50000],
+      fakeTransactions = [incomingTx (fakeTxHash 1) (Store.BlockRef 800001 3) (externalAddr 0) 50000],
       fakeUnspents = [coinOf (fakeTxHash 1) (Just 800001) (externalAddr 0) 50000]
     }
 
@@ -3199,7 +3199,7 @@ leftOutStore =
       fakeBlocks = [blockAt 800002 9, blockAt 800003 7],
       fakeBalances = [Store.Balance (externalAddr 0) 30000 0 1 1 30000],
       fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.BlockRef 800001 1) (fakeTxHash 2)])],
-      fakeTransactions = [creditTx (fakeTxHash 2) (Store.BlockRef 800001 1) (externalAddr 0) 30000],
+      fakeTransactions = [incomingTx (fakeTxHash 2) (Store.BlockRef 800001 1) (externalAddr 0) 30000],
       fakeUnspents = [coinOf (fakeTxHash 2) (Just 800001) (externalAddr 0) 30000]
     }
 
@@ -3214,7 +3214,7 @@ manyCoinsStore =
       fakeBlockTxs = [],
       fakeBalances = [Store.Balance (externalAddr 0) 200000 0 200 200 200000],
       fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.BlockRef 800000 (fromIntegral i)) (fakeTxHash i) | i <- indexes])],
-      fakeTransactions = [creditTx (fakeTxHash i) (Store.BlockRef 800000 (fromIntegral i)) (externalAddr 0) 1000 | i <- indexes],
+      fakeTransactions = [incomingTx (fakeTxHash i) (Store.BlockRef 800000 (fromIntegral i)) (externalAddr 0) 1000 | i <- indexes],
       fakeUnspents = [coinOf (fakeTxHash i) (Just 800000) (externalAddr 0) 1000 | i <- indexes],
       fakeRawTransactions = [(fakeTxHash i, fundingTx i [(externalAddr 0, 1000)]) | i <- indexes]
     }
@@ -3233,7 +3233,7 @@ sevenAddressesStore =
       fakeBlockTxs = [],
       fakeBalances = [Store.Balance addr 1000 0 1 1 1000 | (_, addr) <- payments],
       fakeTxRefs = [(addr, [Store.TxRef (Store.BlockRef 800000 (fromIntegral i)) (fakeTxHash i)]) | (i, addr) <- payments],
-      fakeTransactions = [creditTx (fakeTxHash i) (Store.BlockRef 800000 (fromIntegral i)) addr 1000 | (i, addr) <- payments],
+      fakeTransactions = [incomingTx (fakeTxHash i) (Store.BlockRef 800000 (fromIntegral i)) addr 1000 | (i, addr) <- payments],
       fakeUnspents = [coinOf (fakeTxHash i) (Just 800000) addr 1000 | (i, addr) <- payments],
       fakeRawTransactions = [(fakeTxHash i, fundingTx i [(addr, 1000)]) | (i, addr) <- payments]
     }
@@ -3255,7 +3255,7 @@ realPaymentStore :: FakeStore
 realPaymentStore =
   paymentStore
     { fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.BlockRef 800000 1) tid])],
-      fakeTransactions = [creditTx tid (Store.BlockRef 800000 1) (externalAddr 0) 50000],
+      fakeTransactions = [incomingTx tid (Store.BlockRef 800000 1) (externalAddr 0) 50000],
       fakeUnspents = [coinOf tid (Just 800000) (externalAddr 0) 50000],
       fakeRawTransactions = [(tid, realPaymentTx)]
     }
@@ -3372,7 +3372,7 @@ changeSpentStore =
           (internalAddr 0, [spendRef])
         ],
       fakeTransactions =
-        [ creditTx realPaymentId (Store.BlockRef 800000 1) (externalAddr 0) 50000,
+        [ incomingTx realPaymentId (Store.BlockRef 800000 1) (externalAddr 0) 50000,
           spendingStoreTx spend (Store.BlockRef 800001 1) (realPaymentId, 0) (externalAddr 0) [(otherAddr 0, 40000), (internalAddr 0, 9000)]
         ],
       fakeUnspents = [coinAt spend 1 (Just 800001) (internalAddr 0) 9000],
@@ -3398,8 +3398,8 @@ twoWalletsStore =
           (externalAddr2, [Store.TxRef (Store.BlockRef 800001 1) (fakeTxHash 2)])
         ],
       fakeTransactions =
-        [ creditTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000,
-          creditTx (fakeTxHash 2) (Store.BlockRef 800001 1) externalAddr2 30000
+        [ incomingTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000,
+          incomingTx (fakeTxHash 2) (Store.BlockRef 800001 1) externalAddr2 30000
         ],
       fakeUnspents =
         [ coinOf (fakeTxHash 1) (Just 800000) (externalAddr 0) 50000,
@@ -3424,8 +3424,8 @@ secondMovedStore =
           (externalAddr2, [Store.TxRef (Store.BlockRef 800003 3) (fakeTxHash 2)])
         ],
       fakeTransactions =
-        [ creditTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000,
-          creditTx (fakeTxHash 2) (Store.BlockRef 800003 3) externalAddr2 30000
+        [ incomingTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000,
+          incomingTx (fakeTxHash 2) (Store.BlockRef 800003 3) externalAddr2 30000
         ],
       fakeUnspents =
         [ coinOf (fakeTxHash 1) (Just 800000) (externalAddr 0) 50000,
@@ -3442,7 +3442,7 @@ secondLeftOutStore =
       fakeBlocks = [blockAt 800002 9, blockAt 800003 7],
       fakeBalances = [Store.Balance (externalAddr 0) 50000 0 1 1 50000],
       fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.BlockRef 800000 1) (fakeTxHash 1)])],
-      fakeTransactions = [creditTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000],
+      fakeTransactions = [incomingTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000],
       fakeUnspents = [coinOf (fakeTxHash 1) (Just 800000) (externalAddr 0) 50000]
     }
 
@@ -3453,7 +3453,7 @@ cashPaymentStore =
   emptyStore
     { fakeBalances = [Store.Balance bchExternalAddr 50000 0 1 1 50000],
       fakeTxRefs = [(bchExternalAddr, [Store.TxRef (Store.BlockRef 800000 1) (fakeTxHash 1)])],
-      fakeTransactions = [creditTx (fakeTxHash 1) (Store.BlockRef 800000 1) bchExternalAddr 50000],
+      fakeTransactions = [incomingTx (fakeTxHash 1) (Store.BlockRef 800000 1) bchExternalAddr 50000],
       fakeUnspents = [coinOf (fakeTxHash 1) (Just 800000) bchExternalAddr 50000],
       fakeRawTransactions = [(fakeTxHash 1, fundingTx 1 [(bchExternalAddr, 50000)])]
     }
@@ -3475,7 +3475,7 @@ discoveredStore =
   emptyStore
     { fakeBalances = [Store.Balance addr amount 0 1 1 amount | (addr, amount, _, _) <- paid],
       fakeTxRefs = [(addr, [Store.TxRef (Store.BlockRef height 1) (txHash tx)]) | (addr, _, height, tx) <- paid],
-      fakeTransactions = [creditTx (txHash tx) (Store.BlockRef height 1) addr amount | (addr, amount, height, tx) <- paid],
+      fakeTransactions = [incomingTx (txHash tx) (Store.BlockRef height 1) addr amount | (addr, amount, height, tx) <- paid],
       fakeUnspents = [coinOf (txHash tx) (Just (fromIntegral height)) addr (fromIntegral amount) | (addr, amount, height, tx) <- paid],
       fakeRawTransactions = [(txHash tx, tx) | (_, _, _, tx) <- paid]
     }
@@ -3489,7 +3489,7 @@ paidStore paid =
   emptyStore
     { fakeBalances = [Store.Balance addr amount 0 1 1 amount | (addr, amount, _) <- numbered],
       fakeTxRefs = [(addr, [Store.TxRef (Store.BlockRef 800000 (fromIntegral n)) (fakeTxHash n)]) | (addr, _, n) <- numbered],
-      fakeTransactions = [creditTx (fakeTxHash n) (Store.BlockRef 800000 (fromIntegral n)) addr amount | (addr, amount, n) <- numbered],
+      fakeTransactions = [incomingTx (fakeTxHash n) (Store.BlockRef 800000 (fromIntegral n)) addr amount | (addr, amount, n) <- numbered],
       fakeUnspents = [coinOf (fakeTxHash n) (Just 800000) addr (fromIntegral amount) | (addr, amount, n) <- numbered],
       fakeRawTransactions = [(fakeTxHash n, fundingTx n [(addr, fromIntegral amount)]) | (addr, amount, n) <- numbered]
     }
@@ -3559,7 +3559,7 @@ spentElsewhereStore =
           )
         ],
       fakeTransactions =
-        [ withSpender 0 (fakeTxHash 8, 0) $ creditTx realPaymentId (Store.BlockRef 800000 1) (externalAddr 0) 50000,
+        [ withSpender 0 (fakeTxHash 8, 0) $ incomingTx realPaymentId (Store.BlockRef 800000 1) (externalAddr 0) 50000,
           spendingStoreTx (fakeTxHash 8) (Store.BlockRef 800001 1) (realPaymentId, 0) (externalAddr 0) [(otherAddr 1, 49000)]
         ],
       fakeUnspents = []
@@ -3582,7 +3582,7 @@ malleatedStore =
           )
         ],
       fakeTransactions =
-        [ withSpender 0 (fakeTxHash 9, 0) $ creditTx realPaymentId (Store.BlockRef 800000 1) (externalAddr 0) 50000,
+        [ withSpender 0 (fakeTxHash 9, 0) $ incomingTx realPaymentId (Store.BlockRef 800000 1) (externalAddr 0) 50000,
           storeTx (fakeTxHash 9) (Store.BlockRef 800001 1) [inputFrom (realPaymentId, 0) (externalAddr 0) 50000] [outputTo (otherAddr 0) 40000] 10000
         ],
       fakeUnspents = []
@@ -3610,7 +3610,7 @@ outsideSweep =
 -- | A store that knows the payment to otherAddr 3, its coin unspent, and
 -- nothing of the account
 outsideStore :: FakeStore
-outsideStore = emptyStore {fakeTransactions = [creditTx (txHash outsidePayment) (Store.BlockRef 800000 2) (otherAddr 3) 10000]}
+outsideStore = emptyStore {fakeTransactions = [incomingTx (txHash outsidePayment) (Store.BlockRef 800000 2) (otherAddr 3) 10000]}
 
 -- | The same store once somebody else's transaction 8 spent that coin
 outsideSpentStore :: FakeStore
@@ -3620,7 +3620,7 @@ sentStore :: FakeStore
 sentStore =
   mempoolStore
     { fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.MemRef 1700000000) sent])],
-      fakeTransactions = [creditTx sent (Store.MemRef 1700000000) (externalAddr 0) 50000],
+      fakeTransactions = [incomingTx sent (Store.MemRef 1700000000) (externalAddr 0) 50000],
       fakeUnspents = [coinOf sent Nothing (externalAddr 0) 50000],
       fakeRawTransactions = [(sent, pendingTx)]
     }
@@ -3644,8 +3644,8 @@ bothAccountsStore =
           (segwitExternalAddr 0, [Store.TxRef (Store.BlockRef 800001 1) (fakeTxHash 2)])
         ],
       fakeTransactions =
-        [ creditTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000,
-          creditTx (fakeTxHash 2) (Store.BlockRef 800001 1) (segwitExternalAddr 0) 30000
+        [ incomingTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000,
+          incomingTx (fakeTxHash 2) (Store.BlockRef 800001 1) (segwitExternalAddr 0) 30000
         ],
       fakeUnspents =
         [ coinOf (fakeTxHash 1) (Just 800000) (externalAddr 0) 50000,
@@ -3672,7 +3672,7 @@ movedToSegwitStore =
           (segwitExternalAddr 0, [moveRef])
         ],
       fakeTransactions =
-        [ creditTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000,
+        [ incomingTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000,
           spendingStoreTx (fakeTxHash 2) (Store.BlockRef 800001 1) (fakeTxHash 1, 0) (externalAddr 0) [(segwitExternalAddr 0, 49000)]
         ],
       fakeUnspents = [coinOf (fakeTxHash 2) (Just 800001) (segwitExternalAddr 0) 49000],
@@ -3700,8 +3700,8 @@ spentTogetherStore =
           (internalAddr 0, [spendRef])
         ],
       fakeTransactions =
-        [ creditTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000,
-          creditTx (fakeTxHash 2) (Store.BlockRef 800000 2) (segwitExternalAddr 0) 30000,
+        [ incomingTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000,
+          incomingTx (fakeTxHash 2) (Store.BlockRef 800000 2) (segwitExternalAddr 0) 30000,
           storeTx
             (fakeTxHash 3)
             (Store.BlockRef 800001 1)
@@ -3744,7 +3744,7 @@ testnet4Store =
       fakeBlocks = [blockAt 800003 7],
       fakeBalances = [Store.Balance testnetExternalAddr1 30000 0 1 1 30000],
       fakeTxRefs = [(testnetExternalAddr1, [Store.TxRef (Store.BlockRef 800001 1) (fakeTxHash 7)])],
-      fakeTransactions = [creditTx (fakeTxHash 7) (Store.BlockRef 800001 1) testnetExternalAddr1 30000],
+      fakeTransactions = [incomingTx (fakeTxHash 7) (Store.BlockRef 800001 1) testnetExternalAddr1 30000],
       fakeUnspents = [coinOf (fakeTxHash 7) (Just 800001) testnetExternalAddr1 30000],
       fakeRawTransactions = [(fakeTxHash 7, fundingTx 7 [(testnetExternalAddr1, 30000)])]
     }

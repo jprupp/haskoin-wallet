@@ -46,7 +46,7 @@ spec = aroundAll withRegtest $ do
             address <- receiveOn home chain "bip44"
             _ <- payFromNode chains chain address 100000
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxCredit, 100000, Just 0)]
+            txsOn home chain `shouldReturn` [(TxIncoming, 100000, Just 0)]
             coinsOn home chain `shouldReturn` [(100000, 0, False)]
 
       it "has one confirmation and can be spent once it has a block" $
@@ -57,7 +57,7 @@ spec = aroundAll withRegtest $ do
             _ <- payFromNode chains chain address 100000
             mine chains chain 1
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxCredit, 100000, Just 1)]
+            txsOn home chain `shouldReturn` [(TxIncoming, 100000, Just 1)]
             coinsOn home chain `shouldReturn` [(100000, 1, True)]
 
   -- Bitcoin Core raises the fee of its payment with bumpfee: the
@@ -103,7 +103,7 @@ spec = aroundAll withRegtest $ do
           _ <- payFromNode chains Btc segwit 40000
           mine chains Btc 1
           _ <- syncNow home
-          txsOn home Btc `shouldReturn` [(TxCredit, 40000, Just 1), (TxCredit, 100000, Just 2)]
+          txsOn home Btc `shouldReturn` [(TxIncoming, 40000, Just 1), (TxIncoming, 100000, Just 2)]
 
   describe "The same key paid on both regtest networks" $ do
     -- The test networks share their keys: the first legacy address of

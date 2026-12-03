@@ -53,6 +53,14 @@ encodeJsonPretty =
           Pretty.confTrailingNewline = True
         }
 
+-- | A time as every JSON answer of hw writes it: text in UTC, to the
+-- second, as in 2026-11-17T23:04:10Z. A script then needs one parser for
+-- every time, whatever the precision hw keeps: the default encoding of a
+-- time has from no decimal to twelve, as many as the time has. aeson
+-- reads this form back as a time.
+jsonTime :: UTCTime -> JSON.Value
+jsonTime = JSON.String . Text.pack . formatTime defaultTimeLocale "%Y-%m-%dT%H:%M:%SZ"
+
 -- | The JSON text with each hidden character that aeson left as it is
 -- written as an escape. Such a character can only be inside a string: the
 -- rest of the document is ASCII, and its line breaks are below U+0020.

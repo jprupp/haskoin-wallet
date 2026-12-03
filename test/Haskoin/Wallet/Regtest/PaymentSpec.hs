@@ -55,7 +55,7 @@ spec = aroundAll withRegtest $ do
           withPaidWallet chains chain $ \home -> do
             _ <- payNobody chains home
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxDebit, -32260, Just 0), (TxCredit, 100000, Just 1)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Just 0), (TxIncoming, 100000, Just 1)]
 
       -- Nobody else can replace a payment the wallet made
       it "leaves change that can be spent before it has a block" $
@@ -91,7 +91,7 @@ spec = aroundAll withRegtest $ do
             _ <- payNobody chains home
             mine chains chain 1
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxDebit, -32260, Just 1), (TxCredit, 100000, Just 2)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Just 1), (TxIncoming, 100000, Just 2)]
 
       -- The statement adds up the transactions the wallet synced, and
       -- takes no balance from the server: the 100000 received less the
@@ -118,7 +118,7 @@ spec = aroundAll withRegtest $ do
             txid <- payAll chains chain home testMnemonic [outsideAddress chain, "--fee-rate", "10"]
             _ <- syncNow home
             mempoolOf chains chain `shouldReturn` [Text.pack txid]
-            txsOn home chain `shouldReturn` [(TxDebit, -100000, Just 0), (TxCredit, 100000, Just 1)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -100000, Just 0), (TxIncoming, 100000, Just 1)]
             coinsOn home chain `shouldReturn` []
 
     -- The same payment as above, made with send alone: 2260 of fee, so
@@ -137,7 +137,7 @@ spec = aroundAll withRegtest $ do
           withPaidWallet chains chain $ \home -> do
             _ <- sendNobody chains home
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxDebit, -32260, Just 0), (TxCredit, 100000, Just 1)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Just 0), (TxIncoming, 100000, Just 1)]
 
       it "leaves change that can be spent before it has a block" $
         onChains $ \chains ->
@@ -191,7 +191,7 @@ spec = aroundAll withRegtest $ do
           withPaidWallet chains chain $ \home -> do
             _ <- sendAllNobody chains home
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxDebit, -100000, Just 0), (TxCredit, 100000, Just 1)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -100000, Just 0), (TxIncoming, 100000, Just 1)]
 
       it "leaves no coin" $
         onChains $ \chains ->
@@ -297,9 +297,9 @@ spec = aroundAll withRegtest $ do
             switchTo home 0 0
             _ <- pay chains chain home testMnemonic [Text.unpack savings <> ":0.0003", "--fee-rate", "10"]
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxDebit, -32260, Just 0), (TxCredit, 100000, Just 1)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Just 0), (TxIncoming, 100000, Just 1)]
             switchTo home 0 1
-            txsOn home chain `shouldReturn` [(TxCredit, 30000, Just 0)]
+            txsOn home chain `shouldReturn` [(TxIncoming, 30000, Just 0)]
 
       -- The wallet made the payment, so nobody else can replace it
       it "can be spent in the other portfolio before it has a block" $
@@ -338,7 +338,7 @@ spec = aroundAll withRegtest $ do
           own <- receiveOn home Bch "bip44"
           _ <- pay chains Bch home testMnemonic [Text.unpack own <> ":0.0003", "--fee-rate", "10"]
           _ <- syncNow home
-          txsOn home Bch `shouldReturn` [(TxInternal, -2260, Just 0), (TxCredit, 100000, Just 1)]
+          txsOn home Bch `shouldReturn` [(TxInternal, -2260, Just 0), (TxIncoming, 100000, Just 1)]
           run <- hw home ["txs", "--network", "bchreg"] []
           runOut run `shouldSatisfy` Text.isInfixOf "  balance 0.00097740 bch, to bip44/0/1 and 1 more\n"
 
@@ -415,7 +415,7 @@ spec = aroundAll withRegtest $ do
           _ <- syncNow home
           replacement <- replacedWith chains Btc home testMnemonic stuck 20
           _ <- syncNow home
-          txsOn home Btc `shouldReturn` [(TxDebit, -34520, Just 0), (TxDebit, -30452, Nothing), (TxCredit, 100000, Just 1)]
+          txsOn home Btc `shouldReturn` [(TxOutgoing, -34520, Just 0), (TxOutgoing, -30452, Nothing), (TxIncoming, 100000, Just 1)]
           deadOn home Btc `shouldReturn` [(stuck, [replacement])]
 
   describe "A payment on bchreg" $ do

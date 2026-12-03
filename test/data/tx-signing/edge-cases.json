@@ -23,7 +23,7 @@
       },
       "expect": "error",
       "error": "The transaction is already signed",
-      "comment": "The signed hw/btc/debit transaction: every input already carries a signature."
+      "comment": "The signed hw/btc/outgoing transaction: every input already carries a signature."
     },
     {
       "name": "edge/no-inputs",

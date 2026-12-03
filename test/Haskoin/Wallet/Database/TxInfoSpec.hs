@@ -90,7 +90,7 @@ bothTypesPaths = Map.insert (segwitExternalAddr 0) (PoolPath Bip84 (Deriv :/ 0 :
 
 -- | The payment: 50000 to the first receiving address, transaction 1
 paymentAt :: Store.BlockRef -> Store.Transaction
-paymentAt ref = creditTx (fakeTxHash 1) ref (externalAddr 0) 50000
+paymentAt ref = incomingTx (fakeTxHash 1) ref (externalAddr 0) 50000
 
 -- | The payment, at block 800000
 payment :: Store.Transaction
@@ -215,10 +215,10 @@ storedRow pool tid = P.get (txInfoKey pool tid)
 summarySpec :: Spec
 summarySpec =
   describe "Summarizing a transaction of the store" $ do
-    it "describes a payment received as a credit of the amount" $
+    it "describes a payment received as an incoming transaction of the amount" $
       summarized payment `shouldBe` paymentSummary
 
-    it "describes a payment made as a debit of the amount and the fee, with the coin spent and the change" $
+    it "describes a payment made as an outgoing transaction of the amount and the fee, with the coin spent and the change" $
       summarized spend `shouldBe` spendSummary
 
     it "describes a transfer between the portfolio's own addresses as internal, costing the fee" $ do
@@ -242,15 +242,15 @@ summarySpec =
 
     -- Portfolio 0 spends its coin of 50000: 40000 to the first receiving
     -- address of portfolio 1, 9000 of change, 1000 of fee
-    it "describes a payment from portfolio 0 to portfolio 1 as a debit in portfolio 0" $ do
+    it "describes a payment from portfolio 0 to portfolio 1 as outgoing in portfolio 0" $ do
       let summary = storeSummary btc ourPaths betweenPortfolios
       -- 40000 paid + 1000 of fee = 41000
-      (summaryType summary, summaryAmount summary) `shouldBe` (TxDebit, -41000)
+      (summaryType summary, summaryAmount summary) `shouldBe` (TxOutgoing, -41000)
       summaryOtherOutputs summary `shouldBe` Map.fromList [(account1Addr, 40000)]
 
-    it "describes the same payment as a credit in portfolio 1" $ do
+    it "describes the same payment as incoming in portfolio 1" $ do
       let summary = storeSummary btc (Map.fromList [(account1Addr, legacyPath (Deriv :/ 0 :/ 0))]) betweenPortfolios
-      (summaryType summary, summaryAmount summary) `shouldBe` (TxCredit, 40000)
+      (summaryType summary, summaryAmount summary) `shouldBe` (TxIncoming, 40000)
       summaryOtherInputs summary `shouldBe` Map.fromList [(externalAddr 0, 50000)]
 
     it "names the types of the portfolio's addresses a transaction involves, each once, bip44 first" $ do
@@ -260,13 +260,13 @@ summarySpec =
       summaryKinds (storeSummary btc bothTypesPaths transfer) `shouldBe` [Bip44, Bip84]
       summaryKinds (storeSummary btc Map.empty payment) `shouldBe` []
 
-    it "tells a credit from a debit from an internal transfer by what the portfolio loses" $ do
-      txType 50000 1000 `shouldBe` TxCredit
-      txType (-41000) 1000 `shouldBe` TxDebit
+    it "tells an incoming transaction from an outgoing one from an internal transfer by what the portfolio loses" $ do
+      txType 50000 1000 `shouldBe` TxIncoming
+      txType (-41000) 1000 `shouldBe` TxOutgoing
       txType (-1000) 1000 `shouldBe` TxInternal
 
-    it "writes the type of a transaction in JSON as debit, internal, credit or external" $ do
-      toJSON [TxDebit, TxInternal, TxCredit, TxExternal] `shouldBe` toJSON ["debit" :: Text, "internal", "credit", "external"]
+    it "writes the type of a transaction in JSON as outgoing, internal, incoming or external" $ do
+      toJSON [TxOutgoing, TxInternal, TxIncoming, TxExternal] `shouldBe` toJSON ["outgoing" :: Text, "internal", "incoming", "external"]
 
     -- The payment received spends 51000 at an address of another wallet,
     -- and the payment made spends a coin of the portfolio alone
@@ -297,7 +297,7 @@ summarySpec =
           summary = summarized $ storeTx (fakeTxHash 5) (Store.BlockRef 800001 3) coins [outputTo (otherAddr 0) 49000] 1000
       summaryMyInputs summary
         `shouldBe` Map.fromList [(externalAddr 0, MyInputs 50000 (legacyPath (Deriv :/ 0 :/ 0)) "" [OutPoint (fakeTxHash 1) 0, OutPoint (fakeTxHash 4) 1])]
-      (summaryType summary, summaryAmount summary) `shouldBe` (TxDebit, -50000)
+      (summaryType summary, summaryAmount summary) `shouldBe` (TxOutgoing, -50000)
 
     it "adds up the coins of others by address" $ do
       let coins =
@@ -307,7 +307,7 @@ summarySpec =
             ]
           summary = summarized $ storeTx (fakeTxHash 6) (Store.BlockRef 800000 3) coins [outputTo (externalAddr 0) 60000] 1000
       summaryOtherInputs summary `shouldBe` Map.fromList [(otherAddr 0, 51000), (otherAddr 1, 10000)]
-      (summaryType summary, summaryAmount summary) `shouldBe` (TxCredit, 60000)
+      (summaryType summary, summaryAmount summary) `shouldBe` (TxIncoming, 60000)
 
     it "sets apart the coinbase input and an output that pays no address" $ do
       -- A mined reward paid to the account, with the OP_RETURN output
@@ -316,7 +316,7 @@ summarySpec =
           opReturn = Store.StoreOutput 0 (BS.pack [0x6a, 0x04, 0x74, 0x65, 0x73, 0x74]) Nothing Nothing
           reward = storeTx (fakeTxHash 7) (Store.BlockRef 800002 0) [coinbase] [outputTo (externalAddr 0) 625000000, opReturn] 0
           summary = summarized reward
-      (summaryType summary, summaryAmount summary, summaryFee summary, feeRateText summary) `shouldBe` (TxCredit, 625000000, 0, "0")
+      (summaryType summary, summaryAmount summary, summaryFee summary, feeRateText summary) `shouldBe` (TxIncoming, 625000000, 0, "0")
       summaryNonStdInputs summary `shouldBe` [coinbase]
       summaryNonStdOutputs summary `shouldBe` [opReturn]
       summaryOtherInputs summary `shouldBe` Map.empty
@@ -398,7 +398,7 @@ jsonSpec =
               "network": "btc",
               "types": ["bip44"],
               "txid": "0000000000000000000000000000000000000000000000000000000000000002",
-              "type": "debit",
+              "type": "outgoing",
               "amount": -41000,
               "fee": 1000,
               "feebyte": 4.4,
@@ -470,7 +470,7 @@ jsonSpec =
               "network": "btc",
               "types": ["bip44"],
               "txid": "0000000000000000000000000000000000000000000000000000000000000001",
-              "type": "credit",
+              "type": "incoming",
               "amount": 50000,
               "fee": 1000,
               "feebyte": 4.4,
@@ -581,7 +581,7 @@ jsonSpec =
       let json :: String
           json =
             [r|{
-              "type": "credit", "amount": 50000, "fee": 1000, "feebyte": 4, "size": 226, "locktime": 0,
+              "type": "incoming", "amount": 50000, "fee": 1000, "feebyte": 4, "size": 226, "locktime": 0,
               "myoutputs": {"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj": {"value": 50000, "path": "/0/0", "type": "bip44", "label": ""}},
               "otheroutputs": {}, "nonstdoutputs": [], "myinputs": {}, "otherinputs": {"1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU": 51000}, "nonstdinputs": []
             }|]
@@ -594,7 +594,7 @@ jsonSpec =
       let json :: String
           json =
             [r|{
-              "type": "credit", "amount": 50000, "fee": 1000, "feebyte": 4.4, "size": 226, "locktime": 0,
+              "type": "incoming", "amount": 50000, "fee": 1000, "feebyte": 4.4, "size": 226, "locktime": 0,
               "myoutputs": {"nonsense": {"value": 50000, "path": "/0/0", "type": "bip44", "label": ""}},
               "otheroutputs": {}, "nonstdoutputs": [], "myinputs": {}, "otherinputs": {}, "nonstdinputs": []
             }|]
@@ -755,10 +755,10 @@ listingSpec =
         -- Four payments: two in block 800000, one in block 800001, one in
         -- the mempool
         fourPayments pool = do
-          _ <- record pool (creditTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000)
-          _ <- record pool (creditTx (fakeTxHash 2) (Store.BlockRef 800000 5) (externalAddr 0) 50000)
-          _ <- record pool (creditTx (fakeTxHash 3) (Store.BlockRef 800001 0) (externalAddr 0) 50000)
-          _ <- record pool (creditTx (fakeTxHash 4) (Store.MemRef 1700000000) (externalAddr 0) 50000)
+          _ <- record pool (incomingTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000)
+          _ <- record pool (incomingTx (fakeTxHash 2) (Store.BlockRef 800000 5) (externalAddr 0) 50000)
+          _ <- record pool (incomingTx (fakeTxHash 3) (Store.BlockRef 800001 0) (externalAddr 0) 50000)
+          _ <- record pool (incomingTx (fakeTxHash 4) (Store.MemRef 1700000000) (externalAddr 0) 50000)
           return ()
     it "lists the mempool first, then the newest blocks first, and within a block the last first" $
       inDatabaseE $ do
@@ -820,8 +820,8 @@ listingSpec =
     it "lists the confirmed transactions by their blocks, the newest first, whatever the times of the blocks" $
       inDatabaseE $ do
         pool <- testPool
-        _ <- record pool (creditTx (fakeTxHash 1) (Store.BlockRef 800001 1) (externalAddr 0) 50000)
-        _ <- record pool (seenAt 1700000600 (creditTx (fakeTxHash 2) (Store.BlockRef 800000 1) (externalAddr 0) 30000))
+        _ <- record pool (incomingTx (fakeTxHash 1) (Store.BlockRef 800001 1) (externalAddr 0) 50000)
+        _ <- record pool (seenAt 1700000600 (incomingTx (fakeTxHash 2) (Store.BlockRef 800000 1) (externalAddr 0) 30000))
         listedIds pool Nothing Nothing `dbShouldBeE` [fakeTxHash 1, fakeTxHash 2]
         listedIds pool (Just (fakeTxHash 1)) Nothing `dbShouldBeE` [fakeTxHash 2]
 
@@ -831,16 +831,16 @@ listingSpec =
     it "lists the unconfirmed transactions first, though a confirmed one has a later time" $
       inDatabaseE $ do
         pool <- testPool
-        _ <- record pool (seenAt 1700003600 (creditTx (fakeTxHash 1) (Store.BlockRef 800001 1) (externalAddr 0) 50000))
-        _ <- record pool (seenAt 1700000600 (creditTx (fakeTxHash 2) (Store.MemRef 1700000600) (externalAddr 0) 30000))
+        _ <- record pool (seenAt 1700003600 (incomingTx (fakeTxHash 1) (Store.BlockRef 800001 1) (externalAddr 0) 50000))
+        _ <- record pool (seenAt 1700000600 (incomingTx (fakeTxHash 2) (Store.MemRef 1700000600) (externalAddr 0) 30000))
         listedIds pool Nothing Nothing `dbShouldBeE` [fakeTxHash 2, fakeTxHash 1]
 
     it "lists the unconfirmed transactions the newest first, by the time the store first saw each" $
       inDatabaseE $ do
         pool <- testPool
-        _ <- record pool (seenAt 1700000600 (creditTx (fakeTxHash 1) (Store.MemRef 1700000600) (externalAddr 0) 50000))
-        _ <- record pool (creditTx (fakeTxHash 2) (Store.MemRef 1700000000) (externalAddr 0) 30000)
-        _ <- record pool (seenAt 1700001200 (creditTx (fakeTxHash 3) (Store.MemRef 1700001200) (externalAddr 0) 20000))
+        _ <- record pool (seenAt 1700000600 (incomingTx (fakeTxHash 1) (Store.MemRef 1700000600) (externalAddr 0) 50000))
+        _ <- record pool (incomingTx (fakeTxHash 2) (Store.MemRef 1700000000) (externalAddr 0) 30000)
+        _ <- record pool (seenAt 1700001200 (incomingTx (fakeTxHash 3) (Store.MemRef 1700001200) (externalAddr 0) 20000))
         listedIds pool Nothing Nothing `dbShouldBeE` [fakeTxHash 3, fakeTxHash 1, fakeTxHash 2]
 
     -- The store saw the payment, transaction 1, and its spending,
@@ -870,10 +870,10 @@ listingSpec =
     it "goes on with the transactions still unconfirmed after one that confirmed since, with --reverse" $
       inDatabaseE $ do
         pool <- testPool
-        _ <- record pool (creditTx (fakeTxHash 1) (Store.MemRef 1700000000) (externalAddr 0) 50000)
-        _ <- record pool (seenAt 1700000600 (creditTx (fakeTxHash 2) (Store.MemRef 1700000600) (externalAddr 0) 30000))
+        _ <- record pool (incomingTx (fakeTxHash 1) (Store.MemRef 1700000000) (externalAddr 0) 50000)
+        _ <- record pool (seenAt 1700000600 (incomingTx (fakeTxHash 2) (Store.MemRef 1700000600) (externalAddr 0) 30000))
         cursor <- txsCursorAt ReverseOrder pool (fakeTxHash 1)
-        _ <- record pool (creditTx (fakeTxHash 1) (Store.BlockRef 800001 1) (externalAddr 0) 50000)
+        _ <- record pool (incomingTx (fakeTxHash 1) (Store.BlockRef 800001 1) (externalAddr 0) 50000)
         (map (chainTxid . chainOf . listedTxInfo . fst) <$> listedTxsAfter ReverseOrder pool (Just cursor) Nothing) `dbShouldBeE` [fakeTxHash 2]
 
     -- The store dates the spending ten minutes before the payment it
@@ -892,7 +892,7 @@ listingSpec =
       inDatabaseE $ do
         pool <- testPool
         _ <- record pool (spendAt (Store.BlockRef 800000 2))
-        _ <- record pool (creditTx (fakeTxHash 3) (Store.BlockRef 800000 3) (externalAddr 0) 70000)
+        _ <- record pool (incomingTx (fakeTxHash 3) (Store.BlockRef 800000 3) (externalAddr 0) 70000)
         _ <- record pool (paymentAt (Store.BlockRef 800000 5))
         orderBlock pool 800000
         listedIds pool Nothing Nothing `dbShouldBeE` [fakeTxHash 2, fakeTxHash 1, fakeTxHash 3]
@@ -913,10 +913,10 @@ listingSpec =
     it "lists a transaction that died in the mempool above the blocks the pool knew when it was last alive, and below the later ones" $
       inDatabaseE $ do
         pool <- testPool
-        _ <- record pool (creditTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000)
-        _ <- record pool (creditTx (fakeTxHash 2) (Store.MemRef 1700000000) (externalAddr 0) 30000)
+        _ <- record pool (incomingTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000)
+        _ <- record pool (incomingTx (fakeTxHash 2) (Store.MemRef 1700000000) (externalAddr 0) 30000)
         lift $ markTxInfoDead pool 800000 (fakeTxHash 2)
-        _ <- record pool (creditTx (fakeTxHash 3) (Store.BlockRef 800001 1) (externalAddr 0) 20000)
+        _ <- record pool (incomingTx (fakeTxHash 3) (Store.BlockRef 800001 1) (externalAddr 0) 20000)
         listedIds pool Nothing Nothing `dbShouldBeE` [fakeTxHash 3, fakeTxHash 2, fakeTxHash 1]
         listedIds pool (Just (fakeTxHash 2)) Nothing `dbShouldBeE` [fakeTxHash 1]
 
@@ -925,18 +925,18 @@ listingSpec =
     it "lists a transaction that died in the mempool between the same blocks with --reverse" $
       inDatabaseE $ do
         pool <- testPool
-        _ <- record pool (creditTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000)
-        _ <- record pool (creditTx (fakeTxHash 2) (Store.MemRef 1700000000) (externalAddr 0) 30000)
+        _ <- record pool (incomingTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000)
+        _ <- record pool (incomingTx (fakeTxHash 2) (Store.MemRef 1700000000) (externalAddr 0) 30000)
         lift $ markTxInfoDead pool 800000 (fakeTxHash 2)
-        _ <- record pool (creditTx (fakeTxHash 3) (Store.BlockRef 800001 1) (externalAddr 0) 20000)
+        _ <- record pool (incomingTx (fakeTxHash 3) (Store.BlockRef 800001 1) (externalAddr 0) 20000)
         reversedIds pool Nothing Nothing `dbShouldBeE` [fakeTxHash 1, fakeTxHash 2, fakeTxHash 3]
         reversedIds pool (Just (fakeTxHash 2)) Nothing `dbShouldBeE` [fakeTxHash 3]
 
     it "lists a dead transaction below the unconfirmed ones" $
       inDatabaseE $ do
         pool <- testPool
-        _ <- record pool (creditTx (fakeTxHash 1) (Store.MemRef 1700000000) (externalAddr 0) 50000)
-        _ <- record pool (seenAt 1700000600 (creditTx (fakeTxHash 2) (Store.MemRef 1700000600) (externalAddr 0) 30000))
+        _ <- record pool (incomingTx (fakeTxHash 1) (Store.MemRef 1700000000) (externalAddr 0) 50000)
+        _ <- record pool (seenAt 1700000600 (incomingTx (fakeTxHash 2) (Store.MemRef 1700000600) (externalAddr 0) 30000))
         lift $ markTxInfoDead pool 800000 (fakeTxHash 2)
         listedIds pool Nothing Nothing `dbShouldBeE` [fakeTxHash 1, fakeTxHash 2]
 
@@ -946,8 +946,8 @@ listingSpec =
     it "lists the transactions that died in the mempool at one height the newest first" $
       inDatabaseE $ do
         pool <- testPool
-        _ <- record pool (creditTx (fakeTxHash 1) (Store.MemRef 1700000000) (externalAddr 0) 50000)
-        _ <- record pool (seenAt 1700000600 (creditTx (fakeTxHash 2) (Store.MemRef 1700000600) (externalAddr 0) 30000))
+        _ <- record pool (incomingTx (fakeTxHash 1) (Store.MemRef 1700000000) (externalAddr 0) 50000)
+        _ <- record pool (seenAt 1700000600 (incomingTx (fakeTxHash 2) (Store.MemRef 1700000600) (externalAddr 0) 30000))
         lift $ markTxInfoDead pool 800000 (fakeTxHash 1)
         lift $ markTxInfoDead pool 800000 (fakeTxHash 2)
         listedIds pool Nothing Nothing `dbShouldBeE` [fakeTxHash 2, fakeTxHash 1]
@@ -957,9 +957,9 @@ listingSpec =
     it "leaves a dead transaction where it first died when it is marked dead again" $
       inDatabaseE $ do
         pool <- testPool
-        _ <- record pool (creditTx (fakeTxHash 2) (Store.MemRef 1700000000) (externalAddr 0) 30000)
+        _ <- record pool (incomingTx (fakeTxHash 2) (Store.MemRef 1700000000) (externalAddr 0) 30000)
         lift $ markTxInfoDead pool 800000 (fakeTxHash 2)
-        _ <- record pool (creditTx (fakeTxHash 3) (Store.BlockRef 800003 1) (externalAddr 0) 20000)
+        _ <- record pool (incomingTx (fakeTxHash 3) (Store.BlockRef 800003 1) (externalAddr 0) 20000)
         lift $ markTxInfoDead pool 800005 (fakeTxHash 2)
         listedIds pool Nothing Nothing `dbShouldBeE` [fakeTxHash 3, fakeTxHash 2]
 
@@ -969,9 +969,9 @@ listingSpec =
     it "leaves a confirmed transaction that dies at the place of its block" $
       inDatabaseE $ do
         pool <- testPool
-        _ <- record pool (creditTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000)
-        _ <- record pool (creditTx (fakeTxHash 2) (Store.BlockRef 800001 1) (externalAddr 0) 30000)
-        _ <- record pool (creditTx (fakeTxHash 3) (Store.BlockRef 800002 1) (externalAddr 0) 20000)
+        _ <- record pool (incomingTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000)
+        _ <- record pool (incomingTx (fakeTxHash 2) (Store.BlockRef 800001 1) (externalAddr 0) 30000)
+        _ <- record pool (incomingTx (fakeTxHash 3) (Store.BlockRef 800002 1) (externalAddr 0) 20000)
         lift $ markTxInfoDead pool 800005 (fakeTxHash 2)
         listedIds pool Nothing Nothing `dbShouldBeE` [fakeTxHash 3, fakeTxHash 2, fakeTxHash 1]
 
@@ -980,18 +980,18 @@ listingSpec =
     it "lists a transaction that comes back to life at its block" $
       inDatabaseE $ do
         pool <- testPool
-        _ <- record pool (creditTx (fakeTxHash 2) (Store.MemRef 1700000000) (externalAddr 0) 30000)
+        _ <- record pool (incomingTx (fakeTxHash 2) (Store.MemRef 1700000000) (externalAddr 0) 30000)
         lift $ markTxInfoDead pool 800000 (fakeTxHash 2)
-        _ <- record pool (creditTx (fakeTxHash 3) (Store.BlockRef 800001 1) (externalAddr 0) 20000)
-        _ <- record pool (creditTx (fakeTxHash 2) (Store.BlockRef 800002 1) (externalAddr 0) 30000)
+        _ <- record pool (incomingTx (fakeTxHash 3) (Store.BlockRef 800001 1) (externalAddr 0) 20000)
+        _ <- record pool (incomingTx (fakeTxHash 2) (Store.BlockRef 800002 1) (externalAddr 0) 30000)
         listedIds pool Nothing Nothing `dbShouldBeE` [fakeTxHash 2, fakeTxHash 3]
 
     it "counts the confirmations from the best block, one when it is unknown or behind, none in the mempool" $
       inDatabaseE $ do
         pool <- testPool
-        _ <- record pool (creditTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000)
-        _ <- record pool (creditTx (fakeTxHash 2) (Store.BlockRef 800002 1) (externalAddr 0) 50000)
-        _ <- record pool (creditTx (fakeTxHash 3) (Store.MemRef 1700000000) (externalAddr 0) 50000)
+        _ <- record pool (incomingTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000)
+        _ <- record pool (incomingTx (fakeTxHash 2) (Store.BlockRef 800002 1) (externalAddr 0) 50000)
+        _ <- record pool (incomingTx (fakeTxHash 3) (Store.MemRef 1700000000) (externalAddr 0) 50000)
         listedBlocks pool `dbShouldBeE` [(Store.MemRef 1700000000, 0), (Store.BlockRef 800002 1, 1), (Store.BlockRef 800000 1, 1)]
         lift $ updateBest btc (fakeBlockHash 0) 800002 1700000000
         listedBlocks pool `dbShouldBeE` [(Store.MemRef 1700000000, 0), (Store.BlockRef 800002 1, 1), (Store.BlockRef 800000 1, 3)]
@@ -1150,7 +1150,7 @@ listingSpec =
         _ <- record pool payment
         -- A payment to the second wallet's first address
         let otherPaths = Map.fromList [(externalAddr2, legacyPath (Deriv :/ 0 :/ 0))]
-            otherPayment = creditTx (fakeTxHash 8) (Store.BlockRef 800000 2) externalAddr2 70000
+            otherPayment = incomingTx (fakeTxHash 8) (Store.BlockRef 800000 2) externalAddr2 70000
         _ <- lift $ repsertSummary otherPool (fakeTxHash 8) (Store.BlockRef 800000 2) seenTime (storeSummary btc otherPaths otherPayment)
         listedIds pool Nothing Nothing `dbShouldBeE` [fakeTxHash 1]
         listedIds otherPool Nothing Nothing `dbShouldBeE` [fakeTxHash 8]
@@ -1337,7 +1337,7 @@ replacedSpec =
       inDatabaseE $ do
         pool <- testPool
         _ <- record pool payment
-        _ <- record pool (creditTx (fakeTxHash 5) (Store.BlockRef 800000 2) (externalAddr 0) 30000)
+        _ <- record pool (incomingTx (fakeTxHash 5) (Store.BlockRef 800000 2) (externalAddr 0) 30000)
         _ <-
           record pool $
             storeTx
@@ -1360,7 +1360,7 @@ replacedSpec =
         pool <- testPool
         _ <- record pool (paymentAt (Store.MemRef 1700000000))
         lift $ markTxInfoDead pool 800000 (fakeTxHash 1)
-        _ <- record pool (creditTx (fakeTxHash 8) (Store.MemRef 1700000600) (externalAddr 0) 50000)
+        _ <- record pool (incomingTx (fakeTxHash 8) (Store.MemRef 1700000600) (externalAddr 0) 50000)
         (fmap (chainReplacedBy . chainOf) <$> storedTxInfo pool (fakeTxHash 1)) `dbShouldBeE` Just []
 
     -- The pool received 150 payments, one a block from block 800001 on,
@@ -1372,7 +1372,7 @@ replacedSpec =
         _ <- record pool (spendAt (Store.MemRef 1700000000))
         lift $ markTxInfoDead pool 800000 (fakeTxHash 2)
         forM_ [1 .. 150] $ \n ->
-          record pool (creditTx (fakeTxHash (10 + n)) (Store.BlockRef (800000 + fromIntegral n) 0) (externalAddr 0) 1000)
+          record pool (incomingTx (fakeTxHash (10 + n)) (Store.BlockRef (800000 + fromIntegral n) 0) (externalAddr 0) 1000)
         _ <- record pool (replacementAt (Store.BlockRef 800200 1))
         (fmap (chainReplacedBy . chainOf) <$> storedTxInfo pool (fakeTxHash 2)) `dbShouldBeE` Just [fakeTxHash 3]
 
@@ -1408,7 +1408,7 @@ replacedSpec =
         _ <- record pool (spendAt (Store.BlockRef 800200 1))
         lift $ markTxInfoDead pool 800200 (fakeTxHash 2)
         forM_ [1 .. 150] $ \n ->
-          record pool (creditTx (fakeTxHash (10 + n)) (Store.BlockRef (800000 + fromIntegral n) 0) (externalAddr 0) 1000)
+          record pool (incomingTx (fakeTxHash (10 + n)) (Store.BlockRef (800000 + fromIntegral n) 0) (externalAddr 0) 1000)
         _ <- record pool (replacementAt (Store.BlockRef 800000 5))
         (fmap (chainReplacedBy . chainOf) <$> storedTxInfo pool (fakeTxHash 2)) `dbShouldBeE` Just [fakeTxHash 3]
 
@@ -1433,17 +1433,17 @@ balanceSpec =
           holding pool 9000 0
           return pool
         -- A payment of 70000, one block above the spending
-        laterPayment = creditTx (fakeTxHash 3) (Store.BlockRef 800002 1) (externalAddr 0) 70000
+        laterPayment = incomingTx (fakeTxHash 3) (Store.BlockRef 800002 1) (externalAddr 0) 70000
         -- A payment of 70000 listed between the payment and its spending
-        paymentBetween = creditTx (fakeTxHash 3) (Store.BlockRef 800000 5) (externalAddr 0) 70000
+        paymentBetween = incomingTx (fakeTxHash 3) (Store.BlockRef 800000 5) (externalAddr 0) 70000
         -- Three payments whose times and blocks disagree, and what the
         -- pool holds after them: payment 1 of 50000 in block 800001,
         -- dated 1700000000, payment 2 of 20000 in block 800000 under it,
         -- dated 1700000600, payment 3 of 30000 in the mempool
         timedPayments pool = do
-          _ <- record pool (creditTx (fakeTxHash 1) (Store.BlockRef 800001 1) (externalAddr 0) 50000)
-          _ <- record pool (seenAt 1700000600 (creditTx (fakeTxHash 2) (Store.BlockRef 800000 1) (externalAddr 0) 20000))
-          _ <- record pool (seenAt 1700001200 (creditTx (fakeTxHash 3) (Store.MemRef 1700001200) (externalAddr 0) 30000))
+          _ <- record pool (incomingTx (fakeTxHash 1) (Store.BlockRef 800001 1) (externalAddr 0) 50000)
+          _ <- record pool (seenAt 1700000600 (incomingTx (fakeTxHash 2) (Store.BlockRef 800000 1) (externalAddr 0) 20000))
+          _ <- record pool (seenAt 1700001200 (incomingTx (fakeTxHash 3) (Store.MemRef 1700001200) (externalAddr 0) 30000))
           holding pool 70000 30000
 
     it "gives the newest transaction what the portfolio holds, confirmed or not" $
