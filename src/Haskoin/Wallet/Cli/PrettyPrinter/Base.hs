@@ -271,7 +271,7 @@ amountWidth = 14
 
 -- | A value of an address, as its column shows it: "0.00050000 btc"
 valueText :: AmountUnit -> Natural -> String
-valueText unit v = cs (showAmount unit (fromIntegral v) <> " " <> showUnit unit (fromIntegral v))
+valueText = amountWithUnit
 
 -- | A fee rate that is asked for, in satoshis per virtual byte: a whole
 -- number

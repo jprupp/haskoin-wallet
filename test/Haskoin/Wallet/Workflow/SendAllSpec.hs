@@ -77,8 +77,24 @@ sendAllSpec =
       withChain (confirmedChain twoCoinsTx) $ \home _ -> do
         synced home
         (errorOf <$> hwJson home ["preparesendall", fixedTo (otherAddr 0) "0.0008", textOf (otherAddr 1), "--fee-rate", "10"] [])
-          `shouldReturn` Right "The coins, 80000 satoshis, do not cover the fixed amounts, 80000, and the fee, 3740"
+          `shouldReturn` Right "The coins, 0.00080000 btc, do not cover the fixed amounts, 0.00080000 btc, and the fee, 0.00003740 btc"
         (txsOf <$> hwJson home ["pendingtxs"] []) `shouldReturn` Right []
+
+    -- 80000 satoshis are 800 bits, and the fee of 3740, 37.40 bits
+    it "are refused with the amounts in the unit of the command" $
+      withChain (confirmedChain twoCoinsTx) $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["preparesendall", fixedTo (otherAddr 0) "800", textOf (otherAddr 1), "--unit", "bit", "--fee-rate", "10"] [])
+          `shouldReturn` Right "The coins, 800.00 bits, do not cover the fixed amounts, 800.00 bits, and the fee, 37.40 bits"
+
+    -- The user locked the coin of 50000, and the coin of 30000 is spent
+    -- alone: one input and two outputs make 226 bytes, 226 × 10 = 2260
+    it "are refused with what the portfolio holds and cannot spend now, when they do not cover the fixed amounts and the fee" $
+      withChain (confirmedChain twoCoinsTx) $ \home _ -> do
+        synced home
+        _ <- answer home ["lockcoin", coinArg twoCoinsTx 0] []
+        (errorOf <$> hwJson home ["preparesendall", fixedTo (otherAddr 0) "0.0005", textOf (otherAddr 1), "--fee-rate", "10"] [])
+          `shouldReturn` Right "The coins, 0.00030000 btc, do not cover the fixed amounts, 0.00050000 btc, and the fee, 0.00002260 btc. The portfolio holds 0.00050000 btc more on btc, in 1 coin it cannot spend now: hw coins says why"
 
     it "need an address without an amount to receive what remains" $
       withChain (confirmedChain twoCoinsTx) $ \home _ -> do

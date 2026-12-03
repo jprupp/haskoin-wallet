@@ -45,6 +45,7 @@ module Haskoin.Wallet.Amounts
     paymentUnit,
     readAmount,
     showAmount,
+    amountWithUnit,
     showCoins,
     maxMoney,
   )
@@ -57,6 +58,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word64)
 import Haskoin (Network (..))
+import Numeric.Natural (Natural)
 
 -- | A unit of amounts, as the user names it and as hw shows it after an
 -- amount. The first two are the whole coin, under the name of each chain.
@@ -207,6 +209,13 @@ showAmount unit amount = sign <> Text.pack (show whole) <> decimals
     decimals
       | places unit == 0 = ""
       | otherwise = "." <> Text.justifyRight (places unit) '0' (Text.pack (show part))
+
+-- | An amount of satoshis shown in a unit, then the unit, as a sentence
+-- writes it: \"0.00050000 btc\", \"600 sats\"
+amountWithUnit :: AmountUnit -> Natural -> String
+amountWithUnit unit value = Text.unpack (showAmount unit amount <> " " <> showUnit unit amount)
+  where
+    amount = toInteger value
 
 -- | An amount of satoshis in whole coins, with its eight decimals and no
 -- unit, as in 0.00050000: the number a report or a journal writes beside

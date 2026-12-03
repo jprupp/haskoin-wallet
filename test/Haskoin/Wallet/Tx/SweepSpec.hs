@@ -248,11 +248,11 @@ sweepBuilderSpec =
       (Map.null info.txInfoSummary.summaryMyInputs, Map.null info.txInfoSummary.summaryMyOutputs) `shouldBe` (True, True)
     -- The signer needs the transactions of the coins it spends, and no other
     it "leaves out the transaction of a coin it does not sweep" $ do
-      tsd <- expectRight $ buildSweepSignData btc seed (sweepingOnly (coinsOf keyFunding) found) destinations 10 800002
+      tsd <- expectRight $ buildSweepSignData btc UnitSatoshi seed (sweepingOnly (coinsOf keyFunding) found) destinations 10 800002
       spentBy tsd `shouldMatchList` ((.outpoint) <$> coinsOf keyFunding)
       tsd.txSignDataInputs `shouldBe` [keyFunding]
     it "refuses to sweep without coins" $
-      buildSweepSignData btc seed (SweepCoins [] [] [] Map.empty []) destinations 10 800002
+      buildSweepSignData btc UnitSatoshi seed (SweepCoins [] [] [] Map.empty []) destinations 10 800002
         `shouldBe` Left "There are no coins to sweep in those addresses"
     it "refuses to sweep without destinations" $
       build [] `shouldBe` Left "No addresses to sweep to"
@@ -265,7 +265,7 @@ sweepBuilderSpec =
     -- lock time applies, and not replaceable.
     it "gives every input of Bitcoin Cash, which replaces no transaction, the highest sequence under which the lock time applies" $ do
       let cashCoin = storeCoin (fakeTxHash 8, 0) (Just 800000) bchExternalAddr 50000
-      tsd <- expectRight $ buildSweepSignData bch seed (SweepCoins [cashCoin] [] [] Map.empty []) [(bchExternalAddr, Remainder)] 10 800002
+      tsd <- expectRight $ buildSweepSignData bch UnitSatoshi seed (SweepCoins [cashCoin] [] [] Map.empty []) [(bchExternalAddr, Remainder)] 10 800002
       ((.sequence) <$> tsd.txSignDataTx.inputs) `shouldBe` [0xfffffffe]
     it "builds a sweep to addresses outside the wallet, P2PKH and Taproot, which the signer accepts" $ do
       -- 10 bytes of overhead, the inputs (581), a P2PKH output (34), a
@@ -285,7 +285,7 @@ sweepBuilderSpec =
     -- virtual bytes, a fee of 6780, and 1500000 - 6780 = 1493220
     it "records the path of a destination of the bip84 account of the portfolio with its type, which the signer reads as the portfolio's" $ do
       let paying = found {destinationPaths = Map.fromList [(segwitExternalAddr 0, segwitPath (Deriv :/ 0 :/ 0))]}
-      tsd <- expectRight $ buildSweepSignData btc seed paying [(segwitExternalAddr 0, Remainder)] 10 800002
+      tsd <- expectRight $ buildSweepSignData btc UnitSatoshi seed paying [(segwitExternalAddr 0, Remainder)] 10 800002
       tsd.txSignDataOutputPaths `shouldBe` [segwitPath (Deriv :/ 0 :/ 0)]
       (_, info) <- expectRight $ signTxWithKeys btc tsd testPoolPubKeys noneHeld [sweptKey]
       info.txInfoSummary.summaryMyOutputs `shouldBe` Map.fromList [(segwitExternalAddr 0, MyOutputs 1493220 (segwitPath (Deriv :/ 0 :/ 0)) "")]
@@ -295,7 +295,7 @@ sweepBuilderSpec =
       paidBy tsd `shouldBe` [(otherAddr 0, 500000), (externalAddr 1, 992850)]
     it "refuses a sweep whose coins do not cover the fixed amounts and the fee, cutting none" $
       build [(otherAddr 0, Fixed 1500000), (externalAddr 1, Remainder)]
-        `shouldBe` Left "The coins, 1500000 satoshis, do not cover the fixed amounts, 1500000, and the fee, 7150"
+        `shouldBe` Left "The coins, 1500000 sats, do not cover the fixed amounts, 1500000 sats, and the fee, 7150 sats"
     it "refuses destinations that all have an amount, leaving no one what remains" $
       build [(otherAddr 0, Fixed 500000), (externalAddr 1, Fixed 500000)]
         `shouldBe` Left "Give at least one address without an amount, to receive what remains once the fixed amounts and the fee are paid"
@@ -343,7 +343,7 @@ sweepBuilderSpec =
       info <- expectRight $ parseTxSignData btc [] (oneCoinSweep 97760 Nothing)
       (info.txInfoSummary.summarySize, info.txInfoSummary.summaryFee, feeRateText info.txInfoSummary) `shouldBe` (192, 2240, "11.6")
     it "refuses a fee larger than the coins" $
-      buildWith 10000 destinations `shouldBe` Left "The coins, 1500000 satoshis, do not cover the fee, 7150000"
+      buildWith 10000 destinations `shouldBe` Left "The coins, 1500000 sats, do not cover the fee, 7150000 sats"
     -- The fee of 7150 leaves 1500000 - 7150 = 1492850 for the destinations,
     -- two P2PKH outputs whose limit is 546
     it "accepts a destination left exactly the dust limit" $ do
@@ -362,7 +362,7 @@ sweepBuilderSpec =
     -- 715 virtual bytes at 4294967295 satoshis each, far more than the
     -- coins, and far less than 2^64
     it "counts the fee at the highest rate without wrapping around" $
-      buildWith 4294967295 destinations `shouldBe` Left "The coins, 1500000 satoshis, do not cover the fee, 3070901615925"
+      buildWith 4294967295 destinations `shouldBe` Left "The coins, 1500000 sats, do not cover the fee, 3070901615925 sats"
     it "refuses to sign a sweep without fee" $ do
       -- The later coin of 500000 is swept in full
       let tx = spendingTx [(txHash laterFunding, 0)] [(otherAddr 0, 500000)]
@@ -418,12 +418,12 @@ sweepBuilderSpec =
     -- The Taproot example address of BIP350
     taprootAddr = fromJust $ textToAddr btc "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0"
     build = buildWith 10
-    buildWith feeByte to = buildSweepSignData btc seed found to feeByte 800002
+    buildWith feeByte to = buildSweepSignData btc UnitSatoshi seed found to feeByte 800002
     -- A sweep of the first coin of the swept key alone, which pays the
     -- amount to another wallet, with the fee rate its file gives
     oneCoinSweep paid rate = TxSignData (spendingTx [(txHash keyFunding, 0)] [(otherAddr 0, paid)]) [keyFunding] [] [] rate Nothing [] noLabel
     -- The same sweep prepared from the addresses alone
-    buildWithoutKeys to = buildSweepSignData btc seed found {compressedAddrs = []} to 10 800002
+    buildWithoutKeys to = buildSweepSignData btc UnitSatoshi seed found {compressedAddrs = []} to 10 800002
     spentBy :: TxSignData -> [OutPoint]
     spentBy tsd = (.outpoint) <$> tsd.txSignDataTx.inputs
     -- The outputs of the sweep by address, the smallest first, since the
@@ -634,7 +634,7 @@ fetchSpec =
       let found = SweepCoins [] [tokenCoin] [] Map.empty []
       addressesWithoutCoin [bchExternalAddr, otherAddr 1] found `shouldBe` [otherAddr 1]
     it "refuses to build a sweep whose only coins hold tokens, and says what moves them" $
-      buildSweepSignData bch (mkStdGen 0) (SweepCoins [] [tokenCoin] [] Map.empty []) [(otherAddr 0, Remainder)] 10 800002
+      buildSweepSignData bch UnitSatoshi (mkStdGen 0) (SweepCoins [] [tokenCoin] [] Map.empty []) [(otherAddr 0, Remainder)] 10 800002
         `shouldBe` Left "The only coins in those addresses hold tokens (CashTokens). hw does not handle tokens and never spends such a coin: move them with a wallet that handles the tokens of Bitcoin Cash"
     -- The one coin found is at 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU
     it "names the addresses given that hold none of the coins found, each once, in the order given" $ do
@@ -750,7 +750,7 @@ sweepIntoWalletSpec =
         -- wallet's second external address and to an outside address. The
         -- wallet holds no coin, so none is locked.
         found <- SweepCoins (coinsOf keyFunding) [] [keyFunding] <$> poolPaths pool [externalAddr 1, otherAddr 0] <*> pure [sweptKeyCompressedAddr]
-        tsd <- liftEither $ buildSweepSignData btc (mkStdGen 0) found [(externalAddr 1, Remainder), (otherAddr 0, Remainder)] 10 800002
+        tsd <- liftEither $ buildSweepSignData btc UnitSatoshi (mkStdGen 0) found [(externalAddr 1, Remainder), (otherAddr 0, Remainder)] 10 800002
         let pendingHash = nosigHash tsd.txSignDataTx
         importPendingTx pool tsd `dbShouldBeE` pendingHash
         ((pendingFlags <$>) <$> pendingTxsAfter pool Nothing Nothing)

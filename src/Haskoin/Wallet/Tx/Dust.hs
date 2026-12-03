@@ -40,6 +40,7 @@ import Data.List (sortOn)
 import Data.Ord (Down (..))
 import Haskoin (Address, InputKind, OutputKind)
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Wallet.Amounts (AmountUnit)
 import Haskoin.Wallet.Tx.Recipient (Share (..), shareAmounts)
 import Haskoin.Wallet.Tx.Size (inputVirtualSize, outputDustLimit, recipientOutputKind, txSize)
 import Numeric.Natural (Natural)
@@ -66,9 +67,9 @@ spendingFee feeByte coins recipients =
 
 -- | The amount of each recipient when the coins, spent in full, pay them
 -- and their fee at the rate: see 'shareAmounts'
-spendingAmounts :: Natural -> [SizedCoin] -> [(Address, Share)] -> Either String [(Address, Natural)]
-spendingAmounts feeByte coins recipients =
-  shareAmounts (valueOf coins) (spendingFee feeByte coins (fst <$> recipients)) (outputDustLimit . recipientOutputKind) recipients
+spendingAmounts :: AmountUnit -> Natural -> [SizedCoin] -> [(Address, Share)] -> Either String [(Address, Natural)]
+spendingAmounts unit feeByte coins recipients =
+  shareAmounts unit (valueOf coins) (spendingFee feeByte coins (fst <$> recipients)) (outputDustLimit . recipientOutputKind) recipients
 
 {- Dust coins -}
 

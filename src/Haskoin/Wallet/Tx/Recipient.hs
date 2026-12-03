@@ -35,19 +35,20 @@ module Haskoin.Wallet.Tx.Recipient
     checkChangeApart,
     checkSharing,
     shareAmounts,
+    isNotCovered,
   )
 where
 
 import Control.Applicative ((<|>))
 import Control.Monad (forM_, guard, unless, when)
-import Data.List (mapAccumL, nub)
+import Data.List (isPrefixOf, mapAccumL, nub)
 import Data.List.NonEmpty (nonEmpty)
 import Data.Maybe (isJust, mapMaybe)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin (Address, Network (..), allNets, textToAddr)
-import Haskoin.Wallet.Amounts (AmountUnit, readAmount)
+import Haskoin.Wallet.Amounts (AmountUnit, amountWithUnit, readAmount)
 import Haskoin.Wallet.PayeeAddress (LegacyForm, PayeeUse (..), legacyForm, legacyRefusal, payeeAddressE)
 import Haskoin.Wallet.Util (addrToTextE, notAnAddress)
 import Numeric.Natural (Natural)
@@ -196,6 +197,18 @@ firstRepeated = go Set.empty
 
 {- What each recipient gets -}
 
+-- | Whether a refusal of 'shareAmounts' says that the coins do not cover
+-- the fixed amounts and the fee. A payment from the wallet then adds what
+-- the portfolio holds and cannot spend now (@tellingHeldBack@ of
+-- "Haskoin.Wallet.Commands.Payment"): a coin a pending transaction holds
+-- is often why.
+isNotCovered :: String -> Bool
+isNotCovered = (notCoveredStart `isPrefixOf`)
+
+-- | How the refusal of coins that do not cover a payment starts
+notCoveredStart :: String
+notCoveredStart = "The coins, "
+
 -- | Refuse recipients that leave no one to receive what remains
 checkSharing :: [(Address, Share)] -> Either String ()
 checkSharing recipients =
@@ -209,8 +222,11 @@ checkSharing recipients =
 -- built when an output would be below its dust limit, or when the coins do
 -- not cover the fixed amounts and the fee. The dust limit of the output
 -- paying an address is given by the function: it depends on the kind of
--- the output ('Haskoin.Wallet.Tx.Size.outputDustLimit').
+-- the output ('Haskoin.Wallet.Tx.Size.outputDustLimit'). The refusal of
+-- coins that do not cover the fixed amounts and the fee gives its amounts
+-- in the unit of the command, as every amount of the command is shown.
 shareAmounts ::
+  AmountUnit ->
   -- | The value of the coins
   Natural ->
   -- | The fee
@@ -219,15 +235,15 @@ shareAmounts ::
   (Address -> Natural) ->
   [(Address, Share)] ->
   Either String [(Address, Natural)]
-shareAmounts total fee dustOf recipients = do
+shareAmounts unit total fee dustOf recipients = do
   checkSharing recipients
   forM_ [(addr, amount) | (addr, Fixed amount) <- recipients] $ \(addr, amount) ->
     when (amount < dustOf addr) $
       Left $ "A fixed amount is below the dust limit of " <> show (dustOf addr) <> " satoshis"
   when (total < fixedTotal + fee) $
     Left $ case fixedAmounts of
-      [] -> "The coins, " <> show total <> " satoshis, do not cover the fee, " <> show fee
-      _ -> "The coins, " <> show total <> " satoshis, do not cover the fixed amounts, " <> show fixedTotal <> ", and the fee, " <> show fee
+      [] -> notCoveredStart <> worth total <> ", do not cover the fee, " <> worth fee
+      _ -> notCoveredStart <> worth total <> ", do not cover the fixed amounts, " <> worth fixedTotal <> ", and the fee, " <> worth fee
   forM_ [addr | (addr, Remainder) <- recipients] $ \addr ->
     when (each < dustOf addr) $
       Left $
@@ -237,6 +253,7 @@ shareAmounts total fee dustOf recipients = do
   -- What does not divide goes to the first address without an amount
   return $ snd $ mapAccumL give extra recipients
   where
+    worth = amountWithUnit unit
     fixedAmounts = [amount | (_, Fixed amount) <- recipients]
     fixedTotal = sum fixedAmounts
     sharing = length [() | (_, Remainder) <- recipients]

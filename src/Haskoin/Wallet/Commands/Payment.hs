@@ -51,7 +51,7 @@ import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Data.Word (Word64)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.Amounts (AmountUnit, UnitChoice, paymentUnit, showAmount, showUnit, unitOn)
+import Haskoin.Wallet.Amounts (AmountUnit (..), UnitChoice, amountWithUnit, paymentUnit, unitOn)
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.PrettyPrinter.Base (agoText, renderOn)
 import Haskoin.Wallet.Cli.PrettyPrinter.Payment (dustReportDoc, feeRatesDoc, mixingDoc)
@@ -82,7 +82,7 @@ import Haskoin.Wallet.Tx.Dust (DustReport (dustCoins), SizedCoin (coin), dustQue
 import Haskoin.Wallet.Tx.FeeRates
 import Haskoin.Wallet.Tx.LockTime (isStale, lockTimeFor)
 import Haskoin.Wallet.Tx.Mixing (SpentGroup (..), joinsOutsideTags, spentGroups)
-import Haskoin.Wallet.Tx.Recipient (Share, checkChangeApart, checkPaidOnce, checkSharing, readPayments, readRecipients)
+import Haskoin.Wallet.Tx.Recipient (Share, checkChangeApart, checkPaidOnce, checkSharing, isNotCovered, readPayments, readRecipients)
 import Haskoin.Wallet.Tx.SendAll (buildSendAllSignData, noCoinsToSend, sendAllDustReport, walletSized)
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Size (checkFeeRate, highFeeRate)
@@ -651,7 +651,7 @@ preparePayment cfg storeOn choice opts = do
   let (lockTime, buildGen) = lockTimeFor heightM gen
   prepared <-
     buildTxSignData cfg buildGen opts.strategy pool opts.coinType recipients feeByte lockTime opts.feePayer opts.minConf opts.spendFromTags control changeTo
-      `catchError` tellingHeldBack unit pool opts.minConf opts.spendFromTags coinsDoNotCover
+      `catchError` tellingHeldBack unit pool opts.minConf opts.spendFromTags (== coinsDoNotCover)
   -- The change has its address only now, and nothing is kept yet
   liftEither $ checkChangeApart net opts.repeatAddress recipients prepared.changePaid
   confirmPaymentMixing opts.yes unit pool opts.spendFromTags prepared.signData
@@ -659,8 +659,9 @@ preparePayment cfg storeOn choice opts = do
     =<< changeTaggedPrepared opts.tagChange
     =<< keepPreparedLeaving pool prepared.changeChosen opts.spendFromTags opts.output (withLabel opts.label prepared.signData) left
 
--- | Fail as a payment failed, and, when it failed for the reason given,
--- say what the portfolio holds on the network that it cannot spend now.
+-- | Fail as a payment failed, and, when it failed for want of coins, as
+-- the test given says, say what the portfolio holds on the network that
+-- it cannot spend now.
 --
 -- "The coins do not cover the amount and the fee" was all the user read
 -- when the portfolio held enough: a payment of somebody else that waits
@@ -672,9 +673,9 @@ preparePayment cfg storeOn choice opts = do
 --
 -- The coins that a transaction already sent took have a sentence of
 -- their own, which points to sync ('takenSentence').
-tellingHeldBack :: AmountUnit -> Pool -> Natural -> [Tag] -> String -> String -> ExceptT String (DB IO) a
-tellingHeldBack unit pool minConf opened reason failure
-  | failure /= reason = throwError failure
+tellingHeldBack :: AmountUnit -> Pool -> Natural -> [Tag] -> (String -> Bool) -> String -> ExceptT String (DB IO) a
+tellingHeldBack unit pool minConf opened forWantOfCoins failure
+  | not (forWantOfCoins failure) = throwError failure
   | otherwise = do
       (waiting, taken) <- notSpendableNow opened pool minConf
       let net = pool.poolNetwork
@@ -709,7 +710,7 @@ takenSentence unit net taken =
 
 -- | An amount of satoshis with its unit, as a refusal writes it
 coinsWorth :: AmountUnit -> Word64 -> String
-coinsWorth unit value = cs (showAmount unit (toInteger value)) <> " " <> cs (showUnit unit (toInteger value))
+coinsWorth unit value = amountWithUnit unit (fromIntegral value)
 
 -- | How many coins were counted: \"1 coin\", \"3 coins\"
 coinCount :: HeldBack -> String
@@ -789,8 +790,8 @@ prepareSendAll cfg storeOn choice opts = do
   gen <- liftIO initStdGen
   let (lockTime, buildGen) = lockTimeFor heightM gen
   tsd <-
-    buildSendAllSignData buildGen pool sent recipients feeByte lockTime
-      `catchError` tellingHeldBack unit pool opts.minConf opts.spendFromTags noCoinsToSend
+    buildSendAllSignData unit buildGen pool sent recipients feeByte lockTime
+      `catchError` tellingHeldBack unit pool opts.minConf opts.spendFromTags (\failure -> failure == noCoinsToSend || isNotCovered failure)
   confirmPaymentMixing opts.yes unit pool opts.spendFromTags tsd
   taggedPrepared opts.tags =<< keepPreparedLeaving pool Nothing opts.spendFromTags opts.output (withLabel opts.label tsd) left
   where
@@ -849,4 +850,6 @@ coinsWithDust choice feeByte recipients sized ask coins
               return $ if spending then coins else worth
   where
     (dust, worth) = partition (isDustCoin feeByte . sized) coins
-    paying sending = spendingAmounts feeByte (sized <$> sending) recipients
+    -- Only whether the coins pay the recipients counts, not the words of
+    -- a refusal, so the unit is any
+    paying sending = spendingAmounts UnitSatoshi feeByte (sized <$> sending) recipients

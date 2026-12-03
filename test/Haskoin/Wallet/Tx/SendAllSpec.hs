@@ -74,7 +74,7 @@ bothTypes = [coin 1 0 50000, segwitCoin 3 0 30000]
 
 -- | The amounts of a send-all of the coins, at 10 satoshis per virtual byte
 amounts :: [Store.Unspent] -> [(Address, Share)] -> Either String [(Address, Natural)]
-amounts = sendAllAmounts 10
+amounts = sendAllAmounts UnitSatoshi 10
 
 -- | The portfolio as the builder sees it: the coins, and the paths of the
 -- first ten receiving addresses of its bip44 and of its bip84 account
@@ -91,7 +91,7 @@ found unspents recipients =
 
 -- | Build with the seed 0, at 10 satoshis per virtual byte
 build :: SendAllCoins -> [(Address, Share)] -> Either String BuiltTx
-build wallet recipients = buildSendAll btc (mkStdGen 0) wallet recipients 10 800002
+build wallet recipients = buildSendAll btc UnitSatoshi (mkStdGen 0) wallet recipients 10 800002
 
 -- | The outputs of a transaction as addresses and amounts, by amount, since
 -- the builder shuffles them
@@ -235,7 +235,7 @@ buildSpec =
 
     -- 0xfffffffe: not final, so the lock time applies, and not replaceable
     it "gives every input of Bitcoin Cash, which replaces no transaction, the highest sequence under which the lock time applies" $ do
-      built <- expectRight $ buildSendAll bch (mkStdGen 0) (found twoCoins []) [(otherAddr 0, Remainder)] 10 800002
+      built <- expectRight $ buildSendAll bch UnitSatoshi (mkStdGen 0) (found twoCoins []) [(otherAddr 0, Remainder)] 10 800002
       ((.sequence) <$> built.tx.inputs) `shouldBe` [0xfffffffe, 0xfffffffe]
 
     -- Nodes relay a transaction of at most 100000 virtual bytes. 676 P2PKH
@@ -250,7 +250,7 @@ buildSpec =
       build (found [] []) [(otherAddr 0, Remainder)] `shouldBe` Left "There are no coins to send"
 
     it "is refused a fee rate of zero" $
-      buildSendAll btc (mkStdGen 0) (found twoCoins []) [(otherAddr 0, Remainder)] 0 800002
+      buildSendAll btc UnitSatoshi (mkStdGen 0) (found twoCoins []) [(otherAddr 0, Remainder)] 0 800002
         `shouldBe` Left "The fee rate must be at least 1 satoshi per virtual byte"
 
 {- The report on dust coins -}
@@ -389,7 +389,7 @@ signDataSpec =
       inDatabaseE $ do
         pool <- fundedBoth def [50000] [30000]
         spendable <- spendableCoins pool 1
-        tsd <- buildSendAllSignData (mkStdGen 0) pool spendable [(otherAddr 0, Remainder)] 10 800002
+        tsd <- buildSendAllSignData UnitSatoshi (mkStdGen 0) pool spendable [(otherAddr 0, Remainder)] 10 800002
         liftIO $ do
           ((.outpoint) <$> tsd.txSignDataTx.inputs)
             `shouldMatchList` [OutPoint (txHash (fundingWorth [50000])) 0, OutPoint (txHash (segwitFundingWorth [30000])) 0]
@@ -399,7 +399,7 @@ signDataSpec =
       inDatabaseE $ do
         pool <- fundedBoth def [50000] [30000]
         spendable <- spendableCoins pool 1
-        tsd <- buildSendAllSignData (mkStdGen 0) pool spendable [(otherAddr 0, Remainder)] 10 800002
+        tsd <- buildSendAllSignData UnitSatoshi (mkStdGen 0) pool spendable [(otherAddr 0, Remainder)] 10 800002
         liftIO $ do
           tsd.txSignDataInputPaths `shouldMatchList` [legacyPath (Deriv :/ 0 :/ 0), segwitPath (Deriv :/ 0 :/ 0)]
           tsd.txSignDataOutputPaths `shouldBe` []
@@ -413,7 +413,7 @@ signDataSpec =
       inDatabaseE $ do
         pool <- fundedBoth def [50000] [30000]
         ofType <- fetchWalletCoins pool (Just Bip44) [] 1 []
-        tsd <- buildSendAllSignData (mkStdGen 0) pool ofType.coins [(segwitExternalAddr 0, Remainder)] 10 800002
+        tsd <- buildSendAllSignData UnitSatoshi (mkStdGen 0) pool ofType.coins [(segwitExternalAddr 0, Remainder)] 10 800002
         liftIO $ do
           ((.outpoint) <$> tsd.txSignDataTx.inputs) `shouldBe` [OutPoint (txHash (fundingWorth [50000])) 0]
           outputsOf tsd.txSignDataTx `shouldBe` [(segwitExternalAddr 0, 48110)]

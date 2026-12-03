@@ -81,6 +81,7 @@ import Data.Ord (Down (..))
 import Data.Word (Word32, Word64)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Wallet.Amounts (AmountUnit)
 import Haskoin.Wallet.CashTokens (holdsTokens)
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Coin (checkCoinsPaid, coinText)
@@ -241,6 +242,8 @@ uncompressedKeyAddr key = pubKeyAddr $ derivePublicKey (wrapSecKey False key)
 -- carries no path of an input: no coin of a sweep is the wallet's.
 buildSweepSignData ::
   Network ->
+  -- | The unit of the amounts of a refusal
+  AmountUnit ->
   StdGen ->
   SweepCoins ->
   -- | The destinations, with what each gets
@@ -250,7 +253,7 @@ buildSweepSignData ::
   -- | Lock time
   Word32 ->
   Either String TxSignData
-buildSweepSignData net gen found sweepTo feeByte lockTime = do
+buildSweepSignData net unit gen found sweepTo feeByte lockTime = do
   when (null found.coins && not (null found.withTokens)) $
     Left "The only coins in those addresses hold tokens (CashTokens). hw does not handle tokens and never spends such a coin: move them with a wallet that handles the tokens of Bitcoin Cash"
   when (null found.coins) $ Left "There are no coins to sweep in those addresses"
@@ -260,7 +263,7 @@ buildSweepSignData net gen found sweepTo feeByte lockTime = do
   size <- sweepTxSize net found scripts
   let total = sum $ (.value) <$> found.coins
       fee = fromIntegral feeByte * size
-  amounts <- shareAmounts (fromIntegral total) (fromIntegral fee) (outputDustLimit . recipientOutputKind) sweepTo
+  amounts <- shareAmounts unit (fromIntegral total) (fromIntegral fee) (outputDustLimit . recipientOutputKind) sweepTo
   let (shuffledCoins, shuffledOutputs) =
         evalState ((,) <$> randomShuffle found.coins <*> randomShuffle (zip scripts (snd <$> amounts))) gen
       outputs = [TxOut (fromIntegral amount) (encodeSerial script) | (script, amount) <- shuffledOutputs]

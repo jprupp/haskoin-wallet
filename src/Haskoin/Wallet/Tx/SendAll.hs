@@ -40,6 +40,7 @@ import Data.Maybe (mapMaybe)
 import Data.Word (Word32)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Wallet.Amounts (AmountUnit)
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Address (poolPaths)
 import Haskoin.Wallet.Database.Coin (coinParents, coinsSpentBy)
@@ -72,8 +73,8 @@ sendAllFee feeByte coins = spendingFee feeByte (walletSized <$> coins)
 
 -- | The amount of each recipient when the coins pay them and their fee at
 -- the rate: see 'spendingAmounts'
-sendAllAmounts :: Natural -> [Store.Unspent] -> [(Address, Share)] -> Either String [(Address, Natural)]
-sendAllAmounts feeByte coins = spendingAmounts feeByte (walletSized <$> coins)
+sendAllAmounts :: AmountUnit -> Natural -> [Store.Unspent] -> [(Address, Share)] -> Either String [(Address, Natural)]
+sendAllAmounts unit feeByte coins = spendingAmounts unit feeByte (walletSized <$> coins)
 
 {- Building -}
 
@@ -98,13 +99,14 @@ noCoinsToSend = "There are no coins to send"
 -- change, its outputs shuffled (see 'sendAllAmounts'), with the lock time
 -- given (see "Haskoin.Wallet.Tx.LockTime"). A fee rate no transaction can
 -- be built with is refused, and so are more coins than a transaction nodes
--- relay can hold ('checkStandardSize').
-buildSendAll :: Network -> StdGen -> SendAllCoins -> [(Address, Share)] -> Natural -> Word32 -> Either String BuiltTx
-buildSendAll net gen found recipients feeByte lockTime = do
+-- relay can hold ('checkStandardSize'). The amounts of a refusal are in
+-- the unit given.
+buildSendAll :: Network -> AmountUnit -> StdGen -> SendAllCoins -> [(Address, Share)] -> Natural -> Word32 -> Either String BuiltTx
+buildSendAll net unit gen found recipients feeByte lockTime = do
   checkFeeRate feeByte
   when (null found.coins) $ Left noCoinsToSend
   checkStandardSize (coinInput <$> found.coins) (recipientOutputKind . fst <$> recipients)
-  amounts <- sendAllAmounts feeByte found.coins recipients
+  amounts <- sendAllAmounts unit feeByte found.coins recipients
   tx <- withHeader net lockTime <$> (buildAddrTx net ((.outpoint) <$> found.coins) =<< mapM outputText (evalState (randomShuffle amounts) gen))
   inputPaths <- nub <$> mapM coinPath found.coins
   let outputPaths = nub $ mapMaybe ((`Map.lookup` found.recipientPaths) . fst) recipients
@@ -118,9 +120,11 @@ buildSendAll net gen found recipients feeByte lockTime = do
       maybeToEither "A coin to send has no derivation path" $ Map.lookup addr found.coinPaths
 
 -- | The signing data of the transaction sending coins of the pool to
--- the recipients, with the transactions the coins come from
+-- the recipients, with the transactions the coins come from. The amounts
+-- of a refusal are in the unit given.
 buildSendAllSignData ::
   (MonadUnliftIO m) =>
+  AmountUnit ->
   StdGen ->
   Pool ->
   -- | The coins to send
@@ -131,10 +135,10 @@ buildSendAllSignData ::
   -- | Lock time
   Word32 ->
   ExceptT String (DB m) TxSignData
-buildSendAllSignData gen pool coins recipients feeByte lockTime = do
+buildSendAllSignData unit gen pool coins recipients feeByte lockTime = do
   coinPaths <- Map.fromList <$> mapM (coinWithPath pool) coins
   recipientPaths <- poolPaths pool (fst <$> recipients)
-  built <- liftEither $ buildSendAll pool.poolNetwork gen SendAllCoins {coins, coinPaths, recipientPaths} recipients feeByte lockTime
+  built <- liftEither $ buildSendAll pool.poolNetwork unit gen SendAllCoins {coins, coinPaths, recipientPaths} recipients feeByte lockTime
   spentFrom <- coinParents (coinsSpentBy built.tx coins)
   return $ TxSignData built.tx spentFrom built.inputPaths built.outputPaths (Just feeByte) Nothing [] noLabel
 

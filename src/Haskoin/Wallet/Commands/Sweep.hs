@@ -275,7 +275,7 @@ buildSweep cfg store choice opts keySource net poolM = do
   gen <- liftIO initStdGen
   let heightM = if isStale now (Just best.header.timestamp) then Nothing else Just best.height
       (lockTime, buildGen) = lockTimeFor heightM gen
-  tsd <- withLabel opts.label <$> liftEither (buildSweepSignData net buildGen swept sweepTo feeByte lockTime)
+  tsd <- withLabel opts.label <$> liftEither (buildSweepSignData net unit buildGen swept sweepTo feeByte lockTime)
   return
     BuiltSweep
       { builtSweep = tsd,

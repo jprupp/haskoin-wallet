@@ -594,7 +594,7 @@ inOnes =
         -- A fixed amount of the whole coin of 50000 leaves nothing for
         -- the fee of the two outputs, 226 bytes × 10 = 2260
         oneRefused = [fixedTo (otherAddr 0) "0.0005", textOf (otherAddr 1), "--fee-rate", "10"],
-        oneRefusal = "The coins, 50000 satoshis, do not cover the fixed amounts, 50000, and the fee, 2260",
+        oneRefusal = "The coins, 0.00050000 btc, do not cover the fixed amounts, 0.00050000 btc, and the fee, 0.00002260 btc",
         -- The coin of 50000 is sent whole: 48080 for the address
         oneAroundLocked = [textOf (otherAddr 0), "--fee-rate", "10"],
         oneAroundLockedLine = "  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00048080 btc\n"
