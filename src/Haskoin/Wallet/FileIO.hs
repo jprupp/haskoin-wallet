@@ -60,7 +60,13 @@ checkFileToWrite path = do
   when (path == "-") $ throwError "hw writes files only, not the standard output: give a file name in place of -"
   exist <- liftIO $ D.doesPathExist path
   when exist $ throwError $ "Path '" <> path <> "' already exists"
-  liftEitherIO $ first (couldNotWrite path) <$> systemReason (claimPath path >> D.removeFile path)
+  tryFileAt path
+
+-- | Refuse a path where the system refuses a new file, with its reason:
+-- an empty file is made there as the write makes it ('claimPath'), then
+-- removed at once. A directory at the path is refused as one.
+tryFileAt :: (MonadIO m) => FilePath -> ExceptT String m ()
+tryFileAt path = liftEitherIO $ first (couldNotWrite path) <$> systemReason (claimPath path >> D.removeFile path)
 
 {- Failures -}
 

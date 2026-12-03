@@ -239,10 +239,8 @@ hwDataDirectory = D.getAppUserDataDirectory "hw"
 openDataDirectory :: FilePath -> ExceptT String IO FilePath
 openDataDirectory dir = do
   checkDataDirectoryLink dir
-  liftEither . first notCreated =<< liftIO (systemReason (privateDirectory dir))
+  liftEither . first (directoryNotCreated dir) =<< liftIO (systemReason (privateDirectory dir))
   return dir
-  where
-    notCreated reason = "The directory " <> dir <> " could not be created: " <> reason
 
 -- | Refuse a data directory that is a link to nothing, or to something
 -- that is not a directory ('openDataDirectory' says why). Nothing is
@@ -262,6 +260,42 @@ checkDataDirectoryLink dir = do
         else "The directory " <> dir <> " links to " <> target <> ", which does not exist. If it is on a drive, mount the drive and try again."
   where
     notRead reason = "The directory " <> dir <> " could not be read: " <> reason
+
+-- | Refuse a configuration file that is a link to nothing. The file is
+-- on a drive that is not mounted, most often: hw is set up there, and the
+-- user is not told to set it up again, nor does the setup write through
+-- the link. A path the system does not let hw look at is no link here:
+-- what reads or writes the file says why.
+checkConfigLink :: FilePath -> ExceptT String IO ()
+checkConfigLink dir = do
+  let file = configFile dir
+  linked <- liftIO $ either (const False) id <$> systemReason (isSymbolicLink file)
+  exists <- liftIO $ D.doesPathExist file
+  when (linked && not exists) $ do
+    target <- liftIO $ D.getSymbolicLinkTarget file
+    throwError ("The configuration file " <> file <> " links to " <> target <> ", which does not exist. If it is on a drive, mount the drive and try again.")
+
+-- | Refuse, before the first question of the setup, a data directory
+-- where the configuration file could not be written, so that the user
+-- does not answer the questions for nothing. Its links are checked first
+-- ('checkDataDirectoryLink', 'checkConfigLink'). Then what the setup
+-- will write is tried, and removed at once: the file in a directory that
+-- is there ('tryFileAt'), or else the directory itself. A file with the
+-- name of the directory, a home that cannot be written and a directory
+-- with the name of the file are refused so, with the reason of the
+-- system.
+checkSetupCanWrite :: FilePath -> ExceptT String IO ()
+checkSetupCanWrite dir = do
+  checkDataDirectoryLink dir
+  isDirectory <- liftIO $ D.doesDirectoryExist dir
+  if isDirectory
+    then checkConfigLink dir >> tryFileAt (configFile dir)
+    else liftEither . first (directoryNotCreated dir) =<< liftIO (systemReason (D.createDirectory dir >> D.removeDirectory dir))
+
+-- | The refusal of a data directory that could not be created, with the
+-- reason of the system
+directoryNotCreated :: FilePath -> String -> String
+directoryNotCreated dir reason = "The directory " <> dir <> " could not be created: " <> reason
 
 -- | Whether a path is a symbolic link. A path with nothing at it is no
 -- link.
@@ -1159,12 +1193,14 @@ notSetUp :: FilePath -> String
 notSetUp file = "hw is not set up yet: there is no configuration file at " <> file <> ". Run hw without a command to set it up."
 
 -- | The configuration of hw, from ~\/.hw, with its warnings. A ~\/.hw that
--- is a link to nothing is refused first: its drive is not mounted, and
--- the user is not told to set up a wallet they already have.
+-- is a link to nothing is refused first, and so is a configuration file
+-- that is one: its drive is not mounted, and the user is not told to set
+-- up a wallet they already have.
 initConfig :: IO (Either String (Config, [String]))
 initConfig = runExceptT $ do
   dir <- liftIO hwDataDirectory
   checkDataDirectoryLink dir
+  checkConfigLink dir
   readConfig dir
 
 {- Writing the first file -}

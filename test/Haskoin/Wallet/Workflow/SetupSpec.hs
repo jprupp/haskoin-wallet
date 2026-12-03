@@ -19,15 +19,17 @@ import qualified Data.Text as Text
 import qualified Data.Text.IO as Text.IO
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Workflow.TestUtils (seedTwice)
-import System.Directory (createDirectory, createDirectoryLink, doesPathExist)
+import System.Directory (createDirectory, createDirectoryLink, createFileLink, doesPathExist)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
+import System.Posix.Files (setFileMode)
 import Test.Hspec
 import qualified Toml
 
 spec :: Spec
 spec = do
   beforeSetupSpec
+  unwritableSpec
   typedSpec
   serverSpec
   keyboardSpec
@@ -86,6 +88,15 @@ beforeSetupSpec =
         run <- hw home ["showconfig", "--network"] []
         runOut run `shouldBe` "default-network: btc\nRead from " <> Text.pack (configOf home) <> "\n"
 
+    -- The configuration file is on a drive that is not mounted: hw is
+    -- set up, and the setup would refuse the link too
+    it "is refused for the link, not for a missing setup, when the configuration file links to nothing" $
+      withNewHome $ \home -> do
+        createDirectory (home </> ".hw")
+        createFileLink (home </> "drive" </> "config.toml") (configOf home)
+        run <- hw home ["portfolios"] []
+        unwrapped (runErr run) `shouldBe` linkedToNothingIn home
+
     -- The drive of the wallet is not mounted: the wallet is set up, and
     -- must not be set up again
     it "is refused for the link, not for a missing setup, when ~/.hw links to a directory that is not there" $
@@ -94,6 +105,50 @@ beforeSetupSpec =
         run <- hw home ["portfolios"] []
         unwrapped (runErr run)
           `shouldBe` Text.pack ("The directory " <> (home </> ".hw") <> " links to " <> (home </> "drive") <> ", which does not exist. If it is on a drive, mount the drive and try again.")
+
+-- The refusal of a configuration file that links to nothing: the drive
+-- that holds it is not mounted, as for ~/.hw itself
+linkedToNothingIn :: FilePath -> Text
+linkedToNothingIn home =
+  Text.pack ("The configuration file " <> configOf home <> " links to " <> (home </> "drive" </> "config.toml") <> ", which does not exist. If it is on a drive, mount the drive and try again.")
+
+-- | Plain hw in a home where the configuration file could not be written.
+-- The setup says so before its first question, and the user types no
+-- answer for nothing: the answers are typed, and none is read.
+unwritableSpec :: Spec
+unwritableSpec =
+  describe "Plain hw, where the configuration file could not be written" $ do
+    it "is refused before the first question when a directory has the name of the file" $
+      withNewHome $ \home -> do
+        createDirectory (home </> ".hw")
+        createDirectory (configOf home)
+        run <- hw home [] ["", "", "", "", "", ""]
+        (runExit run, runOut run, unwrapped (runErr run))
+          `shouldBe` (ExitFailure 1, "", "The file " <> Text.pack (configOf home) <> " could not be written: is a directory")
+
+    it "is refused before the first question when a file has the name of the directory ~/.hw" $
+      withNewHome $ \home -> do
+        writeFile (home </> ".hw") ""
+        run <- hw home [] ["", "", "", "", "", ""]
+        (runExit run, runOut run, unwrapped (runErr run))
+          `shouldBe` (ExitFailure 1, "", "The directory " <> Text.pack (home </> ".hw") <> " could not be created: file exists")
+
+    -- A home on a disk mounted read-only, or of another owner
+    it "is refused before the first question when ~/.hw cannot be created, and leaves nothing behind" $
+      withNewHome $ \home -> do
+        setFileMode home 0o500
+        run <- hw home [] ["", "", "", "", "", ""]
+        setFileMode home 0o700
+        (runExit run, runOut run, unwrapped (runErr run))
+          `shouldBe` (ExitFailure 1, "", "The directory " <> Text.pack (home </> ".hw") <> " could not be created: permission denied")
+        doesPathExist (home </> ".hw") `shouldReturn` False
+
+    it "is refused before the first question when the file links to nothing, which is named" $
+      withNewHome $ \home -> do
+        createDirectory (home </> ".hw")
+        createFileLink (home </> "drive" </> "config.toml") (configOf home)
+        run <- hw home [] ["", "", "", "", "", ""]
+        (runExit run, runOut run, unwrapped (runErr run)) `shouldBe` (ExitFailure 1, "", linkedToNothingIn home)
 
 {- Typed answers -}
 

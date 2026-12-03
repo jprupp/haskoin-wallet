@@ -129,14 +129,16 @@ needsSetup = do
 -- setup does not open: a database of an earlier hw may be there, and
 -- the command that meets it says what to do.
 --
--- A ~\/.hw that links to a directory that is not there is refused before
--- the first question. Its drive is not mounted, and the answers could
--- not be written.
+-- What the setup cannot write is refused before the first question, so
+-- that the user does not answer for nothing ('checkSetupCanWrite'): a
+-- ~\/.hw that links to a directory that is not there, whose drive is not
+-- mounted, or that cannot be created, and a configuration file that
+-- cannot be written.
 setupMain :: IO ()
 setupMain = do
   dir <- hwDataDirectory
   done <- runExceptT $ do
-    checkDataDirectoryLink dir
+    checkSetupCanWrite dir
     asking <- liftIO (askingHere "The setup")
     choices <- askChoices asking
     file <- writeFirstConfig dir (choiceKeys choices)

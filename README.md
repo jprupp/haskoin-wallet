@@ -10680,7 +10680,15 @@ setting as a comment, as
 `~/.hw` when needed, and it writes nothing else. If you asked for a journal,
 your next command writes it, whatever the command. If you leave the setup, if
 its input ends before the last answer, or if it stops after three answers it
-cannot accept, it writes nothing and `hw` exits with 1.
+cannot accept, it writes nothing and `hw` exits with 1. Before its first
+question, the setup checks that it can create `~/.hw` and write the file
+there. When it cannot, it says why and asks nothing, as for a home on a disk
+mounted read-only:
+
+```console
+$ hw
+The directory /home/you/.hw could not be created: permission denied
+```
 
 **What the setup says at the end.** The setup prints the path of the file it
 wrote and the keys it set, on the standard output. If you asked for a
@@ -11138,6 +11146,9 @@ next to the database. A link moves it all at once.
 >   $ hw portfolios
 >   The directory /home/you/.hw links to /media/you/vault/hw, which does not exist. If it is on a drive, mount the drive and try again.
 >   ```
+>
+>   A link at `~/.hw/config.toml` alone is refused the same way, with
+>   `The configuration file /home/you/.hw/config.toml links to ...`.
 
 ## Shell completion
 
