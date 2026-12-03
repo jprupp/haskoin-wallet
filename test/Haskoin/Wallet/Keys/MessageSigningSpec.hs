@@ -371,6 +371,12 @@ verifySpec =
       verifyMessage btc (externalAddr 0) "invalid signature, not in base64 encoding" "hello"
         `shouldBe` Left "The signature is not in base64"
 
+    -- The 65 bytes of a signature are 88 characters of base64, the last
+    -- one an = sign
+    it "refuses a signature that lost the = at its end, and says that it is missing" $
+      verifyMessage btc (externalAddr 0) (Text.dropEnd 1 helloSignature) "hello"
+        `shouldBe` Left "The signature lacks the = it ends with: copy it whole"
+
     it "refuses a signature that is not 65 bytes" $
       verifyMessage btc (externalAddr 0) (encodeSignature (BS.replicate 64 1)) "hello"
         `shouldBe` Left "The signature must be 65 bytes, not 64"

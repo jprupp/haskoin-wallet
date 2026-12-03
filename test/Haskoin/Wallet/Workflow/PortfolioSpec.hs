@@ -4533,6 +4533,23 @@ verifySpec =
         run <- hw home ["verifymsg", textOf (externalAddr 0), Text.unpack helloSignature, "hello"] []
         runOut run `shouldBe` "The key of " <> externalAddrsText !! 0 <> " signed this message\n"
 
+    -- What a copy from a mail or a chat adds around the two
+    it "is valid when the signature comes with a space before it and a line break after it" $
+      withHome $ \home ->
+        hwJson home ["verifymsg", textOf (externalAddr 0), " " <> Text.unpack helloSignature <> "\n", "hello"] []
+          `shouldReturn` ResponseVerifyMsg "hello" helloSignature (externalAddrsText !! 0) True
+
+    -- A mail breaks a long line, as the 88 characters of a signature
+    it "is valid when the signature is broken over two lines" $
+      withHome $ \home ->
+        hwJson home ["verifymsg", textOf (externalAddr 0), Text.unpack (Text.take 44 helloSignature <> "\n" <> Text.drop 44 helloSignature), "hello"] []
+          `shouldReturn` ResponseVerifyMsg "hello" helloSignature (externalAddrsText !! 0) True
+
+    it "is valid when the address comes with spaces around it" $
+      withHome $ \home ->
+        hwJson home ["verifymsg", " " <> textOf (externalAddr 0) <> " ", Text.unpack helloSignature, "hello"] []
+          `shouldReturn` ResponseVerifyMsg "hello" helloSignature (externalAddrsText !! 0) True
+
     it "is invalid for a changed message, and hw says so and exits with a failure" $
       withHome $ \home -> do
         run <- hw home ["verifymsg", textOf (externalAddr 0), Text.unpack helloSignature, "hello!"] []

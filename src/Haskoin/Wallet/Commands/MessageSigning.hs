@@ -15,6 +15,7 @@ import Control.Monad (unless)
 import Control.Monad.Except (ExceptT (..), throwError)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Data.Bifunctor (first)
+import Data.Char (isSpace)
 import Data.Either (isRight)
 import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty)
@@ -22,6 +23,7 @@ import qualified Data.List.NonEmpty as NonEmpty
 import Data.Maybe (fromMaybe, isJust)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
+import qualified Data.Text as Text
 import Haskoin
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Prompt
@@ -115,7 +117,8 @@ notHeldToSign typed =
 -- on the network it is written for, shown or hidden, so the user gives no
 -- --network (@signerAddress@).
 --
--- A message given as an argument is checked byte for byte. One read from
+-- A message given as an argument is checked byte for byte. The address
+-- and the signature are read without the white space a copy adds. One read from
 -- a file, the --message-file or the block of a --signed-message-file, is
 -- also checked without the carriage returns that the file may have added
 -- to its lines ('lineEndReadings'). The answer holds the message that the
@@ -124,7 +127,10 @@ cmdVerifyMsg :: Config -> VerifyMsg -> IO Response
 cmdVerifyMsg _ opts =
   runResponse $ do
     (address, signature, readings) <- case opts.source of
-      Given address signature message -> (address,signature,) <$> messageReadings message
+      -- A copy from a mail or a chat adds white space around the two, and
+      -- a mail breaks the line of a long signature, as the block of a
+      -- --signed-message-file may (@readSignedMessageBlock@)
+      Given address signature message -> (Text.strip address,Text.filter (not . isSpace) signature,) <$> messageReadings message
       InSignedMessageFile file -> signedMessageFromFile file
     (net, addr) <- liftEither $ signerAddress opts.network address
     signed <- liftEither $ signedReading net addr signature readings

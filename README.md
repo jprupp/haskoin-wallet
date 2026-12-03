@@ -9195,6 +9195,11 @@ object that has `address`, `message` and `signature`.
 `--message-file` reads the message as [`signmsg --message-file`](#hw-signmsg)
 does: the text of the file, without the line break that ends the file.
 
+`ADDRESS` and `SIGNATURE` are read without the spaces and line breaks that a
+copy from a mail or a chat adds, around them or inside the signature. A
+signature that lost the `=` it ends with is refused, and the message says
+that the `=` is missing.
+
 **A file may come with the line ends of Windows.** A mail program or an
 editor writes them when it saves the file. Each line of the message then ends
 with a carriage return that the signer did not write, and the signature is

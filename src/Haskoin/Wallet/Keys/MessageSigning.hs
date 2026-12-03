@@ -15,11 +15,13 @@ import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Base64 as B64
 import Data.Char (isSpace)
+import Data.Either (isRight)
 import Data.List (find, intercalate)
 import Data.List.NonEmpty (NonEmpty)
 import qualified Data.List.NonEmpty as NonEmpty
 import Data.Maybe (catMaybes, fromMaybe)
 import qualified Data.Serialize as S
+import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8, encodeUtf8)
@@ -155,13 +157,24 @@ signedReading :: Network -> Address -> Text -> NonEmpty Text -> Either String (M
 signedReading net addr signature readings =
   fmap fst . find snd . NonEmpty.zip readings <$> traverse (verifyMessage net addr signature) readings
 
--- | The header byte, r and s of a signature written in base64: 65 bytes
+-- | The header byte, r and s of a signature written in base64: 65 bytes.
+-- Base64 writes groups of four characters, and fills the last one up
+-- with = signs. A copy of a signature may lose them, and the refusal then
+-- names them. The signature is not read without them, as Bitcoin Core
+-- does not read it.
 decodeSignature :: Text -> Either String (Word8, BS.ByteString, BS.ByteString)
 decodeSignature signature = do
-  bytes <- either (const $ Left "The signature is not in base64") Right $ B64.decode (encodeUtf8 signature)
+  bytes <- case B64.decode (encodeUtf8 signature) of
+    Right bytes -> Right bytes
+    Left _
+      | not (Text.null padding) && isRight (B64.decode (encodeUtf8 (signature <> padding))) ->
+          Left ("The signature lacks the " <> cs padding <> " it ends with: copy it whole")
+      | otherwise -> Left "The signature is not in base64"
   case BS.uncons bytes of
     Just (header, rs) | BS.length rs == 64 -> Right (header, BS.take 32 rs, BS.drop 32 rs)
     _ -> Left $ "The signature must be 65 bytes, not " <> show (BS.length bytes)
+  where
+    padding = Text.replicate ((4 - Text.length signature `mod` 4) `mod` 4) "="
 
 -- | What the header byte of a signature says of the key: whether it is
 -- compressed, and the recovery id. The bytes 27 to 30 are the ids 0 to 3 of
