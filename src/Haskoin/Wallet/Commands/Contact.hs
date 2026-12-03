@@ -191,9 +191,12 @@ cmdNewContact cfg opts =
           <> cs (maybe (pathText (addrPath row)) poolPathText (addrPoolPath net row))
           <> " of "
           <> cs (portfolioText portfolio)
-          <> ". The address book is for the addresses of others. To label it, run: hw label "
-          <> cs address
-          <> " LABEL"
+          <> ". The address book is for the addresses of others. "
+          -- A change address takes no label, so label would refuse it
+          <> ( if dBAddressInternal row
+                 then "A change address takes tags, and no label. To tag it, run: hw tag " <> cs address <> " TAG"
+                 else "To label it, run: hw label " <> cs address <> " LABEL"
+             )
     addContact net addr (fromMaybe "" opts.label)
     lift $ tagContact net address opts.tags
     contactAnswer net address

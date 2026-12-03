@@ -210,6 +210,14 @@ newContactSpec =
         (errorOf <$> hwJson home ["newcontact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Me"] [])
           `shouldReturn` Right "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj is an address of the wallet: bip44/0/0 of portfolio0 of wallet0. The address book is for the addresses of others. To label it, run: hw label 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj LABEL"
 
+    -- The payment leaves its change at the first change address, which
+    -- takes tags and no label
+    it "refuses a change address of the wallet, and gives the command that tags it" $
+      withChain paidChain $ \home _ -> do
+        _ <- paymentSigned home
+        (errorOf <$> hwJson home ["newcontact", "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", "Me"] [])
+          `shouldReturn` Right "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn is an address of the wallet: bip44/1/0 of portfolio0 of wallet0. The address book is for the addresses of others. A change address takes tags, and no label. To tag it, run: hw tag 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn TAG"
+
     it "shows the address in one piece, then in fours, with its network" $
       withHome $ \home -> do
         shown <- Text.lines . runOut <$> hw home ["newcontact", alice, "Alice", "--tag", "friends"] []
