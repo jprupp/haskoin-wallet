@@ -3776,6 +3776,34 @@ nextStepsSpec = do
 
   -- The step names the wallet always: the active portfolio may be of
   -- another one
+  -- A file comes from another computer at any stage: the step is the
+  -- one that stage needs. txHeldPending has the nosigHash 00…07.
+  describe "The next steps after importtx" $ do
+    let imported info = renderedLines <$> nextStepsPrinter (CommandImportTx "payment.psbt") (ResponseTx mainPlace info Nothing)
+
+    it "are to sign a payment not signed with the mnemonic, by its short id" $
+      imported (txHeldPending spendSummary)
+        `shouldBe` Just ["Next, sign it:", "  hw signtx 00000000"]
+
+    -- paymentSummary spends no coin of the portfolio, as a sweep to it does
+    it "are to sign a sweep not signed with the private keys of its coins" $
+      imported (txHeldPending paymentSummary)
+        `shouldBe` Just ["Next, sign it with the private keys of the coins:", "  hw signsweep 00000000"]
+
+    it "are to send a signed transaction, by the short id of its txid" $
+      imported (TxInfo spendSummary (Pending (PendingStatus a1075db5First (Just b2d4f6a8Txid) False False (Just seenTime) [])) "" Map.empty Map.empty noTxTags Map.empty)
+        `shouldBe` Just ["Next, send it to the network:", "  hw broadcast b2d4f6a8"]
+
+    it "are none for a transaction sent already" $
+      imported (TxInfo spendSummary (Pending (PendingStatus a1075db5First (Just b2d4f6a8Txid) True False (Just seenTime) [])) "" Map.empty Map.empty noTxTags Map.empty)
+        `shouldBe` Nothing
+
+    -- The view of the transaction says that it is in conflict, and
+    -- broadcast would refuse it
+    it "are none for a transaction in conflict" $
+      imported (TxInfo spendSummary (Pending (PendingStatus a1075db5First (Just b2d4f6a8Txid) False True (Just seenTime) [])) "" Map.empty Map.empty noTxTags Map.empty)
+        `shouldBe` Nothing
+
   describe "The next steps after a command that created a portfolio" $ do
     let existing = CommandNewPortfolio (NewPortfolio True False Nothing False Nothing Nothing False False)
         secondView = wholePortfolioView {viewRef = PortfolioRef 0 1, viewActive = False}

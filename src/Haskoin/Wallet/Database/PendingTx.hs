@@ -1494,11 +1494,6 @@ reachedPool pool completed = do
   liftEither $ checkOutputReach (heldPoolOf (snd <$> accounts)) completed
   return (Just pool, completed)
 
--- | Whether the portfolio of a summary pays the transaction: it spends a
--- coin of its own
-paysFrom :: TxSummary -> Bool
-paysFrom = not . Map.null . summaryMyInputs
-
 -- | The transaction as the pool sees it, when it involves the pool: its
 -- signing data with the paths of the pool's addresses filled in
 -- ('withWalletPaths'), and its summary. Nothing when the pool has no

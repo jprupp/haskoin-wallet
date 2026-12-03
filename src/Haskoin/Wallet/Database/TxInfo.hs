@@ -170,6 +170,12 @@ data TxSummary = TxSummary
   }
   deriving (Eq, Show)
 
+-- | Whether the portfolio of a summary pays the transaction: it spends a
+-- coin of its own. One that spends none and is still to sign is a sweep,
+-- which the private keys of its coins sign, and not the mnemonic.
+paysFrom :: TxSummary -> Bool
+paysFrom = not . Map.null . summaryMyInputs
+
 -- | The fee rate the transaction pays: its fee over its size. Every view
 -- states it this way ('paidRate'). The summary does not keep it, since it
 -- keeps the two it comes from.

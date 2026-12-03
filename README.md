@@ -7772,6 +7772,11 @@ transactions of a portfolio. When the wallet already holds the transaction,
 the file takes its place, as when an offline computer returns it signed. The
 wallet keeps its own labels.
 
+Below the transaction, `importtx` gives the next step: `hw signtx ID` for a
+payment not signed, `hw signsweep ID` for a sweep not signed, and
+`hw broadcast ID` for a signed transaction. A transaction sent already, or in
+conflict, has no next step.
+
 A file that brings nothing new changes nothing, and is no error: the file of
 the version that the wallet holds, or the unsigned file of a transaction that
 the wallet holds signed. `importtx` then says so before it shows the

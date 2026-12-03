@@ -35,8 +35,8 @@ import Numeric.Natural (Natural)
 import Prettyprinter (Doc, indent, pretty, vcat)
 
 -- | What the user does next after a command of a payment or a sweep,
--- send, sendall, preparetx, preparesendall, preparesweep, signtx,
--- signsweep, broadcast, importwallet or sync, or after a command that
+-- send, sendall, preparetx, preparesendall, preparesweep, importtx,
+-- signtx, signsweep, broadcast, importwallet or sync, or after a command that
 -- created a portfolio that is not the active one, below its answer. In the pretty output only: a
 -- script reading the JSON answer knows its next step
 -- ('nextStepsPrinter').
@@ -93,6 +93,7 @@ nextStepsPrinter cmd res =
     (CommandPrepareSweep opts, ResponseSweep Nothing _ _ _ _ _)
       | Just file <- opts.output ->
           stepsPrinter [("Next, sign its file with the private keys of the coins", hwLine "signsweep" ([optionWord "--input", fileWord file] <> keysArgs opts.keys))]
+    (CommandImportTx _, ResponseTx _ info _) -> afterImporting info
     (CommandSignTx signing, ResponseTx _ info _) -> afterSigning signing info
     (CommandSignSweep signing _ _, ResponseTx _ info _) -> afterSigning signing info
     (CommandSignSweep signing _ _, ResponseOutsideTx _ info) -> afterSigning signing info
@@ -157,6 +158,19 @@ nextStepsPrinter cmd res =
       | Just file <- signing.output <|> signing.input =
           stepsPrinter [("Next, send its file from the online computer", hwLine "broadcast" [optionWord "--input", fileWord file])]
       | otherwise = Nothing
+    -- A file comes from another computer at any stage, and the stage
+    -- gives the step. A transaction that spends no coin of the wallet is
+    -- a sweep, which the private keys of its coins sign. One sent or in
+    -- conflict needs nothing more here.
+    afterImporting info = case txInfoStatus info of
+      Pending status
+        | pendingOnline status || pendingConflicted status -> Nothing
+        | isJust (pendingTxid status) -> stepsPrinter [("Next, send it to the network", hwLine "broadcast" [pendingHashWord shown])]
+        | paysFrom (txInfoSummary info) -> stepsPrinter [("Next, sign it", hwLine "signtx" [pendingHashWord shown])]
+        | otherwise -> stepsPrinter [("Next, sign it with the private keys of the coins", hwLine "signsweep" [pendingHashWord shown])]
+        where
+          shown = shortHashText (pendingShownHash status)
+      OnChain _ -> Nothing
     -- What a sync found wrong with pending transactions, and what to do
     -- about each: those in conflict, and those the store did not publish
     troubleSteps results =
