@@ -932,16 +932,24 @@ $ hw show a1075db5
   Short id : a1075db5
   Time     : 14 Nov 2023 23:13:20 CET
   Fee      : 0.00001000 btc, 4.4 sat/vB
+  Lock time: block 800002
   From     : 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  0.00050000 btc  bip44/0/0
   To       : 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo  0.00040000 btc  bip44/0/0 of portfolio1
   Change   : 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn  0.00009000 btc  bip44/1/0
+
+14 Nov 2023 23:13  Incoming     +0.00040000 btc  2 confirmations
+  Portfolio: portfolio1, not the active portfolio0
+  ...
+  From     : 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  0.00050000 btc  bip44/0/0 of portfolio0
+  To       : 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo  0.00040000 btc  bip44/0/0 of portfolio1
 ```
 
-The second is an answer about another portfolio than the active one. Every
-path in the answer then names its portfolio, even a path of the active
-portfolio. Such a view holds paths of two portfolios, so a path alone could
-mean either. Here `portfolio1` is active, and the same payment is still shown
-as `portfolio0` sees it:
+`show` gives the view of each portfolio that the payment concerns, the view of
+the portfolio that pays first. The second view above is the second case: a
+view of another portfolio than the active one. Every path in such a view names
+its portfolio, even a path of the active portfolio. Such a view holds paths of
+two portfolios, so a path alone could mean either. Here `portfolio1` is
+active, and the view of `portfolio0` still comes first:
 
 ```console
 $ hw show a1075db5
@@ -951,6 +959,12 @@ $ hw show a1075db5
   From     : 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  0.00050000 btc  bip44/0/0 of portfolio0
   To       : 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo  0.00040000 btc  bip44/0/0 of portfolio1
   Change   : 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn  0.00009000 btc  bip44/1/0 of portfolio0
+
+14 Nov 2023 23:13  Incoming     +0.00040000 btc  2 confirmations
+  Portfolio: portfolio1
+  ...
+  From     : 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  0.00050000 btc  bip44/0/0 of portfolio0
+  To       : 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo  0.00040000 btc  bip44/0/0
 ```
 
 An address of another portfolio is blue on a terminal, like every address of
