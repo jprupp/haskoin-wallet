@@ -565,6 +565,11 @@ spec = do
     it "says that a command takes no argument" $
       parsedLine ["txs", "foo"] `shouldBe` Left "\"foo\" is one argument too many: hw txs takes no argument"
 
+    -- The label is rent, and from is left over
+    it "says how to give an option a value of several words, to a command that takes no argument" $
+      parsedLine ["receive", "--label", "rent", "from", "Bob"]
+        `shouldBe` Left "\"from\" is one argument too many: hw receive takes no argument. If it belongs to the value of --label, put that value between quotes"
+
     it "names the option that stands for an argument typed after it" $ do
       parsedLine ["switch", "--portfolio", "2", "1"] `shouldBe` Left "\"1\" is one argument too many: --portfolio takes the place of PORTFOLIO"
       parsedLine ["signmsg", "bip84/0/0", "--message-file", "note.txt", "I agree"] `shouldBe` Left "\"I agree\" is one argument too many: --message-file takes the place of MESSAGE"

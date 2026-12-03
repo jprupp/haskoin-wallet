@@ -103,8 +103,10 @@ data Refusal
 
 -- | Why an argument is one too many
 data Excess
-  = -- | The command, named as the user calls it, takes no argument
-    NoArgumentTaken String
+  = -- | The command, named as the user calls it, takes no argument. The
+    -- word may come right after the value of an option, as from in
+    -- --label rent from Bob: that option is then held.
+    NoArgumentTaken String (Maybe String)
   | -- | An option typed takes the place of these arguments
     ReplacedBy String [String]
   | -- | The command got every argument it takes
@@ -134,7 +136,8 @@ refusalSentence = \case
   where
     quoted word = "\"" <> word <> "\""
     excessText = \case
-      NoArgumentTaken owner -> ": " <> owner <> " takes no argument"
+      NoArgumentTaken owner valueBefore ->
+        ": " <> owner <> " takes no argument" <> maybe "" (\option -> ". If it belongs to the value of " <> option <> ", put that value between quotes") valueBefore
       ReplacedBy option arguments -> ": " <> option <> " takes the place of " <> listed arguments
       EveryArgumentGiven -> ". A value of several words goes between quotes"
     argumentsNamed [one] = "argument " <> one
@@ -164,7 +167,7 @@ refusalOf program command args said
   | otherwise = case said of
       UnexpectedOption word -> optionRefusal word
       UnexpectedArgument word
-        | isJust command -> TooManyArguments word excess
+        | isJust command -> TooManyArguments word (excess word)
         | otherwise -> NoSuchCommand program.name word (commandSuggestions word)
       LacksValue word -> valueRefusal word
       Missing text -> AsParserSays text
@@ -201,7 +204,6 @@ refusalOf program command args said
         -- The parser names what is left of letters typed as one word:
         -- -t for -vt, and -ello for -hello, whose -h it reads. The word
         -- typed is the one that ends as it does.
-        beforeDashes = takeWhile (/= "--") args
         typedWord
           | word `elem` beforeDashes = word
           | otherwise = fromMaybe word (find (\w -> isLetterGroup w && drop 1 word `isSuffixOf` w) beforeDashes)
@@ -247,10 +249,23 @@ refusalOf program command args said
 
     -- An argument the command cannot place: it takes none, or an option
     -- typed stands for the argument, or it has them all
-    excess
-      | null (filter isArgument commandItems) = NoArgumentTaken owner
+    excess word
+      | null (filter isArgument commandItems) = NoArgumentTaken owner (optionOfValueBefore word)
       | ((option, closed) : _) <- [(nameText t.name, closed) | t <- typed, Just i <- [t.item], closed@(_ : _) <- [closedBy i]] = ReplacedBy option closed
       | otherwise = EveryArgumentGiven
+
+    -- The option whose value comes right before the word, when that value
+    -- is a word of its own: --label for from in --label rent from
+    optionOfValueBefore word =
+      listToMaybe
+        [ nameText name
+          | (typedOption, _, next) <- zip3 beforeDashes (drop 1 beforeDashes) (drop 2 beforeDashes),
+            next == word,
+            Just name <- [optionName typedOption],
+            typedOption == nameText name,
+            any (isJust . (.valueName)) (find (named name) scopeItems)
+        ]
+    beforeDashes = takeWhile (/= "--") args
 
     -- The arguments that an option takes the place of, by their names
     closedBy item = [v | a <- nub (filter isArgument commandItems), excludes usage a item, Just v <- [a.valueName]]
