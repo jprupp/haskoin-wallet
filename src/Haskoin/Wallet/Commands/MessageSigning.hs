@@ -7,7 +7,7 @@
 -- the wallet, and the check of a signed message, whoever signed it
 -- ("Haskoin.Wallet.Keys.MessageSigning"). verifymsg needs no wallet.
 --
--- NoFieldSelectors: the fields of t'CheckedMessage' are named as the
+-- NoFieldSelectors: the fields of @CheckedMessage@ are named as the
 -- variables of the commands, and are read with a dot.
 module Haskoin.Wallet.Commands.MessageSigning
   ( cmdSignMsg,

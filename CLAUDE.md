@@ -236,6 +236,6 @@ Read a file before any work on what its line names.
 - A link in a Haddock comment: `'name'` when the module imports or exports the
   name, `'Module.name'` for an exported name of another module, `@name@` otherwise.
 - A type named like its constructor is `t'Name'`, read after a space only: write
-  `(the type t'Name')`. A type of another module is `t'Module.Name'`.
+  `(the type t'Name')`. In another module: `t'Module.Name'`. Private: `@Name@`.
 - In a Haddock comment, a slash is `\/` and a capitalized word in double quotes
   is `\"Total\"`: `/a/` is italics, and `"Total"` a link to a module.
