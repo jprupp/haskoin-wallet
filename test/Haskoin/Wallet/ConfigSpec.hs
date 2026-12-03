@@ -261,6 +261,24 @@ keySpec =
       decodeConfig "unit = \"sat\ngap = 30\n"
         `shouldBe` Left "at line 1, column 12: lexical error: unexpected end-of-line. A closing quote is missing."
 
+    -- TOML also takes a text in single quotes. The line ends at its
+    -- eleventh character, inside the text.
+    it "cannot be a text in single quotes without its closing quote, and the refusal says the quote is missing" $
+      decodeConfig "unit = 'sat\ngap = 30\n"
+        `shouldBe` Left "at line 1, column 12: lexical error: unexpected end-of-line. A closing quote is missing."
+
+    -- The quote after the backslash is a character of the text, so the
+    -- text of 14 characters has no closing quote
+    it "cannot be a text whose last quote follows a backslash, and the refusal says the quote is missing" $
+      decodeConfig "unit = \"sa\\\"t\n"
+        `shouldBe` Left "at line 1, column 14: lexical error: unexpected end-of-line. A closing quote is missing."
+
+    -- The key has no value. The quote is in the comment, where it opens
+    -- no text.
+    it "gets no hint about a quote for a quote in a comment, on a line whose key has no value" $
+      decodeConfig "gap = # say \"hi\n"
+        `shouldBe` Left "at line 1, column 16: parse error: unexpected end-of-line"
+
     it "is told apart from a key hw does not know, which is left aside and named" $
       configOfText "gap = 30\ngaps = 5\n" `shouldBe` Right (def {configGap = 30}, ["gaps"])
 

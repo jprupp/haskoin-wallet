@@ -95,11 +95,11 @@ readToml text = do
     -- The parser then finds a word where a value goes, and calls it a
     -- bare key. True or False with a capital, which TOML reads as such a
     -- word too. A text without its closing quote, which runs to the end
-    -- of the line.
+    -- of the line ('endsInText').
     syntaxHint place
       | afterEquals place && Text.toLower (wordAt place) `elem` ["true", "false"] = ". Write true or false in small letters."
       | afterEquals place && startsWord place = ". A text goes in quotes, as in \"btc\"."
-      | atEndOfLine place && odd (Text.count "\"" (beforeOnLine place)) = ". A closing quote is missing."
+      | atEndOfLine place && endsInText (lineAt place) = ". A closing quote is missing."
       | otherwise = ""
     afterEquals place = "=" `Text.isSuffixOf` Text.stripEnd (beforeOnLine place)
     beforeOnLine place = Text.take (posColumn place - 1) (lineAt place)
@@ -114,6 +114,25 @@ readToml text = do
       TableExpr ((place, _) :| _) -> Just place
       ArrayTableExpr ((place, _) :| _) -> Just place
       KeyValExpr _ _ -> Nothing
+
+
+-- | Whether a line of TOML ends inside a text: a quote opened it, double
+-- or single, and none closed it. A quote in a comment opens nothing, and
+-- neither does one after a backslash in a text in double quotes, which
+-- is a quote of the text itself.
+endsInText :: Text -> Bool
+endsInText = outside . Text.unpack
+  where
+    outside [] = False
+    outside (c : rest)
+      | c == '#' = False
+      | c == '"' || c == '\'' = inside c rest
+      | otherwise = outside rest
+    inside _ [] = True
+    inside '"' ('\\' : _ : rest) = inside '"' rest
+    inside quote (c : rest)
+      | c == quote = outside rest
+      | otherwise = inside quote rest
 
 -- | A problem of a file, with the line it is at, as in "at line 12: the
 -- key ..."
