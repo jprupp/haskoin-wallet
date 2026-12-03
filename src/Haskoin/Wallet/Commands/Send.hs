@@ -16,7 +16,7 @@ module Haskoin.Wallet.Commands.Send
   )
 where
 
-import Control.Monad (forM_, unless, when)
+import Control.Monad (unless, when)
 import Control.Monad.Except (ExceptT (..), catchError, runExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
@@ -126,10 +126,6 @@ sendTxRead cfg storeOn choice yes givenM (TxFileRead (TxFile netM tsd _ _) _) = 
   -- refused, as the pending transaction named by its hash is
   heldM <- lookupPendingTx (nosigHash (txSignDataTx tsd))
   _ <- shownAmong cfg "The transaction" id (maybeToList named <> [held.pendingTxPool.poolNetwork | Just held <- [heldM]])
-  -- A transaction in conflict is refused before any call to the store,
-  -- which would take it and wait for a node that never announces it
-  forM_ heldM $ \held ->
-    when held.pendingTxConflicted $ throwError (inConflict (shortIdText (shortIdOf (txHash (txSignDataTx tsd)))))
   activeM <- lift activePortfolioId
   sent <- sendSigned cfg storeOn beforeSending activeM named tsd
   case sent of
@@ -146,16 +142,6 @@ sendTxRead cfg storeOn choice yes givenM (TxFileRead (TxFile netM tsd _ _) _) = 
         liftIO $ renderOn stderr =<< txAnswerDoc naming net seenM choice info
         confirmed <- askYes terminal (ScriptOption "--yes") "Send this transaction to the network? This cannot be undone."
         unless confirmed $ throwError "The transaction was not sent"
-
--- | The refusal to send a pending transaction in conflict, named by its
--- short id: a coin it spends was spent by another transaction, as the
--- last sync found, so no node will take it
-inConflict :: String -> String
-inConflict short =
-  "The transaction "
-    <> short
-    <> " is in conflict: a coin it spends was spent by another transaction, or is gone. It can no longer be sent: delete it with deletetx "
-    <> short
 
 -- | Sync the portfolios that a transaction just sent touches, on its
 -- network ('touchedPools'): the last step of every command that sends.

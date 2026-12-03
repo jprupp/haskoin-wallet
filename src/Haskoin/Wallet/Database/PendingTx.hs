@@ -1327,6 +1327,11 @@ sendPending storeOn beforeSending named = do
   -- A replacement may no longer replace anything: a transaction it
   -- replaces confirmed
   replaced <- replacedBy pool held.pendingTxData
+  -- A transaction in conflict is refused before any call to the store,
+  -- which would take it and wait for a node that never announces it. A
+  -- replacement whose transaction confirmed is in conflict too, and
+  -- replacedBy said so in more precise words already.
+  when held.pendingTxConflicted $ throwError (conflictRefusal (shortHashText (txHash signedTx)))
   beforeSending net (Just place) =<< pendingSummary held
   -- The summary as it will read once sent, made before anything leaves
   summary <- pendingSummary held {pendingTxOnline = True}
@@ -1342,6 +1347,16 @@ sendPending storeOn beforeSending named = do
   lift $ forM_ replaced.replacedRows $ \p -> retirePendingTx p (txHash (txSignDataTx p.pendingTxData))
   void $ lift $ dropRawTxsWithoutCoins [txHash (txSignDataTx p.pendingTxData) | p <- replaced.replacedRows]
   return (place, summary)
+
+-- | The refusal to send a pending transaction in conflict, named by its
+-- short id: a coin it spends was spent by another transaction, as the
+-- last sync found, so no node will take it
+conflictRefusal :: String -> String
+conflictRefusal short =
+  "The transaction "
+    <> short
+    <> " is in conflict: a coin it spends was spent by another transaction, or is gone. It can no longer be sent: delete it with deletetx "
+    <> short
 
 -- | The pool of a transaction to sign, show or import, and its signing
 -- data with the paths of that pool's addresses it leaves out, as
