@@ -7873,10 +7873,11 @@ savings  green  1 address, locks its coins
 ```
 
 **The word.** A tag is one word, made of the letters `a` to `z`, digits, `-`
-and `_`, with 32 characters at most. Capital letters are taken as small ones,
-so `Kyc` and `kyc` are one tag. Spaces, accents and other signs are refused.
-An address or a transaction can have several tags. A tag exists from the
-first time you use it. You do not create it first.
+and `_`. It starts with a letter or a digit, and has 32 characters at most.
+Capital letters are taken as small ones, so `Kyc` and `kyc` are one tag.
+Spaces, accents and other signs are refused. An address or a transaction can
+have several tags. A tag exists from the first time you use it. You do not
+create it first.
 
 **What to tag.** The first word names it, and [`label`](#hw-label) takes the
 same first word. `tag` tells what a word is by its place, not by its shape.
@@ -8260,8 +8261,9 @@ Renamed the tag kyc to verified
 ```
 
 The new name follows [the rules of a tag](#tags-on-addresses-and-transactions):
-one word, made of the letters `a` to `z`, digits, `-` and `_`, with 32
-characters at most. Capital letters are taken as small ones.
+one word, made of the letters `a` to `z`, digits, `-` and `_`. It starts with a
+letter or a digit, and has 32 characters at most. Capital letters are taken as
+small ones.
 
 **Merging two tags.** `renametag` refuses a name that another tag has
 already, and names the option that merges the two:

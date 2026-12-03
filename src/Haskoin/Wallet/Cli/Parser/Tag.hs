@@ -49,11 +49,11 @@ names what to tag, and the tags follow. The tags that are there already stay:
   hw tag TXID rent               tag a transaction, by its txid, or its
                                  nosigHash while pending
 
-A tag is one word, made of the letters a to z, digits, - and _, with 32
-characters at most. Capital letters are taken as small ones, so Kyc and kyc
-are one tag. Spaces, accents and other signs are refused. An address or a
-transaction can have several tags. A tag exists from the first time you use
-it. You do not create it first.
+A tag is one word, made of the letters a to z, digits, - and _. It starts with
+a letter or a digit, and has 32 characters at most. Capital letters are taken
+as small ones, so Kyc and kyc are one tag. Spaces, accents and other signs
+are refused. An address or a transaction can have several tags. A tag exists
+from the first time you use it. You do not create it first.
 
 The first word is an address of the wallet, a path with the type of its
 account, such as bip84/0/3, or a transaction, in full or by its short id.
@@ -300,8 +300,8 @@ how many addresses, transactions and contacts have it.
   hw renametag saving savings --merge    saving and savings become one tag
 
 The new name follows the rules of a tag, as `tag` gives them: one word, made
-of the letters a to z, digits, - and _, with 32 characters at most. Capital
-letters are taken as small ones.
+of the letters a to z, digits, - and _. It starts with a letter or a digit,
+and has 32 characters at most. Capital letters are taken as small ones.
 
 renametag refuses a name that another tag has already. With --merge, it merges
 the two tags instead. Everything that had the first tag then has the second
