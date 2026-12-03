@@ -350,10 +350,17 @@ verifySpec =
       verifyMessage btc (testAddress "3FF7dY9XAGQRzjgt7WBXxJz6scmFaFec3C") helloSignature "hello" `shouldBe` Right True
 
     -- A coin sent to that script on Bitcoin Cash is spent without a
-    -- signature, so it is no address of the key there
-    it "finds the signature invalid for the P2SH-P2WPKH script of its key on Bitcoin Cash, which has no SegWit" $
+    -- signature, so it is no address of the key there, nor of any key:
+    -- the check is refused, as for an address of a script on Bitcoin
+    it "refuses the P2SH-P2WPKH script of its key on Bitcoin Cash, which has no SegWit" $
       fmap (\addr -> verifyMessage bch addr helloSignature "hello") (textToAddr bch "bitcoincash:pz22hddjhv6wkx0pcdtsnyprq7txj8gv4cldpskuv0")
-        `shouldBe` Just (Right False)
+        `shouldBe` Just (Left "The address is not a P2PKH address: Bitcoin Cash has no SegWit, so a message can only be signed from a P2PKH address there")
+
+    -- 3FF7dY9XAGQRzjgt7WBXxJz6scmFaFec3C is the same script in the legacy
+    -- form, which Bitcoin Cash reads too
+    it "refuses the legacy text of that script read on Bitcoin Cash" $
+      verifyMessage bch (testAddress "3FF7dY9XAGQRzjgt7WBXxJz6scmFaFec3C") helloSignature "hello"
+        `shouldBe` Left "The address is not a P2PKH address: Bitcoin Cash has no SegWit, so a message can only be signed from a P2PKH address there"
 
     it "refuses an address that is not of one key" $
       -- The Taproot example of BIP 350

@@ -138,7 +138,8 @@ signature that signmsg or another wallet made. The address can be anyone's:
 a P2PKH address, which starts with 1, or a SegWit address of one key, native
 or wrapped, which starts with bc1q or 3. A signature from a SegWit address
 is valid when its key gives the address, whatever header byte the wallet
-that signed chose.
+that signed chose. Bitcoin Cash has no SegWit, so there the address must be
+a P2PKH address.
 
 verifymsg needs no --network. hw finds the network from the address itself,
 among all the networks, those it hides too: the check reads nothing of the

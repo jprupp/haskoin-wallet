@@ -9153,7 +9153,8 @@ signature from a SegWit address.
 
 Checks that the key of an address signed a message. The signature can come
 from `hw` or from another wallet, and the address can be any P2PKH address, or
-any SegWit address of one key. `verifymsg` takes every header byte of
+any SegWit address of one key. Bitcoin Cash has no SegWit, so there the
+address must be a P2PKH address. `verifymsg` takes every header byte of
 [BIP 137], 27 to 42, whichever the wallet that signed chose. Some wallets read
 other header bytes too. So for a P2PKH address, another wallet may find valid
 a signature that `hw` does not, or the other way around.

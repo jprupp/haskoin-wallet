@@ -102,7 +102,10 @@ encodeSignature = decodeUtf8 . B64.encode
 -- | Whether the key of the address signed the message, from the signature in
 -- base64 as signmsg writes it. The check is refused (Left) when the address
 -- is not one of a single key, P2PKH, P2WPKH or P2SH-P2WPKH, the kinds the
--- format signs from, or when the signature does not decode to 65 bytes.
+-- format signs from, or when the signature does not decode to 65 bytes. On
+-- a network without SegWit, Bitcoin Cash, only a P2PKH address is one of a
+-- key: a script address there is refused, since what it holds is spent
+-- without the signature of any key it could be checked against.
 -- The header byte is read as BIP 137 writes it, for every kind of address
 -- ('keyHeader'): the signature recovers a public key, compressed or not
 -- as the byte says, and the address must be one of that key. For a SegWit
@@ -120,8 +123,11 @@ encodeSignature = decodeUtf8 . B64.encode
 -- does, so that a signature reads the same from every address of a key.
 verifyMessage :: Network -> Address -> Text -> Text -> Either String Bool
 verifyMessage net addr signature message = do
-  unless (isPubKeyAddress addr || isWitnessPubKeyAddress addr || isScriptAddress addr) $
-    Left "The address is not a P2PKH or a SegWit address of one key: a message can only be signed from one"
+  unless (isPubKeyAddress addr || net.segWit && (isWitnessPubKeyAddress addr || isScriptAddress addr)) $
+    Left $
+      if net.segWit
+        then "The address is not a P2PKH or a SegWit address of one key: a message can only be signed from one"
+        else "The address is not a P2PKH address: Bitcoin Cash has no SegWit, so a message can only be signed from a P2PKH address there"
   (header, r, s) <- decodeSignature signature
   return $ case keyHeader header of
     Nothing -> False
