@@ -10427,7 +10427,9 @@ them.
 Anyone who handles the file can change its labels. So `hw` shows a label with
 its control characters written out, such as `\x1b` for an escape or `\n` for
 a line break. A label then cannot rewrite what the screen shows, such as a
-recipient.
+recipient. With `--json`, the answer writes the same characters as JSON
+escapes, such as `\u001b` and `\u202e`, which a script reads as the label
+itself.
 
 The file names each key by the fingerprint of the mnemonic and by the full
 path of the key. A hardware wallet needs both to find its own keys. `hw`

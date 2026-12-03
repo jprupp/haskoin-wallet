@@ -7,7 +7,7 @@ module Haskoin.Wallet.UtilSpec (spec) where
 
 import Control.Monad.Except (runExceptT)
 import Control.Monad.State (evalState, execState)
-import Data.Aeson (object, (.=))
+import Data.Aeson (Value (String), decodeStrict, object, (.=))
 import Data.Aeson.Types (parseEither)
 import Data.Int (Int64)
 import Data.List (sort)
@@ -36,7 +36,7 @@ spec = do
 
 jsonSpec :: Spec
 jsonSpec =
-  describe "A JSON document as hw writes it" $
+  describe "A JSON document as hw writes it" $ do
     it "is indented by two spaces, nested objects further, and ends with a newline" $
       cs (encodeJsonPretty (object ["gap" .= (20 :: Int), "pending" .= object ["online" .= True]]))
         `shouldBe` ([r|{
@@ -46,6 +46,27 @@ jsonSpec =
   }
 }
 |] :: String)
+
+    -- DEL, the C1 character U+009B (ESC [ in 8 bits) and U+202E, which
+    -- turns the text after it around, as the screen views write them out
+    it "writes as a JSON escape each character that the screen views write out" $
+      cs (encodeJsonPretty (String "a\DELb\x9b\&c\x202E\&d"))
+        `shouldBe` ("\"a\\u007fb\\u009bc\\u202ed\"\n" :: String)
+
+    -- U+E0001, a format character, is 0xE0001 - 0x10000 = 0xD0001 past the
+    -- first plane: 0xD800 + (0xD0001 >> 10) = 0xDB40, and 0xDC00 + (0xD0001
+    -- & 0x3FF) = 0xDC01
+    it "writes a hidden character past U+FFFF as the two escapes of its surrogate pair" $
+      cs (encodeJsonPretty (String "a\xE0001\&b"))
+        `shouldBe` ("\"a\\udb40\\udc01b\"\n" :: String)
+
+    it "keeps as they are the characters the screen views keep: accents, emoji and the zero-width joiner" $
+      cs (encodeJsonPretty (String "caf\233 \x1F469\x200D\x1F4BB"))
+        `shouldBe` ("\"caf\233 \x1F469\x200D\x1F4BB\"\n" :: String)
+
+    it "reads back as the text it was made from, its hidden characters too" $
+      decodeStrict (encodeJsonPretty (String "a\DELb\x202E\&c\xE0001\&d"))
+        `shouldBe` Just (String "a\DELb\x202E\&c\xE0001\&d")
 
 errorSpec :: Spec
 errorSpec =

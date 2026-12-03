@@ -427,7 +427,8 @@ changes:
   at any path but `/0/n` and `/1/n`. It refuses an output more than a
   thousand addresses past the last one it knows.
 - **Text from a file cannot rewrite the screen.** Labels and other text are
-  shown with their control characters written out.
+  shown with their control characters written out, and the answers of
+  `--json` write them as escapes.
 - **Secrets are never printed.** `hw` writes no core file. On Linux, no other
   program of the user can read its memory.
 - **A secret pasted with a line too many does not reach the shell.** `hw`

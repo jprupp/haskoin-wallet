@@ -15,6 +15,7 @@ import qualified Data.Aeson.Encode.Pretty as Pretty
 import Data.Aeson.Types (Parser)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
+import Data.Bits (shiftR, (.&.))
 import Data.Char (GeneralCategory (..), generalCategory, isAlphaNum, isAscii)
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
@@ -22,6 +23,7 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust, mapMaybe)
 import Data.Text (Text)
 import qualified Data.Text as Text
+import Data.Text.Encoding (decodeUtf8, encodeUtf8)
 import qualified Data.Text.Read as Read
 import Data.Time (TimeZone, UTCTime, defaultTimeLocale, formatTime)
 import Haskoin
@@ -32,15 +34,49 @@ import System.Random (StdGen, uniformShuffleList)
 {- JSON -}
 
 -- | A JSON document as hw writes it, to a file or to the screen: indented
--- by two spaces and ending with a newline
+-- by two spaces and ending with a newline.
+--
+-- A character that the screen views write out ('visibleText') is written
+-- as a JSON escape, such as \\u202e. aeson escapes only the characters
+-- below U+0020, and leaves DEL, the C1 characters such as U+009B (ESC [ in
+-- 8 bits) and the format characters such as U+202E as they are. A label
+-- from the file of another wallet could then still move the cursor or turn
+-- the text around on a terminal that shows the answer of --json. The
+-- escape is valid JSON, so a script reads the same text.
 encodeJsonPretty :: (JSON.ToJSON a) => a -> BS.ByteString
 encodeJsonPretty =
-  BL.toStrict
+  escapeHiddenJson
+    . BL.toStrict
     . Pretty.encodePretty'
       Pretty.defConfig
         { Pretty.confIndent = Pretty.Spaces 2,
           Pretty.confTrailingNewline = True
         }
+
+-- | The JSON text with each hidden character that aeson left as it is
+-- written as an escape. Such a character can only be inside a string: the
+-- rest of the document is ASCII, and its line breaks are below U+0020.
+escapeHiddenJson :: BS.ByteString -> BS.ByteString
+escapeHiddenJson bytes
+  | Text.any leftHidden json = encodeUtf8 (Text.concatMap escaped json)
+  | otherwise = bytes
+  where
+    json = decodeUtf8 bytes
+    leftHidden c = c > '\x1f' && isHidden c
+    escaped c
+      | leftHidden c = Text.pack (jsonEscapeOf c)
+      | otherwise = Text.singleton c
+
+-- | A character as a JSON escape: \\u and four hexadecimal digits, or the
+-- two escapes of its surrogate pair past U+FFFF, as JSON asks
+jsonEscapeOf :: Char -> String
+jsonEscapeOf c
+  | code <= 0xffff = unit code
+  | otherwise = unit (0xd800 + shiftR past 10) <> unit (0xdc00 + past .&. 0x3ff)
+  where
+    code = fromEnum c
+    past = code - 0x10000
+    unit n = let digits = showHex n "" in "\\u" <> replicate (4 - length digits) '0' <> digits
 
 {- Rows -}
 
