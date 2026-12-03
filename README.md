@@ -10858,6 +10858,11 @@ The configuration file /home/you/.hw/config.toml could not be read, at line 12:
 the key "unit" must be a unit: "btc", "bch", "bit", "sat"
 ```
 
+The message also names the three mistakes most often made in a TOML file: a
+text without its quotes, `True` or `False` with a capital, and a text without
+its closing quote. `hw` reads a file that an editor started with a byte order
+mark, an invisible character that some editors of Windows write first.
+
 A key that `hw` does not know does not stop it. `hw` ignores the key and
 warns about it on each command. Such a key is most often mistyped. Without
 the warning, the setting you meant would keep its default and you would not

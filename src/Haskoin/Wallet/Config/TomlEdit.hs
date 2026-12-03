@@ -46,7 +46,7 @@ where
 
 import Control.Monad (when)
 import Data.Bifunctor (first)
-import Data.Char (isLetter)
+import Data.Char (isAlphaNum, isLetter)
 import Data.List (dropWhileEnd, find)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
@@ -89,17 +89,24 @@ readToml text = do
       }
   where
     notSyntax (Located place reason) =
-      "at line " <> show (posLine place) <> ", column " <> show (posColumn place) <> ": " <> reason <> quotesHint place
-    -- The mistake most often made in a TOML file is a text without its
-    -- quotes, as in: unit = sat. The parser then finds a word where a
-    -- value goes, and calls it a bare key. The hint is given when the
-    -- word comes right after an equals sign.
-    quotesHint place
-      | "=" `Text.isSuffixOf` Text.stripEnd (beforeOnLine place) && wordAt place = ". A text goes in quotes, as in \"btc\"."
+      "at line " <> show (posLine place) <> ", column " <> show (posColumn place) <> ": " <> reason <> syntaxHint place
+    -- The mistakes most often made in a TOML file, which the words of the
+    -- parser do not name. A text without its quotes, as in: unit = sat.
+    -- The parser then finds a word where a value goes, and calls it a
+    -- bare key. True or False with a capital, which TOML reads as such a
+    -- word too. A text without its closing quote, which runs to the end
+    -- of the line.
+    syntaxHint place
+      | afterEquals place && Text.toLower (wordAt place) `elem` ["true", "false"] = ". Write true or false in small letters."
+      | afterEquals place && startsWord place = ". A text goes in quotes, as in \"btc\"."
+      | atEndOfLine place && odd (Text.count "\"" (beforeOnLine place)) = ". A closing quote is missing."
       | otherwise = ""
+    afterEquals place = "=" `Text.isSuffixOf` Text.stripEnd (beforeOnLine place)
     beforeOnLine place = Text.take (posColumn place - 1) (lineAt place)
     lineAt place = fromMaybe "" (listToMaybe (drop (posLine place - 1) (Text.lines text)))
-    wordAt place = maybe False (isLetter . fst) (Text.uncons (Text.drop (posColumn place - 1) (lineAt place)))
+    wordAt place = Text.takeWhile isAlphaNum (Text.drop (posColumn place - 1) (lineAt place))
+    startsWord place = maybe False (isLetter . fst) (Text.uncons (Text.drop (posColumn place - 1) (lineAt place)))
+    atEndOfLine place = posColumn place > Text.length (lineAt place)
     -- The library tells three ways a key can be defined twice apart. They
     -- all mean that the file gives the key two values.
     notMeaning problem = atLine (posLine (errorAnn problem)) ("the key " <> show (errorKey problem) <> " is set twice")

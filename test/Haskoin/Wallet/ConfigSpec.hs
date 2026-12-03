@@ -11,6 +11,7 @@
 module Haskoin.Wallet.ConfigSpec (spec) where
 
 import Control.Monad.Except (runExceptT)
+import qualified Data.ByteString as BS
 import Data.Default (def)
 import Data.List (isInfixOf)
 import qualified Data.Map.Strict as Map
@@ -248,6 +249,17 @@ keySpec =
     it "cannot be a text without quotes, and the refusal says where the quotes go" $
       decodeConfig "unit = sat"
         `shouldBe` Left "at line 1, column 8: parse error: unexpected bare key. A text goes in quotes, as in \"btc\"."
+
+    -- True starts at the nineteenth character of the line. The file
+    -- itself says "Accepted: true, false".
+    it "cannot be true or false with a capital, and the refusal says to write it in small letters" $
+      decodeConfig "listing-reverse = True"
+        `shouldBe` Left "at line 1, column 19: parse error: unexpected bare key. Write true or false in small letters."
+
+    -- The line ends at its eleventh character, inside the text
+    it "cannot be a text without its closing quote, and the refusal says the quote is missing" $
+      decodeConfig "unit = \"sat\ngap = 30\n"
+        `shouldBe` Left "at line 1, column 12: lexical error: unexpected end-of-line. A closing quote is missing."
 
     it "is told apart from a key hw does not know, which is left aside and named" $
       configOfText "gap = 30\ngaps = 5\n" `shouldBe` Right (def {configGap = 30}, ["gaps"])
@@ -501,6 +513,14 @@ directorySpec =
         cfg <- runExceptT $ readConfig dir
         configParallelRequests . fst <$> cfg `shouldBe` Right 2
         Text.IO.readFile (configFile dir) `shouldReturn` twoRequestsFile
+
+    -- An editor of Windows may start a text file with the byte order mark
+    -- of UTF-8, EF BB BF, which no one sees
+    it "reads a configuration file that starts with a byte order mark" $
+      inScratchDirectory $ \dir -> do
+        BS.writeFile (configFile dir) "\xef\xbb\xbfgap = 30\n"
+        cfg <- runExceptT $ readConfig dir
+        configGap . fst <$> cfg `shouldBe` Right 30
 
     it "refuses a configuration file that does not read, naming it, the line and the reason" $
       inScratchDirectory $ \dir -> do

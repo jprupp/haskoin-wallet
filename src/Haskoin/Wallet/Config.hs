@@ -1051,9 +1051,18 @@ readConfig dir = do
   let file = configFile dir
   exists <- liftIO $ hasConfigFile dir
   unless exists $ throwError (notSetUp file)
-  text <- liftEither =<< liftIO (readTextFile file)
+  text <- liftEither =<< liftIO (readConfigText file)
   (cfg, unknown) <- liftEither $ first (configNotRead file) (configOfText text)
   return (cfg {configDataDirectory = dir}, unknownKeysWarning file text unknown)
+
+-- | The text of a configuration file, without the byte order mark of
+-- UTF-8 that an editor may write first. No one sees the mark, and TOML
+-- takes it for a character out of place at line 1, column 1. A file
+-- that setconfig changes is written back without it.
+readConfigText :: FilePath -> IO (Either String Text)
+readConfigText file = fmap withoutMark <$> readTextFile file
+  where
+    withoutMark text = fromMaybe text (Text.stripPrefix "\xFEFF" text)
 
 -- | The refusal of a configuration file that does not read, with where
 -- and why, as in "... could not be read, at line 12: the key ..."
@@ -1130,7 +1139,7 @@ underCommentedTable text unknown =
 configFileKeys :: FilePath -> ExceptT String IO [Text]
 configFileKeys dir = do
   let file = configFile dir
-  text <- liftEither =<< liftIO (readTextFile file)
+  text <- liftEither =<< liftIO (readConfigText file)
   liftEither $ first (configNotRead file) (keysOfText text)
 
 -- | The keys the text of a configuration file sets, at the top of the
@@ -1191,7 +1200,7 @@ configAsItIs dir = do
   exists <- D.doesFileExist file
   parsed <-
     if exists
-      then either (const Nothing) (Just . fst) . (>>= configOfText) <$> readTextFile file
+      then either (const Nothing) (Just . fst) . (>>= configOfText) <$> readConfigText file
       else return (Just def)
   return $ (\cfg -> cfg {configDataDirectory = dir}) <$> parsed
 
@@ -1216,7 +1225,7 @@ setConfigKeys _ [] = return ()
 setConfigKeys dir changes = do
   let file = configFile dir
       set text (key, value) = first (notChanged file key value) (setTomlKey key value text)
-  text <- liftEither =<< liftIO (readTextFile file)
+  text <- liftEither =<< liftIO (readConfigText file)
   changed <- liftEither (foldM set text changes)
   liftEither =<< liftIO (replaceTextFile file changed)
 
