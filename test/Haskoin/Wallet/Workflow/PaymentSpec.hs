@@ -391,9 +391,9 @@ receivingSpec = do
     -- The payment to the wallet, a16ab47f, is unconfirmed, and the network
     -- forgets it, as when its sender replaced it: the next sync sees it go
     it "is not locked once the network dropped the transaction that made it, and the refusal says so" $
-      withChain (Chain 800002 [(payment, Nothing)]) $ \home chain -> do
+      withChain (Chain 800002 [(payment, Nothing)]) $ \home served -> do
         synced home
-        writeIORef chain (Chain 800002 [])
+        writeIORef served (Chain 800002 [])
         _ <- answer home ["sync"] []
         (errorOf <$> hwJson home ["lockcoin", "a16ab47f:0"] [])
           `shouldReturn` Right "The coin a16ab47f:0 does not exist: the network dropped the transaction that made it. hw show a16ab47f shows that transaction"
@@ -1187,7 +1187,24 @@ coinControlSpec =
         synced home
         _ <- answer home ["lockcoin", coinArg twoAddressesTx 0] []
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0004", "--coin", coinArg twoAddressesTx 0, "--coin", coinArg twoAddressesTx 1, "--fee-rate", "10"] [])
-          `shouldReturn` Right ("The chosen coins do not cover the amount and the fee. Some of them cannot be spent now: " <> Text.pack (coinArg twoAddressesTx 0) <> ", you locked it")
+          `shouldReturn` Right ("The chosen coins do not cover the amount and the fee: the payment sends 0.00040000 btc, and the chosen coins it may spend hold 0.00030000 btc. Other chosen coins cannot be spent now: " <> Text.pack (coinArg twoAddressesTx 0) <> ", you locked it")
+
+    -- The coin chosen holds 30000, and the payment sends 40000: the
+    -- refusal shows both, as the refusal of a payment without coin
+    -- control does
+    it "is refused with what it sends and what the chosen coins hold, when they do not cover it" $
+      withChain (confirmedChain twoAddressesTx) $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0004", "--coin", coinArg twoAddressesTx 1, "--fee-rate", "10"] [])
+          `shouldReturn` Right "The chosen coins do not cover the amount and the fee: the payment sends 0.00040000 btc, and the chosen coins it may spend hold 0.00030000 btc"
+
+    -- The coin chosen holds the 30000 that the payment sends, and
+    -- nothing for the fee
+    it "is told how to take the fee out of the amount, when the chosen coins hold the amount alone" $
+      withChain (confirmedChain twoAddressesTx) $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0003", "--coin", coinArg twoAddressesTx 1, "--fee-rate", "10"] [])
+          `shouldReturn` Right "The chosen coins do not cover the amount and the fee: the payment sends 0.00030000 btc, and the chosen coins it may spend hold 0.00030000 btc. To take the fee out of the amount, give --recipients-pay, or send everything with sendall"
 
     it "is refused a --spend-from address that is not in the portfolio" $
       withChain paidChain $ \home _ -> do

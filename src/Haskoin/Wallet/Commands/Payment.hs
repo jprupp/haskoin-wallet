@@ -654,17 +654,21 @@ preparePayment cfg storeOn choice opts = do
           )
   gen <- liftIO initStdGen
   let (lockTime, buildGen) = lockTimeFor heightM gen
-      -- The coins chosen that it may not spend, or else what the coins
-      -- it may spend hold: those of the type of --coin-type among the
-      -- spendable ones, and of coin control
+      -- What the payment sends and what the coins it may spend hold,
+      -- then the coins chosen that it may not spend
       withWhatCoinsHold :: String -> ExceptT String (DB IO) String
       withWhatCoinsHold failure
-        | failure == chosenDoNotCover = return (failure <> maybe "" (". Some of them cannot be spent now: " <>) heldM)
-        | failure /= coinsDoNotCover = return failure
-        | otherwise = do
-            spendable <- spendableCoinsOpening opts.spendFromTags pool opts.minConf
-            mayPay <- liftEither (candidateCoins (filter (\coin -> maybe True (== coinKind coin) opts.coinType) spendable) control)
-            return (notCoveredRefusal unit opts.feePayer (sum (snd <$> recipients)) (sum (fromIntegral . (.value) <$> mayPay)))
+        | failure == chosenDoNotCover =
+            (<> maybe "" (". Other chosen coins cannot be spent now: " <>) heldM) <$> notCovered failure "chosen coins"
+        | failure == coinsDoNotCover = notCovered failure "coins"
+        | otherwise = return failure
+      -- The coins the payment may spend: those of the type of
+      -- --coin-type among the spendable ones, and of coin control
+      notCovered :: String -> String -> ExceptT String (DB IO) String
+      notCovered failure coinsNamed = do
+        spendable <- spendableCoinsOpening opts.spendFromTags pool opts.minConf
+        mayPay <- liftEither (candidateCoins (filter (\coin -> maybe True (== coinKind coin) opts.coinType) spendable) control)
+        return (notCoveredRefusal failure coinsNamed unit opts.feePayer (sum (snd <$> recipients)) (sum (fromIntegral . (.value) <$> mayPay)))
   prepared <-
     buildTxSignData cfg buildGen opts.strategy pool opts.coinType recipients feeByte lockTime opts.feePayer opts.minConf opts.spendFromTags control changeTo
       `catchError` (tellingHeldBack unit pool opts.minConf opts.spendFromTags (coinsDoNotCover `isPrefixOf`) <=< withWhatCoinsHold)
@@ -680,13 +684,17 @@ preparePayment cfg storeOn choice opts = do
 -- hw understood: ADDRESS:1000 asks for 1000 coins, not 1000 satoshis.
 -- When the coins hold the amount, the fee is what they miss, and the
 -- refusal gives the two ways to pay it from the amount.
-notCoveredRefusal :: AmountUnit -> FeePayer -> Natural -> Natural -> String
-notCoveredRefusal unit payer sent held =
-  coinsDoNotCover <> ": the payment sends " <> amountWithUnit unit sent <> holding <> feeFromAmount
+--
+-- The refusal starts with the failure of the builder, and names the coins
+-- as that failure does: "coins", or "chosen coins" under coin control,
+-- where the user named them and reads the amounts the same way.
+notCoveredRefusal :: String -> String -> AmountUnit -> FeePayer -> Natural -> Natural -> String
+notCoveredRefusal failure coinsNamed unit payer sent held =
+  failure <> ": the payment sends " <> amountWithUnit unit sent <> holding <> feeFromAmount
   where
     holding
       | held == 0 = ", and it may spend no coin"
-      | otherwise = ", and the coins it may spend hold " <> amountWithUnit unit held
+      | otherwise = ", and the " <> coinsNamed <> " it may spend hold " <> amountWithUnit unit held
     feeFromAmount
       | payer == SenderPays && held > 0 && sent <= held = ". To take the fee out of the amount, give --recipients-pay, or send everything with sendall"
       | otherwise = ""
