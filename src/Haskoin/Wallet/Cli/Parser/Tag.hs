@@ -293,8 +293,9 @@ renameTagCommand =
         [r|
 renametag gives a tag a new name in the whole database: on every address and
 every transaction that has it, in every portfolio of every wallet, and on
-every contact of the address book. The tag keeps its colour. The answer says
-how many addresses, transactions and contacts have it.
+every contact of the address book. The tag keeps its colour, and its lock when
+it locks its coins. The answer says how many addresses, transactions and
+contacts have it.
 
   hw renametag kyc verified              the tag kyc is now verified
   hw renametag saving savings --merge    saving and savings become one tag
@@ -307,7 +308,8 @@ renametag refuses a name that another tag has already. With --merge, it merges
 the two tags instead. Everything that had the first tag then has the second
 one, and the first tag is gone. Use it for a tag that you typed two ways, such
 as saving and savings. The second tag keeps its colour, or takes the colour of
-the first when it has none.
+the first when it has none. It locks its coins when either tag did: a merge
+never takes a lock off, since that would free coins you had put away.
 
 renametag cannot split a merged tag again, since nothing records any more
 which of the two tags each address or transaction had. So renametag merges
