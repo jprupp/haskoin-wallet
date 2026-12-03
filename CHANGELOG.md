@@ -297,7 +297,7 @@ Using `hw`:
 - **`txs` and `coins` list in the order of the chain**, the newest first. The
   unconfirmed transactions or coins come first.
 - **Transactions are built as most wallets build them.** They are version 2,
-  with a lock time near the current block height. Fees and sizes are in
+  with a lock time near or below the current block height. Fees and sizes are in
   virtual bytes (sat/vB), and a fee rate that is not a whole number shows one
   decimal. Each output takes the dust limit of its kind of address.
 - **`--min-conf` defaults to 0.** An unconfirmed coin can be spent when the

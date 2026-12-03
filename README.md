@@ -6810,9 +6810,12 @@ payment: the networks where the portfolio has an address at that path.
 >   `--spend-from-tag`.
 > - **`hw` asks before it prepares a payment when the wallet is behind the
 >   chain.** The transaction gets the lock time of the best block the wallet
->   knows, as the transactions of most wallets do. When that block is more
->   than eight hours old, `preparetx`, `send`, `preparesendall`, `sendall` and
->   `bumpfee` ask whether to go on with a lock time of 0, or to sync first.
+>   knows, as the transactions of most wallets do. One time in ten, the lock
+>   time is up to 99 blocks lower, so that it does not show how long the
+>   signing took: a lock time below the best block is no sign that the wallet
+>   is behind. When the best block is more than eight hours old, `preparetx`,
+>   `send`, `preparesendall`, `sendall` and `bumpfee` ask whether to go on
+>   with a lock time of 0, or to sync first.
 >   Running `sync` first is the better choice: it also finds the coins spent
 >   or received since. `--yes` goes on without asking.
 > - **`--coin` and `--spend-from` take the coins of the active portfolio.**
