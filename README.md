@@ -1406,6 +1406,13 @@ that time, as in `UTC+01:00`. A time in summer has the offset of summer time.
 >   separates them, since no tag contains a space.
 > - **The offset of a local time starts with `UTC`.** A spreadsheet would read
 >   `+01:00` alone as a time of day, or as a formula.
+> - **The file starts with the byte order mark of UTF-8, and its lines end
+>   with CR LF.** These are three bytes, `EF BB BF`, before the first heading.
+>   Excel needs them to read the file as UTF-8, or a label in another script
+>   comes out garbled. CR LF ends each line, as the format asks. A script
+>   that reads the file must skip the mark, or its first column is not named
+>   `Wallet`. In Python, open the file with `encoding="utf-8-sig"`. A script
+>   can also read `--json` instead.
 > - **The file reveals your history.** Its addresses, amounts and labels tell
 >   whoever reads it what you hold and whom you paid. `hw` makes the file
 >   readable by you alone.
