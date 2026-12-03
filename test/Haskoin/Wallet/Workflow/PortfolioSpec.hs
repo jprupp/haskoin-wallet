@@ -3245,6 +3245,13 @@ otherVersionSpec = do
           runExit run `shouldBe` ExitFailure 1
           runOut run `shouldBe` ""
 
+    -- A script reads one kind of failure: the JSON error of a command. The
+    -- refusal is the same text, without the line break that ends a screen.
+    it "is refused with --json as the JSON error of a command, on the output" $
+      withHome $ \home -> do
+        inDatabaseFile (databaseOf home) version4Database
+        (errorOf <$> hwJson home ["portfolios"] []) `shouldReturn` Right (Text.stripEnd (version4Refusal home))
+
     it "is left byte for byte as it was, with no copy of it and no other file beside it" $
       withHome $ \home -> do
         inDatabaseFile (databaseOf home) version4Database

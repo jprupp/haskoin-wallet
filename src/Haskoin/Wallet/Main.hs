@@ -115,7 +115,7 @@ runCommand = do
   -- help, --version and usage errors leave ~/.hw as it is, and a
   -- database newer than this hw still gets help. A command run before
   -- hw was set up is refused here, and told to run plain hw.
-  (cfg, warnings) <- either dieWith return =<< initConfig
+  (cfg, warnings) <- either (refuseWith json) return =<< initConfig
   forM_ warnings warn
   let choice = commandUnit cfg unitGiven
       -- The view an option asks for, or that of the configuration
@@ -142,7 +142,7 @@ runCommand = do
   let database = databaseFile cfg
   opened <- tryDatabase . runExceptT $ do
     ExceptT (checkDatabaseFile database)
-    ExceptT (runDB cfg (migrateDB (migrationHooks cfg) database))
+    ExceptT (runDB cfg (migrateDB (migrationHooks json cfg) database))
   case opened of
     -- The journal hw keeps for ledger is written now when the
     -- configuration asks for one and the file is not there: the key
@@ -150,13 +150,13 @@ runCommand = do
     -- also written now when the accounts of the tags changed in the
     -- configuration file since it was written. Every command passes
     -- here, a listing too.
-    Right checked -> either dieWith return checked >> journalBeforeCommand cfg
+    Right checked -> either (refuseWith json) return checked >> journalBeforeCommand cfg
     -- A database SQLite cannot read stops every command but the two
     -- that bring a backup back. They run without it.
     Left (DatabaseDamaged _) | runsOnDamagedDatabase cmd -> return ()
     -- Any other failure of SQLite stops the command, with a sentence
     -- that says what to do
-    Left failure -> dieWith =<< databaseFailureExplained cfg failure
+    Left failure -> refuseWith json =<< databaseFailureExplained cfg failure
   -- A listing goes to the screen, unless --json or --csv asks for it
   -- whole: then it is an answer as any other. On the screen, a listing
   -- that asks for no order takes that of the configuration.
@@ -215,16 +215,29 @@ printListing cfg pager choice view naming tagsWide wraps keptM listing = do
         _ -> doc
     return (either Just (const Nothing) streamed)
 
+-- | Stop a command that hw refuses once its command line is read, before
+-- it runs: a home that is not set up, a database that cannot be opened,
+-- or one of an earlier version. With --json, the refusal is the JSON
+-- error of any refusal of a command, on stdout: a script reads one kind
+-- of failure. Before, these were text on stderr, and stdout was empty. A
+-- command line that does not read is refused by the parser, as text on
+-- stderr, with the usage of the command: no --json was read.
+refuseWith :: Bool -> String -> IO a
+refuseWith json refusal
+  | json = jsonPrinter (ResponseError (cs refusal)) >> exitFailure
+  | otherwise = dieWith refusal
+
 -- | How the migration talks to the user, on stderr, and backs up the
--- database before it changes anything
-migrationHooks :: Config -> Hooks
-migrationHooks cfg =
+-- database before it changes anything. A backup that fails stops the
+-- command ('refuseWith').
+migrationHooks :: Bool -> Config -> Hooks
+migrationHooks json cfg =
   Hooks
     { announce = warn,
       backup = \version stamp -> do
         let database = databaseFile cfg
         -- Without its backup, the database is not migrated
-        copy <- either dieWith return =<< backupDatabase database (migrationBackupDirectory database) version stamp
+        copy <- either (refuseWith json) return =<< backupDatabase database (migrationBackupDirectory database) version stamp
         warn $ "The database at version " <> show version <> " was backed up to " <> copy
     }
 

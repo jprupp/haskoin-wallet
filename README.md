@@ -2399,6 +2399,14 @@ hw bumpfee TXID --fee-rate high --yes --json
 printf '%s\n%s\n' "$MNEMONIC" "$PASSPHRASE" | hw signtx NOSIGHASH --json
 ```
 
+**An error is an answer too.** With `--json`, an error comes on stdout as a
+JSON object, whose `"type"` is `"error"` and whose `"error"` holds the reason.
+That holds for every error once `hw` has read the command line: those of the
+command, and those before it runs, such as a database that cannot be opened
+or that another `hw` command is using. A command line that `hw` cannot read
+gets no JSON: stdout stays empty, and the error and the usage of the command
+go to stderr.
+
 **The exit code.** `hw` exits with 0 when the command did what it was asked,
 and with 1 when it did not. These are failures:
 

@@ -18,7 +18,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.IO as Text.IO
 import Haskoin.Wallet.HwTestUtils
-import Haskoin.Wallet.Workflow.TestUtils (seedTwice)
+import Haskoin.Wallet.Workflow.TestUtils (errorOf, seedTwice)
 import System.Directory (createDirectory, createDirectoryLink, createFileLink, doesPathExist)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -55,6 +55,11 @@ beforeSetupSpec =
       withNewHome $ \home -> do
         run <- hw home ["portfolios"] []
         (runExit run, runOut run) `shouldBe` (ExitFailure 1, "")
+
+    -- A script reads one kind of failure: the JSON error of a command
+    it "is refused with --json as the JSON error of a command, on the output" $
+      withNewHome $ \home ->
+        (errorOf <$> hwJson home ["portfolios"] []) `shouldReturn` Right (notSetUpIn home)
 
     -- The setup creates ~/.hw, when it writes the file
     it "creates nothing: not even the directory ~/.hw" $
