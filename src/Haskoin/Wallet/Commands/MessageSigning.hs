@@ -40,7 +40,7 @@ import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.FileIO
-import Haskoin.Wallet.Keys (readingNetworks)
+import Haskoin.Wallet.Keys (PoolPath (..), poolPathText, readingNetworks)
 import Haskoin.Wallet.Keys.MessageSigning
 import Haskoin.Wallet.Util
 
@@ -58,6 +58,10 @@ import Haskoin.Wallet.Util
 -- runs online, and holds none: a path is how it signs. The signed message
 -- names the address as typed, or, for a path, in the form the wallet
 -- stores, so that the reader sees which address signed.
+--
+-- Before the mnemonic is asked, the user reads what the message hides, if
+-- anything ('signingWarnings'), and which key signs (@signingWith@): the
+-- question is the last moment to stop.
 cmdSignMsg :: Config -> SignMsg -> IO Response
 cmdSignMsg cfg opts =
   runDBResponse cfg $ do
@@ -88,7 +92,9 @@ cmdSignMsg cfg opts =
     -- output clean.
     message <- messageToSign opts.message
     liftIO $ mapM_ warn $ signingWarnings message
-    (_, accountPrvKey) <- askSigningKey terminal (accountKind acc) net (portfolioIndex portfolio.portfolioRow) (accountXPubKey acc)
+    -- Last before the question, which does not say whose mnemonic it wants
+    liftIO $ tell terminal (signingWith signer (PoolPath (accountKind acc) path) portfolio)
+    (_, accountPrvKey) <- askSigningKey terminal (portfolioText portfolio) (accountKind acc) net (portfolioIndex portfolio.portfolioRow) (accountXPubKey acc)
     let addrKey = derivePath path accountPrvKey
     signature <- encodeSignature <$> liftEither (signMessage addr addrKey.key message)
     case opts.output of
@@ -96,6 +102,30 @@ cmdSignMsg cfg opts =
       Just file -> do
         liftEitherIO $ writeTextFile file (signedMessageText signer signature message)
         return $ ResponseFile file
+
+-- | What signmsg says before it asks for the mnemonic: the address whose
+-- key signs, its path, its portfolio and its wallet, with the fingerprint
+-- of the wallet.
+--
+-- signmsg finds the portfolio of an address by itself, whichever is
+-- active, so the mnemonic it wants may be that of another wallet than
+-- the one the user works in: the user would type the words of the wrong
+-- one, unseen, before hw could say so. The fingerprint tells the wallets
+-- apart on any computer, where the index of a wallet is of this database
+-- alone. For a path, the line shows the address the path gives before
+-- the key signs for it, where the user had only the signed message to
+-- check it on.
+signingWith :: Text -> PoolPath -> Portfolio -> String
+signingWith signer path portfolio =
+  "Signing with the key of "
+    <> cs signer
+    <> ", at "
+    <> cs (poolPathText path)
+    <> " in "
+    <> portfolioText portfolio
+    <> " (fingerprint "
+    <> cs (fingerprintToText (walletFingerprint portfolio.portfolioWallet))
+    <> ")."
 
 -- | The message signmsg signs: the one typed, or the text of the
 -- --message-file ('fileMessage')

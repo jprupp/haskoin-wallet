@@ -513,12 +513,13 @@ backupOfShares = go noShares
 -- the account's: a wrong word the checksum of a mnemonic lets through
 -- gives another seed, which no passphrase can fix, any passphrase
 -- decrypts a backup in shares to some seed, and a master key may be that
--- of another wallet.
-askSigningKey :: (MonadIO m) => Terminal -> AccountKind -> Network -> Natural -> XPubKey -> ExceptT String m (PublicSeed, XPrvKey)
-askSigningKey term kind net index accPub =
+-- of another wallet. The refusal names the portfolio of the account, by
+-- the name given (@mismatch@).
+askSigningKey :: (MonadIO m) => Terminal -> String -> AccountKind -> Network -> Natural -> XPubKey -> ExceptT String m (PublicSeed, XPrvKey)
+askSigningKey term whose kind net index accPub =
   retrying term $ do
     secret <- askSeedSecret term
-    maybe (Left (mismatch "account" secret)) Right
+    maybe (Left (mismatch whose secret)) Right
       <$> matchAccount kind net index accPub secret
 
 -- | The signing keys of the accounts of a portfolio on a network, each
@@ -529,18 +530,21 @@ askSigningKey term kind net index accPub =
 -- payment that spends BIP44 and BIP84 coins of a portfolio together is
 -- signed with the keys of both accounts, from the mnemonic typed once.
 -- With 'askSigningKey', the one place a private key comes out of the
--- secret of a seed for a command.
-askSigningKeys :: (MonadIO m) => Terminal -> Network -> Natural -> [(AccountKind, XPubKey)] -> ExceptT String m (PublicSeed, [(AccountKind, XPrvKey)])
-askSigningKeys term net index accounts =
+-- secret of a seed for a command. The refusal names the portfolio, by
+-- the name given (@mismatch@).
+askSigningKeys :: (MonadIO m) => Terminal -> String -> Network -> Natural -> [(AccountKind, XPubKey)] -> ExceptT String m (PublicSeed, [(AccountKind, XPrvKey)])
+askSigningKeys term whose net index accounts =
   retrying term $ do
     secret <- askSeedSecret term
-    maybe (Left (mismatch "portfolio" secret)) Right
+    maybe (Left (mismatch whose secret)) Right
       <$> matchAccounts net index accounts secret
 
--- | What is told of a secret that does not give the keys of what it is
--- asked for, an account or a portfolio
+-- | What is told of a secret that does not give the keys of the
+-- portfolio it is asked for, which is named with its wallet, as in
+-- portfolio0 of wallet1: a database may hold several wallets, and the
+-- user must know which mnemonic the command wants.
 mismatch :: String -> SeedSecret -> String
-mismatch asked secret = typed <> " not match the " <> asked
+mismatch whose secret = typed <> " not match " <> whose
   where
     typed = case secret of
       MnemonicSecret _ -> "The mnemonic or the passphrase does"

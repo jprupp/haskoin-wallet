@@ -32,6 +32,7 @@ module Haskoin.Wallet.HwTestUtils
     hwOnTerminal,
     hwOnScreen,
     hwOnScreenOf,
+    hwOnScreenTyped,
     hwAtKeyboard,
     hwThenShell,
     whileHwWaitsAt,
@@ -417,17 +418,23 @@ atKeyboard extra home program args steps = do
 -- lays its answer out as it does for a file ('hwOnScreenOf' gives one a
 -- width).
 hwOnScreen :: [(String, String)] -> FilePath -> [String] -> IO Run
-hwOnScreen = hwOnScreenSized Nothing
+hwOnScreen extra home args = hwOnScreenSized Nothing extra home args []
 
 -- | Run hw as 'hwOnScreen' does, on a terminal of the columns given and
 -- of 24 rows: hw lays its answer out for that width
 hwOnScreenOf :: Int -> [(String, String)] -> FilePath -> [String] -> IO Run
-hwOnScreenOf columns = hwOnScreenSized (Just columns)
+hwOnScreenOf columns extra home args = hwOnScreenSized (Just columns) extra home args []
+
+-- | Run hw as 'hwOnScreen' does, with these lines on its standard input:
+-- the answers to its questions, as a mnemonic, which hw then reads from
+-- a pipe while its answer is on a terminal
+hwOnScreenTyped :: [(String, String)] -> FilePath -> [String] -> [Text] -> IO Run
+hwOnScreenTyped = hwOnScreenSized Nothing
 
 -- | Run hw with its answer on a terminal, of the columns given if any
--- (the program stty sets them)
-hwOnScreenSized :: Maybe Int -> [(String, String)] -> FilePath -> [String] -> IO Run
-hwOnScreenSized columnsM extra home args = do
+-- (the program stty sets them), and the lines given on its standard input
+hwOnScreenSized :: Maybe Int -> [(String, String)] -> FilePath -> [String] -> [Text] -> IO Run
+hwOnScreenSized columnsM extra home args typed = do
   binary <- hwBinary
   (screenFd, terminalFd) <- openPseudoTerminal
   screen <- fdToHandle screenFd
@@ -435,7 +442,7 @@ hwOnScreenSized columnsM extra home args = do
   forM_ columnsM $ \columns ->
     runProcess_ (setStdin (useHandleOpen terminal) (proc "stty" ["cols", show columns, "rows", "24"]))
   let process =
-        setStdin (byteStringInput BL.empty)
+        setStdin (byteStringInput (BL.fromStrict (encodeUtf8 (Text.unlines typed))))
           . setStdout (useHandleClose terminal)
           . setEnv (("HOME", home) : ("TERM", "xterm") : extra)
           . setWorkingDir home

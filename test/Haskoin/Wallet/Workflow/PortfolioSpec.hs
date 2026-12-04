@@ -4552,7 +4552,90 @@ messageSpec =
         newTestPortfolio home
         _ <- answer home ["receive"] []
         (errorOf <$> hwJson home ["signmsg", textOf (externalAddr 0), "hello"] (concat (replicate 3 (seedOnceOf testMnemonic2))))
-          `shouldReturn` Right "The mnemonic or the passphrase does not match the account"
+          `shouldReturn` Right "The mnemonic or the passphrase does not match portfolio0 of wallet0"
+
+    -- 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj is the first receiving address
+    -- of the bip44 account of portfolio0 on btc. The question itself
+    -- does not say whose mnemonic it wants.
+    it "says which key signs before it asks for the mnemonic: the address, its path, its portfolio and its wallet with the fingerprint" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        run <- hw home ["signmsg", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "hello"] seedOnce
+        unwrapped (runErr run)
+          `shouldSatisfy` Text.isPrefixOf "Signing with the key of 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj, at bip44/0/0 in portfolio0 of wallet0 (fingerprint bc560f95). Mnemonic, or a share of a backup:"
+
+    -- The signer gave out no address, and sees here the address the path
+    -- gives before the key signs for it. 1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1
+    -- is the address at /0/3 of the bip44 account of portfolio0 on btc.
+    it "says for a path the address it gives, before it asks for the mnemonic" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        run <- hw home ["signmsg", "bip44/0/3", "hello"] seedOnce
+        unwrapped (runErr run)
+          `shouldSatisfy` Text.isPrefixOf "Signing with the key of 1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1, at bip44/0/3 in portfolio0 of wallet0 (fingerprint bc560f95). Mnemonic, or a share of a backup:"
+
+    -- signmsg finds the wallet of an address by itself: the mnemonic it
+    -- wants is then not that of the wallet the user works in. 4435aa1c is
+    -- the fingerprint of the second test mnemonic.
+    it "names the wallet of the address, not the active one, before the question and in the refusal of the mnemonic of the active wallet" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        newPortfolioOf home testMnemonic2
+        _ <- answer home ["switch", "0", "--wallet", "1"] []
+        given <- addressesOf <$> hwJson home ["receive"] []
+        address <- case given of
+          Right [(address, _)] -> return address
+          other -> fail ("receive did not answer with one address: " <> show other)
+        _ <- answer home ["switch", "0", "--wallet", "0"] []
+        run <- hw home ["signmsg", Text.unpack address, "hello"] (concat (replicate 3 seedOnce))
+        unwrapped (runErr run)
+          `shouldSatisfy` Text.isPrefixOf ("Signing with the key of " <> address <> ", at bip44/0/0 in portfolio0 of wallet1 (fingerprint 4435aa1c). Mnemonic, or a share of a backup:")
+        run `shouldSatisfy` printedSentence "The mnemonic or the passphrase does not match portfolio0 of wallet1"
+
+    -- ESC [ 2 K erases the line, and the carriage return goes back to its
+    -- start: a terminal would show "hidden" where the message says more.
+    -- The message has a line of its own, two columns in.
+    it "warns of an escape in the message before it asks for the mnemonic, and shows the message with the escape written out" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        run <- hw home ["signmsg", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "red text \ESC[2K\rhidden"] seedOnce
+        let beforeQuestion = takeWhile (not . Text.isPrefixOf "Mnemonic") (Text.lines (runErr run))
+        take 1 beforeQuestion `shouldBe` ["Warning: The message holds characters that a screen does not show as text. Here"]
+        beforeQuestion `shouldSatisfy` elem "  red text \\x1b[2K\\rhidden"
+
+    -- Another program reads the pipe, and needs the bytes that were signed
+    it "prints the signed message through a pipe with an escape of the message as it is" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        run <- hw home ["signmsg", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "red text \ESC[2K\rhidden"] seedOnce
+        take 2 (Text.lines (runOut run)) `shouldBe` ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "red text \ESC[2K\rhidden"]
+
+    -- A terminal would obey the escape, and show another text than the
+    -- one signed. Its lines end with a carriage return and a line feed.
+    it "shows the signed message on a terminal with an escape of the message written out" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        run <- hwOnScreenTyped [] home ["signmsg", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "red text \ESC[2K\rhidden"] seedOnce
+        take 2 (Text.splitOn "\r\n" (runOut run)) `shouldBe` ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "red text \\x1b[2K\\rhidden"]
+
+    it "keeps the lines of a message of several lines on a terminal, each with its escapes written out" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        run <- hwOnScreenTyped [] home ["signmsg", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "one\ttab\ntwo"] seedOnce
+        take 3 (Text.splitOn "\r\n" (runOut run)) `shouldBe` ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "one\\ttab", "two"]
+
+    it "writes the message to the --output file with its escape as it is" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        let file = home </> "signed.txt"
+        _ <- hw home ["signmsg", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "red text \ESC[2K\rhidden", "--output", file] seedOnce
+        (take 2 . Text.lines <$> TextIO.readFile file) `shouldReturn` ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "red text \ESC[2K\rhidden"]
 
     -- 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ with its last character missing
     -- is an address on no network. A path would not help there, so the

@@ -1075,7 +1075,7 @@ notSignedSpec =
         withChain paidChain $ \home _ -> do
           synced home
           (errorOf <$> hwJson home plain (wrong <> wrong <> wrong))
-            `shouldReturn` Right "The mnemonic or the passphrase does not match the portfolio"
+            `shouldReturn` Right "The mnemonic or the passphrase does not match portfolio0 of wallet0"
 
       it "sends nothing after three" $
         withChain paidChain $ \home chain -> do

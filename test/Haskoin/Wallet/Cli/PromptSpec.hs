@@ -519,14 +519,14 @@ seedOnceSpec =
 signingSpec :: Spec
 signingSpec =
   describe "Asking for the signing key of an account, as signtx and signmsg do" $ do
-    let signingKeyOf lines' = answering lines' $ \term -> keyOf <$> askSigningKey term Bip44 btc 0 testAccount
+    let signingKeyOf lines' = answering lines' $ \term -> keyOf <$> askSigningKey term "portfolio0 of wallet0" Bip44 btc 0 testAccount
         keyOf (seed, key) = (fingerprintToText (seedFingerprint seed), xPrvExport btc key)
         signed = Right (testFingerprintText, testAccountXPrv)
-        mismatch = "The mnemonic or the passphrase does not match the account"
+        mismatch = "The mnemonic or the passphrase does not match portfolio0 of wallet0"
     it "gives the key and the seed of the account from its mnemonic and passphrase" $
       signingKeyOf [testWords, testPassphrase] `shouldReturn` (signed, [mnemonicPrompt, passphrasePrompt], [])
 
-    it "asks for both again after a wrong passphrase" $
+    it "asks for both again after a wrong passphrase, saying which portfolio it does not match" $
       signingKeyOf [testWords, "correct horse", testWords, testPassphrase]
         `shouldReturn` (signed, [mnemonicPrompt, passphrasePrompt, mismatch, mnemonicPrompt, passphrasePrompt], [])
 
@@ -541,7 +541,7 @@ signingSpec =
     -- The bip44 account 0 on testnet of the backup of the device tests
     let sharesAccount = fromJust $ xPubImport btcTestnet3 testSharesTestnetXPub
         sharesKeyOf lines' = answering lines' $ \term ->
-          (\(seed, key) -> (fingerprintToText (seedFingerprint seed), xPrvExport btcTestnet3 key)) <$> askSigningKey term Bip44 btcTestnet3 0 sharesAccount
+          (\(seed, key) -> (fingerprintToText (seedFingerprint seed), xPrvExport btcTestnet3 key)) <$> askSigningKey term "portfolio0 of wallet0" Bip44 btcTestnet3 0 sharesAccount
     it "gives the key and the seed of an account from the shares of its backup and their passphrase" $
       sharesKeyOf (testShares <> [testSharesPassphrase])
         `shouldReturn` ( Right (testSharesFingerprintText, testSharesTestnetXPrv),
@@ -558,7 +558,7 @@ signingSpec =
                      secondSharePrompt,
                      thirdSharePrompt,
                      passphrasePrompt,
-                     "The shares or the passphrase do not match the account",
+                     "The shares or the passphrase do not match portfolio0 of wallet0",
                      mnemonicPrompt,
                      secondSharePrompt,
                      thirdSharePrompt,
@@ -576,9 +576,9 @@ signingSpec =
     it "gives the key of an account on Bitcoin from a master private key written for a test network" $
       signingKeyOf [testMasterTPrv] `shouldReturn` (signed, [mnemonicPrompt], [])
 
-    it "asks again after the master private key of another wallet, saying it does not match the account" $
+    it "asks again after the master private key of another wallet, saying which portfolio it does not match" $
       signingKeyOf [otherMasterXPrv, testMasterXPrv]
-        `shouldReturn` (signed, [mnemonicPrompt, "The master private key does not match the account", mnemonicPrompt], [])
+        `shouldReturn` (signed, [mnemonicPrompt, "The master private key does not match portfolio0 of wallet0", mnemonicPrompt], [])
 
 {- The signing keys of a portfolio -}
 
@@ -590,9 +590,9 @@ segwitAccount1 = fromJust $ xPubImport btc testSegwitAccountXPub1
 portfolioKeysSpec :: Spec
 portfolioKeysSpec = do
   describe "Asking for the signing keys of the accounts of a portfolio, as signtx does for a payment of both types" $ do
-    let keysOf accounts lines' = answering lines' $ \term -> exported <$> askSigningKeys term btc 0 accounts
+    let keysOf accounts lines' = answering lines' $ \term -> exported <$> askSigningKeys term "portfolio0 of wallet1" btc 0 accounts
         exported (seed, keys) = (fingerprintToText (seedFingerprint seed), [(kind, xPrvExport btc key) | (kind, key) <- keys])
-        mismatch = "The mnemonic or the passphrase does not match the portfolio"
+        mismatch = "The mnemonic or the passphrase does not match portfolio0 of wallet1"
     it "gives the key of each account, with its type, from the mnemonic and the passphrase typed once" $
       keysOf [(Bip44, testAccount), (Bip84, testSegwitAccountPub)] [testWords, testPassphrase]
         `shouldReturn` ( Right (testFingerprintText, [(Bip44, testAccountXPrv), (Bip84, testSegwitAccountXPrv)]),
@@ -600,7 +600,7 @@ portfolioKeysSpec = do
                          []
                        )
 
-    it "asks for both again after a wrong passphrase, saying it does not match the portfolio" $
+    it "asks for both again after a wrong passphrase, saying which portfolio of which wallet it does not match" $
       keysOf [(Bip44, testAccount), (Bip84, testSegwitAccountPub)] [testWords, "correct horse", testWords, testPassphrase]
         `shouldReturn` ( Right (testFingerprintText, [(Bip44, testAccountXPrv), (Bip84, testSegwitAccountXPrv)]),
                          [mnemonicPrompt, passphrasePrompt, mismatch, mnemonicPrompt, passphrasePrompt],
@@ -614,10 +614,10 @@ portfolioKeysSpec = do
                          []
                        )
 
-    it "asks again after the master private key of another wallet, saying it does not match the portfolio" $
+    it "asks again after the master private key of another wallet, saying which portfolio of which wallet it does not match" $
       keysOf [(Bip44, testAccount), (Bip84, testSegwitAccountPub)] [otherMasterXPrv, testMasterXPrv]
         `shouldReturn` ( Right (testFingerprintText, [(Bip44, testAccountXPrv), (Bip84, testSegwitAccountXPrv)]),
-                         [mnemonicPrompt, "The master private key does not match the portfolio", mnemonicPrompt],
+                         [mnemonicPrompt, "The master private key does not match portfolio0 of wallet1", mnemonicPrompt],
                          []
                        )
 

@@ -116,6 +116,15 @@ visibleText text
       | isHidden c = Text.pack (escapeOf c)
       | otherwise = Text.singleton c
 
+-- | 'visibleText' for a text of several lines, which keeps them: every
+-- character that is an order is written as an escape, but the line
+-- break. A message hw writes outside a document has lines of its own, and
+-- so has a message to sign, shown on a terminal. A carriage return is
+-- written out: alone, it would send the cursor back to the start of the
+-- line, and what follows would cover what was there.
+visibleLines :: Text -> Text
+visibleLines = Text.intercalate "\n" . map visibleText . Text.splitOn "\n"
+
 -- | A label or a description between double quotes, as every view and
 -- every sentence of hw writes one, which sets it apart on its line. A
 -- double quote of the text is written \\", so that the quote that ends

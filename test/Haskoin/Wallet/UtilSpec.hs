@@ -29,6 +29,7 @@ spec = do
   errorSpec
   visibleSpec
   typedTextSpec
+  visibleLinesSpec
   quotedSpec
   addressSpec
   hiddenKeySpec
@@ -114,6 +115,24 @@ visibleSpec =
       visibleText "a\xE0001\&b" `shouldBe` "a\\U000e0001b"
     it "leaves letters of any script, emoji and the joiners between them as they are" $
       visibleText "Caf\xE9 \x6771\x4EAC \x1F468\x200D\x1F469 \x0645\x200C\x06CC" `shouldBe` "Caf\xE9 \x6771\x4EAC \x1F468\x200D\x1F469 \x0645\x200C\x06CC"
+
+visibleLinesSpec :: Spec
+visibleLinesSpec =
+  describe "A text of several lines, made safe to show on a terminal" $ do
+    -- ESC [ 2 J clears the screen. The word may be one the user typed, or
+    -- a description of a file.
+    it "has an escape written out, so that a word it holds gives the terminal no order" $
+      visibleLines "Its description is \"Fam\ESC[2Jily\"." `shouldBe` "Its description is \"Fam\\x1b[2Jily\"."
+
+    -- A carriage return alone sends the cursor back to the start of the line
+    it "has a carriage return and a tab written out" $
+      visibleLines "one\rtwo\tthree" `shouldBe` "one\\rtwo\\tthree"
+
+    it "keeps its line breaks, and its empty lines" $
+      visibleLines "It is signed.\n\nDelete it? [y/N] " `shouldBe` "It is signed.\n\nDelete it? [y/N] "
+
+    it "has the escapes of each line written out, between the line breaks it keeps" $
+      visibleLines "red \ESC[31mtext\nhidden\ESC[2K" `shouldBe` "red \\x1b[31mtext\nhidden\\x1b[2K"
 
 quotedSpec :: Spec
 quotedSpec =

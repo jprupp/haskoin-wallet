@@ -240,7 +240,7 @@ signingSpec = do
         synced home
         nosig <- nosigOf =<< txOf =<< answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] []
         (errorOf <$> hwJson home ["signtx", nosig] (replicate 3 otherMasterXPrv))
-          `shouldReturn` Right "The master private key does not match the portfolio"
+          `shouldReturn` Right "The master private key does not match portfolio0 of wallet0"
 
     -- The wallet has portfolio0 and portfolio1 of the test seed, and the
     -- payment is pending in portfolio1, which the chain pays alone. It is

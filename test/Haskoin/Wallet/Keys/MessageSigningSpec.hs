@@ -42,6 +42,7 @@ spec = do
     vectorCountsSpec vectorCount [("bitcoin-core.json", 8), ("bitcoinjs-message.json", 18), ("edge-cases.json", 54), ("electrum.json", 10), ("hw-regression.json", 10), ("python-bitcoinlib.json", 200), ("trezor.json", 32)] files
     coverageSpec files
   verifySpec
+  signingWarningsSpec
   blockSpec
   propertiesSpec
 
@@ -384,6 +385,43 @@ verifySpec =
     signatureOf header r s = encodeSignature $ BS.cons header (toBytes32 r <> toBytes32 s)
 
 -- | The armored block signmsg prints, written and read back
+signingWarningsSpec :: Spec
+signingWarningsSpec =
+  describe "The warnings of a message to sign" $ do
+    it "are none for a message of one line of text" $
+      signingWarnings "I own this address" `shouldBe` []
+
+    -- ESC [ 2 K erases the line: a terminal would not show "red text"
+    it "show a message that holds an escape with it written out, on a line of its own, and say where the message is held as it is" $
+      signingWarnings "red text \ESC[2Khidden"
+        `shouldBe` [ "Warning: The message holds characters that a screen does not show as text. Here it is with each of them written out, such as \\x1b for an escape:\n\n  red text \\x1b[2Khidden\n\nOn a terminal, the signed message shows them written out too. The file of --output and the --json output hold the message as it is.",
+                     "A verifier must use the exact same message or the signature will be invalid. Consider using the --json output to copy the message."
+                   ]
+
+    -- A carriage return alone goes back to the start of the line on a
+    -- terminal, and ends a line for a program that copies the message
+    it "show a carriage return written out, and count it among the line breaks too" $
+      signingWarnings "shown\rhidden"
+        `shouldBe` [ "Warning: The message holds characters that a screen does not show as text. Here it is with each of them written out, such as \\x1b for an escape:\n\n  shown\\rhidden\n\nOn a terminal, the signed message shows them written out too. The file of --output and the --json output hold the message as it is.",
+                     "Warning: The message contains line breaks. Line endings are easily altered when copying the message (for example LF to CRLF).",
+                     "A verifier must use the exact same message or the signature will be invalid. Consider using the --json output to copy the message."
+                   ]
+
+    it "show each line of such a message on a line, two columns in" $
+      take 1 (signingWarnings "one\ttab\ntwo")
+        `shouldBe` ["Warning: The message holds characters that a screen does not show as text. Here it is with each of them written out, such as \\x1b for an escape:\n\n  one\\ttab\n  two\n\nOn a terminal, the signed message shows them written out too. The file of --output and the --json output hold the message as it is."]
+
+    -- U+202E turns the text after it around
+    it "show a right-to-left override written out" $
+      take 1 (signingWarnings "pay \x202E\&boB")
+        `shouldBe` ["Warning: The message holds characters that a screen does not show as text. Here it is with each of them written out, such as \\x1b for an escape:\n\n  pay \\u202eboB\n\nOn a terminal, the signed message shows them written out too. The file of --output and the --json output hold the message as it is."]
+
+    it "speak of the line breaks alone for a message of several lines of text" $
+      signingWarnings "one\ntwo"
+        `shouldBe` [ "Warning: The message contains line breaks. Line endings are easily altered when copying the message (for example LF to CRLF).",
+                     "A verifier must use the exact same message or the signature will be invalid. Consider using the --json output to copy the message."
+                   ]
+
 blockSpec :: Spec
 blockSpec =
   describe "The armored block of a signed message" $ do

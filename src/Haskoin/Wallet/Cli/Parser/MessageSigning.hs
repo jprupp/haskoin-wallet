@@ -41,9 +41,17 @@ from a native SegWit address, which starts with bc1q, has the header byte of
 BIP 137. The wallets that sign from such an address write and verify that
 byte. Some wallets verify no signature from a SegWit address.
 
+Before it asks for the mnemonic, signmsg says which key signs: the address,
+its path, its portfolio and its wallet, with the fingerprint of the wallet.
+With several wallets, that is the wallet whose mnemonic to type.
+
 The message is signed exactly as given. hw warns about spaces or line breaks
 at its start or end. Copying a message easily changes them, and the signature
-would then fail to verify.
+would then fail to verify. hw also warns about a message that holds
+characters a screen does not show, such as an escape that erases a line, and
+shows the message with them written out, before it asks for the mnemonic. On
+a terminal, the signed message shows them written out too. The file of
+--output, the --json output and a pipe hold the message as it is.
 
 With --message-file, hw signs the text of a file in place of a MESSAGE typed
 on the command line. This is the way to sign a text of several lines, or a

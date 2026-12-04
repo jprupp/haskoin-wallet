@@ -27,6 +27,7 @@ import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8, encodeUtf8)
 import Data.Word (Word8)
 import Haskoin
+import Haskoin.Wallet.Util (isHidden, visibleLines)
 
 {- Signing -}
 
@@ -471,4 +472,27 @@ signingWarnings message =
          | not (null warnings)
        ]
   where
-    warnings = messageWarnings message
+    warnings = hiddenWarning message <> messageWarnings message
+
+-- | The warning of a message to sign that holds a character a screen does
+-- not show as text: a control character, or a format character such as
+-- U+202E, which turns the text after it around. The line feed is not one:
+-- 'messageWarnings' speaks of the line breaks.
+--
+-- A terminal obeys such characters. A text that somebody sends to be
+-- signed can hold a sequence that erases a line, so that the signer reads
+-- another text than the one the key signs. The warning shows the message
+-- with each of them written out, on lines of its own, before the mnemonic
+-- is asked: the signer can still stop. hw does not refuse the message: a
+-- tab, and the marks of a text written from right to left, are part of
+-- honest messages.
+--
+-- Each line of the message starts with two spaces, so that the wrapping
+-- of a message keeps it whole ('Haskoin.Wallet.Cli.Wrap.wrapTextWithin').
+hiddenWarning :: Text -> [String]
+hiddenWarning message =
+  [ "Warning: The message holds characters that a screen does not show as text. Here it is with each of them written out, such as \\x1b for an escape:\n\n"
+      <> Text.unpack (Text.unlines (("  " <>) <$> Text.splitOn "\n" (visibleLines message)))
+      <> "\nOn a terminal, the signed message shows them written out too. The file of --output and the --json output hold the message as it is."
+    | Text.any (\c -> isHidden c && c /= '\n') message
+  ]

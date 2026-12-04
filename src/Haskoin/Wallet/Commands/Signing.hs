@@ -289,7 +289,7 @@ signWalletTx cfg signing showFirst = do
   accounts <- lift $ poolAccounts pool
   showFirst pool txFile
   keysOfPool <- lift $ poolKeys pool
-  (seed, keys) <- askSigningKeys terminal net (portfolioIndex portfolio.portfolioRow) keysOfPool
+  (seed, keys) <- askSigningKeys terminal (portfolioText portfolio) net (portfolioIndex portfolio.portfolioRow) keysOfPool
   -- The signed data names the seed, for the derivation records of its
   -- file
   let named = (txFileData txFile) {txSignDataFingerprint = Just (seedFingerprint seed)}

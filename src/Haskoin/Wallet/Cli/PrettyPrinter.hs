@@ -125,7 +125,9 @@ import Haskoin.Wallet.Database.Tag (TagWidths (..))
 import Haskoin.Wallet.Keys.MessageSigning (signedMessageText)
 import Haskoin.Wallet.ShortId (shortHashText)
 import Prettyprinter (indent, vcat)
+import Haskoin.Wallet.Util (visibleLines)
 import System.Exit
+import System.IO (hIsTerminalDevice, stdout)
 
 -- | Print the answer of a command. A listing shows each element in the
 -- view given, and an address that goes with a code shows it on a terminal.
@@ -257,8 +259,14 @@ responsePrinter choice view naming code shown layout answer =
           [] -> text "nothing"
           parts -> prose (intercalate ", " parts)
     -- As it is, byte for byte, as signmsg --output writes it: verifymsg
-    -- --input reads it back, and other wallets check the message exactly
-    ResponseSignMsg m s a -> Text.putStr $ signedMessageText a s m
+    -- reads it back, and other wallets check the message exactly. Not on
+    -- a terminal, which would obey an escape of the message and show
+    -- another text than the one signed: there, what the message hides is
+    -- written out, but its line breaks. signmsg warned of it before the
+    -- mnemonic ("Haskoin.Wallet.Keys.MessageSigning".'hiddenWarning').
+    ResponseSignMsg m s a -> do
+      onScreen <- hIsTerminalDevice stdout
+      Text.putStr $ signedMessageText a s (if onScreen then visibleLines m else m)
     -- In green when the signature is valid, in red otherwise
     ResponseVerifyMsg _ _ addr valid ->
       renderIO $

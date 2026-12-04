@@ -2,7 +2,7 @@
 
 module Haskoin.Wallet.Cli.WrapSpec (spec) where
 
-import Haskoin.Wallet.Cli.Wrap (proseColumns, withoutOrders, wrapText, wrapTextWithin)
+import Haskoin.Wallet.Cli.Wrap (proseColumns, wrapText, wrapTextWithin)
 import Test.Hspec
 
 spec :: Spec
@@ -13,18 +13,6 @@ spec = do
         `shouldBe` "The database holds one wallet and two\n\
                    \portfolios, and the copy of it in the\n\
                    \backups replaces all of it at once."
-
-  describe "A message for a person, before it reaches the terminal" $ do
-    -- ESC [ 2 J clears the screen. The word may be one the user typed, or
-    -- a description of a file.
-    it "has an escape written out, so that a word it holds gives the terminal no order" $
-      withoutOrders "Its description is \"Fam\ESC[2Jily\"." `shouldBe` "Its description is \"Fam\\x1b[2Jily\"."
-
-    it "has a carriage return and a tab written out" $
-      withoutOrders "one\rtwo\tthree" `shouldBe` "one\\rtwo\\tthree"
-
-    it "keeps its line breaks, which are its own" $
-      withoutOrders "It is signed.\n\nDelete it? [y/N] " `shouldBe` "It is signed.\n\nDelete it? [y/N] "
 
   describe "The width of a sentence" $ do
     it "is 80 columns off a terminal" $

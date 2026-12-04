@@ -9358,6 +9358,22 @@ hw signmsg MYADDRESS --message-file statement.txt --output signed.txt
 hw signmsg MYADDRESS --output signed.txt -- "-1 btc to Bob"
 ```
 
+**`signmsg` says which key signs before it asks for the mnemonic.** It names
+the address, its path, its portfolio and its wallet, with the fingerprint of
+the wallet. With several wallets, the line says whose mnemonic to type: the
+wallet of the address, which may not be the one you work in. With a path, the
+line shows the address that the path gives, before the key signs for it:
+
+```console
+$ hw signmsg bip44/0/0 "I control this address"
+Signing with the key of 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj, at bip44/0/0 in
+portfolio0 of wallet0 (fingerprint bc560f95).
+Mnemonic, or a share of a backup:
+```
+
+After a mnemonic of another wallet, `hw` names the portfolio and the wallet
+that the mnemonic does not match, and asks again.
+
 **A message that starts with a dash goes after `--`.** `hw` would read it as
 an option, and refuse it: `--` ends the options, so they come before it.
 [`verifymsg`](#hw-verifymsg) takes such a message the same way.
@@ -9383,6 +9399,15 @@ signature from a SegWit address.
 >   of a file are the one exception: [`verifymsg`](#hw-verifymsg) also
 >   checks a message that it reads from a file without the carriage returns
 >   of Windows.
+> - **A message can hold characters that a screen does not show.** A text
+>   that somebody sends you to sign can hold an escape sequence that erases a
+>   line on a terminal. You would then read another text than the one your
+>   key signs. `signmsg` warns of such a message before it asks for the
+>   mnemonic, and shows it with these characters written out, such as `\x1b`
+>   for an escape. You can still stop with Ctrl-C. On a terminal, the signed
+>   message shows them written out too, so do not copy it from there. The
+>   file of `--output`, the `--json` output and a pipe hold the message as it
+>   is.
 > - **`signmsg` and `verifymsg` work with P2PKH and SegWit addresses of one
 >   key,** not with Taproot ones.
 > - **`signmsg` finds the portfolio of an address by itself.** It signs with
