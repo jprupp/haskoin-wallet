@@ -46,6 +46,7 @@ module Haskoin.Wallet.Cli.Parser.Options
     recipientsPayOption,
     repeatAddressOption,
     outputFileMaybeOption,
+    labelReader,
     txLabelOption,
     txLabelOptionSaying,
     inputFileMaybeOption,
@@ -77,7 +78,7 @@ import Haskoin.Wallet.ShortId (CoinRef (..), HashRef (..), readHashRef)
 import Haskoin.Wallet.Tags (Tag, readTag)
 import Haskoin.Wallet.Tx.CoinSelection (FeePayer (..))
 import Haskoin.Wallet.Tx.FeeRates (FeeRateChoice, readFeeRateChoice)
-import Haskoin.Wallet.Util (readNatural)
+import Haskoin.Wallet.Util (checkTypedText, readNatural)
 import Haskoin.Wallet.WalletFile (ImportScope (..))
 import Numeric.Natural (Natural)
 
@@ -493,6 +494,14 @@ outputFileMaybeOption =
       <> fileCompletion
       <> help "Write the transaction to this file, as a PSBT (BIP 174). The file must not exist yet."
 
+-- | A label typed on the command line, as its option or its argument
+-- reads it: one that breaks the rule of a typed label is refused, with the
+-- rule it breaks ("Haskoin.Wallet.Util".'checkTypedText'). Read here, a
+-- label is refused before the command asks anything, a fee rate or a
+-- mnemonic.
+labelReader :: ReadM Text
+labelReader = eitherReader $ \typed -> cs typed <$ checkTypedText "label" (cs typed)
+
 -- | The label of a transaction to prepare. -l labels an address for
 -- receive, and a transaction here: one letter, one meaning.
 txLabelOption :: Args (Maybe Text)
@@ -502,7 +511,7 @@ txLabelOption = txLabelOptionSaying "The --output file carries the label, and th
 -- where the label goes
 txLabelOptionSaying :: String -> Args (Maybe Text)
 txLabelOptionSaying whereItGoes =
-  optional . strOption $
+  optional . option labelReader $
     short 'l'
       <> long "label"
       <> metavar "LABEL"

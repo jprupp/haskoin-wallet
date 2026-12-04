@@ -17,7 +17,7 @@ import Data.Text (Text)
 import Haskoin.Wallet.Cli.Command (Command (..), Receive (..), Target (..))
 import Haskoin.Wallet.Cli.Completion (activeAddresses, addressesWithCoins)
 import Haskoin.Wallet.Cli.Parser.Args
-import Haskoin.Wallet.Cli.Parser.Options (addressTagFilterOption, afterOption, listingOutputOption, listingTargetOption, networkMaybeOption, pagingOptions, tagOption, typeOptionWith)
+import Haskoin.Wallet.Cli.Parser.Options (addressTagFilterOption, afterOption, labelReader, listingOutputOption, listingTargetOption, networkMaybeOption, pagingOptions, tagOption, typeOptionWith)
 import Text.RawString.QQ (r)
 
 {- receive -}
@@ -66,7 +66,7 @@ address you gave out before.
 -- | --label of receive: the label of the new address
 labelOption :: Args (Maybe Text)
 labelOption =
-  optional . strOption $
+  optional . option labelReader $
     short 'l'
       <> long "label"
       <> metavar "LABEL"

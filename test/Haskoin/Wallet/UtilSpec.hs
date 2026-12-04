@@ -28,6 +28,7 @@ spec = do
   rowsSpec
   errorSpec
   visibleSpec
+  typedTextSpec
   addressSpec
   hiddenKeySpec
   addressFileSpec
@@ -112,6 +113,46 @@ visibleSpec =
       visibleText "a\xE0001\&b" `shouldBe` "a\\U000e0001b"
     it "leaves letters of any script, emoji and the joiners between them as they are" $
       visibleText "Caf\xE9 \x6771\x4EAC \x1F468\x200D\x1F469 \x0645\x200C\x06CC" `shouldBe` "Caf\xE9 \x6771\x4EAC \x1F468\x200D\x1F469 \x0645\x200C\x06CC"
+
+typedTextSpec :: Spec
+typedTextSpec =
+  describe "A label or a description typed on the command line" $ do
+    it "is taken as text of several words, with its quotes and its punctuation" $
+      checkTypedText "label" "Rent of \"the flat\", May" `shouldBe` Right ()
+
+    it "is taken empty, which removes the one held" $
+      checkTypedText "label" "" `shouldBe` Right ()
+
+    it "is taken in any script, with emoji and the joiners between them" $
+      checkTypedText "label" "Caf\xE9 \x6771\x4EAC \x1F468\x200D\x1F469 \x0645\x200C\x06CC" `shouldBe` Right ()
+
+    it "is refused with a line break, which the refusal names as the views write it" $
+      checkTypedText "label" "two\nlines" `shouldBe` Left "The label must not contain a line break or a control character: it holds \\n"
+
+    it "is refused with a tab" $
+      checkTypedText "label" "two\tcolumns" `shouldBe` Left "The label must not contain a line break or a control character: it holds \\t"
+
+    it "is refused with an escape, which a terminal would obey" $
+      checkTypedText "label" "x\ESC[1Ay" `shouldBe` Left "The label must not contain a line break or a control character: it holds \\x1b"
+
+    -- U+202E turns the text after it around, and U+200B has no width
+    it "is refused with a character that shows nothing, such as a right-to-left override or a space of no width" $ do
+      checkTypedText "label" "abc\x202E\&def" `shouldBe` Left "The label must not contain a line break or a control character: it holds \\u202e"
+      checkTypedText "label" "rent\x200B" `shouldBe` Left "The label must not contain a line break or a control character: it holds \\u200b"
+
+    it "names the first such character alone when it has several" $
+      checkTypedText "label" "a\tb\nc" `shouldBe` Left "The label must not contain a line break or a control character: it holds \\t"
+
+    it "is refused with a space at either end" $ do
+      checkTypedText "label" " rent" `shouldBe` Left "The label must not start or end with a space"
+      checkTypedText "label" "rent " `shouldBe` Left "The label must not start or end with a space"
+
+    it "is refused when it is made of spaces alone" $
+      checkTypedText "label" "   " `shouldBe` Left "The label must not start or end with a space"
+
+    it "is named in the refusal as what it is, a description for one" $ do
+      checkTypedText "description" "savings\nspending" `shouldBe` Left "The description must not contain a line break or a control character: it holds \\n"
+      checkTypedText "description" "savings " `shouldBe` Left "The description must not start or end with a space"
 
 addressSpec :: Spec
 addressSpec =

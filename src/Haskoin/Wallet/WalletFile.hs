@@ -1142,7 +1142,7 @@ importWallet scope fingerprint keys = do
     takeLabel
       (dBWalletDescription held)
       (firstLabel (recordWallet . (.walletKeyRecord) <$> keys))
-      (setWalletDescription walletId)
+      (lift . setWalletDescription walletId)
   wallet <- getWalletById walletId
   imported <- forM indexes $ \index ->
     importPortfolio (walletId, wallet) created index [key | key <- keys, key.walletKeyIndex == index]
@@ -1214,7 +1214,7 @@ importPortfolio (walletId, wallet) newWallet index keys = do
             "The " <> cs (kindName key.walletKeyKind) <> " account of " <> portfolioText portfolio <> " on " <> key.walletKeyNetwork.name
               <> " has another key than the file gives it: the file and the database are not of one mnemonic"
         return (key, AccountHeld (refOf portfolio key))
-      label <- takeLabel (dBPortfolioDescription row) description (setPortfolioDescription portfolioKey)
+      label <- takeLabel (dBPortfolioDescription row) description (lift . setPortfolioDescription portfolioKey)
       return (PortfolioImport index False label, outcomes)
     Nothing -> do
       accountKeys <- liftEither $ wholePortfolioKeys place keys

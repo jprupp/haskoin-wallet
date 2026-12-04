@@ -225,7 +225,10 @@ addressLabelsSpec =
     it "reach the terminal of show with their control characters written out, so that a file cannot rewrite the screen" $
       withChain paidChain $ \home _ -> do
         synced home
-        _ <- answer home ["label", textOf (externalAddr 0), "x\ESC[1Ay"] []
+        -- Only a file gives a label an escape: label refuses one typed.
+        -- 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj is the address the chain paid.
+        TextIO.writeFile (home </> "labels.jsonl") "{\"type\":\"addr\",\"ref\":\"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\",\"label\":\"x\\u001b[1Ay\"}\n"
+        _ <- answer home ["importwallet", home </> "labels.jsonl"] []
         let file = home </> "unsigned.psbt"
         _ <- answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10", "--output", file] []
         run <- hwOnScreen [] home ["show", file]
@@ -476,6 +479,14 @@ labelCommandSpec =
         _ <- answer home ["label", paidTxid, ""] []
         (fmap (lookup paidTxid) . historyLabels <$> hwJson home ["txs"] []) `shouldReturn` Right (Just "")
 
+    it "refuses a label with a space at its end, and keeps the label the transaction has" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        _ <- answer home ["label", paidTxid, "Salary"] []
+        (errorOf <$> hwJson home ["label", paidTxid, "Bonus "] [])
+          `shouldReturn` Right "The label must not start or end with a space"
+        (fmap (lookup paidTxid) . historyLabels <$> hwJson home ["txs"] []) `shouldReturn` Right (Just "Salary")
+
     it "refuses a transaction the wallet does not have" $
       withChain paidChain $ \home _ -> do
         synced home
@@ -541,6 +552,32 @@ addressLabelSpec =
         _ <- answer home ["receive", "--type", "bip84"] []
         _ <- answer home ["label", "bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc", "Savings"] []
         (addressesOf <$> hwJson home ["addresses", "--type", "bip84"] []) `shouldReturn` Right [("bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc", "Savings")]
+
+    -- 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj is the first receiving address
+    -- of the bip44 account of portfolio0 on btc
+    it "refuses a label with a line break, and keeps the label the address has" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive", "--label", "Savings"] []
+        (errorOf <$> hwJson home ["label", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "two\nlines"] [])
+          `shouldReturn` Right "The label must not contain a line break or a control character: it holds \\n"
+        (addressesOf <$> hwJson home ["addresses"] []) `shouldReturn` Right [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Savings")]
+
+    -- An empty label removes the one held: spaces alone must not do so
+    it "refuses a label made of spaces alone, and keeps the label the address has" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive", "--label", "Savings"] []
+        (errorOf <$> hwJson home ["label", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "   "] [])
+          `shouldReturn` Right "The label must not start or end with a space"
+        (addressesOf <$> hwJson home ["addresses"] []) `shouldReturn` Right [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Savings")]
+
+    it "is refused by receive with a space at its end, and receive then gives out no address" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        run <- hw home ["receive", "--label", "Savings "] []
+        run `shouldSatisfy` printedSentence "option --label: The label must not start or end with a space"
+        (addressesOf <$> hwJson home ["addresses"] []) `shouldReturn` Right []
 
     it "is refused for an address two test networks share without --network, naming the networks" $
       withHome $ \home -> do

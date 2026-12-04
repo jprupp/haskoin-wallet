@@ -1062,6 +1062,31 @@ spec = do
       usageOf "sweep"
         `shouldBe` "[-n|--network NETWORK] [-k|--key-file FILENAME] (-t|--sweep-to ADDRESS[:AMOUNT])... [--repeat-address] [--spend-dust | --leave-dust] [-l|--label LABEL] [-f|--fee-rate RATE] [-y|--yes]"
 
+  describe "A label typed for a command" $ do
+    -- The parser refuses it, so before the command asks for a fee rate or
+    -- for a mnemonic
+    it "is refused with a space at an end by each command that takes one with --label" $
+      [ (command, parsedLine (command : args <> ["--label", "rent "]))
+        | (command, args) <- everyCommandLine,
+          command `elem` ["receive", "send", "sendall", "preparetx", "preparesendall", "sweep", "preparesweep"]
+      ]
+        `shouldBe` [ (command, Left "option --label: The label must not start or end with a space")
+                     | command <- ["receive", "send", "sendall", "preparetx", "preparesendall", "sweep", "preparesweep"]
+                   ]
+
+    it "is refused with a line break, which the refusal names as the views write it" $
+      parsedLine ["send", payment, "--label", "rent\nof May"]
+        `shouldBe` Left "option --label: The label must not contain a line break or a control character: it holds \\n"
+
+    it "is refused made of spaces alone, as the label of a new contact" $
+      parsedLine ["newcontact", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "   "]
+        `shouldBe` Left "The label must not start or end with a space"
+
+    it "is taken empty, which is no label" $
+      case parsedLine ["receive", "--label", ""] of
+        Right (CommandReceive opts) -> opts.label `shouldBe` Just ""
+        other -> expectationFailure ("Not a receive: " <> show other)
+
   describe "What label labels" $ do
     it "is a transaction for a word of 64 hexadecimal digits" $
       case readLabelled "ab00000000000000000000000000000000000000000000000000000000000001" of

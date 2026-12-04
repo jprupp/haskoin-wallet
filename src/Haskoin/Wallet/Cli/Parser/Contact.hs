@@ -16,7 +16,7 @@ import Control.Applicative (Alternative (..), optional)
 import Haskoin.Wallet.Cli.Command (Command (..), NewContact (..))
 import Haskoin.Wallet.Cli.Completion (contactAddresses)
 import Haskoin.Wallet.Cli.Parser.Args
-import Haskoin.Wallet.Cli.Parser.Options (addressTagFilterOption, deleteYesOption, listingOutputHolding, networkOptionWith, pagingOptions, tagOption)
+import Haskoin.Wallet.Cli.Parser.Options (addressTagFilterOption, deleteYesOption, labelReader, listingOutputHolding, networkOptionWith, pagingOptions, tagOption)
 import Text.RawString.QQ (r)
 
 -- | newcontact, which adds an address of somebody else to the address book
@@ -81,7 +81,7 @@ book to its file when it writes every wallet, and importwallet reads it back.
         CommandNewContact
           <$> ( NewContact
                   <$> strArgument (metavar "ADDRESS" <> help "The address of somebody else to keep. A Bitcoin Cash address is in its CashAddr form, with its prefix or without.")
-                  <*> optional (strArgument (metavar "LABEL" <> help "Whose address it is, in your own words. Quote it if it has spaces. `label` changes it later."))
+                  <*> optional (argument labelReader (metavar "LABEL" <> help "Whose address it is, in your own words. Quote it if it has spaces. `label` changes it later."))
                   <*> many (tagOption "A tag for the contact, as `tag` puts one. Repeat for several tags.")
                   <*> networkOptionWith "The network of the contact, for an address that is valid on several. Without it, the only shown network the address is valid on, or else the default network."
               )

@@ -238,6 +238,30 @@ addrToString net a = maybe "an address of another network" Text.unpack (addrToTe
 onNetwork :: Network -> Address -> Bool
 onNetwork net = isJust . addrToText net
 
+{- Text the user types -}
+
+-- | The rule of a label or of a description typed on the command line,
+-- which the refusal names by the word given: one line of text, as the
+-- screen shows it, with no space at either end. An empty one is none.
+--
+-- A character that the views write as an escape ('isHidden') is refused:
+-- the user would then read \\n or \\u202e where the text was typed. Such
+-- a character is often pasted unseen, as a space of no width is, so the
+-- refusal names the first one. A space at either end is what a quoting
+-- slip on the command line leaves. It is refused and not trimmed: a text
+-- of spaces alone would otherwise remove the label held, as an empty one
+-- does.
+--
+-- The rule is for what the user types. A label or a description of a file
+-- is read as it is, since another wallet may have written it, and the
+-- views write out what it hides ('visibleText').
+checkTypedText :: String -> Text -> Either String ()
+checkTypedText what typed
+  | Just hidden <- Text.find isHidden typed =
+      Left ("The " <> what <> " must not contain a line break or a control character: it holds " <> escapeOf hidden)
+  | Text.strip typed /= typed = Left ("The " <> what <> " must not start or end with a space")
+  | otherwise = Right ()
+
 {- Files of words -}
 
 -- | The items of a text, as a file of private keys or of addresses holds

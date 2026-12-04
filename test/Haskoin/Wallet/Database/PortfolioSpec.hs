@@ -227,48 +227,40 @@ portfoliosSpec =
 descriptionsSpec :: Spec
 descriptionsSpec =
   describe "The description of a wallet or of a portfolio" $ do
-    it "is one line of text, or none" $ do
-      checkDescription "Savings of the family" `shouldBe` Right ()
-      checkDescription "" `shouldBe` Right ()
-
-    it "is refused with a line break or a control character" $ do
-      checkDescription "savings\nspending" `shouldBe` Left "The description must not contain a line break or a control character"
-      checkDescription "savings\tspending" `shouldBe` Left "The description must not contain a line break or a control character"
-
-    it "is refused with a space at either end" $ do
-      checkDescription " savings" `shouldBe` Left "The description must not start or end with a space"
-      checkDescription "savings " `shouldBe` Left "The description must not start or end with a space"
-
     it "is set on a portfolio in place of the one it had" $
       inDatabaseE $ do
         (walletId, _) <- lift $ insertWallet testFingerprint
         (key, _) <- insertPortfolio walletId 0 "savings"
-        setPortfolioDescription key "spending"
+        lift $ setPortfolioDescription key "spending"
         (fmap (dBPortfolioDescription . snd) <$> lift (portfolioAt walletId 0)) `dbShouldBeE` Just "spending"
 
     it "is removed from a portfolio by an empty one" $
       inDatabaseE $ do
         (walletId, _) <- lift $ insertWallet testFingerprint
         (key, _) <- insertPortfolio walletId 0 "savings"
-        setPortfolioDescription key ""
+        lift $ setPortfolioDescription key ""
         (fmap (dBPortfolioDescription . snd) <$> lift (portfolioAt walletId 0)) `dbShouldBeE` Just ""
 
     it "is set on a wallet in place of the one it had, and leaves its portfolios theirs" $
       inDatabaseE $ do
         (walletId, _) <- lift $ insertWallet testFingerprint
         _ <- insertPortfolio walletId 0 "savings"
-        setWalletDescription walletId "paper backup in the safe"
-        setWalletDescription walletId "steel backup in the safe"
+        lift $ setWalletDescription walletId "paper backup in the safe"
+        lift $ setWalletDescription walletId "steel backup in the safe"
         (fmap (dBWalletDescription . snd) <$> lift (walletAt 0)) `dbShouldBeE` Just "steel backup in the safe"
         (fmap (dBPortfolioDescription . snd) <$> lift (portfolioAt walletId 0)) `dbShouldBeE` Just "savings"
 
-    it "is held to its rules when a portfolio is made with one, or given one" $
+    -- The rule of a description is for one typed on the command line. The
+    -- file of another wallet may hold a tab or a space at an end.
+    it "is kept as it is given, with a tab and a space at its end" $
       inDatabaseE $ do
         (walletId, _) <- lift $ insertWallet testFingerprint
-        (key, _) <- insertPortfolio walletId 0 ""
-        lift $ dbShouldFailWith "The description must not start or end with a space" $ insertPortfolio walletId 1 "savings "
-        lift $ dbShouldFailWith "The description must not contain a line break or a control character" $ setPortfolioDescription key "a\nb"
-        lift $ dbShouldFailWith "The description must not start or end with a space" $ setWalletDescription walletId " a"
+        (key, _) <- insertPortfolio walletId 0 "family\tsavings "
+        (fmap (dBPortfolioDescription . snd) <$> lift (portfolioAt walletId 0)) `dbShouldBeE` Just "family\tsavings "
+        lift $ setPortfolioDescription key " rent\tand bills"
+        (fmap (dBPortfolioDescription . snd) <$> lift (portfolioAt walletId 0)) `dbShouldBeE` Just " rent\tand bills"
+        lift $ setWalletDescription walletId "steel backup "
+        (fmap (dBWalletDescription . snd) <$> lift (walletAt 0)) `dbShouldBeE` Just "steel backup "
 
 {- The active portfolio -}
 

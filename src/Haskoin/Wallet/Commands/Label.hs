@@ -35,6 +35,7 @@ import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Contact
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
+import Haskoin.Wallet.Util (checkTypedText)
 
 -- | Label what the word before the label names: a receiving address, the
 -- receiving address at a path of the active portfolio, or a transaction
@@ -65,6 +66,7 @@ cmdLabel cfg opts =
     case readDescribed word of
       Just described -> describeActive cfg described opts.target label
       Nothing -> do
+        liftEither $ checkTypedText "label" label
         labelled <- liftEither (readLabelled word)
         case labelled of
           LabelledAddress typed -> do
@@ -169,9 +171,9 @@ describeActive :: Config -> Described -> Target -> Text -> ExceptT String (DB IO
 describeActive cfg described target description = do
   when (isJust target.network) $ throwError (refusedOption "--network")
   when (isJust target.kind) $ throwError (refusedOption "--type")
-  liftEither $ checkDescription description
+  liftEither $ checkTypedText "description" description
   portfolio <- requireActivePortfolio
-  case described of
+  lift $ case described of
     DescribedPortfolio -> setPortfolioDescription portfolio.portfolioId description
     DescribedWallet -> setWalletDescription portfolio.portfolioWalletId description
   -- Read again, with the new description

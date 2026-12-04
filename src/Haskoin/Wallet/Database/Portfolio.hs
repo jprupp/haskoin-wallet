@@ -38,11 +38,9 @@ import Control.Monad.IO.Class (MonadIO (liftIO))
 import Control.Monad.Reader (MonadTrans (lift))
 import Data.Aeson
 import Data.Aeson.Types (Pair, Parser)
-import Data.Char (isControl)
 import Data.Maybe (isJust, isNothing)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
-import qualified Data.Text as Text
 import Data.Time (getCurrentTime)
 import qualified Database.Persist as P
 import Haskoin
@@ -71,16 +69,6 @@ lowestFree taken = go 0
     go index
       | index `elem` taken = go (index + 1)
       | otherwise = index
-
--- | The rules of a description: one line, with no control character,
--- which a terminal would not show as typed, and no space at either end,
--- which a quoting slip on the command line leaves. An empty description
--- is none.
-checkDescription :: Text -> Either String ()
-checkDescription description
-  | Text.any isControl description = Left "The description must not contain a line break or a control character"
-  | Text.strip description /= description = Left "The description must not start or end with a space"
-  | otherwise = Right ()
 
 {- How the answers name a place -}
 
@@ -283,11 +271,13 @@ insertWallet fingerprint = do
   return (walletId, wallet)
 
 -- | Set the description of a wallet, in place of the one it had. An
--- empty one removes it.
-setWalletDescription :: (MonadUnliftIO m) => DBWalletId -> Text -> ExceptT String (DB m) ()
-setWalletDescription walletId description = do
-  liftEither $ checkDescription description
-  lift $ P.update walletId [DBWalletDescription P.=. description]
+-- empty one removes it. The text is kept as it is given: the rule of a
+-- description is for one typed on the command line
+-- ('Haskoin.Wallet.Util.checkTypedText'), and the file of another wallet
+-- may hold one that breaks it.
+setWalletDescription :: (MonadUnliftIO m) => DBWalletId -> Text -> DB m ()
+setWalletDescription walletId description =
+  P.update walletId [DBWalletDescription P.=. description]
 
 {- Portfolios -}
 
@@ -314,7 +304,6 @@ portfolioAt walletId index
 -- of a database does, here where every portfolio row is written.
 insertPortfolio :: (MonadUnliftIO m) => DBWalletId -> Natural -> Text -> ExceptT String (DB m) (DBPortfolioId, DBPortfolio)
 insertPortfolio walletId index description = do
-  liftEither $ checkDescription description
   unless (indexFits index) $ throwError (cs (portfolioName index) <> " cannot be: the index of a portfolio is below 2147483648, which is 2^31")
   taken <- lift $ portfolioAt walletId index
   when (isJust taken) $ throwError ("The wallet has " <> cs (portfolioName index) <> " already")
@@ -331,11 +320,11 @@ insertPortfolio walletId index description = do
   return (key, portfolio)
 
 -- | Set the description of a portfolio, in place of the one it had. An
--- empty one removes it.
-setPortfolioDescription :: (MonadUnliftIO m) => DBPortfolioId -> Text -> ExceptT String (DB m) ()
-setPortfolioDescription key description = do
-  liftEither $ checkDescription description
-  lift $ P.update key [DBPortfolioDescription P.=. description]
+-- empty one removes it. The text is kept as it is given, as
+-- 'setWalletDescription' keeps it.
+setPortfolioDescription :: (MonadUnliftIO m) => DBPortfolioId -> Text -> DB m ()
+setPortfolioDescription key description =
+  P.update key [DBPortfolioDescription P.=. description]
 
 {- A portfolio with its wallet -}
 

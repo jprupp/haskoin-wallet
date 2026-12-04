@@ -78,7 +78,7 @@ spec = do
         versionedDatabase file $ do
           first <- portfolioOf testMnemonic
           _ <- portfolioOf testMnemonic2
-          setWalletDescription first.portfolioWalletId "Family"
+          lift $ setWalletDescription first.portfolioWalletId "Family"
         (fmap (map walletShownDescription . databaseShownWallets) <$> databaseShown file)
           `shouldReturn` Right ["Family", ""]
 
@@ -128,7 +128,7 @@ spec = do
         versionedDatabase file $ do
           first <- nextPortfolioOf testMnemonic
           _ <- nextPortfolioOf testMnemonic
-          setPortfolioDescription first.portfolioId "Savings"
+          lift $ setPortfolioDescription first.portfolioId "Savings"
         (fmap (map (map portfolioShownDescription) . portfoliosShown) <$> databaseShown file)
           `shouldReturn` Right [["Savings", ""]]
 

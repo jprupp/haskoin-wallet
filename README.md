@@ -3684,6 +3684,12 @@ things that the wallet does not have yet:
 addresses, since `hw` keeps none. A [BIP 329] file of another wallet sets its
 labels the same way.
 
+`importwallet` takes a label or a description as the file writes it, also one
+that [`label`](#hw-label) would refuse when you type it, such as one with a
+tab or with a space at its end. Another wallet may have written the file, and
+its labels are yours to keep. The views show such a label with what it hides
+written out, such as `\t` for a tab.
+
 **Tags.** `importwallet` puts the tags of the file on their addresses at
 once, also on an address that the wallet has not generated yet. Such a tag
 waits for its address. When a `sync` finds the address, the coins there are
@@ -5772,6 +5778,26 @@ your own words. So one command sets them all, and the words you type tell
 `label` which thing to label. To put several addresses or transactions in a
 group that the other commands work on, give them a
 [tag](#tags-on-addresses-and-transactions) instead.
+
+A label or a description is one line of text, as the screen shows it. `label`
+refuses one that starts or ends with a space, which a slip with the quotes
+leaves. It also refuses one that holds a line break, a tab or another
+character that a screen does not show as text. Such a character is often
+pasted unseen, so the refusal names the first one, written as the views write
+it:
+
+```console
+$ hw label bip84/0/3 "rent "
+Error: The label must not start or end with a space
+$ hw label bip84/0/3 $'rent\tof May'
+Error: The label must not contain a line break or a control character: it holds
+\t
+```
+
+The label of [`receive`](#hw-receive), of [`newcontact`](#hw-newcontact) and
+of a payment follows the same rule, and is refused before the command does
+anything. The rule is for what you type. A label that
+[`importwallet`](#hw-importwallet) reads from a file is taken as it is.
 
 **An address.** `label` finds the portfolio and the account of an address by
 itself. So it takes no `--type` with an address, and it labels the address

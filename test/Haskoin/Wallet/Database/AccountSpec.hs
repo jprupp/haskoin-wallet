@@ -961,8 +961,8 @@ viewSpec =
     it "names the portfolio, and says what the user and the database say of it" $
       inDatabaseE $ do
         portfolio <- testPortfolio
-        setPortfolioDescription portfolio.portfolioId "savings"
-        setWalletDescription portfolio.portfolioWalletId "steel backup"
+        lift $ setPortfolioDescription portfolio.portfolioId "savings"
+        lift $ setWalletDescription portfolio.portfolioWalletId "steel backup"
         lift $ P.update portfolio.portfolioId [DBPortfolioCreated P.=. seenTime]
         view <- viewNow
         liftIO $ do

@@ -301,8 +301,8 @@ exportSpec =
     it "give each key the description of its portfolio as its label, and that of its wallet under the key wallet" $
       inDatabaseE $ do
         created <- testPortfolio
-        setPortfolioDescription created.portfolioId "savings"
-        setWalletDescription created.portfolioWalletId "steel backup"
+        lift $ setPortfolioDescription created.portfolioId "savings"
+        lift $ setWalletDescription created.portfolioWalletId "steel backup"
         portfolio <- getPortfolio created.portfolioId
         records <- walletRecords [portfolio]
         liftIO $ do
@@ -473,11 +473,28 @@ importKeySpec =
     it "keeps the descriptions the wallet and the portfolio have against those of the file" $
       inDatabaseE $ do
         portfolio <- testPortfolio
-        setPortfolioDescription portfolio.portfolioId "rent"
-        setWalletDescription portfolio.portfolioWalletId "paper backup"
+        lift $ setPortfolioDescription portfolio.portfolioId "rent"
+        lift $ setWalletDescription portfolio.portfolioWalletId "paper backup"
         _ <- importFile wholeFile describedKeyLine
         lift walletsStored `dbShouldBeE` [(0, "bc560f95", "paper backup")]
         lift portfoliosStored `dbShouldBeE` [(0, 0, "rent")]
+
+    -- Another wallet wrote the file, and the rule of a description typed
+    -- on the command line is not its rule. \t is a tab in JSON.
+    it "takes the descriptions of the file as they are, with a tab or a space at an end, for a new wallet and a new portfolio" $
+      inDatabaseE $ do
+        let odd = Text.replace "\"label\":\"savings\"" "\"label\":\"family\\tsavings \"" (Text.replace "\"wallet\":\"steel backup\"" "\"wallet\":\" steel backup\"" describedKeyLine)
+        _ <- importFile wholeFile (Text.replace mainKeyLine odd testWalletFile)
+        lift walletsStored `dbShouldBeE` [(0, "bc560f95", " steel backup")]
+        lift portfoliosStored `dbShouldBeE` [(0, 0, "family\tsavings ")]
+
+    it "takes them as they are for a wallet and a portfolio the database has, without a description" $
+      inDatabaseE $ do
+        _ <- testPortfolio
+        let odd = Text.replace "\"label\":\"savings\"" "\"label\":\"family\\tsavings \"" (Text.replace "\"wallet\":\"steel backup\"" "\"wallet\":\" steel backup\"" describedKeyLine)
+        _ <- importFile wholeFile odd
+        lift walletsStored `dbShouldBeE` [(0, "bc560f95", " steel backup")]
+        lift portfoliosStored `dbShouldBeE` [(0, 0, "family\tsavings ")]
 
     it "says of a new wallet and of a new portfolio that each took the label of the file" $
       inDatabaseE $ do
@@ -502,16 +519,16 @@ importKeySpec =
     it "counts the labels of a wallet and a portfolio that had them already among the labels set" $
       inDatabaseE $ do
         portfolio <- testPortfolio
-        setPortfolioDescription portfolio.portfolioId "savings"
-        setWalletDescription portfolio.portfolioWalletId "steel backup"
+        lift $ setPortfolioDescription portfolio.portfolioId "savings"
+        lift $ setWalletDescription portfolio.portfolioWalletId "steel backup"
         report <- importFile wholeFile describedKeyLine
         liftIO $ (reportWalletLabels report, reportPortfolioLabels report) `shouldBe` (1, 1)
 
     it "counts the labels of the file that the wallet and the portfolio keep their own descriptions against as kept, and not as set" $
       inDatabaseE $ do
         portfolio <- testPortfolio
-        setPortfolioDescription portfolio.portfolioId "rent"
-        setWalletDescription portfolio.portfolioWalletId "paper backup"
+        lift $ setPortfolioDescription portfolio.portfolioId "rent"
+        lift $ setWalletDescription portfolio.portfolioWalletId "paper backup"
         report <- importFile wholeFile describedKeyLine
         liftIO $
           (reportWalletLabels report, reportPortfolioLabels report, reportWalletLabelsKept report, reportPortfolioLabelsKept report)
@@ -1225,9 +1242,9 @@ storyFile = do
   exported <- inDatabase $ runExceptT $ do
     savings <- testPortfolio
     spending <- nextPortfolioOf testMnemonic
-    setWalletDescription savings.portfolioWalletId "steel backup"
-    setPortfolioDescription savings.portfolioId "savings"
-    setPortfolioDescription spending.portfolioId "spending"
+    lift $ setWalletDescription savings.portfolioWalletId "steel backup"
+    lift $ setPortfolioDescription savings.portfolioId "savings"
+    lift $ setPortfolioDescription spending.portfolioId "spending"
     (mainId, _) <- accountOf savings btc Bip44
     (segwitId, _) <- accountOf savings btc Bip84
     (testId, _) <- accountOf savings btcTest4 Bip44
@@ -2178,8 +2195,8 @@ showFileSpec = do
     it "gives the label the file gives a wallet and a portfolio, with the description each keeps in its place" $
       inDatabaseE $ do
         portfolio <- testPortfolio
-        setPortfolioDescription portfolio.portfolioId "rent"
-        setWalletDescription portfolio.portfolioWalletId "paper backup"
+        lift $ setPortfolioDescription portfolio.portfolioId "rent"
+        lift $ setWalletDescription portfolio.portfolioWalletId "paper backup"
         shown <- shownOf describedKeyLine
         liftIO $
           reportWallets (shownReport shown)

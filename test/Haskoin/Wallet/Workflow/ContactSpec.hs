@@ -122,6 +122,13 @@ newContactSpec =
         (contactOf <$> hwJson home ["newcontact", landlord] [])
           `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "", [])
 
+    it "refuses a label made of spaces alone, and adds no contact" $
+      withHome $ \home -> do
+        run <- hw home ["newcontact", landlord, "   "] []
+        run `shouldSatisfy` printedSentence "The label must not start or end with a space"
+        shown <- hw home ["contacts"] []
+        shown `shouldSatisfy` printedSentence "There are no contacts to display"
+
     it "gives the contact the tags of --tag" $
       withHome $ \home ->
         (contactOf <$> hwJson home ["newcontact", alice, "Alice", "--tag", "friends", "--tag", "kyc"] [])
@@ -235,6 +242,14 @@ changeSpec =
         _ <- answer home ["newcontact", landlord, "Landlord"] []
         (contactOf <$> hwJson home ["label", landlord, "Mr Smith"] [])
           `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Mr Smith", [])
+
+    it "is refused a label with a space at its end, and keeps its own" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", landlord, "Landlord"] []
+        (errorOf <$> hwJson home ["label", landlord, "Mr Smith "] [])
+          `shouldReturn` Right "The label must not start or end with a space"
+        (contactOf <$> hwJson home ["show", landlord] [])
+          `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord", [])
 
     it "loses its label with an empty one" $
       withHome $ \home -> do

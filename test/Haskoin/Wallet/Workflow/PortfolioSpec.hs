@@ -1773,9 +1773,16 @@ descriptionSpec = do
         newTestPortfolio home
         _ <- answer home ["label", "portfolio", "Savings"] []
         (errorOf <$> hwJson home ["label", "portfolio", "two\nlines"] [])
-          `shouldReturn` Right "The description must not contain a line break or a control character"
+          `shouldReturn` Right "The description must not contain a line break or a control character: it holds \\n"
         run <- hw home ["portfolios"] []
         take 2 (Text.lines (runOut run)) `shouldBe` ["wallet0  fingerprint bc560f95", "  * portfolio0  \"Savings\""]
+
+    -- U+202E turns the text after it around on the screen
+    it "is refused with a right-to-left override, which the views would write as an escape" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        (errorOf <$> hwJson home ["label", "portfolio", "Sav\x202E\&ings"] [])
+          `shouldReturn` Right "The description must not contain a line break or a control character: it holds \\u202e"
 
     it "is refused with a space at either end" $
       withHome $ \home -> do
