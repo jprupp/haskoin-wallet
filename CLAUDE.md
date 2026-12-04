@@ -162,6 +162,8 @@ Read a file before any work on what its line names.
   be parsed, a suggestion for a mistyped command or option.
 - `claude-notes/screen-width.md`: a view on a narrow terminal, a line that
   breaks or must not, a test of a layout at a width.
+- `claude-notes/user-text.md`: what a label, a description or a message to
+  sign may hold; a text hw did not write, on the screen or in a file.
 
 ## Working notes
 
