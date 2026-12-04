@@ -20,7 +20,7 @@ import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (UTCTime, ZonedTime, utcToLocalZonedTime)
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (agoText, block, columns, counted, dayText, field, fileHeadingDoc, labelWord, styled, text, withStyle)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (agoText, cellsLine, columns, counted, dayText, field, fileHeadingDoc, flow, labelWord, leftCell, plainCell, prose, proseIn, styled, text, withStyle, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.Portfolio (activeMarkDoc, walletLine)
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Cli.Style
@@ -61,7 +61,7 @@ databaseFileDoc file shown created =
     wallets = databaseShownWallets shown
     portfolioCount = genericLength (concatMap walletShownPortfolios wallets) :: Natural
     about =
-      text $
+      prose $
         "A database of hw at format version "
           <> show (databaseShownVersion shown)
           <> ", with "
@@ -85,14 +85,14 @@ shownWalletDoc wallet created =
   where
     portfolios = walletShownPortfolios wallet
     nameOf = cs . portfolioName . portfolioShownIndex :: PortfolioShown -> String
-    pad = fromIntegral (maximum (0 : (length . nameOf <$> portfolios)))
+    pad = maximum (0 : (length . nameOf <$> portfolios))
     portfolioDoc p day =
       activeMarkDoc (portfolioShownActive p)
-        <+> columns
-          ( [ text (block pad (nameOf p)) `withStyle` Account,
-              "created" <+> text (dayText day)
+        <+> cellsLine
+          ( [ leftCell pad (nameOf p) (text (nameOf p) `withStyle` Account),
+              plainCell (flow ["created", text (dayText day)])
             ]
-              <> [labelWord description | let description = portfolioShownDescription p, not (Text.null description)]
+              <> [plainCell (labelWord description) | let description = portfolioShownDescription p, not (Text.null description)]
           )
 
 {- Backups -}
@@ -107,8 +107,8 @@ shownWalletDoc wallet created =
 -- already, and names that one ("Haskoin.Wallet.Database.Backup").
 backupFilesDocs :: String -> BackupFiles -> [Doc Style]
 backupFilesDocs copied files =
-  [ text copied <+> styled UserText (backupDatabase files),
-    "Its labels are in" <+> styled UserText (backupLabels files)
+  [ flow (wordsOf copied <> [styled UserText (backupDatabase files)]),
+    flow (wordsOf "Its labels are in" <> [styled UserText (backupLabels files)])
   ]
 
 -- | What restoredatabase did, the dates in the time zone of the computer
@@ -128,10 +128,10 @@ restoredAnswerDoc file shown backupM damagedM = do
 restoredDoc :: FilePath -> DatabaseShown -> [[ZonedTime]] -> Maybe BackupFiles -> Maybe FilePath -> Doc Style
 restoredDoc file shown created backupM damagedM =
   vcat . intersperse mempty $
-    [styled Good "The database was restored from" <+> styled UserText file]
+    [flow [proseIn Good "The database was restored from", styled UserText file]]
       <> holding
       <> [vcat (backupFilesDocs "The database it replaced was copied to" backup) | Just backup <- [backupM]]
-      <> ["The damaged database it replaced was moved to" <+> styled UserText damaged | Just damaged <- [damagedM]]
+      <> [flow (wordsOf "The damaged database it replaced was moved to" <> [styled UserText damaged]) | Just damaged <- [damagedM]]
   where
     wallets = databaseShownWallets shown
     holding
@@ -169,13 +169,13 @@ backupsDoc now shown =
 -- \"Database\", the longest.
 copiesDoc :: UTCTime -> Text -> CopiesShown -> Maybe String -> Doc Style
 copiesDoc now kind copies offM =
-  field 8 kind <> align (vcat (counting <> [styled Waiting off | Just off <- [offM]]))
+  field 8 kind <> align (vcat (counting <> [proseIn Waiting off | Just off <- [offM]]))
   where
     counting = case (copiesNewest copies, copiesCount copies) of
       -- A kind that is off says so alone
       (Nothing, _) -> ["no copy yet" | isNothing offM]
-      (Just (file, time), 1) -> [text ("1 copy, made " <> agoText now time), styled UserText (takeFileName file)]
+      (Just (file, time), 1) -> [prose ("1 copy, made " <> agoText now time), styled UserText (takeFileName file)]
       (Just (file, time), count) ->
-        [ text (show count <> " copies, the newest made " <> agoText now time),
+        [ prose (show count <> " copies, the newest made " <> agoText now time),
           styled UserText (takeFileName file)
         ]

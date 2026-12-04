@@ -92,6 +92,7 @@ import Data.Maybe (maybeToList)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin (Network)
+import Haskoin.Wallet.Cli.Layout (flow, sentence, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (hwLine, metavarWord, optionWord)
 import Haskoin.Wallet.Cli.PrettyPrinter.Config (keyRowsDoc)
 import Haskoin.Wallet.Cli.PrettyPrinter.NextSteps (stepsPrinter)
@@ -173,7 +174,7 @@ introDoc :: Doc Style
 introDoc =
   vsep
     [ annotate Title "Welcome to hw.",
-      fillSep (pretty <$> Text.words "hw has no configuration file yet. A few questions set it up, and you can change every answer later.")
+      sentence (pretty <$> Text.words "hw has no configuration file yet. A few questions set it up, and you can change every answer later.")
     ]
 
 {- What the user chose -}
@@ -234,11 +235,11 @@ choiceRows choices =
 doneDoc :: FilePath -> FilePath -> Choices -> Doc Style
 doneDoc file journal choices =
   vsep $
-    ["hw is set up. Your settings were written to" <+> annotate UserText (pretty file)]
+    [flow (wordsOf "hw is set up. Your settings were written to" <> [annotate UserText (pretty file)])]
       <> keyRowsDoc (choiceRows choices)
       <> [journalNote journal | choices.chosenJournal]
       <> [ mempty,
-           fillSep $
+           sentence $
              plain "To change them later, run"
                <> [annotate Command "hw setconfig" <> ","]
                <> plain "or edit that file. It lists every setting of hw, with its default.",
@@ -256,7 +257,7 @@ doneDoc file journal choices =
 -- itself ('setupMain'), so it does not say that the file is there.
 journalNote :: FilePath -> Doc Style
 journalNote journal =
-  "Your next command writes the journal for ledger to" <+> annotate UserText (pretty journal)
+  flow (wordsOf "Your next command writes the journal for ledger to" <> [annotate UserText (pretty journal)])
 
 -- | What to run once hw is set up, for a user who chose to see the
 -- networks given and gave them no server: each step with what it does

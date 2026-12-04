@@ -42,6 +42,7 @@ import Data.Maybe (catMaybes, fromMaybe, isNothing, mapMaybe)
 import qualified Data.Set as Set
 import qualified Data.Text as Text
 import Haskoin.Wallet.Cli.Parser.Args
+import Haskoin.Wallet.Cli.Layout (prose, sentence)
 import Haskoin.Wallet.Cli.Parser.Refusal (Refusal, refusalSentence, refusalSuggestions)
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Logo (nameBits)
@@ -88,7 +89,7 @@ programHelp :: Output -> Program cmd opts -> Doc Style
 programHelp output program =
   sections $
     [ Just (hardline <> logo output program.name),
-      Just (fillSep (proseWords known program.intro <> secretLegend output)),
+      Just (sentence (proseWords known program.intro <> secretLegend output)),
       Just (programUsage program),
       Just (optionsSection known [helpRow, versionRow program.name] program.globals.rows)
     ]
@@ -122,14 +123,14 @@ commandHelp program command =
       NoSecret -> []
       SecretOffline ->
         [ annotate OfflineNote . vcat $
-            [ "This command asks for a mnemonic or private keys.",
-              "Run it on an offline computer if you can."
+            [ prose "This command asks for a mnemonic or private keys.",
+              prose "Run it on an offline computer if you can."
             ]
         ]
       SecretOnline ->
         [ annotate OnlineSecretNote . vcat $
-            [ "This command asks for a mnemonic or private keys, and it needs the server.",
-              "So it runs on an online computer. Read below how to keep the secret offline."
+            [ prose "This command asks for a mnemonic or private keys, and it needs the server.",
+              prose "So it runs on an online computer. Read below how to keep the secret offline."
             ]
         ]
 
@@ -139,14 +140,14 @@ commandHelp program command =
 usageError :: Refusal -> Program cmd opts -> Maybe (CommandSpec cmd) -> Doc Style
 usageError refusal program command =
   sections
-    [ errorDoc (Text.pack sentence) <$ guard (not (null sentence)),
+    [ errorDoc (Text.pack why) <$ guard (not (null why)),
       suggested known (refusalSuggestions refusal),
       Just (maybe (programUsage program) (commandUsage program) command),
-      Just (annotate Muted (fillSep (map pretty (words "Type") <> [typed] <> map pretty (words readMore))))
+      Just (annotate Muted (sentence (map pretty (words "Type") <> [typed] <> map pretty (words readMore))))
     ]
   where
     known = knownWords program
-    sentence = refusalSentence refusal
+    why = refusalSentence refusal
     typed = case command of
       Just c -> pretty program.name <+> commandName c <+> annotate Option "--help"
       Nothing -> pretty program.name <+> annotate Option "--help"
@@ -231,10 +232,16 @@ commandUsage program command =
   usageLine (pretty program.name <+> commandName command) (usageParts command.args.usage)
 
 -- | "Usage: hw preparetx", then the parts of the usage, wrapped under the
--- first of them
+-- first of them. On a narrow screen ('besideColumns'), that would leave
+-- the parts half of the screen or less: they go on under the usage, two
+-- columns in.
 usageLine :: Doc Style -> [Doc Style] -> Doc Style
 usageLine command [] = annotate Heading "Usage:" <+> command
-usageLine command parts = annotate Heading "Usage:" <+> command <+> align (fillSep parts)
+usageLine command parts =
+  pageWidth $ \page ->
+    if narrow page
+      then hang 2 (sentence (annotate Heading "Usage:" : command : parts))
+      else annotate Heading "Usage:" <+> command <+> align (sentence parts)
 
 -- | A heading, and its rows under it
 titled :: Doc Style -> [Doc Style] -> Doc Style
@@ -269,11 +276,31 @@ optionsSection known runnerRows options =
 -- 'nameWidth', then its help, wrapped under itself. Names too wide for the
 -- padding put the help on the next line. Two spaces part the names from the
 -- help, so that the help never runs into a metavar.
+--
+-- On a narrow screen ('besideColumns'), the help goes below the names,
+-- eight columns in, past the start of a long name, and takes the rest of
+-- the screen. Beside the names, it would be a column of a word or two on
+-- each line.
 row :: Doc Style -> Doc Style -> Doc Style
-row names description = indent 2 (fillBreak nameWidth names <> "  " <> align description)
+row names description =
+  pageWidth $ \page ->
+    if narrow page
+      then indent 2 (vcat [names, indent 8 description])
+      else indent 2 (fillBreak nameWidth names <> "  " <> align description)
+
+-- | Whether the document is laid out for a screen too narrow to show a
+-- help beside what it is the help of ('besideColumns')
+narrow :: PageWidth -> Bool
+narrow page = maybe False (< besideColumns) (screenOf page)
+
+-- | The narrowest screen that shows the help of a row beside its names.
+-- The help starts at column 28, so it has 32 columns there, and a
+-- sentence still reads.
+besideColumns :: Int
+besideColumns = 60
 
 optionRow :: KnownWords -> OptDoc -> Doc Style
-optionRow known doc = row (rowNames doc) (fillSep (proseWords known (fromMaybe "" doc.helpText) <> defaultShown))
+optionRow known doc = row (rowNames doc) (sentence (proseWords known (fromMaybe "" doc.helpText) <> defaultShown))
   where
     -- The default is kept on one line
     defaultShown = [annotate Muted (parens ("default:" <+> pretty v)) | Just v <- [doc.defaultShown]]
@@ -324,7 +351,7 @@ commandStyle = \case
 seeAlso :: (String -> Maybe (CommandSpec cmd)) -> [String] -> Maybe (Doc Style)
 seeAlso commandOf names = case mapMaybe commandOf names of
   [] -> Nothing
-  commands -> Just (annotate Heading "See also:" <+> align (fillSep (punctuate "," (map commandName commands))))
+  commands -> Just (annotate Heading "See also:" <+> align (sentence (punctuate "," (map commandName commands))))
 
 commandNamed :: Program cmd opts -> String -> Maybe (CommandSpec cmd)
 commandNamed program word = Map.lookup word (commandMap program)
@@ -410,9 +437,9 @@ literalLine known = hcat . map piece . spansOf
 
 {- Paragraphs -}
 
--- | Words wrapped to the width, unstyled
+-- | Words wrapped as a sentence, unstyled
 paragraph :: String -> Doc Style
-paragraph = fillSep . map pretty . words
+paragraph = sentence . map pretty . words
 
 -- | Paragraphs separated by blank lines, each reflowed, except one whose
 -- lines all start with a space, such as a list or an example, kept as
@@ -425,7 +452,7 @@ paragraphs known text
     blocks = filter (not . null) (splitWhen (all isSpace) (lines text))
     block ls
       | all (" " `isPrefixOf`) ls = vcat (map (literalLine known) ls)
-      | otherwise = fillSep (proseWords known (unwords ls))
+      | otherwise = sentence (proseWords known (unwords ls))
 
 -- | The sections of a help, separated by blank lines. A section may be
 -- missing.

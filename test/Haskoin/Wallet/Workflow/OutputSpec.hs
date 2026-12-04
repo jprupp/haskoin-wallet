@@ -140,6 +140,7 @@ spec = do
   pagerSpec
   helpPagerSpec
   addressCodeSpec
+  screenWidthSpec
   nextStepSpec
 
 {- Listings -}
@@ -1821,12 +1822,14 @@ pagerSpec =
         newTestPortfolio home
         (fst <$> paged home ["portfolios", "--verbose"]) `shouldReturn` "FRX"
 
-    -- Each address on one line of the screen, cut at its edge
-    it "cuts the lines of a compact listing at the edge of the screen" $
+    -- hw lays the compact view out for the width of the screen, so the
+    -- one line wider than it holds a piece that cannot break: it wraps,
+    -- and all of it shows
+    it "wraps the lines of a compact listing rather than cut them" $
       withHome $ \home -> do
         newTestPortfolio home
         _ <- answer home ["receive"] []
-        (fst <$> paged home ["addresses"]) `shouldReturn` "FRXS"
+        (fst <$> paged home ["addresses"]) `shouldReturn` "FRX"
 
     -- An earlier build made the database: its pending transactions lack
     -- a column, so pendingtxs fails before its first row. The pager cuts
@@ -1951,7 +1954,8 @@ screen home args = Text.lines . Text.filter (/= '\r') . runOut <$> hwOnScreen [(
 -- | The lines of an answer under the text of an address of a portfolio
 -- that never synced, as the homes of these tests are. The text takes 4
 -- lines: its path and the address, that it is not synced, when it was
--- created, and its account.
+-- created, and its account. Under them are the code, then the address
+-- again, alone on the last line.
 codeUnderAddress :: [Text] -> [Text]
 codeUnderAddress = drop 4
 
@@ -1959,10 +1963,10 @@ codeUnderAddress = drop 4
 addressCodeSpec :: Spec
 addressCodeSpec = do
   describe "An address on a terminal" $ do
-    it "comes with its QR code from receive, under its text" $
+    it "comes with its QR code from receive, under its text, and is again under the code" $
       withHome $ \home -> do
         newTestPortfolio home
-        (codeUnderAddress <$> screen home ["receive"]) `shouldReturn` p2pkhAddressCode
+        (codeUnderAddress <$> screen home ["receive"]) `shouldReturn` p2pkhAddressCode <> ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"]
 
     -- The third line tells when it was created, which changes. The
     -- fourth names the account of the address.
@@ -1997,7 +2001,7 @@ addressCodeSpec = do
                          "  Coins       : 0"
                        ],
                        ["  Account     : portfolio0  btc  bip44"],
-                       p2pkhAddressCode
+                       p2pkhAddressCode <> ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"]
                      )
 
     it "shows the same text as off a terminal" $
@@ -2010,7 +2014,7 @@ addressCodeSpec = do
     it "draws the code of a BIP84 account from its bech32 address" $
       withHome $ \home -> do
         newTestPortfolio home
-        (codeUnderAddress <$> screen home ["receive", "--type", "bip84"]) `shouldReturn` p2wpkhAddressCode
+        (codeUnderAddress <$> screen home ["receive", "--type", "bip84"]) `shouldReturn` p2wpkhAddressCode <> ["bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc"]
 
     -- Black is colour 16 of the palette, and white 231
     it "draws the code in black on white, whatever the colours of the terminal" $
@@ -2050,7 +2054,7 @@ addressCodeSpec = do
       withHome $ \home -> do
         newTestPortfolio home
         _ <- answer home ["receive"] []
-        (codeUnderAddress <$> screen home ["show", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"]) `shouldReturn` p2pkhAddressCode
+        (codeUnderAddress <$> screen home ["show", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"]) `shouldReturn` p2pkhAddressCode <> ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"]
 
     it "hands out no new address" $
       withHome $ \home -> do
@@ -2102,7 +2106,7 @@ addressCodeSpec = do
       withHome $ \home -> do
         newTestPortfolio home
         _ <- answer home ["receive"] []
-        (codeUnderAddress <$> screen home ["show", "/0/0"]) `shouldReturn` p2pkhAddressCode
+        (codeUnderAddress <$> screen home ["show", "/0/0"]) `shouldReturn` p2pkhAddressCode <> ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"]
 
     -- receive gave out none: /0/0 may lie past the gap of a restored wallet
     it "shows no code at a path the wallet does not hold" $
@@ -2115,7 +2119,7 @@ addressCodeSpec = do
       withHome $ \home -> do
         newTestPortfolio home
         _ <- answer home ["receive"] []
-        (codeUnderAddress <$> screen home ["show"]) `shouldReturn` p2pkhAddressCode
+        (codeUnderAddress <$> screen home ["show"]) `shouldReturn` p2pkhAddressCode <> ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"]
 
 -- The pretty output, after the answer
 nextStepSpec :: Spec
@@ -4162,3 +4166,95 @@ paymentReportSpec =
         synced home
         let file = home </> "receipt.pdf"
         hwJson home ["report", file, "--payment", "a16ab47f"] [] `shouldReturn` ResponseFile file
+
+{- The width of the terminal -}
+
+-- | What a person reads on a terminal of the columns given, without
+-- colours and through no pager
+screenOf :: Int -> FilePath -> [String] -> IO [Text]
+screenOf columns home args =
+  Text.lines . Text.filter (/= '\r') . runOut <$> hwOnScreenOf columns [("NO_COLOR", "1")] home (args <> ["--no-pager"])
+
+-- | The last lines of an answer, as many as given
+lastLines :: Int -> [Text] -> [Text]
+lastLines count shown = drop (length shown - count) shown
+
+screenWidthSpec :: Spec
+screenWidthSpec =
+  describe "An answer on a terminal that tells its width" $ do
+    it "has each transaction on two lines on a terminal of 80 columns, as in a file" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        screenOf 80 home ["txs", "--network", "btc"]
+          `shouldReturn` [ "a16ab47f  14 Nov 2023 23:13     +0.00050000 btc  3 confirmations",
+                           "  balance 0.00050000 btc, at bip44/0/0"
+                         ]
+
+    it "breaks the first line of a transaction after its time on a terminal of 40 columns" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        screenOf 40 home ["txs", "--network", "btc"]
+          `shouldReturn` [ "a16ab47f  14 Nov 2023 23:13",
+                           "  +0.00050000 btc  3 confirmations",
+                           "  balance 0.00050000 btc, at bip44/0/0"
+                         ]
+
+    -- The row takes 113 columns
+    it "keeps a row of a table whole on a terminal of 40 columns" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        (drop 2 <$> screenOf 40 home ["txs", "--network", "btc", "--tabular"])
+          `shouldReturn` ["a16ab47f │ 14 Nov 2023 23:13 │ Incoming │    +0.00050000 btc │     0.00050000 btc │     3 │      │ at bip44/0/0"]
+
+    -- The pager reads a pipe, which has no width: the width is that of
+    -- the terminal the pager prints on
+    it "gives the pager a listing laid out for the terminal of 40 columns" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        environment <- pagerOfTests home
+        _ <- hwOnScreenOf 40 environment home ["txs", "--network", "btc"]
+        (snd <$> kept home)
+          `shouldReturn` [ "a16ab47f  14 Nov 2023 23:13",
+                           "  +0.00050000 btc  3 confirmations",
+                           "  balance 0.00050000 btc, at bip44/0/0"
+                         ]
+
+    -- The code takes 37 columns. The text above it takes more lines
+    -- than on a wide terminal, so the tests read the end of the answer.
+    it "draws no QR code on a terminal of 36 columns, and says that the screen is too narrow" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        shown <- screenOf 36 home ["receive"]
+        (lastLines 2 shown, any (Text.isInfixOf "█") shown)
+          `shouldBe` (["The screen is too narrow for the QR", "code, which takes 37 columns."], False)
+
+    -- The 19 lines of the code, then the address
+    it "draws the QR code on a terminal of 37 columns, as wide as the code" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        (lastLines 20 <$> screenOf 37 home ["receive"]) `shouldReturn` p2pkhAddressCode <> ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"]
+
+    it "wraps a help at 80 columns on a terminal of 120 columns, as in a file" $
+      withHome $ \home -> do
+        piped <- hw home ["txs", "--help"] []
+        screenOf 120 home ["txs", "--help"] `shouldReturn` Text.lines (runOut piped)
+
+    -- The help of an option starts at column 28 beside its names, which
+    -- leaves it 12 columns here
+    it "puts the help of an option below its names on a terminal of 40 columns" $
+      withHome $ \home -> do
+        shown <- screenOf 40 home ["txs", "--help"]
+        take 3 (drop 1 (dropWhile (/= "Options:") shown))
+          `shouldBe` [ "  -n, --network NETWORK",
+                       "          The network. It is one of the",
+                       "          networks hw shows: btc and"
+                     ]
+
+    it "puts the parts of a usage under it, two columns in, on a terminal of 40 columns" $
+      withHome $ \home -> do
+        shown <- screenOf 40 home ["txs", "--help"]
+        take 3 (dropWhile (not . Text.isPrefixOf "Usage:") shown)
+          `shouldBe` [ "Usage: hw txs [-n|--network NETWORK]",
+                       "  [--tag TAG]... [--address-tag TAG]...",
+                       "  [--untagged]"
+                     ]

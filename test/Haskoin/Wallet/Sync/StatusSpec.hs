@@ -9,7 +9,7 @@
 module Haskoin.Wallet.Sync.StatusSpec (spec) where
 
 import Control.Monad.Except (ExceptT, runExceptT, throwError)
-import Data.IORef (newIORef, readIORef)
+import Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import Data.Text (Text)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
@@ -263,6 +263,19 @@ spec = do
 
     it "is erased by clearing it from the start" $
       written eraseStatus `shouldReturn` "\r\ESC[0K"
+
+    -- The window is 30 columns wide at the first step, and 20 at the
+    -- second: the user made it narrower during the sync
+    it "cuts each step to the width the terminal has when the step is shown" $ do
+      widths <- newIORef [30, 20 :: Int]
+      let widthNow = atomicModifyIORef' widths (\left -> (drop 1 left, sum (take 1 left)))
+      shown <- withSystemTempFile "status-line" $ \path h -> do
+        let line = statusLineSized widthNow h
+        showStep line "recover" (CheckingHealth btcTest4)
+        showStep line "recover" (CheckingHealth btcTest4)
+        hClose h
+        readFile path
+      shown `shouldBe` "\rrecover: checking the health o\ESC[0K\rrecover: checking th\ESC[0K"
 
     -- The whole sync is one transaction of the database, which a failure
     -- would undo

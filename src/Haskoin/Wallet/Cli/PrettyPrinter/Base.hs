@@ -3,39 +3,37 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | The parts every answer of hw is made of: text in a style, the name of a
--- field, a sentence that wraps, a list, an amount, a time, a number of
--- confirmations and a tag.
+-- field, a list, an amount, a time, a number of confirmations and a tag.
+-- With them come the parts that fit a line to the screen, those of
+-- "Haskoin.Wallet.Cli.Layout": pieces side by side, a sentence, the
+-- items of a list.
 --
 -- Every other module of "Haskoin.Wallet.Cli.PrettyPrinter" builds its
 -- documents from these, and this module uses none of them. That is what
 -- keeps the answers alike: an amount, a time or a label is written in one
 -- place, and looks the same in a view, in a table and in a question.
 module Haskoin.Wallet.Cli.PrettyPrinter.Base
-  ( renderIO,
+  ( module Haskoin.Wallet.Cli.Layout,
+    renderIO,
     renderOn,
     text,
     styled,
     field,
     block,
     rblock,
-    shownWidth,
     withStyle,
-    columns,
     labelWord,
-    cellsLine,
     countPrinter,
-    commaList,
     orList,
     counted,
     andList,
     andListWords,
-    sentence,
-    wordsOf,
     amountPrinter,
     neutralAmount,
     amountIn,
     changeSign,
     amountCell,
+    amountPiece,
     amountCellWidth,
     valueText,
     rateDoc,
@@ -54,7 +52,7 @@ module Haskoin.Wallet.Cli.PrettyPrinter.Base
   )
 where
 
-import Data.List (intercalate, intersperse)
+import Data.List (intercalate)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -62,13 +60,13 @@ import Data.Time (UTCTime, ZonedTime, diffUTCTime)
 import Data.Time.Format
 import Data.Word
 import Haskoin.Wallet.Amounts
+import Haskoin.Wallet.Cli.Layout
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Tags (ShownTag (..), tagText)
 import Haskoin.Wallet.Util
 import Numeric.Natural (Natural)
-import Prettyprinter (Doc, annotate, fillSep, hcat, indent, pretty, vcat, (<+>))
+import Prettyprinter (Doc, annotate, indent, nest, pretty, vcat, (<+>))
 import System.IO
-import Text.DocLayout (realLength)
 
 {- Rendering -}
 
@@ -95,9 +93,11 @@ styled :: Style -> String -> Doc Style
 styled style = annotate style . pretty
 
 -- | The name of a field padded to the width, with its colon, before its
--- value: "Fee      : "
+-- value: "Fee      : ". A value that does not fit after its name goes on
+-- the line below, two columns in from the name: a transaction id on a
+-- narrow screen.
 field :: Natural -> Text -> Doc Style
-field n name = styled Field (block n (cs name) <> ":") <> " "
+field n name = styled Field (block n (cs name) <> ":") <> nest 2 (onScreenBreak " " mempty)
 
 -- | A text padded with spaces after it to the width given, in columns of
 -- the terminal ('shownWidth')
@@ -115,21 +115,9 @@ rblock n str =
     Just missing -> replicate (fromIntegral missing) ' ' <> str
     _ -> str
 
--- | How many columns of the terminal a text takes. A character of most
--- scripts takes one, one of the East Asian scripts or an emoji two, and a
--- combining accent none. Counting characters would put a cell after such
--- a text out of its column, so every padding counts columns. A character of ambiguous width counts one, as most terminals
--- show it.
-shownWidth :: String -> Int
-shownWidth = realLength
-
 -- | The document in the style
 withStyle :: Doc Style -> Style -> Doc Style
 withStyle doc style = annotate style doc
-
--- | Cells side by side, two spaces apart
-columns :: [Doc Style] -> Doc Style
-columns = hcat . intersperse "  "
 
 -- | The label of an address or of a transaction, quoted, which sets it
 -- apart on a line. A label may come from a file, so every character that
@@ -139,27 +127,11 @@ columns = hcat . intersperse "  "
 labelWord :: Text -> Doc Style
 labelWord label = styled UserText ("\"" <> cs (visibleText label) <> "\"")
 
--- | Cells side by side, two spaces apart, each with the width of its
--- column and its text. Each is padded to the width of its column, but the
--- last: a line ends without spaces. A right-aligned cell comes padded on
--- its left, and its text holds that padding, so that it gets none on its
--- right.
-cellsLine :: [(Int, String, Doc Style)] -> Doc Style
-cellsLine cells = hcat (intersperse "  " (padded cells))
-  where
-    padded [] = []
-    padded [(_, _, doc)] = [doc]
-    padded ((width, content, doc) : rest) = (doc <> pretty (replicate (width - shownWidth content) ' ')) : padded rest
-
 {- Sentences and lists -}
 
 -- | A count, such as of transactions or coins
 countPrinter :: Natural -> Doc Style
 countPrinter = text . show
-
--- | Items one after the other, a comma between them
-commaList :: [Doc Style] -> Doc Style
-commaList = hcat . intersperse ", "
 
 -- | Names in a sentence, "or" before the last: "btc", "btc or bch",
 -- "btc, bch or btctest4"
@@ -193,14 +165,6 @@ andListWords names = case reverse names of
   [] -> []
   [name] -> [text name]
   lastName : nextToLast : earlier -> (text . (<> ",") <$> reverse earlier) <> [text nextToLast, text ("and " <> lastName)]
-
--- | A sentence of words and amounts, wrapped at the width of the screen
-sentence :: [Doc Style] -> Doc Style
-sentence = fillSep
-
--- | The words of a text, for a sentence
-wordsOf :: String -> [Doc Style]
-wordsOf = map pretty . words
 
 {- Amounts -}
 
@@ -247,6 +211,20 @@ amountCell :: Maybe Style -> String -> AmountUnit -> Integer -> Doc Style
 amountCell style sign unit amnt =
   maybe id annotate style (amountNumber sign unit amnt)
     <+> pretty (block (unitWidth unit) (cs (showUnit unit amnt)))
+
+-- | 'amountCell' as a piece of a line that fits the screen
+-- ('cellsLine'): the same number and unit in the same column, whose
+-- spaces go when the amount starts a line or ends one
+amountPiece :: Maybe Style -> String -> AmountUnit -> Integer -> Cell
+amountPiece style sign unit amnt =
+  paddedCell
+    (padding amountWidth number)
+    (maybe id annotate style (pretty number) <+> pretty unitShown)
+    (padding (unitWidth unit) unitShown)
+  where
+    number = sign <> cs (showAmount unit amnt) :: String
+    unitShown = cs (showUnit unit amnt) :: String
+    padding width shown = max 0 (fromIntegral width - shownWidth shown)
 
 -- | The width of the name of a unit after an amount: that of its plural
 unitWidth :: AmountUnit -> Natural

@@ -24,7 +24,7 @@ import Data.Time (UTCTime, diffUTCTime, utcToLocalZonedTime)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (agoText, cellsLine, commaList, counted, neutralAmount, rateDoc, rblock, sentence, shownWidth, styled, tagMarks, text, valueText, wordsOf)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (agoText, cellsLine, commaList, counted, flow, leftCell, neutralAmount, prose, rateDoc, rightCell, sentence, shownWidth, styled, tagMarks, text, valueText, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.Coin (compactCoinDoc)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (PathNaming (..), SeenFrom (..), ownPathsAlone, pathsSeenFrom)
 import Haskoin.Wallet.Cli.PrettyPrinter.Transaction (txAnswerDoc)
@@ -36,7 +36,7 @@ import Haskoin.Wallet.Tags (ShownTag (..), tagText)
 import Haskoin.Wallet.Tx.Dust (DustPlace (..), DustReport (..), SizedCoin (..), inputFee, valueOf, worthSpendingUpTo)
 import Haskoin.Wallet.Tx.FeeRates (FeeRates (..), levelName, rateAt)
 import Haskoin.Wallet.Tx.Mixing (SpentGroup (..))
-import Prettyprinter (Doc, hsep, indent, vcat, (<+>))
+import Prettyprinter (Doc, indent, vcat)
 
 {- The questions of the commands that prepare a transaction -}
 
@@ -71,9 +71,9 @@ preparedDoc naming choice place info left activeM = do
 -- are.
 leftCoinsDoc :: PathNaming -> Network -> AmountUnit -> [LeftCoin] -> IO (Doc Style)
 leftCoinsDoc paths net unit left = do
-  coins <- forM left $ \coin -> reportCoinDoc paths net unit [text (leftCoinWhy coin)] coin.leftCoin
+  coins <- forM left $ \coin -> reportCoinDoc paths net unit [prose (leftCoinWhy coin)] coin.leftCoin
   return . vcat . intersperse mempty $
-    text (counted (fromIntegral (length left)) "coin stays" "coins stay" <> " in the portfolio:") : coins
+    prose (counted (fromIntegral (length left)) "coin stays" "coins stay" <> " in the portfolio:") : coins
 
 -- | A coin in a report, before a question or after a transaction just
 -- prepared: as the compact view of coins shows it, then what the report
@@ -103,13 +103,13 @@ dustReportDoc net unit views report =
 -- fee of its input when the dust coins do not all cost the same, since the
 -- header then gives none, and the fee rates at which it is worth spending
 dustCoinsSaid :: AmountUnit -> DustReport -> [(SizedCoin, [Doc Style])]
-dustCoinsSaid unit report = [(sized, [hsep (ownFee sized <> [worthAt sized])]) | sized <- report.dustCoins]
+dustCoinsSaid unit report = [(sized, [flow (ownFee sized <> worthAt sized)]) | sized <- report.dustCoins]
   where
     severalFees = length (nub (inputFee report.rate <$> report.dustCoins)) > 1
-    ownFee sized = ["costs" <+> neutralAmount unit (fromIntegral (inputFee report.rate sized)) <> "," | severalFees]
+    ownFee sized = concat [wordsOf "costs" <> [neutralAmount unit (fromIntegral (inputFee report.rate sized)) <> ","] | severalFees]
     worthAt sized = case worthSpendingUpTo sized of
-      0 -> "worth less than its fee at any rate"
-      upTo -> "worth spending at" <+> rateDoc upTo <+> "or less"
+      0 -> wordsOf "worth less than its fee at any rate"
+      upTo -> wordsOf "worth spending at" <> [rateDoc upTo] <> wordsOf "or less"
 
 -- | The report on the dust coins around the coins as their command shows
 -- them: how many they are and what each costs, the coins, then what
@@ -176,19 +176,17 @@ mixingDoc unit groups =
       <> [sentence (wordsOf "A transaction shows that its coins have one owner, so it joins these groups.")]
   where
     cells spent =
-      [ (widest groupName, groupName spent, nameDoc spent),
-        (widest groupCount, groupCount spent, text (groupCount spent)),
-        (widest groupWorth, worth, text worth)
+      [ leftCell (widest groupName) (groupName spent) (nameDoc spent),
+        leftCell (widest groupCount) (groupCount spent) (text (groupCount spent)),
+        rightCell (widest groupWorth) (groupWorth spent) (text (groupWorth spent))
       ]
-      where
-        worth = rblock (fromIntegral (widest groupWorth)) (groupWorth spent)
     -- The text of the tags is what 'tagMarks' shows, without its colours
     groupName spent
       | null spent.spentGroupTags = "no tag"
       | otherwise = unwords ["[" <> cs (tagText (shownTag shown)) <> "]" | shown <- spent.spentGroupTags]
     nameDoc spent
       | null spent.spentGroupTags = styled Muted "no tag"
-      | otherwise = hsep (tagMarks spent.spentGroupTags)
+      | otherwise = flow (tagMarks spent.spentGroupTags)
     groupCount spent = counted (genericLength spent.spentGroupCoins) "coin" "coins"
     groupWorth spent = valueText unit spent.spentGroupValue
     widest :: (SpentGroup -> String) -> Int
@@ -203,9 +201,9 @@ mixingDoc unit groups =
 feeRatesDoc :: Network -> UTCTime -> FeeRates -> Doc Style
 feeRatesDoc net now rates =
   vcat
-    [ text ("Fee rates of " <> net.name <> ", from " <> blocks),
-      indent 2 $ commaList [text (cs (levelName level)) <+> text (show (rateAt level rates)) | level <- [minBound .. maxBound]] <+> "sat/vB",
-      indent 2 $ "the latest block was mined" <+> age
+    [ prose ("Fee rates of " <> net.name <> ", from " <> blocks),
+      indent 2 $ flow [commaList [flow [text (cs (levelName level)), text (show (rateAt level rates))] | level <- [minBound .. maxBound]], "sat/vB"],
+      indent 2 $ flow (wordsOf "the latest block was mined" <> [age])
     ]
   where
     latest = rates.ratesLatestTime

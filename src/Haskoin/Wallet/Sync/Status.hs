@@ -42,6 +42,7 @@ module Haskoin.Wallet.Sync.Status
     withStatusLine,
     statusLineOn,
     statusLineWithin,
+    statusLineSized,
   )
 where
 
@@ -308,15 +309,13 @@ data StatusLine = StatusLine
 withStatusLine :: (StatusLine -> IO a) -> IO a
 withStatusLine action = do
   onTerminal <- hSupportsANSI stderr
-  width <- lineWidthOn stderr
-  let line = if onTerminal then statusLineWithin width stderr else StatusLine noStatus (return ())
+  let line = if onTerminal then statusLineSized (lineWidthOn stderr) stderr else StatusLine noStatus (return ())
   action line `finally` eraseStatus line
 
 -- | How wide the line may be on the terminal of the handle: one column
--- less than the terminal has, and 'lineWidth' at most. The width is read
--- once, when the command starts. A terminal that does not tell its width
--- gets 'lineWidth', and so does one that tells a width of 0, as a
--- terminal no window was ever set on does.
+-- less than the terminal has, and 'lineWidth' at most. A terminal that
+-- does not tell its width gets 'lineWidth', and so does one that tells a
+-- width of 0, as a terminal no window was ever set on does.
 lineWidthOn :: Handle -> IO Int
 lineWidthOn h = do
   window <- Terminal.hSize h `catch` unknown
@@ -336,9 +335,19 @@ statusLineOn = statusLineWithin lineWidth
 -- back to the start of the line, writes over what is there, and clears
 -- what a longer text left after it.
 statusLineWithin :: Int -> Handle -> StatusLine
-statusLineWithin width h =
+statusLineWithin width = statusLineSized (return width)
+
+-- | The line on the handle, each step in the number of columns the
+-- action gives when the step is shown. A sync takes a while, and the
+-- line is written again at each step: read then, the width follows a
+-- window that was resized meanwhile, and a line written for the wider
+-- window does not wrap in the narrower one.
+statusLineSized :: IO Int -> Handle -> StatusLine
+statusLineSized widthNow h =
   StatusLine
-    { showStep = \name step -> write (statusTextWithin width name step),
+    { showStep = \name step -> do
+        width <- widthNow
+        write (statusTextWithin width name step),
       eraseStatus = write ""
     }
   where

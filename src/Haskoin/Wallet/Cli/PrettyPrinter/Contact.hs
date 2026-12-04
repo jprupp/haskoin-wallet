@@ -24,7 +24,7 @@ import Data.String.Conversions (cs)
 import qualified Data.Text as Text
 import Data.Time (ZonedTime, utcToLocalZonedTime)
 import Haskoin
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (columns, counted, field, labelWord, secondText, sentence, styled, tagMarks, text, wordsOf)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (columns, counted, endingWith, field, flow, labelWord, prose, secondText, sentence, styled, tagMarks, text, wordsIn, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (hwLine, metavarWord)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (portfolioWords)
 import Haskoin.Wallet.Cli.PrettyPrinter.Table (Column (..), Side (..), column, tableLine, tagsCell, tagsColumn, widestCell)
@@ -34,7 +34,7 @@ import Haskoin.Wallet.Contacts (Contact (..), Holder (..), inFours)
 import Haskoin.Wallet.Database.Portfolio (WalletNaming)
 import Haskoin.Wallet.Keys (poolPathText)
 import Numeric.Natural (Natural)
-import Prettyprinter (Doc, hsep, indent, pretty, punctuate, vcat, (<+>))
+import Prettyprinter (Doc, annotate, hsep, indent, pretty, punctuate, vcat, (<+>))
 
 {- The address book -}
 
@@ -56,8 +56,22 @@ noContacts :: Doc Style
 noContacts =
   vcat
     [ "There are no contacts to display",
-      "To add an address of somebody else to the address book, run:" <+> hwLine "newcontact" [metavarWord "ADDRESS", metavarWord "LABEL"]
+      flow (wordsOf "To add an address of somebody else to the address book, run:" <> [hwLine "newcontact" [metavarWord "ADDRESS", metavarWord "LABEL"]])
     ]
+
+-- | The address of a contact in groups of four ('inFours'), as the
+-- compact and the verbose views write it. On a screen too narrow for
+-- them, the groups that do not fit go on the next line, under the first
+-- group: an address of 62 characters takes 16 groups, wider than 80
+-- columns. The prefix of a Bitcoin Cash address stays before the first
+-- group. A table writes the groups on one line, as every cell.
+inFoursDoc :: Text.Text -> Doc Style
+inFoursDoc address = case Text.words (inFours address) of
+  prefix : groups | ":" `Text.isSuffixOf` prefix -> pretty prefix <+> run groups
+  groups -> run groups
+  where
+    -- One line in a file, as before hw read the width of the screen
+    run = flow . map pretty
 
 -- | The first line of a contact: its address in one piece, then its
 -- label, quoted, and its tags, each between brackets, as the first line
@@ -67,7 +81,7 @@ contactLine contact =
   columns $
     [pretty (contactAddress contact)]
       <> [labelWord label | let label = contactLabel contact, not (Text.null label)]
-      <> [hsep (tagMarks tags) | let tags = contactTags contact, not (null tags)]
+      <> [flow (tagMarks tags) | let tags = contactTags contact, not (null tags)]
 
 -- | A contact as contacts lists it, in the view asked for, the time it
 -- was added in the time zone of the computer, with the address of the
@@ -76,7 +90,7 @@ contactLine contact =
 listedContactDoc :: WalletNaming -> View -> (Contact, Maybe Holder) -> IO (Doc Style)
 listedContactDoc naming view (contact, holderM) = do
   added <- utcToLocalZonedTime (contactCreated contact)
-  let heldM = heldWords naming <$> holderM
+  let heldM = heldWordList naming <$> holderM
   return $ case view of
     Verbose -> verboseContactDoc Nothing added contact heldM
     -- The table is laid out by the section, which knows its widest
@@ -86,23 +100,23 @@ listedContactDoc naming view (contact, holderM) = do
 -- | A contact in two lines: its first line, then its address in groups
 -- of four. A contact whose address the wallet holds has a third line,
 -- which says so, with the words given (@heldWords@).
-compactContactDoc :: Contact -> Maybe (Doc Style) -> Doc Style
+compactContactDoc :: Contact -> Maybe [Doc Style] -> Doc Style
 compactContactDoc contact heldM =
   vcat $
     contactLine contact
-      : (indent 2 <$> pretty (inFours (contactAddress contact)) : ["now" <+> held | Just held <- [heldM]])
+      : (indent 2 <$> inFoursDoc (contactAddress contact) : [flow ("now" : held) | Just held <- [heldM]])
 
 -- | A contact with every detail: its first line, then its address in
 -- groups of four, the address of the wallet it is now, in the words
 -- given, if a wallet holds it (@heldWords@), its network when given, and
 -- when it was added. A listing gives no network: its sections say it.
-verboseContactDoc :: Maybe Network -> ZonedTime -> Contact -> Maybe (Doc Style) -> Doc Style
+verboseContactDoc :: Maybe Network -> ZonedTime -> Contact -> Maybe [Doc Style] -> Doc Style
 verboseContactDoc netM added contact heldM =
   vcat $
     contactLine contact
       : ( indent 2
-            <$> [field 8 "In fours" <> pretty (inFours (contactAddress contact))]
-              <> [field 8 "Now" <> held | Just held <- [heldM]]
+            <$> [field 8 "In fours" <> inFoursDoc (contactAddress contact)]
+              <> [field 8 "Now" <> flow held | Just held <- [heldM]]
               <> [field 8 "Network" <> text net.name | Just net <- [netM]]
               <> [field 8 "Added" <> text (secondText added)]
         )
@@ -134,9 +148,17 @@ contactAnswerDoc net contact = do
 -- holds, after the word now or the name of a field: the path of the
 -- address with its portfolio, and to delete the contact
 heldWords :: WalletNaming -> Holder -> Doc Style
-heldWords naming holder =
-  styled Waiting $
-    cs (poolPathText (holderPath holder)) <> " of " <> portfolioWords naming (holderPortfolio holder) <> ": delete the contact"
+heldWords naming = annotate Waiting . prose . heldText naming
+
+-- | The words of 'heldWords', each in its colour, for a line that puts
+-- words of its own before them
+heldWordList :: WalletNaming -> Holder -> [Doc Style]
+heldWordList naming = wordsIn Waiting . heldText naming
+
+-- | What 'heldWords' says
+heldText :: WalletNaming -> Holder -> String
+heldText naming holder =
+  cs (poolPathText (holderPath holder)) <> " of " <> portfolioWords naming (holderPortfolio holder) <> ": delete the contact"
 
 -- | The contacts that a wallet of the database holds the address of, as
 -- sync ends with them: a line that counts them, then each with its
@@ -148,7 +170,7 @@ heldWords naming holder =
 heldContactsDoc :: WalletNaming -> [(Network, [(Contact, Holder)])] -> Doc Style
 heldContactsDoc naming groups =
   vcat $
-    text heading
+    prose heading
       : concatMap section groups
       <> [sentence (wordsOf stillCount) | any (not . null . contactTags . fst) held]
   where
@@ -159,7 +181,7 @@ heldContactsDoc naming groups =
       | otherwise = "The wallet now holds the address of a contact of the address book:"
     section (net, contacts) =
       [indent 2 (text net.name) | length groups > 1]
-        <> concat [[indent 2 (contactLine contact), indent 4 ("now" <+> heldWords naming holder)] | (contact, holder) <- contacts]
+        <> concat [[indent 2 (contactLine contact), indent 4 (flow ("now" : heldWordList naming holder))] | (contact, holder) <- contacts]
     stillCount
       | several = "Their tags still count in tags, and in txs --address-tag and txs --untagged, until you delete the contacts."
       | otherwise = "Its tags still count in tags, and in txs --address-tag and txs --untagged, until you delete the contact."
@@ -172,12 +194,13 @@ heldContactsDoc naming groups =
 -- contact.
 alsoContactField :: Natural -> Contact -> Doc Style
 alsoContactField pad contact =
-  field pad "Address book" <> styled Waiting "also a contact" <> named <> styled Waiting ": delete the contact"
+  field pad "Address book" <> (flow (endingWith (styled Waiting ":") (start <> notes) <> waiting "delete the contact"))
   where
     notes = [labelWord label | let label = contactLabel contact, not (Text.null label)] <> tagMarks (contactTags contact)
-    named
-      | null notes = mempty
-      | otherwise = "," <+> hsep notes
+    waiting = map (styled Waiting) . words
+    start
+      | null notes = waiting "also a contact"
+      | otherwise = endingWith "," (waiting "also a contact")
 
 -- | What deletecontact did: the contact it deleted, as it was
 contactDeletedDoc :: Contact -> Doc Style

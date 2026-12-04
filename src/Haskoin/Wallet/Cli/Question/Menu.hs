@@ -56,7 +56,9 @@ import qualified Data.ByteString.Char8 as C8
 import Data.Maybe (listToMaybe)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Haskoin.Wallet.Cli.Style (Output, Style (..), putDoc, renderPlain)
+import Haskoin.Wallet.Cli.Layout (cellsLine, leftCell, plainCell, proseIn)
+import Haskoin.Wallet.Cli.Style (Output, Style (..), putDoc, putDocWithin, renderWithin)
+import Haskoin.Wallet.Cli.Wrap (screenWidthOf)
 import Prettyprinter
 import System.Console.ANSI (hClearFromCursorToScreenEnd, hCursorUpLine, hHideCursor, hShowCursor)
 import qualified System.Console.Terminal.Size as Terminal
@@ -94,19 +96,18 @@ nameWidth rows = maximum (0 : (Text.length . rowName <$> rows))
 -- when it has one, its name padded to the width given, and its note
 rowLine :: Bool -> Maybe Bool -> Int -> Row a -> Doc Style
 rowLine underCursor check pad row =
-  (if underCursor then annotate Selected else id) $
-    " "
-      <+> (if underCursor then ">" else " ")
-      <+> maybe mempty box check
-      <> pretty (Text.justifyLeft pad ' ' row.rowName)
-      <> "  "
-      <> annotate Muted (pretty row.rowNote)
+  (if underCursor then annotate Selected else id) . cellsLine $
+    [ leftCell pad name (marked <> pretty row.rowName),
+      plainCell (proseIn Muted (Text.unpack row.rowNote))
+    ]
   where
+    name = Text.unpack row.rowName
+    marked = " " <+> (if underCursor then ">" else " ") <+> maybe mempty box check
     box checked = (if checked then annotate Good "[x]" else "[ ]") <> " "
 
 -- | The keys of a menu, below its rows
 hint :: Text -> Doc Style
-hint keys = indent 3 (annotate Muted (pretty keys))
+hint keys = indent 3 (proseIn Muted (Text.unpack keys))
 
 {- A menu -}
 
@@ -270,14 +271,18 @@ runMenu screen linesOf pressed answerOf start =
   withKeys screen (shown Nothing start)
   where
     shown complaint menu = do
-      let drawn = linesOf menu <> [indent 3 (annotate Failure (pretty said)) | Just said <- [complaint :: Maybe String]]
-      putDoc screen.screenOutput screen.screenStyle (vsep drawn)
+      let drawn = linesOf menu <> [indent 3 (proseIn Failure said) | Just said <- [complaint :: Maybe String]]
+      -- The menu is laid out for the screen as it is now: a row too
+      -- wide for it breaks between its pieces
+      wide <- screenWidthOf screen.screenOutput
+      putDocWithin wide screen.screenOutput screen.screenStyle (vsep drawn)
       hFlush screen.screenOutput
       keys <- readKeys screen.screenInput
       -- Back to the first line of the menu, which is then drawn again or
-      -- replaced by its answer
+      -- replaced by its answer. The lines are those the layout made, and
+      -- the terminal wraps the ones still wider than it is.
       columns <- fmap Terminal.width <$> Terminal.hSize screen.screenOutput
-      hCursorUpLine screen.screenOutput (screenLines columns (length . renderPlain <$> drawn))
+      hCursorUpLine screen.screenOutput (screenLines columns (concatMap (laidOutLengths wide) drawn))
       hClearFromCursorToScreenEnd screen.screenOutput
       after menu keys
     after menu keys = case keys of
@@ -287,6 +292,13 @@ runMenu screen linesOf pressed answerOf start =
         Right answer -> return (Just answer)
         Left complaint -> shown (Just complaint) menu
       key : others -> after (pressed key menu) others
+
+-- | The length of each line a row of a menu takes once laid out for a
+-- screen of the width given, if known. An empty row is one empty line.
+laidOutLengths :: Maybe Int -> Doc Style -> [Int]
+laidOutLengths wide row = case lines (renderWithin wide row) of
+  [] -> [0]
+  laidOut -> length <$> laidOut
 
 -- | Run an action that reads keys from the screen: each key as it is
 -- pressed, without echo, with the cursor hidden. What the terminal had
@@ -330,4 +342,4 @@ readKeys input = do
 -- menus.
 showAnswer :: Screen -> Text -> IO ()
 showAnswer screen answer =
-  putDoc screen.screenOutput screen.screenStyle (indent 3 (annotate Good (pretty answer)))
+  putDoc screen.screenOutput screen.screenStyle (indent 3 (proseIn Good (Text.unpack answer)))

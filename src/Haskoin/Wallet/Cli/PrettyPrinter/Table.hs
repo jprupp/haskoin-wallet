@@ -94,8 +94,14 @@ tableHeader headed =
 -- width of the column, and a faint line between two cells. The last cell
 -- gets no padding when it keeps to the left, and an empty one no space
 -- before it either: a line ends without spaces.
+--
+-- A row is one line at any width of the screen ('oneLine'). Every other
+-- view breaks a line that does not fit
+-- ("Haskoin.Wallet.Cli.PrettyPrinter.Base"), and a row that broke would
+-- leave its columns: a table wider than the screen scrolls sideways in
+-- the pager instead.
 tableLine :: [(Column, Doc Style)] -> Doc Style
-tableLine cells = hcat (zipWith cellAt [1 ..] cells)
+tableLine cells = oneLine (hcat (zipWith cellAt [1 ..] cells))
   where
     cellAt :: Int -> (Column, Doc Style) -> Doc Style
     cellAt i (cellColumn, doc)

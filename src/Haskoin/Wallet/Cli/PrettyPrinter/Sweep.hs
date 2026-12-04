@@ -15,7 +15,7 @@ import Data.List (intersperse)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (counted, neutralAmount, sentence, text, wordsOf)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (columns, counted, flow, neutralAmount, prose, sentence, text, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.Payment (dustCoinsSaid, dustReportWith)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (SeenFrom (..))
 import Haskoin.Wallet.Cli.PrettyPrinter.Transaction (txAnswerDoc)
@@ -26,7 +26,7 @@ import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Tx.Dust (DustReport (..), SizedCoin (..))
 import Haskoin.Wallet.Tx.Sweep (UnsweptCoin (..), UnsweptReason (..))
 import Haskoin.Wallet.Util
-import Prettyprinter (Doc, indent, vcat, (<+>))
+import Prettyprinter (Doc, indent, vcat)
 
 -- | A sweep just prepared, as preparesweep answers with it: the
 -- transaction with every detail ('txAnswerDoc'), as its portfolio sees it
@@ -45,7 +45,7 @@ sweepDoc naming choice seenM net info empty unswept = do
   where
     emptyNote =
       vcat $
-        text (counted (fromIntegral (length empty)) "address given holds" "addresses given hold" <> " no coin and " <> isOrAre <> " not in the sweep:")
+        prose (counted (fromIntegral (length empty)) "address given holds" "addresses given hold" <> " no coin and " <> isOrAre <> " not in the sweep:")
           : [indent 2 (text (addrToString net addr)) | addr <- empty]
     isOrAre = if length empty == 1 then "is" else "are" :: String
 
@@ -56,7 +56,7 @@ sweepDoc naming choice seenM net info empty unswept = do
 unsweptDoc :: Network -> AmountUnit -> UnsweptReason -> [UnsweptCoin] -> Doc Style
 unsweptDoc net unit reason unswept =
   vcat $
-    text (counted (fromIntegral (length unswept)) one many <> " not in the sweep:")
+    prose (counted (fromIntegral (length unswept)) one many <> " not in the sweep:")
       : [indent 2 (sweptCoinDoc net unit left) | left <- unswept]
         <> [sentence (wordsOf "hw does not handle tokens and never spends such a coin. Move it with a wallet that handles the tokens of Bitcoin Cash.") | reason == HoldsTokens]
   where
@@ -74,7 +74,7 @@ sweptCoinDoc :: Network -> AmountUnit -> UnsweptCoin -> Doc Style
 sweptCoinDoc net unit left =
   vcat
     [ text (coinText left.outpoint),
-      indent 2 ("at" <+> text (addrToString net left.address) <> "  " <> neutralAmount unit (fromIntegral left.value))
+      indent 2 (columns [flow ["at", text (addrToString net left.address)], neutralAmount unit (fromIntegral left.value)])
     ]
 
 -- | What preparesweep says of the dust coins of a sweep, before it asks

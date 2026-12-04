@@ -160,6 +160,8 @@ Read a file before any work on what its line names.
   moving a module to another directory.
 - `claude-notes/command-line.md`: the refusal of a command line that cannot
   be parsed, a suggestion for a mistyped command or option.
+- `claude-notes/screen-width.md`: a view on a narrow terminal, a line that
+  breaks or must not, a test of a layout at a width.
 
 ## Working notes
 

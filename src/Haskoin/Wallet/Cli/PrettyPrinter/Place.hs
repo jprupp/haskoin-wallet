@@ -31,7 +31,7 @@ where
 
 import Data.String.Conversions (cs)
 import Haskoin
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (columns, field, styled, text, withStyle)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (columns, field, flow, proseIn, text, withStyle)
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Keys (PoolPath (..), kindName, poolPathText)
@@ -95,14 +95,13 @@ data SeenFrom = SeenFrom
 -- reads it before the paths. An answer that does not know the active
 -- portfolio, as one read back from JSON, names none.
 seenPortfolioDoc :: WalletNaming -> SeenFrom -> Doc Style
-seenPortfolioDoc naming seen =
-  (text (portfolioWords naming seen.seenPortfolio) `withStyle` Account) <> note
+seenPortfolioDoc naming seen = case seen.seenActive of
+  Just active
+    | seenFromAnother seen ->
+        flow [name <> ",", proseIn OtherPortfolio ("not the active " <> portfolioWords naming active)]
+  _ -> name
   where
-    note = case seen.seenActive of
-      Just active
-        | seenFromAnother seen ->
-            ", " <> styled OtherPortfolio ("not the active " <> portfolioWords naming active)
-      _ -> mempty
+    name = text (portfolioWords naming seen.seenPortfolio) `withStyle` Account
 
 -- | Whether an answer is seen from another portfolio than the active one.
 -- An answer that does not know the active portfolio is not.

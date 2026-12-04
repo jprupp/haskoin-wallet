@@ -33,7 +33,7 @@ import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.Command (AddressCode (..))
 import Haskoin.Wallet.Cli.PrettyPrinter.AddressWords (changeWord)
 import Haskoin.Wallet.Cli.PrettyPrinter.Balance (balanceFigures, heldAmountCell, notSyncedWords, totalFigure, unspendableFigure, waitingAmount, waitingAmountCell)
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (amountPrinter, block, columns, commaList, counted, countPrinter, field, labelWord, secondText, sentence, styled, tagMarks, text, wordsOf)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (amountPrinter, cellsLine, columns, commaList, counted, countPrinter, field, flow, labelWord, leftCell, plainCell, prose, proseIn, secondText, sentence, shownWidth, styled, tagMarks, text, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (commandWord)
 import Haskoin.Wallet.Cli.PrettyPrinter.Contact (alsoContactField)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (PathNaming (..), SeenFrom (..), accountRefField, ownPathsAlone, ownSuffix, pathsSeenFrom)
@@ -52,7 +52,7 @@ import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), poolPathText)
 import Haskoin.Wallet.ShortId (shortHashText)
 import Haskoin.Wallet.Tags (ShownTag (..), tagText)
 import Numeric.Natural (Natural)
-import Prettyprinter (Doc, annotate, hsep, indent, pretty, vcat, (<+>))
+import Prettyprinter (Doc, annotate, indent, pageWidth, pretty, vcat)
 import System.IO
 
 {- Addresses -}
@@ -85,11 +85,13 @@ listedAddressDoc view net unit pad addr funds tags = do
 -- as the label says what it is for.
 addressLine :: PathNaming -> Network -> Bool -> Natural -> DBAddress -> [ShownTag] -> Doc Style
 addressLine paths net mixed pad addr tags =
-  columns $
-    [text (block pad (cs (rowPathText net addr) <> ownSuffix paths)), pretty (dBAddressAddress addr)]
-      <> [labelWord label | let label = dBAddressLabel addr, not (Text.null label)]
-      <> [changeWord | mixed, dBAddressInternal addr]
-      <> [hsep (tagMarks tags) | not (null tags)]
+  cellsLine $
+    [leftCell (fromIntegral pad) path (text path), plainCell (pretty (dBAddressAddress addr))]
+      <> [plainCell (labelWord label) | let label = dBAddressLabel addr, not (Text.null label)]
+      <> [plainCell changeWord | mixed, dBAddressInternal addr]
+      <> [plainCell (flow (tagMarks tags)) | not (null tags)]
+  where
+    path = cs (rowPathText net addr) <> ownSuffix paths
 
 -- | The path of an address of the wallet on the network, as every view
 -- writes it: the type of its account in front, as in bip84\/0\/3
@@ -145,7 +147,7 @@ compactAddressDocOf paths net unit pad addr funds tags =
             commaList $
               [totalFigure unit totals.coinsTotal]
                 <> [unspendableFigure unit rest | let rest = coinsUnspendable totals, rest > 0]
-                <> [ "received" <+> amountPrinter unit (dBAddressBalanceReceived addr),
+                <> [ flow ["received", amountPrinter unit (dBAddressBalanceReceived addr)],
                      text (counted txs "transaction" "transactions")
                    ]
 
@@ -208,7 +210,7 @@ addressAnswerDoc naming code choice activeM ref addr funds tags contactM followe
         | code == WithCode && terminal = fromMaybe [] (qrRows (paymentUri net (dBAddressAddress addr)))
         | otherwise = []
       fields = accountRefField naming 12 activeM ref : [alsoContactField 12 contact | Just contact <- [contactM]]
-      answered = withCodeDoc (vcat (details : (indent 2 <$> fields))) rows
+      answered = withCodeDoc (vcat (details : (indent 2 <$> fields))) rows (dBAddressAddress addr)
   return (vcat (answered : concat [[mempty, changeFollowedDoc paths net unit followed] | Just followed <- [followedM]]))
 
 -- | The change addresses that followed the address tag or untag was
@@ -231,10 +233,10 @@ changeFollowedDoc paths net unit followed =
     pad = pathPad paths net [addr | (addr, _, _) <- followed.followedRows]
     count = counted (fromIntegral (length followed.followedRows)) "change address" "change addresses"
     said = case (followed.followedRetag, null followed.followedRows) of
-      (AddTags, False) -> "Tagged with it, down the chain of its payments:" <+> text count
-      (AddTags, True) -> "No change address down the chain of its payments was tagged with it"
-      (RemoveTags, False) -> "Untagged with it, down the chain of its payments:" <+> text count
-      (RemoveTags, True) -> "No change address down the chain of its payments was untagged with it"
+      (AddTags, False) -> prose ("Tagged with it, down the chain of its payments: " <> count)
+      (AddTags, True) -> prose "No change address down the chain of its payments was tagged with it"
+      (RemoveTags, False) -> prose ("Untagged with it, down the chain of its payments: " <> count)
+      (RemoveTags, True) -> prose "No change address down the chain of its payments was untagged with it"
 
 -- | The width that lines up the paths of the addresses, as in a listing
 pathPad :: PathNaming -> Network -> [DBAddress] -> Natural
@@ -248,7 +250,7 @@ pathPad paths net addrs = maximum (0 : [fromIntegral (Text.length (rowPathText n
 -- lets the tags go further, and hw does not decide it for the user.
 changeStopsDoc :: PathNaming -> Network -> AmountUnit -> [ChangeStop] -> Doc Style
 changeStopsDoc paths net unit stops =
-  vcat (text ("Not tagged, where the chain stops: " <> count) : concatMap stopDoc stops)
+  vcat (prose ("Not tagged, where the chain stops: " <> count) : concatMap stopDoc stops)
   where
     pad = pathPad paths net [addr | ChangeStop {changeStopAt = (addr, _, _)} <- stops]
     count = counted (fromIntegral (length stops)) "change address" "change addresses"
@@ -264,11 +266,30 @@ changeStopsDoc paths net unit stops =
       [tag] -> "the tag " <> tag
       tags -> "the tags " <> intercalateAnd tags
 
--- | Text, then a QR code drawn in the rows given. The code goes under the
--- text and never beside it: a terminal wraps its long lines again when it
--- is resized, which would mix the text into the code.
-withCodeDoc :: Doc Style -> [Text] -> Doc Style
-withCodeDoc details rows = vcat (details : (annotate QrCode . pretty <$> rows))
+-- | Text, then a QR code drawn in the rows given, then the address the
+-- code holds, alone on a line. The code goes under the text and never
+-- beside it: a terminal wraps its long lines again when it is resized,
+-- which would mix the text into the code.
+--
+-- The address is written again under the code because the text and the
+-- code together are taller than a screen of 24 rows: the first line,
+-- which holds the address, scrolls off. The code and the line under it
+-- take 20 rows, so the user sees both at once, to check the address the
+-- phone read against the one on the screen. The line holds the address
+-- alone, at the first column, to select it whole.
+--
+-- A screen narrower than the code gets no code, and a line that says
+-- why: a terminal would wrap each row of the code, and no phone reads
+-- that. Without rows, there is no code and nothing is added.
+withCodeDoc :: Doc Style -> [Text] -> Text -> Doc Style
+withCodeDoc details [] _ = details
+withCodeDoc details rows address =
+  pageWidth $ \page ->
+    if maybe False (< codeWidth) (screenOf page)
+      then vcat [details, proseIn Muted ("The screen is too narrow for the QR code, which takes " <> show codeWidth <> " columns.")]
+      else vcat (details : (annotate QrCode . pretty <$> rows) <> [pretty address])
+  where
+    codeWidth = maximum (shownWidth . cs <$> rows)
 
 -- | The address at a path of the account that show derives, when the
 -- wallet does not hold it: its type and its path, and the address cut, as

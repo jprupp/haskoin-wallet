@@ -23,7 +23,7 @@ import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.PrettyPrinter.AddressWords (fullAddressWords, ownAddressNote, ownAddressNoteBelow, ownAddressWord, trailingPathWord, withNotesBelow)
 import Haskoin.Wallet.Cli.PrettyPrinter.Balance (heldAmountCell)
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (amountCell, block, cappedConfirmations, columns, commaList, field, fullConfirmations, labelWord, minuteWidth, minuteWord, secondText, styled, tagMarks, text)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (Cell, amountPiece, cappedConfirmations, cellsLine, columns, commaList, field, leftCell, plainCell, flow, fullConfirmations, labelWord, minuteWidth, minuteWord, secondText, styled, tagMarks, text)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (PathNaming (..), SeenFrom (..), accountRefField, ownPathsAlone, ownPathText, pathsSeenFrom)
 import Haskoin.Wallet.Cli.PrettyPrinter.Table (Column (..), Side (..), addressWidth, amountColumn, column, confsCell, tableLine, tagsCell, tagsColumn, timeCell)
 import Haskoin.Wallet.Cli.Style
@@ -33,7 +33,7 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Keys (AccountKind (..))
 import Haskoin.Wallet.ShortId (shortCoinText)
 import Numeric.Natural (Natural)
-import Prettyprinter (Doc, hsep, indent, vcat, (<+>))
+import Prettyprinter (Doc, hsep, indent, vcat)
 
 {- Coins -}
 
@@ -64,7 +64,7 @@ listedCoinDoc view net unit coin = do
 -- confirmations, written by the function given, in the words of
 -- @coinLineCells@
 coinLine :: (Natural -> String) -> AmountUnit -> Maybe ZonedTime -> JsonCoin -> Doc Style
-coinLine countText unit time coin = columns (coinLineCells FullLockWords countText unit time coin)
+coinLine countText unit time coin = cellsLine (coinLineCells FullLockWords countText unit time coin)
 
 -- | What the first line of a coin gives: the time of the transaction that
 -- paid it, its value, then its state, in the words asked for a coin a
@@ -78,11 +78,11 @@ coinLine countText unit time coin = columns (coinLineCells FullLockWords countTe
 -- as "unconfirmed" is: the count is what the coin waits for. It reads
 -- shorter than "not spendable yet, 99 confirmations", which did not say
 -- why a coin with that many confirmations cannot be spent.
-coinLineCells :: LockWords -> (Natural -> String) -> AmountUnit -> Maybe ZonedTime -> JsonCoin -> [Doc Style]
+coinLineCells :: LockWords -> (Natural -> String) -> AmountUnit -> Maybe ZonedTime -> JsonCoin -> [Cell]
 coinLineCells wording countText unit time coin =
-  [ minuteWord time,
-    amountCell (Just Incoming) "" unit (fromIntegral (jsonCoinValue coin)),
-    commaList stateAndConfirmations
+  [ plainCell (minuteWord time),
+    amountPiece (Just Incoming) "" unit (fromIntegral (jsonCoinValue coin)),
+    plainCell (commaList stateAndConfirmations)
   ]
   where
     confirmations = jsonCoinConfirmations coin
@@ -107,7 +107,7 @@ coinAddressDoc :: PathNaming -> Network -> JsonCoin -> Doc Style
 coinAddressDoc paths net coin =
   withNotesBelow
     (fullAddressWords paths net (jsonCoinAddress coin) (jsonCoinPath coin))
-    (ownAddressNoteBelow (jsonCoinAddressLabel coin) (jsonCoinChange coin) <> [hsep (tagMarks tags) | let tags = jsonCoinAddressTags coin, not (null tags)])
+    (ownAddressNoteBelow (jsonCoinAddressLabel coin) (jsonCoinChange coin) <> [flow (tagMarks tags) | let tags = jsonCoinAddressTags coin, not (null tags)])
 
 -- | A coin in two lines, as the compact view of a transaction is laid
 -- out. The first gives the short id of the coin, which lockcoin and
@@ -133,19 +133,25 @@ coinAddressDoc paths net coin =
 compactCoinDoc :: PathNaming -> Network -> AmountUnit -> Maybe ZonedTime -> JsonCoin -> Doc Style
 compactCoinDoc paths net unit time coin =
   vcat
-    [ columns (shortCoinWord coin : coinLineCells FewLockWords cappedConfirmations unit time coin),
-      indent 2 ("at" <+> columns (fullAddressWords paths net (jsonCoinAddress coin) (jsonCoinPath coin) : ownAddressNote (jsonCoinAddressLabel coin) (jsonCoinChange coin) <> addressTagMarks))
+    [ cellsLine (shortCoinCell coin : coinLineCells FewLockWords cappedConfirmations unit time coin),
+      indent 2 (columns (flow ["at", ownAddressWord net (jsonCoinAddress coin)] : pathWord <> ownAddressNote (jsonCoinAddressLabel coin) (jsonCoinChange coin) <> addressTagMarks))
     ]
   where
     -- The tags of the address, after its label: a coin is in the groups
     -- of its address
-    addressTagMarks = [hsep (tagMarks tags) | let tags = jsonCoinAddressTags coin, not (null tags)]
+    addressTagMarks = [flow (tagMarks tags) | let tags = jsonCoinAddressTags coin, not (null tags)]
+    -- The path after the address, as 'fullAddressWords' writes it. The
+    -- pieces are those of one line, so that on a narrow screen the ones
+    -- that do not fit go on under the start of the line.
+    pathWord = [trailingPathWord (ownPathText paths path) | Just path <- [jsonCoinPath coin]]
 
 -- | The short id of a coin at the start of a line, faint, padded to the
 -- width of a coin at one of the first ten outputs of its transaction,
 -- a1075db5:1. A coin further down pushes the rest of its line.
-shortCoinWord :: JsonCoin -> Doc Style
-shortCoinWord coin = styled Muted (block shortCoinWidth (shortCoinText (jsonCoinOutpoint coin)))
+shortCoinCell :: JsonCoin -> Cell
+shortCoinCell coin = leftCell (fromIntegral shortCoinWidth) shortId (styled Muted shortId)
+  where
+    shortId = shortCoinText (jsonCoinOutpoint coin)
 
 -- | The width of the short id of a coin at one of the first ten outputs of
 -- its transaction: 8 digits, a colon and one digit

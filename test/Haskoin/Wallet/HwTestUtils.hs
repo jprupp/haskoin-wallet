@@ -31,6 +31,7 @@ module Haskoin.Wallet.HwTestUtils
     hwWithEnv,
     hwOnTerminal,
     hwOnScreen,
+    hwOnScreenOf,
     hwAtKeyboard,
     hwThenShell,
     whileHwWaitsAt,
@@ -69,7 +70,7 @@ module Haskoin.Wallet.HwTestUtils
 where
 
 import Control.Exception (IOException, try)
-import Control.Monad (filterM, join, unless, when)
+import Control.Monad (filterM, forM_, join, unless, when)
 import Control.Monad.Except (ExceptT, runExceptT, throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import qualified Data.Aeson as Json
@@ -107,7 +108,7 @@ import System.Posix.Signals (Signal, signalProcess)
 import System.Posix.Terminal (TerminalMode (EnableEcho), getTerminalAttributes, openPseudoTerminal, terminalMode)
 import System.Posix.Types (ProcessID)
 import qualified System.Process as Process
-import System.Process.Typed (byteStringInput, createPipe, getStderr, nullStream, proc, readProcess, readProcessStderr, readProcessStdout, setEnv, setStderr, setStdin, setStdout, setWorkingDir, unsafeProcessHandle, useHandleClose, useHandleOpen, waitExitCode, withProcessTerm)
+import System.Process.Typed (byteStringInput, createPipe, getStderr, nullStream, proc, readProcess, readProcessStderr, readProcessStdout, runProcess_, setEnv, setStderr, setStdin, setStdout, setWorkingDir, unsafeProcessHandle, useHandleClose, useHandleOpen, waitExitCode, withProcessTerm)
 import System.Timeout (timeout)
 import qualified Toml
 import UnliftIO.Async (wait, withAsync)
@@ -411,12 +412,28 @@ atKeyboard extra home program args steps = do
 -- and these variables added to its environment. 'runOut' is all the
 -- terminal received, its control codes included, and a new line comes as a
 -- carriage return and a line feed.
+--
+-- The terminal tells hw no width, as one no window was ever set on, so hw
+-- lays its answer out as it does for a file ('hwOnScreenOf' gives one a
+-- width).
 hwOnScreen :: [(String, String)] -> FilePath -> [String] -> IO Run
-hwOnScreen extra home args = do
+hwOnScreen = hwOnScreenSized Nothing
+
+-- | Run hw as 'hwOnScreen' does, on a terminal of the columns given and
+-- of 24 rows: hw lays its answer out for that width
+hwOnScreenOf :: Int -> [(String, String)] -> FilePath -> [String] -> IO Run
+hwOnScreenOf columns = hwOnScreenSized (Just columns)
+
+-- | Run hw with its answer on a terminal, of the columns given if any
+-- (the program stty sets them)
+hwOnScreenSized :: Maybe Int -> [(String, String)] -> FilePath -> [String] -> IO Run
+hwOnScreenSized columnsM extra home args = do
   binary <- hwBinary
   (screenFd, terminalFd) <- openPseudoTerminal
   screen <- fdToHandle screenFd
   terminal <- fdToHandle terminalFd
+  forM_ columnsM $ \columns ->
+    runProcess_ (setStdin (useHandleOpen terminal) (proc "stty" ["cols", show columns, "rows", "24"]))
   let process =
         setStdin (byteStringInput BL.empty)
           . setStdout (useHandleClose terminal)

@@ -21,7 +21,7 @@ import Data.Text (Text)
 import Haskoin
 import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.PrettyPrinter.Balance (shortBalanceFigures)
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (amountPrinter, andList, block, commaList, counted, styled, text, withStyle)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (amountPrinter, andList, cellsLine, columns, commaList, counted, endingWith, flow, leftCell, plainCell, prose, proseIn, styled, text, withStyle, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (hwLine, metavarWord, optionWord)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (placeLine, portfolioWords)
 import Haskoin.Wallet.Cli.Style
@@ -58,7 +58,7 @@ syncResultsPrinter naming choice results =
     shown = filter syncWorthShowing results
     quiet = filter (not . syncWorthShowing) results
     quietLines =
-      [ (text (portfolioWords naming ref) `withStyle` Account) <> "  " <> styled Muted ("nothing on " <> andList [(placeNetwork (syncResPlace r)).name | r <- quiet, placePortfolio (syncResPlace r) == ref])
+      [ columns [text (portfolioWords naming ref) `withStyle` Account, proseIn Muted ("nothing on " <> andList [(placeNetwork (syncResPlace r)).name | r <- quiet, placePortfolio (syncResPlace r) == ref])]
         | ref <- nub (placePortfolio . syncResPlace <$> quiet)
       ]
 
@@ -72,15 +72,15 @@ syncResultDoc naming choice result =
   where
     unit = syncedUnit choice result
     synced
-      | null changes = "synced at block" <+> height <> ", nothing new"
-      | otherwise = "synced at block" <+> height
-    height = text (show (syncResBlockHeight result))
+      | null changes = prose ("synced at block " <> height <> ", nothing new")
+      | otherwise = prose ("synced at block " <> height)
+    height = show (syncResBlockHeight result)
     changes = updated <> syncNewsDocs unit result
     updated = case (syncResTxUpdates result, syncResCoinUpdates result) of
       (0, 0) -> []
-      (t, 0) -> [text (counted t "transaction" "transactions") <+> "updated"]
-      (0, c) -> [text (counted c "coin" "coins") <+> "updated"]
-      (t, c) -> [text (counted t "transaction" "transactions" <> " and " <> counted c "coin" "coins") <+> "updated"]
+      (t, 0) -> [prose (counted t "transaction" "transactions" <> " updated")]
+      (0, c) -> [prose (counted c "coin" "coins" <> " updated")]
+      (t, c) -> [prose (counted t "transaction" "transactions" <> " and " <> counted c "coin" "coins" <> " updated")]
 
 -- | A portfolio as the sync that follows a sending leaves it
 -- ('syncAfterDocs'): where it is and what it holds, then what the sync
@@ -123,7 +123,7 @@ syncNewsDocs unit result = locksMoved <> withTokens <> sentAgain <> notPublished
     -- of the replacement is locked: both short ids, since unlockcoin now
     -- takes the second
     locksMoved =
-      [ text ("lock moved from " <> shortCoinText old <> " to " <> shortCoinText heir <> ", the coin that replaced it")
+      [ prose ("lock moved from " <> shortCoinText old <> " to " <> shortCoinText heir <> ", the coin that replaced it")
         | (old, heir) <- syncResLocksMoved result
       ]
     -- A coin that holds tokens of Bitcoin Cash arrived. hw locks it for
@@ -132,20 +132,21 @@ syncNewsDocs unit result = locksMoved <> withTokens <> sentAgain <> notPublished
     withTokens = case syncResTokenCoins result of
       [] -> []
       values ->
-        [ text (counted (fromIntegral (length values)) "new coin holds" "new coins hold" <> " tokens (CashTokens):")
-            <+> amountPrinter unit (sum values)
-            <> ", which hw never spends",
-          indent 2 . text $ "a wallet that handles tokens moves " <> (if length values == 1 then "it" else "them") <> ", with the same mnemonic"
+        [ flow $
+            wordsOf (counted (fromIntegral (length values)) "new coin holds" "new coins hold" <> " tokens (CashTokens):")
+              <> [amountPrinter unit (sum values) <> ","]
+              <> wordsOf "which hw never spends",
+          indent 2 . prose $ "a wallet that handles tokens moves " <> (if length values == 1 then "it" else "them") <> ", with the same mnemonic"
         ]
     sentAgain = [text (counted r "transaction" "transactions") <+> "sent again" | let r = syncResRebroadcast result, r > 0]
     -- A transaction the store did not publish stays pending: its short
     -- id, to name it in deletetx, then what the store said, whole
     notPublished =
-      [ styled Failure (shortHashText txid <> " not sent again") <> ":" <+> text why
+      [ flow (endingWith ":" (styled Failure <$> words (shortHashText txid <> " not sent again")) <> wordsOf why)
         | (txid, why) <- syncResNotPublished result
       ]
     -- A conflicted transaction can no longer be sent
-    conflicted = [styled Failure (counted k "pending transaction" "pending transactions" <> " conflicted") | let k = syncResConflicted result, k > 0]
+    conflicted = [proseIn Failure (counted k "pending transaction" "pending transactions" <> " conflicted") | let k = syncResConflicted result, k > 0]
     found = [text (counted n "new address" "new addresses") <+> "found" | let n = syncResNewAddrs result, n > 0]
 
 -- | The networks without a server, in one line, then the command that
@@ -154,7 +155,7 @@ syncNewsDocs unit result = locksMoved <> withTokens <> sentAgain <> notPublished
 noServerDoc :: [Network] -> Doc Style
 noServerDoc nets =
   vcat
-    [ styled Muted ("No server set for: " <> intercalate ", " ((.name) <$> nets) <> ". To set one:"),
+    [ proseIn Muted ("No server set for: " <> intercalate ", " ((.name) <$> nets) <> ". To set one:"),
       indent 2 (hwLine "setconfig" [optionWord "--host", metavarWord "NETWORK=URL"])
     ]
 
@@ -179,23 +180,24 @@ failedNetworksDoc notDone nets =
 foreignFundsDoc :: UnitChoice -> [(Network, ForeignFunds)] -> Doc Style
 foreignFundsDoc choice elsewhere =
   vcat $
-    "The seed was paid at paths hw cannot spend from:"
+    prose "The seed was paid at paths hw cannot spend from:"
       : (indent 2 . fundsLine <$> elsewhere)
-      <> [indent 2 "A wallet that holds such accounts can move the funds to an address of this wallet."]
+      <> [indent 2 (prose "A wallet that holds such accounts can move the funds to an address of this wallet.")]
   where
     netOf (net, _) = net.name
     pathOf (net, funds) = pathToStr (foreignPath net funds)
     -- The widest of the column, so that the next one lines up
-    widthOf shown = fromIntegral $ maximum (0 : (length . shown <$> elsewhere))
+    widthOf shown = maximum (0 : (length . shown <$> elsewhere))
     fundsLine entry@(net, funds) =
-      text (block (widthOf netOf) (netOf entry))
-        <> "  "
-        <> text (block (widthOf pathOf) (pathOf entry))
-        <> "  "
-        <> text (foreignKindDescription (foreignKind funds) <> ": " <> counted (foreignUsed funds) "address" "addresses" <> " used, ")
-        <> left net (foreignBalance funds)
-    left _ 0 = "nothing left"
-    left net balance = amountPrinter (unitOn net choice) balance <+> "left"
+      cellsLine
+        [ leftCell (widthOf netOf) (netOf entry) (text (netOf entry)),
+          leftCell (widthOf pathOf) (pathOf entry) (text (pathOf entry)),
+          plainCell . flow $
+            wordsOf (foreignKindDescription (foreignKind funds) <> ": " <> counted (foreignUsed funds) "address" "addresses" <> " used,")
+              <> left net (foreignBalance funds)
+        ]
+    left _ 0 = wordsOf "nothing left"
+    left net balance = [amountPrinter (unitOn net choice) balance, "left"]
 
 -- | What follows the answer of a sending, each part after a blank line:
 -- the portfolios the transaction touches as the sync left them

@@ -424,16 +424,20 @@ txShownOf (CommandSweep _) = SentTx
 txShownOf (CommandBroadcast _ _ yes _) | not yes = SentTx
 txShownOf _ = FullTx
 
--- | Whether the pager wraps the lines of the listing the command shows in
--- the view given, rather than cut them at the edge of the screen
--- ("Haskoin.Wallet.Cli.Pager"). Only portfolios in the verbose view wraps.
--- Its rows hold the output descriptor of each account, wider than
--- most screens, which the user copies into another wallet. A cut
--- descriptor could not be copied from the screen. Every other view keeps
--- its columns whole by cutting its lines.
-wrapsLines :: View -> Command -> Bool
-wrapsLines Verbose (CommandPortfolios _) = True
-wrapsLines _ _ = False
+-- | Whether the pager wraps the lines of a listing in the view given,
+-- rather than cut them at the edge of the screen
+-- ("Haskoin.Wallet.Cli.Pager"). Only a table is cut: its rows are whole
+-- at any width, so that they stay in their columns, and the pager
+-- scrolls sideways through a table wider than the screen.
+--
+-- The compact and the verbose views are laid out for the width of the
+-- screen ("Haskoin.Wallet.Cli.PrettyPrinter.Base"), so the only line
+-- wider than the screen is one that holds a piece wider than it: an
+-- address on a narrow screen, the output descriptor of an account, a
+-- long label. Such a line wraps, so that all of it shows and it can be
+-- copied whole. Cut, its end would be off the screen.
+wrapsLines :: View -> Bool
+wrapsLines view = view /= Table
 
 -- | The options of newportfolio
 data NewPortfolio = NewPortfolio

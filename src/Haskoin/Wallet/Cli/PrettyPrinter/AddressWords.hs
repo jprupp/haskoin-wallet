@@ -30,14 +30,14 @@ import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (columns, labelWord, styled, tagMarks)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (columns, flow, labelWord, styled, tagMarks)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (PathNaming (..), ofPortfolio, ownPathText)
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Keys (PoolPath (..), poolPathText)
 import Haskoin.Wallet.Tx.Addresses (HeldAddress (..))
 import Haskoin.Wallet.Util
-import Prettyprinter (Doc, align, annotate, fillSep, flatAlt, group, hcat, hsep, line, pretty, vcat)
+import Prettyprinter (Doc, align, annotate, fillSep, flatAlt, group, hcat, line, pretty, vcat)
 
 {- The addresses of the wallet -}
 
@@ -157,7 +157,7 @@ contactNote contact
 contactNoteBelow :: Contact -> [Doc Style]
 contactNoteBelow contact =
   [if Text.null label then bookWord else wrappingLabelWord label]
-    <> [hsep (tagMarks tags) | let tags = contactTags contact, not (null tags)]
+    <> [flow (tagMarks tags) | let tags = contactTags contact, not (null tags)]
   where
     label = contactLabel contact
 

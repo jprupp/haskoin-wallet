@@ -55,7 +55,7 @@ import Haskoin.Wallet.Cli.Parser.Refusal (refusalSentence)
 import Haskoin.Wallet.Cli.Parser.Run (Parsed (..), parseArguments, refusalOfArguments)
 import Haskoin.Wallet.Cli.Response (AccountCounts (..), BackupFiles (..), Group (..), Response (..))
 import Haskoin.Wallet.Export.Sheet (Cell (..), Sheet (..))
-import Haskoin.Wallet.Cli.Style (Style, renderPlain)
+import Haskoin.Wallet.Cli.Style (Style, renderPlain, renderWithin)
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), HeldElsewhere (..), MyInputs (..), MyOutputs (..), PendingStatus (..), TxInfo (..), TxStatus (..), TxSummary (..), TxType (..), noTxTags, pendingSigned, summaryFeeRate)
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), noLabel, nosigHash)
 import Haskoin.Wallet.Tx.Signing (signWalletTx)
@@ -256,6 +256,16 @@ cellsUnder headings sheet = [[row !! column heading | heading <- headings] | row
 -- | The lines of a document of hw, without its colours
 renderedLines :: Doc Style -> [String]
 renderedLines = lines . renderPlain
+
+-- | The lines of a document of hw, without its colours, as hw lays it
+-- out on a terminal of the columns given
+linesOnScreen :: Int -> Doc Style -> [String]
+linesOnScreen columns = lines . renderWithin (Just columns)
+
+-- | The lines of a document of hw, without its colours, as hw lays it
+-- out off a terminal, in a file or a pipe
+linesInFile :: Doc Style -> [String]
+linesInFile = lines . renderWithin Nothing
 
 -- | Run a test in a fresh directory under the temporary directory, removed
 -- afterwards, for the tests that need database files. The directory has

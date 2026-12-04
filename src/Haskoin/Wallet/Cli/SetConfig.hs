@@ -61,6 +61,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin.Wallet.Cli.Command (SetConfig (..))
 import Haskoin.Wallet.Cli.Listing (ListingOrder (..))
+import Haskoin.Wallet.Cli.Layout (sentence)
 import Haskoin.Wallet.Cli.Question (Asking, askEntry, askOne, askOneIfSeveral, askSeveral, askingHere, checking, say, startingOn)
 import Haskoin.Wallet.Cli.Question.Settings
 import Haskoin.Wallet.Cli.Style (Style (..))
@@ -135,7 +136,7 @@ introDoc :: Doc Style
 introDoc =
   vsep
     [ annotate Title "The settings of hw.",
-      fillSep (pretty <$> Text.words "The questions go through them, one for each setting, and one for the server of each network hw shows. Each one starts on the value hw has now, and Enter keeps it. hw writes your answers after the last question.")
+      sentence (pretty <$> Text.words "The questions go through them, one for each setting, and one for the server of each network hw shows. Each one starts on the value hw has now, and Enter keeps it. hw writes your answers after the last question.")
     ]
 
 -- | The options of setconfig that the answers stand for, given the keys

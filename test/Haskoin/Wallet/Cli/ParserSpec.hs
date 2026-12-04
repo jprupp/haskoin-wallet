@@ -1218,17 +1218,18 @@ spec = do
     it "is nothing without its index" $
       readCoinRef "a1075db5" `shouldBe` Nothing
 
-  -- The verbose view of portfolios ends each account with its descriptor,
-  -- which the user copies whole from the screen
+  -- A view laid out for the screen wraps the one line wider than it, such
+  -- as the descriptor of an account, which the user copies whole. A table
+  -- keeps its rows whole and scrolls sideways.
   describe "Whether the pager wraps the lines of a listing" $ do
-    it "wraps those of portfolios --verbose" $
-      wrapsLines Verbose (CommandPortfolios (OnScreen (Just Verbose))) `shouldBe` True
+    it "wraps those of the verbose view" $
+      wrapsLines Verbose `shouldBe` True
 
-    it "cuts those of the compact view of portfolios, which shows no descriptor" $
-      wrapsLines Compact (CommandPortfolios (OnScreen Nothing)) `shouldBe` False
+    it "wraps those of the compact view" $
+      wrapsLines Compact `shouldBe` True
 
-    it "cuts those of the verbose view of another listing, such as txs" $
-      wrapsLines Verbose (CommandTxs Nothing noTxTagFilter (OnScreen (Just Verbose)) (Paging Nothing Nothing Nothing)) `shouldBe` False
+    it "cuts those of a table, whose rows stay in their columns" $
+      wrapsLines Table `shouldBe` False
 
   describe "The commands a text of the help names" $ do
     it "are those named in it, in its order" $

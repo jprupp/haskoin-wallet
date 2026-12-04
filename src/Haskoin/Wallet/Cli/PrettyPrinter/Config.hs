@@ -17,20 +17,22 @@ where
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (field, sentence, styled, text, wordsOf)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (commaList, field, flow, sentence, styled, text, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (refText)
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Config.TomlEdit (tomlValue)
 import Haskoin.Wallet.Database.Portfolio
-import Prettyprinter (Doc, pretty, (<+>))
+import Prettyprinter (Doc, pretty)
 import qualified Toml
 
 -- | The keys of the configuration file with their values, a key on each
 -- line, padded to the longest one, as setconfig and showconfig answer.
 -- The keys are the names of the file, so that the user finds them there.
+-- A value that is a list, such as the networks, breaks between its
+-- elements on a narrow screen.
 keyRowsDoc :: [(Text, Text)] -> [Doc Style]
-keyRowsDoc settings = [field pad key <> pretty value | (key, value) <- settings]
+keyRowsDoc settings = [field pad key <> commaList (pretty <$> Text.splitOn ", " value) | (key, value) <- settings]
   where
     pad = fromIntegral (maximum (0 : (Text.length . fst <$> settings)))
 
@@ -56,8 +58,8 @@ shownValue = \case
 -- would go on being read, and would say less and less of the wallet.
 journalSwitchDoc :: JournalSwitch -> Doc Style
 journalSwitchDoc switched
-  | journalKept switched = "hw now keeps a journal for ledger at" <+> styled UserText (journalPath switched)
-  | otherwise = "hw no longer keeps a journal, and removes" <+> styled UserText (journalPath switched)
+  | journalKept switched = flow (wordsOf "hw now keeps a journal for ledger at" <> [styled UserText (journalPath switched)])
+  | otherwise = flow (wordsOf "hw no longer keeps a journal, and removes" <> [styled UserText (journalPath switched)])
 
 -- | What showconfig says of the active portfolio, in a sentence. A
 -- sentence always names the wallet, as "portfolio1 of wallet0", whatever
@@ -66,8 +68,8 @@ journalSwitchDoc switched
 activeShownDoc :: ActiveShown -> Maybe (Doc Style)
 activeShownDoc = \case
   ActiveNotAsked -> Nothing
-  ActivePortfolioShown (Just ref) -> Just (text ("The active portfolio is " <> refText ref <> "."))
-  ActiveWalletShown (Just index) -> Just (text ("The active wallet is " <> cs (walletName index) <> "."))
+  ActivePortfolioShown (Just ref) -> Just (flow (wordsOf "The active portfolio is" <> [text (refText ref <> ".")]))
+  ActiveWalletShown (Just index) -> Just (flow (wordsOf "The active wallet is" <> [text (cs (walletName index) <> ".")]))
   ActivePortfolioShown Nothing -> Just noPortfolioDoc
   ActiveWalletShown Nothing -> Just noPortfolioDoc
   where

@@ -555,8 +555,10 @@ arrow keys scroll it, `/` searches it and `q` quits it. `less` shows a help
 that fits on the screen as it is. The same applies to the help that `hw` shows
 when you type a command without its arguments. `--no-pager` prints a help as it
 is. The environment variable `HW_PAGER` or `PAGER` names another pager, for a
-help and for a listing. The lines of a help wrap at the edge of the screen. A
-help that is piped or written to a file goes through no pager.
+help and for a listing. The sentences of a help wrap at the width of the
+terminal, and at 80 columns on a wider one. On a terminal narrower than 60
+columns, the help of an option is below the option, and not beside it. A help
+that is piped or written to a file goes through no pager.
 
 ### Options of every command
 
@@ -1269,14 +1271,48 @@ so that variable names a pager for `hw` alone. An empty value, or `cat`, turns
 the pager off, as `--no-pager` does for one command. The
 [configuration file](#the-configuration-file) has no setting for the pager.
 
-The pager does not wrap a line, so that the columns of a view stay lined up.
-It cuts a line wider than the screen at the edge of the screen, and marks the
-cut with a `>`. The right and left arrow keys scroll to the rest of the line.
-`less` then stays open even for a short listing, so that you can scroll. The
-compact and verbose views are laid out for 80 columns, so this happens mostly
-to the rows of a table, with `--tabular`. The one exception is
-`portfolios --verbose`: its lines wrap, so that you can copy the whole
-descriptor of an account.
+The pager wraps the lines of the compact and the verbose views, as the
+terminal does without a pager. `hw` lays these views out for the width of the
+screen, as the next paragraph says, so the only line that wraps holds one long
+part, such as a transaction id on a narrow screen. A table is different. The
+pager does not wrap its rows, so that its columns stay lined up. It cuts a row
+wider than the screen at the edge of the screen, and marks the cut with a `>`.
+The right and left arrow keys scroll to the rest of the row. `less` then stays
+open even for a short table, so that you can scroll.
+
+**The width of the screen.** On a terminal, `hw` lays out what it prints for
+the width of the terminal, which it reads when the command starts. A view
+that fits is as the examples of this document show it. On a narrower
+terminal, a line breaks between two of its parts, and the part that does not
+fit goes to the next line. A part is never broken: an amount with its unit, a
+time, a path, an address, a label. When the value of a field does not fit
+beside the name of the field, it goes below the name. `hw` is made for
+terminals of 40 columns and more. This is a transaction on 80 columns, then
+on 40:
+
+```console
+$ hw txs --network btc
+a16ab47f  14 Nov 2023 23:13     +0.00050000 btc  3 confirmations
+  balance 0.00050000 btc, at bip44/0/0
+```
+
+```console
+$ hw txs --network btc
+a16ab47f  14 Nov 2023 23:13
+  +0.00050000 btc  3 confirmations
+  balance 0.00050000 btc, at bip44/0/0
+```
+
+A part wider than the terminal, such as a transaction id on 40 columns, is
+alone on its line, and the terminal wraps it. The rows of a table
+(`--tabular`) are never broken, at any width. The sentences of an error, of a
+question or of a help wrap at the width of the terminal, and at 80 columns on
+a wider one. `hw` does not lay out again what is on the screen when you resize
+the window: run the command again.
+
+Off a terminal, the width of the screen plays no part. In a pipe or in a
+file, the lines of a view are whole, and a sentence wraps at 80 columns. So a
+script reads the same lines whatever the terminal it runs in.
 
 With `less` 608 or later, a table taller than the screen keeps its header at
 the top while its rows scroll. Two kinds of table do not. A table in sections
@@ -2789,7 +2825,8 @@ When `hw` cannot write the sheet, it says why in a warning and creates the
 wallet all the same.
 
 **Words to copy.** `newportfolio` numbers the words and prints four on a line,
-because writing them down is the safe way to keep them. With `--one-line`, it
+because writing them down is the safe way to keep them. A terminal too narrow
+for four words gets three, two or one on a line. With `--one-line`, it
 prints them on one line instead, with a space between them and no numbers, so
 that you can copy them into another program. The line has no indent. When you
 select the whole line, you copy the words and nothing else. A share of a
@@ -3947,9 +3984,10 @@ the form of SLIP-132 as `slip132`. `hw` writes descriptors and reads none:
 
 > **Good to know**
 >
-> - **The lines of `portfolios --verbose` wrap on a terminal.** A descriptor is
->   wider than most screens. So the pager wraps these lines and does not cut
->   them at the edge of the screen. You can then copy a descriptor whole.
+> - **A descriptor wraps on a terminal.** It is wider than most screens. So
+>   it goes on the line below the name of its field, and the pager wraps it
+>   and does not cut it at the edge of the screen. You can then copy a
+>   descriptor whole.
 > - **[`balances`](#hw-balances) repeats these totals.** It gives the same
 >   figures for a network, beside the addresses they add up.
 
@@ -4886,7 +4924,8 @@ Gives a new address to hand to a payer: the next receiving address of one
 account of the [active portfolio](#the-active-portfolio). `--network` and
 `--type` pick the account. Without them, it is a `bip44` address on `btc`, or
 what [the defaults](#the-two-options) say. On a terminal, `receive` prints
-the QR code of the address under it, for the payer to scan.
+the QR code of the address under it, for the payer to scan, then the address
+again.
 
 ```console
 hw receive --label "invoice 42"
@@ -4965,8 +5004,13 @@ bip44/0/1  1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg  "invoice 42"  [kyc] [rent]
 >   one whatever `default-type` says, and `--type bip84` is refused there.
 > - **The QR code holds a payment URI** as [BIP 321] describes, with the
 >   address and nothing else. The label and the tags stay in the wallet.
-> - **The QR code takes 37 columns and 19 lines.** On a narrower terminal, its
->   lines wrap, and it cannot be scanned.
+> - **The QR code takes 37 columns and 19 lines.** A narrower terminal would
+>   wrap its lines, and no phone reads that. So `receive` prints no code
+>   there, and a line that says why.
+> - **The address is again under the QR code**, alone on its line. The answer
+>   is taller than a screen of 24 rows, so its first line scrolls off. The
+>   code and the address under it stay on the screen together: compare that
+>   address with the one the phone read.
 > - **The QR code is black on white, whatever the theme of the terminal.** With
 >   `NO_COLOR` set, it takes the colours of the terminal. On a dark theme it is
 >   then light on dark, which some scanners cannot read.
@@ -7475,7 +7519,8 @@ The tags of the transaction end the first line, each between brackets, as in
 lines below are about its addresses. So a tag on the first line is always a
 tag of the transaction. A tag on a line below is a tag of the address beside
 it, which only a listing with `--address-tag` shows. The line of a tagged
-transaction can be wider than 80 columns.
+transaction can be wider than 80 columns. On a terminal, the tags that do not
+fit go to the next line, as [the width of the screen](#listings) says.
 
 The amount has a plus sign when funds come in. The status counts the
 confirmations up to `999+ confirmations`. An unconfirmed transaction shows its

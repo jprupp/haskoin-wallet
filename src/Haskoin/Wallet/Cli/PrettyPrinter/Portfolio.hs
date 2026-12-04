@@ -42,7 +42,7 @@ import Haskoin
 import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.Command (WordsLayout (..))
 import Haskoin.Wallet.Cli.PrettyPrinter.Balance (heldAmountCell, notSyncedWords, shortBalanceFigures, waitingAmount, waitingAmountCell)
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (amountPrinter, andList, andListWords, block, cellsLine, columns, commaList, counted, countPrinter, dayText, field, labelWord, orList, rblock, secondText, sentence, styled, text, withStyle)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (amountPrinter, andList, andListWords, block, cellsLine, columns, commaList, flow, goingOn, leftCell, proseIn, counted, countPrinter, dayText, field, labelWord, orList, prose, rblock, secondText, sentence, styled, text, withStyle, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (portfolioWords, refText)
 import Haskoin.Wallet.Cli.PrettyPrinter.Table (Column (..), Side (..), amountColumn, column, tableLine, widestCell)
 import Haskoin.Wallet.Cli.Response
@@ -52,7 +52,7 @@ import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Keys (kindName)
 import Numeric.Natural (Natural)
-import Prettyprinter (Doc, align, hsep, indent, pretty, vcat, (<+>))
+import Prettyprinter (Doc, hsep, indent, pageWidth, pretty, vcat, (<+>))
 
 {- Mnemonics -}
 
@@ -61,7 +61,7 @@ import Prettyprinter (Doc, align, hsep, indent, pretty, vcat, (<+>))
 mnemonicDoc :: WordsLayout -> Text -> [Text] -> Doc Style
 mnemonicDoc layout source ws = vcat [heading, wordsDoc layout ws]
   where
-    heading = text ("Mnemonic of " <> show (length ws) <> " words,") <+> styled Muted ("from " <> cs source)
+    heading = flow (wordsOf ("Mnemonic of " <> show (length ws) <> " words,") <> (styled Muted <$> words ("from " <> cs source)))
 
 -- | The shares of a new backup: how many they are, of how many words, how
 -- many of them rebuild the seed and where their entropy came from, then
@@ -71,7 +71,7 @@ sharesDoc :: WordsLayout -> Text -> Natural -> [[Text]] -> Doc Style
 sharesDoc layout source threshold shares =
   vcat . intersperse mempty $ heading : [vcat [text ("Share " <> show i), wordsDoc layout share] | (i, share) <- zip [1 :: Natural ..] shares]
   where
-    heading = text ("Backup in " <> counted (fromIntegral (length shares)) "share" "shares" <> " of " <> show (maybe 0 length (listToMaybe shares)) <> " words, " <> needed <> ",") <+> styled Muted ("from " <> cs source)
+    heading = flow (wordsOf ("Backup in " <> counted (fromIntegral (length shares)) "share" "shares" <> " of " <> show (maybe 0 length (listToMaybe shares)) <> " words, " <> needed <> ",") <> (styled Muted <$> words ("from " <> cs source)))
     needed
       | length shares == 1 = "which is the whole backup"
       | otherwise = "any " <> show threshold <> " of them rebuild the seed"
@@ -81,21 +81,30 @@ sharesDoc layout source threshold shares =
 --
 -- In numbered columns, four words are on a line, each after its number. A
 -- word of the BIP39 list has at most 8 letters, and so has one of the
--- SLIP-39 list.
+-- SLIP-39 list. A screen too narrow for four takes as many words on a
+-- line as fit, the same number on every line: two on a screen of 40
+-- columns. The numbers then still run down each column in steps.
 --
 -- On one line, the words have a space between them and nothing else, not
 -- even the indent of the columns: a line selected whole on the terminal
 -- holds the words alone. The line is one text, which the layout never
--- breaks at 80 columns. A break would make two lines to copy. 24 words are
--- wider than most terminals, which wrap the line on the screen only, and
--- copy it as one.
+-- breaks. A break would make two lines to copy. 24 words are wider than
+-- most terminals, which wrap the line on the screen only, and copy it as
+-- one.
 wordsDoc :: WordsLayout -> [Text] -> Doc Style
 wordsDoc OneLine ws = styled Secret (cs (Text.unwords ws))
-wordsDoc NumberedColumns ws = indent 2 . vcat $ cellsLine . map cell <$> chunksOf 4 (zip [1 :: Natural ..] ws)
+wordsDoc NumberedColumns ws =
+  indent 2 . pageWidth $ \page ->
+    vcat (cellsLine . map numbered <$> chunksOf (wordsOnLine page) (zip [1 :: Natural ..] ws))
   where
-    cell (i, w) =
+    numbered (i, w) =
       let number = rblock 2 (show i) <> "."
-       in (12, number <> " " <> cs w, styled Field number <+> styled Secret (cs w))
+       in leftCell wordWidth (number <> " " <> cs w) (styled Field number <+> styled Secret (cs w))
+    -- A number, a space and a word of 8 letters
+    wordWidth = 12
+    -- Each word takes its column and the two spaces after it, and the
+    -- line starts two columns in
+    wordsOnLine page = maybe 4 (\screen -> max 1 (min 4 (screen `div` (wordWidth + 2)))) (screenOf page)
 
 -- | The secret newportfolio made, which it shows once, its words in the
 -- layout given
@@ -113,7 +122,7 @@ secretDoc layout (NewShares source threshold shares) = sharesDoc layout source t
 -- 80 columns, and a line selected whole on the terminal holds the path
 -- alone, to give it to a program that prints.
 secretSheetDoc :: NewSecret -> FilePath -> Doc Style
-secretSheetDoc secret file = vcat [text (toPrint <> ":"), styled UserText file]
+secretSheetDoc secret file = vcat [prose (toPrint <> ":"), styled UserText file]
   where
     toPrint = case secret of
       NewMnemonic _ _ -> "A sheet to print, to write the mnemonic on"
@@ -149,7 +158,7 @@ walletLine :: Natural -> Fingerprint -> [Doc Style] -> Doc Style
 walletLine index fingerprint cells =
   columns $
     [ pretty (walletName index) `withStyle` Account,
-      "fingerprint" <+> pretty (fingerprintToText fingerprint)
+      flow ["fingerprint", pretty (fingerprintToText fingerprint)]
     ]
       <> cells
 
@@ -262,14 +271,17 @@ compactPortfolioDoc :: UnitChoice -> ZonedTime -> PortfolioView -> Doc Style
 compactPortfolioDoc choice created portfolio =
   vcat $
     portfolioLine portfolio
-      : (indent 4 <$> (("created" <+> text (dayText created)) : networks))
+      : (indent 4 <$> (flow ["created", text (dayText created)] : networks))
   where
     active = activeNetworks portfolio
-    pad = fromIntegral (maximum (0 : (length . (.name) . networkViewNetwork <$> active)))
+    pad = maximum (0 : (length . (.name) . networkViewNetwork <$> active))
     networks
       | null active && viewUsedOnHidden portfolio = [styled Muted "nothing on the shown networks"]
       | null active = [styled Muted "no addresses yet"]
-      | otherwise = [text (block pad (networkViewNetwork net).name) <> "  " <> networkFigures choice net | net <- active]
+      -- The figures stay beside the name, and go on under themselves
+      -- ('commaList'): the networks of a portfolio then read alike,
+      -- whichever of them has figures too wide for its line
+      | otherwise = [text (block (fromIntegral pad) (networkViewNetwork net).name) <> "  " <> networkFigures choice net | net <- active]
 
 -- | A portfolio with every detail: its first line, the time it was
 -- created, then every network it has an account on, with each of its
@@ -280,11 +292,12 @@ compactPortfolioDoc choice created portfolio =
 -- zpub or a vpub for a bip84 account, for the wallets that take only that
 -- form.
 --
--- A descriptor row takes 148 columns or more, and a zpub row 126. The
--- terminal wraps such a row, which goes on at the first column of the
--- screen. The portfolios listing has the pager wrap its lines in this
--- view, so that the user can copy a descriptor whole
--- ('Haskoin.Wallet.Cli.Command.wrapsLines').
+-- A descriptor row takes 148 columns or more, and a zpub row 126. On a
+-- screen narrower than that, the descriptor goes below the name of its
+-- field, as any value too wide for its line. It is still wider than
+-- most screens: the terminal wraps it, and the pager does not cut it
+-- ('Haskoin.Wallet.Cli.Command.wrapsLines'), so that the user can copy
+-- it whole.
 verbosePortfolioDoc :: UnitChoice -> ZonedTime -> PortfolioView -> Doc Style
 verbosePortfolioDoc choice created portfolio =
   vcat $
@@ -402,7 +415,7 @@ portfolioRowDocs choice headed portfolio =
 newPortfolioDoc :: PortfolioView -> ActiveAfter -> Doc Style
 newPortfolioDoc portfolio active =
   vcat $
-    (styled Good "Created" <+> (pretty (portfolioName (refPortfolio ref)) `withStyle` Account) <+> "of" <+> pretty (walletName (refWallet ref)))
+    flow [styled Good "Created", pretty (portfolioName (refPortfolio ref)) `withStyle` Account, "of", pretty (walletName (refWallet ref))]
       : ( indent 2
             <$> [ field 11 "Fingerprint" <> pretty (fingerprintToText (viewFingerprint portfolio)),
                   field 11 "Accounts" <> newAccountsDoc (viewNetworks portfolio)
@@ -424,10 +437,12 @@ newPortfolioDoc portfolio active =
 --
 -- With every network shown, the value is wider than 80 columns. It wraps
 -- under its first line, between two networks, never inside the types of
--- one ('andListWords').
+-- one ('andListWords'). On a screen too narrow for a network there, it
+-- goes on two columns in from the name of the field ('goingOn').
 newAccountsDoc :: [NetworkView] -> Doc Style
-newAccountsDoc networks = align (sentence (text (show accounts <> ", on") : andListWords (networkWithTypes <$> networks)))
+newAccountsDoc networks = goingOn said (sentence said)
   where
+    said = text (show accounts <> ", on") : andListWords (networkWithTypes <$> networks)
     accounts = sum (length . networkViewAccounts <$> networks)
     -- "btc (bip44 and bip84)", bip44 first
     networkWithTypes net = (networkViewNetwork net).name <> " (" <> andList (cs . kindName <$> sort (keysKind <$> networkViewAccounts net)) <> ")"
@@ -439,8 +454,8 @@ newAccountsDoc networks = align (sentence (text (show accounts <> ", on") : andL
 -- "Haskoin.Wallet.Cli.PrettyPrinter.NextSteps").
 activeDoc :: ActiveAfter -> Doc Style
 activeDoc active
-  | active.activeAfterActivated = text (refText ref <> " is the active portfolio: the commands work in it.")
-  | otherwise = text ("The active portfolio is still " <> refText ref <> ".")
+  | active.activeAfterActivated = prose (refText ref <> " is the active portfolio: the commands work in it.")
+  | otherwise = prose ("The active portfolio is still " <> refText ref <> ".")
   where
     ref = active.activeAfterRef
 
@@ -449,10 +464,10 @@ activeDoc active
 recoveredDoc :: [Network] -> Natural -> Maybe Natural -> [Natural] -> Doc Style
 recoveredDoc searched gap walletM created =
   case walletM of
-    Nothing -> text ("No portfolio of the mnemonic was paid on " <> orList ((.name) <$> searched) <> ". " <> ended)
+    Nothing -> prose ("No portfolio of the mnemonic was paid on " <> orList ((.name) <$> searched) <> ". " <> ended)
     Just wallet -> case created of
-      [] -> text ("No new portfolio of the mnemonic was paid on " <> orList ((.name) <$> searched) <> ". " <> ended)
-      _ -> styled Good "Recovered" <+> (text (andList (cs . portfolioName <$> created)) `withStyle` Account) <+> "of" <+> pretty (walletName wallet)
+      [] -> prose ("No new portfolio of the mnemonic was paid on " <> orList ((.name) <$> searched) <> ". " <> ended)
+      _ -> flow [styled Good "Recovered", proseIn Account (andList (cs . portfolioName <$> created)), "of", pretty (walletName wallet)]
   where
     ended = "The search ended after " <> counted gap "portfolio" "portfolios in a row" <> " without a payment."
 
@@ -465,7 +480,7 @@ recoveredDoc searched gap walletM created =
 usedOnHiddenDoc :: WalletNaming -> [(PortfolioRef, [Network])] -> Doc Style
 usedOnHiddenDoc naming used =
   vcat
-    [ (text (portfolioWords naming ref) `withStyle` Account) <> "  " <> text ("used on " <> andList ((.name) <$> nets) <> hidden nets)
+    [ columns [text (portfolioWords naming ref) `withStyle` Account, prose ("used on " <> andList ((.name) <$> nets) <> hidden nets)]
       | (ref, nets) <- used
     ]
   where

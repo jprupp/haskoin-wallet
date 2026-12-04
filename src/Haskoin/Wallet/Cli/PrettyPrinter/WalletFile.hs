@@ -11,12 +11,12 @@ module Haskoin.Wallet.Cli.PrettyPrinter.WalletFile
   )
 where
 
-import Data.List (genericLength, intercalate, intersperse, partition)
+import Data.List (genericLength, intersperse, partition)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (block, columns, commaList, counted, fileHeadingDoc, labelWord, sentence, styled, tagMarks, text, withStyle, wordsOf)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (cellsLine, columns, commaList, counted, fileHeadingDoc, flow, labelWord, leftCell, plainCell, prose, proseIn, sentence, spaced, styled, tagMarks, text, withStyle, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (accountRefLine)
 import Haskoin.Wallet.Cli.PrettyPrinter.Portfolio (activeDoc, walletLine)
 import Haskoin.Wallet.Cli.PrettyPrinter.Tag (locksCoinsWords, recordShownTags, tagLines)
@@ -26,7 +26,7 @@ import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), poolPathText, portf
 import Haskoin.Wallet.Util
 import Haskoin.Wallet.WalletFile (AccountImport (..), FileRecord (..), FileShown (..), FileTag (..), ImportReport (..), LabelImport (..), PortfolioImport (..), RecordFate (..), WalletImport (..), importCreated, isContactRecord)
 import Haskoin.Wallet.WalletFile.Bip329 (Record (..), RecordType (..), parseKeypath)
-import Prettyprinter (Doc, hsep, indent, pretty, punctuate, vcat, (<+>))
+import Prettyprinter (Doc, indent, pretty, vcat)
 
 {- Imports -}
 
@@ -65,18 +65,18 @@ importCountsDoc report = vcat summary
   where
     summary =
       [labelsLine]
-        <> ["Labels replaced:" <+> commaList (text <$> labelsReplaced) | not (null labelsReplaced)]
-        <> ["Tags set:" <+> commaList (text <$> tagsSet) | not (null tagsSet)]
+        <> [spaced ["Labels replaced:", commaList (text <$> labelsReplaced)] | not (null labelsReplaced)]
+        <> [spaced ["Tags set:", commaList (text <$> tagsSet)] | not (null tagsSet)]
         <> [text ("Address book: " <> counted n "contact" "contacts") | let n = reportContacts report, n > 0]
         <> [text ("Coins locked: " <> show n) | let n = reportCoinsLocked report, n > 0]
         <> [text ("Coins unlocked: " <> show n) | let n = reportCoinsUnlocked report, n > 0]
-        <> ["Not in the wallet yet:" <+> commaList (text <$> missing) | not (null missing)]
+        <> [spaced ["Not in the wallet yet:", commaList (text <$> missing)] | not (null missing)]
         <> [indent 2 (sentence (wordsOf (tooFar n))) | let n = reportAddressesTooFar report, n > 0]
-        <> ["Left aside:" <+> commaList (text <$> aside) | not (null aside)]
-        <> [styled Failure "Lines that are not records:" <+> text (intercalate ", " (show <$> reportUnreadable report)) | not (null (reportUnreadable report))]
+        <> [spaced ["Left aside:", commaList (prose <$> aside)] | not (null aside)]
+        <> [spaced [styled Failure "Lines that are not records:", commaList (text . show <$> reportUnreadable report)] | not (null (reportUnreadable report))]
     labelsLine = case labelsSet of
-      [] -> "Labels set:" <+> styled Muted "none"
-      parts -> "Labels set:" <+> commaList (text <$> parts)
+      [] -> spaced ["Labels set:", styled Muted "none"]
+      parts -> spaced ["Labels set:", commaList (text <$> parts)]
     labelsSet =
       countedIf (reportWalletLabels report) "wallet" "wallets"
         <> countedIf (reportPortfolioLabels report) "portfolio" "portfolios"
@@ -136,8 +136,8 @@ walletImportDoc dryRun wallet =
   where
     descriptionOf labelM = if dryRun then fileDescriptionDocs labelM else []
     status
-      | walletImportCreated wallet = if dryRun then "not in the database, and importwallet creates it" else styled Good "created"
-      | otherwise = if dryRun then "in the database" else "already in the database"
+      | walletImportCreated wallet = if dryRun then prose "not in the database, and importwallet creates it" else styled Good "created"
+      | otherwise = if dryRun then "in the database" else prose "already in the database"
     -- A portfolio created gets every account at once, one it has gets
     -- none
     portfolioDoc p =
@@ -162,16 +162,19 @@ walletImportDoc dryRun wallet =
 fileDescriptionDocs :: Maybe LabelImport -> [Doc Style]
 fileDescriptionDocs labelM =
   [labelWord (labelGiven label) | Just label <- [labelM]]
-    <> ["left aside: it keeps" <+> labelWord own | Just own <- [labelKeptInstead =<< labelM]]
+    <> [flow (wordsOf "left aside: it keeps" <> [labelWord own]) | Just own <- [labelKeptInstead =<< labelM]]
 
 -- | The labels of the database that the label of a record of a file would
 -- replace, after the label, in the words of the answer of importwallet
 -- (\"Labels replaced\"). A record with an empty label removes them.
 replacedLabelsDocs :: FileRecord -> [Doc Style]
 replacedLabelsDocs shown =
-  [word <+> hsep (punctuate " and" (labelWord <$> replaced)) | let replaced = fileRecordReplaces shown, not (null replaced)]
+  [flow (word : andBetween (labelWord <$> replaced)) | let replaced = fileRecordReplaces shown, not (null replaced)]
   where
     word = if maybe True Text.null (recordLabel (fileRecord shown)) then "removes" else "replaces"
+    andBetween [] = []
+    andBetween [label] = [label]
+    andBetween (label : more) = label : "and" : andBetween more
 
 -- | What importwallet would make of a record of a file, at the end of its
 -- line, when it would set nothing of it: the words are those of the
@@ -181,15 +184,15 @@ replacedLabelsDocs shown =
 recordFateDocs :: FileRecord -> [Doc Style]
 recordFateDocs shown = case fileRecordFate shown of
   FateSet -> []
-  FateNotInWallet -> ["not in the wallet yet"]
-  FateOtherAccount -> ["left aside: the wallet does not have its account"]
-  FateOwnAddress -> ["left aside: an address of the wallet"]
+  FateNotInWallet -> [prose "not in the wallet yet"]
+  FateOtherAccount -> [prose "left aside: the wallet does not have its account"]
+  FateOwnAddress -> [prose "left aside: an address of the wallet"]
 
 -- | A key of a file that is not one of an account of a wallet of hw: the
 -- start of the key, and why it is left aside
 leftAsideDoc :: String -> Text -> Text -> Doc Style
 leftAsideDoc notDone name why =
-  vcat [pretty (visibleText name) `withStyle` Account, indent 2 (styled Failure notDone <+> pretty why)]
+  vcat [pretty (visibleText name) `withStyle` Account, indent 2 (flow (proseIn Failure notDone : (pretty <$> Text.words why)))]
 
 {- Files of a wallet -}
 
@@ -199,7 +202,7 @@ leftAsideDoc notDone name why =
 walletFileAnswerDoc :: FilePath -> FileShown -> Doc Style
 walletFileAnswerDoc file shown =
   vcat . intersperse mempty $
-    fileHeadingDoc "BIP 329 file" file "A file of a wallet, shown as importwallet would take it" : walletFileParts shown
+    fileHeadingDoc "BIP 329 file" file (prose "A file of a wallet, shown as importwallet would take it") : walletFileParts shown
 
 -- | A file of a wallet as show shows it, a blank line between its parts.
 -- Each wallet comes first, with what importwallet would do with it and
@@ -260,7 +263,7 @@ fileContactRow shown =
       <> [pretty (visibleText (recordRef r))]
       <> [labelWord label | Just label <- [recordLabel r], not (Text.null label)]
       <> replacedLabelsDocs shown
-      <> [hsep (tagMarks tags) | let tags = recordShownTags r, not (null tags)]
+      <> [flow (tagMarks tags) | let tags = recordShownTags r, not (null tags)]
       <> recordFateDocs shown
   where
     r = fileRecord shown
@@ -306,13 +309,13 @@ recordsDocs kindM shownRecords =
     section title rows = [vcat (styled Field title : (indent 2 <$> rows)) | not (null rows)]
     keypathOf shown = maybe "" typedPath (parseKeypath =<< recordKeypath (fileRecord shown))
     typedPath path = maybe (pathToStr path) (\kind -> cs (poolPathText (PoolPath kind path))) kindM
-    keypathWidth = fromIntegral (maximum (0 : (length . keypathOf <$> ofTypes [AddrRecord, PubkeyRecord])))
+    keypathWidth = maximum (0 : (length . keypathOf <$> ofTypes [AddrRecord, PubkeyRecord]))
     reference shown = pretty (visibleText (recordRef (fileRecord shown)))
     -- The label of the record, then the labels it would replace
     labelOf shown = [labelWord label | Just label <- [recordLabel (fileRecord shown)], not (Text.null label)] <> replacedLabelsDocs shown
     -- The tags of the record that are tags, each with the colour the
     -- file gives it, between brackets as every view writes them
-    tagsOf shown = [hsep (tagMarks tags) | let tags = recordShownTags (fileRecord shown), not (null tags)]
-    labelledAddressRow shown = columns ([text (block keypathWidth (keypathOf shown)) | keypathWidth > 0] <> [reference shown] <> labelOf shown <> tagsOf shown <> recordFateDocs shown)
+    tagsOf shown = [flow (tagMarks tags) | let tags = recordShownTags (fileRecord shown), not (null tags)]
+    labelledAddressRow shown = cellsLine ([leftCell keypathWidth (keypathOf shown) (text (keypathOf shown)) | keypathWidth > 0] <> map plainCell ([reference shown] <> labelOf shown <> tagsOf shown <> recordFateDocs shown))
     txRow shown = columns (reference shown : labelOf shown <> tagsOf shown <> recordFateDocs shown)
     coinRow shown = columns ([reference shown, if recordSpendable (fileRecord shown) == Just False then "locked" else "unlocked"] <> recordFateDocs shown)

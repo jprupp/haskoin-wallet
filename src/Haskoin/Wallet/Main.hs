@@ -171,7 +171,7 @@ runCommand = do
       case kept of
         Left refusal -> answer (ResponseError (cs refusal))
         Right keptM -> do
-          failure <- printListing cfg pager choice view naming tagsWide (wrapsLines view cmd) keptM listing
+          failure <- printListing cfg pager choice view naming tagsWide (wrapsLines view) keptM listing
           forM_ failure $ \refusal -> answer (ResponseError (cs refusal))
     _ -> answer =<< commandResponse cfg choice cmd
 
@@ -182,14 +182,15 @@ runCommand = do
 -- the terminal how tall the screen. A listing in sections that say where
 -- they are starts with a title, not with the header of a table, so its
 -- header scrolls with its rows ('startsWithHeader'). The pager wraps the
--- lines of the listing when told to, rather than cut them ('wrapsLines').
+-- lines of the other views, rather than cut them ('wrapsLines').
 -- Every chunk names the wallet of a portfolio or not, as given, and
 -- gives the columns of tags of a table the widths given.
 --
 -- A listing that fails answers with why, and writes nothing of it: the
 -- failure is no part of the listing, so it does not go through the
--- pager, which cuts a long line at the edge of the screen. The caller
--- prints it as the failure of any command, once the pager has ended.
+-- pager, which cuts a long line of a table at the edge of the screen.
+-- The caller prints it as the failure of any command, once the pager has
+-- ended.
 --
 -- A listing that keeps the rows of some tags starts with a line that
 -- names them ('keptTagsDoc'), above its first chunk, so that the reader

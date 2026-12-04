@@ -38,15 +38,19 @@ module Haskoin.Wallet.Cli.Style
     onlineSecretColourName,
     errorDoc,
     wrappedAfter,
+    screenOf,
     putDoc,
+    putDocWithin,
     renderPlain,
+    renderWithin,
+    oneLine,
     visibleStream,
   )
 where
 
 import qualified Data.Text as Text
 import qualified Data.Text.IO as Text
-import Haskoin.Wallet.Cli.Wrap (screenColumns, wrapText)
+import Haskoin.Wallet.Cli.Wrap (proseColumns, screenColumns, screenWidthOf, wrapTextWithin)
 import Haskoin.Wallet.Tags (TagColor (..))
 import Haskoin.Wallet.Util (hidingSecKeys, isHidden, visibleText)
 import Prettyprinter
@@ -244,19 +248,75 @@ errorDoc err = wrappedAfter (annotate Failure (pretty label)) label (hidingSecKe
   where
     label = "Error:"
 
--- | A message after a label, wrapped between words ('wrapText'): its
--- first line is counted from the label, which is given as it is printed
--- and as its plain text. A command to copy that the message gives on a
--- line of its own stays whole.
+-- | A message after a label, wrapped between words ('wrapTextWithin'), as
+-- wide as a sentence may be where the document is laid out
+-- ('proseColumns'): its first line is counted from the label, which is
+-- given as it is printed and as its plain text. A command to copy that
+-- the message gives on a line of its own stays whole.
 wrappedAfter :: Doc Style -> String -> Text.Text -> Doc Style
 wrappedAfter labelDoc label message =
-  labelDoc <> pretty (Text.pack (drop (length label) (wrapText (label <> " " <> Text.unpack message))))
+  pageWidth $ \page ->
+    labelDoc <> pretty (Text.pack (drop (length label) (wrapTextWithin (proseColumns (screenOf page)) (label <> " " <> Text.unpack message))))
 
--- | Print the document on the handle, 'screenColumns' wide, then a line
--- break
+{- The width of a document -}
+
+-- A document is laid out for the screen it is printed on, as wide as
+-- the terminal says it is ('screenWidthOf'). The parts of an answer say
+-- where a line may break ("Haskoin.Wallet.Cli.PrettyPrinter.Base"), and
+-- the layout breaks a line there only when it does not fit: a view has
+-- one description, which fits a screen of any width. On a screen wide
+-- enough, every line is whole.
+--
+-- Off a terminal, in a file or a pipe, a document is laid out as it
+-- was before hw read the width of the screen: its sentences break at
+-- 'screenColumns', and no line of a view breaks to fit. A script, a
+-- test and grep read each line of a view whole, as they always did.
+--
+-- The width is read when a document is printed, and what is printed
+-- stays as it is: hw does not lay a listing out again when its window is
+-- resized. That would take a viewer of its own in place of the pager.
+
+-- | How a document is laid out for a screen of the width given, or for
+-- no screen.
+--
+-- The layout tells the parts of a document one thing, the page: its
+-- width, and the fraction of a line that text may fill. hw fills its
+-- lines whole, and has no other use for the fraction, so the fraction
+-- marks a screen ('screenRibbon', 'screenOf'). The parts that break
+-- to fit a screen then leave a file as it was.
+layoutFor :: Maybe Int -> LayoutOptions
+layoutFor (Just screen) = LayoutOptions (AvailablePerLine screen screenRibbon)
+layoutFor Nothing = LayoutOptions (AvailablePerLine screenColumns 1.0)
+
+-- | The fraction of a line that text may fill on a screen, which marks
+-- the screen: more than the 1 of a file ('screenOf'). The layout gives
+-- text the whole line for 1 and for more alike, since it never gives
+-- more than the line. A fraction under 1 would not do: the layout rounds
+-- down, and takes a column from every line.
+screenRibbon :: Double
+screenRibbon = 2
+
+-- | The width of the screen a document is laid out for, or nothing when
+-- it is laid out for a file, or on one line ('renderPlain')
+screenOf :: PageWidth -> Maybe Int
+screenOf = \case
+  AvailablePerLine screen ribbon | ribbon > 1 -> Just screen
+  _ -> Nothing
+
+-- | Print the document on the handle, as wide as its terminal, then a
+-- line break ('putDocWithin')
 putDoc :: Handle -> Output -> Doc Style -> IO ()
 putDoc h output doc = do
-  let stream = visibleStream $ layoutPretty (LayoutOptions (AvailablePerLine screenColumns 1.0)) doc
+  screen <- screenWidthOf h
+  putDocWithin screen h output doc
+
+-- | Print the document on the handle, laid out for a screen of the width
+-- given, or for no screen, then a line break. The width is given apart
+-- from the handle for what goes through a pager: the handle is then a
+-- pipe, and the screen that of the pager.
+putDocWithin :: Maybe Int -> Handle -> Output -> Doc Style -> IO ()
+putDocWithin screen h output doc = do
+  let stream = visibleStream $ layoutPretty (layoutFor screen) doc
   case output of
     Styled -> renderStyled h stream
     Plain -> Plain.renderIO h stream
@@ -281,9 +341,38 @@ renderStyled h = go []
     -- that ends
     switchTo styles = hPutStr h (setSGRCode (Reset : concatMap sgrOf (reverse styles)))
 
--- | The document as plain text, on one line as long as it needs
+-- | The document as plain text, each of its lines as long as it needs:
+-- no line breaks to fit a screen, and a sentence is one line
 renderPlain :: Doc Style -> String
 renderPlain = renderString . visibleStream . layoutPretty (LayoutOptions Unbounded)
+
+-- | The document as plain text, laid out for a screen of the width
+-- given, or for no screen, as 'putDocWithin' prints it
+renderWithin :: Maybe Int -> Doc Style -> String
+renderWithin screen = renderString . visibleStream . layoutPretty (layoutFor screen)
+
+-- | The document on one line, whatever the width of the screen: a row of
+-- a table, whose cells stay in their columns. A table wider than the
+-- screen scrolls sideways in the pager, and a row that broke would leave
+-- its columns. The document is laid out on one line, then made of its
+-- texts and its styles again, with nowhere left to break.
+oneLine :: Doc Style -> Doc Style
+oneLine = fst . docOf . layoutPretty (LayoutOptions Unbounded)
+  where
+    -- The document of a stream up to the end of the part it starts in,
+    -- and what follows that part
+    docOf :: SimpleDocStream Style -> (Doc Style, SimpleDocStream Style)
+    docOf = \case
+      SChar c rest -> before (pretty c) rest
+      SText _ t rest -> before (pretty t) rest
+      SLine i rest -> before (hardline <> pretty (replicate i ' ')) rest
+      SAnnPush style rest ->
+        let (inside, after) = docOf rest
+         in before (annotate style inside) after
+      SAnnPop rest -> (mempty, rest)
+      SEmpty -> (mempty, SEmpty)
+      SFail -> (mempty, SFail)
+    before doc rest = let (others, after) = docOf rest in (doc <> others, after)
 
 -- | A laid out document whose texts hold no order to the terminal: each
 -- control or format character is written as an escape ('visibleText').

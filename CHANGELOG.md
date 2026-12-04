@@ -136,7 +136,7 @@ Addresses:
   file, a wallet file or a copy of the database. On the offline computer,
   `show bip84/0/3` checks the address the online computer gave out.
 - **QR codes.** `receive` and `show` show an address of the wallet as a QR
-  code on the terminal.
+  code on the terminal, with the address again under the code.
 - **`balances`** lists the addresses that hold coins, with a total for each
   network.
 - **Coins that hold tokens are kept safe.** A coin of Bitcoin Cash that holds
@@ -217,6 +217,11 @@ Using `hw`:
   list a whole portfolio, in a section for each network. `txs` shows the
   balance after each transaction. `--reverse` lists the rows in the reverse
   order. The keys `listing-view` and `listing-reverse` set the defaults.
+- **Views that fit the terminal.** `hw` lays out what it prints for the width
+  of the terminal, down to 40 columns: a line breaks between two of its
+  parts, and an amount, an address or a label stays whole. A table keeps its
+  rows whole and scrolls sideways. In a pipe or a file, the lines are the
+  same whatever the terminal.
 - **Addresses of the wallet are named by their path**, such as `bip84/0/3`.
   Transactions show them and their labels in blue.
 - **Spreadsheet exports.** `--csv FILE` writes a listing to a CSV file.

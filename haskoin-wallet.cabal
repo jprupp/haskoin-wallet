@@ -79,6 +79,7 @@ library
       Haskoin.Wallet.CashTokens
       Haskoin.Wallet.Cli.Command
       Haskoin.Wallet.Cli.Completion
+      Haskoin.Wallet.Cli.Layout
       Haskoin.Wallet.Cli.Listing
       Haskoin.Wallet.Cli.Pager
       Haskoin.Wallet.Cli.Parser
@@ -382,6 +383,7 @@ test-suite spec
       Haskoin.Wallet.Arbitrary
       Haskoin.Wallet.CashTokensSpec
       Haskoin.Wallet.Cli.CompletionSpec
+      Haskoin.Wallet.Cli.LayoutSpec
       Haskoin.Wallet.Cli.ListingSpec
       Haskoin.Wallet.Cli.PagerSpec
       Haskoin.Wallet.Cli.ParserSpec

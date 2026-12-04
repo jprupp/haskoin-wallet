@@ -2,11 +2,28 @@
 
 module Haskoin.Wallet.Cli.WrapSpec (spec) where
 
-import Haskoin.Wallet.Cli.Wrap (wrapText)
+import Haskoin.Wallet.Cli.Wrap (proseColumns, wrapText, wrapTextWithin)
 import Test.Hspec
 
 spec :: Spec
-spec =
+spec = do
+  describe "A text hw writes for a person, on a screen narrower than 80 columns" $ do
+    it "wraps at the width of the screen" $
+      wrapTextWithin 40 "The database holds one wallet and two portfolios, and the copy of it in the backups replaces all of it at once."
+        `shouldBe` "The database holds one wallet and two\n\
+                   \portfolios, and the copy of it in the\n\
+                   \backups replaces all of it at once."
+
+  describe "The width of a sentence" $ do
+    it "is 80 columns off a terminal" $
+      proseColumns Nothing `shouldBe` 80
+
+    it "is the width of a screen narrower than 80 columns" $
+      proseColumns (Just 40) `shouldBe` 40
+
+    it "is 80 columns on a wider screen" $
+      proseColumns (Just 120) `shouldBe` 80
+
   describe "A text hw writes for a person, wrapped for a screen of 80 columns" $ do
     -- The line has 80 characters
     it "keeps a line that fits the screen as it is" $

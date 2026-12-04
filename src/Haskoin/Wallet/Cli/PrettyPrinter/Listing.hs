@@ -32,7 +32,7 @@ import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.Listing (ChunkAt (..), KeptTags (..), keptTagsWords)
 import Haskoin.Wallet.Cli.PrettyPrinter.Address (addressRowDoc, addressTableColumns, balanceRowDoc, balanceTableColumns, listedAddressDoc, listedBalanceDoc)
 import Haskoin.Wallet.Cli.PrettyPrinter.Balance (balanceFigures, notSyncedWords)
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (columns, commaList, tagWord, text)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (columns, commaList, flow, prose, tagWord, text)
 import Haskoin.Wallet.Cli.PrettyPrinter.Coin (coinRowDoc, coinTableColumns, listedCoinDoc)
 import Haskoin.Wallet.Cli.PrettyPrinter.Contact (contactRowDoc, contactTableColumns, listedContactDoc, noContacts)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (accountRefLine, activePaths, listedPaths, placeLine)
@@ -50,7 +50,7 @@ import Haskoin.Wallet.Database.Tag (TagWidths (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Keys (PoolPath (..), poolPathText)
 import Numeric.Natural (Natural)
-import Prettyprinter (Doc, hsep, vcat)
+import Prettyprinter (Doc, vcat)
 
 -- | The rows of a section of a listing, as the screen shows them. A
 -- listing over a portfolio has a section for each network, or for each
@@ -138,7 +138,7 @@ sectionsPrinter choice view naming tagsWide titled = \case
           docs <- mapM (\(addr, funds, tags) -> listedAddressDoc view net unit pad addr funds tags) addrs
           return $ Rows none title [] docs True
   ResponseBalances groups ->
-    sections (text "There are no addresses with coins to display") groups $ \none (g, total) -> onceSynced none g $ do
+    sections (prose "There are no addresses with coins to display") groups $ \none (g, total) -> onceSynced none g $ do
       let net = placeNetwork (groupPlace g)
           unit = unitOn net choice
           addrs = groupRows g
@@ -232,7 +232,7 @@ sectionsPrinter choice view naming tagsWide titled = \case
 -- ('keptTagsWords'). A blank line follows, which sets the line apart
 -- from the listing.
 keptTagsDoc :: KeptTags -> Doc Style
-keptTagsDoc kept = vcat [hsep (text kept.keptNoun : keptTagsWords text tagWord kept), mempty]
+keptTagsDoc kept = vcat [flow (text kept.keptNoun : keptTagsWords text tagWord kept), mempty]
 
 -- | The line above the addresses balances lists on a network: where they
 -- are, then the value of every coin of the portfolio there, what it can

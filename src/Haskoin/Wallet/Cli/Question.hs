@@ -78,6 +78,7 @@ import Control.Monad.IO.Class (liftIO)
 import Data.List (elemIndex, intercalate)
 import Data.Text (Text)
 import qualified Data.Text as Text
+import Haskoin.Wallet.Cli.Layout (proseIn, sentence)
 import Haskoin.Wallet.Cli.Prompt (ScriptAnswer (ScriptLine), Terminal, askAnswer, askChoiceFrom, cancelled, notUtf8, terminal, terminalOn)
 import Haskoin.Wallet.Cli.Question.Menu
 import Haskoin.Wallet.Cli.Style (Style (..), outputOf, putDoc)
@@ -198,9 +199,9 @@ titledDoc :: Int -> Text -> Text -> Doc Style
 titledDoc number title paragraph =
   vsep
     [ mempty,
-      annotate Subheading (pretty number <> "." <+> pretty title),
+      proseIn Subheading (show number <> ". " <> Text.unpack title),
       mempty,
-      indent 3 (fillSep (pretty <$> Text.words paragraph))
+      indent 3 (sentence (pretty <$> Text.words paragraph))
     ]
 
 -- | Ask a question of which several rows can be chosen, under the number

@@ -40,7 +40,7 @@ import Data.Time (ZonedTime, utcToLocalZonedTime)
 import Haskoin
 import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.PrettyPrinter.AddressWords (bookAddressWord, contactNote, contactNoteBelow, heldPathText, heldPathWord, ownAddressNote, ownAddressNoteBelow, trailingPathWord, withNotesBelow, wrappingLabelWord)
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (amountCell, andListWords, block, cappedConfirmations, cellsLine, changeSign, columns, field, fullConfirmations, labelWord, minuteWidth, minuteWord, neutralAmount, secondText, sentence, shownWidth, styled, tagMarks, text, valueText, withStyle, wordsOf)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (Cell, amountCell, amountPiece, andListWords, block, cappedConfirmations, cellsLine, changeSign, commaList, field, flow, leftCell, rightCell, fullConfirmations, labelWord, plainCell, minuteWidth, minuteWord, neutralAmount, secondText, sentence, shownWidth, spaced, styled, tagMarks, text, valueText, withStyle, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (commandWord)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (PathNaming (..), SeenFrom (..), activePaths, pathsSeenFrom, portfolioWords, refText, seenPortfolioDoc)
 import Haskoin.Wallet.Cli.PrettyPrinter.Table (Column (..), Side (..), amountColumn, column, confsCell, shortIdWidth, tableLine, tagsCell, tagsColumn, timeCell, widestCell)
@@ -57,7 +57,7 @@ import Haskoin.Wallet.Tx.Addresses (HeldAddress (..), TxAddress (..), paidOutput
 import Haskoin.Wallet.Tx.Size (PaidRate, paidRateText)
 import Haskoin.Wallet.Util
 import Numeric.Natural (Natural)
-import Prettyprinter (Doc, align, annotate, fillSep, hcat, hsep, indent, pretty, punctuate, vcat, (<+>))
+import Prettyprinter (Doc, align, annotate, fillSep, hcat, indent, pretty, punctuate, vcat, (<+>))
 
 {- Transactions -}
 
@@ -143,19 +143,16 @@ localTxTime = traverse utcToLocalZonedTime . txTime
 -- nor out ('spentOfOthers').
 headlineDoc :: (Natural -> String) -> AmountUnit -> Maybe ZonedTime -> TxInfo -> Doc Style
 headlineDoc countText unit time (TxInfo summary status _ _ _ _ _) =
-  hcat
-    [ headlineTime status time,
-      "  ",
-      text (typeWord (summaryType summary)),
-      "  ",
+  cellsLine
+    [ plainCell (headlineTime status time),
+      plainCell (text (typeWord (summaryType summary))),
       amount,
-      "  ",
-      statusWords countText (summaryFeeRate summary) status
+      plainCell (statusWords countText (summaryFeeRate summary) status)
     ]
   where
     amount = case summaryType summary of
-      TxExternal -> amountCell Nothing "" unit (toInteger (spentOfOthers summary))
-      _ -> signedAmountCell unit (summaryAmount summary)
+      TxExternal -> amountPiece Nothing "" unit (toInteger (spentOfOthers summary))
+      _ -> signedAmountPiece unit (summaryAmount summary)
 
 -- | The time a first line starts with ('minuteWord'). A transaction in
 -- preparation without one is not held by the wallet, which read it from a
@@ -174,6 +171,13 @@ typeWidth = 8
 -- on the first line of the compact view, and in the column of a table
 signedAmountCell :: AmountUnit -> Integer -> Doc Style
 signedAmountCell unit amnt = amountCell style sign unit amnt
+  where
+    (style, sign) = changeSign amnt
+
+-- | 'signedAmountCell' as a piece of a line that fits the screen
+-- ('amountPiece')
+signedAmountPiece :: AmountUnit -> Integer -> Cell
+signedAmountPiece unit amnt = amountPiece style sign unit amnt
   where
     (style, sign) = changeSign amnt
 
@@ -239,13 +243,13 @@ compactTxDoc :: PathNaming -> Network -> AmountUnit -> Maybe PortfolioRef -> May
 compactTxDoc paths net unit portfolioM balanceM time info =
   vcat $
     compactHeadline unit time info
-      : [indent 2 (hcat (intersperse ", " details)) | not (null details)]
+      : [indent 2 (commaList details) | not (null details)]
         <> (indent 2 <$> purpose.purposeBelow)
   where
     purpose = purposeOf paths net info
     details =
-      [(text (portfolioWords paths.namingWallets ref) `withStyle` Account) <+> text net.name | Just ref <- [portfolioM]]
-        <> ["balance" <+> neutralAmount unit balance | Just balance <- [balanceM]]
+      [flow [text (portfolioWords paths.namingWallets ref) `withStyle` Account, text net.name] | Just ref <- [portfolioM]]
+        <> [flow ["balance", neutralAmount unit balance] | Just balance <- [balanceM]]
         <> maybeToList (replacesNote (txInfoStatus info))
         <> maybeToList (replacedByNote (txInfoStatus info))
         <> purpose.purposeLine
@@ -261,7 +265,7 @@ replacesNote :: TxStatus -> Maybe (Doc Style)
 replacesNote = \case
   Pending pending
     | not (null (pendingReplaces pending)) ->
-        Just (("replaces" <+> shortIdList (pendingReplaces pending)) `withStyle` Waiting)
+        Just (annotate Waiting (flow ("replaces" : shortIdWords (pendingReplaces pending))))
   _ -> Nothing
 
 -- | What a dead transaction says of the transactions that replaced it, by
@@ -277,7 +281,7 @@ replacesNote = \case
 replacedByNote :: TxStatus -> Maybe (Doc Style)
 replacedByNote = \case
   OnChain status
-    | not (null (chainReplacedBy status)) -> Just ("replaced by" <+> shortIdList (chainReplacedBy status))
+    | not (null (chainReplacedBy status)) -> Just (flow (wordsOf "replaced by" <> shortIdWords (chainReplacedBy status)))
   _ -> Nothing
 
 -- | The first line of the compact view of a transaction: its short id,
@@ -292,25 +296,22 @@ replacedByNote = \case
 -- of the table, whose column of tags follows the confirmations.
 compactHeadline :: AmountUnit -> Maybe ZonedTime -> TxInfo -> Doc Style
 compactHeadline unit time info =
-  columns $
-    [ hashWord status,
-      minuteWord time,
-      signedAmountCell unit (summaryAmount summary),
-      statusWords cappedConfirmations (summaryFeeRate summary) status
+  cellsLine $
+    [ plainCell (hashWord status),
+      plainCell (minuteWord time),
+      signedAmountPiece unit (summaryAmount summary),
+      plainCell (statusWords cappedConfirmations (summaryFeeRate summary) status)
     ]
-      <> [hsep (tagMarks tags) | not (null tags)]
+      <> [plainCell (flow (tagMarks tags)) | not (null tags)]
   where
     summary = txInfoSummary info
     status = txInfoStatus info
     tags = txOwnTags (txInfoTags info)
 
--- | Short ids one after the other, as English lists them: "a1075db5",
--- "a1075db5 and b2d4f6a8", "a1075db5, b2d4f6a8 and 3c5e7a90"
-shortIdList :: [TxHash] -> Doc Style
-shortIdList hashes = case reverse (text . shortHashText <$> hashes) of
-  [] -> mempty
-  [only] -> only
-  lastOne : others -> hcat (intersperse ", " (reverse others)) <+> "and" <+> lastOne
+-- | The words of short ids one after the other, as English lists them:
+-- "a1075db5", "a1075db5 and b2d4f6a8", "a1075db5, b2d4f6a8 and 3c5e7a90"
+shortIdWords :: [TxHash] -> [Doc Style]
+shortIdWords = andListWords . map (cs . shortHashText)
 
 -- | The address a transaction pays the most, with the word before it and
 -- the other addresses it pays
@@ -375,7 +376,7 @@ paidWord summary = if summaryType summary == TxIncoming then "at" else "to"
 -- 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU \"Landlord\"".
 payeeWordsNoted :: PathNaming -> Network -> (HeldAddress -> [Doc Style]) -> (Contact -> [Doc Style]) -> Payee -> Doc Style
 payeeWordsNoted paths net noteOf contactNoteOf (Payee preposition row _) =
-  hsep $ [text (cs preposition), target] <> note
+  spaced $ flow [text (cs preposition), target] : note
   where
     target = case (txAddressHeld row, txAddressContact row) of
       (Just held, _) -> heldPathWord paths held
@@ -575,7 +576,7 @@ purposeOf paths net info =
     numbered = zip [0 :: Int ..] (addressesBelow paths net info)
     -- The last line below that says the transaction pays its address
     lastPaid = listToMaybe [i | (i, named) <- reverse numbered, named.belowPaid]
-    counted doc = hsep (doc : moreWords (length unnamed))
+    counted doc = spaced (doc : moreWords (length unnamed))
     unnamed = [addr | Just payee <- [namedPayee info], addr <- payeeOthers payee, addr `notElem` [named.belowAddress | (_, named) <- numbered]]
 
 -- | An address a short view names below what a transaction is for
@@ -624,7 +625,7 @@ data NamedBelow = NamedBelow
 -- (@purposeWords@).
 addressesBelow :: PathNaming -> Network -> TxInfo -> [NamedBelow]
 addressesBelow paths net info =
-  [ NamedBelow addr (not spent) (hsep ((if spent then "from" else text (cs (paidWord summary))) : heldPathWord paths (HeldAddress path "" Nothing) : tagMarks kept))
+  [ NamedBelow addr (not spent) (spaced (flow [if spent then "from" else text (cs (paidWord summary)), heldPathWord paths (HeldAddress path "" Nothing)] : tagMarks kept))
     | (addr, path) <- ownAddresses,
       Just addr /= named,
       let kept = keptTagsAt info addr,
@@ -632,7 +633,7 @@ addressesBelow paths net info =
       let spent = Map.member addr (summaryMyInputs summary)
   ]
     -- The portfolio is never paid at the address of a contact
-    <> [ NamedBelow addr (not payer) (hsep ((if payer then "from" else "to") : bookAddressWord net addr : contactNote contact <> tagMarks (keptContactTags info contact)))
+    <> [ NamedBelow addr (not payer) (spaced (flow [if payer then "from" else "to", bookAddressWord net addr] : contactNote contact <> tagMarks (keptContactTags info contact)))
          | (addr, contact) <- sortOn (contactOrder . fst) (Map.toList (txInfoContacts info)),
            Just addr /= namedContact,
            -- An address another portfolio holds is of the wallet
@@ -813,10 +814,11 @@ statusFields time _ (Pending status) =
        ]
     <> [field 9 "Created" <> text (secondText t) | Just t <- [time]]
     <> [ field 9 "Conflict"
-           <> styled Failure "A coin it spends was spent by another transaction, or is gone."
-           <+> "It can no longer be sent. Delete it with"
-           <+> commandWord "deletetx"
-           <> "."
+           <> flow
+             ( (styled Failure <$> words "A coin it spends was spent by another transaction, or is gone.")
+                 <> wordsOf "It can no longer be sent. Delete it with"
+                 <> [commandWord "deletetx" <> "."]
+             )
        | pendingConflicted status
        ]
 
@@ -866,7 +868,7 @@ hashFields styleM name hash =
 -- of others are those of the payer ('txInPreparation').
 spendsField :: AmountUnit -> TxInfo -> [Doc Style]
 spendsField unit info =
-  [ field 9 "Spends" <> neutralAmount unit (toInteger spent) <+> "of coins that are not this portfolio's"
+  [ field 9 "Spends" <> flow (neutralAmount unit (toInteger spent) : wordsOf "of coins that are not this portfolio's")
   | txInPreparation info,
     summaryType summary /= TxExternal,
     spent > 0
@@ -882,8 +884,8 @@ feeField unit summary =
   field 9 "Fee"
     <> align
       ( vcat $
-          [neutralAmount unit (fromIntegral (summaryFee summary)) <> "," <+> paidRateDoc (summaryFeeRate summary)]
-            <> [ "includes" <+> neutralAmount unit (fromIntegral change) <+> "of change too small for an output"
+          [flow [neutralAmount unit (fromIntegral (summaryFee summary)) <> ",", paidRateDoc (summaryFeeRate summary)]]
+            <> [ flow ("includes" : neutralAmount unit (fromIntegral change) : wordsOf "of change too small for an output")
                | Just change <- [summaryChangeInFee summary],
                  change > 0
                ]
@@ -940,15 +942,16 @@ addressRow paths net unit widths ownStyle marked row =
   withNotesBelow (cellsLine firstLine) notes
   where
     firstLine =
-      [(addressColumn widths, address, addressDoc)]
-        <> [(valueColumn widths, padding value <> value, valueDoc value) | Just v <- [txAddressValue row], let value = valueText unit v]
-        <> [(pathColumn widths, path, trailingPathWord path) | Just held <- [txAddressHeld row], let path = heldPathText paths held]
+      [leftCell (addressColumn widths) address addressDoc]
+        -- Right-aligned, so that the points line up
+        <> [rightCell (valueColumn widths) value (maybe id annotate style (pretty value)) | Just v <- [txAddressValue row], let value = valueText unit v]
+        <> [leftCell (pathColumn widths) path (trailingPathWord path) | Just held <- [txAddressHeld row], let path = heldPathText paths held]
     notes = case (txAddressHeld row, txAddressContact row) of
       (Just held, _) ->
         ownAddressNoteBelow held.heldLabel (marked && isIntPath (pathInAccount held.heldPath))
           -- The tags are one note: a space between them, as on every
           -- other line that shows tags
-          <> [hsep (tagMarks tags) | let tags = txAddressShownTags row, not (null tags)]
+          <> [flow (tagMarks tags) | let tags = txAddressShownTags row, not (null tags)]
           <> [styled Muted "from" <+> fillSep (punctuate "," (wrappingLabelWord <$> spentLabels)) | let spentLabels = txAddressCoinLabels row, not (null spentLabels)]
       -- An address of the address book: its label, then its tags
       (Nothing, Just contact) -> contactNoteBelow contact
@@ -961,11 +964,6 @@ addressRow paths net unit widths ownStyle marked row =
     style = case txAddressHeld row of
       Just held | isNothing held.heldIn -> ownStyle
       _ -> Nothing
-    -- Right-aligned, so that the points line up. The text of the cell
-    -- holds the spaces before the value, so that 'cellsLine' adds none
-    -- after it, and the paths line up too.
-    padding value = replicate (valueColumn widths - length value) ' '
-    valueDoc value = pretty (padding value) <> maybe id annotate style (pretty value)
 
 -- | The fee rate a transaction pays, in satoshis per virtual byte, with
 -- the decimal of a rate that is not whole ('paidRateText')
@@ -1036,7 +1034,7 @@ signedDoc :: Maybe FilePath -> TxInfo -> Doc Style
 signedDoc fileM info =
   vcat $
     [doneWithTxid "Signed" hash | Just hash <- [txInfoHash info]]
-      <> ["Written to" <+> styled UserText file | Just file <- [fileM]]
+      <> [flow ["Written to", styled UserText file] | Just file <- [fileM]]
 
 -- | What send, sendall, sweep and broadcast answer with on the screen:
 -- that the transaction was sent, and its txid. The command showed the
@@ -1050,4 +1048,4 @@ sentDoc info = vcat [doneWithTxid "Sent" hash | Just hash <- [txInfoHash info]]
 -- "Signed, txid 3f2a...", as a command that signs or sends answers once
 -- it showed the transaction in full
 doneWithTxid :: String -> TxHash -> Doc Style
-doneWithTxid done hash = styled Good done <> "," <+> "txid" <+> styled PendingHash (cs (txHashToHex hash))
+doneWithTxid done hash = flow [styled Good done <> ",", "txid", styled PendingHash (cs (txHashToHex hash))]

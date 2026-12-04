@@ -13,7 +13,9 @@
 module Haskoin.Wallet.Cli.PrettyPrinterSpec (spec) where
 
 import Control.Exception (finally)
+import Control.Monad (forM_)
 import Data.List (isInfixOf, isPrefixOf)
+import Data.Maybe (fromMaybe)
 import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
@@ -28,14 +30,14 @@ import Haskoin.Wallet.Cli.Listing (ChunkAt (..))
 import Haskoin.Wallet.Cli.Parser (AddressCode (..), Command (..), NewPortfolio (..), Recover (..), TxShown (..), WordsLayout (..))
 import Haskoin.Wallet.Cli.PrettyPrinter
 import Haskoin.Wallet.Database.Backup (BackupsShown (..), CopiesShown (..))
-import Haskoin.Wallet.Cli.Response (AccountCounts (..), BackupFiles (..), ChangeFollowed (..), ChangeStop (..), Group (..), NewSecret (..), Response (..), TxEdit (..))
-import Haskoin.Wallet.Cli.Style (errorDoc, renderPlain)
+import Haskoin.Wallet.Cli.Response (AccountCounts (..), BackupFiles (..), ChangeFollowed (..), ChangeStop (..), Group (..), NewSecret (..), Response (..), TxEdit (..), JournalSwitch (..))
+import Haskoin.Wallet.Cli.Style (Style, errorDoc, renderPlain)
 import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Contacts (Contact (..), Holder (..))
 import Haskoin.Wallet.Database (DBAddress (..))
 import Haskoin.Wallet.Database.Account (CoinTotals (..), NetworkView (..), PortfolioView (..))
 import Haskoin.Wallet.Database.Address (AddressFunds (..), CoinBalance (..))
-import Haskoin.Wallet.Database.Coin (CoinLock (..), JsonCoin (..), LeftCoin (..), LeftReason (..))
+import Haskoin.Wallet.Database.Coin (CoinLock (..), HeldBack (..), JsonCoin (..), LeftCoin (..), LeftReason (..))
 import Haskoin.Wallet.Database.PendingTx (Retag (..))
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), ActiveAfter (..), Place (..), PortfolioRef (..), WalletNaming (..))
 import Haskoin.Wallet.Database.TxInfo
@@ -45,8 +47,14 @@ import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), MnemonicPass (..
 import Haskoin.Wallet.Database.File (DatabaseShown (..), PortfolioShown (..), WalletShown (..))
 import Haskoin.Wallet.WalletFile (AccountImport (..), FileRecord (..), FileShown (..), FileTag (..), ImportReport (..), ImportScope (..), LabelImport (..), PortfolioImport (..), RecordFate (..), WalletImport (..), wholeFile)
 import Haskoin.Wallet.Sync (ForeignFunds (..), SyncAfter (..), SyncMode (..), SyncRes (..), nothingToSyncAfter)
+import Haskoin.Wallet.Tx.BumpFee (PaidBy (..), Reduction (..))
+import Haskoin.Wallet.Tx.FeeRates (FeeRates (..))
+import Haskoin.Wallet.Tx.Mixing (SpentGroup (..))
+import Haskoin.Wallet.Tx.CoinSelection (FeePayer (..))
+import Haskoin.Wallet.Tx.Sweep (UnsweptCoin (..), UnsweptReason (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
+import qualified Prettyprinter as PP
 import System.FilePath ((</>))
 import qualified System.IO as IO
 import Test.Hspec
@@ -81,6 +89,7 @@ spec = do
   outsideTextSpec
   hiddenKeySpec
   addressBookSpec
+  screenSpec
 
 {- Fixtures of this spec -}
 
@@ -1383,9 +1392,11 @@ addressSpec =
                      "Compare both ends with the address that receive gave out at bip44/0/3 on the online computer. If they match, that address is of this account, and you can give it out. If they differ, the online computer may have been tampered with, and you should not give the address out. Nobody can make another address with the same ends as long as these. This screen is for checking only, so the middle of the address is hidden. Give out the address as receive showed it."
                    ]
 
-    -- The rows of # stand for the rows of a code
-    it "goes above its QR code, which starts on the next line" $
-      renderedLines (withCodeDoc (verboseAddressDoc ownPathsAlone btc UnitBitcoin 9 seenTimeInCet paidAddressRow (Holds (CoinTotals 50000 50000)) []) ["####", "####"])
+    -- The rows of # stand for the rows of a code. The address is again
+    -- under the code, alone on its line: its first line scrolls off a
+    -- screen of 24 rows.
+    it "goes above its QR code, which starts on the next line, and the address is again under the code" $
+      renderedLines (withCodeDoc (verboseAddressDoc ownPathsAlone btc UnitBitcoin 9 seenTimeInCet paidAddressRow (Holds (CoinTotals 50000 50000)) []) ["####", "####"] "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj")
         `shouldBe` [ "bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  \"Invoice 42\"",
                      "  Transactions: 1",
                      "  Received    : 0.00050000 btc",
@@ -1397,8 +1408,23 @@ addressSpec =
                      "  Coins       : 1",
                      "  Created     : 14 Nov 2023 23:13:20 CET",
                      "####",
-                     "####"
+                     "####",
+                     "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"
                    ]
+
+    it "has no line added without a code, as off a terminal" $
+      renderedLines (withCodeDoc "bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj" [] "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj")
+        `shouldBe` ["bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"]
+
+    -- A code of 5 columns on a screen of 20: it fits
+    it "keeps its code on a screen as wide as the code or wider" $
+      linesOnScreen 20 (withCodeDoc "bip44/0/0" ["#####", "#####"] "1KEn7j")
+        `shouldBe` ["bip44/0/0", "#####", "#####", "1KEn7j"]
+
+    -- A code of 37 columns, as that of an address, on a screen of 36
+    it "says that the screen is too narrow, in place of a code wider than the screen" $
+      linesOnScreen 36 (withCodeDoc "bip44/0/0" [Text.replicate 37 "#"] "1KEn7j")
+        `shouldBe` ["bip44/0/0", "The screen is too narrow for the QR", "code, which takes 37 columns."]
 
 balanceSpec :: Spec
 balanceSpec = do
@@ -4594,3 +4620,235 @@ addressBookSpec = do
         `shouldBe` [ "Address book",
                      "  btc  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  \"Me\"  left aside: an address of the wallet"
                    ]
+
+{- The width of the screen -}
+
+-- | Views of every kind, each with a name for the tests: what the
+-- commands answer with, built on the rows and the transactions of the
+-- other specs
+screenFixtures :: [(String, PP.Doc Style)]
+screenFixtures =
+  [ ("compact tx", compactTxDoc paths btc UnitBitcoin Nothing (Just 1208000) (Just seenTimeInCet) labelled),
+    ("compact tx to three payees", compactTxDoc paths btc UnitBitcoin Nothing (Just 1208000) (Just seenTimeInCet) threeWay),
+    ("verbose tx", verboseTxDoc paths btc UnitBitcoin [] (Just 1208000) (Just seenTimeInCet) labelled),
+    ("verbose tx transfer", verboseTxDoc paths btc UnitBitcoin [] Nothing (Just seenTimeInCet) transfer),
+    ("wallet compact", walletDoc Compact unitB (NonEmpty.fromList [(seenTimeInCet, mainPortfolioView {viewNetworks = [btcView, cashView, notSyncedOn bchTest4]})])),
+    ("wallet verbose", walletDoc Verbose unitB (NonEmpty.fromList [(seenTimeInCet, mainPortfolioView {viewNetworks = [btcView {networkViewAccounts = [legacyKeys, segwitKeys]}]})])),
+    ("address compact", compactAddressDoc btc UnitBitcoin 9 segwitAddressRow {dBAddressLabel = "Wages 2027", dBAddressBalanceTxs = 2, dBAddressBalanceReceived = 80000} (Holds (CoinTotals 80000 50000)) [plainTag kycTag]),
+    ("address verbose", verboseAddressDoc ownPathsAlone btc UnitBitcoin 9 seenTimeInCet segwitAddressRow (Holds (CoinTotals 80000 50000)) []),
+    ("balance title", balanceTitle WithoutWallets UnitBitcoin mainPlace (CoinBalance 130000 100000 30000 0 0 0)),
+    ("balance", coinBalanceDoc btc UnitBitcoin 9 segwitAddressRow {dBAddressLabel = "Wages 2027"} (CoinBalance 80000 50000 30000 0 0 0) []),
+    ("coin compact", compactCoinDoc ownPathsAlone btc UnitBitcoin (Just seenTimeInCet) atChange {jsonCoinAddressLabel = "Wages"}),
+    ("coin verbose", verboseCoinDoc ownPathsAlone btc UnitBitcoin (Just seenTimeInCet) atChange),
+    ("mnemonic", mnemonicDoc NumberedColumns "/dev/random" (Text.words (mnemonicWords testMnemonic))),
+    ("new portfolio", newPortfolioDoc wholePortfolioView (ActiveAfter (PortfolioRef 0 0) True)),
+    ("database file", databaseFileDoc "/home/someone/.hw/user-backups/copy.sqlite" (databaseOf [shownWallet [shownPortfolio {portfolioShownDescription = "daily spending and the rest of my money"}]]) [[seenTimeInCet]]),
+    ("restored", restoredDoc "/home/someone/.hw/user-backups/copy.sqlite" (databaseOf [shownWallet [shownPortfolio]]) [[seenTimeInCet]] (Just backupBefore) (Just "/home/someone/.hw/broken-databases/portfolios-2023-11-14T22-13-20.000Z.sqlite")),
+    ("backups", backupsDoc seenTime backupsHeld {backupsDatabaseOn = False}),
+    ("import counts", importDoc ((importedWith [WalletImport 0 testFingerprint True (Just (LabelImport "family" Nothing)) [PortfolioImport 0 True Nothing]] []) {reportWalletLabels = 1, reportAddressLabels = 20, reportTxLabels = 11, reportAddressLabelsReplaced = 3, reportTxLabelsReplaced = 4, reportAddressesMissing = 5, reportTxsMissing = 6, reportCoinsMissing = 7, reportOtherAccounts = 2, reportOtherPortfolios = 3, reportChangeAddresses = 4, reportNotKept = 2, reportUnreadable = [4, 7, 9, 10, 11, 12, 13, 14, 15, 16], reportCoinsLocked = 2}) stillActive),
+    ("import left aside", importDoc (importedWith [] [AccountLeftAside "xpub6CHK45s4QJWp" "The key is not that of an account, three hardened steps below the master key"]) stillActive),
+    ("file contact", walletFileDoc (fileOf [] []) {shownOthers = [FileRecord ((record AddrRecord "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU") {recordLabel = Just "Landlord", recordNetwork = Just "btc", recordTags = Just ["rent", "home"], recordContact = Just True}) ["Mr Smith", "Mrs Smith"] FateOtherAccount]}),
+    ("file address", walletFileDoc (fileOf [] [(AccountHeld mainAccountRef, [(record AddrRecord "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj") {recordLabel = Just "Wages 2027", recordKeypath = Just "/0/0", recordTags = Just ["rent", "home"]}])])),
+    ("file wallets", walletFileDoc (fileOf [WalletImport 0 testFingerprint False (Just (LabelImport "family" (Just "ours"))) [PortfolioImport 0 False (Just (LabelImport "daily spending" (Just "offline copy")))], WalletImport 1 testFingerprint2 True Nothing [PortfolioImport 0 True Nothing]] [])),
+    ("tags", tagUsesDoc [TagUse (plainTag kycTag) 2 1 3 True, TagUse (plainTag rentTag) 0 0 0 False]),
+    ("tags none", tagUsesDoc []),
+    ("tag renamed", tagRenamedDoc kycTag (TagUse (plainTag rentTag) 2 1 3 True)),
+    ("tag deleted", tagDeletedDoc (TagUse (plainTag rentTag) 2 1 3 True)),
+    ("mixing", mixingDoc UnitBitcoin [SpentGroup [plainTag kycTag, plainTag rentTag, plainTag coldTag] [] 123456789, SpentGroup [] [] 5000]),
+    ("fee rates", feeRatesDoc btc (addUTCTime 7200 seenTime) (FeeRates 3 12 40 800000 800005 seenTime)),
+    ("unswept tokens", unsweptDoc bch UnitBitcoinCash HoldsTokens [UnsweptCoin (OutPoint (fakeTxHash 1) 0) account1Addr 1000 HoldsTokens]),
+    ("bumpfee shared", sharedDoc RecipientsPay btc UnitBitcoin 25 (Just (HeldBack 2 5000)) (Reduction AllRecipients 300 [(account1Addr, 50000, 49700)])),
+    ("bumpfee reduced", reducedDoc btc UnitBitcoin 25 (Just (HeldBack 2 5000)) [Reduction (OneRecipient 0) 300 [(account1Addr, 50000, 49700), (account2Addr, 20000, 20000)], Reduction AllRecipients 300 [(account1Addr, 50000, 49850), (account2Addr, 20000, 19850)]]),
+    ("bumpfee children", childrenDoc []),
+    ("next steps", maybe mempty id (nextStepsPrinter (CommandImportWallet wholeFile "wallet.jsonl") (ResponseImport ((importedWith [] []) {reportCoinsMissing = 1}) Nothing))),
+    ("address with change", maybe mempty id (nextStepsPrinter (CommandSync Nothing Incremental) (ResponseSync [quietSync {syncResTxUpdates = 2}] [] [] [] (Just (PortfolioRef 0 1))))),
+    ("setconfig", PP.vcat (keyRowsDoc [("shown-networks", "btc, bch, btctest4"), ("host-btc", "https://btc.haskoin.com/api")] <> [journalSwitchDoc (JournalSwitch True "/home/someone/.hw/journal.ledger")])),
+    ("recovered", recoveredDoc [btc, bch, btcTest4] 10 (Just 0) [0, 1, 2]),
+    ("recovered none", recoveredDoc [btc, bch, btcTest4] 10 Nothing []),
+    ("foreign funds", foreignFundsDoc (DefaultUnit UnitBitcoin) [(btc, ForeignFunds Bip49 0 3 70000), (btc, ForeignFunds Bip86 0 1 0)]),
+    ("quiet syncs", syncResultsPrinter WithWallets (DefaultUnit UnitBitcoin) [quietSync, quietOn mainPortfolioRef bch, quietOn otherRef btc]),
+    ("sync", syncResultsPrinter WithWallets (DefaultUnit UnitBitcoin) [quietSync {syncResTxUpdates = 2, syncResCoinUpdates = 3}]),
+    ("held contacts", heldContactsDoc WithoutWallets [(btc, [(Contact "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4" "Alice" [plainTag kycTag, plainTag rentTag] seenTime, Holder (PortfolioRef 0 1) (PoolPath Bip84 (Deriv :/ 0 :/ 3)))])]),
+    ("no contacts", noContacts)
+  ]
+  where
+    unitB = DefaultUnit UnitBitcoin
+    paths = activePaths WithoutWallets
+    labelled = spendingLabelled "Rent of October"
+
+-- | A view by its name among 'screenFixtures'
+screenFixture :: String -> PP.Doc Style
+screenFixture name = fromMaybe (error ("No view is named " <> name)) (lookup name screenFixtures)
+
+screenSpec :: Spec
+screenSpec = do
+  describe "A view on a screen narrower than its lines" $ do
+    it "puts the amount and the status of a transaction on a line of their own, and its label under its balance, on 40 columns" $
+      linesOnScreen 40 (screenFixture "compact tx")
+        `shouldBe` [ "00000000  14 Nov 2023 23:13",
+                     "  -0.00041000 btc  2 confirmations",
+                     "  balance 0.01208000 btc,",
+                     "  \"Rent of October\""
+                   ]
+
+    it "keeps the amount on the first line of a transaction on 60 columns, where only the status does not fit" $
+      linesOnScreen 60 (screenFixture "compact tx")
+        `shouldBe` [ "00000000  14 Nov 2023 23:13     -0.00041000 btc",
+                     "  2 confirmations",
+                     "  balance 0.01208000 btc, \"Rent of October\""
+                   ]
+
+    -- A transaction id takes 64 columns: it is whole on a line of its
+    -- own, and runs past the edge of the screen
+    it "puts a value too wide for the line of its field below the name of the field, and an amount below its address" $
+      linesOnScreen 40 (screenFixture "verbose tx")
+        `shouldBe` [ "14 Nov 2023 23:13  Outgoing",
+                     "  -0.00041000 btc  2 confirmations",
+                     "  Label    : \"Rent of October\"",
+                     "  Txid     :",
+                     "    0000000000000000000000000000000000000000000000000000000000000002",
+                     "  Short id : 00000000",
+                     "  Time     : 14 Nov 2023 23:13:20 CET",
+                     "  Fee      : 0.00001000 btc, 4.4 sat/vB",
+                     "  Balance  : 0.01208000 btc",
+                     "  From     :",
+                     "    1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj",
+                     "      0.00050000 btc  bip44/0/0",
+                     "  To       :",
+                     "    1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU",
+                     "      0.00040000 btc",
+                     "  Change   :",
+                     "    17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn",
+                     "      0.00009000 btc  bip44/1/0"
+                   ]
+
+    -- The title and its three amounts take 89 columns
+    it "keeps the title of balances on one line on a screen of 100 columns" $
+      linesOnScreen 100 (screenFixture "balance title")
+        `shouldBe` ["portfolio0  btc  total 0.00130000 btc, spendable 0.00100000 btc, unspendable 0.00030000 btc"]
+
+    it "puts the three amounts of the title of balances on a second line on 80 columns" $
+      linesOnScreen 80 (screenFixture "balance title")
+        `shouldBe` [ "portfolio0  btc",
+                     "  total 0.00130000 btc, spendable 0.00100000 btc, unspendable 0.00030000 btc"
+                   ]
+
+    it "gives each amount of the title of balances a line on 40 columns, the comma at the end of the line" $
+      linesOnScreen 40 (screenFixture "balance title")
+        `shouldBe` [ "portfolio0  btc",
+                     "  total 0.00130000 btc,",
+                     "  spendable 0.00100000 btc,",
+                     "  unspendable 0.00030000 btc"
+                   ]
+
+    it "puts an address below its path, and its label and tags below the address, on 40 columns" $
+      linesOnScreen 40 (screenFixture "address compact")
+        `shouldBe` [ "bip84/0/1",
+                     "  bc1qqdensnp26rdechmq669tjk4s2wsyjr04nw3mc2",
+                     "  \"Wages 2027\"  [kyc]",
+                     "  total 0.00080000 btc,",
+                     "  unspendable 0.00030000 btc,",
+                     "  received 0.00080000 btc,",
+                     "  2 transactions"
+                   ]
+
+    it "puts the value of a coin below its time, and its path and label below its address, on 40 columns" $
+      linesOnScreen 40 (screenFixture "coin compact")
+        `shouldBe` [ "00000000:0  14 Nov 2023 23:13",
+                     "  0.00050000 btc",
+                     "  spendable, 3 confirmations",
+                     "  at 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn",
+                     "    bip44/1/0  \"Wages\"  change address"
+                   ]
+
+    it "puts the uses of a tag below its name on 40 columns" $
+      linesOnScreen 40 (screenFixture "tags")
+        `shouldBe` [ "kyc",
+                     "  2 addresses, 1 transaction,",
+                     "  3 contacts, locks its coins",
+                     "rent  not used"
+                   ]
+
+    it "numbers the words of a mnemonic two on a line on 40 columns" $
+      linesOnScreen 40 (screenFixture "mnemonic")
+        `shouldBe` [ "Mnemonic of 12 words, from /dev/random",
+                     "   1. snow       2. senior",
+                     "   3. nerve      4. virus",
+                     "   5. fabric     6. now",
+                     "   7. fringe     8. clip",
+                     "   9. marble    10. interest",
+                     "  11. analyst   12. can"
+                   ]
+
+    -- Three words and their numbers take 42 columns, and four take 56
+    it "numbers the words of a mnemonic three on a line on 45 columns" $
+      linesOnScreen 45 (screenFixture "mnemonic")
+        `shouldBe` [ "Mnemonic of 12 words, from /dev/random",
+                     "   1. snow       2. senior     3. nerve",
+                     "   4. virus      5. fabric     6. now",
+                     "   7. fringe     8. clip       9. marble",
+                     "  10. interest  11. analyst   12. can"
+                   ]
+
+    -- The heading takes three lines there
+    it "numbers the words of a mnemonic one on a line on a screen too narrow for two" $
+      take 3 (drop 3 (linesOnScreen 20 (screenFixture "mnemonic")))
+        `shouldBe` ["   1. snow", "   2. senior", "   3. nerve"]
+
+  describe "The address of a contact in fours" $ do
+    -- A Taproot address has 62 characters: 15 groups of four and one of
+    -- two. With "  In fours: " before them, 13 groups fit in 80 columns.
+    let bob = Contact "bc1p8zl0j9e73592k9n6ftz4keyq24dq8djqd3rkcrepu2fw6zeryyjs8zz3ev" "Bob" [] seenTime
+
+    it "goes on under its first group on a screen of 80 columns, between two groups" $
+      linesOnScreen 80 (verboseContactDoc Nothing seenTimeInCet bob Nothing)
+        `shouldBe` [ "bc1p8zl0j9e73592k9n6ftz4keyq24dq8djqd3rkcrepu2fw6zeryyjs8zz3ev  \"Bob\"",
+                     "  In fours: bc1p 8zl0 j9e7 3592 k9n6 ftz4 keyq 24dq 8djq d3rk crep u2fw 6zer",
+                     "            yyjs 8zz3 ev",
+                     "  Added   : 14 Nov 2023 23:13:20 CET"
+                   ]
+
+    it "is on one line in a file" $
+      linesInFile (verboseContactDoc Nothing seenTimeInCet bob Nothing)
+        `shouldBe` [ "bc1p8zl0j9e73592k9n6ftz4keyq24dq8djqd3rkcrepu2fw6zeryyjs8zz3ev  \"Bob\"",
+                     "  In fours: bc1p 8zl0 j9e7 3592 k9n6 ftz4 keyq 24dq 8djq d3rk crep u2fw 6zer yyjs 8zz3 ev",
+                     "  Added   : 14 Nov 2023 23:13:20 CET"
+                   ]
+
+  describe "A row of a table" $ do
+    -- 155 columns
+    it "is whole on a screen of 40 columns: the pager scrolls a table sideways" $ do
+      let onBitcoin = mainPortfolioView {viewNetworks = [btcView]}
+      concatMap (linesOnScreen 40) (portfolioRowDocs (DefaultUnit UnitBitcoin) (portfolioTableColumns (DefaultUnit UnitBitcoin) [onBitcoin]) onBitcoin)
+        `shouldBe` ["* │ wallet0 │ bc560f95    │ portfolio0 │ btc     │     0.05100000 btc │     0.04900000 btc │     0.00200000 btc │     3 │        17 │ \"savings\""]
+
+  describe "Every view" $ do
+    -- A break changes the spaces around it and nothing else: no word is
+    -- lost, added or cut at any width
+    forM_ screenFixtures $ \(name, doc) ->
+      it ("has the same words on a screen of 40, 60, 80 or 120 columns as in a file: " <> name) $
+        [words (unlines (linesOnScreen wide doc)) | wide <- [40, 60, 80, 120]]
+          `shouldBe` replicate 4 (words (unlines (linesInFile doc)))
+
+    -- What fits the standard terminal is not touched: the screen changes
+    -- only a line that is wider than it
+    forM_ [fixture | fixture@(_, doc) <- screenFixtures, all ((<= 80) . length) (linesInFile doc)] $ \(name, doc) ->
+      it ("is on a screen of 80 columns as in a file, when its lines fit in 80 columns there: " <> name) $
+        linesOnScreen 80 doc `shouldBe` linesInFile doc
+
+    -- Only a piece that cannot break runs past the edge: an address, a
+    -- transaction id, a key, the path of a file, a label between its
+    -- quotes. Such a piece is alone on its line, or after a word or two
+    -- that go with it.
+    forM_ screenFixtures $ \(name, doc) ->
+      it ("has no line wider than a screen of 40 columns but one with a piece of 30 columns or more: " <> name) $
+        [line | line <- linesOnScreen 40 doc, length line > 40, all ((< 30) . length) (wordsAndLabels line)] `shouldBe` []
+
+-- | The words of a line, a label between double quotes counting as one
+-- word with the spaces it holds: hw never breaks a label of a listing
+wordsAndLabels :: String -> [String]
+wordsAndLabels line = case break (== '"') line of
+  (start, '"' : quoted) -> case break (== '"') quoted of
+    (label, '"' : rest) -> words start <> [label] <> wordsAndLabels rest
+    _ -> words line
+  _ -> words line

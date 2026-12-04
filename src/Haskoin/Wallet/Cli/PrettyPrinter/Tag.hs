@@ -15,10 +15,10 @@ module Haskoin.Wallet.Cli.PrettyPrinter.Tag
   )
 where
 
-import Data.List (intercalate, intersperse)
+import Data.List (intercalate)
 import Data.String.Conversions (cs)
 import qualified Data.Text as Text
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (counted, styled, tagWord, text)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (cellsLine, commaList, counted, endingWith, flow, leftCell, plainCell, proseIn, styled, tagWord, text, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (hwLine, metavarWord)
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Database.Tag (TagUse (..))
@@ -26,7 +26,7 @@ import Haskoin.Wallet.Tags (ShownTag (..), Tag, colorName, tagText)
 import Haskoin.Wallet.WalletFile (FileTag (..), recordFileTags)
 import Haskoin.Wallet.WalletFile.Bip329 (Record (..))
 import Numeric.Natural (Natural)
-import Prettyprinter (Doc, hcat, indent, pretty, vcat, (<+>))
+import Prettyprinter (Doc, indent, vcat)
 
 -- | The tags a record of a file gives, those that are tags, each with
 -- the colour the record names for it: what show shows of a file, before
@@ -46,11 +46,11 @@ tagUsesDoc :: [TagUse] -> Doc Style
 tagUsesDoc [] =
   vcat
     [ "There are no tags.",
-      "To put one on an address or a transaction, run:" <+> hwLine "tag" [metavarWord "ADDRESS|TXID|PATH", metavarWord "TAG"]
+      flow (wordsOf "To put one on an address or a transaction, run:" <> [hwLine "tag" [metavarWord "ADDRESS|TXID|PATH", metavarWord "TAG"]])
     ]
 tagUsesDoc uses =
   vcat . tagLines $
-    [ (use.tagUseTag, usesWords use.tagUseAddresses use.tagUseTxs use.tagUseContacts : [locksCoinsWords | use.tagUseLocksCoins])
+    [ (use.tagUseTag, usesItems use.tagUseAddresses use.tagUseTxs use.tagUseContacts <> [locksCoinsWords | use.tagUseLocksCoins])
       | use <- uses
     ]
 
@@ -68,27 +68,27 @@ tagLines tags = tagLine <$> tags
     nameWidth = maximum (0 : [Text.length (tagText (shownTag tag)) | (tag, _) <- tags])
     colorWidth = maximum (0 : [Text.length (colorText tag) | (tag, _) <- tags])
     colorText tag = maybe "" colorName (shownTagColor tag)
-    padding width shown = pretty (Text.replicate (width - Text.length shown) " ")
     tagLine (tag, said) =
       let name = tagText (shownTag tag)
           color = colorText tag
-          hasMore = not (null said)
-          colorCell = styled Muted (cs color)
-       in hcat $
-            [tagWord tag]
-              <> [padding nameWidth name <> "  " <> colorCell | hasMore || not (Text.null color)]
-              <> [padding colorWidth color <> (if colorWidth > 0 then "  " else mempty) <> hcat (intersperse ", " said) | hasMore]
+       in cellsLine $
+            [leftCell nameWidth (cs name) (tagWord tag)]
+              <> [leftCell colorWidth (cs color) (styled Muted (cs color)) | colorWidth > 0, not (null said) || not (Text.null color)]
+              <> [plainCell (commaList said) | not (null said)]
 
 -- | How many addresses, transactions and contacts of the address book
 -- have a tag, in words: "2 addresses, 1 transaction, 1 contact", or that
 -- nothing has it
-usesWords :: Natural -> Natural -> Natural -> Doc Style
-usesWords 0 0 0 = styled Muted "not used"
-usesWords addresses txs contacts =
-  text . intercalate ", " $
-    [counted addresses "address" "addresses" | addresses > 0]
-      <> [counted txs "transaction" "transactions" | txs > 0]
-      <> [counted contacts "contact" "contacts" | contacts > 0]
+usesItems :: Natural -> Natural -> Natural -> [Doc Style]
+usesItems 0 0 0 = [styled Muted "not used"]
+usesItems addresses txs contacts = text <$> usesParts addresses txs contacts
+
+-- | The counts of 'usesItems', as the text of a sentence
+usesParts :: Natural -> Natural -> Natural -> [String]
+usesParts addresses txs contacts =
+  [counted addresses "address" "addresses" | addresses > 0]
+    <> [counted txs "transaction" "transactions" | txs > 0]
+    <> [counted contacts "contact" "contacts" | contacts > 0]
 
 -- | What renametag did: the name the tag had and the name it has now,
 -- in its colour, then what has it. The second line is there for the user
@@ -97,7 +97,7 @@ usesWords addresses txs contacts =
 tagRenamedDoc :: Tag -> TagUse -> Doc Style
 tagRenamedDoc old use =
   vcat
-    [ "Renamed the tag" <+> text (cs (tagText old)) <+> "to" <+> tagWord use.tagUseTag,
+    [ flow (wordsOf "Renamed the tag" <> [text (cs (tagText old))] <> wordsOf "to" <> [tagWord use.tagUseTag]),
       indent 2 (nowOnLine use)
     ]
 
@@ -107,7 +107,7 @@ tagRenamedDoc old use =
 tagMergedDoc :: Tag -> TagUse -> Doc Style
 tagMergedDoc old use =
   vcat
-    [ "Merged the tag" <+> text (cs (tagText old)) <+> "into" <+> tagWord use.tagUseTag,
+    [ flow (wordsOf "Merged the tag" <> [text (cs (tagText old))] <> wordsOf "into" <> [tagWord use.tagUseTag]),
       indent 2 (nowOnLine use)
     ]
 
@@ -115,19 +115,21 @@ tagMergedDoc old use =
 -- which also says when the tag locks its coins: a merge may have made
 -- it do so
 nowOnLine :: TagUse -> Doc Style
-nowOnLine use = held <> (if use.tagUseLocksCoins then ", and it" <+> styled Waiting "locks its coins" else mempty)
+nowOnLine use
+  | use.tagUseLocksCoins = flow (endingWith "," held <> wordsOf "and it" <> [proseIn Waiting "locks its coins"])
+  | otherwise = flow held
   where
     held = case (use.tagUseAddresses, use.tagUseTxs, use.tagUseContacts) of
-      (0, 0, 0) -> "Nothing has it"
-      _ -> "It is on" <+> usesWords use.tagUseAddresses use.tagUseTxs use.tagUseContacts
+      (0, 0, 0) -> wordsOf "Nothing has it"
+      _ -> wordsOf ("It is on " <> intercalate ", " (usesParts use.tagUseAddresses use.tagUseTxs use.tagUseContacts))
 
 -- | What deletetag did: the tag it deleted, and what had it. Its colour
 -- and its lock are left out: the tag is gone.
 tagDeletedDoc :: TagUse -> Doc Style
 tagDeletedDoc use =
   vcat
-    [ "Deleted the tag" <+> text (cs (tagText (shownTag use.tagUseTag))),
-      indent 2 $ case (use.tagUseAddresses, use.tagUseTxs, use.tagUseContacts) of
-        (0, 0, 0) -> "Nothing had it"
-        _ -> "It was on" <+> usesWords use.tagUseAddresses use.tagUseTxs use.tagUseContacts
+    [ flow (wordsOf "Deleted the tag" <> [text (cs (tagText (shownTag use.tagUseTag)))]),
+      indent 2 . flow $ case (use.tagUseAddresses, use.tagUseTxs, use.tagUseContacts) of
+        (0, 0, 0) -> wordsOf "Nothing had it"
+        _ -> wordsOf ("It was on " <> intercalate ", " (usesParts use.tagUseAddresses use.tagUseTxs use.tagUseContacts))
     ]

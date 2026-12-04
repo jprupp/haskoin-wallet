@@ -5,14 +5,17 @@
 -- names the pager, as it does for git and for man, and the configuration
 -- file has no key for it: a user who wants another pager for hw alone
 -- sets HW_PAGER where the shell starts. less quits by itself when the listing fits on the screen,
--- shows the colours, leaves the listing on the screen when it quits, and
--- keeps each line on one line of the screen (-F, -R, -X and -S), unless
--- LESS is set to something else. A table taller than the screen also
--- keeps its header on the screen, unless the title of a section comes
--- above it, and the verbose view of portfolios wraps its lines instead,
--- for its descriptors ('lessOptions'). A listing goes out as it is when
--- stdout is not a terminal, with --no-pager, and when the pager named is
--- empty or cat.
+-- shows the colours and leaves the listing on the screen when it quits
+-- (-F, -R and -X), unless LESS is set to something else. It keeps each
+-- row of a table on one line of the screen (-S), and a table taller than
+-- the screen also keeps its header on the screen, unless the title of a
+-- section comes above it. The lines of the other views wrap: hw laid
+-- them out for the width of the screen ('lessOptions'). A listing goes
+-- out as it is when stdout is not a terminal, with --no-pager, and when
+-- the pager named is empty or cat.
+--
+-- The pager reads a pipe, which has no width. hw lays the listing out
+-- for the width of the terminal the pager shows it on ('withPager').
 --
 -- A help goes through the pager for the same reason as a listing. The
 -- help of a command such as preparetx is several screens long, and
@@ -44,13 +47,13 @@ import Data.Char (isDigit)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Maybe (fromMaybe)
 import GHC.IO.Exception (IOErrorType (ResourceVanished))
-import Haskoin.Wallet.Cli.Style (Output, Style, outputOf, putDoc)
+import Haskoin.Wallet.Cli.Style (Output, Style, outputOf, putDocWithin)
 import Numeric.Natural (Natural)
 import Prettyprinter (Doc)
 import System.Directory (findExecutable)
 import System.Environment (getEnvironment, lookupEnv)
 import System.FilePath (takeFileName)
-import Haskoin.Wallet.Cli.Wrap (warn)
+import Haskoin.Wallet.Cli.Wrap (screenWidthOf, warn)
 import System.IO (Handle, hClose, hFlush, hIsTerminalDevice, stdout)
 import System.IO.Error (ioeGetErrorType)
 import System.Posix.Signals (Handler (Ignore), installHandler, sigINT)
@@ -91,12 +94,12 @@ pagerNamed hwPager pager =
   where
     named = fromMaybe "less" (hwPager <|> pager)
 
--- | What a listing shows, which tells less how to show it: lines that
--- scroll together, those of a compact or a verbose view or of a table
--- that fits on the screen, the rows of a table taller than the screen,
--- which the user scrolls under its header, or lines that wrap at the edge
--- of the screen, those of a view that ends with a key to copy whole
--- ('Haskoin.Wallet.Cli.Command.wrapsLines'), and those of a help
+-- | What a listing shows, which tells less how to show it: the rows of a
+-- table that fits on the screen, or that starts with a title, which
+-- scroll together; the rows of a table taller than the screen, which the
+-- user scrolls under its header; or lines that wrap at the edge of the
+-- screen, those of a compact or a verbose view
+-- ('Haskoin.Wallet.Cli.Command.wrapsLines') and those of a help
 data Shown = Lines | TallTable | WrappedLines
   deriving (Eq, Show)
 
@@ -124,8 +127,11 @@ withPager :: Paged -> Maybe String -> (Doc Style -> IO Shown) -> ((Doc Style -> 
 withPager paged pagerM shownOf action = do
   let stream = pagedOn paged
   output <- outputOf stream
+  -- The screen is that of the stream, with a pager too: the pager prints
+  -- on it what hw lays out
+  width <- screenWidthOf stream
   case pagerM of
-    Nothing -> action (writeDoc stream output)
+    Nothing -> action (writeDoc width stream output)
     Just command -> do
       installed <- case words command of
         program : _ -> pagerProgram program
@@ -133,8 +139,8 @@ withPager paged pagerM shownOf action = do
       case installed of
         Nothing -> do
           warn $ "The pager " <> command <> " was not found. The " <> pagedName paged <> " is printed without one."
-          action (writeDoc stream output)
-        Just _ -> pipedThrough stream command shownOf output action
+          action (writeDoc width stream output)
+        Just _ -> pipedThrough stream command shownOf width output action
 
 -- | The program of a pager command, found on the PATH as the shell finds
 -- it, or none. findExecutable fails when the environment has no PATH, as
@@ -152,8 +158,8 @@ data Running = Running !Handle !ProcessHandle !Handler
 -- | Run the action with a function that writes on the input of the pager
 -- command, which starts at the first document written and prints on the
 -- stream, then wait for the pager
-pipedThrough :: Handle -> String -> (Doc Style -> IO Shown) -> Output -> ((Doc Style -> IO Bool) -> IO a) -> IO a
-pipedThrough stream command shownOf output action = do
+pipedThrough :: Handle -> String -> (Doc Style -> IO Shown) -> Maybe Int -> Output -> ((Doc Style -> IO Bool) -> IO a) -> IO a
+pipedThrough stream command shownOf width output action = do
   started <- newIORef Nothing
   let write doc = do
         running <- readIORef started
@@ -163,7 +169,7 @@ pipedThrough stream command shownOf output action = do
             pager <- startPager stream command =<< shownOf doc
             writeIORef started (Just pager)
             return pager
-        writeDoc input output doc
+        writeDoc width input output doc
   action write `finally` (mapM_ stopPager =<< readIORef started)
 
 -- | Start the pager command, which the shell runs, with the options of
@@ -205,34 +211,28 @@ stopPager (Running input pager previous) = do
 -- fits on the screen (-F), show the colours (-R), and leave the listing
 -- on the screen when less quits (-X).
 --
--- Every listing but one also keeps each line on one line of the screen,
--- cut at its edge, the arrow keys scrolling it sideways (-S). The views
--- are laid out in columns: the rows of a table under its header, the
--- fields of a verbose view, a label under its address. A line that
--- wrapped would go on at the first column of the screen and break them.
--- The compact and the verbose views are laid out to fit in 80 columns, so
--- on most screens only a long label or name goes past the edge. A table
--- is often wider. less marks a line it cut with a > at the edge of the
--- screen, and then stays open, so that the user can scroll to the rest of
--- it. git once gave -S too, and dropped it as a matter of taste: a line it
--- cuts, such as a long line of a diff, hides text until the user scrolls.
--- Wrapping hides nothing, but here it would break what the columns show.
+-- A table also keeps each row on one line of the screen, cut at its
+-- edge, the arrow keys scrolling it sideways (-S). Its rows are under a
+-- header, and a row that wrapped would go on at the first column of the
+-- screen and break the columns. A table is often wider than the screen.
+-- less marks a row it cut with a > at the edge of the screen, and then
+-- stays open, so that the user can scroll to the rest of it. git once
+-- gave -S too, and dropped it as a matter of taste: a line it cuts, such
+-- as a long line of a diff, hides text until the user scrolls.
 --
--- The verbose view of portfolios is the one listing whose lines wrap (no
--- -S). Each account in it ends with its output descriptor, 148 columns or
--- more, and its SLIP-132 key, which the user copies into another wallet. A descriptor cut at the
--- edge of the screen could not be copied, and less would stay open on
--- every such listing, however short. Without -S, less leaves the wrapping
--- to the terminal, which then copies the line whole, and quits by itself
--- when the listing fits. The wrapped rows come last in each account, so
--- that they break no column of the other fields.
+-- The lines of a compact or a verbose view wrap (no -S). hw lays these
+-- views out for the width of the screen
+-- ("Haskoin.Wallet.Cli.PrettyPrinter.Base"), so a line wider than the
+-- screen holds one piece wider than it: an address on a narrow screen, a
+-- long label, the output descriptor of an account, 111 columns or more,
+-- which the user copies into another wallet. Cut at the edge of the
+-- screen, such a piece could not be read or copied, and less would stay
+-- open on every such listing, however short. Without -S, less leaves the
+-- wrapping to the terminal, which then copies the line whole, and quits
+-- by itself when the listing fits.
 --
--- The lines of a help wrap too (no -S). A help is mostly sentences, laid
--- out for 80 columns, so on most screens no line reaches the edge. On a
--- narrower screen, a sentence cut at the edge would be read by scrolling
--- sideways at every line, and less would stay open on every help, however
--- short. Wrapped, the help reads as it did before it went through a
--- pager.
+-- The lines of a help wrap too. A help is sentences, which hw wraps at
+-- the width of the screen, and command lines to copy, which stay whole.
 --
 -- From less 608 on, the header of a table taller than the screen, the line
 -- of headings and the line under it, stays at the top of the screen as the
@@ -264,13 +264,13 @@ lessVersion command = case words command of
     return (either (const Nothing) readLessVersion printed)
   _ -> return Nothing
 
--- | Write the document on the handle, styled or plain, and send it on to
--- the reader. False once the reader is gone: the pager when the user quits
+-- | Write the document on the handle, laid out for a screen of the width
+-- given, or for no screen, styled or plain, and send it on to the reader. False once the reader is gone: the pager when the user quits
 -- it before the end of the listing, or the command the listing is piped
 -- to when it stops reading. There is nothing left to write for.
-writeDoc :: Handle -> Output -> Doc Style -> IO Bool
-writeDoc h output doc = do
-  written <- try (putDoc h output doc >> hFlush h) :: IO (Either IOException ())
+writeDoc :: Maybe Int -> Handle -> Output -> Doc Style -> IO Bool
+writeDoc width h output doc = do
+  written <- try (putDocWithin width h output doc >> hFlush h) :: IO (Either IOException ())
   case written of
     Right () -> return True
     Left e

@@ -81,7 +81,7 @@ import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8')
 import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret, Share)
-import Haskoin.Wallet.Cli.Wrap (wrapText)
+import Haskoin.Wallet.Cli.Wrap (wrapOn)
 import Haskoin.Wallet.Keys.Descriptor (isPrivateKey)
 import Haskoin.Wallet.Keys.Entropy (diceBits, diceEntropy)
 import Haskoin.Wallet.FileIO (readTextFile)
@@ -140,7 +140,7 @@ terminalOn input output =
   Terminal
     { askHidden = askLine False,
       askVisible = askLine True,
-      tell = IO.hPutStrLn output . wrapText,
+      tell = \said -> IO.hPutStrLn output =<< wrapOn output said,
       askToEnd = askRest,
       forgetTyped = return ()
     }
@@ -167,7 +167,7 @@ terminalOn input output =
           IO.hPutStrLn output ""
           rest <- readToEnd
           return . Just $ if BS.null rest then Left cancelled else decoded rest
-    showPrompt prompt = IO.hPutStr output (wrapText prompt) >> IO.hFlush output
+    showPrompt prompt = (IO.hPutStr output =<< wrapOn output prompt) >> IO.hFlush output
     -- The handle stays open, so that a question asked later finds the
     -- end of the input, as after a last line
     readToEnd = do

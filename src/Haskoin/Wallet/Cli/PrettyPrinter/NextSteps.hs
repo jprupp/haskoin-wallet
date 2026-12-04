@@ -18,7 +18,7 @@ import Data.List (nub)
 import Data.Maybe (isJust)
 import Haskoin
 import Haskoin.Wallet.Cli.Command (BumpFee (..), Command (..), PrepareSendAll (..), PrepareSweep (..), PrepareTx (..), Signing (..))
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (andList, renderIO, styled, text)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (andList, proseIn, renderIO, text)
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (fileWord, hwLine, metavarWord, optionWord, pendingHashWord)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (refText)
 import Haskoin.Wallet.Cli.Response
@@ -272,4 +272,4 @@ txsSteps activeM updated
 -- | Steps, each with what it does and the command that does it
 stepsPrinter :: [(String, Doc Style)] -> Maybe (Doc Style)
 stepsPrinter [] = Nothing
-stepsPrinter steps = Just $ vcat [vcat [styled Field (what <> ":"), indent 2 command] | (what, command) <- steps]
+stepsPrinter steps = Just $ vcat [vcat [proseIn Field (what <> ":"), indent 2 command] | (what, command) <- steps]

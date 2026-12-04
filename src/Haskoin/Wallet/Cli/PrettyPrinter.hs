@@ -124,7 +124,7 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag (TagWidths (..))
 import Haskoin.Wallet.Keys.MessageSigning (signedMessageText)
 import Haskoin.Wallet.ShortId (shortHashText)
-import Prettyprinter (indent, vcat, (<+>))
+import Prettyprinter (indent, vcat)
 import System.Exit
 
 -- | Print the answer of a command. A listing shows each element in the
@@ -175,38 +175,38 @@ responsePrinter choice view naming code shown layout answer =
     -- The outcome first, then the portfolio as portfolios shows it
     ResponseSwitched portfolio -> do
       portfolioDoc <- listedPortfolioDoc choice portfolio
-      renderIO $ vcat [text ("The active portfolio is now " <> refText (viewRef portfolio) <> "."), portfolioDoc]
+      renderIO $ vcat [prose ("The active portfolio is now " <> refText (viewRef portfolio) <> "."), portfolioDoc]
     -- In green when the mnemonic matches, in red otherwise. The master
     -- private key is below, apart, as newportfolio shows it.
     ResponseChecked _ matches said masterKeyM ->
       renderIO . vcat . intersperse mempty $
-        styled (if matches then Good else Failure) (cs said) : [masterKeyDoc key | Just key <- [masterKeyM]]
+        proseIn (if matches then Good else Failure) (cs said) : [masterKeyDoc key | Just key <- [masterKeyM]]
     -- What was deleted, then the backup hw made of it first
     ResponseDeleted said backupM ->
       renderIO . vcat $
-        styled Good (cs said) : maybe [] (backupFilesDocs "Before that, the database was copied to") backupM
+        proseIn Good (cs said) : maybe [] (backupFilesDocs "Before that, the database was copied to") backupM
     -- No key written: the user was asked about every setting, and the
     -- file held every answer already
-    ResponseSetConfig [] file _ -> renderIO ("Nothing changed in" <+> styled UserText file)
+    ResponseSetConfig [] file _ -> renderIO (flow (wordsOf "Nothing changed in" <> [styled UserText file]))
     -- The keys written, then where the journal is kept from now on, or
     -- that it is gone, when the command turned it on or off
     ResponseSetConfig settings file journalM ->
       renderIO . vcat $
         settingRowsDoc settings
-          <> ["Written to" <+> styled UserText file]
+          <> [flow (wordsOf "Written to" <> [styled UserText file])]
           <> [journalSwitchDoc switched | Just switched <- [journalM]]
     -- The keys of the file, then the active portfolio of the database,
     -- apart from them. No key asked for leaves the file out too.
     ResponseShowConfig settings file active ->
       renderIO . vcat . intersperse mempty $
-        [vcat (settingRowsDoc settings <> ["Read from" <+> styled UserText file]) | not (null settings)]
+        [vcat (settingRowsDoc settings <> [flow (wordsOf "Read from" <> [styled UserText file])]) | not (null settings)]
           <> maybeToList (activeShownDoc active)
-    ResponseFile f -> renderIO $ "Written to" <+> styled UserText f
+    ResponseFile f -> renderIO $ flow (wordsOf "Written to" <> [styled UserText f])
     ResponseBackup database labels ->
       renderIO $
         vcat
-          [ "The database was copied to" <+> styled UserText database,
-            "Its labels were written to" <+> styled UserText labels
+          [ flow (wordsOf "The database was copied to" <> [styled UserText database]),
+            flow (wordsOf "Its labels were written to" <> [styled UserText labels])
           ]
     ResponseRestored file contents backupM damagedM -> renderIO =<< restoredAnswerDoc file contents backupM damagedM
     ResponseBackups backups -> do
@@ -255,7 +255,7 @@ responsePrinter choice view naming code shown layout answer =
         deleted = fromMaybe nosigH txidM
         freed = case [counted coins "coin" "coins" | coins > 0] <> [counted addrs "change address" "change addresses" | addrs > 0] of
           [] -> text "nothing"
-          parts -> text (intercalate ", " parts)
+          parts -> prose (intercalate ", " parts)
     -- As it is, byte for byte, as signmsg --output writes it: verifymsg
     -- --input reads it back, and other wallets check the message exactly
     ResponseSignMsg m s a -> Text.putStr $ signedMessageText a s m
@@ -263,8 +263,8 @@ responsePrinter choice view naming code shown layout answer =
     ResponseVerifyMsg _ _ addr valid ->
       renderIO $
         if valid
-          then styled Good ("The key of " <> cs addr <> " signed this message")
-          else styled Failure ("This is not a signature of this message by the key of " <> cs addr)
+          then proseIn Good ("The key of " <> cs addr <> " signed this message")
+          else proseIn Failure ("This is not a signature of this message by the key of " <> cs addr)
     -- The networks left out last, where the user sees them
     ResponseSync results notServed notSynced held _ ->
       renderIO . vcat . intersperse mempty $
@@ -274,7 +274,7 @@ responsePrinter choice view naming code shown layout answer =
           <> [failedNetworksDoc "not synced" notSynced | not (null notSynced)]
     ResponseRecover searched gap walletM created results elsewhere notServed notSearched activeM hintM usedOnHidden ->
       renderIO . vcat . intersperse mempty $
-        [vcat (recoveredDoc searched gap walletM created : [activeDoc active | Just active <- [activeM], not (null created)] <> [text (cs hint) | Just hint <- [hintM]])]
+        [vcat (recoveredDoc searched gap walletM created : [activeDoc active | Just active <- [activeM], not (null created)] <> [prose (cs hint) | Just hint <- [hintM]])]
           <> [syncResultsPrinter naming choice results | not (null results)]
           <> [usedOnHiddenDoc naming usedOnHidden | not (null usedOnHidden)]
           <> [foreignFundsDoc choice elsewhere | not (null elsewhere)]
