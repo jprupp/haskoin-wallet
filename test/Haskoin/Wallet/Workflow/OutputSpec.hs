@@ -4170,10 +4170,11 @@ paymentReportSpec =
 {- The width of the terminal -}
 
 -- | What a person reads on a terminal of the columns given, without
--- colours and through no pager
+-- colours and through no pager, with its times on the clock of Central
+-- Europe
 screenOf :: Int -> FilePath -> [String] -> IO [Text]
 screenOf columns home args =
-  Text.lines . Text.filter (/= '\r') . runOut <$> hwOnScreenOf columns [("NO_COLOR", "1")] home (args <> ["--no-pager"])
+  Text.lines . Text.filter (/= '\r') . runOut <$> hwOnScreenOf columns [("NO_COLOR", "1"), ("TZ", centralEurope)] home (args <> ["--no-pager"])
 
 -- | The last lines of an answer, as many as given
 lastLines :: Int -> [Text] -> [Text]
@@ -4212,7 +4213,7 @@ screenWidthSpec =
       withChain paidChain $ \home _ -> do
         synced home
         environment <- pagerOfTests home
-        _ <- hwOnScreenOf 40 environment home ["txs", "--network", "btc"]
+        _ <- hwOnScreenOf 40 (("TZ", centralEurope) : environment) home ["txs", "--network", "btc"]
         (snd <$> kept home)
           `shouldReturn` [ "a16ab47f  14 Nov 2023 23:13",
                            "  +0.00050000 btc  3 confirmations",
