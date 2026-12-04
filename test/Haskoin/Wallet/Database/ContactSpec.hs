@@ -83,6 +83,11 @@ contactSpec =
         refused <- runExceptT (added btc landlord "Landlord" >> added btc landlord "Somebody else")
         liftIO $ refused `shouldBe` Left "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU is in the address book already, as \"Landlord\". To change its label, run: hw label 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU LABEL"
 
+    it "is refused a second time with the quotes of its own label marked, between the quotes of the refusal" $
+      inDatabase $ do
+        refused <- runExceptT (added btc landlord "Mr \"Smith\"" >> added btc landlord "Somebody else")
+        liftIO $ refused `shouldBe` Left "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU is in the address book already, as \"Mr \\\"Smith\\\"\". To change its label, run: hw label 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU LABEL"
+
     it "keeps its label when it is refused a second time" $
       inDatabase $ do
         _ <- runExceptT (added btc landlord "Landlord")

@@ -103,7 +103,7 @@ import Haskoin.Wallet.Database.Address (addrPoolPath, heldRowsOnNetwork)
 import Haskoin.Wallet.Database.Portfolio (portfolioRef)
 import Haskoin.Wallet.Database.Tag (TagFilter, ensureTag, keepsTagged, noTagFilter, storedTag)
 import Haskoin.Wallet.Tags
-import Haskoin.Wallet.Util (addrToTextE, rowLimit)
+import Haskoin.Wallet.Util (addrToTextE, quotedText, rowLimit)
 import Numeric.Natural (Natural)
 
 {- Contacts -}
@@ -142,7 +142,7 @@ addContactDated net addr label added = do
     throwError $
       cs address
         <> " is in the address book already"
-        <> (if Text.null (dBContactLabel held) then "" else ", as \"" <> cs (dBContactLabel held) <> "\"")
+        <> (if Text.null (dBContactLabel held) then "" else ", as " <> cs (quotedText (dBContactLabel held)))
         <> ". To change its label, run: hw label "
         <> cs address
         <> " LABEL"

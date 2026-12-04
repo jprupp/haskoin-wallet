@@ -37,6 +37,7 @@ import Haskoin.Wallet.Keys (poolPathText)
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Tags (ShownTag (..), tagText)
 import Haskoin.Wallet.Tx.SignData
+import Haskoin.Wallet.Util (quotedText)
 
 -- | Ask before a command deletes something from the database for good,
 -- unless --yes. The five commands that start with delete call it:
@@ -70,9 +71,9 @@ backupFirstNotice cfg
   | otherwise = "The database is not copied first, since autobackup-database is false in the configuration."
 
 -- | A text of the user between double quotes, as the listings show a
--- label or a description
+-- label or a description ('quotedText')
 quoted :: Text -> String
-quoted said = "\"" <> cs said <> "\""
+quoted = cs . quotedText
 
 -- | What deleteportfolio says before its question: the portfolio that
 -- goes, with its description when it has one, that nothing goes with it,

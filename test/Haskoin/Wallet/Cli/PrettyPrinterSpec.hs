@@ -464,6 +464,10 @@ portfolioSpec = do
       take 1 (renderedLines (walletOf Compact [unused {viewWalletDescription = "Fam\ESC[2Jily"}]))
         `shouldBe` ["wallet0  fingerprint bc560f95  \"Fam\\x1b[2Jily\""]
 
+    it "marks a double quote of the description of the wallet, between the quotes of the view" $
+      take 1 (renderedLines (walletOf Compact [unused {viewWalletDescription = "the \"cold\" one"}]))
+        `shouldBe` ["wallet0  fingerprint bc560f95  \"the \\\"cold\\\" one\""]
+
     -- The fingerprint was once a row of each portfolio, in this view alone
     it "gives the fingerprint and the description of the wallet on its line with --verbose too, and no row of them under a portfolio" $
       take 4 (renderedLines (walletOf Verbose [mainPortfolioView {viewWalletDescription = "laptop"}]))

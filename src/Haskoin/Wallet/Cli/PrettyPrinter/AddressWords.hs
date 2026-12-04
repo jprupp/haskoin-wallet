@@ -201,4 +201,4 @@ withNotesBelow first notes = align (vcat (first : [hcat (intersperse apart notes
 -- wrap. Only a line that nothing follows on its right can wrap: never a
 -- cell of a table, nor a line of columns.
 wrappingLabelWord :: Text -> Doc Style
-wrappingLabelWord label = annotate UserText (fillSep (pretty <$> Text.splitOn " " ("\"" <> visibleText label <> "\"")))
+wrappingLabelWord label = annotate UserText (fillSep (pretty <$> Text.splitOn " " (quotedText label)))

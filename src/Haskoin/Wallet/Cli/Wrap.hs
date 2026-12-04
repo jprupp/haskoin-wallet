@@ -18,6 +18,7 @@ module Haskoin.Wallet.Cli.Wrap
     wrapText,
     wrapTextWithin,
     wrapOn,
+    withoutOrders,
     warn,
     dieWith,
   )
@@ -27,6 +28,7 @@ import Control.Exception (IOException, catch)
 import Data.Char (isSpace)
 import Data.List (dropWhileEnd, intercalate)
 import Data.List.Split (splitOn)
+import Haskoin.Wallet.Util (escapeOf, isHidden)
 import qualified System.Console.Terminal.Size as Terminal
 import System.Exit (die)
 import System.IO (Handle, hPutStrLn, stderr)
@@ -109,7 +111,25 @@ filled width (word : rest) = go word rest
 wrapOn :: Handle -> String -> IO String
 wrapOn h message = do
   width <- screenWidthOf h
-  return (wrapTextWithin (proseColumns width) message)
+  return (wrapTextWithin (proseColumns width) (withoutOrders message))
+
+-- | A message whose words give the terminal no order: every character
+-- that 'Haskoin.Wallet.Util.visibleText' writes as an escape is written
+-- so, but the line break, which is the message's own.
+--
+-- A message may hold a word from outside: a description of a file in the
+-- notice before a deletion, or a word the user typed in a refusal. An
+-- escape character there could erase the question that follows it. Every
+-- message written outside a document passes here ('wrapOn'), as every
+-- document passes through 'Haskoin.Wallet.Cli.Style.visibleStream'. A
+-- text that may hold a line break of its own must be quoted before it
+-- joins a message ('Haskoin.Wallet.Util.quotedText').
+withoutOrders :: String -> String
+withoutOrders = concatMap written
+  where
+    written c
+      | isHidden c && c /= '\n' = escapeOf c
+      | otherwise = [c]
 
 -- | Write a message for the user on stderr, wrapped: a warning that
 -- stops nothing

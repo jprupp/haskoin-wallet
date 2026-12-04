@@ -116,6 +116,21 @@ visibleText text
       | isHidden c = Text.pack (escapeOf c)
       | otherwise = Text.singleton c
 
+-- | A label or a description between double quotes, as every view and
+-- every sentence of hw writes one, which sets it apart on its line. A
+-- double quote of the text is written \\", so that the quote that ends
+-- the text is the last one: a label could otherwise close its own quotes
+-- and go on as a tag or a path the thing does not have. A backslash is
+-- written twice, so that the two marks, and the escapes of 'visibleText',
+-- are told from a backslash the user typed. What the text hides is
+-- written out ('visibleText').
+quotedText :: Text -> Text
+quotedText text = "\"" <> visibleText (Text.concatMap marked text) <> "\""
+  where
+    marked '"' = "\\\""
+    marked '\\' = "\\\\"
+    marked c = Text.singleton c
+
 -- | Whether a character is an order to the terminal or to the layout,
 -- which 'visibleText' writes as an escape
 isHidden :: Char -> Bool

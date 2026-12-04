@@ -120,12 +120,13 @@ withStyle :: Doc Style -> Style -> Doc Style
 withStyle doc style = annotate style doc
 
 -- | The label of an address or of a transaction, quoted, which sets it
--- apart on a line. A label may come from a file, so every character that
--- is not text, a line break included, shows as an escape ('visibleText'):
+-- apart on a line ('quotedText'). A label may come from a file, so every
+-- character that is not text, a line break included, shows as an escape:
 -- a label cannot write lines of its own, such as a recipient the
--- transaction does not pay.
+-- transaction does not pay. Nor can it end its own quotes, to go on as a
+-- tag it does not have.
 labelWord :: Text -> Doc Style
-labelWord label = styled UserText ("\"" <> cs (visibleText label) <> "\"")
+labelWord label = styled UserText (cs (quotedText label))
 
 {- Sentences and lists -}
 

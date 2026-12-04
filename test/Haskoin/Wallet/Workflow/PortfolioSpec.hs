@@ -39,6 +39,7 @@ import Data.List (isSuffixOf, nub, sort, (\\))
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as Text
+import qualified Data.Text.IO as TextIO
 import Database.Persist.Sql (rawExecute)
 import Haskoin
 import Haskoin.Wallet.Cli.Response (ActiveShown (..), NewSecret (..), Response (..))
@@ -2680,6 +2681,18 @@ deleteWalletSpec =
         _ <- answer home ["label", "wallet", "Family"] []
         run <- hw home ["deletewallet", "0"] ["n"]
         take 1 (drop 1 (Text.lines (runErr run))) `shouldBe` ["Its description is \"Family\", and its fingerprint is bc560f95."]
+
+    -- Only a file gives a description an escape: label refuses one typed.
+    -- ESC [ 2 J clears the screen, and the question with it.
+    it "is asked about with an escape of its description written out, never as an order to the terminal" $
+      withHome $ \source -> withHome $ \home -> do
+        newTestPortfolio source
+        _ <- answer source ["exportwallet", source </> "wallet.jsonl"] []
+        written <- TextIO.readFile (source </> "wallet.jsonl")
+        TextIO.writeFile (home </> "wallet.jsonl") (Text.replace ",\"origin\"" ",\"wallet\":\"Fam\\u001b[2Jily\",\"origin\"" written)
+        _ <- answer home ["importwallet", home </> "wallet.jsonl"] []
+        run <- hw home ["deletewallet", "0"] ["n"]
+        take 1 (drop 1 (Text.lines (runErr run))) `shouldBe` ["Its description is \"Fam\\x1b[2Jily\", and its fingerprint is bc560f95."]
 
     -- The user turned the copies of the database off
     it "is asked about with a word that the database is not copied first, when autobackup-database is false" $

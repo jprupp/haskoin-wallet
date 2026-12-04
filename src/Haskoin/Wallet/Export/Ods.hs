@@ -55,6 +55,7 @@ import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import Data.Time.Format (FormatTime, defaultTimeLocale, formatTime)
 import Haskoin.Wallet.Export.Sheet (Cell (..), Sheet (..))
 import Haskoin.Wallet.Tx.Size (paidRateText)
+import Haskoin.Wallet.Util (visibleText)
 import Text.DocLayout (realLength)
 
 -- | The sheets, each with its name, as the bytes of an OpenDocument
@@ -216,15 +217,16 @@ tableCell attributes paragraph =
     <> paragraph
     <> "</text:p></table:table-cell>"
 
--- | A text as the paragraph of a cell, every character kept. XML has its
--- characters escaped. OpenDocument collapses spaces in a row, and drops
--- those at the start or the end of a paragraph, so a space is written as
--- it is only between two characters: the others are counted in a text:s
--- element. A tab and a line break have elements of their own. A character
--- XML cannot hold, a control character such as ESC, becomes U+FFFD, the
--- replacement character.
+-- | A text as the paragraph of a cell. What the text hides is written
+-- out as the screen and the CSV file write it, such as \\x1b for an
+-- escape and \\n for a line break ("Haskoin.Wallet.Util".'visibleText'):
+-- the two files hold the same text in a cell, and XML cannot hold a
+-- control character. XML has its characters escaped. OpenDocument
+-- collapses spaces in a row, and drops those at the start or the end of a
+-- paragraph, so a space is written as it is only between two characters:
+-- the others are counted in a text:s element.
 paragraphXml :: Text -> Text
-paragraphXml = Text.concat . pieces False . Text.unpack
+paragraphXml = Text.concat . pieces False . Text.unpack . visibleText
   where
     pieces :: Bool -> String -> [Text]
     pieces _ [] = []
@@ -232,22 +234,21 @@ paragraphXml = Text.concat . pieces False . Text.unpack
       let (spaces, rest) = span (== ' ') s
           literal = afterText && not (null rest)
        in [" " | literal] <> spacesElement (length spaces - fromEnum literal) <> pieces False rest
-    pieces _ ('\t' : rest) = "<text:tab/>" : pieces False rest
-    pieces _ ('\r' : '\n' : rest) = "<text:line-break/>" : pieces False rest
-    pieces _ (c : rest)
-      | c == '\n' || c == '\r' = "<text:line-break/>" : pieces False rest
-      | otherwise = escapeChar c : pieces True rest
+    pieces _ (c : rest) = escapeChar c : pieces True rest
     spacesElement :: Int -> [Text]
     spacesElement 0 = []
     spacesElement 1 = ["<text:s/>"]
     spacesElement n = ["<text:s text:c=\"" <> showText n <> "\"/>"]
 
--- | A text in an attribute or a paragraph, its characters escaped
+-- | A text in an attribute, its characters escaped. The attributes hold
+-- the names and the numbers hw makes, and no text from outside.
 escapeXml :: Text -> Text
 escapeXml = Text.concatMap escapeChar
 
 -- | A character as XML writes it: the five that XML gives a meaning as
--- entities, one XML cannot hold as U+FFFD, the others as they are
+-- entities, and the two that are no character and that XML cannot hold as
+-- U+FFFD, the replacement character. The others are as they are. No
+-- control character comes here from a cell ('paragraphXml').
 escapeChar :: Char -> Text
 escapeChar = \case
   '&' -> "&amp;"
@@ -256,7 +257,6 @@ escapeChar = \case
   '"' -> "&quot;"
   '\'' -> "&apos;"
   c
-    | c < ' ' && c `notElem` ['\t', '\n', '\r'] -> "\xFFFD"
     | c == '\xFFFE' || c == '\xFFFF' -> "\xFFFD"
     | otherwise -> Text.singleton c
 

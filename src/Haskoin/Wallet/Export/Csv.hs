@@ -19,12 +19,18 @@
 --   local time are written the same way, and the heading of the column
 --   says which it is. The offset of a local time has a column of its own
 --   ("Haskoin.Wallet.Export.Sheet").
--- * A text that starts with =, +, -, @, a tab or a carriage return gets
---   an apostrophe in front ('formulaGuard'). A spreadsheet would run it as
---   a formula, and a label can come from a file: from another wallet
---   through importwallet, or from the online computer through a transaction
---   file. A formula there could send the rows of the sheet to a web
---   server. The apostrophe shows in the cell, which is the price.
+-- * A text has its control characters written out as the screen writes
+--   them, such as \\x1b for an escape and \\n for a line break
+--   ("Haskoin.Wallet.Util".'visibleText'). A label can come from a file:
+--   from another wallet through importwallet, or from the online computer
+--   through a transaction file. The file is then as safe to print on a
+--   terminal as a view of hw, and a label with a line break cannot pass
+--   for a row of the file to a program that reads it line by line. A
+--   spreadsheet has no use for such a character.
+-- * A text that starts with =, +, - or @ gets an apostrophe in front
+--   ('formulaGuard'). A spreadsheet would run it as a formula, and a
+--   formula in a label of a file could send the rows of the sheet to a
+--   web server. The apostrophe shows in the cell, which is the price.
 -- * The file starts with the byte order mark of UTF-8, the sign Excel
 --   needs to read UTF-8 rather than the code page of the computer, which
 --   would garble a label in another script. LibreOffice reads it too. A
@@ -55,6 +61,7 @@ import Data.Text.Encoding (encodeUtf8)
 import Data.Time.Format (defaultTimeLocale, formatTime)
 import Haskoin.Wallet.Export.Sheet (Cell (..), Sheet (..))
 import Haskoin.Wallet.Tx.Size (paidRateText)
+import Haskoin.Wallet.Util (visibleText)
 
 -- | The sheet as the bytes of a CSV file: the byte order mark, the line
 -- of headings, then a line for each row
@@ -72,14 +79,15 @@ byteOrderMark = BS.pack [0xEF, 0xBB, 0xBF]
 csvLine :: [Text] -> Text
 csvLine fields = Text.intercalate "," fields <> "\r\n"
 
--- | A cell as a field of the file: text guarded and quoted as it needs,
+-- | A cell as a field of the file: text with what it hides written out,
+-- guarded and quoted as it needs,
 -- amounts and counts as whole numbers, a fee rate with a point before
 -- its decimal, a time to the second in the form
 -- of ISO 8601, in UTC or as its clock read it, and nothing for an empty
 -- cell
 cellField :: Cell -> Text
 cellField = \case
-  TextCell t -> quoted (formulaGuard t)
+  TextCell t -> quoted (formulaGuard (visibleText t))
   SatoshiCell amount -> Text.pack (show amount)
   CountCell n -> Text.pack (show n)
   RateCell paid -> Text.pack (paidRateText paid)
@@ -93,17 +101,20 @@ isoToTheSecond :: String
 isoToTheSecond = "%Y-%m-%dT%H:%M:%S"
 
 -- | A text that a spreadsheet would run as a formula, with an apostrophe
--- in front: one that starts with =, +, - or @, or with a tab or a carriage
--- return, which a spreadsheet may skip to reach one. The characters are
--- those OWASP names. Any other text is as it was.
+-- in front: one that starts with =, +, - or @, the characters OWASP
+-- names. Any other text is as it was. OWASP names the tab and the
+-- carriage return too, which a spreadsheet may skip to reach a formula:
+-- a text of a cell has them written out before it comes here
+-- ('cellField'), and then starts with a backslash.
 formulaGuard :: Text -> Text
 formulaGuard t = case Text.uncons t of
-  Just (c, _) | c `elem` ['=', '+', '-', '@', '\t', '\r'] -> "'" <> t
+  Just (c, _) | c `elem` ['=', '+', '-', '@'] -> "'" <> t
   _ -> t
 
--- | A field in quotes, its quotes doubled, when it holds a comma, a quote
--- or a line break: as it is otherwise
+-- | A field in quotes, its quotes doubled, when it holds a comma or a
+-- quote: as it is otherwise. It holds no line break, which 'cellField'
+-- writes out.
 quoted :: Text -> Text
 quoted t
-  | Text.any (`elem` [',', '"', '\r', '\n']) t = "\"" <> Text.replace "\"" "\"\"" t <> "\""
+  | Text.any (`elem` [',', '"']) t = "\"" <> Text.replace "\"" "\"\"" t <> "\""
   | otherwise = t

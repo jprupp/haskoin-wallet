@@ -29,6 +29,7 @@ spec = do
   errorSpec
   visibleSpec
   typedTextSpec
+  quotedSpec
   addressSpec
   hiddenKeySpec
   addressFileSpec
@@ -113,6 +114,33 @@ visibleSpec =
       visibleText "a\xE0001\&b" `shouldBe` "a\\U000e0001b"
     it "leaves letters of any script, emoji and the joiners between them as they are" $
       visibleText "Caf\xE9 \x6771\x4EAC \x1F468\x200D\x1F469 \x0645\x200C\x06CC" `shouldBe` "Caf\xE9 \x6771\x4EAC \x1F468\x200D\x1F469 \x0645\x200C\x06CC"
+
+quotedSpec :: Spec
+quotedSpec =
+  describe "A label or a description between the quotes hw adds" $ do
+    it "is between double quotes" $
+      quotedText "Rent of May" `shouldBe` "\"Rent of May\""
+
+    it "has a double quote of its own written \\\", so that the quote that ends it is the last one" $
+      quotedText "He said \"hi\"" `shouldBe` "\"He said \\\"hi\\\"\""
+
+    -- Without the mark, the label would read as x followed by the tag kyc
+    it "cannot pass for a label followed by a tag" $
+      quotedText "x\" [kyc]" `shouldBe` "\"x\\\" [kyc]\""
+
+    it "has a backslash of its own written twice" $
+      quotedText "C:\\wallets" `shouldBe` "\"C:\\\\wallets\""
+
+    -- The first holds a backslash and the letter n, the second a line break
+    it "tells a backslash and a letter that were typed from a line break" $ do
+      quotedText "two\\nlines" `shouldBe` "\"two\\\\nlines\""
+      quotedText "two\nlines" `shouldBe` "\"two\\nlines\""
+
+    it "has an escape written out, as any text from outside" $
+      quotedText "x\ESC[1Ay" `shouldBe` "\"x\\x1b[1Ay\""
+
+    it "is two quotes when it is empty" $
+      quotedText "" `shouldBe` "\"\""
 
 typedTextSpec :: Spec
 typedTextSpec =

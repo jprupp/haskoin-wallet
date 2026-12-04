@@ -1496,6 +1496,11 @@ that time, as in `UTC+01:00`. A time in summer has the offset of summer time.
 >   front.** Without it, a spreadsheet would run the label as a formula. A
 >   label can come from a file of another wallet, and a formula could send
 >   your rows to a web server. The apostrophe shows in the cell.
+> - **A label is written with its control characters written out.** A label
+>   of a file of another wallet can hold an escape or a line break. The CSV
+>   file and the file of [`exportsheet`](#hw-exportsheet) write them as the
+>   screen does, such as `\x1b` and `\n`. So the file is as safe to print on
+>   a terminal as a view of `hw`, and each row stays on one line.
 > - **A spreadsheet set to a decimal comma may expect semicolons.** Excel may
 >   then show each row in one cell. Import the file with the comma as the
 >   separator instead of opening it. LibreOffice asks which separator to use.
@@ -5798,6 +5803,10 @@ The label of [`receive`](#hw-receive), of [`newcontact`](#hw-newcontact) and
 of a payment follows the same rule, and is refused before the command does
 anything. The rule is for what you type. A label that
 [`importwallet`](#hw-importwallet) reads from a file is taken as it is.
+
+The views show a label or a description between double quotes. A double quote
+of the label itself shows as `\"`, and a backslash as `\\`, so that the last
+quote is where the label ends.
 
 **An address.** `label` finds the portfolio and the account of an address by
 itself. So it takes no `--type` with an address, and it labels the address
@@ -10684,7 +10693,10 @@ them.
 Anyone who handles the file can change its labels. So `hw` shows a label with
 its control characters written out, such as `\x1b` for an escape or `\n` for
 a line break. A label then cannot rewrite what the screen shows, such as a
-recipient. With `--json`, the answer writes the same characters as JSON
+recipient. `hw` shows a label between double quotes, and writes a double
+quote of the label itself as `\"`, and a backslash as `\\`. So the label
+ends at the last quote, and cannot go on as a tag that the transaction does
+not have. With `--json`, the answer writes the same characters as JSON
 escapes, such as `\u001b` and `\u202e`, which a script reads as the label
 itself.
 

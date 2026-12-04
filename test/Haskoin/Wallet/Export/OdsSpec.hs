@@ -75,11 +75,11 @@ spec = do
     it "keeps the spaces at its start, in a row and at its end" $
       paragraphXml "  Rent   of October " `shouldBe` "<text:s text:c=\"2\"/>Rent <text:s text:c=\"2\"/>of October<text:s/>"
 
-    it "keeps a tab and a line break, each as its element" $
-      paragraphXml "Rent\tOctober\nLyon" `shouldBe` "Rent<text:tab/>October<text:line-break/>Lyon"
+    it "writes a tab and a line break out, as the screen and the CSV file do" $
+      paragraphXml "Rent\tOctober\nLyon" `shouldBe` "Rent\\tOctober\\nLyon"
 
-    it "puts the replacement character for a control character, which XML cannot hold" $
-      paragraphXml "Rent\ESC[31m" `shouldBe` "Rent\xFFFD[31m"
+    it "writes an escape out, which XML cannot hold as it is" $
+      paragraphXml "Rent\ESC[31m" `shouldBe` "Rent\\x1b[31m"
 
   describe "A sheet as a table" $
     -- "Coins" has 5 characters: 2 × 5 + 3 = 13 millimetres
