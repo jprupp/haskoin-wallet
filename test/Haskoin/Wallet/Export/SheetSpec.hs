@@ -524,13 +524,24 @@ txSheetSpec =
       under (toColumns <> ["Other addresses"]) (txOnChain twoOutputsSummary 2 (Store.BlockRef 800001 1) 2 False "")
         `shouldBe` Just [[TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", EmptyCell, EmptyCell, SatoshiCell 40000, CountCell 0]]
 
-    -- /0/0 pays 40000 to /0/1 and 9000 to /1/0, and the portfolio loses
-    -- the fee of 1000. Neither output can be told to be the change, as in
-    -- the verbose view: /0/1 is paid the most, and /1/0 is the other
-    -- address.
-    it "gives a transaction between the addresses of the portfolio the address it pays the most and no change, and counts the other address it pays" $
+    -- /0/0 pays 40000 to /0/1 and 9000 of change to /1/0, and the
+    -- portfolio loses the fee of 1000. The row reads as the row of a
+    -- payment to another wallet does.
+    it "gives a transaction between the addresses of the portfolio the address it pays, and its change in the columns of the change" $
       under (toColumns <> changeColumns <> ["Other addresses"]) (txOnChain internalSummary 2 (Store.BlockRef 800001 1) 2 False "")
-        `shouldBe` Just [[TextCell "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", TextCell "bip44/0/1", EmptyCell, SatoshiCell 40000, EmptyCell, EmptyCell, EmptyCell, CountCell 1]]
+        `shouldBe` Just [[TextCell "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", TextCell "bip44/0/1", EmptyCell, SatoshiCell 40000, TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "bip44/1/0", SatoshiCell 9000, CountCell 0]]
+
+    -- A move to cold storage: the coin of 50000 at bip44/0/0 pays 9000
+    -- to bip84/0/0, labelled "Cold storage", and sends 40000 of change to
+    -- bip44/1/0. The change is the larger output, and the row still
+    -- names the address the user paid.
+    it "names the address a transaction between the addresses of the portfolio pays, and not its change, when the change is the larger" $ do
+      let moveToCold =
+            internalSummary
+              { summaryMyOutputs = Map.fromList [(segwitExternalAddr 0, MyOutputs 9000 (segwitPath (Deriv :/ 0 :/ 0)) "Cold storage"), (internalAddr 0, MyOutputs 40000 (legacyPath (Deriv :/ 1 :/ 0)) "")]
+              }
+      under (toColumns <> changeColumns <> ["Other addresses"]) (txOnChain moveToCold 2 (Store.BlockRef 800001 1) 2 False "move to cold")
+        `shouldBe` Just [[TextCell "bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc", TextCell "bip84/0/0", TextCell "Cold storage", SatoshiCell 9000, TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "bip44/1/0", SatoshiCell 40000, CountCell 0]]
 
     -- The coin of 50000 at /0/0 of the bip44 account pays 40000 to /0/0
     -- of the bip84 account and 9000 of change to /1/0 of the bip44 one.
@@ -761,15 +772,14 @@ txAddressSheetSpec =
                      Just [[TextCell "from", SatoshiCell 30000, TextCell "bip44/0/0"], [TextCell "from", SatoshiCell 20000, TextCell "bip44/0/1"]]
                    )
 
-    -- /0/0 pays 40000 to /0/1 and 9000 to /1/0. Neither output can be
-    -- told to be the change, as in the verbose view. The chain of /1/0
-    -- says it is a change address.
-    it "lists both addresses a transaction between the addresses of the portfolio pays under to, each with its chain" $
+    -- /0/0 pays 40000 to /0/1 and 9000 of change to /1/0, as the verbose
+    -- view lists them
+    it "lists the address a transaction between the addresses of the portfolio pays under to, and its change under change" $
       under ["Role", "Value (sats)", "Path", "Chain"] [txOnChain internalSummary 2 (Store.BlockRef 800001 1) 2 False ""]
         `shouldBe` Just
           [ [TextCell "from", SatoshiCell 50000, TextCell "bip44/0/0", TextCell "receiving"],
             [TextCell "to", SatoshiCell 40000, TextCell "bip44/0/1", TextCell "receiving"],
-            [TextCell "to", SatoshiCell 9000, TextCell "bip44/1/0", TextCell "change"]
+            [TextCell "change", SatoshiCell 9000, TextCell "bip44/1/0", TextCell "change"]
           ]
 
     -- The coin at /0/0 of the bip44 account pays 40000 to
@@ -784,7 +794,7 @@ txAddressSheetSpec =
         `shouldBe` Just
           [ [TextCell "bip44", TextCell "from", TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0"],
             [TextCell "bip84", TextCell "to", TextCell "bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc", TextCell "bip84/0/0"],
-            [TextCell "bip44", TextCell "to", TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "bip44/1/0"]
+            [TextCell "bip44", TextCell "change", TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "bip44/1/0"]
           ]
 
     -- The payment of portfolio0 goes to /0/4 of the bip44 account of

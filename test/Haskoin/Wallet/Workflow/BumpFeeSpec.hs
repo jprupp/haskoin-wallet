@@ -982,6 +982,19 @@ bumpFeeSpec = do
         (paidToOthers bumped, paidToWallet bumped, feeOf bumped)
           `shouldBe` (Map.fromList [(otherAddr 0, 73200)], Map.empty, 6800)
 
+    -- The same send-all to the first address of the portfolio, which it
+    -- spends from: 76600 at 10 satoshis a byte. That address is what the
+    -- transaction pays, and not its change. At 20 satoshis a byte it pays
+    -- the 3400 missing, and receives 73200.
+    it "is replaced the same way when it pays an address of the portfolio that it spends from" $
+      withChain (confirmedChain twoCoinsTx) $ \home _ -> do
+        synced home
+        nosig <- nosigOf =<< txOf =<< answer home ["preparesendall", textOf (externalAddr 0), "--fee-rate", "10"] []
+        stuck <- signAndSend home nosig
+        bumped <- txOf =<< answer home ["bumpfee", stuck, "--fee-rate", "20"] ["y"]
+        (paidToOthers bumped, paidToWallet bumped, feeOf bumped)
+          `shouldBe` (Map.empty, Map.fromList [(externalAddr 0, 73200)], 6800)
+
     it "names the recipient and what it would receive when it asks" $
       withChain (confirmedChain twoCoinsTx) $ \home _ -> do
         stuck <- sentAll home

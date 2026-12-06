@@ -782,11 +782,10 @@ data TxAddresses = TxAddresses
 -- What tells change from a payment is what tells it in the verbose view
 -- ('paidTo'). The change of a payment the portfolio makes is at a change
 -- address, or back to an address the payment spends from. Another
--- address of the portfolio it pays is paid, as a recipient. A payment
--- the portfolio receives has no change here, since the change of the
--- payer is nothing to the portfolio. A transaction between the addresses
--- of the portfolio has none either: no output of it is told to be the
--- change.
+-- address of the portfolio it pays is paid, as a recipient. A
+-- transaction between the addresses of the portfolio has its change by
+-- the same rule. A payment the portfolio receives has no change here,
+-- since the change of the payer is nothing to the portfolio.
 txAddresses :: TxInfo -> TxAddresses
 txAddresses info = TxAddresses (ranked (spentFrom info)) (ranked to) (ranked change)
   where

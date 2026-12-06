@@ -23,6 +23,11 @@ spec = do
 paying :: [(Address, MyOutputs)] -> TxSummary
 paying outputs = spendSummary {summaryMyOutputs = Map.fromList outputs}
 
+-- The transaction of internalSummary spends the coin at /0/0 and pays
+-- addresses of the portfolio alone. Each test gives it its outputs.
+moving :: [(Address, MyOutputs)] -> TxSummary
+moving outputs = internalSummary {summaryMyOutputs = Map.fromList outputs}
+
 changeSpec :: Spec
 changeSpec =
   describe "The change of a payment" $ do
@@ -57,10 +62,29 @@ changeSpec =
       changeOf paymentSummary {summaryMyOutputs = Map.fromList [(internalAddr 0, MyOutputs 50000 (legacyPath (Deriv :/ 1 :/ 0)) "")]}
         `shouldBe` Nothing
 
-    -- An existing choice: no output of a transaction between the
-    -- addresses of the portfolio is told to be the change
-    it "is none in a transaction between the addresses of the portfolio" $
-      changeOf internalSummary `shouldBe` Nothing
+    -- A move inside the portfolio is built as a payment is: /0/0 pays
+    -- 40000 to /0/1, which the user named, and 9000 of change to /1/0
+    it "is what a transaction between the addresses of the portfolio pays a change address, beside the address it pays" $
+      changeOf internalSummary `shouldBe` Just (internalAddr 0, legacyPath (Deriv :/ 1 :/ 0))
+
+    it "is what a transaction between the addresses of the portfolio sends back to an address it spends from" $
+      changeOf (moving [(externalAddr 1, MyOutputs 40000 (legacyPath (Deriv :/ 0 :/ 1)) ""), (externalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ 0 :/ 0)) "")])
+        `shouldBe` Just (externalAddr 0, legacyPath (Deriv :/ 0 :/ 0))
+
+    -- The user named both: a recipient, and --change-back
+    it "is none in a transaction between the addresses of the portfolio that pays two receiving addresses it does not spend from" $
+      changeOf (moving [(externalAddr 1, MyOutputs 40000 (legacyPath (Deriv :/ 0 :/ 1)) ""), (externalAddr 2, MyOutputs 9000 (legacyPath (Deriv :/ 0 :/ 2)) "")])
+        `shouldBe` Nothing
+
+    -- A transaction that moves all it spends to one address pays that
+    -- address: there is nothing it could be the change of
+    it "is none in a transaction between the addresses of the portfolio that has one output, even at a change address" $
+      changeOf (moving [(internalAddr 0, MyOutputs 49000 (legacyPath (Deriv :/ 1 :/ 0)) "")])
+        `shouldBe` Nothing
+
+    it "is none in a transaction between the addresses of the portfolio that has one output, back to the address it spends from" $
+      changeOf (moving [(externalAddr 0, MyOutputs 49000 (legacyPath (Deriv :/ 0 :/ 0)) "")])
+        `shouldBe` Nothing
 
 -- bumpfee leaves out the change that another transaction it replaces
 -- spends, and looks for the change among the other outputs
@@ -75,3 +99,10 @@ amongSpec =
 
     it "is none when none of them is given" $
       changeAmong spendSummary [] `shouldBe` Nothing
+
+    -- /0/0 moves all it holds back to /0/0: that address is what the
+    -- transaction pays, and a higher fee comes out of it as out of any
+    -- recipient
+    it "is none in a transaction that pays one address, even back to an address it spends from" $
+      changeAmong (moving [(externalAddr 0, MyOutputs 49000 (legacyPath (Deriv :/ 0 :/ 0)) "")]) [(externalAddr 0, legacyPath (Deriv :/ 0 :/ 0))]
+        `shouldBe` Nothing

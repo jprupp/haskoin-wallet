@@ -2471,9 +2471,10 @@ tableSpec = do
       renderedLines (txRowDoc (activePaths WithoutWallets) btc UnitBitcoin (txColumns UnitBitcoin 12) (Just 50000) (Just seenTimeInCet) info)
         `shouldBe` ["00000000 │ 14 Nov 2023 23:13 │ Incoming │    +0.00050000 btc │     0.00050000 btc │     3 │              │ at bip44/1/0 change address"]
 
-    -- /0/0 pays 40000 to /0/1 and 9000 to /1/0: the portfolio loses the fee
-    -- of 1000
-    it "gives the path of the address a transaction between addresses of the portfolio pays the most, and counts the others" $ do
+    -- /0/0 pays 40000 to /0/1 and 9000 of change to /1/0: the portfolio
+    -- loses the fee of 1000. The change is not an address paid, as in a
+    -- payment to another wallet.
+    it "gives the path of the address a transaction between addresses of the portfolio pays, and does not count its change" $ do
       let internal =
             spendSummary
               { summaryType = TxInternal,
@@ -2483,7 +2484,7 @@ tableSpec = do
               }
           info = TxInfo internal (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty
       renderedLines (txRowDoc (activePaths WithoutWallets) btc UnitBitcoin (txColumns UnitBitcoin 12) (Just 1208000) (Just seenTimeInCet) info)
-        `shouldBe` ["00000000 │ 14 Nov 2023 23:13 │ Internal │    -0.00001000 btc │     0.01208000 btc │     2 │              │ to bip44/0/1 and 1 more"]
+        `shouldBe` ["00000000 │ 14 Nov 2023 23:13 │ Internal │    -0.00001000 btc │     0.01208000 btc │     2 │              │ to bip44/0/1"]
 
     -- /0/0 pays 9000 to /0/1 and sends 40000 back to /1/0: the user named
     -- the receiving address, and the change is the larger of the two
@@ -2497,7 +2498,7 @@ tableSpec = do
               }
           info = TxInfo internal (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty
       renderedLines (txRowDoc (activePaths WithoutWallets) btc UnitBitcoin (txColumns UnitBitcoin 12) (Just 1208000) (Just seenTimeInCet) info)
-        `shouldBe` ["00000000 │ 14 Nov 2023 23:13 │ Internal │    -0.00001000 btc │     0.01208000 btc │     2 │              │ to bip44/0/1 and 1 more"]
+        `shouldBe` ["00000000 │ 14 Nov 2023 23:13 │ Internal │    -0.00001000 btc │     0.01208000 btc │     2 │              │ to bip44/0/1"]
 
     it "gives a long label of an address whole, after its path" $ do
       let longLabel = paymentSummary {summaryMyOutputs = Map.fromList [(externalAddr 0, MyOutputs 50000 (legacyPath (Deriv :/ 0 :/ 0)) "Deposit for the flat in Lyon, paid by bank and card, the rest in cash next month")]}
@@ -2933,6 +2934,16 @@ pendingTableSpec =
                      "00000000 │ portfolio0 │ btc     │ time unknown      │ Outgoing │    -0.00041000 btc │ not signed │    4.4 │              │ to 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU"
                    ]
 
+-- | A move inside the portfolio whose change is larger than what it
+-- pays: the coin of 50000 at bip44\/0\/0 pays 9000 to bip84\/0\/0,
+-- labelled "Cold storage", and sends 40000 to the change address
+-- bip44\/1\/0
+moveToCold :: TxSummary
+moveToCold =
+  internalSummary
+    { summaryMyOutputs = Map.fromList [(segwitExternalAddr 0, MyOutputs 9000 (segwitPath (Deriv :/ 0 :/ 0)) "Cold storage"), (internalAddr 0, MyOutputs 40000 (legacyPath (Deriv :/ 1 :/ 0)) "")]
+    }
+
 verboseSpec :: Spec
 verboseSpec =
   describe "The verbose view of a transaction" $ do
@@ -3216,8 +3227,26 @@ verboseSpec =
                      "             change address"
                    ]
 
+    -- A move to cold storage, labelled "move to cold": the coin of 50000
+    -- at bip44/0/0 pays 9000 to bip84/0/0, labelled "Cold storage", and
+    -- sends 40000 of change to bip44/1/0. 50000 - 9000 - 40000 = 1000 of
+    -- fee. The change is the larger output, and is still the change.
+    it "lists the change of a transaction between addresses of the portfolio under Change, and the address it pays under To" $ do
+      let info = txOnChain moveToCold 2 (Store.BlockRef 800001 1) 2 False "move to cold"
+      drop 6 (renderedLines (verboseTxDoc (activePaths WithoutWallets) btc UnitBitcoin [] Nothing (Just seenTimeInCet) info))
+        `shouldBe` [ "  From     : 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj          0.00050000 btc  bip44/0/0",
+                     "  To       : bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc  0.00009000 btc  bip84/0/0",
+                     "             \"Cold storage\"",
+                     "  Change   : 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn          0.00040000 btc  bip44/1/0"
+                   ]
+
+    it "names the address such a transaction pays on the second line of the compact view, and counts no other address for its change" $ do
+      let info = txOnChain moveToCold 2 (Store.BlockRef 800001 1) 2 False "move to cold"
+      (renderedLines (compactTxDoc (activePaths WithoutWallets) btc UnitBitcoin Nothing (Just 1208000) (Just seenTimeInCet) info) !! 1)
+        `shouldBe` "  balance 0.01208000 btc, to bip84/0/0 \"move to cold\""
+
     -- A transfer of the portfolio to its first change address, which the
-    -- compact view names as the address paid
+    -- compact view names as the address paid: its one output is no change
     it "marks a change address an internal transaction pays as one" $ do
       let toChange = spendSummary {summaryType = TxInternal, summaryOtherOutputs = Map.empty}
           info = TxInfo toChange (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty

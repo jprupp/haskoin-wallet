@@ -31,6 +31,13 @@
 -- Each still shows its address, its path and its amount. The rule is
 -- narrow on purpose: an output listed as a payment is one the user reads
 -- before signing, and an output listed as change is one the eye skips.
+--
+-- A transaction between the addresses of the portfolio follows the same
+-- rule ('changeOf'). hw builds a move to another account as it builds a
+-- payment, with a recipient and a change address, and the views said
+-- once that they could not tell the two outputs apart: they listed the
+-- change as an address paid, and named it first when it was the larger.
+-- The rule tells them apart as well as in a payment to another wallet.
 module Haskoin.Wallet.Tx.Change
   ( changeOf,
     changeAmong,
@@ -45,17 +52,17 @@ import Haskoin.Wallet.Database.Address (isIntPath)
 import Haskoin.Wallet.Database.TxInfo (MyOutputs (..), TxSummary (..), TxType (..))
 import Haskoin.Wallet.Keys (PoolPath (..))
 
--- | The change of a payment the portfolio makes, if it has any: its
+-- | The change of a transaction the portfolio makes, if it has any: its
 -- address and where that address is in the portfolio.
 --
--- Only a payment that leaves the portfolio has change here. A payment
--- the portfolio receives has the change of its payer, which is nothing
--- to the portfolio. A transaction between the addresses of the portfolio
--- has none either: every view lists all it pays as paid, and marks a
--- change address as one.
+-- A payment that leaves the portfolio and a transaction between the
+-- addresses of the portfolio have change here. A payment the portfolio
+-- receives has the change of its payer, which is nothing to the
+-- portfolio.
+--
 changeOf :: TxSummary -> Maybe (Address, PoolPath)
 changeOf summary
-  | summaryType summary == TxOutgoing =
+  | summaryType summary `elem` [TxOutgoing, TxInternal] =
       changeAmong summary [(addr, myOutputsPath paid) | (addr, paid) <- Map.assocs (summaryMyOutputs summary)]
   | otherwise = Nothing
 
@@ -66,6 +73,13 @@ changeOf summary
 -- An address that several outputs pay is never the change. The user
 -- asked for those outputs (--repeat-address), to have several coins at
 -- the address, and nothing tells which of them, if any, is the change.
+--
+-- A transaction that pays one address has no change, even when that
+-- address is a change address or one it spends from. Change is what is
+-- left of a payment, and such a transaction pays nothing else: it moves
+-- coins to that address, which every view names as the address paid. A
+-- view with a change and no address paid would say that the transaction
+-- did nothing, and bumpfee had no recipient to build a replacement for.
 --
 -- A transaction has one change output at most. When two outputs could be
 -- it, as when a payment pays an address it spends from and sends its
@@ -80,8 +94,11 @@ changeOf summary
 -- looks for the change among what a transaction pays that no other
 -- transaction it replaces spends.
 changeAmong :: TxSummary -> [(Address, PoolPath)] -> Maybe (Address, PoolPath)
-changeAmong summary outputs = listToMaybe (sortOn rank (filter mayBeChange outputs))
+changeAmong summary outputs
+  | paysOneAddress = Nothing
+  | otherwise = listToMaybe (sortOn rank (filter mayBeChange outputs))
   where
+    paysOneAddress = Map.size (summaryMyOutputs summary) + Map.size (summaryOtherOutputs summary) == 1
     onChangeChain = isIntPath . pathInAccount . snd
     spentFrom (addr, _) = addr `Map.member` summaryMyInputs summary
     paidSeveralTimes (addr, _) = addr `Map.member` summaryRepeatedOutputs summary

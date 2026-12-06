@@ -105,12 +105,17 @@ spentFrom info =
 -- before signing. Listed as change, it read as an address hw chose.
 -- Its path says that it is of the portfolio.
 --
+-- A transaction between the addresses of the portfolio has its change
+-- by the same rule, beside the addresses of the portfolio it pays. One
+-- that pays a single address has none ('changeOf'): a change address
+-- among the addresses paid is marked as one.
+--
 -- In a payment the portfolio receives, the outputs to others are the
--- change of the payer, left out once it is on the chain. Between the
--- addresses of the portfolio, no output is told to be the change: a
--- change address there is marked as one. An address of another portfolio
--- of the database is among those of others, since the payment leaves the
--- portfolio, and says where it is.
+-- change of the payer, left out once it is on the chain. No output to
+-- the portfolio is told to be the change: a change address there is
+-- marked as one. An address of another portfolio of the database is
+-- among those of others, since the payment leaves the portfolio, and
+-- says where it is.
 --
 -- A payment received that is in preparation ('txInPreparation') lists the
 -- outputs to others too, after those of the portfolio. hw cannot tell
@@ -125,7 +130,7 @@ paidTo info =
     TxIncoming
       | txInPreparation info -> (toWallet <> toOthers, [])
       | otherwise -> (toWallet, [])
-    TxInternal -> (toWallet <> toOthers, [])
+    TxInternal -> (paidInWallet <> toOthers, change)
     TxExternal -> (toOthers, [])
   where
     summary = txInfoSummary info

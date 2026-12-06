@@ -7534,6 +7534,11 @@ that the payment joined when you prepared it.
 >   an address in several outputs, the replacement keeps each of them with
 >   its amount, even at an address the payment spends from. None of them
 >   counts as change, so none pays the extra fee.
+> - **A transaction with one output has no change.** When a `sendall` moved
+>   coins to one address of the portfolio, that address is what the
+>   transaction pays, even when it is a change address or an address the
+>   transaction spends from. `bumpfee` treats it as any recipient: it offers
+>   to add a coin, or to take the extra fee from what the address receives.
 
 ### Transactions
 
@@ -7702,6 +7707,15 @@ A payment that the portfolio makes lists its change under `Change`, and every
 other address that it pays under `To`. An address of the portfolio can be
 among them, with its path, when you named it as a recipient: see
 [`preparetx`](#hw-preparetx).
+
+An `Internal` transaction follows the same rule. When you move funds from
+your `bip44` account to a `bip84` address, the address that you paid is under
+`To`. What goes to a change address, or back to an address that the
+transaction spends from, is under `Change`, even when it is the larger
+amount. The short views name the address that you paid, and do not count the
+change as one more address. A transaction that moves everything to one
+address has no change: that address is under `To`, also when it is a change
+address.
 
 The line below an address of the wallet gives the label and the tags of that
 address. For a change address, it says `change address` instead. An address of
@@ -7920,9 +7934,11 @@ hw txs --reverse                            # the oldest transaction first
 >   you received, the addresses under `From` belong to another wallet. The
 >   coins of that wallet do not concern yours, so `hw` shows none of their
 >   values, as on the screen.
-> - **A transaction between your own addresses fills no `Change` column.**
->   `hw` cannot tell which of its outputs is the change. The address it pays
->   the most is under `To`, and `Other addresses` counts the rest.
+> - **A transaction between your own addresses has its change in the `Change`
+>   columns,** as a payment to another wallet has, and as the screen lists
+>   it. The `To` columns name the address that you paid, even when the
+>   change is larger. A transaction that moves everything to one address
+>   fills the `To` columns and no `Change` column.
 > - **A block of Bitcoin Cash is sorted by transaction id.** It can put a
 >   payment before the one it spends from. `txs` lists such a payment right
 >   above the one it spends from, and moves no other, so the balance stays

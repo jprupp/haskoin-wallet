@@ -327,11 +327,11 @@ data Payee = Payee
 -- of the portfolio for a payment received or one between its addresses.
 -- None for a transaction that pays no address.
 --
--- Between the addresses of the portfolio, a receiving address comes
--- before a change address, whatever each is paid. The user named the
--- receiving address, and the change of such a payment is often the larger
--- of the two. Naming the change first told the user that the payment went
--- to a change address.
+-- Between the addresses of the portfolio, the change is not among the
+-- addresses paid ('paidTo'), although it is often the larger output.
+-- Of those left, a receiving address comes before a change address,
+-- whatever each is paid: a second change address is seldom the one
+-- the user meant to pay.
 --
 -- In a payment received, an address of the portfolio comes before any
 -- other, whatever each is paid. One in preparation lists the others too

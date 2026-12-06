@@ -869,18 +869,20 @@ layoutSpec =
         listed `shouldSatisfy` Text.isInfixOf "  15 Nov 2023 00:13     +0.00050000 btc  "
 
     -- Paying the second receiving address from the first leaves 27740 of
-    -- change at /1/0: both outputs are the wallet's, and neither can be told
-    -- to be the change of the payment. The one at a change address says so.
-    it "shows every output of a transaction between addresses of the wallet as sent to, none as change" $
+    -- change at /1/0: both outputs are the wallet's. The address the user
+    -- named is the one paid, and the new change address has the change,
+    -- as in a payment to another wallet.
+    it "shows the address a transaction between addresses of the wallet pays under To, and its change under Change" $
       withChain (confirmedChain twoAddressesTx) $ \home _ -> do
         synced home
         shown <- runOut <$> hw home ["preparetx", fixedTo (externalAddr 1) "0.0002", "--spend-from", textOf (externalAddr 0), "--fee-rate", "10"] []
         let firstLine = Text.takeWhile (/= '\n') shown
             (_, sent) = Text.breakOn "  To       : " shown
         firstLine `shouldSatisfy` Text.isInfixOf "  Internal  "
-        sent `shouldSatisfy` Text.isInfixOf "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg  0.00020000 btc  bip44/0/1\n"
-        sent `shouldSatisfy` Text.isInfixOf "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn  0.00027740 btc  bip44/1/0\n             change address\n"
-        shown `shouldNotSatisfy` Text.isInfixOf "  Change   : "
+        Text.takeWhile (/= '\n') <$> take 2 (Text.splitOn "\n" sent)
+          `shouldBe` [ "  To       : 1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg  0.00020000 btc  bip44/0/1",
+                       "  Change   : 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn  0.00027740 btc  bip44/1/0"
+                     ]
 
 {- Pending transactions -}
 
