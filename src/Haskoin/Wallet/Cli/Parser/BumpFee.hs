@@ -134,4 +134,4 @@ replacementFeeOption =
       <> long "fee-rate"
       <> metavar "RATE"
       <> completeWith ["low", "median", "high"]
-      <> help "The fee rate of the replacement: a number of satoshis per virtual byte, or low, median or high for the rates that recent blocks paid, which `fees` shows. It must be above the rate of the transaction it replaces. Without it, hw shows those rates and asks for a level or a number. hw asks you to confirm a rate above 100."
+      <> help "The fee rate of the replacement: a whole number of satoshis per virtual byte, or low, median or high for the rates that recent blocks paid, which `fees` shows. It must be above the rate of the transaction it replaces. Without it, hw shows those rates and asks for a level or a number. hw asks you to confirm a rate above 100."

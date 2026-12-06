@@ -601,6 +601,11 @@ spec = do
     it "follow a new chain with --new-chain and --full together" $
       parsedLine ["sync", "--network", "bch", "--full", "--new-chain"] `shouldBe` Right (CommandSync (Just bch) NewChain)
 
+  describe "The fee rate of a payment" $ do
+    it "is refused with a decimal, and the refusal says that a rate is a whole number" $
+      parsedLine ["preparetx", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU:0.001", "--fee-rate", "1.5"]
+        `shouldBe` Left "option --fee-rate: Give a whole number of satoshis per virtual byte, or low, median or high"
+
   describe "The options of send" $ do
     -- Every option of a payment but --coin, each with a value that is not
     -- its default. A coin is checked apart, by its text: a short id has

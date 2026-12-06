@@ -178,7 +178,7 @@ feesSpec =
         let file = home </> "unsigned.psbt"
         run <- hw home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--output", file] [""]
         run `shouldSatisfy` printed "low 9, median 12, high 118 sat/vB"
-        run `shouldSatisfy` printed "Which fee rate? Type low, median, high or a number of satoshis per virtual byte [median]"
+        run `shouldSatisfy` printed "Which fee rate? Type low, median, high or a whole number of satoshis per virtual byte [median]"
         (txSignDataFeeRate . txFileData <$> readTxFile file) `shouldReturn` Just 12
 
     it "are taken at the level typed" $
@@ -216,7 +216,7 @@ feesSpec =
         let file = home </> "replacement.json"
         run <- hw home ["bumpfee", stuck, "--output", file] [""]
         run `shouldSatisfy` printed "The transaction pays 10 satoshis per virtual byte: a replacement must pay at least 11"
-        run `shouldSatisfy` printed "Which fee rate? Type median, high or a number of satoshis per virtual byte [median]"
+        run `shouldSatisfy` printed "Which fee rate? Type median, high or a whole number of satoshis per virtual byte [median]"
         (txSignDataFeeRate . txFileData <$> readTxFile file) `shouldReturn` Just 12
 
     it "are offered to bumpfee beside a number, asked again when below what a replacement must pay" $
@@ -238,7 +238,7 @@ feesSpec =
         stuck <- txidOf =<< txOf =<< answer home ["broadcast", nosig, "--yes"] []
         let file = home </> "replacement.json"
         run <- hw home ["bumpfee", stuck, "--output", file] ["25"]
-        run `shouldSatisfy` printed "Which fee rate? Type a number of satoshis per virtual byte, at least 21:"
+        run `shouldSatisfy` printed "Which fee rate? Type a whole number of satoshis per virtual byte, at least 21:"
         (txSignDataFeeRate . txFileData <$> readTxFile file) `shouldReturn` Just 25
 
 {- Receiving -}

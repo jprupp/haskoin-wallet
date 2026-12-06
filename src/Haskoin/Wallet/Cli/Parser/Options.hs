@@ -461,7 +461,7 @@ coinOptionFields what =
     <> metavar "TXID:INDEX"
     <> help what
 
--- | The fee rate, when given: a number of satoshis per virtual byte, or a level
+-- | The fee rate, when given: a whole number of satoshis per virtual byte, or a level
 -- of the rates recent blocks paid
 feeOption :: Args (Maybe FeeRateChoice)
 feeOption =
@@ -470,7 +470,7 @@ feeOption =
       <> long "fee-rate"
       <> metavar "RATE"
       <> completeWith ["low", "median", "high"]
-      <> help "The fee rate: a number of satoshis per virtual byte, or low, median or high for the rates that recent blocks paid, which `fees` shows. Without it, hw shows those rates and asks for a level or a number, median by default. hw asks you to confirm a rate above 100."
+      <> help "The fee rate: a whole number of satoshis per virtual byte, or low, median or high for the rates that recent blocks paid, which `fees` shows. Without it, hw shows those rates and asks for a level or a number, median by default. hw asks you to confirm a rate above 100."
 
 -- | --recipients-pay, with the help given. preparetx and send take it for
 -- the fee of a payment, and bumpfee for what the change of a stuck one

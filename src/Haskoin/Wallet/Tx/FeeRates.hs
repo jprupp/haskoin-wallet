@@ -89,18 +89,23 @@ rateAt Low = (.rateLow)
 rateAt Median = (.rateMedian)
 rateAt High = (.rateHigh)
 
--- | How the fee rate of a transaction is chosen: a number of satoshis per
--- virtual byte, or a level of the rates recent blocks paid
+-- | How the fee rate of a transaction is chosen: a whole number of
+-- satoshis per virtual byte, or a level of the rates recent blocks paid.
+--
+-- A rate asked for has no decimal: 1.5 is refused. The builders, the
+-- file of a transaction and the rates of fees all count in whole
+-- satoshis per virtual byte. Every text that asks for a rate says "a
+-- whole number", since "a number" reads as taking 1.5.
 data FeeRateChoice = FeeRateOf !Natural | FeeLevelOf !FeeLevel
   deriving (Eq, Show)
 
 -- | A fee rate choice as the command line gives it: a level by its name, or
--- a number of satoshis per virtual byte
+-- a whole number of satoshis per virtual byte
 readFeeRateChoice :: String -> Either String FeeRateChoice
 readFeeRateChoice text =
   case [level | level <- [minBound .. maxBound], levelName level == Text.pack text] of
     level : _ -> Right (FeeLevelOf level)
-    [] -> maybe (Left "Give a number of satoshis per virtual byte, or low, median or high") (Right . FeeRateOf) (readNatural (Text.pack text))
+    [] -> maybe (Left ("Give " <> aNumber <> ", or low, median or high")) (Right . FeeRateOf) (readNatural (Text.pack text))
 
 {- The question -}
 
@@ -155,9 +160,10 @@ feeRateAnswer lowest rates typed
       Just level -> "Type " <> intercalate ", " (map levelString offered <> [aNumber]) <> ", or nothing for " <> levelString level
       Nothing -> "Type " <> aNumber <> ", at least " <> show lowest
 
--- | What the fee rate question calls a rate typed as a number
+-- | What hw calls a rate given as a number, in the refusal of --fee-rate
+-- and in the fee rate question
 aNumber :: String
-aNumber = "a number of satoshis per virtual byte"
+aNumber = "a whole number of satoshis per virtual byte"
 
 -- | The name of a level, as a question shows it
 levelString :: FeeLevel -> String

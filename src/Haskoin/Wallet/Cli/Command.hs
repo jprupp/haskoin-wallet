@@ -928,7 +928,7 @@ data PrepareTx = PrepareTx
     repeatAddress :: !Bool,
     -- | The network of the payment, which the active portfolio pays from
     network :: !(Maybe Network),
-    -- | The fee rate: a number of satoshis per virtual byte or a level of the
+    -- | The fee rate: a whole number of satoshis per virtual byte or a level of the
     -- rates recent blocks paid, or none to ask the user from those rates
     feeRate :: !(Maybe FeeRateChoice),
     feePayer :: !FeePayer,
@@ -1009,7 +1009,7 @@ data PrepareSendAll = PrepareSendAll
     repeatAddress :: !Bool,
     -- | The network of the payment, which the active portfolio pays from
     network :: !(Maybe Network),
-    -- | The fee rate: a number of satoshis per virtual byte or a level of the
+    -- | The fee rate: a whole number of satoshis per virtual byte or a level of the
     -- rates recent blocks paid, or none to ask the user from those rates
     feeRate :: !(Maybe FeeRateChoice),
     -- | A filter of coin control: the confirmations a coin needs to be

@@ -114,11 +114,14 @@ choiceSpec = do
       readFeeRateChoice "median" `shouldBe` Right (FeeLevelOf Median)
       readFeeRateChoice "high" `shouldBe` Right (FeeLevelOf High)
 
-    it "is a number of satoshis per virtual byte" $
+    it "is a whole number of satoshis per virtual byte" $
       readFeeRateChoice "7" `shouldBe` Right (FeeRateOf 7)
 
+    it "is not a number with a decimal, and the refusal says that a rate is a whole number" $
+      readFeeRateChoice "1.5" `shouldBe` Left "Give a whole number of satoshis per virtual byte, or low, median or high"
+
     it "is nothing else" $
-      readFeeRateChoice "fast" `shouldBe` Left "Give a number of satoshis per virtual byte, or low, median or high"
+      readFeeRateChoice "fast" `shouldBe` Left "Give a whole number of satoshis per virtual byte, or low, median or high"
 
   describe "A fee rate in words" $ do
     it "says satoshi in the singular for a rate of 1" $
@@ -136,25 +139,25 @@ questionSpec = do
   let rates = FeeRates 9 12 118 800000 800001 seenTime
   describe "The question of the fee rate" $ do
     it "offers every level and a number, the median by default" $
-      feeRateQuestion 1 rates `shouldBe` "Which fee rate? Type low, median, high or a number of satoshis per virtual byte [median] "
+      feeRateQuestion 1 rates `shouldBe` "Which fee rate? Type low, median, high or a whole number of satoshis per virtual byte [median] "
 
     -- 9 is below 11
     it "offers only the levels at or above the lowest rate" $
-      feeRateQuestion 11 rates `shouldBe` "Which fee rate? Type median, high or a number of satoshis per virtual byte [median] "
+      feeRateQuestion 11 rates `shouldBe` "Which fee rate? Type median, high or a whole number of satoshis per virtual byte [median] "
 
     -- 9 and 12 are below 13
     it "takes the lowest level offered as the default when the median is too low" $
-      feeRateQuestion 13 rates `shouldBe` "Which fee rate? Type high or a number of satoshis per virtual byte [high] "
+      feeRateQuestion 13 rates `shouldBe` "Which fee rate? Type high or a whole number of satoshis per virtual byte [high] "
 
     -- 118 is below 119
     it "asks for a number alone, without a default, when every level is too low" $
-      feeRateQuestion 119 rates `shouldBe` "Which fee rate? Type a number of satoshis per virtual byte, at least 119: "
+      feeRateQuestion 119 rates `shouldBe` "Which fee rate? Type a whole number of satoshis per virtual byte, at least 119: "
 
   describe "An answer to the question of the fee rate" $ do
     it "takes a level by its name" $
       feeRateAnswer 1 rates "high" `shouldBe` Right 118
 
-    it "takes a number of satoshis per virtual byte" $
+    it "takes a whole number of satoshis per virtual byte" $
       feeRateAnswer 11 rates "15" `shouldBe` Right 15
 
     it "takes the median when empty" $
@@ -178,10 +181,13 @@ questionSpec = do
       feeRateAnswer 11 rates "low" `shouldBe` Left "The low rate is 9 satoshis per virtual byte, and the fee rate must be at least 11"
 
     it "tells what to type when the answer is neither a level nor a number" $
-      feeRateAnswer 11 rates "fast" `shouldBe` Left "Type median, high, a number of satoshis per virtual byte, or nothing for median"
+      feeRateAnswer 11 rates "fast" `shouldBe` Left "Type median, high, a whole number of satoshis per virtual byte, or nothing for median"
+
+    it "tells that a rate is a whole number when the answer has a decimal" $
+      feeRateAnswer 1 rates "1.5" `shouldBe` Left "Type low, median, high, a whole number of satoshis per virtual byte, or nothing for median"
 
     it "refuses an empty answer when every level is too low" $
-      feeRateAnswer 119 rates "" `shouldBe` Left "Type a number of satoshis per virtual byte, at least 119"
+      feeRateAnswer 119 rates "" `shouldBe` Left "Type a whole number of satoshis per virtual byte, at least 119"
 
 -- | How long ago a block was mined, in words
 agoSpec :: Spec

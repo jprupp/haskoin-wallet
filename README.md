@@ -6280,7 +6280,8 @@ a quarter of a byte. The sizes that `hw` shows are in virtual bytes as well.
 
 The commands that take `--fee-rate` show the same rates and ask for one when
 you give none. Answer with a level, `low`, `median` or `high`, or with a
-number of satoshis per virtual byte.
+whole number of satoshis per virtual byte. A rate has no decimal: `hw`
+refuses `1.5`, and the lowest rate is 1.
 
 ```console
 hw fees
@@ -6614,7 +6615,7 @@ control, below, explains both.
 | Option | What it does |
 |---|---|
 | `--network NET` | Names the network of the payment. Without it, the network is that of the coins chosen with `--coin`, `--spend-from` or `--spend-from-tag`, or else the default network. With those options, you need it only to tell apart the test networks, which share their keys. |
-| `--fee-rate RATE` | Sets the fee rate: a number of satoshis per virtual byte, or `low`, `median` or `high`. Without it, `hw` shows [the rates](#hw-fees) and asks. |
+| `--fee-rate RATE` | Sets the fee rate: a whole number of satoshis per virtual byte, or `low`, `median` or `high`. Without it, `hw` shows [the rates](#hw-fees) and asks. |
 | `--recipients-pay` | Makes the recipients pay the fee. `hw` takes it out of the amounts paid, in equal shares. A recipient whose share is more than its amount is refused, by that amount. |
 | `--repeat-address` | Pays an address in several outputs, each a coin of its own: an address given more than once, or one that also takes the change. Without it, `hw` refuses such a payment. |
 | `--min-conf N` | Filter: spends only the coins that have at least N confirmations, among every coin or among the chosen coins. The default is 0. |
