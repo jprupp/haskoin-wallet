@@ -16,7 +16,7 @@ import Control.Monad.Except (ExceptT (..), runExceptT)
 import Data.String.Conversions (cs)
 import Data.Foldable (forM_)
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.Maybe (isNothing)
+import Data.Maybe (isNothing, maybeToList)
 import qualified Data.ByteString.Char8 as C8
 import GHC.IO.Encoding (setFileSystemEncoding, setLocaleEncoding, utf8)
 import Haskoin.Wallet.Commands (answerWalletNaming, commandListing, commandResponse, journalBeforeCommand, keptTagsOfListing, listingTagWidths, listingWalletNaming, refusedNetwork, runsOnDamagedDatabase)
@@ -31,22 +31,22 @@ import Haskoin.Wallet.Cli.Listing (ChunkAt (..), KeptTags, Sections, configListi
 import Haskoin.Wallet.Cli.Pager (Paged (..), Shown (..), pagerCommand, tableShown, withPager)
 import Haskoin.Wallet.Database.Migration (Hooks (..), checkDatabaseFile, migrateDB)
 import Haskoin.Wallet.Database.Backup (backupDatabase, migrationBackupDirectory)
-import Haskoin.Wallet.Cli.Command (addressCodeOf, csvFileOf, txShownOf, viewOf, wordsLayoutOf, wrapsLines)
+import Haskoin.Wallet.Cli.Command (addressCodeOf, csvFileOf, namesFirstStep, txShownOf, viewOf, wordsLayoutOf, wrapsLines)
 import Haskoin.Wallet.Cli.Parser (GlobalOptions (..), generalOptionsAlone, parserMain)
 import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Cli.Prompt (forgetTypedSecrets)
 import Haskoin.Wallet.Cli.PrettyPrinter (prettyPrinter)
-import Haskoin.Wallet.Cli.PrettyPrinter.Listing (chunkOfSections, keptTagsDoc, sectionsPrinter, tableHead)
+import Haskoin.Wallet.Cli.PrettyPrinter.Listing (chunkOfSections, firstStepDoc, keptTagsDoc, sectionsPrinter, tableHead)
 import Haskoin.Wallet.Cli.PrettyPrinter.NextSteps (printNextSteps)
 import Haskoin.Wallet.Cli.Response (Response (..), responseFailed)
 import Haskoin.Wallet.Cli.Setup (needsSetup, setupMain)
-import Haskoin.Wallet.Cli.Style (renderWithin)
+import Haskoin.Wallet.Cli.Style (Style, renderWithin)
 import Haskoin.Wallet.Cli.Wrap (dieWith, screenWidthOf, warn)
 import Haskoin.Wallet.Util (encodeJsonPretty)
 import qualified System.Console.Terminal.Size as Terminal
 import System.Environment (getArgs)
 import System.Exit (exitFailure, exitSuccess)
-import Prettyprinter (vcat)
+import Prettyprinter (Doc, vcat)
 import System.IO (stdout)
 import System.Posix.Signals (Handler (..), Signal, installHandler, raiseSignal, sigHUP, sigTERM)
 
@@ -171,7 +171,8 @@ runCommand = do
       case kept of
         Left refusal -> answer (ResponseError (cs refusal))
         Right keptM -> do
-          failure <- printListing cfg pager choice view naming tagsWide (wrapsLines view) keptM listing
+          let firstStep = if namesFirstStep cmd then firstStepDoc else const Nothing
+          failure <- printListing cfg pager choice view naming tagsWide (wrapsLines view) keptM firstStep listing
           forM_ failure $ \refusal -> answer (ResponseError (cs refusal))
     _ -> answer =<< commandResponse cfg choice cmd
 
@@ -195,8 +196,12 @@ runCommand = do
 -- names them ('keptTagsDoc'), above its first chunk, so that the reader
 -- knows rows are left out. That line is then the first one, not the
 -- title of a table, so the pager keeps no line on the screen.
-printListing :: Config -> Maybe String -> UnitChoice -> View -> WalletNaming -> TagWidths -> Bool -> Maybe KeptTags -> ExceptT String (DB IO) Sections -> IO (Maybe String)
-printListing cfg pager choice view naming tagsWide wraps keptM listing = do
+--
+-- Below a chunk comes what the function given says of its answer, if
+-- anything: how to get the first row of a listing that has none, for a
+-- command line that narrows the listing in no way ('namesFirstStep').
+printListing :: Config -> Maybe String -> UnitChoice -> View -> WalletNaming -> TagWidths -> Bool -> Maybe KeptTags -> (Response -> Maybe (Doc Style)) -> ExceptT String (DB IO) Sections -> IO (Maybe String)
+printListing cfg pager choice view naming tagsWide wraps keptM firstStep listing = do
   screenRows <- fmap Terminal.height <$> Terminal.size
   -- The width the pager prints on: the title of balances takes more
   -- lines on a narrow screen
@@ -213,10 +218,10 @@ printListing cfg pager choice view naming tagsWide wraps keptM listing = do
     streamed <- streamListing cfg listing $ \at answer -> do
       sections <- sectionsPrinter choice view naming tagsWide answer
       when (chunkFirst at && isNothing keptM) $ writeIORef headLines (linesOf <$> (tableHead view at =<< sections))
-      let doc = chunkOfSections at answer sections
-      write $ case keptM of
-        Just kept | chunkFirst at -> vcat [keptTagsDoc kept, doc]
-        _ -> doc
+      write . vcat $
+        [keptTagsDoc kept | Just kept <- [keptM], chunkFirst at]
+          <> [chunkOfSections at answer sections]
+          <> maybeToList (firstStep answer)
     return (either Just (const Nothing) streamed)
 
 -- | Stop a command that hw refuses once its command line is read, before

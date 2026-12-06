@@ -3852,6 +3852,30 @@ addressSpec =
         runOut run `shouldSatisfy` Text.isInfixOf ("/0/1  " <> externalAddrsText !! 1)
         runOut run `shouldSatisfy` Text.isInfixOf ("/0/0  " <> externalAddrsText !! 0)
 
+    it "are none in a new portfolio, and hw addresses then says how to get the first one" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        (Text.lines . runOut <$> hw home ["addresses"] [])
+          `shouldReturn` [ "There are no addresses to display",
+                           "To get the first address of the portfolio, run: hw receive"
+                         ]
+
+    -- receive gave out an address of the bip44 account: the portfolio
+    -- has an address, and none of the type asked for
+    it "are none to display, and hw addresses says no more, when --type leaves none" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        (Text.lines . runOut <$> hw home ["addresses", "--type", "bip84"] [])
+          `shouldReturn` ["There are no addresses to display"]
+
+    -- receive gives out no change address: a payment makes the first one
+    it "are none to display on the change chain of a new portfolio, and hw addresses --change says no more" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        (Text.lines . runOut <$> hw home ["addresses", "--change"] [])
+          `shouldReturn` ["There are no addresses to display"]
+
     -- Narrowed to one account, the listing still starts with the line
     -- that names where it is, then a blank line
     it "are listed by hw addresses of one account in two lines each, a blank line between them, under the title of the account" $

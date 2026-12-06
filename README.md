@@ -5496,6 +5496,19 @@ type: the `bip44` addresses on `btc`, then the `bip84` ones, then those on
 network and the type. A section in which the portfolio has no address is left
 out. `--network` and `--type` show one network or one type only.
 
+A new portfolio has no address yet, and `hw addresses` then says how to get
+the first one:
+
+```console
+$ hw addresses
+There are no addresses to display
+To get the first address of the portfolio, run: hw receive
+```
+
+The second line is for the plain `hw addresses` alone. With `--network`,
+`--type`, `--change`, `--tag`, `--untagged` or `--after`, a listing that shows
+no address prints the first line only.
+
 In each section, the newest address comes first. `--reverse` lists each
 section from its first address instead. Each address takes two lines. The
 first line gives its path, such as `bip44/0/0`, which starts with the type of
@@ -8891,6 +8904,11 @@ $ hw contacts
 There are no contacts to display
 To add an address of somebody else to the address book, run: hw newcontact ADDRESS LABEL
 ```
+
+The second line is for the plain `hw contacts` alone. With `--network`,
+`--tag`, `--untagged` or `--after`, a listing that shows no contact prints the
+first line only: the address book may hold contacts that the options leave
+out.
 
 > **Good to know**
 >

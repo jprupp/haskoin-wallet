@@ -519,6 +519,33 @@ listingSpec =
                        "To add an address of somebody else to the address book, run: hw newcontact ADDRESS LABEL"
                      ]
 
+    -- The three contacts are on btc: the address book is not empty
+    it "says that there are no contacts to display, and not how to add one, when --network leaves none" $
+      withHome $ \home -> do
+        threeContacts home
+        (Text.lines . runOut <$> hw home ["contacts", "--network", "bch"] [])
+          `shouldReturn` ["There are no contacts to display"]
+
+    -- Two contacts on btc have the tag friends, and none on bch
+    it "says the same under the line of the tags kept, when the tags leave none" $
+      withHome $ \home -> do
+        threeContacts home
+        (Text.lines . runOut <$> hw home ["contacts", "--network", "bch", "--tag", "friends"] [])
+          `shouldReturn` ["Contacts tagged friends", "", "There are no contacts to display"]
+
+    it "says the same after the last contact of the listing, with --after" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", landlord, "Landlord"] []
+        (Text.lines . runOut <$> hw home ["contacts", "--after", landlord] [])
+          `shouldReturn` ["There are no contacts to display"]
+
+    -- The command line narrows the listing: hw does not look whether the
+    -- address book holds a contact elsewhere
+    it "says the same of an empty address book when the command line narrows the listing" $
+      withHome $ \home ->
+        (Text.lines . runOut <$> hw home ["contacts", "--network", "btc"] [])
+          `shouldReturn` ["There are no contacts to display"]
+
 {- A contact the wallet holds -}
 
 -- | A home whose wallet came to hold the address of a contact. The user

@@ -7,8 +7,7 @@
 -- that the wallet holds the address of, as sync and the answer of an
 -- address name them.
 module Haskoin.Wallet.Cli.PrettyPrinter.Contact
-  ( noContacts,
-    listedContactDoc,
+  ( listedContactDoc,
     compactContactDoc,
     verboseContactDoc,
     contactAnswerDoc,
@@ -25,7 +24,6 @@ import qualified Data.Text as Text
 import Data.Time (ZonedTime, utcToLocalZonedTime)
 import Haskoin
 import Haskoin.Wallet.Cli.PrettyPrinter.Base (columns, counted, endingWith, field, flow, labelWord, prose, secondText, sentence, styled, tagMarks, text, wordsIn, wordsOf)
-import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (hwLine, metavarWord)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (portfolioWords)
 import Haskoin.Wallet.Cli.PrettyPrinter.Table (Column (..), Side (..), column, tableLine, tagsCell, tagsColumn, widestCell)
 import Haskoin.Wallet.Cli.Style
@@ -48,16 +46,6 @@ import Prettyprinter (Doc, annotate, hsep, indent, pretty, punctuate, vcat, (<+>
 -- The address is not underlined here, as it is in a transaction: in the
 -- address book every address is a contact, and the underline would tell
 -- nothing.
-
--- | What contacts says when it has no contact to list, with the command
--- that adds one: the address book is empty until the user fills it, and
--- nothing else in hw leads to newcontact
-noContacts :: Doc Style
-noContacts =
-  vcat
-    [ "There are no contacts to display",
-      flow (wordsOf "To add an address of somebody else to the address book, run:" <> [hwLine "newcontact" [metavarWord "ADDRESS", metavarWord "LABEL"]])
-    ]
 
 -- | The address of a contact in groups of four ('inFours'), as the
 -- compact and the verbose views write it. On a screen too narrow for

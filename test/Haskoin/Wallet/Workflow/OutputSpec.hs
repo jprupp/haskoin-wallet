@@ -1605,6 +1605,13 @@ balancesListSpec =
         synced home
         (Text.lines . runOut <$> hw home ["balances"] []) `shouldReturn` ["There are no addresses with coins to display"]
 
+    -- The first coin takes an address, a payment and a sync: no one
+    -- command brings it, so balances names none
+    it "are none in a portfolio that gave out no address, which balances says without a next step" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        (Text.lines . runOut <$> hw home ["balances"] []) `shouldReturn` ["There are no addresses with coins to display"]
+
 {- Sections -}
 
 -- | The lines of a listing that are the titles of its sections: those

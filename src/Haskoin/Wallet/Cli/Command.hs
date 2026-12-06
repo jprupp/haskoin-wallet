@@ -20,7 +20,7 @@ module Haskoin.Wallet.Cli.Command where
 import Control.Applicative (Alternative (..))
 import Data.Char (isDigit, toLower)
 import Data.List (find, stripPrefix)
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import Data.Time (Day)
@@ -30,7 +30,7 @@ import Haskoin.Wallet.Amounts (AmountUnit)
 import Haskoin.Wallet.Cli.Listing (ListingOrder (..), Paging (..))
 import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Database.Address (AddrType, AddressNamed, readAddressNamed, readTypedChainPath)
-import Haskoin.Wallet.Database.Tag (TagFilter (..), TxTagFilter (..))
+import Haskoin.Wallet.Database.Tag (TagFilter (..), TxTagFilter (..), isTagFiltered)
 import Haskoin.Wallet.Keys (AccountKind (..), KeySource (..))
 import Haskoin.Wallet.Report.Price (Price)
 import Haskoin.Wallet.ShortId (CoinRef (..), HashRef (..), readHashRef)
@@ -290,6 +290,31 @@ csvFileOf :: Command -> Maybe FilePath
 csvFileOf cmd = case listingOutputOf cmd of
   Just (CsvFile file) -> Just file
   _ -> Nothing
+
+-- | Whether a listing that has no row says how to get the first one
+-- ('Haskoin.Wallet.Cli.PrettyPrinter.Listing.firstStepDoc'): contacts and
+-- addresses, asked with no --network, no --type, no filter of tags and
+-- no row to start after. Such a listing has no row only when nothing is
+-- there to list yet: an empty address book, a portfolio that gave out no
+-- address.
+--
+-- A listing that the command line narrows may have no row while rows
+-- are there, so it says only that it has none: "how to add a contact"
+-- under contacts --tag kyc would say that the address book is empty.
+-- The rule reads the command line alone. hw does not look in the
+-- database whether a narrowed listing has rows elsewhere.
+--
+-- The change addresses say no more either: receive gives out none, and
+-- a payment makes the first one. Nor do the other listings: the first
+-- coin or transaction takes a payment and a sync, not one command.
+namesFirstStep :: Command -> Bool
+namesFirstStep = \case
+  CommandAddresses (Target Nothing Nothing) False kept _ paging -> everyRow kept paging
+  CommandContacts Nothing kept _ paging -> everyRow kept paging
+  _ -> False
+  where
+    everyRow :: TagFilter -> Paging Text -> Bool
+    everyRow kept paging = not (isTagFiltered kept) && isNothing paging.pagingAfter
 
 -- | The network the --network of the command names, when it has the
 -- option and the user gave it. Every command but setconfig is refused a

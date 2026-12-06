@@ -20,6 +20,7 @@ module Haskoin.Wallet.Cli.PrettyPrinter.Listing
     chunkDoc,
     chunkOfSections,
     tableHead,
+    firstStepDoc,
   )
 where
 
@@ -32,9 +33,10 @@ import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.Listing (ChunkAt (..), KeptTags (..), keptTagsWords)
 import Haskoin.Wallet.Cli.PrettyPrinter.Address (addressRowDoc, addressTableColumns, balanceRowDoc, balanceTableColumns, listedAddressDoc, listedBalanceDoc)
 import Haskoin.Wallet.Cli.PrettyPrinter.Balance (balanceFigures, notSyncedWords)
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (columns, commaList, flow, prose, tagWord, text)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (columns, commaList, flow, prose, tagWord, text, wordsOf)
+import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (hwLine, metavarWord)
 import Haskoin.Wallet.Cli.PrettyPrinter.Coin (coinRowDoc, coinTableColumns, listedCoinDoc)
-import Haskoin.Wallet.Cli.PrettyPrinter.Contact (contactRowDoc, contactTableColumns, listedContactDoc, noContacts)
+import Haskoin.Wallet.Cli.PrettyPrinter.Contact (contactRowDoc, contactTableColumns, listedContactDoc)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (accountRefLine, activePaths, listedPaths, placeLine)
 import Haskoin.Wallet.Cli.PrettyPrinter.Portfolio (listedWalletDocs, portfolioRowDocs, portfolioTableColumns)
 import Haskoin.Wallet.Cli.PrettyPrinter.Table (tableHeader)
@@ -186,7 +188,7 @@ sectionsPrinter choice view naming tagsWide = \case
   -- The contacts of each network are read whole, so the columns of a
   -- table fit the widest cell of its section
   ResponseContacts groups ->
-    sections noContacts groups $ \none (net, contacts) -> do
+    sections (text "There are no contacts to display") groups $ \none (net, contacts) -> do
       let headed = contactTableColumns tagsWide.contactTagsWidth (fst <$> contacts)
           title = [text net.name]
       if view == Table
@@ -311,3 +313,25 @@ tableHead :: View -> ChunkAt -> [Rows] -> Maybe (Doc Style)
 tableHead view at sections = case filter (not . null . rowsDocs) sections of
   [rows] | view == Table, not (chunkAmongSeveral at), not (null (rowsHeader rows)) -> Just (vcat (rowsTitle rows <> rowsHeader rows))
   _ -> Nothing
+
+-- | What a listing without any row says below that, when nothing is
+-- there to list yet: the command that brings the first row. An address
+-- book is empty until the user fills it, and nothing else in hw leads to
+-- newcontact. A portfolio has no address until receive gives one out.
+--
+-- None for balances, coins and txs: their first row takes an address, a
+-- payment and a sync, not one command. None for a listing that has a
+-- row.
+--
+-- Only a listing that the command line narrows in no way says it
+-- ('Haskoin.Wallet.Cli.Command.namesFirstStep'). A filter, --network or
+-- a row to start after may leave no row of an address book that has
+-- contacts, and "how to add a contact" would then say that it is empty.
+-- The caller knows the command line, which the answer does not carry.
+firstStepDoc :: Response -> Maybe (Doc Style)
+firstStepDoc = \case
+  ResponseContacts [] -> Just (toRun "To add an address of somebody else to the address book, run:" (hwLine "newcontact" [metavarWord "ADDRESS", metavarWord "LABEL"]))
+  ResponseAddresses [] -> Just (toRun "To get the first address of the portfolio, run:" (hwLine "receive" []))
+  _ -> Nothing
+  where
+    toRun said commandLine = flow (wordsOf said <> [commandLine])

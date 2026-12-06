@@ -4504,12 +4504,23 @@ addressBookSpec = do
                          "    now bip44/0/0 of portfolio0: delete the contact"
                        ]
 
-  describe "The listing of the address book" $ do
-    it "says how to add a contact when it has none to show" $
-      renderedLines noContacts
-        `shouldBe` [ "There are no contacts to display",
-                     "To add an address of somebody else to the address book, run: hw newcontact ADDRESS LABEL"
-                   ]
+  describe "What a listing without a row says next, when nothing is there to list yet" $ do
+    it "is how to add a contact, for the address book" $
+      (renderedLines <$> firstStepDoc (ResponseContacts []))
+        `shouldBe` Just ["To add an address of somebody else to the address book, run: hw newcontact ADDRESS LABEL"]
+
+    it "is how to get the first address, for the addresses of a portfolio" $
+      (renderedLines <$> firstStepDoc (ResponseAddresses []))
+        `shouldBe` Just ["To get the first address of the portfolio, run: hw receive"]
+
+    -- The first coin takes an address, a payment and a sync
+    it "is nothing for balances, coins and txs, whose first row no one command brings" $
+      map (fmap renderedLines . firstStepDoc) [ResponseBalances [], ResponseCoins [], ResponseTxs []]
+        `shouldBe` [Nothing, Nothing, Nothing]
+
+    it "is nothing for a listing that has a row" $
+      (renderedLines <$> firstStepDoc (ResponseAddresses [mainGroup [(paidAddressRow, Holds (CoinTotals 50000 50000), [])]]))
+        `shouldBe` Nothing
 
   describe "A tag that locks its coins, as tags and renametag show it" $ do
     it "says so after what has it, on its line of tags" $
@@ -4684,7 +4695,7 @@ screenFixtures =
     ("quiet syncs", syncResultsPrinter WithWallets (DefaultUnit UnitBitcoin) [quietSync, quietOn mainPortfolioRef bch, quietOn otherRef btc]),
     ("sync", syncResultsPrinter WithWallets (DefaultUnit UnitBitcoin) [quietSync {syncResTxUpdates = 2, syncResCoinUpdates = 3}]),
     ("held contacts", heldContactsDoc WithoutWallets [(btc, [(Contact "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4" "Alice" [plainTag kycTag, plainTag rentTag] seenTime, Holder (PortfolioRef 0 1) (PoolPath Bip84 (Deriv :/ 0 :/ 3)))])]),
-    ("no contacts", noContacts)
+    ("first contact", maybe mempty id (firstStepDoc (ResponseContacts [])))
   ]
   where
     unitB = DefaultUnit UnitBitcoin
