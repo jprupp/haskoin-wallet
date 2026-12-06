@@ -68,17 +68,17 @@ spec = do
   poolOfTxSpec
 
 -- | Nothing before sending: the transaction goes on, as with broadcast --yes
-withoutAsking :: (Monad m) => Network -> Maybe Place -> TxInfo -> ExceptT String m ()
-withoutAsking _ _ _ = return ()
+withoutAsking :: (Monad m) => Network -> Maybe Place -> TxInfo -> ExceptT String m (String -> String)
+withoutAsking _ _ _ = return id
 
 -- | A step before sending that refuses, as the user who answers no
-refusing :: (Monad m) => Network -> Maybe Place -> TxInfo -> ExceptT String m ()
+refusing :: (Monad m) => Network -> Maybe Place -> TxInfo -> ExceptT String m (String -> String)
 refusing _ _ _ = throwError "The transaction was not sent"
 
 -- | A step before sending that notes the network and the flags of the
 -- transaction it is given, then lets it go
-noting :: (MonadIO m) => IORef [(String, Maybe (TxHash, Bool, Bool, Bool))] -> Network -> Maybe Place -> TxInfo -> ExceptT String m ()
-noting seen net _ info = liftIO $ modifyIORef seen (<> [(net.name, pendingFlags info)])
+noting :: (MonadIO m) => IORef [(String, Maybe (TxHash, Bool, Bool, Bool))] -> Network -> Maybe Place -> TxInfo -> ExceptT String m (String -> String)
+noting seen net _ info = id <$ liftIO (modifyIORef seen (<> [(net.name, pendingFlags info)]))
 
 -- | A store that knows the transaction of the signing data, in its mempool
 storeKnowing :: TxSignData -> FakeStore
@@ -1014,12 +1014,13 @@ sendingSpec =
         liftIO $ pendingFlags sent `shouldBe` Just ((pendingHash, True, True, False))
         -- The raw transaction is stored once, next to the parent of its coin
         lift (P.count ([] :: [P.Filter DBRawTx])) `dbShouldBeE` 2
+    -- What the wallet keeps of the transaction is for the command to say
     it "records nothing when the store does not see it, and says so" $
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         (pendingHash, _) <- signedPending cfg accId
         lift $
-          dbShouldFailWith "The transaction was handed to the network but the store has not seen it after 10 seconds. It stays signed and not online: run broadcast again later" $
+          dbShouldFailWith "The transaction was handed to the network but the store has not seen it after 10 seconds" $
             sendPending (const (toStore emptyStore)) withoutAsking pendingHash
         ((pendingFlags <$>) <$> pendingOf accId Nothing Nothing)
           `dbShouldBeE` [Just ((pendingHash, True, False, False))]
@@ -1034,6 +1035,22 @@ sendingSpec =
         liftIO $ readIORef published `shouldReturn` []
         ((pendingFlags <$>) <$> pendingOf accId Nothing Nothing)
           `dbShouldBeE` [Just ((pendingHash, True, False, False))]
+    -- The step before the sending gives what a failure after it adds
+    it "adds to a failure of the sending itself what the step before the sending gave" $
+      inDatabaseE $ do
+        (accId, _) <- testNewAcc
+        (pendingHash, _) <- signedPending cfg accId
+        lift $
+          dbShouldFailWith "The store is down. The transaction stays" $
+            sendPending (const (unhealthy (toStore emptyStore))) (\_ _ _ -> return (<> ". The transaction stays")) pendingHash
+    it "refuses a transaction that is not signed, with nothing added: the step before the sending was not reached" $
+      inDatabaseE $ do
+        (accId, _) <- testNewAcc
+        unsigned <- unsignedPayment cfg accId
+        pendingHash <- importTo accId unsigned
+        lift $
+          dbShouldFailWith "The transaction is not signed" $
+            sendPending (const (toStore emptyStore)) (\_ _ _ -> return (<> ". The transaction stays")) pendingHash
     it "refuses a transaction that is not signed" $
       inDatabaseE $ do
         (accId, _) <- testNewAcc

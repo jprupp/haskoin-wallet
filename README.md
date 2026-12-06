@@ -7328,16 +7328,40 @@ transaction stays pending and marked as sent until a sync finds it.
 
 The server hands the transaction to a node. When the server can tell that
 no node will accept the transaction, it says why, as for a coin that is spent
-already. `broadcast` then fails with what the server said, and the
-transaction stays signed and not sent:
+already. `broadcast` then fails with what the server said. The transaction
+stays signed and not sent, and the failure ends with the two commands that
+take it from there:
 
 ```console
 $ hw broadcast 3f2a9c1e --yes
 Error: The store at https://api.haskoin.com/ refused the transaction: The
 transaction spends an output that a confirmed transaction has spent:
 3b273748d0c04a80d77cc5530af411b3b907480b5d25f1146ae684dd9ef753ab:0 by
-747fbb653f5e226ed66c8b59d2d60c90c342dd6b641bd64f4a02b553c8303964
+747fbb653f5e226ed66c8b59d2d60c90c342dd6b641bd64f4a02b553c8303964. The
+transaction is signed and stays pending: broadcast 3f2a9c1e sends it again, and
+deletetx 3f2a9c1e deletes it and frees its coins
 ```
+
+Every sending that fails after you agreed to it ends that way: a server that
+cannot be reached, a server that answers with an error, a node that refuses.
+Nothing is lost, and the same `broadcast` works once the server is back:
+
+```console
+$ hw broadcast 3f2a9c1e --yes
+Error: The store at https://api.haskoin.com/ could not be reached: the
+connection failed. The transaction is signed and stays pending: broadcast
+3f2a9c1e sends it again, and deletetx 3f2a9c1e deletes it and frees its coins
+```
+
+That holds for `broadcast --input` too. The wallet may hold the unsigned
+version of the transaction of the file, as after `preparetx` when another
+computer signs. Once you agreed to the sending, with a yes or with `--yes`,
+the wallet keeps the signed version of the file, whatever comes of the
+sending, and `broadcast TXID` sends it again without the file. When you
+answer no, or when `broadcast` refuses the transaction before it asks, the
+wallet keeps what it held. A file of a transaction that the wallet does not
+hold changes nothing in the wallet: the failure then says that the file is
+not changed, and that `broadcast --input` sends it again.
 
 When a node refuses the transaction and says why, the server passes the
 reason on, as for a fee under what the network relays:
@@ -7345,7 +7369,9 @@ reason on, as for a fee under what the network relays:
 ```console
 $ hw broadcast 3f2a9c1e --yes
 Error: The store at https://api.haskoin.com/ refused the transaction: A node
-refused the transaction: min relay fee not met, 2260 < 4520
+refused the transaction: min relay fee not met, 2260 < 4520. The transaction is
+signed and stays pending: broadcast 3f2a9c1e sends it again, and deletetx
+3f2a9c1e deletes it and frees its coins
 ```
 
 The server cannot always tell. A node of Bitcoin gives its reason over its
@@ -7356,8 +7382,10 @@ ten seconds for the server to list the transaction, and fails when it does
 not:
 
 ```console
-The transaction was handed to the network but the store has not seen it after
-10 seconds. It stays signed and not online: run broadcast again later
+$ hw broadcast 3f2a9c1e --yes
+Error: The transaction was handed to the network but the store has not seen it
+after 10 seconds. The transaction is signed and stays pending: broadcast
+3f2a9c1e sends it again, and deletetx 3f2a9c1e deletes it and frees its coins
 ```
 
 > **Good to know**

@@ -35,7 +35,7 @@ import Haskoin.Wallet.Commands.Answer (seenFromPlace, txAnswer)
 import Haskoin.Wallet.Commands.Payment (chooseFeeRate, coinsWithDust, confirmFeeRate, dustOptions, storePrepared, withLabel)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
 import Haskoin.Wallet.Commands.Scope (poolAmong, shownAmong)
-import Haskoin.Wallet.Commands.Send (sendJustSigned, sendTxRead)
+import Haskoin.Wallet.Commands.Send (Agreement (..), sendJustSigned, sendTxRead)
 import Haskoin.Wallet.Commands.Signing (SignedFile (..), keepSigned, refuseForPrivateKeys, showToSign, signedFileOf, transactionToSign, writeSigned)
 import Haskoin.Wallet.Commands.TxFile (TxFileRead (..), fileNetwork, writeOutput)
 import Haskoin.Wallet.Config
@@ -144,7 +144,7 @@ cmdSweep cfg choice opts =
         -- As signsweep --input and broadcast --input --yes, without the
         -- files
         (signed, _) <- liftEither $ signTxWithKeys net built.builtSweep [] noneHeld built.builtKeys
-        sendTxRead cfg storeOn choice True (Just net) (TxFileRead (plainTxFile (Just net) signed) Nothing)
+        sendTxRead cfg storeOn choice AgreedBeforeSecret (Just net) (TxFileRead (plainTxFile (Just net) signed) Nothing)
           `catchError` (throwError . (<> ". The wallet keeps nothing of a sweep that pays none of its portfolios: run sweep again to send it"))
   where
     -- The sweep as preparesweep answers with it, then the question. On

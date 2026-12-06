@@ -1305,7 +1305,16 @@ setPendingTxOnline nosigH =
 -- good: given the transaction, its network, and where it is when the
 -- wallet holds it, it may stop the sending with an error. broadcast shows
 -- the transaction there and asks the user.
-type BeforeSending m = Network -> Maybe Place -> TxInfo -> ExceptT String (DB m) ()
+--
+-- When it lets the sending go on, it gives what a failure of the sending
+-- itself adds to its message. A sending fails in two ways, and the user
+-- reads them differently. Before this step, the transaction is refused:
+-- nothing was agreed to, and the command undoes what it did. After it,
+-- the user agreed and the network could not be reached or said no: the
+-- command says there what the wallet holds and what to do next. Only the
+-- command knows those words, and only the sending knows which failure
+-- came after the step.
+type BeforeSending m = Network -> Maybe Place -> TxInfo -> ExceptT String (DB m) (String -> String)
 
 -- | Send a pending transaction of the wallet and wait for the store to see
 -- it. Once it does, the transaction is marked online, for the sync to send
@@ -1330,21 +1339,22 @@ sendPending storeOn beforeSending named = do
   -- replacement whose transaction confirmed is in conflict too, and
   -- replacedBy said so in more precise words already.
   when held.pendingTxConflicted $ throwError (conflictRefusal (shortHashText (txHash signedTx)))
-  beforeSending net (Just place) =<< pendingSummary held
-  -- The summary as it will read once sent, made before anything leaves
-  summary <- pendingSummary held {pendingTxOnline = True}
-  fromStore $ checkHealth store
-  accepted <- fromStore $ broadcast store signedTx
-  unless accepted $ throwError notAccepted
-  _ <- lift $ setPendingTxOnline (nosigHash signedTx)
-  lift $ insertRawTx signedTx
-  -- The pending transactions it replaces are gone from the network once it
-  -- spreads, and the sync would send them again. Their labels stay with
-  -- their ids, for the history to show them dead. Their raw transactions
-  -- go with them, unless a coin of the wallet comes from one after all.
-  lift $ forM_ replaced.replacedRows $ \p -> retirePendingTx p (txHash (txSignDataTx p.pendingTxData))
-  void $ lift $ dropRawTxsWithoutCoins [txHash (txSignDataTx p.pendingTxData) | p <- replaced.replacedRows]
-  return (place, summary)
+  afterAgreement <- beforeSending net (Just place) =<< pendingSummary held
+  withExceptT afterAgreement $ do
+    -- The summary as it will read once sent, made before anything leaves
+    summary <- pendingSummary held {pendingTxOnline = True}
+    fromStore $ checkHealth store
+    accepted <- fromStore $ broadcast store signedTx
+    unless accepted $ throwError notAccepted
+    _ <- lift $ setPendingTxOnline (nosigHash signedTx)
+    lift $ insertRawTx signedTx
+    -- The pending transactions it replaces are gone from the network once it
+    -- spreads, and the sync would send them again. Their labels stay with
+    -- their ids, for the history to show them dead. Their raw transactions
+    -- go with them, unless a coin of the wallet comes from one after all.
+    lift $ forM_ replaced.replacedRows $ \p -> retirePendingTx p (txHash (txSignDataTx p.pendingTxData))
+    void $ lift $ dropRawTxsWithoutCoins [txHash (txSignDataTx p.pendingTxData) | p <- replaced.replacedRows]
+    return (place, summary)
 
 -- | The refusal to send a pending transaction in conflict, named by its
 -- short id: a coin it spends was spent by another transaction, as the
@@ -1596,14 +1606,15 @@ sendSigned cfg storeOn beforeSending activeM netM tsd = do
       let net = maybe (commandNetwork cfg netM) (.poolNetwork) poolM
       liftEither $ verifySignedTx net tsd
       refuseLockedCoins net signedTx
-      case poolM of
+      afterAgreement <- case poolM of
         Just pool -> do
           place <- poolPlace pool
           beforeSending net (Just place) =<< txInfoOf pool completed
         Nothing -> beforeSending net Nothing =<< liftEither (parseOutsideTxSignData net tsd)
-      fromStore $ checkHealth (storeOn net)
-      accepted <- fromStore $ broadcast (storeOn net) signedTx
-      unless accepted $ throwError notAccepted
+      withExceptT afterAgreement $ do
+        fromStore $ checkHealth (storeOn net)
+        accepted <- fromStore $ broadcast (storeOn net) signedTx
+        unless accepted $ throwError notAccepted
       return $ SentOutside net (txHash signedTx)
 
 -- | Delete a pending transaction, named by either of its hashes, freeing

@@ -1089,21 +1089,24 @@ listedWithin pause asks store txids
         then return listed
         else liftIO (threadDelay pause) >> (listed <>) <$> listedWithin pause (asks - 1) store missing
 
--- | What broadcast answers when the store has not listed the transaction
+-- | What a sending answers when the store has not listed the
+-- transaction. What the wallet keeps of the transaction is not said
+-- here: the command says it after every failure of a sending, and a
+-- transaction from outside the wallet is not kept.
 notAccepted :: String
-notAccepted = handedNotListed <> " It stays signed and not online: run broadcast again later"
+notAccepted = handedNotListed
 
 -- | What sync says of a transaction it sent again that the store took and
 -- has not listed. The store gave no reason, and the usual one is a fee
 -- under what the nodes relay: a node of Bitcoin says nothing to a peer of
 -- a transaction it refuses.
 notListedAgain :: String
-notListedAgain = handedNotListed <> " A node says nothing of a transaction it refuses, so its fee may be too low for the network"
+notListedAgain = handedNotListed <> ". A node says nothing of a transaction it refuses, so its fee may be too low for the network"
 
--- | The first sentence of both: the store took the transaction, and the
--- wait for it ended
+-- | The first sentence of both, without its full stop: the store took
+-- the transaction, and the wait for it ended
 handedNotListed :: String
 handedNotListed =
   "The transaction was handed to the network but the store has not seen it after "
     <> show acceptanceWait
-    <> " seconds."
+    <> " seconds"

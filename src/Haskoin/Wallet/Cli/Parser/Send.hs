@@ -184,7 +184,14 @@ server that its operator connected to the RPC of the node.
 
 After the server has taken the transaction, broadcast waits up to ten seconds
 for the server to list it in its mempool. If the server does not list it, hw
-records nothing, and broadcast says so. Run broadcast again later.
+records nothing, and broadcast says so.
+
+Nothing is lost when the sending fails after you agreed to it: a server that
+cannot be reached, a node that refuses. The failure ends with what the wallet
+keeps: the transaction stays signed and pending, broadcast TXID sends it
+again, and deletetx TXID deletes it. With --input, the wallet then keeps the
+signed version of the file in place of an unsigned one it held. A no to the
+question keeps what the wallet held.
 
 Give a pending transaction by its TXID, which signtx and pendingtxs show, in
 full or by its short id. Its nosigHash works too. Once the server lists the

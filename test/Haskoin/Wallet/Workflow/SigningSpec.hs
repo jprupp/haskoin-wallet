@@ -1226,12 +1226,23 @@ confirmationSpec =
 -- when it has no node to hand the transaction to.
 notPublishedSpec :: Spec
 notPublishedSpec = do
+  -- What broadcast adds to the failure of a sending the user agreed to:
+  -- that the transaction is signed and kept, and the two commands that
+  -- take it from there, each with the short id of its txid, its first 8
+  -- digits
+  let keptNote txid =
+        ". The transaction is signed and stays pending: broadcast "
+          <> Text.pack (shortOf txid)
+          <> " sends it again, and deletetx "
+          <> Text.pack (shortOf txid)
+          <> " deletes it and frees its coins"
   describe "broadcast of a transaction the store says no node would take" $ do
-    it "fails with what the store said" $
+    it "fails with what the store said, then with what the wallet keeps and what to do with it" $
       withChainNotPublishing (NotPublished "bad-txns-inputs-missingorspent") paidChain $ \home _ -> do
         nosig <- paymentSigned home
         failure <- errorOf <$> hwJson home ["broadcast", nosig, "--yes"] []
-        failure `shouldSatisfy` either (const False) (Text.isSuffixOf " refused the transaction: bad-txns-inputs-missingorspent")
+        txid <- txidOf =<< onePendingTx home
+        failure `shouldSatisfy` either (const False) (Text.isSuffixOf (" refused the transaction: bad-txns-inputs-missingorspent" <> keptNote txid))
 
     -- Signed, and not online: the user can send it again, or delete it
     it "leaves the transaction signed, and not marked as sent" $
@@ -1241,17 +1252,71 @@ notPublishedSpec = do
         onePendingState home `shouldReturn` Just (True, False)
 
   describe "broadcast of a transaction that the store has no node to hand to" $ do
-    it "fails, and says that the store could not hand it to a node" $
+    it "fails, and says that the store could not hand it to a node, then what the wallet keeps" $
       withChainNotPublishing (PublishFailed "the store has no node") paidChain $ \home _ -> do
         nosig <- paymentSigned home
         failure <- errorOf <$> hwJson home ["broadcast", nosig, "--yes"] []
-        failure `shouldSatisfy` either (const False) (Text.isSuffixOf " could not hand the transaction to a node")
+        txid <- txidOf =<< onePendingTx home
+        failure `shouldSatisfy` either (const False) (Text.isSuffixOf (" could not hand the transaction to a node" <> keptNote txid))
 
     it "leaves the transaction signed, and not marked as sent" $
       withChainNotPublishing (PublishFailed "the store has no node") paidChain $ \home _ -> do
         nosig <- paymentSigned home
         _ <- hwJson home ["broadcast", nosig, "--yes"] []
         onePendingState home `shouldReturn` Just (True, False)
+
+  -- The home is synced and holds the payment, then its configuration
+  -- names a store that refuses every connection. Nothing is lost: the
+  -- failure says so, in the words send uses.
+  describe "broadcast when the store cannot be reached" $ do
+    let unreachable home = setConfigKey home "host-btc" "http://127.0.0.1:1/"
+        awayFailure = "The store at http://127.0.0.1:1/ could not be reached: the connection failed"
+
+    it "says that the transaction stays signed and pending, and which commands send it again or delete it" $
+      withChain paidChain $ \home _ -> do
+        nosig <- paymentSigned home
+        txid <- txidOf =<< onePendingTx home
+        unreachable home
+        (errorOf <$> hwJson home ["broadcast", nosig, "--yes"] []) `shouldReturn` Right (awayFailure <> keptNote txid)
+
+    it "says the same after a yes to its question" $
+      withChain paidChain $ \home _ -> do
+        nosig <- paymentSigned home
+        txid <- txidOf =<< onePendingTx home
+        unreachable home
+        (errorOf <$> hwJson home ["broadcast", nosig] ["y"]) `shouldReturn` Right (awayFailure <> keptNote txid)
+
+    -- The wallet held the unsigned version. The user agreed to the
+    -- sending, so the signed version of the file stays: broadcast by its
+    -- id sends it once the store is back.
+    it "keeps the signed version of a file signed offline, and says that the transaction stays signed and pending" $
+      withHome $ \signer -> withChain paidChain $ \online _ -> do
+        signerAndOnline signer online
+        _ <- answer online ["preparetx", fixedTo (otherAddr 0) "0.0002", "--output", online </> "unsigned.psbt", "--fee-rate", "10"] []
+        _ <- answer signer ["signtx", "--input", online </> "unsigned.psbt", "--output", signer </> "signed.psbt"] seedOnce
+        unreachable online
+        failure <- errorOf <$> hwJson online ["broadcast", "--input", signer </> "signed.psbt", "--yes"] []
+        onePendingState online `shouldReturn` Just (True, False)
+        txid <- txidOf =<< onePendingTx online
+        failure `shouldBe` Right (awayFailure <> keptNote txid)
+
+    -- A refusal before the user agreed keeps nothing of the file: the
+    -- transaction is not signed, and the failure does not say that it is
+    it "says nothing of a signed transaction when it refuses one that is not signed" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        nosig <- nosigOf =<< txOf =<< answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] []
+        unreachable home
+        (errorOf <$> hwJson home ["broadcast", nosig, "--yes"] []) `shouldReturn` Right "The transaction is not signed"
+
+    -- The wallet does not hold the payment of the file: nothing of it is
+    -- kept, and the file is what sends it again
+    it "says of a file the wallet does not hold that the file is not changed, and that the same command sends it again" $
+      withChain paidChain $ \home _ -> do
+        writeOtherWalletTxFile (home </> "payment.psbt") signedPayment
+        unreachable home
+        (errorOf <$> hwJson home ["broadcast", "--input", home </> "payment.psbt", "--yes"] [])
+          `shouldReturn` Right (awayFailure <> ". The wallet does not hold this transaction, and its file is not changed: broadcast --input sends it again")
 
   -- Another transaction spends the coin of the signed payment, and the
   -- sync sees it: the payment is in conflict
