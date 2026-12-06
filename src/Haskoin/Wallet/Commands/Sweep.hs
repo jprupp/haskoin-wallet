@@ -27,7 +27,7 @@ import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts (UnitChoice, paymentUnit, unitOn)
 import Haskoin.Wallet.Cli.Command
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (renderOn)
+import Haskoin.Wallet.Cli.Pager (showBeforeQuestion)
 import Haskoin.Wallet.Cli.PrettyPrinter.Sweep (sweepDoc, sweepDustReportDoc)
 import Haskoin.Wallet.Cli.Prompt
 import Haskoin.Wallet.Cli.Response
@@ -59,7 +59,6 @@ import Haskoin.Wallet.Tx.Sweep (SweepCoins (coins, withTokens), UnsweptCoin, Uns
 import qualified Haskoin.Wallet.Tx.Sweep as Sweep (keyAddresses)
 import Haskoin.Wallet.Util
 import Numeric.Natural (Natural)
-import System.IO (stderr)
 import System.Random (initStdGen)
 
 -- | Sweep coins to the destinations: the coins at the given addresses,
@@ -153,7 +152,7 @@ cmdSweep cfg choice opts =
     confirm net poolM info built = do
       seenM <- mapM (seenFromPlace <=< poolPlace) poolM
       naming <- lift walletNaming
-      liftIO $ renderOn stderr =<< sweepDoc naming choice seenM net info built.builtEmpty built.builtUnswept
+      liftIO $ showBeforeQuestion (configNoPager cfg) =<< sweepDoc naming choice seenM net info built.builtEmpty built.builtUnswept
       unless opts.yes $ do
         liftIO $ tell terminal ""
         agreed <- askYes terminal (ScriptOption "--yes") "Sign this sweep and send it to the network? This cannot be undone."
@@ -296,7 +295,7 @@ buildSweep cfg store choice opts keySource net poolM = do
       return (sweepingOnly ((.coin) <$> swept) found, unsweptCoins WorthLessThanItsFee ((.coin) <$> filter (`notElem` swept) sized))
     askAboutDust feeByte sweepTo worth dust = do
       let report = sweepDustReport feeByte sweepTo worth dust
-      liftIO $ renderOn stderr (sweepDustReportDoc net (unitOn net choice) report)
+      liftIO $ showBeforeQuestion (configNoPager cfg) (sweepDustReportDoc net (unitOn net choice) report)
       askYes terminal dustOptions (dustQuestion report)
     -- An address of --sweep-from. A private key in its place is the
     -- mistake of a user with a paper wallet, who is told where keys go.
@@ -369,7 +368,7 @@ cmdSignSweep cfg choice signing keysM givenM =
       _ -> return Nothing
     signedFile <- signedFileOf signing
     -- Shown before the keys are asked for, as signtx shows it
-    showToSign choice signing net poolM txFile
+    showToSign cfg choice signing net poolM txFile
     -- Without a file, the keys are typed: signing cannot do without them
     keys <- maybe (keysOn net tsd KeysOnTerminal) return fromFile
     case poolM of

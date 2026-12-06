@@ -22,7 +22,7 @@ import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts (AmountUnit, UnitChoice, unitOn)
 import Haskoin.Wallet.Cli.Command
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (renderOn)
+import Haskoin.Wallet.Cli.Pager (showBeforeQuestion)
 import Haskoin.Wallet.Cli.PrettyPrinter.BumpFee (addedCoinsDoc, childrenDoc, reducedDoc, sharedDoc)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (pathsSeenFrom)
 import Haskoin.Wallet.Cli.Prompt
@@ -51,7 +51,6 @@ import Haskoin.Wallet.Tx.Mixing (addsGroup)
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Size (paidRateText)
 import Numeric.Natural (Natural)
-import System.IO (stderr)
 import System.Random (initStdGen)
 
 -- | Prepare the replacement of a stuck transaction of a portfolio at a
@@ -121,11 +120,11 @@ cmdBumpFee cfg choice opts =
     confirmFeeRate opts.yes feeByte
     either (confirmBehind opts.yes) (const (return ())) behind
     unless (null children) $ do
-      liftIO $ renderOn stderr (childrenDoc children)
+      liftIO $ showBeforeQuestion (configNoPager cfg) (childrenDoc children)
       agreed <- if opts.yes then return True else askYes terminal (ScriptOption "--yes") (childrenQuestion children)
       unless agreed $ throwError "The transaction was not replaced"
-    tsd <- agreedFunding pool unit feeByte opts.yes opts.recipientsPay built
-    confirmMixing opts.yes unit pool (addsGroup (addedCoins plan tsd)) "Replace the transaction anyway?" "The transaction was not replaced" tsd
+    tsd <- agreedFunding cfg pool unit feeByte opts.yes opts.recipientsPay built
+    confirmMixing cfg opts.yes unit pool (addsGroup (addedCoins plan tsd)) "Replace the transaction anyway?" "The transaction was not replaced" tsd
     inheritTags pool tsd
     preparedAnswer pool Nothing opts.output tsd []
   where
@@ -176,8 +175,8 @@ inheritTags pool tsd = do
 -- With --recipients-pay, the one replacement built has all the recipients
 -- pay what the higher fee adds, in equal shares ('fundings'). It is told
 -- as the others are, and taken without a question.
-agreedFunding :: Pool -> AmountUnit -> Natural -> Bool -> FeePayer -> [(Funding, TxSignData)] -> ExceptT String (DB IO) TxSignData
-agreedFunding pool unit feeByte yes payer built =
+agreedFunding :: Config -> Pool -> AmountUnit -> Natural -> Bool -> FeePayer -> [(Funding, TxSignData)] -> ExceptT String (DB IO) TxSignData
+agreedFunding cfg pool unit feeByte yes payer built =
   case built of
     (ChangePays, tsd) : _ -> return tsd
     _ -> do
@@ -209,7 +208,7 @@ agreedFunding pool unit feeByte yes payer built =
       -- another one than the active one
       seen <- seenFromPlace =<< poolPlace pool
       naming <- lift walletNaming
-      liftIO $ renderOn stderr =<< addedCoinsDoc (pathsSeenFrom naming seen) net unit feeByte views
+      liftIO $ showBeforeQuestion (configNoPager cfg) =<< addedCoinsDoc (pathsSeenFrom naming seen) net unit feeByte views
       agreed <- agreedTo (addedQuestion added)
       return $ if agreed then Just tsd else Nothing
     offerReductions _ [] = return Nothing
@@ -218,14 +217,14 @@ agreedFunding pool unit feeByte yes payer built =
       | payer == RecipientsPay = takeShares held way tsd
     offerReductions held ways@((way, tsd) : _) = case way.reductionRecipients of
       [_] -> do
-        liftIO $ renderOn stderr (reducedDoc net unit feeByte held (fst <$> ways))
+        liftIO $ showBeforeQuestion (configNoPager cfg) (reducedDoc net unit feeByte held (fst <$> ways))
         agreed <- agreedTo (reducedQuestion (fst <$> ways))
         return $ if agreed then Just tsd else Nothing
       _
         | yes, (shared, sharedTsd) : _ <- [(w, t) | (w, t) <- ways, w.reductionPaidBy == AllRecipients] ->
             takeShares held shared sharedTsd
         | otherwise -> do
-            liftIO $ renderOn stderr (reducedDoc net unit feeByte held (fst <$> ways))
+            liftIO $ showBeforeQuestion (configNoPager cfg) (reducedDoc net unit feeByte held (fst <$> ways))
             -- No is the default: an empty answer keeps the transaction.
             -- --yes picks no recipient, so nothing answers in a script
             -- that gave it.
@@ -234,5 +233,5 @@ agreedFunding pool unit feeByte yes payer built =
     -- All the recipients paying in equal shares, told and taken without a
     -- question, as --yes or --recipients-pay says
     takeShares held way tsd = do
-      liftIO $ renderOn stderr (sharedDoc payer net unit feeByte held way)
+      liftIO $ showBeforeQuestion (configNoPager cfg) (sharedDoc payer net unit feeByte held way)
       return (Just tsd)

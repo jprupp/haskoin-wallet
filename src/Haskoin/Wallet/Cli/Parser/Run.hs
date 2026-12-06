@@ -121,7 +121,7 @@ runProgram program = do
     leaveWithHelp args h code doc = do
       output <- outputOf h
       pager <- pagerCommand h (pagerOff program.noPagerName args)
-      _ <- withPager (Paged h "help") pager (const (return WrappedLines)) (\write -> write (doc output))
+      _ <- withPager (Paged h "help" False) pager (const (return WrappedLines)) (\write -> write (doc output))
       exitWith code
 
 -- | The lines of words offered to the shell, each word once, in the order

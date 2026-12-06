@@ -27,10 +27,21 @@
 --
 -- The pager starts with the first chunk of the listing, not before it: how
 -- less shows a table depends on how tall the table is ('tableShown').
+--
+-- A view that a command shows before it asks for a secret or an answer,
+-- as the transaction send is about to sign, goes through the pager too
+-- when it is taller than the terminal ('showBeforeQuestion'). A payment
+-- that spends 60 coins is 70 lines, and the question came below them
+-- with the amount, the fee and the first addresses scrolled away: the
+-- user answered about a transaction no longer on the screen. In the
+-- pager, the view opens at its first line, and the question comes when
+-- the user quits it.
 module Haskoin.Wallet.Cli.Pager
   ( Paged (..),
     Shown (..),
     lessOptions,
+    pagedBeforeQuestion,
+    showBeforeQuestion,
     pagerCommand,
     pagerNamed,
     readLessVersion,
@@ -47,14 +58,14 @@ import Data.Char (isDigit)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Maybe (fromMaybe)
 import GHC.IO.Exception (IOErrorType (ResourceVanished))
-import Haskoin.Wallet.Cli.Style (Output, Style, outputOf, putDocWithin)
+import Haskoin.Wallet.Cli.Style (Output, Style, outputOf, putDocWithin, renderWithin)
 import Numeric.Natural (Natural)
 import Prettyprinter (Doc)
 import System.Directory (findExecutable)
 import System.Environment (getEnvironment, lookupEnv)
 import System.FilePath (takeFileName)
-import Haskoin.Wallet.Cli.Wrap (screenWidthOf, warn)
-import System.IO (Handle, hClose, hFlush, hIsTerminalDevice, stdout)
+import Haskoin.Wallet.Cli.Wrap (screenRowsOf, screenWidthOf, warn)
+import System.IO (Handle, hClose, hFlush, hIsTerminalDevice, stderr, stdin, stdout)
 import System.IO.Error (ioeGetErrorType)
 import System.Posix.Signals (Handler (Ignore), installHandler, sigINT)
 import System.Process (CreateProcess (env, std_in, std_out), ProcessHandle, StdStream (CreatePipe, Inherit, UseHandle), createProcess, readProcess, shell, waitForProcess)
@@ -67,7 +78,13 @@ import Text.Read (readMaybe)
 -- shown as a failure.
 data Paged = Paged
   { pagedOn :: !Handle,
-    pagedName :: !String
+    pagedName :: !String,
+    -- | Whether less runs with LESSSECURE, which turns off its commands
+    -- that run a shell, open an editor or write a file. It is on for a
+    -- view shown before a secret: keys typed too early, such as a
+    -- mnemonic pasted while the pager is still open, are commands to
+    -- less, and must do no more than move the view.
+    pagedSecure :: !Bool
   }
 
 -- | The pager to pipe what is printed on the stream through, or none:
@@ -142,7 +159,40 @@ withPager paged pagerM shownOf action = do
         Nothing -> do
           warn $ "The pager " <> command <> " was not found. The " <> pagedName paged <> " is printed without one."
           action (writeDoc width stream output)
-        Just _ -> pipedThrough stream command shownOf width output action
+        Just _ -> pipedThrough paged command shownOf width output action
+
+-- | Show on stderr a view that a command prints before it asks for a
+-- secret or an answer: through the pager when the view is taller than
+-- the terminal and a person answers ('pagedBeforeQuestion'), unless
+-- --no-pager was given, as the argument says. Otherwise it is printed as
+-- it is, as before: a script, a pipe and a test see no pager. On stderr,
+-- as the question, to keep the answer of --json clean.
+--
+-- The lines wrap, as those of a verbose view of a listing do.
+showBeforeQuestion :: Bool -> Doc Style -> IO ()
+showBeforeQuestion noPager doc = do
+  typed <- hIsTerminalDevice stdin
+  rows <- screenRowsOf stderr
+  width <- screenWidthOf stderr
+  pager <- pagerCommand stderr noPager
+  let viewLines = length (lines (renderWithin width doc))
+      through = if pagedBeforeQuestion typed rows viewLines then pager else Nothing
+  void $ withPager (Paged stderr "view" True) through (const (return WrappedLines)) ($ doc)
+
+-- | Whether a view shown before a question goes through the pager, given
+-- whether the answer is typed on a terminal, the rows of the screen if
+-- known, and the lines of the view.
+--
+-- It does when the view takes as many lines as the screen has rows: the
+-- question comes below it, so its first line is then off the screen. A
+-- view that fits is printed as it is: starting a pager before every
+-- secret, for less to quit at once, would add a program to the most
+-- sensitive step for nothing. So is a view on a screen of unknown
+-- height. When the answers come from a pipe or a file, nobody reads the
+-- view before they are given, and a pager would wait for a key that a
+-- script never presses.
+pagedBeforeQuestion :: Bool -> Maybe Int -> Int -> Bool
+pagedBeforeQuestion typed screenRows viewLines = typed && maybe False (viewLines >=) screenRows
 
 -- | The program of a pager command, found on the PATH as the shell finds
 -- it, or none. findExecutable fails when the environment has no PATH, as
@@ -160,15 +210,15 @@ data Running = Running !Handle !ProcessHandle !Handler
 -- | Run the action with a function that writes on the input of the pager
 -- command, which starts at the first document written and prints on the
 -- stream, then wait for the pager
-pipedThrough :: Handle -> String -> (Doc Style -> IO Shown) -> Maybe Int -> Output -> ((Doc Style -> IO Bool) -> IO a) -> IO a
-pipedThrough stream command shownOf width output action = do
+pipedThrough :: Paged -> String -> (Doc Style -> IO Shown) -> Maybe Int -> Output -> ((Doc Style -> IO Bool) -> IO a) -> IO a
+pipedThrough paged command shownOf width output action = do
   started <- newIORef Nothing
   let write doc = do
         running <- readIORef started
         Running input _ _ <- case running of
           Just pager -> return pager
           Nothing -> do
-            pager <- startPager stream command =<< shownOf doc
+            pager <- startPager paged command =<< shownOf doc
             writeIORef started (Just pager)
             return pager
         writeDoc width input output doc
@@ -183,9 +233,10 @@ pipedThrough stream command shownOf width output action = do
 -- help shown as a failure, the stream is stderr, so the pager gets stderr
 -- as its stdout. The help would otherwise land in the file of
 -- hw preparetx > file, where stdout goes.
-startPager :: Handle -> String -> Shown -> IO Running
-startPager stream command shown = do
-  environment <- getEnvironment
+startPager :: Paged -> String -> Shown -> IO Running
+startPager paged command shown = do
+  let stream = pagedOn paged
+  environment <- securedFor paged <$> getEnvironment
   withLess <-
     if any ((== "LESS") . fst) environment
       then return environment
@@ -201,6 +252,13 @@ startPager stream command shown = do
   input <- maybe (ioError (userError "The pager has no input")) return inputM
   previous <- installHandler sigINT Ignore Nothing
   return (Running input pager previous)
+
+-- | The environment of the pager: as it is, or with LESSSECURE set for
+-- what is paged before a secret ('pagedSecure')
+securedFor :: Paged -> [(String, String)] -> [(String, String)]
+securedFor paged environment
+  | pagedSecure paged = ("LESSSECURE", "1") : filter ((/= "LESSSECURE") . fst) environment
+  | otherwise = environment
 
 -- | Close the input of the pager and wait for the user to quit it
 stopPager :: Running -> IO ()

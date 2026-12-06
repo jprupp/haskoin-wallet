@@ -29,7 +29,7 @@ import Data.Maybe (isJust, listToMaybe)
 import Haskoin
 import Haskoin.Wallet.Amounts (UnitChoice)
 import Haskoin.Wallet.Cli.Command
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (renderOn)
+import Haskoin.Wallet.Cli.Pager (showBeforeQuestion)
 import Haskoin.Wallet.Cli.PrettyPrinter.Transaction (txAnswerDoc)
 import Haskoin.Wallet.Cli.Prompt
 import Haskoin.Wallet.Cli.Response
@@ -50,7 +50,6 @@ import Haskoin.Wallet.Tx.PsbtFile (signedPsbt, signerChecks, txFilePsbt)
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Signing (SpentCoin, outsideInputs, outsideUnsigned, heldPoolOf, labelledTxFile, labelsFromFile, parseOutsideTxSignData, parseTxSignData, signHeldWalletTx)
 import Haskoin.Wallet.Util
-import System.IO (stderr)
 
 -- | The file a signed transaction is written to, besides the wallet that
 -- holds it
@@ -187,8 +186,8 @@ inputsOutside pool tsd = do
 -- addresses another portfolio of the database holds named as such, and
 -- with the time the wallet created it when it holds it. On stderr, as the
 -- questions, to keep the --json answer clean.
-showToSign :: UnitChoice -> Signing -> Network -> Maybe Pool -> TxFile -> ExceptT String (DB IO) ()
-showToSign choice signing net poolM txFile = do
+showToSign :: Config -> UnitChoice -> Signing -> Network -> Maybe Pool -> TxFile -> ExceptT String (DB IO) ()
+showToSign cfg choice signing net poolM txFile = do
   let tsd = txFileData txFile
   (info, seenM) <- case poolM of
     Just pool -> do
@@ -210,7 +209,7 @@ showToSign choice signing net poolM txFile = do
     Nothing -> (,Nothing) <$> (lift . fillContacts net =<< liftEither (parseOutsideTxSignData net tsd))
   naming <- lift walletNaming
   doc <- liftIO $ txAnswerDoc naming net seenM choice info
-  liftIO $ renderOn stderr doc
+  liftIO $ showBeforeQuestion (configNoPager cfg) doc
 
 -- | Write a transaction just signed to its file, if any, with the keys of
 -- its pool when it has one: into the PSBT the --input file held, which
@@ -255,7 +254,7 @@ keepSigned signing signedFile pool (TxFileRead file sourceM) signed info = do
 cmdSignTx :: Config -> UnitChoice -> Signing -> IO Response
 cmdSignTx cfg choice signing =
   runDBResponse cfg $ do
-    (pool, signed) <- signWalletTx cfg signing $ \pool -> showToSign choice signing pool.poolNetwork (Just pool)
+    (pool, signed) <- signWalletTx cfg signing $ \pool -> showToSign cfg choice signing pool.poolNetwork (Just pool)
     txAnswer pool signed
 
 -- | Sign a transaction of a portfolio with the keys of its mnemonic, or of

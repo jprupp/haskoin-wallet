@@ -30,7 +30,7 @@ import Data.Char (isHexDigit)
 import Data.IORef (modifyIORef)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Data.Text.Encoding (decodeUtf8)
+import Data.Text.Encoding (decodeUtf8, encodeUtf8)
 import Data.List (isInfixOf)
 import Data.Time (UTCTime (..), addDays, addUTCTime, getCurrentTime, showGregorian)
 import Data.Word (Word64)
@@ -138,6 +138,7 @@ spec = do
   syncAnswerSpec
   pagerSpec
   helpPagerSpec
+  beforeQuestionPagerSpec
   addressCodeSpec
   screenWidthSpec
   nextStepSpec
@@ -1797,6 +1798,7 @@ pagerOfTests home = do
       [ "#!/bin/sh",
         "if [ \"$1\" = --version ]; then echo 'less 668 (a pager of the tests)'; exit 0; fi",
         "printf '%s' \"$LESS\" > \"$HOME/less-options\"",
+        "printf '%s' \"$LESSSECURE\" > \"$HOME/less-secure\"",
         "exec /usr/bin/tee \"$HOME/paged\""
       ]
   setFileMode pager 0o700
@@ -1895,6 +1897,76 @@ pagerSpec =
                        "The pager less was not found. The listing is printed without one.\n",
                        "portfolio0  btc  bip44\r\n\r\nbip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\r\n  not synced\r\n"
                      )
+
+-- The payment of 20000 of 'paymentSigned' takes 12 lines on the screen,
+-- from its first line to the address it pays and its change. The user
+-- is at the keyboard: the input of hw and its error output are one
+-- terminal.
+beforeQuestionPagerSpec :: Spec
+beforeQuestionPagerSpec = do
+  describe "A transaction taller than the terminal, shown before a question at the keyboard" $ do
+    it "goes through the pager before the question of broadcast, with lines that wrap" $
+      withChain paidChain $ \home _ -> do
+        nosig <- paymentSigned home
+        environment <- pagerOfTests home
+        run <- hwAtKeyboardOfRows 10 environment home ["broadcast", nosig] [("Send this transaction to the network?", "n\n")]
+        (options, shown) <- kept home
+        options `shouldBe` "FRX"
+        shown `shouldSatisfy` elem "  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00020000 btc"
+        runErr run `shouldSatisfy` Text.isInfixOf "Send this transaction to the network?"
+
+    it "goes through the pager before the mnemonic of send" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        environment <- pagerOfTests home
+        _ <- hwAtKeyboardOfRows 10 environment home ["send", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] [("Mnemonic", encodeUtf8 (Text.unlines seedOnce))]
+        (_, shown) <- kept home
+        shown `shouldSatisfy` elem "  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00020000 btc"
+
+    it "goes through the pager before the mnemonic of signtx" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        nosig <- nosigOf =<< txOf =<< answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] []
+        environment <- pagerOfTests home
+        _ <- hwAtKeyboardOfRows 10 environment home ["signtx", nosig] [("Mnemonic", encodeUtf8 (Text.unlines seedOnce))]
+        (_, shown) <- kept home
+        shown `shouldSatisfy` elem "  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00020000 btc"
+
+    -- A mnemonic pasted while the pager is open is keys for less: in
+    -- its secure mode, no key runs a shell or writes a file
+    it "is paged by less in its secure mode" $
+      withChain paidChain $ \home _ -> do
+        nosig <- paymentSigned home
+        environment <- pagerOfTests home
+        _ <- hwAtKeyboardOfRows 10 environment home ["broadcast", nosig] [("Send this transaction to the network?", "n\n")]
+        readFile (home </> "less-secure") `shouldReturn` "1"
+
+    it "is printed as it is with --no-pager" $
+      withChain paidChain $ \home _ -> do
+        nosig <- paymentSigned home
+        environment <- pagerOfTests home
+        run <- hwAtKeyboardOfRows 10 environment home ["broadcast", nosig, "--no-pager"] [("Send this transaction to the network?", "n\n")]
+        doesFileExist (home </> "paged") `shouldReturn` False
+        runErr run `shouldSatisfy` Text.isInfixOf "  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00020000 btc"
+
+    -- The answer comes from a pipe, as in a script: a pager would wait
+    -- for a key nobody presses
+    it "is printed as it is when the answer is not typed at the keyboard" $
+      withChain paidChain $ \home _ -> do
+        nosig <- paymentSigned home
+        environment <- pagerOfTests home
+        run <- hwOnTerminalOfRows 10 environment home ["broadcast", nosig] ["n"]
+        doesFileExist (home </> "paged") `shouldReturn` False
+        runErr run `shouldSatisfy` Text.isInfixOf "  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00020000 btc"
+
+  describe "A transaction that fits on the terminal, shown before a question at the keyboard" $
+    it "is printed as it is, through no pager" $
+      withChain paidChain $ \home _ -> do
+        nosig <- paymentSigned home
+        environment <- pagerOfTests home
+        run <- hwAtKeyboardOfRows 40 environment home ["broadcast", nosig] [("Send this transaction to the network?", "n\n")]
+        doesFileExist (home </> "paged") `shouldReturn` False
+        runErr run `shouldSatisfy` Text.isInfixOf "  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00020000 btc"
 
 -- unlockcoin has a short help, and needs a coin as its argument
 helpPagerSpec :: Spec

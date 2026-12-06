@@ -30,10 +30,12 @@ module Haskoin.Wallet.HwTestUtils
     hw,
     hwWithEnv,
     hwOnTerminal,
+    hwOnTerminalOfRows,
     hwOnScreen,
     hwOnScreenOf,
     hwOnScreenTyped,
     hwAtKeyboard,
+    hwAtKeyboardOfRows,
     hwThenShell,
     whileHwWaitsAt,
     hwSignalledAt,
@@ -321,11 +323,28 @@ hwWithEnv extra home args typed = do
 -- the terminal received, its control codes included, and a new line comes
 -- as a carriage return and a line feed.
 hwOnTerminal :: [(String, String)] -> FilePath -> [String] -> [Text] -> IO Run
-hwOnTerminal extra home args typed = do
+hwOnTerminal = hwOnTerminalSized Nothing
+
+-- | Run hw as 'hwOnTerminal' does, on a terminal of the rows given and
+-- of 80 columns
+hwOnTerminalOfRows :: Int -> [(String, String)] -> FilePath -> [String] -> [Text] -> IO Run
+hwOnTerminalOfRows rows = hwOnTerminalSized (Just rows)
+
+-- | Give a terminal the rows given, if any, and 80 columns, as the
+-- program stty sets them. A terminal no window was set on tells no size.
+ofRows :: Maybe Int -> IO.Handle -> IO ()
+ofRows rowsM terminal =
+  forM_ rowsM $ \rows ->
+    runProcess_ (setStdin (useHandleOpen terminal) (proc "stty" ["cols", "80", "rows", show rows]))
+
+-- | Run hw with its error output on a terminal, of the rows given if any
+hwOnTerminalSized :: Maybe Int -> [(String, String)] -> FilePath -> [String] -> [Text] -> IO Run
+hwOnTerminalSized rowsM extra home args typed = do
   binary <- hwBinary
   (screenFd, terminalFd) <- openPseudoTerminal
   screen <- fdToHandle screenFd
   terminal <- fdToHandle terminalFd
+  ofRows rowsM terminal
   let process =
         setStdin (byteStringInput (BL.fromStrict (encodeUtf8 (Text.unlines typed))))
           . setStderr (useHandleClose terminal)
@@ -354,7 +373,14 @@ hwOnTerminal extra home args typed = do
 hwAtKeyboard :: [(String, String)] -> FilePath -> [String] -> [(Text, BS.ByteString)] -> IO Run
 hwAtKeyboard extra home args steps = do
   binary <- hwBinary
-  atKeyboard extra home binary args steps
+  atKeyboard Nothing extra home binary args steps
+
+-- | Run hw as 'hwAtKeyboard' does, on a terminal of the rows given and
+-- of 80 columns: hw then knows how tall the screen is
+hwAtKeyboardOfRows :: Int -> [(String, String)] -> FilePath -> [String] -> [(Text, BS.ByteString)] -> IO Run
+hwAtKeyboardOfRows rows extra home args steps = do
+  binary <- hwBinary
+  atKeyboard (Just rows) extra home binary args steps
 
 -- | Run hw at a keyboard as 'hwAtKeyboard' does, from a shell that reads
 -- a line of the terminal once hw has ended, as the shell of the user
@@ -369,19 +395,21 @@ hwThenShell home args steps = do
   -- bash waits half a second for a line, and writes it after the answer
   let script = "\"$0\" \"$@\"; code=$?; IFS= read -r -t 0.5 line; printf '\\n" <> marker <> "%s' \"$line\"; exit $code"
       marker = "left on the terminal: "
-  run <- atKeyboard [] home "bash" ("-c" : script : binary : args) steps
+  run <- atKeyboard Nothing [] home "bash" ("-c" : script : binary : args) steps
   let (out, left) = Text.breakOnEnd (Text.pack marker) (runOut run)
   return (run {runOut = fromMaybe out (Text.stripSuffix (Text.pack ("\n" <> marker)) out)}, left)
 
--- | Run a program as a user at a keyboard has it, as 'hwAtKeyboard' tells
-atKeyboard :: [(String, String)] -> FilePath -> FilePath -> [String] -> [(Text, BS.ByteString)] -> IO Run
-atKeyboard extra home program args steps = do
+-- | Run a program as a user at a keyboard has it, as 'hwAtKeyboard'
+-- tells, on a terminal of the rows given if any
+atKeyboard :: Maybe Int -> [(String, String)] -> FilePath -> FilePath -> [String] -> [(Text, BS.ByteString)] -> IO Run
+atKeyboard rowsM extra home program args steps = do
   (screenFd, terminalFd) <- openPseudoTerminal
   -- The keys go in through a descriptor of their own: a handle on a
   -- terminal cannot be read and written in turns
   keyboard <- dup screenFd
   screen <- fdToHandle screenFd
   terminal <- fdToHandle terminalFd
+  ofRows rowsM terminal
   let process =
         setStdin (useHandleOpen terminal)
           . setStderr (useHandleClose terminal)

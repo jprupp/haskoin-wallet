@@ -2,7 +2,7 @@
 
 module Haskoin.Wallet.Cli.PagerSpec (spec) where
 
-import Haskoin.Wallet.Cli.Pager (Shown (..), lessOptions, pagerNamed, readLessVersion, tableShown)
+import Haskoin.Wallet.Cli.Pager (Shown (..), lessOptions, pagedBeforeQuestion, pagerNamed, readLessVersion, tableShown)
 import Test.Hspec
 
 spec :: Spec
@@ -54,6 +54,23 @@ spec = do
 
     it "is short on a screen of unknown height, so that a short table still closes by itself" $
       tableShown Nothing 500 3 `shouldBe` Lines
+
+  -- The question comes below the view: a view of 24 lines on a screen of
+  -- 24 rows has lost its first line by then
+  describe "A view shown before a question that the user answers at the keyboard" $ do
+    it "goes through the pager when it takes as many lines as the screen has rows" $
+      pagedBeforeQuestion True (Just 24) 24 `shouldBe` True
+
+    it "is printed as it is when it fits on the screen above the question" $
+      pagedBeforeQuestion True (Just 24) 23 `shouldBe` False
+
+    it "is printed as it is on a screen of unknown height, however long it is" $
+      pagedBeforeQuestion True Nothing 500 `shouldBe` False
+
+  -- A pager would wait for a key that a script never presses
+  describe "A view shown before a question whose answer comes from a pipe or a file" $
+    it "is printed as it is, however long it is" $
+      pagedBeforeQuestion False (Just 24) 500 `shouldBe` False
 
   describe "The version of less" $ do
     it "is the number after less on the first line of less --version" $

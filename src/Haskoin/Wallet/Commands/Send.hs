@@ -26,7 +26,7 @@ import Data.String.Conversions (cs)
 import Haskoin
 import Haskoin.Wallet.Amounts (UnitChoice)
 import Haskoin.Wallet.Cli.Command
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (renderOn)
+import Haskoin.Wallet.Cli.Pager (showBeforeQuestion)
 import Haskoin.Wallet.Cli.PrettyPrinter.Payment (preparedDoc)
 import Haskoin.Wallet.Cli.PrettyPrinter.Transaction (txAnswerDoc)
 import Haskoin.Wallet.Cli.Prompt
@@ -50,7 +50,6 @@ import Haskoin.Wallet.Store
 import Haskoin.Wallet.Sync
 import Haskoin.Wallet.Sync.Status (StatusLine (..), withStatusLine)
 import Haskoin.Wallet.Tx.SignData
-import System.IO (stderr)
 import UnliftIO (withRunInIO)
 
 -- | Send a signed transaction: a pending one of the wallet, by its id or
@@ -162,7 +161,7 @@ sendTxRead cfg storeOn choice agreement givenM (TxFileRead (TxFile netM tsd _ _)
       when (agreement == AsksFirst) $ do
         seenM <- mapM seenFromPlace placeM
         naming <- lift walletNaming
-        liftIO $ renderOn stderr =<< txAnswerDoc naming net seenM choice info
+        liftIO $ showBeforeQuestion (configNoPager cfg) =<< txAnswerDoc naming net seenM choice info
         confirmed <- askYes terminal (ScriptOption "--yes") "Send this transaction to the network? This cannot be undone."
         unless confirmed $ throwError "The transaction was not sent"
       if agreement == AgreedBeforeSecret
@@ -318,7 +317,7 @@ prepareSignSend cfg choice listed prepare =
       place <- poolPlace prepared.preparedPool
       activeM <- activePortfolioRef
       naming <- lift walletNaming
-      liftIO $ renderOn stderr =<< preparedDoc naming choice listed place prepared.preparedInfo prepared.preparedLeft activeM
+      liftIO $ showBeforeQuestion (configNoPager cfg) =<< preparedDoc naming choice listed place prepared.preparedInfo prepared.preparedLeft activeM
       liftIO $ tell terminal ("\n" <> sendNotice)
 
 -- | Send a pending transaction that the command just signed, as broadcast

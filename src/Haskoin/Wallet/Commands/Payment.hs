@@ -53,7 +53,8 @@ import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts (AmountUnit (..), UnitChoice, amountWithUnit, paymentUnit, unitOn)
 import Haskoin.Wallet.Cli.Command
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (agoText, renderOn)
+import Haskoin.Wallet.Cli.Pager (showBeforeQuestion)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (agoText)
 import Haskoin.Wallet.Cli.PrettyPrinter.Payment (dustReportDoc, feeRatesDoc, mixingDoc)
 import Haskoin.Wallet.Cli.Prompt
 import Haskoin.Wallet.Cli.Response
@@ -88,7 +89,6 @@ import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Size (checkFeeRate, highFeeRate)
 import Haskoin.Wallet.Util
 import Numeric.Natural (Natural)
-import System.IO (stderr)
 import System.Random (initStdGen)
 
 -- | The signing data of a transaction just prepared, with the label of
@@ -200,12 +200,12 @@ confirmBehind yes why =
 --
 -- --yes says nothing of the groups. The answer of the command shows the
 -- tags under each address the transaction spends from, as it always does.
-confirmMixing :: Bool -> AmountUnit -> Pool -> ([SpentGroup] -> Bool) -> String -> String -> TxSignData -> ExceptT String (DB IO) ()
-confirmMixing yes unit pool asksAbout asked declined tsd =
+confirmMixing :: Config -> Bool -> AmountUnit -> Pool -> ([SpentGroup] -> Bool) -> String -> String -> TxSignData -> ExceptT String (DB IO) ()
+confirmMixing cfg yes unit pool asksAbout asked declined tsd =
   unless yes $ do
     groups <- spentGroups <$> txInfoOf pool tsd
     when (asksAbout groups) $ do
-      liftIO $ renderOn stderr (mixingDoc unit groups)
+      liftIO $ showBeforeQuestion (configNoPager cfg) (mixingDoc unit groups)
       agreed <- askYes terminal (ScriptOption "--yes") asked
       unless agreed $ throwError declined
 
@@ -214,9 +214,9 @@ confirmMixing yes unit pool asksAbout asked declined tsd =
 -- payment named with --spend-from-tag: coins that all have them are the
 -- group the user asked for ('joinsOutsideTags'). A no says how to choose
 -- the coins of one group.
-confirmPaymentMixing :: Bool -> AmountUnit -> Pool -> [Tag] -> TxSignData -> ExceptT String (DB IO) ()
-confirmPaymentMixing yes unit pool named =
-  confirmMixing yes unit pool (joinsOutsideTags named) "Prepare the transaction anyway?" $
+confirmPaymentMixing :: Config -> Bool -> AmountUnit -> Pool -> [Tag] -> TxSignData -> ExceptT String (DB IO) ()
+confirmPaymentMixing cfg yes unit pool named =
+  confirmMixing cfg yes unit pool (joinsOutsideTags named) "Prepare the transaction anyway?" $
     "The transaction was not prepared: --spend-from-tag, --spend-from and --coin choose the coins it spends"
 
 -- | The height the lock time of a new transaction is drawn from, which
@@ -250,7 +250,7 @@ chooseFeeRate cfg net store lowest choice = do
       return rate
     _ -> do
       now <- liftIO getCurrentTime
-      liftIO $ renderOn stderr (feeRatesDoc net now rates)
+      liftIO $ showBeforeQuestion (configNoPager cfg) (feeRatesDoc net now rates)
       askAnswer terminal (ScriptOption "--fee-rate") (feeRateQuestion lowest rates) (feeRateAnswer lowest rates)
   where
     levelTooLow level rate =
@@ -674,7 +674,7 @@ preparePayment cfg storeOn choice opts = do
       `catchError` (tellingHeldBack unit pool opts.minConf opts.spendFromTags (coinsDoNotCover `isPrefixOf`) <=< withWhatCoinsHold)
   -- The change has its address only now, and nothing is kept yet
   liftEither $ checkChangeApart net opts.repeatAddress recipients prepared.changePaid
-  confirmPaymentMixing opts.yes unit pool opts.spendFromTags prepared.signData
+  confirmPaymentMixing cfg opts.yes unit pool opts.spendFromTags prepared.signData
   taggedPrepared opts.tags
     =<< changeTaggedPrepared opts.tagChange
     =<< keepPreparedLeaving pool prepared.changeChosen opts.spendFromTags opts.output (withLabel opts.label prepared.signData) left
@@ -849,7 +849,7 @@ prepareSendAll cfg storeOn choice opts = do
   tsd <-
     buildSendAllSignData unit buildGen pool sent recipients feeByte lockTime
       `catchError` tellingHeldBack unit pool opts.minConf opts.spendFromTags (\failure -> failure == noCoinsToSend || isNotCovered failure)
-  confirmPaymentMixing opts.yes unit pool opts.spendFromTags tsd
+  confirmPaymentMixing cfg opts.yes unit pool opts.spendFromTags tsd
   taggedPrepared opts.tags =<< keepPreparedLeaving pool Nothing opts.spendFromTags opts.output (withLabel opts.label tsd) left
   where
     -- The spendable coins the transaction does not send
@@ -861,7 +861,7 @@ prepareSendAll cfg storeOn choice opts = do
     askAboutDust pool feeByte recipients othersStay worth dust = do
       let report = sendAllDustReport feeByte recipients worth dust othersStay
       views <- poolCoinViews pool ((.coin.outpoint) <$> report.dustCoins)
-      liftIO $ renderOn stderr =<< dustReportDoc pool.poolNetwork (unitOn pool.poolNetwork choice) views report
+      liftIO $ showBeforeQuestion (configNoPager cfg) =<< dustReportDoc pool.poolNetwork (unitOn pool.poolNetwork choice) views report
       askYes terminal dustOptions (dustQuestion report)
 
 -- | The options that answer the question about the dust coins in a

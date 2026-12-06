@@ -339,6 +339,13 @@ data Config = Config
     -- away from the wallet of the user. The defaults ('def') have the
     -- empty path, which is the current directory.
     configDataDirectory :: FilePath,
+    -- | Whether the command line gave --no-pager: nothing then goes
+    -- through the pager, a listing or a view shown before a question
+    -- ("Haskoin.Wallet.Cli.Pager"). It is no key of the file either: the
+    -- environment names the pager, and the option turns it off for one
+    -- command. It is here because every command that shows a view
+    -- before it asks has the configuration at hand.
+    configNoPager :: Bool,
     -- | The server of each network of a portfolio, in their order: the
     -- web address of the haskoin-store that hw asks about the chain of
     -- that network, or Nothing for a network without a server
@@ -711,7 +718,7 @@ configOfText text = do
   _ <- maybe (Right ()) (valueOf versionKey versionRead) (Map.lookup versionKey keys)
   hosts <- mapM (\net -> (,) net <$> key (hostKey net) (`networkHost` net) hostRead) portfolioNetworks
   cfg <-
-    Config (configDataDirectory def) hosts
+    Config (configDataDirectory def) (configNoPager def) hosts
       <$> key gapKey configGap (countUpTo mostGap)
       <*> key parallelRequestsKey configParallelRequests (countUpTo mostParallelRequests)
       <*> key defaultNetworkKey configDefaultNetwork networkRead
@@ -907,6 +914,7 @@ instance Default Config where
   def =
     Config
       { configDataDirectory = "",
+        configNoPager = False,
         configHosts = [(net, Nothing) | net <- portfolioNetworks],
         configGap = 20,
         configParallelRequests = 1,

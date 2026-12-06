@@ -568,7 +568,7 @@ These options work with every command, before or after it:
 |---|---|
 | `--unit UNIT` | Sets the unit of the amounts shown, and of the amounts typed without a unit: `btc`, `bch`, `bit` or `sat`. `btc` and `bch` both stand for whole coins, which show as `btc` on Bitcoin and as `bch` on Bitcoin Cash. A command that reads amounts refuses the one of the other chain. See [Amounts](#amounts). A bit is 100 satoshis. Without it, the unit is the one that the key `unit` of the [configuration](#configuration) names, or `btc`. [`setconfig --unit`](#hw-setconfig) sets that key. In [`hw showconfig --unit`](#hw-showconfig), the option takes no value and shows that key. |
 | `--json` | Prints the answer as JSON. Questions and warnings go to stderr. |
-| `--no-pager` | Prints a listing or a help as it is, through no pager. |
+| `--no-pager` | Prints a listing, a help, or a transaction shown before a question, as it is, through no pager. |
 
 ### Where a command works
 
@@ -1278,6 +1278,21 @@ pager does not wrap its rows, so that its columns stay lined up. It cuts a row
 wider than the screen at the edge of the screen, and marks the cut with a `>`.
 The right and left arrow keys scroll to the rest of the row. `less` then stays
 open even for a short table, so that you can scroll.
+
+**A transaction before a question.** `send`, `sendall`, `signtx`, `broadcast`,
+`sweep` and `signsweep` show the transaction before they ask for the mnemonic,
+for private keys or for a yes. A payment that spends many coins is taller than
+the terminal. Its first lines, with the amount and the fee, would be gone from
+the screen when the question comes. So, when you answer at the keyboard, a
+transaction that is taller than the terminal goes through the pager too. It
+opens at its first line, and the question comes once you quit the pager with
+`q`. A transaction that fits on the terminal is printed as it is, and no pager
+starts. `--no-pager` prints every transaction as it is, and so does a command
+whose answers come from a pipe or a file. `hw` runs `less` in its secure mode
+here (`LESSSECURE`). A key pressed too early, as when you paste a mnemonic
+while the pager is still open, then cannot run a command, open an editor or
+write a file. The same rule applies to everything else that a command shows
+before a question, such as the coins that `bumpfee` offers to add.
 
 **The width of the screen.** On a terminal, `hw` lays out what it prints for
 the width of the terminal, which it reads when the command starts. A view
@@ -2494,7 +2509,8 @@ in use by another hw command".
 `hw` runs in a script as it runs on a terminal. Give `--json` for an answer
 that a program can read. The questions, the warnings and the status line go to
 stderr, so stdout holds the answer alone. A listing or a help goes through no
-pager when stdout is not a terminal.
+pager when stdout is not a terminal. A transaction shown before a question
+goes through none when the answer comes from a pipe or a file.
 
 ```console
 hw preparetx ADDRESS:0.001 --fee-rate median --yes --json

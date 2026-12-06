@@ -373,8 +373,8 @@ jsonOption =
 noPagerLongName :: String
 noPagerLongName = "no-pager"
 
--- | --no-pager, an option of every command: a listing or a help printed as
--- it is, through no pager
+-- | --no-pager, an option of every command: a listing, a help or a view
+-- shown before a question printed as it is, through no pager
 noPagerOption :: Args Bool
 noPagerOption =
   switch $
@@ -383,7 +383,8 @@ noPagerOption =
         [r|
 Print a listing or a help as it is, through no pager. Without it, on a
 terminal, a listing or a help goes through less, or through the pager that
-the environment variable HW_PAGER or PAGER names.
+the environment variable HW_PAGER or PAGER names. So does a transaction
+taller than the terminal that a command shows before it asks a question.
 |]
 
 -- | --unit, an option of every command: the unit of the amounts of this

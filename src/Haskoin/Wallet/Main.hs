@@ -115,7 +115,8 @@ runCommand = do
   -- help, --version and usage errors leave ~/.hw as it is, and a
   -- database newer than this hw still gets help. A command run before
   -- hw was set up is refused here, and told to run plain hw.
-  (cfg, warnings) <- either (refuseWith json) return =<< initConfig
+  (fileConfig, warnings) <- either (refuseWith json) return =<< initConfig
+  let cfg = fileConfig {configNoPager = noPager}
   forM_ warnings warn
   let choice = commandUnit cfg unitGiven
       -- The view an option asks for, or that of the configuration
@@ -214,7 +215,7 @@ printListing cfg pager choice view naming tagsWide wraps keptM firstStep listing
   let shownOf doc
         | wraps = return WrappedLines
         | otherwise = maybe Lines (tableShown screenRows (linesOf doc)) <$> readIORef headLines
-  withPager (Paged stdout "listing") pager shownOf $ \write -> do
+  withPager (Paged stdout "listing" False) pager shownOf $ \write -> do
     streamed <- streamListing cfg listing $ \at answer -> do
       sections <- sectionsPrinter choice view naming tagsWide answer
       when (chunkFirst at && isNothing keptM) $ writeIORef headLines (linesOf <$> (tableHead view at =<< sections))

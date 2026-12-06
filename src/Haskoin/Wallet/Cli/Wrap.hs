@@ -14,6 +14,7 @@ module Haskoin.Wallet.Cli.Wrap
   ( screenColumns,
     narrowestScreen,
     screenWidthOf,
+    screenRowsOf,
     proseColumns,
     wrapText,
     wrapTextWithin,
@@ -52,10 +53,24 @@ narrowestScreen = 20
 -- that was resized.
 screenWidthOf :: Handle -> IO (Maybe Int)
 screenWidthOf h = do
-  window <- Terminal.hSize h `catch` unknown
+  window <- windowOf h
   return $ case window of
     Just size | Terminal.width size > 0 -> Just (max narrowestScreen (Terminal.width size))
     _ -> Nothing
+
+-- | How tall the terminal of the handle is, in rows, or nothing when the
+-- handle is not a terminal, or is one that does not tell its height, or
+-- tells a height of 0
+screenRowsOf :: Handle -> IO (Maybe Int)
+screenRowsOf h = do
+  window <- windowOf h
+  return $ case window of
+    Just size | Terminal.height size > 0 -> Just (Terminal.height size)
+    _ -> Nothing
+
+-- | The window of the terminal of the handle, if it is one that tells it
+windowOf :: Handle -> IO (Maybe (Terminal.Window Int))
+windowOf h = Terminal.hSize h `catch` unknown
   where
     unknown :: IOException -> IO (Maybe (Terminal.Window Int))
     unknown _ = return Nothing

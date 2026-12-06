@@ -74,9 +74,9 @@ import System.IO
 renderIO :: Doc Style -> IO ()
 renderIO = renderOn stdout
 
--- | Print the document on the handle: stdout for an answer, stderr for
--- what a command shows before it asks the user. It is styled on a
--- terminal, and plain otherwise.
+-- | Print the document on the handle. It is styled on a terminal, and
+-- plain otherwise. What a command shows before it asks the user goes to
+-- stderr through 'Haskoin.Wallet.Cli.Pager.showBeforeQuestion'.
 renderOn :: Handle -> Doc Style -> IO ()
 renderOn h doc = do
   output <- outputOf h
