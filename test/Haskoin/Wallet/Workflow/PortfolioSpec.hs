@@ -3852,13 +3852,14 @@ addressSpec =
         runOut run `shouldSatisfy` Text.isInfixOf ("/0/1  " <> externalAddrsText !! 1)
         runOut run `shouldSatisfy` Text.isInfixOf ("/0/0  " <> externalAddrsText !! 0)
 
-    -- Narrowed to one account, the listing has no line naming where it is
-    it "are listed by hw addresses of one account in two lines each, a blank line between them" $
+    -- Narrowed to one account, the listing still starts with the line
+    -- that names where it is, then a blank line
+    it "are listed by hw addresses of one account in two lines each, a blank line between them, under the title of the account" $
       withHome $ \home -> do
         newTestPortfolio home
         replicateM_ 2 $ answer home ["receive"] []
         run <- hw home ["addresses", "--network", "btc", "--type", "bip44"] []
-        map Text.null (Text.lines (runOut run)) `shouldBe` [False, False, True, False, False]
+        map Text.null (Text.lines (runOut run)) `shouldBe` [False, True, False, False, True, False, False]
 
     -- The path /0/9 is padded to the width of /0/10
     it "are aligned by hw addresses when their paths differ in length" $

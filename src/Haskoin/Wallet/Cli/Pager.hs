@@ -7,9 +7,9 @@
 -- sets HW_PAGER where the shell starts. less quits by itself when the listing fits on the screen,
 -- shows the colours and leaves the listing on the screen when it quits
 -- (-F, -R and -X), unless LESS is set to something else. It keeps each
--- row of a table on one line of the screen (-S), and a table taller than
--- the screen also keeps its header on the screen, unless the title of a
--- section comes above it. The lines of the other views wrap: hw laid
+-- row of a table on one line of the screen (-S), and a table of one
+-- section taller than the screen also keeps its title and its header on
+-- the screen. The lines of the other views wrap: hw laid
 -- them out for the width of the screen ('lessOptions'). A listing goes
 -- out as it is when stdout is not a terminal, with --no-pager, and when
 -- the pager named is empty or cat.
@@ -95,22 +95,24 @@ pagerNamed hwPager pager =
     named = fromMaybe "less" (hwPager <|> pager)
 
 -- | What a listing shows, which tells less how to show it: the rows of a
--- table that fits on the screen, or that starts with a title, which
--- scroll together; the rows of a table taller than the screen, which the
--- user scrolls under its header; or lines that wrap at the edge of the
--- screen, those of a compact or a verbose view
+-- table that fits on the screen, or of several sections, which scroll
+-- together; the rows of a table taller than the screen, which the user
+-- scrolls under its first lines, as many as given: the title of its
+-- section and its header; or lines that wrap at the edge of the screen,
+-- those of a compact or a verbose view
 -- ('Haskoin.Wallet.Cli.Command.wrapsLines') and those of a help
-data Shown = Lines | TallTable | WrappedLines
+data Shown = Lines | TallTable !Int | WrappedLines
   deriving (Eq, Show)
 
--- | How less shows a table of the lines given, on a screen of the rows
+-- | How less shows a table of the lines given, the first of which, as
+-- many as given, are its title and its header, on a screen of the rows
 -- given if known. less keeps the last row of the screen for its prompt,
 -- so a table of as many lines as the screen has rows is taller than the
 -- screen. A screen of unknown height counts as tall enough: the header
 -- then scrolls with the rows, but a short table still closes by itself.
-tableShown :: Maybe Int -> Int -> Shown
-tableShown screenRows tableLines
-  | maybe False (tableLines >=) screenRows = TallTable
+tableShown :: Maybe Int -> Int -> Int -> Shown
+tableShown screenRows tableLines headLines
+  | maybe False (tableLines >=) screenRows = TallTable headLines
   | otherwise = Lines
 
 -- | Run the action with a function that writes a document of the listing
@@ -190,7 +192,9 @@ startPager stream command shown = do
       else do
         -- Only a tall table asks, and only less: --header depends on its
         -- version
-        version <- if shown == TallTable then lessVersion command else return Nothing
+        version <- case shown of
+          TallTable _ -> lessVersion command
+          _ -> return Nothing
         return (("LESS", lessOptions shown version) : environment)
   let pagerOutput = if stream == stdout then Inherit else UseHandle stream
   (inputM, _, _, pager) <- createProcess (shell command) {std_in = CreatePipe, std_out = pagerOutput, env = Just withLess}
@@ -234,17 +238,18 @@ stopPager (Running input pager previous) = do
 -- The lines of a help wrap too. A help is sentences, which hw wraps at
 -- the width of the screen, and command lines to copy, which stay whole.
 --
--- From less 608 on, the header of a table taller than the screen, the line
--- of headings and the line under it, stays at the top of the screen as the
--- rows scroll (--header=2). A table that fits gets no --header: with it,
+-- From less 608 on, the first lines of a table taller than the screen
+-- stay at the top of the screen as the rows scroll: the line of headings
+-- and the line under it (--header=2), below the title of the section
+-- when it has one (--header=3). A table that fits gets no --header: with it,
 -- less never quits by itself, even with -F, and the user would have to
 -- quit every short table. An older less would refuse --header with a
 -- warning above the table, and so would one whose version hw cannot tell.
 lessOptions :: Shown -> Maybe Natural -> String
 lessOptions Lines _ = "FRXS"
 lessOptions WrappedLines _ = "FRX"
-lessOptions TallTable version
-  | maybe False (>= 608) version = "FRXS --header=2"
+lessOptions (TallTable headLines) version
+  | maybe False (>= 608) version = "FRXS --header=" <> show headLines
   | otherwise = "FRXS"
 
 -- | The version of less, as the first line of less --version gives it:

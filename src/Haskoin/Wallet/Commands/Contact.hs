@@ -321,4 +321,4 @@ contactsListing cfg netM kept paging = do
       case found of
         Just (i, address) -> return (drop i listed, Just address)
         Nothing -> throwError ("The contact " <> cs typed <> " is not among the contacts listed")
-  return $ Sections (length listed > 1) paging.pagingMax (zipWith section from (startM : repeat Nothing))
+  return $ Sections paging.pagingMax (zipWith section from (startM : repeat Nothing))

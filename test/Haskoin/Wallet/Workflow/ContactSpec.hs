@@ -485,12 +485,12 @@ listingSpec =
                        "  bc1q w508 d6qe jxtd g4y5 r3za rvar y0c5 xw7k v8f3 t4"
                      ]
 
-    it "names no network on the screen when hw shows one network only" $
+    it "names the network of a section on the screen though hw shows one network only" $
       withHome $ \home -> do
         setShownNetworks home ["btc"]
         _ <- answer home ["newcontact", alice, "Alice"] []
         shown <- Text.lines . runOut <$> hw home ["contacts"] []
-        take 1 shown `shouldBe` ["bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4  \"Alice\""]
+        take 3 shown `shouldBe` ["btc", "", "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4  \"Alice\""]
 
     it "starts with a line that names the tags it keeps" $
       withHome $ \home -> do
@@ -503,8 +503,10 @@ listingSpec =
         _ <- answer home ["newcontact", alice, "Alice", "--tag", "friends"] []
         _ <- answer home ["newcontact", landlord, "Landlord"] []
         shown <- Text.lines . runOut <$> hw home ["contacts", "--network", "btc", "--untagged"] []
-        take 3 shown
+        take 5 shown
           `shouldBe` [ "Contacts without a tag",
+                       "",
+                       "btc",
                        "",
                        "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  \"Landlord\""
                      ]
@@ -551,7 +553,9 @@ heldSpec =
         holdingContact home
         shown <- Text.lines . runOut <$> hw home ["contacts", "--network", "btc"] []
         shown
-          `shouldBe` [ "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  \"Savings\"  [friends]",
+          `shouldBe` [ "btc",
+                       "",
+                       "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  \"Savings\"  [friends]",
                        "  1KEn 7jEX a7KC LeZy 59dk a5qR JBLn PMmr Lj",
                        "  now bip44/0/0 of portfolio0: delete the contact"
                      ]
@@ -562,7 +566,8 @@ heldSpec =
         holdingContact home
         newPortfolioOf home testMnemonic2
         shown <- Text.lines . runOut <$> hw home ["contacts", "--network", "btc"] []
-        drop 2 shown `shouldBe` ["  now bip44/0/0 of portfolio0 of wallet0: delete the contact"]
+        -- Below the network, a blank line, the address and the address in fours
+        drop 4 shown `shouldBe` ["  now bip44/0/0 of portfolio0 of wallet0: delete the contact"]
 
     it "comes with its address of the wallet in the answer of contacts, and a contact of somebody else without one" $
       withHome $ \home -> do
@@ -800,8 +805,8 @@ transactionSpec =
         synced home
         _ <- answer home ["newcontact", landlord, "Landlord", "--tag", "rent", "--tag", "kyc"] []
         listed <- Text.lines . runOut <$> hw home ["txs", "--network", "btc", "--address-tag", "rent"] []
-        (take 2 listed, drop 3 listed)
-          `shouldBe` ( ["Transactions at addresses tagged rent", ""],
+        (take 4 listed, drop 5 listed)
+          `shouldBe` ( ["Transactions at addresses tagged rent", "", "portfolio0  btc", ""],
                        [ "  balance 0.00050000 btc, at bip44/0/0",
                          "  from 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU \"Landlord\" [rent]"
                        ]

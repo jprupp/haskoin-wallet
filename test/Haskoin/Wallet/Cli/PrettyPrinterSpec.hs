@@ -2537,13 +2537,14 @@ tableSpec = do
     -- an address 15: the table of txs lists transactions
     it "gives its column of tags the width of the widest tags of a transaction of the database" $ do
       doc <- chunkDoc (DefaultUnit UnitBitcoin) Table WithoutWallets (TagWidths 15 11 0) (ChunkAt True True False) (ResponseTxs [mainGroup [listed]])
-      take 1 (renderedLines doc)
-        `shouldBe` ["Txid     │ Time              │ Type     │             Amount │            Balance │ Confs │ Tags        │ Description"]
+      take 2 (renderedLines doc)
+        `shouldBe` ["portfolio0  btc", "Txid     │ Time              │ Type     │             Amount │            Balance │ Confs │ Tags        │ Description"]
 
-    it "starts with the header when it is the first one" $ do
+    it "starts with the line of its place, then the header, when it is the first one, in a listing of one place too" $ do
       doc <- chunkDoc (DefaultUnit UnitBitcoin) Table WithoutWallets (TagWidths 12 12 12) (ChunkAt True True False) (ResponseTxs [mainGroup [listed]])
       renderedLines doc
-        `shouldBe` [ "Txid     │ Time              │ Type     │             Amount │            Balance │ Confs │ Tags         │ Description",
+        `shouldBe` [ "portfolio0  btc",
+                     "Txid     │ Time              │ Type     │             Amount │            Balance │ Confs │ Tags         │ Description",
                      "─────────┼───────────────────┼──────────┼────────────────────┼────────────────────┼───────┼──────────────┼────────────",
                      "00000000 │ time unknown      │ Outgoing │    -0.00041000 btc │     0.01208000 btc │     2 │              │ to 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU"
                    ]
@@ -2556,15 +2557,6 @@ tableSpec = do
     it "says there are no transactions, without a header, when there are none" $ do
       doc <- chunkDoc (DefaultUnit UnitBitcoin) Table WithoutWallets (TagWidths 12 12 12) (ChunkAt True True False) (ResponseTxs [])
       renderedLines doc `shouldBe` ["There are no transactions to display"]
-
-    it "puts the line of its place above the header when the listing may cover several places" $ do
-      doc <- chunkDoc (DefaultUnit UnitBitcoin) Table WithoutWallets (TagWidths 12 12 12) (ChunkAt True True True) (ResponseTxs [mainGroup [listed]])
-      renderedLines doc
-        `shouldBe` [ "portfolio0  btc",
-                     "Txid     │ Time              │ Type     │             Amount │            Balance │ Confs │ Tags         │ Description",
-                     "─────────┼───────────────────┼──────────┼────────────────────┼────────────────────┼───────┼──────────────┼────────────",
-                     "00000000 │ time unknown      │ Outgoing │    -0.00041000 btc │     0.01208000 btc │     2 │              │ to 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU"
-                   ]
 
   addressTableSpec
   coinTableSpec
@@ -2665,10 +2657,11 @@ addressTableSpec = do
   -- The newest receiving address of the account is bip44/0/11, of 10
   -- characters
   describe "A chunk of the table of addresses" $ do
-    it "starts with the header when it is the first one, its paths as wide as the longest of the account" $ do
+    it "starts with the line of its account, then the header, when it is the first one, its paths as wide as the longest of the account" $ do
       doc <- chunkDoc (DefaultUnit UnitBitcoin) Table WithoutWallets (TagWidths 12 12 12) (ChunkAt True True False) (ResponseAddresses [mainGroup [(paidAddressRow, Holds (CoinTotals 50000 50000), [])]])
       renderedLines doc
-        `shouldBe` [ "Path       │ Address                            │              Total │          Spendable │           Received │   Txs │ Tags         │ Label",
+        `shouldBe` [ "portfolio0  btc  bip44",
+                     "Path       │ Address                            │              Total │          Spendable │           Received │   Txs │ Tags         │ Label",
                      "───────────┼────────────────────────────────────┼────────────────────┼────────────────────┼────────────────────┼───────┼──────────────┼──────",
                      "bip44/0/0  │ 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj │     0.00050000 btc │     0.00050000 btc │     0.00050000 btc │     1 │              │ \"Invoice 42\""
                    ]
@@ -2681,7 +2674,8 @@ addressTableSpec = do
           bare = (paidAddressRow {dBAddressIndex = 1, dBAddressAddress = "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", dBAddressLabel = "Savings"}, Holds (CoinTotals 50000 50000), [])
       doc <- chunkDoc (DefaultUnit UnitBitcoin) Table WithoutWallets (TagWidths 15 0 0) (ChunkAt True True False) (ResponseAddresses [mainGroup [tagged, bare]])
       renderedLines doc
-        `shouldBe` [ "Path       │ Address                            │              Total │          Spendable │           Received │   Txs │ Tags            │ Label",
+        `shouldBe` [ "portfolio0  btc  bip44",
+                     "Path       │ Address                            │              Total │          Spendable │           Received │   Txs │ Tags            │ Label",
                      "───────────┼────────────────────────────────────┼────────────────────┼────────────────────┼────────────────────┼───────┼─────────────────┼──────",
                      "bip44/0/0  │ 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj │     0.00050000 btc │     0.00050000 btc │     0.00050000 btc │     1 │ kyc             │ \"Invoice 42\"",
                      "bip44/0/1  │ 1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg │     0.00050000 btc │     0.00050000 btc │     0.00050000 btc │     1 │                 │ \"Savings\""
@@ -2691,15 +2685,11 @@ addressTableSpec = do
     it "gives its column of tags the width of its heading when no address has a tag" $ do
       doc <- chunkDoc (DefaultUnit UnitBitcoin) Table WithoutWallets (TagWidths 0 0 0) (ChunkAt True True False) (ResponseAddresses [mainGroup [(paidAddressRow, Holds (CoinTotals 50000 50000), [])]])
       renderedLines doc
-        `shouldBe` [ "Path       │ Address                            │              Total │          Spendable │           Received │   Txs │ Tags │ Label",
+        `shouldBe` [ "portfolio0  btc  bip44",
+                     "Path       │ Address                            │              Total │          Spendable │           Received │   Txs │ Tags │ Label",
                      "───────────┼────────────────────────────────────┼────────────────────┼────────────────────┼────────────────────┼───────┼──────┼──────",
                      "bip44/0/0  │ 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj │     0.00050000 btc │     0.00050000 btc │     0.00050000 btc │     1 │      │ \"Invoice 42\""
                    ]
-
-    it "puts the line of its account above the header when the listing may cover several accounts" $ do
-      doc <- chunkDoc (DefaultUnit UnitBitcoin) Table WithoutWallets (TagWidths 12 12 12) (ChunkAt True True True) (ResponseAddresses [mainGroup [(paidAddressRow, Holds (CoinTotals 50000 50000), [])]])
-      take 2 (renderedLines doc)
-        `shouldBe` ["portfolio0  btc  bip44", "Path       │ Address                            │              Total │          Spendable │           Received │   Txs │ Tags         │ Label"]
 
 -- The columns of the coins of the bip44 account, with paths of 9
 -- characters, as bip44/0/0: 17 for the time, 14 for the value, 17 for the
@@ -2785,7 +2775,8 @@ coinTableSpec =
     it "takes the width of the paths from the longest path of the account, in a chunk of coins" $ do
       doc <- chunkDoc (DefaultUnit UnitBitcoin) Table WithoutWallets (TagWidths 12 12 12) (ChunkAt True True False) (ResponseCoins [mainGroup [spendableCoinRow {jsonCoinTime = Nothing}]])
       renderedLines doc
-        `shouldBe` [ "Coin         │ Time              │              Value │ State             │ Confs │ Address                            │ Path       │ Tags         │ Label",
+        `shouldBe` [ "portfolio0  btc",
+                     "Coin         │ Time              │              Value │ State             │ Confs │ Address                            │ Path       │ Tags         │ Label",
                      "─────────────┼───────────────────┼────────────────────┼───────────────────┼───────┼────────────────────────────────────┼────────────┼──────────────┼──────",
                      "00000000:0   │ time unknown      │     0.00050000 btc │ spendable         │     3 │ 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj │ bip44/0/0  │              │"
                    ]
@@ -2795,8 +2786,8 @@ coinTableSpec =
     it "makes the column of addresses of a chunk of the coins of both types as wide as a bip84 address" $ do
       let both = Group mainPlace [AccountCounts Bip44 12 3, AccountCounts Bip84 2 0] True [spendableCoinRow {jsonCoinTime = Nothing}]
       doc <- chunkDoc (DefaultUnit UnitBitcoin) Table WithoutWallets (TagWidths 12 12 12) (ChunkAt True True False) (ResponseCoins [both])
-      take 1 (renderedLines doc)
-        `shouldBe` ["Coin         │ Time              │              Value │ State             │ Confs │ Address                                    │ Path       │ Tags         │ Label"]
+      take 2 (renderedLines doc)
+        `shouldBe` ["portfolio0  btc", "Coin         │ Time              │              Value │ State             │ Confs │ Address                                    │ Path       │ Tags         │ Label"]
 
 -- The columns of the balances of the bip44 account, with paths of 9
 -- characters, as bip44/0/0: 9 for the path, 34 for a base58 address, 18
@@ -2833,7 +2824,7 @@ balanceTableSpec =
 
     -- The account has 12 receiving addresses and 3 change addresses: its
     -- longest path is bip44/0/11, of 10 characters. balances gives the total of
-    -- the network above its addresses, even narrowed to one network.
+    -- the network above its addresses.
     it "starts a chunk with the line of the network and its total, then the header, the paths as wide as the longest of the account" $ do
       doc <- chunkDoc (DefaultUnit UnitBitcoin) Table WithoutWallets (TagWidths 12 12 12) (ChunkAt True True False) (ResponseBalances [(mainGroup [(paidAddressRow, CoinBalance 80000 50000 30000 0 0 0, [])], CoinBalance 80000 50000 30000 0 0 0)])
       renderedLines doc
@@ -3569,11 +3560,11 @@ sectionSpec =
             "  at 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  bip44/0/0"
           ]
 
-    it "gives a section no line of its place when the options narrow the listing to one place" $ do
+    it "gives a section the line of its place, then a blank line, though the options narrow the listing to one place" $ do
       doc <- chunkDoc (DefaultUnit UnitBitcoin) Compact WithoutWallets (TagWidths 12 12 12) (ChunkAt True True False) (ResponseCoins [mainGroup [coin]])
-      renderedLines doc `shouldBe` coinLines
+      renderedLines doc `shouldBe` ["portfolio0  btc", ""] <> coinLines
 
-    it "gives a section the line of its place, then a blank line, when the listing may cover several places" $ do
+    it "gives a section the same line in a listing of several places" $ do
       doc <- chunkDoc (DefaultUnit UnitBitcoin) Compact WithoutWallets (TagWidths 12 12 12) (ChunkAt True True True) (ResponseCoins [mainGroup [coin]])
       renderedLines doc `shouldBe` ["portfolio0  btc", ""] <> coinLines
 
@@ -3594,7 +3585,7 @@ sectionSpec =
 
     -- The account has 12 receiving and 3 change addresses: the paths are
     -- padded to bip44/0/11, of 10 characters
-    it "always gives the sections of balances the line of their place with the total of the network, though the listing is narrowed to it" $ do
+    it "gives the sections of balances the line of their place with the total of the network" $ do
       doc <- chunkDoc (DefaultUnit UnitBitcoin) Compact WithoutWallets (TagWidths 12 12 12) (ChunkAt True True False) (ResponseBalances [(mainGroup [(paidAddressRow, CoinBalance 80000 50000 30000 0 0 0, [])], CoinBalance 130000 100000 30000 0 0 0)])
       renderedLines doc
         `shouldBe` [ "portfolio0  btc  total 0.00130000 btc, spendable 0.00100000 btc, unspendable 0.00030000 btc",
@@ -3630,9 +3621,7 @@ sectionSpec =
       doc <- chunkDoc (DefaultUnit UnitBitcoin) Table WithoutWallets (TagWidths 12 12 12) (ChunkAt True True False) (ResponseBalances [(notSyncedGroup, CoinBalance 0 0 0 0 0 0)])
       renderedLines doc `shouldBe` ["portfolio0  btc  not synced"]
 
-    -- coins and txs name no place in a listing narrowed to one: the
-    -- line of a network that never synced names it all the same
-    it "gives a network of coins that never synced the same line alone, though the sections of the listing name no place" $ do
+    it "gives a network of coins that never synced the same line alone, with no line of its place above it" $ do
       doc <- chunkDoc (DefaultUnit UnitBitcoin) Compact WithoutWallets (TagWidths 12 12 12) (ChunkAt True True False) (ResponseCoins [notSyncedGroup])
       renderedLines doc `shouldBe` ["portfolio0  btc  not synced"]
 
@@ -3653,27 +3642,49 @@ sectionSpec =
       doc <- chunkDoc (DefaultUnit UnitBitcoin) Compact WithoutWallets (TagWidths 12 12 12) (ChunkAt True True True) (ResponseTxs [])
       renderedLines doc `shouldBe` ["There are no transactions to display"]
 
--- The pager keeps the first lines it is given on the screen, for the
--- header of a table taller than the screen
+-- The pager keeps the first lines it is given on the screen, for a table
+-- taller than the screen
 headerSpec :: Spec
 headerSpec =
-  describe "Whether a listing starts with the header of a table, which the pager keeps on the screen" $ do
-    let txs = ResponseTxs [mainGroup []]
+  describe "The first lines of a table that the pager keeps on the screen" $ do
+    let addresses = ResponseAddresses [mainGroup [(paidAddressRow, Holds (CoinTotals 50000 50000), [])]]
+        headOf view at answer = fmap renderedLines . (tableHead view at =<<) <$> sectionsPrinter (DefaultUnit UnitBitcoin) view WithoutWallets (TagWidths 12 12 12) answer
 
-    it "is true of a table narrowed to one place" $
-      startsWithHeader Table (ChunkAt True True False) txs `shouldBe` True
+    it "are the title of the section and the header, for a table of one section" $
+      headOf Table (ChunkAt True True False) addresses
+        `shouldReturn` Just
+          [ "portfolio0  btc  bip44",
+            "Path       │ Address                            │              Total │          Spendable │           Received │   Txs │ Tags         │ Label",
+            "───────────┼────────────────────────────────────┼────────────────────┼────────────────────┼────────────────────┼───────┼──────────────┼──────"
+          ]
 
-    it "is false of a table whose sections say where they are, since the line of a place comes first" $
-      startsWithHeader Table (ChunkAt True True True) txs `shouldBe` False
+    -- The title of the first section would stay above the rows of the others
+    it "are none for a listing of several sections" $
+      headOf Table (ChunkAt True True True) addresses `shouldReturn` Nothing
 
-    it "is false of a view that is no table" $
-      startsWithHeader Compact (ChunkAt True True False) txs `shouldBe` False
+    it "are none for a view that is no table" $
+      headOf Compact (ChunkAt True True False) addresses `shouldReturn` Nothing
 
-    it "is false of the table of balances, whose sections always say where they are" $
-      startsWithHeader Table (ChunkAt True True False) (ResponseBalances [(mainGroup [], CoinBalance 0 0 0 0 0 0)]) `shouldBe` False
+    it "are the title with the total of the network and the header, for the table of balances" $
+      headOf Table (ChunkAt True True False) (ResponseBalances [(mainGroup [(paidAddressRow, CoinBalance 80000 50000 30000 0 0 0, [])], CoinBalance 80000 50000 30000 0 0 0)])
+        `shouldReturn` Just
+          [ "portfolio0  btc  total 0.00080000 btc, spendable 0.00050000 btc, unspendable 0.00030000 btc",
+            "Path       │ Address                            │              Total │          Spendable │        Unspendable │ Tags         │ Label",
+            "───────────┼────────────────────────────────────┼────────────────────┼────────────────────┼────────────────────┼──────────────┼──────"
+          ]
 
-    it "is true of the table of portfolios, which is one list" $
-      startsWithHeader Table (ChunkAt True True False) (ResponsePortfolios [mainPortfolioView]) `shouldBe` True
+    it "are the header alone for the table of portfolios, which is one list without a title" $
+      headOf Table (ChunkAt True True False) (ResponsePortfolios [mainPortfolioView])
+        `shouldReturn` Just
+          [ "  │ Wallet  │ Fingerprint │ Portfolio  │ Network │              Total │          Spendable │        Unspendable │ Coins │ Addresses │ Description",
+            "──┼─────────┼─────────────┼────────────┼─────────┼────────────────────┼────────────────────┼────────────────────┼───────┼───────────┼────────────"
+          ]
+
+    it "are none for a listing without a row, which has no header" $
+      headOf Table (ChunkAt True True False) (ResponseTxs []) `shouldReturn` Nothing
+
+    it "are none for the line of a network that never synced, which has no header" $
+      headOf Table (ChunkAt True True False) (ResponseCoins [notSyncedGroup]) `shouldReturn` Nothing
 
 {- Next steps -}
 

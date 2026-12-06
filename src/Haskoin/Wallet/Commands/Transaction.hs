@@ -93,7 +93,7 @@ txsListing cfg portfolio netM kept paging = do
       case [(i, cursor) | (i, Right cursor) <- zip [0 :: Int ..] cursors] of
         (i, cursor) : _ -> return (drop i sections, Just cursor)
         [] -> throwError ("The transaction " <> hashRefText named <> " is not among those listed")
-  return $ Sections (length pools > 1) paging.pagingMax (zipWith ($) from (startM : repeat Nothing))
+  return $ Sections paging.pagingMax (zipWith ($) from (startM : repeat Nothing))
 
 -- | The pending transactions of every portfolio of every wallet, on
 -- every network hw shows, or on the --network alone (@pendingListing@).

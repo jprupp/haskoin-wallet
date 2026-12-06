@@ -36,12 +36,12 @@ import Haskoin.Wallet.Cli.Parser (GlobalOptions (..), generalOptionsAlone, parse
 import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Cli.Prompt (forgetTypedSecrets)
 import Haskoin.Wallet.Cli.PrettyPrinter (prettyPrinter)
-import Haskoin.Wallet.Cli.PrettyPrinter.Listing (chunkDoc, keptTagsDoc, startsWithHeader)
+import Haskoin.Wallet.Cli.PrettyPrinter.Listing (chunkOfSections, keptTagsDoc, sectionsPrinter, tableHead)
 import Haskoin.Wallet.Cli.PrettyPrinter.NextSteps (printNextSteps)
 import Haskoin.Wallet.Cli.Response (Response (..), responseFailed)
 import Haskoin.Wallet.Cli.Setup (needsSetup, setupMain)
-import Haskoin.Wallet.Cli.Style (renderPlain)
-import Haskoin.Wallet.Cli.Wrap (dieWith, warn)
+import Haskoin.Wallet.Cli.Style (renderWithin)
+import Haskoin.Wallet.Cli.Wrap (dieWith, screenWidthOf, warn)
 import Haskoin.Wallet.Util (encodeJsonPretty)
 import qualified System.Console.Terminal.Size as Terminal
 import System.Environment (getArgs)
@@ -177,11 +177,10 @@ runCommand = do
 
 -- | Print a listing on the screen, chunk by chunk, through the pager when
 -- there is one, its elements in the view given. The pager keeps the rows
--- of a table whole, and the header of a table taller than the screen on
--- the screen: the first chunk tells how tall the table is, the height of
--- the terminal how tall the screen. A listing in sections that say where
--- they are starts with a title, not with the header of a table, so its
--- header scrolls with its rows ('startsWithHeader'). The pager wraps the
+-- of a table whole, and the first lines of a table of one section taller
+-- than the screen on the screen, its title and its header ('tableHead'):
+-- the first chunk tells how tall the table is, the height of the
+-- terminal how tall the screen. The pager wraps the
 -- lines of the other views, rather than cut them ('wrapsLines').
 -- Every chunk names the wallet of a portfolio or not, as given, and
 -- gives the columns of tags of a table the widths given.
@@ -195,22 +194,26 @@ runCommand = do
 -- A listing that keeps the rows of some tags starts with a line that
 -- names them ('keptTagsDoc'), above its first chunk, so that the reader
 -- knows rows are left out. That line is then the first one, not the
--- header of a table, so the pager keeps no header on the screen.
+-- title of a table, so the pager keeps no line on the screen.
 printListing :: Config -> Maybe String -> UnitChoice -> View -> WalletNaming -> TagWidths -> Bool -> Maybe KeptTags -> ExceptT String (DB IO) Sections -> IO (Maybe String)
 printListing cfg pager choice view naming tagsWide wraps keptM listing = do
   screenRows <- fmap Terminal.height <$> Terminal.size
-  -- Whether the first chunk starts with the header of a table: the pager
-  -- starts at the first chunk, and asks then
-  headed <- newIORef False
+  -- The width the pager prints on: the title of balances takes more
+  -- lines on a narrow screen
+  width <- screenWidthOf stdout
+  let linesOf = length . lines . renderWithin width
+  -- How many lines the first chunk starts with that the pager can keep
+  -- on the screen, if any: the pager starts at the first chunk, and asks
+  -- then
+  headLines <- newIORef Nothing
   let shownOf doc
         | wraps = return WrappedLines
-        | otherwise = do
-            pinned <- readIORef headed
-            return $ if pinned then tableShown screenRows (length (lines (renderPlain doc))) else Lines
+        | otherwise = maybe Lines (tableShown screenRows (linesOf doc)) <$> readIORef headLines
   withPager (Paged stdout "listing") pager shownOf $ \write -> do
     streamed <- streamListing cfg listing $ \at answer -> do
-      when (chunkFirst at) $ writeIORef headed (isNothing keptM && startsWithHeader view at answer)
-      doc <- chunkDoc choice view naming tagsWide at answer
+      sections <- sectionsPrinter choice view naming tagsWide answer
+      when (chunkFirst at && isNothing keptM) $ writeIORef headLines (linesOf <$> (tableHead view at =<< sections))
+      let doc = chunkOfSections at answer sections
       write $ case keptM of
         Just kept | chunkFirst at -> vcat [keptTagsDoc kept, doc]
         _ -> doc

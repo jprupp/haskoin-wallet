@@ -14,9 +14,8 @@
 -- A listing covers the active portfolio, and portfolios and exportsheet
 -- every portfolio, the active one marked. A listing over a portfolio comes
 -- in sections, one for each network, or for each account for addresses. A
--- section says where it is in a title line when the listing covers
--- several places, and balances always titles it, with the total of the
--- network. pendingtxs lists the active portfolio, in one list sorted by
+-- section always says where it is in a title line, which in balances
+-- also gives the total of the network. pendingtxs lists the active portfolio, in one list sorted by
 -- network, each transaction naming its place.
 module Haskoin.Wallet.Workflow.OutputSpec (spec) where
 
@@ -192,15 +191,16 @@ listingSpec = do
         replicateM_ 6 (answer home ["receive"] [])
         (rowsOf <$> hwJson home ["addresses"] []) `shouldReturn` Right 6
 
-    -- The header takes two lines: the headings, and the line under them.
-    -- Each of the 6 addresses takes one row. --network and --type narrow
-    -- the listing to one account, which needs no title.
-    it "shows each address on one row under a header with addresses --tabular, for one account" $
+    -- The title of the account takes one line, though --network and
+    -- --type narrow the listing to it. The header takes two lines: the
+    -- headings, and the line under them. Each of the 6 addresses takes
+    -- one row: 1 + 2 + 6 = 9.
+    it "shows each address on one row under the title of its account and a header with addresses --tabular, for one account" $
       withHome $ \home -> do
         newTestPortfolio home
         replicateM_ 6 (answer home ["receive"] [])
         listed <- runOut <$> hw home ["addresses", "--network", "btc", "--type", "bip44", "--tabular"] []
-        length (Text.lines listed) `shouldBe` 8
+        length (Text.lines listed) `shouldBe` 9
 
     -- The listing covers every account of the portfolio, so its section
     -- says which account it is, above the two lines of the header and the
@@ -228,14 +228,14 @@ listingSpec = do
         run <- hwOnScreen [] home ["portfolios", "--no-pager"]
         runOut run `shouldSatisfy` Text.isInfixOf "unspendable \ESC[0;33m0.00050000\ESC[0m btc"
 
-    -- The header takes two lines, and the coin of the payment one row.
-    -- --network narrows the listing to one network, which needs no
-    -- title.
-    it "shows each coin on one row under a header with coins --tabular, on one network" $
+    -- The title of the network takes one line, though --network narrows
+    -- the listing to it, the header two lines, and the coin of the
+    -- payment one row: 1 + 2 + 1 = 4
+    it "shows each coin on one row under the title of its network and a header with coins --tabular, on one network" $
       withChain paidChain $ \home _ -> do
         synced home
         listed <- runOut <$> hw home ["coins", "--network", "btc", "--tabular"] []
-        length (Text.lines listed) `shouldBe` 3
+        length (Text.lines listed) `shouldBe` 4
 
     -- The title of the network with its total, the two lines of the
     -- header, and the address paid on one row
@@ -751,35 +751,39 @@ layoutSpec =
         compact `shouldNotSatisfy` Text.isInfixOf (Text.pack (textOf (otherAddr 1)))
         verbose `shouldNotSatisfy` Text.isInfixOf (Text.pack (textOf (otherAddr 1)))
 
-    -- --network narrows the listing to one network, which needs no title
-    it "lists each transaction in two lines without --verbose" $
+    -- The title of the network and a blank line, then the two lines of
+    -- the transaction: 2 + 2 = 4
+    it "lists each transaction in two lines without --verbose, under the title of its network" $
       withChain (confirmedChain paymentWithPayerChange) $ \home _ -> do
         synced home
         listed <- runOut <$> hw home ["txs", "--network", "btc"] []
-        length (Text.lines listed) `shouldBe` 2
+        length (Text.lines listed) `shouldBe` 4
 
-    -- The two payments, two lines each, and a blank line between them
+    -- The title of the network, a blank line, then the two payments, two
+    -- lines each, and a blank line between them
     it "sets the transactions apart with a blank line without --verbose" $
       withChain olderAndNewerChain $ \home _ -> do
         synced home
         listed <- runOut <$> hw home ["txs", "--network", "btc"] []
-        map Text.null (Text.lines listed) `shouldBe` [False, False, True, False, False]
+        map Text.null (Text.lines listed) `shouldBe` [False, True, False, False, True, False, False]
 
-    -- The header takes two lines: the headings, and the line under them.
-    -- Each of the two payments takes one row.
+    -- The title of the network takes one line. The header takes two
+    -- lines: the headings, and the line under them. Each of the two
+    -- payments takes one row: 1 + 2 + 2 = 5.
     it "lists each transaction on one row under a header with --tabular" $
       withChain olderAndNewerChain $ \home _ -> do
         synced home
         listed <- runOut <$> hw home ["txs", "--network", "btc", "--tabular"] []
-        length (Text.lines listed) `shouldBe` 4
+        length (Text.lines listed) `shouldBe` 5
 
     -- The newest payment brought 30000 to the 50000: 50000 + 30000 = 80000
     it "puts the balance after each transaction next to its amount with --tabular" $
       withChain olderAndNewerChain $ \home _ -> do
         synced home
         listed <- runOut <$> hw home ["txs", "--network", "btc", "--tabular"] []
-        map (Text.isInfixOf "│    +0.00030000 btc │     0.00080000 btc │") (Text.lines listed) `shouldBe` [False, False, True, False]
-        map (Text.isInfixOf "│    +0.00050000 btc │     0.00050000 btc │") (Text.lines listed) `shouldBe` [False, False, False, True]
+        -- The title and the two lines of the header come first
+        map (Text.isInfixOf "│    +0.00030000 btc │     0.00080000 btc │") (Text.lines listed) `shouldBe` [False, False, False, True, False]
+        map (Text.isInfixOf "│    +0.00050000 btc │     0.00050000 btc │") (Text.lines listed) `shouldBe` [False, False, False, False, True]
 
     -- The newest payment brought 30000 to the 50000 at /0/1: 50000 + 30000
     -- = 80000
@@ -1156,7 +1160,9 @@ addressesHoldSpec =
         lockedSecond home
         listed <- Text.lines . runOut <$> hw home (ofAccount []) []
         listed
-          `shouldBe` [ "bip44/0/1  1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg",
+          `shouldBe` [ "portfolio0  btc  bip44",
+                       "",
+                       "bip44/0/1  1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg",
                        "  total 0.00030000 btc, unspendable 0.00030000 btc, received 0.00030000 btc, 1 transaction",
                        "",
                        "bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj",
@@ -1172,7 +1178,9 @@ addressesHoldSpec =
         _ <- hw home ["send", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] seedOnce
         listed <- Text.lines . runOut <$> hw home (ofAccount []) []
         listed
-          `shouldBe` [ "bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj",
+          `shouldBe` [ "portfolio0  btc  bip44",
+                       "",
+                       "bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj",
                        "  total 0.00000000 btc, received 0.00050000 btc, 2 transactions"
                      ]
 
@@ -1183,7 +1191,8 @@ addressesHoldSpec =
         twoUnconfirmed home chain
         _ <- hw home ["sync"] []
         listed <- Text.lines . runOut <$> hw home (ofAccount []) []
-        take 2 listed
+        -- Below the title of the account and a blank line
+        take 2 (drop 2 listed)
           `shouldSatisfy` \shown ->
             take 1 shown == ["bip44/0/1  1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg"]
               && all (Text.isPrefixOf "  total 0.00020000 btc, unspendable 0.00020000 btc, received ") (drop 1 shown)
@@ -1195,7 +1204,8 @@ addressesHoldSpec =
         lockedSecond home
         listed <- Text.lines . runOut <$> hw home (ofAccount ["--tabular"]) []
         listed
-          `shouldBe` [ "Path      │ Address                            │              Total │          Spendable │           Received │   Txs │ Tags │ Label",
+          `shouldBe` [ "portfolio0  btc  bip44",
+                       "Path      │ Address                            │              Total │          Spendable │           Received │   Txs │ Tags │ Label",
                        "──────────┼────────────────────────────────────┼────────────────────┼────────────────────┼────────────────────┼───────┼──────┼──────",
                        "bip44/0/1 │ 1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg │     0.00030000 btc │     0.00000000 btc │     0.00030000 btc │     1 │      │",
                        "bip44/0/0 │ 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj │     0.00050000 btc │     0.00050000 btc │     0.00050000 btc │     1 │      │"
@@ -1207,8 +1217,10 @@ addressesHoldSpec =
       withChain (confirmedChain twoAddressesTx) $ \home _ -> do
         lockedSecond home
         listed <- Text.lines . runOut <$> hw home (ofAccount ["--verbose"]) []
-        take 9 listed
-          `shouldBe` [ "bip44/0/1  1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg",
+        take 11 listed
+          `shouldBe` [ "portfolio0  btc  bip44",
+                       "",
+                       "bip44/0/1  1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg",
                        "  Transactions: 1",
                        "  Received    : 0.00030000 btc",
                        "  Total       : 0.00030000 btc",
@@ -1366,8 +1378,7 @@ notSyncedPortfolioSpec = do
         neverSynced home
         (Text.lines . runOut <$> hw home ["txs"] []) `shouldReturn` ["portfolio0  btc  not synced"]
 
-    -- A listing narrowed to one network names no place above its rows
-    it "are not synced in a listing narrowed to the network too, whose line still names it" $
+    it "are not synced in a listing narrowed to the network too, on the one line that names it" $
       withChain paidChain $ \home _ -> do
         neverSynced home
         (Text.lines . runOut <$> hw home ["coins", "--network", "btc", "--tabular"] []) `shouldReturn` ["portfolio0  btc  not synced"]
@@ -1420,7 +1431,9 @@ notSyncedSpec =
       withChain paidChain $ \home _ -> do
         neverSynced home
         (Text.lines . runOut <$> hw home (ofAccount []) [])
-          `shouldReturn` [ "bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj",
+          `shouldReturn` [ "portfolio0  btc  bip44",
+                           "",
+                           "bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj",
                            "  not synced"
                          ]
 
@@ -1440,7 +1453,8 @@ notSyncedSpec =
       withChain paidChain $ \home _ -> do
         neverSynced home
         (Text.lines . runOut <$> hw home (ofAccount ["--tabular"]) [])
-          `shouldReturn` [ "Path      │ Address                            │              Total │          Spendable │           Received │   Txs │ Tags │ Label",
+          `shouldReturn` [ "portfolio0  btc  bip44",
+                           "Path      │ Address                            │              Total │          Spendable │           Received │   Txs │ Tags │ Label",
                            "──────────┼────────────────────────────────────┼────────────────────┼────────────────────┼────────────────────┼───────┼──────┼──────",
                            "bip44/0/0 │ 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj │                    │                    │                    │       │      │"
                          ]
@@ -1456,7 +1470,9 @@ notSyncedSpec =
         neverSynced home
         _ <- answer home ["sync"] []
         (Text.lines . runOut <$> hw home (ofAccount []) [])
-          `shouldReturn` [ "bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj",
+          `shouldReturn` [ "portfolio0  btc  bip44",
+                           "",
+                           "bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj",
                            "  total 0.00050000 btc, received 0.00050000 btc, 1 transaction"
                          ]
 
@@ -1465,8 +1481,10 @@ notSyncedSpec =
       withChain paidChain $ \home _ -> do
         synced home
         _ <- answer home ["receive"] []
-        (take 2 . Text.lines . runOut <$> hw home (ofAccount []) [])
-          `shouldReturn` [ "bip44/0/1  1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg",
+        (take 4 . Text.lines . runOut <$> hw home (ofAccount []) [])
+          `shouldReturn` [ "portfolio0  btc  bip44",
+                           "",
+                           "bip44/0/1  1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg",
                            "  unused"
                          ]
 
@@ -1479,12 +1497,16 @@ notSyncedSpec =
         switchTo home 0 1
         _ <- answer home ["receive"] []
         (Text.lines . runOut <$> hw home (ofAccount []) [])
-          `shouldReturn` [ "bip44/0/0  17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo",
+          `shouldReturn` [ "portfolio1  btc  bip44",
+                           "",
+                           "bip44/0/0  17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo",
                            "  not synced"
                          ]
         switchTo home 0 0
         (Text.lines . runOut <$> hw home (ofAccount []) [])
-          `shouldReturn` [ "bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj",
+          `shouldReturn` [ "portfolio0  btc  bip44",
+                           "",
+                           "bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj",
                            "  total 0.00050000 btc, received 0.00050000 btc, 1 transaction"
                          ]
 
@@ -1791,30 +1813,36 @@ pagerSpec =
         (_, listed) <- paged home ["addresses"]
         listed `shouldBe` ["portfolio0  btc  bip44", "", "bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "  not synced"]
 
-    -- --header=2 keeps the line of headings and the line under it
-    it "keeps the header of a table on the screen as its rows scroll, when the listing is of one place" $
+    -- --header=3 keeps the title of the account, the line of headings
+    -- and the line under it: 1 + 2 = 3
+    it "keeps the title and the header of a table on the screen as its rows scroll, when the listing is of one section" $
       withHome $ \home -> do
         newTestPortfolio home
         _ <- answer home ["receive"] []
-        (fst <$> paged home ["addresses", "--network", "btc", "--type", "bip44", "--tabular"]) `shouldReturn` "FRXS --header=2"
+        (fst <$> paged home ["addresses", "--network", "btc", "--type", "bip44", "--tabular"]) `shouldReturn` "FRXS --header=3"
+
+    -- --header=2 keeps the line of headings and the line under it: the
+    -- portfolios are one list, without a title
 
     it "keeps the header of the table of portfolios on the screen as its rows scroll" $
       withHome $ \home -> do
         newTestPortfolio home
         (fst <$> paged home ["portfolios", "--tabular"]) `shouldReturn` "FRXS --header=2"
 
-    -- The first lines of the listing are the title of its section, not
-    -- the header of the table
-    it "lets the header of a table scroll with its rows under the title of a section" $
+    -- The first lines of the listing are the title and the header of its
+    -- first section, which must not stay above the rows of the others
+    it "lets the header of a table scroll with its rows in a listing of several sections" $
       withHome $ \home -> do
         newTestPortfolio home
         _ <- answer home ["receive"] []
         (fst <$> paged home ["addresses", "--tabular"]) `shouldReturn` "FRXS"
 
-    it "lets the header of a table of balances scroll with its rows, under the title of its network" $
+    -- The title of the network with its total, then the two lines of the
+    -- header: 1 + 2 = 3
+    it "keeps the title of the network and the header of a table of balances on the screen, when the listing is of one network" $
       withChain paidChain $ \home _ -> do
         synced home
-        (fst <$> paged home ["balances", "--network", "btc", "--tabular"]) `shouldReturn` "FRXS"
+        (fst <$> paged home ["balances", "--network", "btc", "--tabular"]) `shouldReturn` "FRXS --header=3"
 
     -- Each account ends with its descriptor, which the user copies whole
     it "wraps the lines of portfolios --verbose rather than cut them" $
@@ -4187,7 +4215,9 @@ screenWidthSpec =
       withChain paidChain $ \home _ -> do
         synced home
         screenOf 80 home ["txs", "--network", "btc"]
-          `shouldReturn` [ "a16ab47f  14 Nov 2023 23:13     +0.00050000 btc  3 confirmations",
+          `shouldReturn` [ "portfolio0  btc",
+                           "",
+                           "a16ab47f  14 Nov 2023 23:13     +0.00050000 btc  3 confirmations",
                            "  balance 0.00050000 btc, at bip44/0/0"
                          ]
 
@@ -4195,7 +4225,9 @@ screenWidthSpec =
       withChain paidChain $ \home _ -> do
         synced home
         screenOf 40 home ["txs", "--network", "btc"]
-          `shouldReturn` [ "a16ab47f  14 Nov 2023 23:13",
+          `shouldReturn` [ "portfolio0  btc",
+                           "",
+                           "a16ab47f  14 Nov 2023 23:13",
                            "  +0.00050000 btc  3 confirmations",
                            "  balance 0.00050000 btc, at bip44/0/0"
                          ]
@@ -4204,7 +4236,8 @@ screenWidthSpec =
     it "keeps a row of a table whole on a terminal of 40 columns" $
       withChain paidChain $ \home _ -> do
         synced home
-        (drop 2 <$> screenOf 40 home ["txs", "--network", "btc", "--tabular"])
+        -- Below the title of the network and the two lines of the header
+        (drop 3 <$> screenOf 40 home ["txs", "--network", "btc", "--tabular"])
           `shouldReturn` ["a16ab47f │ 14 Nov 2023 23:13 │ Incoming │    +0.00050000 btc │     0.00050000 btc │     3 │      │ at bip44/0/0"]
 
     -- The pager reads a pipe, which has no width: the width is that of
@@ -4215,7 +4248,9 @@ screenWidthSpec =
         environment <- pagerOfTests home
         _ <- hwOnScreenOf 40 (("TZ", centralEurope) : environment) home ["txs", "--network", "btc"]
         (snd <$> kept home)
-          `shouldReturn` [ "a16ab47f  14 Nov 2023 23:13",
+          `shouldReturn` [ "portfolio0  btc",
+                           "",
+                           "a16ab47f  14 Nov 2023 23:13",
                            "  +0.00050000 btc  3 confirmations",
                            "  balance 0.00050000 btc, at bip44/0/0"
                          ]

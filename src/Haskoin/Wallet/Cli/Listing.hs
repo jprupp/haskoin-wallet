@@ -18,7 +18,12 @@
 -- one order was rejected: the rows of two networks have nothing to be
 -- ordered by together, and a query over several accounts could not use the
 -- index that makes a chunk fast. A section without rows shows nothing,
--- unless it has something to say of its own ('listingShownEmpty').
+-- unless it has something to say of its own ('listingShownEmpty'). A
+-- section that shows says where it is in a title above its rows, in a
+-- listing narrowed to one section too: the command line never names the
+-- portfolio, and names the network and the type of an account only when
+-- the user gives both. A title that came and went with the number of
+-- sections gave one command two layouts, by what the wallet holds.
 -- --max counts the rows of all the sections together, and --after starts in
 -- the section that holds the row it names, which the code that builds the
 -- listing finds.
@@ -200,21 +205,16 @@ data Listing = forall cursor row.
 
 -- | A listing, as the sections it is read in, in their order
 data Sections = Sections
-  { -- | Whether each section says where it is on the screen: a listing
-    -- that may cover several places. A listing the options narrow to one
-    -- place does not repeat it.
-    sectionsTitled :: Bool,
-    -- | How many rows at most, over all the sections, or all of them
+  { -- | How many rows at most, over all the sections, or all of them
     sectionsMax :: Maybe Natural,
     -- | The sections, the first of which starts after the row --after
     -- names, if any. There is at least one.
     sectionsListings :: [Listing]
   }
 
--- | A listing of one section, which names no place: the rows at most,
--- and the section
+-- | A listing of one section: the rows at most, and the section
 oneSection :: Maybe Natural -> Listing -> Sections
-oneSection most listing = Sections False most [listing]
+oneSection most listing = Sections most [listing]
 
 -- | Where a chunk is in the listing the screen reads, which tells what
 -- comes above its rows
@@ -225,8 +225,10 @@ data ChunkAt = ChunkAt
     -- | Whether it is the first chunk of its section, which starts with
     -- the title and the header of the section
     chunkStartsSection :: !Bool,
-    -- | Whether the sections of the listing say where they are
-    chunkTitled :: !Bool
+    -- | Whether the listing reads several sections. The lines above the
+    -- rows of its first section are then not above every row, and the
+    -- pager must not keep them on the screen.
+    chunkAmongSeveral :: !Bool
   }
   deriving (Eq, Show)
 
@@ -246,7 +248,7 @@ readListing cfg build = either (ResponseError . cs) id <$> readOnce cfg (wholeLi
 -- the sections are joined into one, in their order.
 wholeListing :: ExceptT String (DB IO) Sections -> ExceptT String (DB IO) Response
 wholeListing build = do
-  Sections _ most listings <- build
+  Sections most listings <- build
   answers <- sectionAnswers most listings
   case answers of
     [] -> throwError "The listing has no section"
@@ -287,44 +289,45 @@ streamListing cfg build onChunk = do
   built <- readOnce cfg build
   case built of
     Left err -> return (Left err)
-    Right (Sections titled most listings) -> do
-      ended <- through titled True most listings
+    Right (Sections most listings) -> do
+      let several = length listings > 1
+      ended <- through several True most listings
       case (ended, listings) of
         (Left err, _) -> return (Left err)
         -- No section had a row: the listing says so once
-        (Right True, Listing _ _ _ answer _ _ : _) -> Right () <$ onChunk (ChunkAt True True titled) (answer [])
+        (Right True, Listing _ _ _ answer _ _ : _) -> Right () <$ onChunk (ChunkAt True True several) (answer [])
         _ -> return (Right ())
   where
     -- Read the sections left. Answers whether the listing has still
     -- shown nothing.
     through :: Bool -> Bool -> Maybe Natural -> [Listing] -> IO (Either String Bool)
     through _ nothingYet _ [] = return (Right nothingYet)
-    through titled nothingYet left (listing : others) = do
-      ended <- section titled nothingYet left listing
+    through several nothingYet left (listing : others) = do
+      ended <- section several nothingYet left listing
       case ended of
         Left err -> return (Left err)
         Right ListingEnds -> return (Right False)
-        Right (SectionRanOut nothingYet' left') -> through titled nothingYet' left' others
+        Right (SectionRanOut nothingYet' left') -> through several nothingYet' left' others
     section :: Bool -> Bool -> Maybe Natural -> Listing -> IO (Either String SectionEnd)
-    section titled nothingYet left (Listing start rows _ answer True shownEmpty) = do
+    section several nothingYet left (Listing start rows _ answer True shownEmpty) = do
       whole <- readOnce cfg (rows start left)
       case whole of
         Left err -> return (Left err)
-        Right [] -> withoutRows shownEmpty titled nothingYet left (answer [])
+        Right [] -> withoutRows shownEmpty several nothingYet left (answer [])
         Right found -> do
-          continue <- onChunk (ChunkAt nothingYet True titled) (answer found)
+          continue <- onChunk (ChunkAt nothingYet True several) (answer found)
           let left' = subtract (fromIntegral (length found)) <$> left
           return . Right $ if not continue || left' == Just 0 then ListingEnds else SectionRanOut False left'
-    section titled nothingYet left (Listing start rows cursorOf answer False shownEmpty) =
+    section several nothingYet left (Listing start rows cursorOf answer False shownEmpty) =
       let chunk startsSection nothing cursor remaining = do
             let count = maybe chunkRows (min chunkRows) remaining
             got <- readOnce cfg (rows cursor (Just count))
             case got of
               Left err -> return (Left err)
               -- Only a section with no row at all shows without one
-              Right [] -> withoutRows (shownEmpty && startsSection) titled nothing remaining (answer [])
+              Right [] -> withoutRows (shownEmpty && startsSection) several nothing remaining (answer [])
               Right (found : more) -> do
-                continue <- onChunk (ChunkAt nothing startsSection titled) (answer (found : more))
+                continue <- onChunk (ChunkAt nothing startsSection several) (answer (found : more))
                 let taken = fromIntegral (length (found : more))
                     remaining' = subtract taken <$> remaining
                 if not continue || remaining' == Just 0
@@ -340,8 +343,8 @@ streamListing cfg build onChunk = do
     -- without a row passes its answer on, as its one chunk.
     withoutRows :: Bool -> Bool -> Bool -> Maybe Natural -> Response -> IO (Either String SectionEnd)
     withoutRows False _ nothingYet left _ = return (Right (SectionRanOut nothingYet left))
-    withoutRows True titled nothingYet left empty = do
-      continue <- onChunk (ChunkAt nothingYet True titled) empty
+    withoutRows True several nothingYet left empty = do
+      continue <- onChunk (ChunkAt nothingYet True several) empty
       return . Right $ if continue then SectionRanOut False left else ListingEnds
 
 -- | Run a reading of the database in one transaction: its answer, its

@@ -818,8 +818,10 @@ untaggedSpec =
         synced home
         _ <- answer home ["tag", secondAddress, "kyc"] []
         listed <- Text.lines . runOut <$> hw home ["addresses", "--network", "btc", "--type", "bip44", "--untagged", "--reverse"] []
-        take 3 listed
+        take 5 listed
           `shouldBe` [ "Addresses without a tag",
+                       "",
+                       "portfolio0  btc  bip44",
                        "",
                        "bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"
                      ]
@@ -837,8 +839,8 @@ untaggedSpec =
         synced home
         _ <- answer home ["tag", txidArg payment, "salary"] []
         listed <- Text.lines . runOut <$> hw home ["txs", "--network", "btc", "--untagged"] []
-        (take 2 listed, drop 3 listed)
-          `shouldBe` ( ["Transactions without a tag or a tagged contact", ""],
+        (take 4 listed, drop 5 listed)
+          `shouldBe` ( ["Transactions without a tag or a tagged contact", "", "portfolio0  btc", ""],
                        ["  balance 0.00080000 btc, at bip44/0/1"]
                      )
 
@@ -855,13 +857,15 @@ untaggedSpec =
 screenSpec :: Spec
 screenSpec =
   describe "The screen of a listing that keeps the rows of a tag" $ do
-    it "starts with a line that names the tag, then a blank line" $
+    it "starts with a line that names the tag, then a blank line, above the title of the section" $
       withChain (confirmedChain twoAddressesTx) $ \home _ -> do
         synced home
         _ <- answer home ["tag", secondAddress, "kyc"] []
         listed <- Text.lines . runOut <$> hw home ["addresses", "--network", "btc", "--type", "bip44", "--tag", "kyc"] []
-        take 4 listed
+        take 6 listed
           `shouldBe` [ "Addresses tagged kyc",
+                       "",
+                       "portfolio0  btc  bip44",
                        "",
                        "bip44/0/1  1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg  [kyc]",
                        "  total 0.00030000 btc, received 0.00030000 btc, 1 transaction"
@@ -890,12 +894,12 @@ screenSpec =
         listed <- Text.lines . runOut <$> hw home ["txs", "--tag", "salary", "--address-tag", "kyc"] []
         take 1 listed `shouldBe` ["Transactions tagged salary, or at addresses tagged kyc"]
 
-    it "has no such line without a tag asked for" $
+    it "has no such line without a tag asked for: the title of the section comes first" $
       withChain (confirmedChain twoAddressesTx) $ \home _ -> do
         synced home
         _ <- answer home ["tag", secondAddress, "kyc"] []
         listed <- Text.lines . runOut <$> hw home ["addresses", "--network", "btc", "--type", "bip44"] []
-        take 1 listed `shouldBe` ["bip44/0/1  1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg  [kyc]"]
+        take 3 listed `shouldBe` ["portfolio0  btc  bip44", "", "bip44/0/1  1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg  [kyc]"]
 
     -- The tags are the last column but one, before the label
     it "gives the tags of an address a column of the table, before its label" $
@@ -905,7 +909,8 @@ screenSpec =
         _ <- answer home ["tag", firstAddress, "kyc", "cold"] []
         listed <- Text.lines . runOut <$> hw home ["addresses", "--network", "btc", "--type", "bip44", "--tabular"] []
         listed
-          `shouldBe` [ "Path      │ Address                            │              Total │          Spendable │           Received │   Txs │ Tags     │ Label",
+          `shouldBe` [ "portfolio0  btc  bip44",
+                       "Path      │ Address                            │              Total │          Spendable │           Received │   Txs │ Tags     │ Label",
                        "──────────┼────────────────────────────────────┼────────────────────┼────────────────────┼────────────────────┼───────┼──────────┼──────",
                        "bip44/0/0 │ 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj │     0.00050000 btc │     0.00050000 btc │     0.00050000 btc │     1 │ cold kyc │ \"Wages\""
                      ]
@@ -921,7 +926,8 @@ screenSpec =
         _ <- answer home ["tag", secondAddress, "donations", "kyc"] []
         listed <- Text.lines . runOut <$> hw home ["addresses", "--network", "btc", "--type", "bip44", "--tabular"] []
         listed
-          `shouldBe` [ "Path      │ Address                            │              Total │          Spendable │           Received │   Txs │ Tags          │ Label",
+          `shouldBe` [ "portfolio0  btc  bip44",
+                       "Path      │ Address                            │              Total │          Spendable │           Received │   Txs │ Tags          │ Label",
                        "──────────┼────────────────────────────────────┼────────────────────┼────────────────────┼────────────────────┼───────┼───────────────┼──────",
                        "bip44/0/1 │ 1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg │     0.00030000 btc │     0.00030000 btc │     0.00030000 btc │     1 │ donations kyc │ \"Gifts\"",
                        "bip44/0/0 │ 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj │     0.00050000 btc │     0.00050000 btc │     0.00050000 btc │     1 │               │ \"Wages\""
@@ -933,8 +939,8 @@ screenSpec =
         synced home
         _ <- answer home ["tag", txidArg payment, "salary", "bonus"] []
         listed <- Text.lines . runOut <$> hw home ["addresses", "--network", "btc", "--type", "bip44", "--tabular"] []
-        take 1 listed
-          `shouldBe` ["Path      │ Address                            │              Total │          Spendable │           Received │   Txs │ Tags │ Label"]
+        take 2 listed
+          `shouldBe` ["portfolio0  btc  bip44", "Path      │ Address                            │              Total │          Spendable │           Received │   Txs │ Tags │ Label"]
 
     -- The first line of the compact view of a transaction ends with its
     -- tags, each between brackets. The payment is in block 800000 of a
@@ -944,7 +950,8 @@ screenSpec =
       withChain paidChain $ \home _ -> do
         synced home
         _ <- answer home ["tag", txidArg payment, "salary"] []
-        listed <- Text.lines . runOut <$> hw home ["txs", "--network", "btc"] []
+        -- Below the title of the network and a blank line
+        listed <- drop 2 . Text.lines . runOut <$> hw home ["txs", "--network", "btc"] []
         (Text.takeEnd 47 <$> take 1 listed, drop 1 (take 2 listed))
           `shouldBe` (["     +0.00050000 btc  3 confirmations  [salary]"], ["  balance 0.00050000 btc, at bip44/0/0"])
 
@@ -955,9 +962,11 @@ screenSpec =
         synced home
         _ <- answer home ["tag", firstAddress, "kyc", "cold"] []
         kept <- Text.lines . runOut <$> hw home ["txs", "--network", "btc", "--address-tag", "kyc"] []
-        drop 3 (take 4 kept) `shouldBe` ["  balance 0.00050000 btc, at bip44/0/0 [kyc]"]
+        -- The line of the tags kept, the title of the network, a blank
+        -- line after each, then the first line of the transaction
+        drop 5 (take 6 kept) `shouldBe` ["  balance 0.00050000 btc, at bip44/0/0 [kyc]"]
         whole <- Text.lines . runOut <$> hw home ["txs", "--network", "btc"] []
-        drop 1 (take 2 whole) `shouldBe` ["  balance 0.00050000 btc, at bip44/0/0"]
+        drop 3 (take 4 whole) `shouldBe` ["  balance 0.00050000 btc, at bip44/0/0"]
 
     -- The payment and the address it is paid at both have the tag kyc.
     -- The tag on the first line is that of the payment, and the tag on
@@ -969,8 +978,8 @@ screenSpec =
         _ <- answer home ["tag", firstAddress, "kyc"] []
         _ <- answer home ["tag", txidArg payment, "kyc"] []
         kept <- Text.lines . runOut <$> hw home ["txs", "--network", "btc", "--address-tag", "kyc"] []
-        (take 2 kept, Text.takeEnd 44 <$> take 1 (drop 2 kept), drop 3 kept)
-          `shouldBe` ( ["Transactions at addresses tagged kyc", ""],
+        (take 4 kept, Text.takeEnd 44 <$> take 1 (drop 4 kept), drop 5 kept)
+          `shouldBe` ( ["Transactions at addresses tagged kyc", "", "portfolio0  btc", ""],
                        ["     +0.00050000 btc  3 confirmations  [kyc]"],
                        ["  balance 0.00050000 btc, at bip44/0/0 [kyc]"]
                      )

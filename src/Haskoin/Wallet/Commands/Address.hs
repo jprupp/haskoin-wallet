@@ -95,7 +95,7 @@ addressesListing cfg portfolio target internal kept paging = do
         -- The one account of the listing says why the address is not its own
         (Nothing, [Left refusal]) -> throwError refusal
         (Nothing, _) -> throwError ("The address " <> cs text <> " is not among the addresses listed")
-  return $ Sections (length accounts > 1) paging.pagingMax (zipWith section (startM : repeat Nothing) from)
+  return $ Sections paging.pagingMax (zipWith section (startM : repeat Nothing) from)
 
 -- | The addresses of a portfolio that hold coins, receiving and change
 -- addresses alike, each with the balance of its coins, a section for each
@@ -147,4 +147,4 @@ balancesListing cfg portfolio target kept paging = do
       case found of
         Just (i, row) -> return (drop i sections, Just row)
         Nothing -> throwError $ "The address " <> cs text <> " holds no coins among those listed"
-  return $ Sections (length networks > 1) paging.pagingMax (zipWith ($) from (startM : repeat Nothing))
+  return $ Sections paging.pagingMax (zipWith ($) from (startM : repeat Nothing))

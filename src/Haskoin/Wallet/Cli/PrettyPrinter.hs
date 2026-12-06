@@ -292,9 +292,9 @@ responsePrinter choice view naming code shown layout answer =
       now <- getCurrentTime
       renderIO $ feeRatesDoc net now rates
   where
-    -- An answer of several groups says where each is. The screen reads
+    -- The screen reads
     -- a listing chunk by chunk ('chunkDoc'), with the widths of the tags
     -- of the database: an answer printed whole here gives the columns of
     -- tags of a table the width of their heading.
-    listing = mapM_ (renderIO . listingDoc) =<< sectionsPrinter choice view naming (TagWidths 0 0 0) (severalGroups answer) answer
+    listing = mapM_ (renderIO . listingDoc) =<< sectionsPrinter choice view naming (TagWidths 0 0 0) answer
     withSyncAfter after sent = vcat (intersperse mempty (sent : syncAfterDocs naming choice after))

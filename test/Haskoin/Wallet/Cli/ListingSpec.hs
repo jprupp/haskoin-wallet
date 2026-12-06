@@ -129,68 +129,68 @@ sectionsSpec :: Spec
 sectionsSpec =
   describe "A listing in sections" $ do
     it "reads each section after the one before, in its order" $
-      readToTheEnd (Sections True Nothing [numbers btc Nothing [2, 1], numbers bch Nothing [3]])
+      readToTheEnd (Sections Nothing [numbers btc Nothing [2, 1], numbers bch Nothing [3]])
         `shouldReturn` [(ChunkAt True True True, [("btc", [2, 1])]), (ChunkAt False True True, [("bch", [3])])]
 
     -- 3 rows of the first section, then 1 of the second: 3 + 1 = 4
     it "stops at --max rows counted over every section together" $
-      readToTheEnd (Sections True (Just 4) [numbers btc Nothing [3, 2, 1], numbers bch Nothing [3, 2, 1]])
+      readToTheEnd (Sections (Just 4) [numbers btc Nothing [3, 2, 1], numbers bch Nothing [3, 2, 1]])
         `shouldReturn` [(ChunkAt True True True, [("btc", [3, 2, 1])]), (ChunkAt False True True, [("bch", [3])])]
 
     it "gives --json every row --max allows, over every section together" $
-      readWhole (Sections True (Just 4) [numbers btc Nothing [3, 2, 1], numbers bch Nothing [3, 2, 1]])
+      readWhole (Sections (Just 4) [numbers btc Nothing [3, 2, 1], numbers bch Nothing [3, 2, 1]])
         `shouldReturn` Right [("btc", [3, 2, 1]), ("bch", [3])]
 
     it "starts after the row --after names in the section that holds it, then goes on into the next sections" $
-      readToTheEnd (Sections True Nothing [numbers bch (Just 2) [3, 2, 1], numbers btcTestnet3 Nothing [5, 4]])
+      readToTheEnd (Sections Nothing [numbers bch (Just 2) [3, 2, 1], numbers btcTestnet3 Nothing [5, 4]])
         `shouldReturn` [(ChunkAt True True True, [("bch", [1])]), (ChunkAt False True True, [("btctest", [5, 4])])]
 
     it "shows nothing of a section without rows, the next one starting the listing" $
-      readToTheEnd (Sections True Nothing [numbers btc Nothing [], numbers bch Nothing [2, 1]])
+      readToTheEnd (Sections Nothing [numbers btc Nothing [], numbers bch Nothing [2, 1]])
         `shouldReturn` [(ChunkAt True True True, [("bch", [2, 1])])]
 
     it "shows a section without rows that has something to say all the same, as the one chunk of the section" $
-      readToTheEnd (Sections True Nothing [numbers btc Nothing [2, 1], shownWithoutRows bch, numbers btcTestnet3 Nothing [3]])
+      readToTheEnd (Sections Nothing [numbers btc Nothing [2, 1], shownWithoutRows bch, numbers btcTestnet3 Nothing [3]])
         `shouldReturn` [(ChunkAt True True True, [("btc", [2, 1])]), (ChunkAt False True True, [("bch", [])]), (ChunkAt False True True, [("btctest", [3])])]
 
     -- The chunk of the section is the only one: no other chunk says
     -- that the listing has no row
     it "does not say that the listing has no row when such a section is all it shows" $
-      readToTheEnd (Sections True Nothing [shownWithoutRows btc, numbers bch Nothing []])
+      readToTheEnd (Sections Nothing [shownWithoutRows btc, numbers bch Nothing []])
         `shouldReturn` [(ChunkAt True True True, [("btc", [])])]
 
     it "gives --json the group of such a section, without a row" $
-      readWhole (Sections True Nothing [numbers btc Nothing [1], shownWithoutRows bch])
+      readWhole (Sections Nothing [numbers btc Nothing [1], shownWithoutRows bch])
         `shouldReturn` Right [("btc", [1]), ("bch", [])]
 
     it "says once that a listing without any row has none, in one first chunk without rows" $
-      readToTheEnd (Sections True Nothing [numbers btc Nothing [], numbers bch Nothing [], numbers btcTestnet3 Nothing []])
+      readToTheEnd (Sections Nothing [numbers btc Nothing [], numbers bch Nothing [], numbers btcTestnet3 Nothing []])
         `shouldReturn` [(ChunkAt True True True, [])]
 
     -- 150 rows: a chunk of 100, then one of 50, then the next section
     it "reads a long section in chunks of 100 rows, only the first of which starts the section" $ do
-      chunks <- readToTheEnd (Sections True Nothing [numbers btc Nothing [150, 149 .. 1], numbers bch Nothing [1]])
+      chunks <- readToTheEnd (Sections Nothing [numbers btc Nothing [150, 149 .. 1], numbers bch Nothing [1]])
       [(at, map (fmap length) groups) | (at, groups) <- chunks]
         `shouldBe` [ (ChunkAt True True True, [("btc", 100)]),
                      (ChunkAt False False True, [("btc", 50)]),
                      (ChunkAt False True True, [("bch", 1)])
                    ]
 
-    it "tells each chunk that its sections say where they are only when the listing says so" $
-      readToTheEnd (Sections False Nothing [numbers btc Nothing [2, 1]])
+    it "tells each chunk of a listing of one section that it reads no other section" $
+      readToTheEnd (Sections Nothing [numbers btc Nothing [2, 1]])
         `shouldReturn` [(ChunkAt True True False, [("btc", [2, 1])])]
 
     it "reads a section read whole in one chunk, however many rows it has" $ do
-      chunks <- readToTheEnd (Sections True Nothing [(numbers btc Nothing [150, 149 .. 1]) {listingWhole = True}])
-      [(at, map (fmap length) groups) | (at, groups) <- chunks] `shouldBe` [(ChunkAt True True True, [("btc", 150)])]
+      chunks <- readToTheEnd (Sections Nothing [(numbers btc Nothing [150, 149 .. 1]) {listingWhole = True}])
+      [(at, map (fmap length) groups) | (at, groups) <- chunks] `shouldBe` [(ChunkAt True True False, [("btc", 150)])]
 
     it "stops once the reader has no use for more, as a pager quit early, though a section is left" $ do
-      (chunks, result) <- streamedSections (Sections True Nothing [numbers btc Nothing [150, 149 .. 1], numbers bch Nothing [1]]) (const False)
+      (chunks, result) <- streamedSections (Sections Nothing [numbers btc Nothing [150, 149 .. 1], numbers bch Nothing [1]]) (const False)
       [(at, map (fmap length) groups) | (at, groups) <- chunks] `shouldBe` [(ChunkAt True True True, [("btc", 100)])]
       result `shouldBe` Right ()
 
     it "fails as the reading of its rows does" $
-      streamedSections (Sections True Nothing [numbers btc Nothing [2, 1], failingSection]) (const True)
+      streamedSections (Sections Nothing [numbers btc Nothing [2, 1], failingSection]) (const True)
         `shouldReturn` ([(ChunkAt True True True, [("btc", [2, 1])])], Left "The database is gone")
 
 {- The listings of the commands -}
@@ -235,13 +235,13 @@ addressesSpec =
         streamed wallet onMainAccount (Paging Nothing Nothing Nothing) (const True) `shouldReturn` [(ChunkAt True True False, [])]
 
     -- A portfolio has twelve accounts; only the two of btc hold addresses
-    it "lists the accounts of the whole portfolio in sections that say where they are, those without an address left out" $
+    it "lists the accounts of the whole portfolio in several sections, those without an address left out" $
       inScratchDirectory $ \dir -> do
         wallet <- walletWithAddresses dir 3 2
         streamed wallet wholePortfolio (Paging Nothing Nothing Nothing) (const True)
           `shouldReturn` [(ChunkAt True True True, [(Bip44, [2, 1, 0])]), (ChunkAt False True True, [(Bip84, [1, 0])])]
 
-    it "keeps to one section, which says nothing of where it is, when --network and --type pick one account" $
+    it "keeps to one section when --network and --type pick one account" $
       inScratchDirectory $ \dir -> do
         wallet <- walletWithAddresses dir 3 2
         streamed wallet onMainAccount (Paging Nothing Nothing Nothing) (const True)

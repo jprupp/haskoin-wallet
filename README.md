@@ -1256,10 +1256,9 @@ bip44/0/0  bitcoincash:qzvzk6v4gdxt705vcmt3nxwwl7j3pfzercknlz3k4u
 ```
 
 `hw` leaves out a section that has no rows. `--network` and `--type` limit a
-listing to one network or to one type. When they leave one section only, the
-listing has no title, since the command line already says which section it
-is. `balances` is the exception: it keeps its title, which gives the total of
-the network.
+listing to one network or to one type. A section always has its title, in a
+listing of one section too: the title names the portfolio, which the command
+line never does. The title of `balances` also gives the total of the network.
 
 **The pager.** On a terminal, `hw` shows a listing such as `hw txs` through the
 pager `less`. The arrow keys scroll the listing, `/` searches it and `q` quits
@@ -1292,12 +1291,16 @@ on 40:
 
 ```console
 $ hw txs --network btc
+portfolio0  btc
+
 a16ab47f  14 Nov 2023 23:13     +0.00050000 btc  3 confirmations
   balance 0.00050000 btc, at bip44/0/0
 ```
 
 ```console
 $ hw txs --network btc
+portfolio0  btc
+
 a16ab47f  14 Nov 2023 23:13
   +0.00050000 btc  3 confirmations
   balance 0.00050000 btc, at bip44/0/0
@@ -1314,10 +1317,11 @@ Off a terminal, the width of the screen plays no part. In a pipe or in a
 file, the lines of a view are whole, and a sentence wraps at 80 columns. So a
 script reads the same lines whatever the terminal it runs in.
 
-With `less` 608 or later, a table taller than the screen keeps its header at
-the top while its rows scroll. Two kinds of table do not. A table in sections
-has a title and a header in each section. A table that `--tag` or `--untagged`
-filters starts with the line that says which rows it shows. `hw` sets the
+With `less` 608 or later, a table taller than the screen keeps its title and
+its header at the top while its rows scroll. Two kinds of table do not. A
+listing of several sections, such as `hw txs` without `--network`, has a title
+and a header in each section. A table that `--tag` or `--untagged` filters
+starts with the line that says which rows it shows. `hw` sets the
 options of `less` in the environment variable `LESS`. When you set `LESS`
 yourself, `hw` leaves it as it is.
 
@@ -1896,6 +1900,8 @@ transaction give it in one piece, followed by the label of its contact:
 
 ```console
 $ hw contacts --network btc
+btc
+
 bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4  "Alice, savings"  [friends]
   bc1q w508 d6qe jxtd g4y5 r3za rvar y0c5 xw7k v8f3 t4
 
@@ -1969,6 +1975,8 @@ the path that holds its address:
 
 ```console
 $ hw contacts --network btc
+btc
+
 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  "Savings"  [friends]
   1KEn 7jEX a7KC LeZy 59dk a5qR JBLn PMmr Lj
   now bip44/0/0 of portfolio0: delete the contact
@@ -5517,6 +5525,8 @@ reads `not synced`, and not `unused`:
 
 ```console
 $ hw addresses --network btc --type bip44
+portfolio0  btc  bip44
+
 bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj
   not synced
 ```
@@ -5544,6 +5554,8 @@ an address that a payment emptied, whose total is zero. Here
 
 ```console
 $ hw addresses --network btc --type bip44
+portfolio0  btc  bip44
+
 bip44/0/1  1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg
   total 0.00030000 btc, unspendable 0.00030000 btc, received 0.00030000 btc, 1 transaction
 
@@ -5614,7 +5626,7 @@ share one cell, with a space between them.
 
 ```console
 hw addresses
-hw addresses --network btc --type bip84     # one account, with no title line
+hw addresses --network btc --type bip84     # one account
 hw addresses --change
 hw addresses --verbose
 hw addresses --tabular
@@ -7709,6 +7721,8 @@ the address:
 $ hw txs --network btc --address-tag kyc
 Transactions at addresses tagged kyc
 
+portfolio0  btc
+
 3b273748  14 Nov 2023 23:13     +0.00050000 btc  3 confirmations  [kyc]
   balance 0.00050000 btc, at bip44/0/0 [kyc]
 ```
@@ -8795,11 +8809,13 @@ bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a  "Bob"  [friends]
   bitcoincash: qpm2 qszn hks2 3z76 29mm s6s4 cwef 74vc wvy2 2gdx 6a
 ```
 
-`--network` lists only the contacts on one network, and the section then has
-no title line. `--verbose` also shows when each contact was added:
+`--network` lists only the contacts on one network. `--verbose` also shows
+when each contact was added:
 
 ```console
 $ hw contacts --verbose --network btc
+btc
+
 bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4  "Alice, savings"  [friends]
   In fours: bc1q w508 d6qe jxtd g4y5 r3za rvar y0c5 xw7k v8f3 t4
   Added   : 15 Nov 2026 14:38:05 CET
@@ -8857,7 +8873,7 @@ wallet. The tags share one cell, with a space between them.
 
 ```console
 hw contacts
-hw contacts --network btc                   # one network, with no title line
+hw contacts --network btc                   # one network
 hw contacts --verbose
 hw contacts --tabular
 hw contacts --tag friends                   # the contacts of a tag

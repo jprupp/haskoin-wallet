@@ -30,26 +30,30 @@ spec = do
       lessOptions WrappedLines (Just 668) `shouldBe` "FRX"
 
     -- With --header, less never quits by itself: a short table gets none
-    it "keeps the header of a table taller than the screen on the screen with less 608, which added --header" $
-      lessOptions TallTable (Just 608) `shouldBe` "FRXS --header=2"
+    it "keeps the two lines of the header of a table taller than the screen on the screen with less 608, which added --header" $
+      lessOptions (TallTable 2) (Just 608) `shouldBe` "FRXS --header=2"
+
+    -- The title of the section, then the two lines of the header: 1 + 2 = 3
+    it "keeps the title of the section of a tall table on the screen with its header" $
+      lessOptions (TallTable 3) (Just 608) `shouldBe` "FRXS --header=3"
 
     it "gives a tall table no --header with a less older than 608" $
-      lessOptions TallTable (Just 607) `shouldBe` "FRXS"
+      lessOptions (TallTable 3) (Just 607) `shouldBe` "FRXS"
 
     it "gives a tall table no --header when the version of less is unknown" $
-      lessOptions TallTable Nothing `shouldBe` "FRXS"
+      lessOptions (TallTable 3) Nothing `shouldBe` "FRXS"
 
   -- less keeps the last row of the screen for its prompt: 23 rows of a
   -- screen of 24 show the table
   describe "How tall a table is for less" $ do
     it "is short when it fits on the rows of the screen above the prompt" $
-      tableShown (Just 24) 23 `shouldBe` Lines
+      tableShown (Just 24) 23 3 `shouldBe` Lines
 
-    it "is tall when it takes as many lines as the screen has rows" $
-      tableShown (Just 24) 24 `shouldBe` TallTable
+    it "is tall when it takes as many lines as the screen has rows, and keeps the first lines it is told on the screen" $
+      tableShown (Just 24) 24 3 `shouldBe` TallTable 3
 
     it "is short on a screen of unknown height, so that a short table still closes by itself" $
-      tableShown Nothing 500 `shouldBe` Lines
+      tableShown Nothing 500 3 `shouldBe` Lines
 
   describe "The version of less" $ do
     it "is the number after less on the first line of less --version" $

@@ -12,14 +12,14 @@
 -- and the columns of each from its module.
 module Haskoin.Wallet.Cli.PrettyPrinter.Listing
   ( Rows (..),
-    severalGroups,
     sectionsPrinter,
     keptTagsDoc,
     balanceTitle,
     notSyncedLine,
     listingDoc,
     chunkDoc,
-    startsWithHeader,
+    chunkOfSections,
+    tableHead,
   )
 where
 
@@ -59,7 +59,8 @@ data Rows = Rows
   { -- | What to say when the listing has no row at all
     rowsNone :: Doc Style,
     -- | The lines that say where the rows are, above the section: none
-    -- in a listing of one place, which the command line already names
+    -- in a listing that is no section of a portfolio or of the address
+    -- book, whose rows say where they are themselves
     rowsTitle :: [Doc Style],
     -- | The lines above the first row: the header of a table. Only the
     -- first chunk of a section shows them.
@@ -74,17 +75,6 @@ data Rows = Rows
 -- title, no header, and a blank line between two elements
 apartRows :: Doc Style -> [Doc Style] -> Rows
 apartRows none docs = Rows none [] [] docs True
-
--- | Whether an answer that lists comes in several groups, each of which
--- then says where it is
-severalGroups :: Response -> Bool
-severalGroups = \case
-  ResponseAddresses groups -> length groups > 1
-  ResponseBalances groups -> length groups > 1
-  ResponseTxs groups -> length groups > 1
-  ResponseCoins groups -> length groups > 1
-  ResponseContacts groups -> length groups > 1
-  _ -> False
 
 -- | The sections of an answer that lists, or Nothing for an answer that
 -- does not: one for each group of the answer, or one alone for the
@@ -106,15 +96,14 @@ severalGroups = \case
 -- transactions and coins show in the view given, their times in the time
 -- zone of the computer.
 --
--- With the flag, each section says where it is in a line above its rows:
--- its portfolio, with its wallet or not as given, and its network, and
--- its account for the addresses. The
--- callers set it for a listing that may cover several places. The
--- sections of balances always have that line, which gives the total of
--- the network: the specification of the listing asks for a total for
--- each network, and a listing narrowed to one network has one too.
-sectionsPrinter :: UnitChoice -> View -> WalletNaming -> TagWidths -> Bool -> Response -> IO (Maybe [Rows])
-sectionsPrinter choice view naming tagsWide titled = \case
+-- Each section of a group says where it is in a line above its rows: its
+-- portfolio, with its wallet or not as given, and its network, and its
+-- account for the addresses. A section of the address book names its
+-- network. The line is there in a listing narrowed to one section too
+-- ("Haskoin.Wallet.Cli.Listing"). That of balances also gives the total
+-- of the network.
+sectionsPrinter :: UnitChoice -> View -> WalletNaming -> TagWidths -> Response -> IO (Maybe [Rows])
+sectionsPrinter choice view naming tagsWide = \case
   ResponsePortfolios portfolios -> do
     let none = text "There are no portfolios to display"
         -- The listing is read whole: these are all the portfolios
@@ -131,7 +120,7 @@ sectionsPrinter choice view naming tagsWide titled = \case
           -- addresses lists the addresses of one chain
           internal = or [dBAddressInternal addr | (addr, _, _) <- addrs]
           headed = addressTableColumns unit net (countsKind <$> groupAccounts g) pad tagsWide.addressTagsWidth internal
-          title = [maybe (placeLine naming (groupPlace g)) (accountRefLine naming) (groupAccountRef g) | titled]
+          title = [maybe (placeLine naming (groupPlace g)) (accountRefLine naming) (groupAccountRef g)]
       if view == Table
         then return $ Rows none title (tableHeader headed) [addressRowDoc unit net headed addr funds tags | (addr, funds, tags) <- addrs] False
         else do
@@ -153,7 +142,7 @@ sectionsPrinter choice view naming tagsWide titled = \case
     sections (text "There are no transactions to display") groups $ \none g -> onceSynced none g $ do
       let net = placeNetwork (groupPlace g)
           unit = unitOn net choice
-          title = [placeLine naming (groupPlace g) | titled]
+          title = [placeLine naming (groupPlace g)]
           headed = txColumns unit tagsWide.txTagsWidth
           -- txs lists the active portfolio
           paths = activePaths naming
@@ -186,7 +175,7 @@ sectionsPrinter choice view naming tagsWide titled = \case
           unit = unitOn net choice
           coins = groupRows g
           headed = coinTableColumns unit net (countsKind <$> groupAccounts g) (longestPathWidth (groupAccounts g) [False, True]) tagsWide.addressTagsWidth
-          title = [placeLine naming (groupPlace g) | titled]
+          title = [placeLine naming (groupPlace g)]
       if view == Table
         then do
           rows <- mapM (\coin -> coinRowDoc net unit headed <$> traverse utcToLocalZonedTime (jsonCoinTime coin) <*> pure coin) coins
@@ -199,7 +188,7 @@ sectionsPrinter choice view naming tagsWide titled = \case
   ResponseContacts groups ->
     sections noContacts groups $ \none (net, contacts) -> do
       let headed = contactTableColumns tagsWide.contactTagsWidth (fst <$> contacts)
-          title = [text net.name | titled]
+          title = [text net.name]
       if view == Table
         then return $ Rows none title (tableHeader headed) (contactRowDoc naming headed <$> contacts) False
         else do
@@ -213,10 +202,10 @@ sectionsPrinter choice view naming tagsWide titled = \case
     sections none groups rowsOf = Just <$> mapM (rowsOf none) groups
     -- The section of a group of balances, coins or txs, as given. A
     -- group without a row on a network that never synced has the line
-    -- that says so instead ('notSyncedLine'), whether the sections say
-    -- where they are or not. The line stands as its one row, since a
-    -- section without rows shows nothing: no title and no header of a
-    -- table come with it, with no row under them.
+    -- that says so instead ('notSyncedLine'), which names its place
+    -- itself. The line stands as its one row, since a section without
+    -- rows shows nothing: no title and no header of a table come with
+    -- it, with no row under them.
     onceSynced :: Doc Style -> Group row -> IO Rows -> IO Rows
     onceSynced none g rows
       | groupSynced g || not (null (groupRows g)) = rows
@@ -292,24 +281,33 @@ rowsBody rows = vcat (if rowsApart rows then intersperse mempty (rowsDocs rows) 
 -- its wallet or not, as given, and the columns of tags of a table have
 -- the widths given, both the same for every chunk of a listing.
 chunkDoc :: UnitChoice -> View -> WalletNaming -> TagWidths -> ChunkAt -> Response -> IO (Doc Style)
-chunkDoc unit view naming tagsWide at answer = do
-  sectionsM <- sectionsPrinter unit view naming tagsWide (chunkTitled at) answer
-  return $ case sectionsM of
-    Just sections
-      | all (null . rowsDocs) sections -> listingDoc sections
-      | chunkStartsSection at -> vcat ([mempty | not (chunkFirst at)] <> [listingDoc sections])
-      | otherwise -> vcat [vcat ([mempty | rowsApart rows] <> [rowsBody rows]) | rows <- sections]
-    Nothing -> case answer of
-      ResponseError err -> errorDoc err
-      _ -> errorDoc "The answer is not a listing"
+chunkDoc unit view naming tagsWide at answer = chunkOfSections at answer <$> sectionsPrinter unit view naming tagsWide answer
 
--- | Whether the first lines of the first chunk of a listing are the
--- header of a table, which the pager can then keep on the screen: a
--- table whose sections have no title. A title comes above the header, and
--- the pager keeps the first lines it is given.
-startsWithHeader :: View -> ChunkAt -> Response -> Bool
-startsWithHeader view at answer = view == Table && not (chunkTitled at) && not balances
-  where
-    balances = case answer of
-      ResponseBalances _ -> True
-      _ -> False
+-- | The chunk of an answer whose sections were laid out already
+-- ('sectionsPrinter'), where the listing says it is. What prints a
+-- listing lays the sections out once, for the chunk and for the lines
+-- the pager keeps on the screen ('tableHead').
+chunkOfSections :: ChunkAt -> Response -> Maybe [Rows] -> Doc Style
+chunkOfSections at answer = \case
+  Just sections
+    | all (null . rowsDocs) sections -> listingDoc sections
+    | chunkStartsSection at -> vcat ([mempty | not (chunkFirst at)] <> [listingDoc sections])
+    | otherwise -> vcat [vcat ([mempty | rowsApart rows] <> [rowsBody rows]) | rows <- sections]
+  Nothing -> case answer of
+    ResponseError err -> errorDoc err
+    _ -> errorDoc "The answer is not a listing"
+
+-- | The first lines of the first chunk of a table that the pager can
+-- keep on the screen while the rows scroll under them: the title of its
+-- section, if it has one, and the header of the table. The title stays
+-- with the header, since the pager keeps the first lines it is given,
+-- and since it names the network of the amounts below.
+--
+-- None for a view that is no table, and none for a listing of several
+-- sections: the title and the header of the first would stay above the
+-- rows of the others. None either for a chunk without a header: a
+-- listing without a row, or the line of a network that never synced.
+tableHead :: View -> ChunkAt -> [Rows] -> Maybe (Doc Style)
+tableHead view at sections = case filter (not . null . rowsDocs) sections of
+  [rows] | view == Table, not (chunkAmongSeveral at), not (null (rowsHeader rows)) -> Just (vcat (rowsTitle rows <> rowsHeader rows))
+  _ -> Nothing

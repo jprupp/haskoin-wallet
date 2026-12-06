@@ -68,7 +68,7 @@ coinsListing cfg portfolio target locked kept paging = do
       case [(i, block) | (i, Right block) <- zip [0 :: Int ..] blocks] of
         (i, block) : _ -> return (drop i sections, Just (block, outpoint))
         [] -> throwError ("The coin " <> coinRefText named <> " is not among those listed")
-  return $ Sections (length networks > 1) paging.pagingMax (zipWith ($) from (startM : repeat Nothing))
+  return $ Sections paging.pagingMax (zipWith ($) from (startM : repeat Nothing))
 
 -- | Lock a coin at the user's request, and show it. A coin the wallet has
 -- on several networks is the one on the --network, or on the default
