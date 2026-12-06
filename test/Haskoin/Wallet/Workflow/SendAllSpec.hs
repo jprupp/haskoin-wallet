@@ -123,6 +123,16 @@ sendAllSpec =
         (leftOf <$> hwJson home ["preparesendall", textOf (otherAddr 0), "--coin", coinArg twoCoinsTx 0, "--fee-rate", "10"] [])
           `shouldReturn` Right [(OutPoint (txHash twoCoinsTx) 1, 30000, NotGiven)]
 
+    -- The coin of 30000 is left by the choice of the user: the screen
+    -- counts it, and coins lists it
+    it "not given with --coin are counted on the screen, in one line with what they hold" $
+      withChain (confirmedChain twoCoinsTx) $ \home _ -> do
+        synced home
+        run <- hw home ["preparesendall", textOf (otherAddr 0), "--coin", coinArg twoCoinsTx 0, "--fee-rate", "10"] []
+        let (_, staying) = Text.breakOn "1 coin stays in the portfolio:" (runOut run)
+        fst (Text.breakOn "\n\nNext, sign it" staying)
+          `shouldBe` "1 coin stays in the portfolio:\n\n1 coin, 0.00030000 btc: not chosen with --coin, --spend-from or --spend-from-tag"
+
     it "stay in the portfolio when the user locked them, which the answer lists" $
       withChain (confirmedChain twoCoinsTx) $ \home _ -> do
         synced home

@@ -6512,7 +6512,8 @@ choosers and its filters, `--spend-dust`, `--leave-dust` and
 rate when you give no `--fee-rate`, and whether to spend the dust coins,
 which are worth no more than the fee to spend them. It then shows the
 transaction once, in the form of the answer of `preparesendall`. Below it,
-`sendall` lists every coin that it leaves in the portfolio. It then warns
+`sendall` lists the coins that it leaves in the portfolio, and counts those
+that you chose to leave: see [`preparesendall`](#hw-preparesendall). It then warns
 that typing the mnemonic signs the transaction and sends it, and asks for the
 mnemonic:
 
@@ -7207,12 +7208,52 @@ addresses. With both, as in `--spend-from-tag kyc --coin-type bip44`,
 `preparesendall` sends the `bip44` coins of the tag and leaves its `bip84`
 ones.
 
-The answer lists every coin that the transaction leaves in the portfolio, as
-`coins` shows it, then the reason: dust, locked by you, by a tag or by a
-pending transaction, not spendable yet, mined with fewer than 100
-confirmations, not chosen with `--coin`, `--spend-from` or
-`--spend-from-tag`, or not of the type `--coin-type` sends.
-With `--json`, each coin left has the keys of a coin of `coins --json`, and
+The answer lists every coin that the transaction leaves in the portfolio for
+a reason that you did not choose, as `coins` shows it, then the reason: dust,
+locked by you, by a tag or by a pending transaction, not spendable yet, or
+mined with fewer than 100 confirmations. A coin with fewer confirmations than
+`--min-conf` asks for is listed too.
+
+The coins that you chose to leave are counted, not listed. A `sendall` that
+empties one address of a large wallet leaves every other coin, and their list
+would hide the coin that a lock holds. One line gives their count and what
+they hold, for the coins not chosen with `--coin`, `--spend-from` or
+`--spend-from-tag`, and another for the coins not of the type `--coin-type`
+sends:
+
+```console
+$ hw preparesendall 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU --coin ad862988:0 --coin ad862988:1 --fee-rate 10
+14 Nov 2026 23:21  Outgoing     -0.00050000 btc  not signed, 10 sat/vB
+  Portfolio: portfolio0
+  Network  : btc
+  Types    : bip44
+  NoSigHash: 5b391f3d9c1e49b31279c48b9cff2c4185f3ed5cc5455557693025d2846cf4af
+  Short id : 5b391f3d
+  Created  : 14 Nov 2026 23:21:57 CET
+  Fee      : 0.00001920 btc, 10 sat/vB
+  Lock time: block 800002
+  From     : 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  0.00050000 btc  bip44/0/0
+  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00048080 btc
+
+4 coins stay in the portfolio:
+
+3 coins, 0.00002646 btc in all: not chosen with --coin, --spend-from or
+--spend-from-tag
+
+ad862988:1  14 Nov 2026 23:13      0.00030000 btc  locked by you, 3 confirmations
+  at 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  bip44/0/0
+  you locked it
+
+Next, sign it:
+  hw signtx 5b391f3d
+Or export it, to sign it on an offline computer:
+  hw exporttx 5b391f3d FILE
+```
+
+Here `--coin` names two coins, and one of them is locked: it is listed. The
+three other coins of the portfolio are counted.
+[`coins`](#hw-coins) lists them. With `--json`, the answer has every coin
+left, counted or listed: each has the keys of a coin of `coins --json`, and
 `reason` beside them. `lockingtags` lists the tags that lock the coin against
 this payment, and is empty for every other reason.
 

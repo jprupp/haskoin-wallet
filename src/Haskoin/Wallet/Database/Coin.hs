@@ -131,6 +131,7 @@ module Haskoin.Wallet.Database.Coin
     leftReasons,
     leftReasonText,
     leftCoinWhy,
+    leftByChoice,
     LockNames (..),
     lockNames,
     leftOfOtherType,
@@ -1500,6 +1501,15 @@ data LeftReason
   | -- | Spendable, but of the type of address --coin-type leaves out
     OtherType
   deriving (Eq, Show)
+
+-- | Whether the reason is a choice of the user among the coins that
+-- could be spent: one not named with --coin, --spend-from or
+-- --spend-from-tag, or of the type --coin-type leaves out. A send-all of
+-- one address of a large wallet leaves every other coin so. The user
+-- knows them, since the option says which they are, and coins lists
+-- them. The other reasons hold a coin the user may have meant to send.
+leftByChoice :: LeftReason -> Bool
+leftByChoice = (`elem` [NotGiven, OtherType])
 
 instance ToJSON LeftReason where
   toJSON = String . cs . reasonName

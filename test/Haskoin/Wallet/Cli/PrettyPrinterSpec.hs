@@ -4165,6 +4165,68 @@ otherPortfolioSpec = do
                      "  fewer confirmations than --min-conf asks for"
                    ]
 
+    -- A send-all of the coins of one address leaves the two other coins
+    -- of the portfolio, of 50000 each: 2 × 50000 = 100000 satoshis. The
+    -- user chose them out, so they are counted, not listed.
+    it "gives the coins a send-all did not choose as one line, with their count and what they hold in all" $ do
+      let prepared = TxInfo spendSummary (Pending (PendingStatus (fakeTxHash 7) Nothing False False Nothing [])) "" Map.empty Map.empty noTxTags Map.empty
+          left = LeftCoin coin NotGiven []
+      printed <- printedLines (ResponsePrepared mainPlace prepared [left, left] (Just mainPortfolioRef))
+      drop 11 printed
+        `shouldBe` [ "2 coins stay in the portfolio:",
+                     "",
+                     "2 coins, 0.00100000 btc in all: not chosen with --coin, --spend-from or --spend-from-tag"
+                   ]
+
+    it "gives one coin a send-all did not choose as one line too, with what it holds" $ do
+      let prepared = TxInfo spendSummary (Pending (PendingStatus (fakeTxHash 7) Nothing False False Nothing [])) "" Map.empty Map.empty noTxTags Map.empty
+      printed <- printedLines (ResponsePrepared mainPlace prepared [LeftCoin coin NotGiven []] (Just mainPortfolioRef))
+      drop 11 printed
+        `shouldBe` [ "1 coin stays in the portfolio:",
+                     "",
+                     "1 coin, 0.00050000 btc: not chosen with --coin, --spend-from or --spend-from-tag"
+                   ]
+
+    -- --coin-type bip84 leaves the two bip44 coins: 2 × 50000 = 100000
+    it "gives the coins of the type --coin-type leaves out a line of their own" $ do
+      let prepared = TxInfo spendSummary (Pending (PendingStatus (fakeTxHash 7) Nothing False False Nothing [])) "" Map.empty Map.empty noTxTags Map.empty
+          left = LeftCoin coin OtherType []
+      printed <- printedLines (ResponsePrepared mainPlace prepared [left, left] (Just mainPortfolioRef))
+      drop 11 printed
+        `shouldBe` [ "2 coins stay in the portfolio:",
+                     "",
+                     "2 coins, 0.00100000 btc in all: not of the type --coin-type sends"
+                   ]
+
+    -- The user did not choose to leave the locked coin: it is listed, as
+    -- coins shows it, below the line of the coin not chosen
+    it "still lists a coin that a send-all leaves for a reason the user did not choose, below the line of the coins not chosen" $ do
+      let prepared = TxInfo spendSummary (Pending (PendingStatus (fakeTxHash 7) Nothing False False Nothing [])) "" Map.empty Map.empty noTxTags Map.empty
+          locked = LeftCoin coin {jsonCoinLock = Just LockedByUser, jsonCoinSpendable = False} (Locked LockedByUser) []
+      printed <- printedLines (ResponsePrepared mainPlace prepared [locked, LeftCoin coin NotGiven []] (Just mainPortfolioRef))
+      drop 11 printed
+        `shouldBe` [ "2 coins stay in the portfolio:",
+                     "",
+                     "1 coin, 0.00050000 btc: not chosen with --coin, --spend-from or --spend-from-tag",
+                     "",
+                     "00000000:0  time unknown           0.00050000 btc  locked by you, 3 confirmations",
+                     "  at 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  bip44/0/0",
+                     "  you locked it"
+                   ]
+
+    -- A payment lists the coins the user named, which are few: --coin
+    -- named a bip44 coin and --coin-type bip84 leaves it out
+    it "lists one by one the chosen coins a payment does not spend, also one of the type --coin-type leaves out" $ do
+      let prepared = TxInfo spendSummary (Pending (PendingStatus (fakeTxHash 7) Nothing False False Nothing [])) "" Map.empty Map.empty noTxTags Map.empty
+      shown <- preparedDoc WithoutWallets (DefaultUnit UnitBitcoin) ChosenNotSpent mainPlace prepared [LeftCoin coin OtherType []] (Just mainPortfolioRef)
+      drop 11 (renderedLines shown)
+        `shouldBe` [ "1 of the coins chosen is not spent:",
+                     "",
+                     "00000000:0  time unknown           0.00050000 btc  spendable, 3 confirmations",
+                     "  at 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  bip44/0/0",
+                     "  not of the type --coin-type sends"
+                   ]
+
     -- A send-all of portfolio0, the active portfolio, leaves a coinbase
     -- coin that has 99 of the 100 confirmations it needs
     it "says under a mined coin that a transaction just prepared leaves that a mined coin needs 100 confirmations" $ do

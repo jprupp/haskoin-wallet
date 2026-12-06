@@ -17,7 +17,7 @@ module Haskoin.Wallet.Cli.PrettyPrinter.Payment
 where
 
 import Control.Monad
-import Data.List (genericLength, intersperse, nub)
+import Data.List (genericLength, intersperse, nub, partition)
 import qualified Data.Map.Strict as Map
 import Data.String.Conversions (cs)
 import Data.Time (UTCTime, diffUTCTime, utcToLocalZonedTime)
@@ -37,7 +37,7 @@ import Haskoin.Wallet.Tags (ShownTag (..), tagText)
 import Haskoin.Wallet.Tx.Dust (DustPlace (..), DustReport (..), SizedCoin (..), inputFee, valueOf, worthSpendingUpTo)
 import Haskoin.Wallet.Tx.FeeRates (FeeRates (..), levelName, rateAt)
 import Haskoin.Wallet.Tx.Mixing (SpentGroup (..))
-import Prettyprinter (Doc, indent, vcat)
+import Prettyprinter (Doc, indent, vcat, (<+>))
 
 {- The questions of the commands that prepare a transaction -}
 
@@ -71,15 +71,41 @@ preparedDoc naming choice listed place info left activeM = do
 -- network, each with why it stays ('reportCoinDoc'), a blank line between
 -- them, under a heading that says which coins they are. Their paths are
 -- written as those of the transaction above them are.
+--
+-- A send-all counts the coins the user chose to leave
+-- ('leftByChoice'), in a line for each reason, with what they hold: a
+-- send-all of one address of a wallet of 500 coins listed the 499
+-- others, 2000 lines above the question, and the coin a lock held was
+-- lost among them. The coins that stay for another reason are listed
+-- one by one, below these lines. A payment lists every coin: they are
+-- the coins the user named, which are few. --json gives every coin.
 leftCoinsDoc :: CoinsListed -> PathNaming -> Network -> AmountUnit -> [LeftCoin] -> IO (Doc Style)
 leftCoinsDoc listed paths net unit left = do
-  coins <- forM left $ \coin -> reportCoinDoc paths net unit [prose (leftCoinWhy coin)] coin.leftCoin
-  return . vcat . intersperse mempty $ prose (heading <> ":") : coins
+  coins <- forM listedCoins $ \coin -> reportCoinDoc paths net unit [prose (leftCoinWhy coin)] coin.leftCoin
+  return . vcat . intersperse mempty $ prose (heading <> ":") : (countedCoinsDoc unit <$> countedGroups) <> coins
   where
     count = length left
     heading = case listed of
       ChosenNotSpent -> show count <> " of the coins chosen " <> (if count == 1 then "is" else "are") <> " not spent"
       LeftInPortfolio -> counted (fromIntegral count) "coin stays" "coins stay" <> " in the portfolio"
+    (byChoice, listedCoins) = case listed of
+      ChosenNotSpent -> ([], left)
+      LeftInPortfolio -> partition (leftByChoice . (.leftCoinReason)) left
+    -- In the order of the reasons, each once
+    countedGroups = [(reason, group) | reason <- leftReasons, let group = filter ((== reason) . (.leftCoinReason)) byChoice, not (null group)]
+
+-- | The coins a send-all leaves for one reason the user chose, in a
+-- line: how many they are, what they hold, and why they stay. The
+-- reason comes last: it is the longest part, and the line breaks
+-- between its words on a screen of 80 columns.
+countedCoinsDoc :: AmountUnit -> (LeftReason, [LeftCoin]) -> Doc Style
+countedCoinsDoc unit (reason, coins) =
+  flow $ wordsOf (counted (genericLength coins) "coin" "coins" <> ",") <> [held] <> wordsOf (leftReasonText [] Nothing reason)
+  where
+    total = neutralAmount unit (sum [fromIntegral coin.leftCoin.jsonCoinValue | coin <- coins])
+    held
+      | length coins > 1 = total <+> "in all:"
+      | otherwise = total <> ":"
 
 -- | A coin in a report, before a question or after a transaction just
 -- prepared: as the compact view of coins shows it, then what the report
