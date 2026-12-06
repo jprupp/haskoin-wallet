@@ -331,7 +331,7 @@ spec = aroundAll withRegtest $ do
     -- 226 bytes × 10 = 2260 of fee, which is all the portfolio gives up:
     -- 100000 - 2260 = 97740. The line names the receiving address that
     -- was paid, not the change, which is the larger of the two. The
-    -- change is the one other address it pays.
+    -- change is no address paid, so the line counts no other address.
     it "takes its fee alone from the portfolio, and names the receiving address it pays" $
       onChains $ \chains ->
         withPaidWallet chains Bch $ \home -> do
@@ -340,7 +340,7 @@ spec = aroundAll withRegtest $ do
           _ <- syncNow home
           txsOn home Bch `shouldReturn` [(TxInternal, -2260, Just 0), (TxIncoming, 100000, Just 1)]
           run <- hw home ["txs", "--network", "bchreg"] []
-          runOut run `shouldSatisfy` Text.isInfixOf "  balance 0.00097740 bch, to bip44/0/1 and 1 more\n"
+          runOut run `shouldSatisfy` Text.isInfixOf "  balance 0.00097740 bch, to bip44/0/1\n"
 
   describe "A payment on btcreg from native SegWit coins" $ do
     -- A SegWit input, a legacy output and SegWit change. A transaction

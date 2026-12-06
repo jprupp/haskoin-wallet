@@ -289,14 +289,14 @@ spec = aroundAll withRegtest $
               `shouldReturn` Text.pack ("The transaction " <> txid <> " is not pending: it was sent, and a sync has seen it on the network, so there is nothing to send. txs shows where it stands. A payment of Bitcoin that stays unconfirmed is replaced with bumpfee")
 
     describe ("A transaction sent on " <> networkOf chain <> " while the node of the store is down") $ do
-      it "is refused by broadcast, which says that the store has no peer" $
+      it "is refused by broadcast, which says that the store has no peer, and that the transaction stays signed and pending" $
         onChains $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- signedPayment home
             stopService chains ("node-" <> (if chain == Btc then "btc" else "bch"))
             waitForPeers chains chain 0
             (errorOf =<< hwJson home ["broadcast", txid, "--yes"] [])
-              `shouldReturn` Text.pack (store chains <> " says it is not healthy: it has no peer")
+              `shouldReturn` Text.pack (store chains <> " says it is not healthy: it has no peer. The transaction is signed and stays pending: broadcast " <> take 8 txid <> " sends it again, and deletetx " <> take 8 txid <> " deletes it and frees its coins")
   where
     -- What a store answers of a payment at 10 satoshis per byte once its
     -- node relays nothing under 20. The store hands the payment to its
