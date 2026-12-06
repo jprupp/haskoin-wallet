@@ -188,7 +188,7 @@ sendNotice = "Typing the mnemonic signs this transaction and sends it to the net
 -- the options of preparetx, without an --output file.
 cmdSend :: Config -> UnitChoice -> PrepareTx -> IO Response
 cmdSend cfg choice opts =
-  prepareSignSend cfg choice $ \storeOn -> preparePayment cfg storeOn choice opts
+  prepareSignSend cfg choice ChosenNotSpent $ \storeOn -> preparePayment cfg storeOn choice opts
 
 -- | Send all the coins of the active portfolio in one command: prepare
 -- the transaction as preparesendall does, sign it as signtx does, and
@@ -200,7 +200,7 @@ cmdSend cfg choice opts =
 -- from send in nothing but the transaction it prepares.
 cmdSendAll :: Config -> UnitChoice -> PrepareSendAll -> IO Response
 cmdSendAll cfg choice opts =
-  prepareSignSend cfg choice $ \storeOn -> prepareSendAll cfg storeOn choice opts
+  prepareSignSend cfg choice LeftInPortfolio $ \storeOn -> prepareSendAll cfg storeOn choice opts
 
 -- | Prepare a transaction, sign it as signtx does and send it as broadcast
 -- does, in one command: all that send and sendall do. They differ only in
@@ -244,10 +244,13 @@ cmdSendAll cfg choice opts =
 prepareSignSend ::
   Config ->
   UnitChoice ->
+  -- | Which coins the command lists below the transaction, as the
+  -- command that prepares it does
+  CoinsListed ->
   -- | Prepare the transaction, with the stores of the command
   ((Network -> Store) -> ExceptT String (DB IO) Prepared) ->
   IO Response
-prepareSignSend cfg choice prepare =
+prepareSignSend cfg choice listed prepare =
   runDBResponse cfg $ do
     storeOn <- liftIO $ webStores cfg
     -- As preparetx or preparesendall: the transaction is pending, and its
@@ -268,7 +271,7 @@ prepareSignSend cfg choice prepare =
       place <- poolPlace prepared.preparedPool
       activeM <- activePortfolioRef
       naming <- lift walletNaming
-      liftIO $ renderOn stderr =<< preparedDoc naming choice place prepared.preparedInfo prepared.preparedLeft activeM
+      liftIO $ renderOn stderr =<< preparedDoc naming choice listed place prepared.preparedInfo prepared.preparedLeft activeM
       liftIO $ tell terminal ("\n" <> sendNotice)
 
 -- | Send a pending transaction that the command just signed, as broadcast

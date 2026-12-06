@@ -711,22 +711,39 @@ notCoveredRefusal failure coinsNamed unit payer sent held =
 -- another. The sentence added gives the amount and points to coins, which
 -- says why each coin waits.
 --
--- The coins that a transaction already sent took have a sentence of
--- their own, which points to sync ('takenSentence').
+-- The coins that only --min-conf leaves out have a sentence of their
+-- own, which names the option ('belowMinConfSentence'): coins shows them
+-- as spendable, and says nothing of an option of the payment. The coins
+-- that a transaction already sent took have one too, which points to
+-- sync ('takenSentence').
 tellingHeldBack :: AmountUnit -> Pool -> Natural -> [Tag] -> (String -> Bool) -> String -> ExceptT String (DB IO) a
 tellingHeldBack unit pool minConf opened forWantOfCoins failure
   | not (forWantOfCoins failure) = throwError failure
   | otherwise = do
-      (waiting, taken) <- notSpendableNow opened pool minConf
+      held <- notSpendableNow opened pool minConf
       let net = pool.poolNetwork
       throwError . intercalate ". " $
-        failure : maybeToList (heldBackSentence unit net <$> waiting) <> maybeToList (takenSentence unit net <$> taken)
+        failure
+          : maybeToList (heldBackSentence unit net <$> held.waitingCoins)
+            <> maybeToList (belowMinConfSentence unit net (isJust held.waitingCoins) <$> held.belowMinConf)
+            <> maybeToList (takenSentence unit net <$> held.takenBySent)
 
 -- | What a portfolio holds on a network and cannot spend now, with the
 -- command that says why
 heldBackSentence :: AmountUnit -> Network -> HeldBack -> String
 heldBackSentence unit net back =
   "The portfolio holds " <> coinsWorth unit back.heldBackValue <> " more on " <> net.name <> ", in " <> coinCount back <> " it cannot spend now: hw coins says why"
+
+-- | What a portfolio holds on a network in coins that only --min-conf
+-- leaves out. After the sentence about the coins that wait, as the test
+-- given says, it goes on from it, and names neither the portfolio nor
+-- the network again.
+belowMinConfSentence :: AmountUnit -> Network -> Bool -> HeldBack -> String
+belowMinConfSentence unit net afterWaiting back =
+  (if afterWaiting then "It holds " <> worth else "The portfolio holds " <> worth <> " more on " <> net.name <> ",")
+    <> (" in " <> coinCount back <> " with fewer confirmations than --min-conf asks for")
+  where
+    worth = coinsWorth unit back.heldBackValue
 
 -- | What the transactions already sent took of a portfolio on a network,
 -- with the command that brings what they left.

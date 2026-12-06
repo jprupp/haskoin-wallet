@@ -189,7 +189,7 @@ sendAllSpec =
         synced home
         sendAll <- answer home ["preparesendall", textOf (otherAddr 0), "--min-conf", "2", "--fee-rate", "10"] []
         paidToOthers <$> txOf sendAll `shouldReturn` Map.fromList [(otherAddr 0, 48080)]
-        leftOf sendAll `shouldBe` Right [(OutPoint (txHash newerPayment) 0, 30000, NotSpendableYet)]
+        leftOf sendAll `shouldBe` Right [(OutPoint (txHash newerPayment) 0, 30000, BelowMinConf)]
 
     it "are written to the --output file with the network of their portfolio" $
       withChain (confirmedChain twoCoinsTx) $ \home _ -> do

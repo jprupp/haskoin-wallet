@@ -31,7 +31,7 @@ import Haskoin.Wallet.Cli.Listing (ChunkAt (..), KeptTags, Sections, configListi
 import Haskoin.Wallet.Cli.Pager (Paged (..), Shown (..), pagerCommand, tableShown, withPager)
 import Haskoin.Wallet.Database.Migration (Hooks (..), checkDatabaseFile, migrateDB)
 import Haskoin.Wallet.Database.Backup (backupDatabase, migrationBackupDirectory)
-import Haskoin.Wallet.Cli.Command (addressCodeOf, csvFileOf, namesFirstStep, txShownOf, viewOf, wordsLayoutOf, wrapsLines)
+import Haskoin.Wallet.Cli.Command (addressCodeOf, coinsListedOf, csvFileOf, namesFirstStep, txShownOf, viewOf, wordsLayoutOf, wrapsLines)
 import Haskoin.Wallet.Cli.Parser (GlobalOptions (..), generalOptionsAlone, parserMain)
 import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Cli.Prompt (forgetTypedSecrets)
@@ -128,7 +128,7 @@ runCommand = do
         | json = jsonPrinter res
         | otherwise = do
             naming <- answerWalletNaming cfg res
-            prettyPrinter choice view naming (addressCodeOf cmd) (txShownOf cmd) (wordsLayoutOf cmd) res
+            prettyPrinter choice view naming (addressCodeOf cmd) (txShownOf cmd) (coinsListedOf cmd) (wordsLayoutOf cmd) res
             printNextSteps cmd res
   -- A --network the configuration hides is refused before the command
   -- runs and before the database is opened: nothing but the

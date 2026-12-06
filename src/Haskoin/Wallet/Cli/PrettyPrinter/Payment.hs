@@ -24,6 +24,7 @@ import Data.Time (UTCTime, diffUTCTime, utcToLocalZonedTime)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts
+import Haskoin.Wallet.Cli.Command (CoinsListed (..))
 import Haskoin.Wallet.Cli.PrettyPrinter.Base (agoText, cellsLine, commaList, counted, flow, leftCell, neutralAmount, prose, rateDoc, rightCell, sentence, shownWidth, styled, tagMarks, text, valueText, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.Coin (compactCoinDoc)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (PathNaming (..), SeenFrom (..), ownPathsAlone, pathsSeenFrom)
@@ -47,14 +48,15 @@ import Prettyprinter (Doc, indent, vcat)
 
 -- | A transaction of a portfolio just prepared, as preparetx,
 -- preparesendall and bumpfee answer with it: the transaction with every
--- detail ('txAnswerDoc'), then the coins it leaves in the portfolio, if
--- any, below it and apart from it (@leftCoinsDoc@). send and sendall show
--- the same before they ask for the mnemonic, so that the user reads there
--- what preparetx or preparesendall would have answered. The last argument
--- is the active portfolio, which may be another one than that of the
--- transaction.
-preparedDoc :: WalletNaming -> UnitChoice -> Place -> TxInfo -> [LeftCoin] -> Maybe PortfolioRef -> IO (Doc Style)
-preparedDoc naming choice place info left activeM = do
+-- detail ('txAnswerDoc'), then the coins the command lists, if any,
+-- below it and apart from it (@leftCoinsDoc@): the chosen coins a
+-- payment does not spend, or every coin a send-all leaves, as given.
+-- send and sendall show the same before they ask for the mnemonic, so
+-- that the user reads there what preparetx or preparesendall would have
+-- answered. The last argument is the active portfolio, which may be
+-- another one than that of the transaction.
+preparedDoc :: WalletNaming -> UnitChoice -> CoinsListed -> Place -> TxInfo -> [LeftCoin] -> Maybe PortfolioRef -> IO (Doc Style)
+preparedDoc naming choice listed place info left activeM = do
   let seen = SeenFrom (placePortfolio place) activeM
       net = placeNetwork place
       unit = unitOn net choice
@@ -62,18 +64,22 @@ preparedDoc naming choice place info left activeM = do
   leftDocs <-
     if null left
       then return []
-      else (\leftDoc -> [mempty, leftDoc]) <$> leftCoinsDoc (pathsSeenFrom naming seen) net unit left
+      else (\leftDoc -> [mempty, leftDoc]) <$> leftCoinsDoc listed (pathsSeenFrom naming seen) net unit left
   return (vcat (txDoc : leftDocs))
 
 -- | The coins a transaction just prepared leaves in the portfolio on its
 -- network, each with why it stays ('reportCoinDoc'), a blank line between
--- them. Their paths are written as those of the transaction above them
--- are.
-leftCoinsDoc :: PathNaming -> Network -> AmountUnit -> [LeftCoin] -> IO (Doc Style)
-leftCoinsDoc paths net unit left = do
+-- them, under a heading that says which coins they are. Their paths are
+-- written as those of the transaction above them are.
+leftCoinsDoc :: CoinsListed -> PathNaming -> Network -> AmountUnit -> [LeftCoin] -> IO (Doc Style)
+leftCoinsDoc listed paths net unit left = do
   coins <- forM left $ \coin -> reportCoinDoc paths net unit [prose (leftCoinWhy coin)] coin.leftCoin
-  return . vcat . intersperse mempty $
-    prose (counted (fromIntegral (length left)) "coin stays" "coins stay" <> " in the portfolio:") : coins
+  return . vcat . intersperse mempty $ prose (heading <> ":") : coins
+  where
+    count = length left
+    heading = case listed of
+      ChosenNotSpent -> show count <> " of the coins chosen " <> (if count == 1 then "is" else "are") <> " not spent"
+      LeftInPortfolio -> counted (fromIntegral count) "coin stays" "coins stay" <> " in the portfolio"
 
 -- | A coin in a report, before a question or after a transaction just
 -- prepared: as the compact view of coins shows it, then what the report

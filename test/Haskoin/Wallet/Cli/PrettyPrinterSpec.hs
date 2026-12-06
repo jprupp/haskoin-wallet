@@ -27,7 +27,7 @@ import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts (AmountUnit (..), UnitChoice (..))
 import Haskoin.Wallet.WalletFile.Bip329 (Record (..), RecordType (..), record)
 import Haskoin.Wallet.Cli.Listing (ChunkAt (..))
-import Haskoin.Wallet.Cli.Parser (AddressCode (..), Command (..), NewPortfolio (..), Recover (..), TxShown (..), WordsLayout (..))
+import Haskoin.Wallet.Cli.Parser (AddressCode (..), CoinsListed (..), Command (..), NewPortfolio (..), Recover (..), TxShown (..), WordsLayout (..))
 import Haskoin.Wallet.Cli.PrettyPrinter
 import Haskoin.Wallet.Database.Backup (BackupsShown (..), CopiesShown (..))
 import Haskoin.Wallet.Cli.Response (AccountCounts (..), BackupFiles (..), ChangeFollowed (..), ChangeStop (..), Group (..), NewSecret (..), Response (..), TxEdit (..), JournalSwitch (..))
@@ -181,7 +181,7 @@ printedLinesIn layout answer =
         out <- IO.openFile file IO.WriteMode
         hDuplicateTo out IO.stdout
         IO.hClose out
-        responsePrinter (DefaultUnit UnitBitcoin) Compact WithoutWallets WithoutCode FullTx layout answer
+        responsePrinter (DefaultUnit UnitBitcoin) Compact WithoutWallets WithoutCode FullTx LeftInPortfolio layout answer
         IO.hFlush IO.stdout
       )
       `finally` (hDuplicateTo saved IO.stdout >> IO.hClose saved)
@@ -4118,6 +4118,22 @@ otherPortfolioSpec = do
                      "00000000:0  time unknown           0.00050000 btc  locked by you, 3 confirmations",
                      "  at 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  bip44/0/0 of portfolio0",
                      "  you locked it"
+                   ]
+
+    -- A payment of portfolio0, the active portfolio, with two coins
+    -- named with --coin that --min-conf leaves out. The portfolio may
+    -- hold other coins, which stay too: the heading counts the chosen
+    -- coins alone.
+    it "heads the chosen coins a payment does not spend as chosen coins, and not as the coins that stay in the portfolio" $ do
+      let prepared = TxInfo spendSummary (Pending (PendingStatus (fakeTxHash 7) Nothing False False Nothing [])) "" Map.empty Map.empty noTxTags Map.empty
+          left = LeftCoin coin BelowMinConf []
+      shown <- preparedDoc WithoutWallets (DefaultUnit UnitBitcoin) ChosenNotSpent mainPlace prepared [left, left] (Just mainPortfolioRef)
+      take 5 (drop 11 (renderedLines shown))
+        `shouldBe` [ "2 of the coins chosen are not spent:",
+                     "",
+                     "00000000:0  time unknown           0.00050000 btc  spendable, 3 confirmations",
+                     "  at 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  bip44/0/0",
+                     "  fewer confirmations than --min-conf asks for"
                    ]
 
     -- A send-all of portfolio0, the active portfolio, leaves a coinbase

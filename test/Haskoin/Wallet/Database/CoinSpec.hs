@@ -958,12 +958,14 @@ spendableSpec =
 
     -- 800002 is the third block for the first payment, the second for the
     -- second payment
-    it "holds back the coins below the confirmations asked, without a lock" $
+    -- The second coin could be spent without --min-conf. The third could
+    -- not: it is in the mempool, paid by someone else.
+    it "holds back the coins below the confirmations asked, and says of a coin that only --min-conf holds back that it does" $
       inDatabaseE $ do
         accId <- account
         threeCoins accId
         bestAt 800002
-        unspendable accId 3 `dbShouldBeE` [(secondCoin, NotSpendableYet), (thirdCoin, NotSpendableYet)]
+        unspendable accId 3 `dbShouldBeE` [(secondCoin, BelowMinConf), (thirdCoin, NotSpendableYet)]
 
 {- Balances -}
 
@@ -1886,6 +1888,9 @@ leftSpec =
       (leftReasonText [] Nothing <$> [WorthLessThanFee, Locked LockedByUser, Locked LockedByTag, Locked LockedByTransaction, NotSpendableYet, NotGiven])
         `shouldBe` ["worth less than its fee", "you locked it", "a tag of its address locks it", "a pending transaction spends it", "not spendable yet", "not chosen with --coin, --spend-from or --spend-from-tag"]
 
+    it "tell that a coin has fewer confirmations than --min-conf asks for, and not that it is not spendable yet" $
+      leftReasonText [] Nothing BelowMinConf `shouldBe` "fewer confirmations than --min-conf asks for"
+
     it "name the tag that locks a coin" $
       leftReasonText [kycTag] Nothing (Locked LockedByTag) `shouldBe` "the tag kyc locks it"
 
@@ -1940,7 +1945,7 @@ leftSpec =
       Json.fromJSON (Json.String "immature") `shouldBe` Json.Success Immature
 
     it "list the coins of the other type after every other reason" $
-      leftReasons `shouldBe` [WorthLessThanFee, Locked LockedByTokens, Locked LockedByUser, Locked LockedByTag, Locked LockedByTransaction, Locked LockedByReplacement, NotSpendableYet, Immature, NotGiven, OtherType]
+      leftReasons `shouldBe` [WorthLessThanFee, Locked LockedByTokens, Locked LockedByUser, Locked LockedByTag, Locked LockedByTransaction, Locked LockedByReplacement, NotSpendableYet, Immature, BelowMinConf, NotGiven, OtherType]
 
     it "are written in JSON as coins writes the coin, with why they stay, and read back" $ do
       let left = LeftCoin (JsonCoin firstCoin (externalAddr 0) 50000 (Store.BlockRef 800000 0) 3 Nothing Nothing True False "" "" [] False (Just (legacyPath (Deriv :/ 0 :/ 0))) (Just seenTime)) WorthLessThanFee []
@@ -1977,6 +1982,10 @@ leftSpec =
       (Json.fromJSON . Json.String <$> ["dust", "lockedbyuser", "lockedbytag", "lockedbytransaction", "lockedbyreplacement", "notspendableyet", "notgiven"])
         `shouldBe` (Json.Success <$> [WorthLessThanFee, Locked LockedByUser, Locked LockedByTag, Locked LockedByTransaction, Locked LockedByReplacement, NotSpendableYet, NotGiven])
 
+    it "name in JSON the reason of a coin that --min-conf leaves out, and read it back" $ do
+      Json.toJSON BelowMinConf `shouldBe` Json.String "belowminconf"
+      Json.fromJSON (Json.String "belowminconf") `shouldBe` Json.Success BelowMinConf
+
     it "refuse a reason they do not know" $
       (Json.fromJSON (Json.String "lost") :: Json.Result LeftReason)
         `shouldBe` Json.Error "Unknown reason a coin stays in the portfolio: lost"
@@ -2000,6 +2009,10 @@ chosenSpec =
 
     it "keep a coin given by outpoint that the builder may not spend, with why" $
       choose [OutPoint (fakeTxHash 1) 0, OutPoint (fakeTxHash 2) 1] [] `shouldBe` Right ([fifty], [(fiveUnconfirmed, NotSpendableYet)])
+
+    it "are refused when --min-conf leaves them all out, and the refusal names the option" $
+      chosenCoins [OutPoint (fakeTxHash 1) 1] [] (LockNames Map.empty Map.empty) [fifty] [(thirty, BelowMinConf)]
+        `shouldBe` Left "None of the coins chosen can be spent now: 0000000000000000000000000000000000000000000000000000000000000001:1, fewer confirmations than --min-conf asks for"
 
     it "are refused an outpoint the portfolio does not hold on the network" $
       choose [OutPoint (fakeTxHash 9) 0] []

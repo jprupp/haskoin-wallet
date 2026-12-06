@@ -420,6 +420,26 @@ addressCodeOf _ = WithoutCode
 data TxShown = FullTx | SignedTx !(Maybe FilePath) | SentTx
   deriving (Eq, Show)
 
+-- | Which coins a command lists below the transaction it just prepared.
+-- The list has the same form for both, and another heading: "1 coin
+-- stays in the portfolio" above a chosen coin read as a count of every
+-- coin a payment leaves, which it is for a send-all alone.
+data CoinsListed
+  = -- | The coins chosen with coin control that the payment does not
+    -- spend: preparetx and send. The other coins of the portfolio stay
+    -- too, and are not listed.
+    ChosenNotSpent
+  | -- | Every coin the transaction leaves in the portfolio:
+    -- preparesendall and sendall
+    LeftInPortfolio
+  deriving (Eq, Show)
+
+-- | Only a send-all lists every coin it leaves
+coinsListedOf :: Command -> CoinsListed
+coinsListedOf (CommandPrepareSendAll _) = LeftInPortfolio
+coinsListedOf (CommandSendAll _) = LeftInPortfolio
+coinsListedOf _ = ChosenNotSpent
+
 -- | How the screen lays out the words of a new mnemonic, and of each share
 -- of a new backup. Numbered columns suit writing the words down on paper,
 -- which is the safe way to keep them, so they are the default. A line of

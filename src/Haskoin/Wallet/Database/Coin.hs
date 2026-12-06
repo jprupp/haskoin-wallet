@@ -98,6 +98,7 @@ module Haskoin.Wallet.Database.Coin
     HeldBack (..),
     heldBackOf,
     TakenBySent (..),
+    NotSpendable (..),
     notSpendableNow,
     touchedPools,
     coinTotalsAtAddresses,
@@ -750,7 +751,7 @@ spendableCoinsOpening opened pool minConf = do
 -- | The coins the builder may not spend with at least the confirmations
 -- asked, the others of 'spendableCoins', each with why (@heldReason@): its
 -- lock, or that it is a coinbase coin not yet mature, or that it is not
--- confirmed enough yet.
+-- spendable yet, or that only the confirmations asked hold it back.
 unspendableCoins :: (MonadUnliftIO m) => Pool -> Natural -> ExceptT String (DB m) [(Store.Unspent, LeftReason)]
 unspendableCoins = unspendableCoinsOpening []
 
@@ -766,13 +767,20 @@ unspendableCoinsOpening opened pool minConf = do
 
 -- | Why the builder may not spend a coin it holds back: its lock, which
 -- comes first, as a coin shows it first. Without a lock, the coin is a
--- coinbase coin not yet mature, or else it is not confirmed enough yet.
+-- coinbase coin not yet mature, or an unconfirmed coin of a transaction
+-- the wallet does not trust, which is not spendable yet. Any other coin
+-- held back can be spent now, and has fewer confirmations than the
+-- payment asked for with --min-conf.
 heldReason :: (MonadUnliftIO m) => Spending -> Store.Unspent -> ExceptT String (DB m) LeftReason
 heldReason rules coin = case Map.lookup coin.outpoint rules.spendingLocks of
   Just lock -> return (Locked lock)
   Nothing -> do
     immature <- isImmature rules coin.outpoint coin.block
-    return (if immature then Immature else NotSpendableYet)
+    spendableNow <- canSpend rules 0 coin.outpoint coin.block
+    return $ case (immature, spendableNow) of
+      (True, _) -> Immature
+      (False, True) -> BelowMinConf
+      (False, False) -> NotSpendableYet
 
 -- | What a portfolio holds on a network and cannot spend now: how many
 -- coins, and what they are worth. A command that could not find the
@@ -811,18 +819,36 @@ data TakenBySent = TakenBySent
   }
   deriving (Eq, Show)
 
+-- | The coins a pool lists that a payment may not spend, in the three
+-- parts a refusal tells apart, since the next step differs for each
+data NotSpendable = NotSpendable
+  { -- | The coins that wait: coins says why each does
+    waitingCoins :: !(Maybe HeldBack),
+    -- | The coins that only --min-conf leaves out. coins shows them as
+    -- spendable, so the refusal does not point to it for them.
+    belowMinConf :: !(Maybe HeldBack),
+    -- | The coins that transactions already sent took
+    takenBySent :: !(Maybe TakenBySent)
+  }
+  deriving (Eq, Show)
+
 -- | The coins a pool lists and cannot spend now, with at least the
 -- confirmations asked, for a payment that names the tags given, in the
--- two parts a refusal tells apart: those that wait, and those that
--- transactions already sent took.
-notSpendableNow :: (MonadUnliftIO m) => [Tag] -> Pool -> Natural -> ExceptT String (DB m) (Maybe HeldBack, Maybe TakenBySent)
+-- parts a refusal tells apart (the type t'NotSpendable')
+notSpendableNow :: (MonadUnliftIO m) => [Tag] -> Pool -> Natural -> ExceptT String (DB m) NotSpendable
 notSpendableNow opened pool minConf = do
-  listed <- map fst <$> unspendableCoinsOpening opened pool minConf
+  listed <- unspendableCoinsOpening opened pool minConf
   sent <- sentHolds pool.poolNetwork
-  let (taken, waiting) = partition ((`Set.member` Set.unions (snd <$> sent)) . (.outpoint)) listed
-      takers = [p | (p, held) <- sent, any ((`Set.member` held) . (.outpoint)) taken]
+  let (taken, kept) = partition ((`Set.member` Set.unions (snd <$> sent)) . (.outpoint) . fst) listed
+      (young, waiting) = partition ((== BelowMinConf) . snd) kept
+      takers = [p | (p, held) <- sent, any ((`Set.member` held) . (.outpoint) . fst) taken]
   paysBack <- lift $ or <$> mapM (paysPool pool) takers
-  return (heldBackOf waiting, (\coins -> TakenBySent (genericLength takers) coins paysBack) <$> heldBackOf taken)
+  return
+    NotSpendable
+      { waitingCoins = heldBackOf (fst <$> waiting),
+        belowMinConf = heldBackOf (fst <$> young),
+        takenBySent = (\coins -> TakenBySent (genericLength takers) coins paysBack) <$> heldBackOf (fst <$> taken)
+      }
 
 -- | What the coins at each address of the account are worth, and what
 -- those that can be spent now are worth, by the text of the address, for
@@ -1463,6 +1489,11 @@ data LeftReason
     -- coin with 99 confirmations that is "not spendable yet" left the
     -- user without the rule that holds it.
     Immature
+  | -- | Spendable, but with fewer confirmations than --min-conf asks
+    -- for. It has a reason of its own: coins shows such a coin as
+    -- spendable, and "not spendable yet" below that word said the
+    -- contrary, without the option that left the coin out.
+    BelowMinConf
   | -- | Spendable, but not among the coins chosen with --coin,
     -- --spend-from or --spend-from-tag
     NotGiven
@@ -1481,7 +1512,7 @@ instance FromJSON LeftReason where
 
 -- | Every reason, in the order the answer lists the coins in
 leftReasons :: [LeftReason]
-leftReasons = [WorthLessThanFee, Locked LockedByTokens, Locked LockedByUser, Locked LockedByTag, Locked LockedByTransaction, Locked LockedByReplacement, NotSpendableYet, Immature, NotGiven, OtherType]
+leftReasons = [WorthLessThanFee, Locked LockedByTokens, Locked LockedByUser, Locked LockedByTag, Locked LockedByTransaction, Locked LockedByReplacement, NotSpendableYet, Immature, BelowMinConf, NotGiven, OtherType]
 
 -- | The name of a reason in JSON
 reasonName :: LeftReason -> String
@@ -1494,6 +1525,7 @@ reasonName = \case
   Locked LockedByReplacement -> "lockedbyreplacement"
   NotSpendableYet -> "notspendableyet"
   Immature -> "immature"
+  BelowMinConf -> "belowminconf"
   NotGiven -> "notgiven"
   OtherType -> "othertype"
 
@@ -1523,6 +1555,7 @@ leftReasonText lockingTags holderM = \case
   Locked LockedByReplacement -> holder <> " replaces the payment it comes from"
   NotSpendableYet -> "not spendable yet"
   Immature -> "a mined coin needs " <> show coinbaseMaturity <> " confirmations"
+  BelowMinConf -> "fewer confirmations than --min-conf asks for"
   NotGiven -> "not chosen with --coin, --spend-from or --spend-from-tag"
   OtherType -> "not of the type --coin-type sends"
   where

@@ -6708,9 +6708,24 @@ disagree about it. `hw` does not refuse a tag for that reason. A tag names a
 group, and the filter narrows the group as it narrows the coins of the
 portfolio. When the filter leaves out every coin of the tags, the refusal
 says so, as in `The tag kyc has no bip84 coin: --coin-type bip84 left out 1
-bip44 coin of the tag`. A chosen coin that has too few confirmations for `--min-conf` is
-not refused either. The payment does not spend it, and the answer lists it as
-[`coins`](#hw-coins) shows it, with the reason.
+bip44 coin of the tag`. A chosen coin that has too few confirmations for
+`--min-conf` is not refused either. The payment does not spend it, and the
+answer lists it below the transaction as [`coins`](#hw-coins) shows it, with
+the reason:
+
+```console
+1 of the coins chosen is not spent:
+
+3b273748:1  14 Nov 2026 23:13      0.00030000 btc  spendable, 1 confirmation
+  at 1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg  bip44/0/1
+  fewer confirmations than --min-conf asks for
+```
+
+`coins` shows that coin as spendable, since the limit is that of this payment
+alone. When `--min-conf` leaves out every chosen coin, or leaves too few
+coins for the amount, the refusal names the option, as in `The portfolio
+holds 0.00050000 btc more on btc, in 1 coin with fewer confirmations than
+--min-conf asks for`.
 
 **`--spend-from-tag TAG`** chooses the coins at every address of the portfolio
 that has the [tag](#tags-on-addresses-and-transactions). You put a tag on an

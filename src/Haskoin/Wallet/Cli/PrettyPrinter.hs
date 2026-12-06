@@ -94,7 +94,7 @@ import qualified Data.Text.IO as Text
 import Data.Time (getCurrentTime)
 import Haskoin
 import Haskoin.Wallet.Amounts
-import Haskoin.Wallet.Cli.Command (AddressCode (..), TxShown (..), WordsLayout (..))
+import Haskoin.Wallet.Cli.Command (AddressCode (..), CoinsListed, TxShown (..), WordsLayout (..))
 import Haskoin.Wallet.Cli.PrettyPrinter.Address
 import Haskoin.Wallet.Cli.PrettyPrinter.AddressWords
 import Haskoin.Wallet.Cli.PrettyPrinter.Backup
@@ -134,15 +134,17 @@ import System.IO (hIsTerminalDevice, stdout)
 -- The words of a new secret come in the layout given. A portfolio is
 -- named with its wallet or not, as given: the answer does not say it,
 -- since it follows from the wallets of the database ('WalletNaming').
-prettyPrinter :: UnitChoice -> View -> WalletNaming -> AddressCode -> TxShown -> WordsLayout -> Response -> IO ()
-prettyPrinter choice view naming code shown layout res = do
-  responsePrinter choice view naming code shown layout res
+-- Which coins a transaction just prepared lists below it is given too:
+-- it follows from the command.
+prettyPrinter :: UnitChoice -> View -> WalletNaming -> AddressCode -> TxShown -> CoinsListed -> WordsLayout -> Response -> IO ()
+prettyPrinter choice view naming code shown listed layout res = do
+  responsePrinter choice view naming code shown listed layout res
   when (responseFailed res) exitFailure
 
 -- | Print the answer of a command, as 'prettyPrinter' does, without the
 -- exit status of a failure
-responsePrinter :: UnitChoice -> View -> WalletNaming -> AddressCode -> TxShown -> WordsLayout -> Response -> IO ()
-responsePrinter choice view naming code shown layout answer =
+responsePrinter :: UnitChoice -> View -> WalletNaming -> AddressCode -> TxShown -> CoinsListed -> WordsLayout -> Response -> IO ()
+responsePrinter choice view naming code shown listed layout answer =
   case answer of
     -- A transaction just signed, shown in full before the secret was asked
     ResponseTx _ info _ | SignedTx fileM <- shown -> renderIO $ signedDoc fileM info
@@ -232,7 +234,7 @@ responsePrinter choice view naming code shown layout answer =
     ResponseLabelledTxs edit held activeM -> renderIO =<< editedTxDoc naming choice edit activeM held
     -- Each portfolio's view of the transaction, a blank line between them
     ResponseHeldTxs held activeM -> renderIO =<< heldTxsDoc naming choice activeM held
-    ResponsePrepared place txInfo left activeM -> renderIO =<< preparedDoc naming choice place txInfo left activeM
+    ResponsePrepared place txInfo left activeM -> renderIO =<< preparedDoc naming choice listed place txInfo left activeM
     ResponseSweep placeM net txInfo empty unswept activeM ->
       renderIO =<< sweepDoc naming choice (flip SeenFrom activeM . placePortfolio <$> placeM) net txInfo empty unswept
     ResponseOutsideTx net txInfo -> renderIO =<< txAnswerDoc naming net Nothing choice txInfo

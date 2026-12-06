@@ -962,10 +962,11 @@ minConfSpec =
     it "is refused when no coin has as many confirmations as --min-conf asks, and prepares nothing" $
       withChain paidChain $ \home _ -> do
         synced home
-        -- The refusal says what the portfolio holds and cannot spend: the
-        -- coin of 50000 satoshis, which has fewer confirmations
+        -- The refusal says what --min-conf leaves out: the coin of 50000
+        -- satoshis, which has 3 confirmations. coins shows that coin as
+        -- spendable, so the refusal does not point to it.
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--min-conf", "4", "--fee-rate", "10"] [])
-          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00020000 btc, and it may spend no coin. The portfolio holds 0.00050000 btc more on btc, in 1 coin it cannot spend now: hw coins says why"
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00020000 btc, and it may spend no coin. The portfolio holds 0.00050000 btc more on btc, in 1 coin with fewer confirmations than --min-conf asks for"
         (txsOf <$> hwJson home ["pendingtxs"] []) `shouldReturn` Right []
 
     -- Smallest first would spend the coin of 30000 alone, but it has 1
@@ -989,17 +990,49 @@ minConfSpec =
       withChain paidChain $ \home _ -> do
         _ <- sentPayment home
         _ <- answer home ["sync"] []
-        -- The refusal says what the portfolio holds and cannot spend: the
-        -- unconfirmed change, 27740 satoshis
+        -- The refusal says what --min-conf leaves out: the unconfirmed
+        -- change, 27740 satoshis, which a payment without the option spends
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 1) "0.0001", "--min-conf", "1", "--fee-rate", "10"] [])
-          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00010000 btc, and it may spend no coin. The portfolio holds 0.00027740 btc more on btc, in 1 coin it cannot spend now: hw coins says why"
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00010000 btc, and it may spend no coin. The portfolio holds 0.00027740 btc more on btc, in 1 coin with fewer confirmations than --min-conf asks for"
 
-    it "lists a coin of --coin with fewer confirmations than --min-conf asks as not spendable yet" $
+    it "lists a coin of --coin with fewer confirmations than --min-conf asks, with that reason" $
       withChain olderAndNewerChain $ \home _ -> do
         synced home
         prepared <- answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--coin", coinArg payment 0, "--coin", coinArg newerPayment 0, "--min-conf", "2", "--fee-rate", "10"] []
         spentFromWallet <$> txOf prepared `shouldReturn` Map.fromList [(externalAddr 0, 50000)]
-        leftOf prepared `shouldBe` Right [(OutPoint (txHash newerPayment) 0, 30000, NotSpendableYet)]
+        leftOf prepared `shouldBe` Right [(OutPoint (txHash newerPayment) 0, 30000, BelowMinConf)]
+
+    -- The coin of 30000 has 1 confirmation: coins shows it as spendable,
+    -- and the reason below it must not say the contrary. The payment
+    -- leaves other coins in the portfolio too, so the heading counts the
+    -- chosen coins alone.
+    it "shows that coin below the payment as a chosen coin that is not spent, with the reason below it" $
+      withChain olderAndNewerChain $ \home _ -> do
+        synced home
+        run <- hwWithEnv [("TZ", centralEurope)] home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--coin", coinArg payment 0, "--coin", coinArg newerPayment 0, "--min-conf", "2", "--fee-rate", "10"] []
+        runOut run
+          `shouldSatisfy` Text.isInfixOf
+            ( "1 of the coins chosen is not spent:\n\n"
+                <> Text.pack (shortCoinArg newerPayment 0)
+                <> "  14 Nov 2023 23:13      0.00030000 btc  spendable, 1 confirmation\n"
+                <> "  at 1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg  bip44/0/1\n"
+                <> "  fewer confirmations than --min-conf asks for\n"
+            )
+
+    it "is refused when --min-conf leaves out every coin of --coin, and the refusal names the option" $
+      withChain olderAndNewerChain $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--coin", coinArg newerPayment 0, "--min-conf", "5", "--fee-rate", "10"] [])
+          `shouldReturn` Right ("None of the coins chosen can be spent now: " <> Text.pack (coinArg newerPayment 0) <> ", fewer confirmations than --min-conf asks for")
+
+    -- The coin of 50000 is locked, and coins says so. The coin of 30000
+    -- has 1 confirmation, and coins shows it as spendable.
+    it "tells apart, in a refusal for want of coins, the coins that wait and the coins --min-conf leaves out" $
+      withChain olderAndNewerChain $ \home _ -> do
+        synced home
+        _ <- answer home ["lockcoin", coinArg payment 0] []
+        (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--min-conf", "2", "--fee-rate", "10"] [])
+          `shouldReturn` Right "The coins do not cover the amount and the fee: the payment sends 0.00020000 btc, and it may spend no coin. The portfolio holds 0.00050000 btc more on btc, in 1 coin it cannot spend now: hw coins says why. It holds 0.00030000 btc in 1 coin with fewer confirmations than --min-conf asks for"
 
     it "is refused a --min-conf that is not a whole number" $
       withHome $ \home -> do
@@ -1183,7 +1216,7 @@ coinControlSpec =
         synced home
         _ <- answer home ["lockcoin", coinArg twoAddressesTx 1] []
         run <- hwWithEnv [("TZ", centralEurope)] home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--coin", coinArg twoAddressesTx 0, "--coin", coinArg twoAddressesTx 1, "--fee-rate", "10"] []
-        let (transaction, staying) = Text.breakOn "in the portfolio:" (runOut run)
+        let (transaction, staying) = Text.breakOn "1 of the coins chosen is not spent:" (runOut run)
         transaction `shouldSatisfy` Text.isInfixOf "NoSigHash"
         staying
           `shouldSatisfy` Text.isInfixOf

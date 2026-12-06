@@ -551,7 +551,11 @@ data InOne = InOne
     -- which leaves the second one once the user locked it, and the line
     -- of its transaction that shows the recipient
     oneAroundLocked :: [String],
-    oneAroundLockedLine :: Text
+    oneAroundLockedLine :: Text,
+    -- | What heads the list of that coin below the transaction: send
+    -- lists the chosen coins it does not spend, and sendall every coin
+    -- that stays in the portfolio
+    oneAroundLockedHeading :: Text
   }
 
 -- | send and sendall, each with its plain payment.
@@ -579,7 +583,8 @@ inOnes =
         oneRefusal = "The coins do not cover the amount and the fee: the payment sends 0.00100000 btc, and the coins it may spend hold 0.00050000 btc",
         -- Both coins are named with --coin, and the one of 50000 pays
         oneAroundLocked = [fixedTo (otherAddr 0) "0.0002", "--coin", coinArg twoAddressesTx 0, "--coin", coinArg twoAddressesTx 1, "--fee-rate", "10"],
-        oneAroundLockedLine = "  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00020000 btc\n"
+        oneAroundLockedLine = "  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00020000 btc\n",
+        oneAroundLockedHeading = "1 of the coins chosen is not spent:"
       },
     InOne
       { oneName = "sendall",
@@ -597,7 +602,8 @@ inOnes =
         oneRefusal = "The coins, 0.00050000 btc, do not cover the fixed amounts, 0.00050000 btc, and the fee, 0.00002260 btc",
         -- The coin of 50000 is sent whole: 48080 for the address
         oneAroundLocked = [textOf (otherAddr 0), "--fee-rate", "10"],
-        oneAroundLockedLine = "  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00048080 btc\n"
+        oneAroundLockedLine = "  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00048080 btc\n",
+        oneAroundLockedHeading = "1 coin stays in the portfolio:"
       }
   ]
 
@@ -888,8 +894,9 @@ screenSpec = do
           synced home
           _ <- answer home ["lockcoin", coinArg twoAddressesTx 1] []
           shown <- hwWithEnv [("TZ", centralEurope)] home (one.oneName : one.oneAroundLocked) seedOnce
-          let (transaction, staying) = Text.breakOn "1 coin stays in the portfolio:" (shownBeforeMnemonic shown)
+          let (transaction, staying) = Text.breakOn one.oneAroundLockedHeading (shownBeforeMnemonic shown)
           transaction `shouldSatisfy` Text.isInfixOf one.oneAroundLockedLine
+          staying `shouldSatisfy` Text.isPrefixOf one.oneAroundLockedHeading
           staying
             `shouldSatisfy` Text.isInfixOf
               ( "\n" <> Text.pack (shortCoinArg twoAddressesTx 1) <> "  14 Nov 2023 23:13      0.00030000 btc  locked by you, 3 confirmations\n"
