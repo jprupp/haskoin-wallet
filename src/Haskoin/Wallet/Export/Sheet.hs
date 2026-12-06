@@ -167,11 +167,11 @@ import Haskoin.Wallet.Cli.Response (Group (..), Response (..))
 import Haskoin.Wallet.Contacts (Contact (..), inFours)
 import Haskoin.Wallet.Database (DBAddress (..))
 import Haskoin.Wallet.Database.Account (AccountKeys (..), CoinTotals (..), NetworkView (..), PortfolioView (..))
-import Haskoin.Wallet.Database.Address (AddressFunds (..), CoinBalance (..), addrPath, addrPoolPath, coinBalanceNotSpendableYet, isIntPath, pathText)
+import Haskoin.Wallet.Database.Address (AddressFunds (..), CoinBalance (..), addrPoolPath, coinBalanceNotSpendableYet, isIntPath)
 import Haskoin.Wallet.Database.Coin (JsonCoin (..), LockWords (..), coinStateText, coinText)
 import Haskoin.Wallet.Database.Portfolio (Place (..), PortfolioRef (..), portfolioName, walletName)
 import Haskoin.Wallet.Database.TxInfo
-import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), kindName)
+import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), kindName, poolPathText)
 import Haskoin.Wallet.ShortId (shortCoinText, shortHashText)
 import Haskoin.Wallet.Tags (ShownTag, shownTagsText)
 import Haskoin.Wallet.Tx.Addresses (HeldAddress (..), TxAddress (..), eachOutput, paidTo, spentFrom)
@@ -325,9 +325,18 @@ satoshiCell = SatoshiCell . toInteger
 countCell :: (Integral a) => a -> Cell
 countCell = CountCell . fromIntegral
 
--- | A derivation path in a cell, as hw writes it: \/0\/3
-pathCell :: SoftPath -> Cell
-pathCell = TextCell . pathText
+-- | The path of an address in a cell, as every view writes it, with the
+-- type of its account in front: bip84\/0\/3.
+--
+-- The sheets have a column for the type, and wrote the path without it,
+-- as \/0\/3. That did not name an address in the row of a transaction
+-- that involves both accounts of a portfolio, whose type is "bip44,
+-- bip84", and the cell could not be pasted into show or label. One
+-- form everywhere costs five letters, and a path read in any sheet is
+-- one that every command takes. The column of the type stays, for a
+-- filter.
+pathCell :: PoolPath -> Cell
+pathCell = TextCell . poolPathText
 
 -- | An address in full in a cell, as the network writes it
 addressCell :: Network -> Address -> Cell
@@ -463,7 +472,7 @@ addressNameColumns =
   through (\(place, _, _) -> place) placeColumns
     <> [ typeColumn (\(place, addr, _) -> maybe [] (pure . pathKind) (addrPoolPath (placeNetwork place) addr)),
          Column "Address" (\(_, addr, _) -> TextCell (dBAddressAddress addr)),
-         Column "Path" (\(_, addr, _) -> pathCell (addrPath addr)),
+         Column "Path" (\(place, addr, _) -> maybe EmptyCell pathCell (addrPoolPath (placeNetwork place) addr)),
          chainColumn (\(_, addr, _) -> dBAddressInternal addr),
          Column "Address label" (\(_, addr, _) -> textCell (dBAddressLabel addr)),
          Column "Address tags" (\(_, _, tags) -> tagsCell tags)
@@ -591,7 +600,7 @@ coinColumns zoneAt =
     <> [Column "Address" (\(place, coin) -> addressCell (placeNetwork place) (jsonCoinAddress coin))]
     <> through
       snd
-      [ Column "Path" (maybe EmptyCell (pathCell . pathInAccount) . jsonCoinPath),
+      [ Column "Path" (maybe EmptyCell pathCell . jsonCoinPath),
         chainColumn jsonCoinChange,
         Column "Address label" (textCell . jsonCoinAddressLabel),
         Column "Address tags" (tagsCell . jsonCoinAddressTags),
@@ -826,7 +835,7 @@ unnamedAddresses addresses = sum [length (drop 1 (role addresses)) | role <- [sp
 mainAddressOf :: Text -> Bool -> (TxAddresses -> [TxAddress]) -> [Column (Place, TxInfo)]
 mainAddressOf name labelled role =
   [ Column (name <> " address") $ \(place, info) -> maybe EmptyCell (addressCell (placeNetwork place) . txAddress) (mainOf info),
-    Column (name <> " path") $ \(_, info) -> maybe EmptyCell (pathCell . pathInAccount . heldPath) (ownOf info)
+    Column (name <> " path") $ \(_, info) -> maybe EmptyCell (pathCell . heldPath) (ownOf info)
   ]
     <> [Column (name <> " label") $ \(_, info) -> maybe EmptyCell (textCell . heldLabel) (ownOf info) | labelled]
     <> [Column (name <> " tags") $ \(_, info) -> maybe EmptyCell (tagsCell . txAddressShownTags) (mainOf info)]
@@ -919,7 +928,7 @@ txAddressOwnColumns =
   [ Column "Role" (TextCell . rowRole),
     Column "Value (sats)" (maybe EmptyCell satoshiCell . txAddressValue . rowAddress),
     Column "Address" (\row -> addressCell (placeNetwork (rowPlace row)) (txAddress (rowAddress row))),
-    Column "Path" (maybe EmptyCell (pathCell . pathInAccount . heldPath) . rowHeld),
+    Column "Path" (maybe EmptyCell (pathCell . heldPath) . rowHeld),
     Column "Chain" (maybe EmptyCell (TextCell . chainWord . isIntPath . pathInAccount . heldPath) . rowHeld),
     Column "Address label" (maybe EmptyCell (textCell . heldLabel) . rowHeld),
     Column "Address tags" (tagsCell . txAddressShownTags . rowAddress),

@@ -2399,7 +2399,7 @@ csvSpec =
         runOut run `shouldBe` "Written to " <> Text.pack file <> "\n"
         rows <- linesOf file
         (take 1 rows, withoutCreated <$> drop 1 rows)
-          `shouldBe` ([balanceHeadings], ["wallet0,portfolio0,btc,bip44,1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj,/0/0,receiving,,,50000,50000,0,0,0,0,0,50000,0,50000,1,1"])
+          `shouldBe` ([balanceHeadings], ["wallet0,portfolio0,btc,bip44,1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj,bip44/0/0,receiving,,,50000,50000,0,0,0,0,0,50000,0,50000,1,1"])
 
     -- EF BB BF is the byte order mark of UTF-8: 3 bytes, then the 24
     -- characters of the first three headings and their commas
@@ -2445,7 +2445,7 @@ csvSpec =
         _ <- answer home ["balances", "--csv", file, "--max", "1"] []
         rows <- linesOf file
         (take 1 rows, withoutCreated <$> drop 1 rows)
-          `shouldBe` ([balanceHeadings], ["wallet0,portfolio0,btc,bip44,1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj,/0/0,receiving,,,50000,50000,0,0,0,0,0,50000,0,50000,1,1"])
+          `shouldBe` ([balanceHeadings], ["wallet0,portfolio0,btc,bip44,1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj,bip44/0/0,receiving,,,50000,50000,0,0,0,0,0,50000,0,50000,1,1"])
 
     -- 30000 at /0/1 is the smallest total
     it "writes the rows in the reverse order with --reverse" $
@@ -2455,7 +2455,7 @@ csvSpec =
         _ <- answer home ["balances", "--csv", file, "--reverse", "--max", "1"] []
         rows <- linesOf file
         (take 1 rows, withoutCreated <$> drop 1 rows)
-          `shouldBe` ([balanceHeadings], ["wallet0,portfolio0,btc,bip44,1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg,/0/1,receiving,,,30000,30000,0,0,0,0,0,30000,0,30000,1,1"])
+          `shouldBe` ([balanceHeadings], ["wallet0,portfolio0,btc,bip44,1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg,bip44/0/1,receiving,,,30000,30000,0,0,0,0,0,30000,0,30000,1,1"])
 
     -- The key listing-reverse changes the screen alone. 50000 at /0/0 is
     -- the largest total, the first row of balances in the usual order.
@@ -2467,7 +2467,7 @@ csvSpec =
         _ <- answer home ["balances", "--csv", file, "--max", "1"] []
         rows <- linesOf file
         (take 1 rows, withoutCreated <$> drop 1 rows)
-          `shouldBe` ([balanceHeadings], ["wallet0,portfolio0,btc,bip44,1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj,/0/0,receiving,,,50000,50000,0,0,0,0,0,50000,0,50000,1,1"])
+          `shouldBe` ([balanceHeadings], ["wallet0,portfolio0,btc,bip44,1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj,bip44/0/0,receiving,,,50000,50000,0,0,0,0,0,50000,0,50000,1,1"])
 
     -- Each network of the portfolio on a row of its own, eight in all,
     -- after the row of the headings
@@ -2585,7 +2585,7 @@ exportSheetSpec =
                 [ "<table:table-cell office:value-type=\"string\"><text:p>to</text:p></table:table-cell>",
                   "<table:table-cell table:style-name=\"satoshis\" office:value-type=\"float\" office:value=\"50000\"><text:p>50000</text:p></table:table-cell>",
                   "<table:table-cell office:value-type=\"string\"><text:p>1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj</text:p></table:table-cell>",
-                  "<table:table-cell office:value-type=\"string\"><text:p>/0/0</text:p></table:table-cell>",
+                  "<table:table-cell office:value-type=\"string\"><text:p>bip44/0/0</text:p></table:table-cell>",
                   "<table:table-cell office:value-type=\"string\"><text:p>receiving</text:p></table:table-cell>",
                   -- No label
                   "<table:table-cell/>",
@@ -2633,7 +2633,7 @@ exportSheetSpec =
                   "<table:table-cell office:value-type=\"string\"><text:p>bip44</text:p></table:table-cell>",
                   -- Address, path and chain
                   "<table:table-cell office:value-type=\"string\"><text:p>1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj</text:p></table:table-cell>",
-                  "<table:table-cell office:value-type=\"string\"><text:p>/0/0</text:p></table:table-cell>",
+                  "<table:table-cell office:value-type=\"string\"><text:p>bip44/0/0</text:p></table:table-cell>",
                   "<table:table-cell office:value-type=\"string\"><text:p>receiving</text:p></table:table-cell>",
                   -- No label
                   "<table:table-cell/>",

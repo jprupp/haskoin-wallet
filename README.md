@@ -1454,7 +1454,7 @@ hw coins --csv coins.csv
 The file of a listing has the same columns as the tab of that listing in the
 spreadsheet of [`exportsheet`](#hw-exportsheet): in the same order, filled the
 same way. Rows copied from one fit under the headings of the other. The
-columns follow four rules in every listing. When you know one file, you know
+columns follow five rules in every listing. When you know one file, you know
 where to look in the others.
 
 - **The account comes first.** Every row starts with `Wallet`, `Portfolio`,
@@ -1475,6 +1475,13 @@ where to look in the others.
   the rows that have the tag. `Type` is always the type of the account. So the
   column that says `Incoming`, `Outgoing` or `Internal` is `Direction`,
   although the screen calls it the type of a transaction.
+- **A path is written as on the screen.** Every column of a path, `Path`,
+  `From path`, `To path` and `Change path`, holds the path with the type of
+  its account in front, such as `bip84/0/2`. The row of a transaction between
+  the two accounts of a portfolio has the type `bip44, bip84`, so only the
+  path says which account holds each address. You can paste a path of any
+  file into [`show`](#hw-show) or [`label`](#hw-label). Filter on `Type` to
+  keep one account.
 - **The date when `hw` created the element comes last.** A portfolio, an
   address and a pending transaction have such a date. The time of a
   transaction is different: a history is sorted by it, so it comes right after
@@ -9867,7 +9874,7 @@ to one address, even when the transaction paid more to another address.
 | `Time`, `Direction`, `Status` | Those of the transaction, repeated on each of its rows. A pending transaction has no time here. Its row ends with the time it was created |
 | `Role` | `from` for an address that the transaction spends from, `to` for one it pays, and `change` for its change address, as [`show`](#hw-show) lists them |
 | `Value (sats)` | What the transaction spends from the address or pays it |
-| `Address`, `Path`, `Chain`, `Address label`, `Address tags` | The address in full. Then its path, its chain, its label and its tags, when the wallet holds the address |
+| `Address`, `Path`, `Chain`, `Address label`, `Address tags` | The address in full. Then its path, with the type of its account, such as `bip84/0/2`, its chain, its label and its tags, when the wallet holds the address |
 | `Held by wallet`, `Held by portfolio` | The portfolio that holds the address, empty for an address of another wallet |
 | `Contact label`, `Contact tags` | The label and the tags of the contact, when the address is in the [address book](#the-address-book). Filter on a label to find every payment to or from that contact. Its rows `to` give what each payment paid it |
 | `Transaction label`, `Transaction tags` | The label and the tags of the transaction, repeated on each of its rows |

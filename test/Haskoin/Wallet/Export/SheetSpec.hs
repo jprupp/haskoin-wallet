@@ -185,7 +185,7 @@ addressSheetSpec =
     -- confirmed, which it can spend
     it "gives an address a row: its account, the address, its path, its chain, its label, its tags, its amounts in satoshis, its coins and transactions, and when it was created" $
       sheetRows <$> cetSheet (ResponseAddresses [mainGroup [(paidAddressRow, Holds (CoinTotals 50000 50000), [])]])
-        `shouldBe` Just [[TextCell "wallet0", TextCell "portfolio0", TextCell "btc", TextCell "bip44", TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", TextCell "receiving", TextCell "Invoice 42", EmptyCell, SatoshiCell 50000, SatoshiCell 50000, SatoshiCell 50000, SatoshiCell 0, SatoshiCell 50000, CountCell 1, CountCell 1] <> seenTimeCells]
+        `shouldBe` Just [[TextCell "wallet0", TextCell "portfolio0", TextCell "btc", TextCell "bip44", TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0", TextCell "receiving", TextCell "Invoice 42", EmptyCell, SatoshiCell 50000, SatoshiCell 50000, SatoshiCell 50000, SatoshiCell 0, SatoshiCell 50000, CountCell 1, CountCell 1] <> seenTimeCells]
 
     -- The coin of /0/0 is locked: the address holds 50000 and can spend
     -- nothing
@@ -207,13 +207,13 @@ addressSheetSpec =
 
     it "leaves the label of an address without one empty" $
       (cellsUnder ["Address", "Path", "Address label"] <$> cetSheet (ResponseAddresses [mainGroup [(unusedAddressRow, Holds (CoinTotals 0 0), [])]]))
-        `shouldBe` Just [[TextCell "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", TextCell "/0/1", EmptyCell]]
+        `shouldBe` Just [[TextCell "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", TextCell "bip44/0/1", EmptyCell]]
 
     -- 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn is /1/0 of m/44'/0'/0'
     it "says change in the column Chain of a change address" $ do
       let changeRow = unusedAddressRow {dBAddressInternal = True, dBAddressIndex = 0, dBAddressAddress = "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn"}
       (cellsUnder ["Address", "Path", "Chain"] <$> cetSheet (ResponseAddresses [mainGroup [(changeRow, Holds (CoinTotals 0 0), [])]]))
-        `shouldBe` Just [[TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "/1/0", TextCell "change"]]
+        `shouldBe` Just [[TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "bip44/1/0", TextCell "change"]]
 
     -- bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc is /0/0 of m/84'/0'/0':
     -- both accounts of the portfolio have an address at /0/0
@@ -222,8 +222,8 @@ addressSheetSpec =
           groups = [mainGroup [(paidAddressRow, Holds (CoinTotals 50000 50000), [])], Group mainPlace [AccountCounts Bip84 2 0] True [(segwitRow, Holds (CoinTotals 0 0), [])]]
       (cellsUnder ["Network", "Type", "Address", "Path"] <$> cetSheet (ResponseAddresses groups))
         `shouldBe` Just
-          [ [TextCell "btc", TextCell "bip44", TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0"],
-            [TextCell "btc", TextCell "bip84", TextCell "bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc", TextCell "/0/0"]
+          [ [TextCell "btc", TextCell "bip44", TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0"],
+            [TextCell "btc", TextCell "bip84", TextCell "bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc", TextCell "bip84/0/0"]
           ]
 
     it "gives the addresses of each network after those of the network before, each with its network" $ do
@@ -231,8 +231,8 @@ addressSheetSpec =
           groups = [mainGroup [(paidAddressRow, Holds (CoinTotals 50000 50000), [])], Group (Place mainPortfolioRef bch) [AccountCounts Bip44 1 0] True [(bchRow, Holds (CoinTotals 0 0), [])]]
       (cellsUnder ["Network", "Type", "Address", "Path"] <$> cetSheet (ResponseAddresses groups))
         `shouldBe` Just
-          [ [TextCell "btc", TextCell "bip44", TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0"],
-            [TextCell "bch", TextCell "bip44", TextCell "bitcoincash:qzvzk6v4gdxt705vcmt3nxwwl7j3pfzercknlz3k4u", TextCell "/0/0"]
+          [ [TextCell "btc", TextCell "bip44", TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0"],
+            [TextCell "bch", TextCell "bip44", TextCell "bitcoincash:qzvzk6v4gdxt705vcmt3nxwwl7j3pfzercknlz3k4u", TextCell "bip44/0/0"]
           ]
 
     it "names the wallet and the portfolio of the addresses of another portfolio" $
@@ -254,7 +254,7 @@ balanceSheetSpec =
     -- transaction.
     it "gives an address a row: its account, the address, its path, chain, label and tags, the balance of its coins in satoshis, what the store counts there, and when it was created" $
       sheetRows <$> cetSheet (ResponseBalances [(mainGroup [(paidAddressRow, CoinBalance 80000 50000 30000 0 0 0, [])], total)])
-        `shouldBe` Just [[TextCell "wallet0", TextCell "portfolio0", TextCell "btc", TextCell "bip44", TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", TextCell "receiving", TextCell "Invoice 42", EmptyCell, SatoshiCell 80000, SatoshiCell 50000, SatoshiCell 30000, SatoshiCell 0, SatoshiCell 0, SatoshiCell 0, SatoshiCell 0, SatoshiCell 50000, SatoshiCell 0, SatoshiCell 50000, CountCell 1, CountCell 1] <> seenTimeCells]
+        `shouldBe` Just [[TextCell "wallet0", TextCell "portfolio0", TextCell "btc", TextCell "bip44", TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0", TextCell "receiving", TextCell "Invoice 42", EmptyCell, SatoshiCell 80000, SatoshiCell 50000, SatoshiCell 30000, SatoshiCell 0, SatoshiCell 0, SatoshiCell 0, SatoshiCell 0, SatoshiCell 50000, SatoshiCell 0, SatoshiCell 50000, CountCell 1, CountCell 1] <> seenTimeCells]
 
     -- 80000 - 50000 spendable - 10000 locked by the user = 20000
     it "gives as not spendable yet what the address cannot spend that nothing locks" $
@@ -284,7 +284,7 @@ coinSheetSpec =
     -- with 00000000
     it "gives a coin a row: its account, the coin and its transaction in full and by their short ids, the index of its output, the time of its transaction, its value in satoshis, its state, its confirmations and block, then its address, path and chain" $
       sheetRows <$> cetSheet (ResponseCoins [mainGroup [spendableCoinRow]])
-        `shouldBe` Just [[TextCell "wallet0", TextCell "portfolio0", TextCell "btc", TextCell "bip44", TextCell "0000000000000000000000000000000000000000000000000000000000000001:0", TextCell "00000000:0", TextCell "0000000000000000000000000000000000000000000000000000000000000001", TextCell "00000000", CountCell 0] <> seenTimeCells <> [SatoshiCell 50000, TextCell "spendable", EmptyCell, CountCell 3, CountCell 800000, TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", TextCell "receiving", EmptyCell, EmptyCell, EmptyCell]]
+        `shouldBe` Just [[TextCell "wallet0", TextCell "portfolio0", TextCell "btc", TextCell "bip44", TextCell "0000000000000000000000000000000000000000000000000000000000000001:0", TextCell "00000000:0", TextCell "0000000000000000000000000000000000000000000000000000000000000001", TextCell "00000000", CountCell 0] <> seenTimeCells <> [SatoshiCell 50000, TextCell "spendable", EmptyCell, CountCell 3, CountCell 800000, TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0", TextCell "receiving", EmptyCell, EmptyCell, EmptyCell]]
 
     it "gives the short id of a coin as the short id of its txid, a colon and its index, and the txid and the index each in a column" $
       under ["Coin", "Short coin", "Txid", "Short txid", "Output index"] spendableCoinRow {jsonCoinOutpoint = OutPoint a1075db5First 1}
@@ -323,12 +323,12 @@ coinSheetSpec =
     -- bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc is /0/0 of m/84'/0'/0'
     it "gives a coin of the bip84 account the type bip84" $
       under ["Type", "Address", "Path"] spendableCoinRow {jsonCoinAddress = segwitExternalAddr 0, jsonCoinPath = Just (segwitPath (Deriv :/ 0 :/ 0))}
-        `shouldBe` Just [[TextCell "bip84", TextCell "bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc", TextCell "/0/0"]]
+        `shouldBe` Just [[TextCell "bip84", TextCell "bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc", TextCell "bip84/0/0"]]
 
     -- 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn is /1/0 of m/44'/0'/0'
     it "says change in the column Chain of a coin at a change address" $
       under ["Address", "Path", "Chain"] spendableCoinRow {jsonCoinAddress = internalAddr 0, jsonCoinPath = Just (legacyPath (Deriv :/ 1 :/ 0)), jsonCoinChange = True}
-        `shouldBe` Just [[TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "/1/0", TextCell "change"]]
+        `shouldBe` Just [[TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "bip44/1/0", TextCell "change"]]
 
 txSheetSpec :: Spec
 txSheetSpec =
@@ -375,7 +375,7 @@ txSheetSpec =
               -- From, an address of another wallet that is no contact
               <> [TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", EmptyCell, EmptyCell, EmptyCell, EmptyCell, EmptyCell, EmptyCell]
               -- To, without a label or tags, and no change
-              <> [TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", EmptyCell, EmptyCell, EmptyCell, EmptyCell, SatoshiCell 50000]
+              <> [TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0", EmptyCell, EmptyCell, EmptyCell, EmptyCell, SatoshiCell 50000]
               <> [EmptyCell, EmptyCell, EmptyCell, EmptyCell]
               -- No other address, no lock time
               <> [CountCell 0, EmptyCell]
@@ -395,10 +395,10 @@ txSheetSpec =
               <> [TextCell "confirmed", CountCell 2, CountCell 800001, EmptyCell]
               <> [EmptyCell, EmptyCell]
               -- From
-              <> [TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", EmptyCell, EmptyCell, EmptyCell, EmptyCell, SatoshiCell 50000]
+              <> [TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0", EmptyCell, EmptyCell, EmptyCell, EmptyCell, SatoshiCell 50000]
               -- To, of no contact, then the change
               <> [TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", EmptyCell, EmptyCell, EmptyCell, EmptyCell, EmptyCell, SatoshiCell 40000]
-              <> [TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "/1/0", EmptyCell, SatoshiCell 9000]
+              <> [TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "bip44/1/0", EmptyCell, SatoshiCell 9000]
               <> [CountCell 0, EmptyCell]
           ]
 
@@ -423,11 +423,11 @@ txSheetSpec =
 
     it "gives the label of the address a payment was received at in the column of its label" $
       under toColumns (txOnChain paymentToRent 1 (Store.BlockRef 800000 1) 3 False "")
-        `shouldBe` Just [[TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", TextCell "Rent", SatoshiCell 50000]]
+        `shouldBe` Just [[TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0", TextCell "Rent", SatoshiCell 50000]]
 
     it "gives the label of the address a payment spends from in the column of its label" $
       under fromColumns (txOnChain spendFromRent 2 (Store.BlockRef 800001 1) 2 False "")
-        `shouldBe` Just [[TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", TextCell "Rent", SatoshiCell 50000]]
+        `shouldBe` Just [[TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0", TextCell "Rent", SatoshiCell 50000]]
 
     -- The payment pays 40000 to 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU, the
     -- address of the landlord, tagged rent in the address book
@@ -504,8 +504,8 @@ txSheetSpec =
               False
               ""
       (under (fromColumns <> ["Other addresses"]) (spending 20000 30000), under (fromColumns <> ["Other addresses"]) (spending 30000 20000))
-        `shouldBe` ( Just [[TextCell "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", TextCell "/0/1", EmptyCell, SatoshiCell 30000, CountCell 1]],
-                     Just [[TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", EmptyCell, SatoshiCell 30000, CountCell 1]]
+        `shouldBe` ( Just [[TextCell "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", TextCell "bip44/0/1", EmptyCell, SatoshiCell 30000, CountCell 1]],
+                     Just [[TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0", EmptyCell, SatoshiCell 30000, CountCell 1]]
                    )
 
     -- Coins of 50000, 30000 and 20000 at /0/0, /0/1 and /0/2 pay 60000 to
@@ -530,7 +530,22 @@ txSheetSpec =
     -- address.
     it "gives a transaction between the addresses of the portfolio the address it pays the most and no change, and counts the other address it pays" $
       under (toColumns <> changeColumns <> ["Other addresses"]) (txOnChain internalSummary 2 (Store.BlockRef 800001 1) 2 False "")
-        `shouldBe` Just [[TextCell "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", TextCell "/0/1", EmptyCell, SatoshiCell 40000, EmptyCell, EmptyCell, EmptyCell, CountCell 1]]
+        `shouldBe` Just [[TextCell "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", TextCell "bip44/0/1", EmptyCell, SatoshiCell 40000, EmptyCell, EmptyCell, EmptyCell, CountCell 1]]
+
+    -- The coin of 50000 at /0/0 of the bip44 account pays 40000 to /0/0
+    -- of the bip84 account and 9000 of change to /1/0 of the bip44 one.
+    -- The type of the row names both accounts, so only the path says
+    -- which account holds each address.
+    it "writes each path with the type of its account, as every view does, in a row of a transaction between the two accounts" $ do
+      let toSegwit =
+            spendSummary
+              { summaryType = TxInternal,
+                summaryAmount = -1000,
+                summaryOtherOutputs = Map.empty,
+                summaryMyOutputs = Map.fromList [(segwitExternalAddr 0, MyOutputs 40000 (segwitPath (Deriv :/ 0 :/ 0)) ""), (internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ 1 :/ 0)) "")]
+              }
+      under ["Type", "From path", "To path"] (txOnChain toSegwit 2 (Store.BlockRef 800001 1) 2 False "")
+        `shouldBe` Just [[TextCell "bip44, bip84", TextCell "bip44/0/0", TextCell "bip84/0/0"]]
 
     -- The payment of 40000 goes to an address of portfolio1, labelled
     -- there. The row has no column for the portfolio of a path.
@@ -584,10 +599,10 @@ pendingSheetSpec =
               <> [TextCell "not signed", EmptyCell]
               <> [EmptyCell, EmptyCell]
               -- From
-              <> [TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", EmptyCell, EmptyCell, EmptyCell, EmptyCell, SatoshiCell 50000]
+              <> [TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0", EmptyCell, EmptyCell, EmptyCell, EmptyCell, SatoshiCell 50000]
               -- To, of no contact, then the change
               <> [TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", EmptyCell, EmptyCell, EmptyCell, EmptyCell, EmptyCell, SatoshiCell 40000]
-              <> [TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "/1/0", EmptyCell, SatoshiCell 9000]
+              <> [TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "bip44/1/0", EmptyCell, SatoshiCell 9000]
               -- No other address, no lock time
               <> [CountCell 0, EmptyCell]
               <> seenTimeCells
@@ -654,7 +669,7 @@ txAddressSheetSpec =
               <> seenTimeCells
               <> [TextCell "Outgoing", TextCell "confirmed"]
               <> [TextCell "from", SatoshiCell 50000]
-              <> [TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", TextCell "receiving", EmptyCell, EmptyCell]
+              <> [TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0", TextCell "receiving", EmptyCell, EmptyCell]
               <> [TextCell "wallet0", TextCell "portfolio0"]
               <> [EmptyCell, EmptyCell]
               <> [EmptyCell, EmptyCell],
@@ -674,7 +689,7 @@ txAddressSheetSpec =
               <> seenTimeCells
               <> [TextCell "Outgoing", TextCell "confirmed"]
               <> [TextCell "change", SatoshiCell 9000]
-              <> [TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "/1/0", TextCell "change", EmptyCell, EmptyCell]
+              <> [TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "bip44/1/0", TextCell "change", EmptyCell, EmptyCell]
               <> [TextCell "wallet0", TextCell "portfolio0"]
               <> [EmptyCell, EmptyCell]
               <> [EmptyCell, EmptyCell]
@@ -686,7 +701,7 @@ txAddressSheetSpec =
       under ["Direction", "Role", "Value (sats)", "Address", "Path", "Address label"] [txOnChain paymentToRent 1 (Store.BlockRef 800000 1) 3 False ""]
         `shouldBe` Just
           [ [TextCell "Incoming", TextCell "from", EmptyCell, TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", EmptyCell, EmptyCell],
-            [TextCell "Incoming", TextCell "to", SatoshiCell 50000, TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", TextCell "Rent"]
+            [TextCell "Incoming", TextCell "to", SatoshiCell 50000, TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0", TextCell "Rent"]
           ]
 
     -- Three addresses spent from, two paid and one change: 3 + 2 + 1 = 6
@@ -707,10 +722,10 @@ txAddressSheetSpec =
     it "lists a receiving address of the portfolio that a payment pays under to, and its change address under change" $
       under ["Role", "Value (sats)", "Address", "Path", "Chain"] [txOnChain selfPaidSummary 2 (Store.BlockRef 800001 1) 2 False ""]
         `shouldBe` Just
-          [ [TextCell "from", SatoshiCell 50000, TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", TextCell "receiving"],
-            [TextCell "to", SatoshiCell 30000, TextCell "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", TextCell "/0/1", TextCell "receiving"],
+          [ [TextCell "from", SatoshiCell 50000, TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0", TextCell "receiving"],
+            [TextCell "to", SatoshiCell 30000, TextCell "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", TextCell "bip44/0/1", TextCell "receiving"],
             [TextCell "to", SatoshiCell 10000, TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", EmptyCell, EmptyCell],
-            [TextCell "change", SatoshiCell 9000, TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "/1/0", TextCell "change"]
+            [TextCell "change", SatoshiCell 9000, TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "bip44/1/0", TextCell "change"]
           ]
 
     -- The 40000 go to one address in two outputs, 25000 then 15000
@@ -742,8 +757,8 @@ txAddressSheetSpec =
               ""
           fromRows info = take 2 <$> under ["Role", "Value (sats)", "Path"] [info]
       (fromRows (spending 20000 30000), fromRows (spending 30000 20000))
-        `shouldBe` ( Just [[TextCell "from", SatoshiCell 30000, TextCell "/0/1"], [TextCell "from", SatoshiCell 20000, TextCell "/0/0"]],
-                     Just [[TextCell "from", SatoshiCell 30000, TextCell "/0/0"], [TextCell "from", SatoshiCell 20000, TextCell "/0/1"]]
+        `shouldBe` ( Just [[TextCell "from", SatoshiCell 30000, TextCell "bip44/0/1"], [TextCell "from", SatoshiCell 20000, TextCell "bip44/0/0"]],
+                     Just [[TextCell "from", SatoshiCell 30000, TextCell "bip44/0/0"], [TextCell "from", SatoshiCell 20000, TextCell "bip44/0/1"]]
                    )
 
     -- /0/0 pays 40000 to /0/1 and 9000 to /1/0. Neither output can be
@@ -752,9 +767,9 @@ txAddressSheetSpec =
     it "lists both addresses a transaction between the addresses of the portfolio pays under to, each with its chain" $
       under ["Role", "Value (sats)", "Path", "Chain"] [txOnChain internalSummary 2 (Store.BlockRef 800001 1) 2 False ""]
         `shouldBe` Just
-          [ [TextCell "from", SatoshiCell 50000, TextCell "/0/0", TextCell "receiving"],
-            [TextCell "to", SatoshiCell 40000, TextCell "/0/1", TextCell "receiving"],
-            [TextCell "to", SatoshiCell 9000, TextCell "/1/0", TextCell "change"]
+          [ [TextCell "from", SatoshiCell 50000, TextCell "bip44/0/0", TextCell "receiving"],
+            [TextCell "to", SatoshiCell 40000, TextCell "bip44/0/1", TextCell "receiving"],
+            [TextCell "to", SatoshiCell 9000, TextCell "bip44/1/0", TextCell "change"]
           ]
 
     -- The coin at /0/0 of the bip44 account pays 40000 to
@@ -767,9 +782,9 @@ txAddressSheetSpec =
               }
       under ["Type", "Role", "Address", "Path"] [txOnChain toSegwit 2 (Store.BlockRef 800001 1) 2 False ""]
         `shouldBe` Just
-          [ [TextCell "bip44", TextCell "from", TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0"],
-            [TextCell "bip84", TextCell "to", TextCell "bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc", TextCell "/0/0"],
-            [TextCell "bip44", TextCell "to", TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "/1/0"]
+          [ [TextCell "bip44", TextCell "from", TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0"],
+            [TextCell "bip84", TextCell "to", TextCell "bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc", TextCell "bip84/0/0"],
+            [TextCell "bip44", TextCell "to", TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "bip44/1/0"]
           ]
 
     -- The payment of portfolio0 goes to /0/4 of the bip44 account of
@@ -778,9 +793,9 @@ txAddressSheetSpec =
     it "names the portfolio that holds each address, with the type, path, chain and label of an address of another portfolio of the wallet there" $
       under ["Portfolio", "Role", "Type", "Address", "Path", "Chain", "Address label", "Held by wallet", "Held by portfolio"] [paidToPortfolio1]
         `shouldBe` Just
-          [ [TextCell "portfolio0", TextCell "from", TextCell "bip44", TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", TextCell "receiving", EmptyCell, TextCell "wallet0", TextCell "portfolio0"],
-            [TextCell "portfolio0", TextCell "to", TextCell "bip44", TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", TextCell "/0/4", TextCell "receiving", TextCell "Holidays", TextCell "wallet0", TextCell "portfolio1"],
-            [TextCell "portfolio0", TextCell "change", TextCell "bip44", TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "/1/0", TextCell "change", EmptyCell, TextCell "wallet0", TextCell "portfolio0"]
+          [ [TextCell "portfolio0", TextCell "from", TextCell "bip44", TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0", TextCell "receiving", EmptyCell, TextCell "wallet0", TextCell "portfolio0"],
+            [TextCell "portfolio0", TextCell "to", TextCell "bip44", TextCell "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", TextCell "bip44/0/4", TextCell "receiving", TextCell "Holidays", TextCell "wallet0", TextCell "portfolio1"],
+            [TextCell "portfolio0", TextCell "change", TextCell "bip44", TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "bip44/1/0", TextCell "change", EmptyCell, TextCell "wallet0", TextCell "portfolio0"]
           ]
 
     -- The payment pays 40000 to 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU, the
@@ -865,7 +880,7 @@ pendingAddressSheetSpec =
               <> [TextCell "a1075db5c0ffee00000000000000000000000000000000000000000000000001", TextCell "a1075db5", EmptyCell, EmptyCell]
               <> [TextCell "Outgoing", TextCell "not signed"]
               <> [TextCell "from", SatoshiCell 50000]
-              <> [TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "/0/0", TextCell "receiving", EmptyCell, EmptyCell]
+              <> [TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0", TextCell "receiving", EmptyCell, EmptyCell]
               <> [TextCell "wallet0", TextCell "portfolio0"]
               <> [EmptyCell, EmptyCell]
               <> [EmptyCell, EmptyCell]
@@ -883,7 +898,7 @@ pendingAddressSheetSpec =
               <> [TextCell "a1075db5c0ffee00000000000000000000000000000000000000000000000001", TextCell "a1075db5", EmptyCell, EmptyCell]
               <> [TextCell "Outgoing", TextCell "not signed"]
               <> [TextCell "change", SatoshiCell 9000]
-              <> [TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "/1/0", TextCell "change", EmptyCell, EmptyCell]
+              <> [TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "bip44/1/0", TextCell "change", EmptyCell, EmptyCell]
               <> [TextCell "wallet0", TextCell "portfolio0"]
               <> [EmptyCell, EmptyCell]
               <> [EmptyCell, EmptyCell]
