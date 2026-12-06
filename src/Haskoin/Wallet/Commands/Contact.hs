@@ -271,6 +271,16 @@ notInBook typed = "The address book has no contact " <> cs typed <> ". hw contac
 -- --reverse. A contact names the one to go on after, by its address: the
 -- listing starts in the section of its network.
 --
+-- That address is read as the listing writes it, which is as a new
+-- contact is read ('payeeAddress'): in a section of Bitcoin Cash, the
+-- CashAddr form alone. A script pages with the address of the last row
+-- it got. Read in either form, the legacy address of a contact of
+-- Bitcoin also named the contact of Bitcoin Cash with the same key, and
+-- the listing refused to go on after a row of its own. An address that
+-- two test networks write the same way is still in two sections, and
+-- still refused ('sectionOfAddress'): taking the section of the default
+-- network there would loop, or skip, when the page ended in the other.
+--
 -- With a filter of tags, the listing keeps the contacts that have any
 -- one of the tags, and those without a tag when asked for. Each contact
 -- comes with all of its tags, kept or not. A word that is no tag is
@@ -315,7 +325,7 @@ contactsListing cfg netM kept paging = do
       liftEither (afterAnAddress typed)
       held <- forM listed $ \net -> do
         contacts <- rowsOf net
-        let named = [address | Just addr <- [textToAddr net typed], Right address <- [contactText net addr]]
+        let named = [address | Just addr <- [payeeAddress net typed], Right address <- [contactText net addr]]
         return (net, listToMaybe [contactAddress contact | (contact, _) <- contacts, contactAddress contact `elem` named])
       found <- liftEither $ sectionOfAddress typed held
       case found of

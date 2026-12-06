@@ -1431,11 +1431,11 @@ hw txs --max 20 --after TXID --json
 ```
 
 The test networks share their keys, so one address can be in the sections of
-several test networks. `addresses --after` and `balances --after` refuse such
-an address. They name the networks that have it, and ask for `--network`. If
-the listing continued in the first of those sections, the script would get the
-same rows again and again. Page through one test network at a time with
-`--network`.
+several test networks. `addresses --after`, `balances --after` and
+`contacts --after` refuse such an address. They name the networks that have
+it, and ask for `--network`. If the listing continued in the first of those
+sections, the script would get the same rows again and again. Page through one
+test network at a time with `--network`.
 
 **CSV files.** `--csv FILE` writes a listing to a new file for a spreadsheet,
 instead of showing it. Each element takes one row. The columns hold everything
@@ -8914,6 +8914,13 @@ out.
 >
 > - **The listing is the same whichever portfolio is active.** The address
 >   book belongs to the whole database.
+> - **`--after ADDRESS` takes the address as the listing writes it.** It is
+>   the cursor of a script, which reads the address of the last row of a page.
+>   A contact on a Bitcoin Cash network is listed in the CashAddr form, so its
+>   legacy form names no row there. The same key may be a contact on `btc` in
+>   the legacy form and on `bch` in the CashAddr form: each form names its own
+>   row. An address that is a contact on two test networks is in two sections,
+>   and is refused without `--network`, as [the pages](#listings) explain.
 > - **`--json` gives the contacts in groups, one for each network.** Each
 >   contact has its `address`, its `label`, its `tags`, each with its `name`
 >   and its `color`, and `created`, when it was added. The address in fours is

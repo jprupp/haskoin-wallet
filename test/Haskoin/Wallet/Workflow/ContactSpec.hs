@@ -467,6 +467,32 @@ listingSpec =
         (errorOf <$> hwJson home ["contacts", "--after", "landlord"] [])
           `shouldReturn` Right "landlord is not an address: --after takes the address of a row of the listing"
 
+    -- 1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu and bitcoincash:qpm2qszn... are the
+    -- two forms of one key. The contact of btc is listed in the first
+    -- form, and the contact of bch in the second: the first form names
+    -- the row of btc alone, and the section of bch follows it.
+    it "goes on after a contact of btc whose key is a contact of bch too, the address read as the listing writes it" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", cashLegacy, "Bob on Bitcoin"] []
+        _ <- answer home ["newcontact", cashAddr, "Bob"] []
+        (listedOf <$> hwJson home ["contacts", "--after", cashLegacy] []) `shouldReturn` Right [("bch", ["Bob"])]
+
+    -- The listing writes a contact of bch in the CashAddr form alone
+    it "does not go on after the legacy form of a contact of bch, which is no row of the listing" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", cashAddr, "Bob"] []
+        (errorOf <$> hwJson home ["contacts", "--after", cashLegacy] [])
+          `shouldReturn` Right "The contact 1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu is not among the contacts listed"
+
+    -- The test networks of Bitcoin write an address the same way: the
+    -- listing has the same row in two sections
+    it "refuses to go on after an address that is a contact on two test networks, and asks for --network" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Tester", "--network", "btctest"] []
+        _ <- answer home ["newcontact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Tester", "--network", "btctest4"] []
+        (errorOf <$> hwJson home ["contacts", "--after", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn"] [])
+          `shouldReturn` Right "The address mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn is on btctest and btctest4: give the --network"
+
     it "refuses to go on after an address that is no contact" $
       withHome $ \home -> do
         threeContacts home
