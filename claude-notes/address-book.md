@@ -16,7 +16,8 @@ contacts of a transaction are in `claude-notes/transaction-view.md`.
 - `newcontact` and a contact record of `importwallet` read the address with
   `payeeAddress` (`PayeeAddress.hs`): on a Bitcoin Cash network the CashAddr
   form alone, and the legacy form is refused (`legacyRefusal`). The lookups
-  above read both forms (`contactsNamed`). `claude-notes/payments.md` has more.
+  above read both forms (`contactsNamed`). `contacts --after` reads the
+  CashAddr form alone (`claude-notes/listings.md`). `payments.md` has more.
 
 ## A contact whose address a wallet holds
 
