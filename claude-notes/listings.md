@@ -35,6 +35,9 @@ maintainer.
 - The tests give `hw` a pager that records its options (`paged`, `kept` of
   `Workflow/OutputSpec.hs`). To see what the real less keeps, run `hw` by
   hand under `pty.fork` of Python, with `TIOCSWINSZ` for 10 rows, and type `G`.
+- A test that lets the real less open never ends: the terminal of the tests
+  is no controlling terminal, so less gets no key, and outlives the minute
+  of the helper. Kill `less` and the `spec` binary by hand.
 
 ## The row `--after` names
 

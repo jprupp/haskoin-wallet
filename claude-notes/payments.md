@@ -80,6 +80,18 @@ pending transaction, its change address and the coins it holds.
 - On a live chain, `startStoreWithoutNodeRpc` of `RegtestUtils.hs` gives the
   store that takes a payment Bitcoin Core refuses, and never lists it.
 
+- What a failed sending says the wallet keeps: the step before the sending
+  (`BeforeSending`, `Database/PendingTx.hs`) returns what a later failure
+  adds, so a failure before the agreement adds nothing. `Agreement` of
+  `Commands/Send.hs` says who agreed; `keepSoFar` keeps the signed file then.
+
+## The coins a transaction leaves
+
+- A reason is a `LeftReason` (`Database/Coin.hs`): `heldReason` gives it,
+  `leftReasons` its order, `leftByChoice` whether a send-all counts it in a
+  line or lists it. The heading comes from the command (`coinsListedOf`,
+  `Cli/Command.hs`), not from the response: its JSON stays as it is.
+
 ## A payment sent, and the sync that follows
 
 - `sendTxRead` in `Commands/Send.hs` ends every sending (send, sendall, sweep,

@@ -25,9 +25,9 @@ sending. The memory `output-views` has the decisions of the maintainer.
 - `spentFrom` and `paidTo` of `Tx/Addresses.hs` make the address lists, for
   the screen and for the spreadsheets.
 - To or Change: `changeOf` of `Tx/Change.hs` names the one change output of
-  a payment (`TxOutgoing`), and its header has the rule. Any other address of
-  the portfolio is under To. An `Internal` transaction has no Change: all
-  under To, a change address marked. `mainPayee` ranks the short views.
+  a payment or of an `Internal` transaction, and its header has the rule. Any
+  other address of the portfolio is under To. A transaction that pays one
+  address has no change (`changeAmong`, which bumpfee reads too).
 - A summary keeps one total for an address. What each output pays an address
   that several outputs pay is in `summaryRepeatedOutputs` (`paidByAddress`).
   A view that lists outputs takes `paidOutputs` or `eachOutput` of
@@ -93,6 +93,10 @@ sending. The memory `output-views` has the decisions of the maintainer.
   `txHeldPending` and `txOfFile` make a `TxInfo` not sent yet.
 - A command shows the transaction on stderr before a question (`beforeSending`
   in `sendTxRead`): a workflow test reads `runErr` up to the question.
+- Any view before a question goes through `showBeforeQuestion (configNoPager
+  cfg)` (`Cli/Pager.hs`): paged when taller than the terminal and the answer
+  is typed. A test: `hwAtKeyboardOfRows`, and the pager of
+  `beforeQuestionPagerSpec` in `Workflow/OutputSpec.hs`.
 - The lines of one address in a view a command printed: `shownAfter` of
   `Workflow/TestUtils.hs` gives what follows the address on each, sorted. An
   address the transaction spends from too is also on its `From` line.
