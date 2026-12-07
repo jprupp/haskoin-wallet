@@ -83,7 +83,7 @@ runProgram program = do
         -- or fish: optparse-applicative answers, and hw leaves
         Completion completion -> do
           answer <- O.execCompletion completion =<< getProgName
-          putStr (if scriptRequest then answer else unlines (map offered (offeredOnce (lines answer))))
+          putStr (if scriptRequest then answer else unlines (map offered (filter completes (offeredOnce (lines answer)))))
           exitSuccess
         Unparsed said -> case (said, namedCommand program args) of
           -- As optparse-applicative did: a command typed alone that
@@ -100,8 +100,14 @@ runProgram program = do
         -- after the short option when the value was typed against it,
         -- since the word replaces the option and the value both. bash
         -- keeps a word up to a colon it broke it at, so the word offered
-        -- leaves that part out.
-        offered word = valueOption <> (if enrichedRequest args then word else escapedForBash (afterKept word))
+        -- leaves that part out. After a quote the user left open, bash
+        -- inserts the word between the quotes.
+        offered word
+          | enrichedRequest args = valueOption <> word
+          | otherwise = valueOption <> maybe escapedForBash quotedForBash (quoteLeftOpen args) (afterKept word)
+        -- A path from the home completes no word whose ~ the shell does
+        -- not expand
+        completes word = not (tildeKeptAsTyped args && "~/" `isPrefixOf` word)
         kept = keptByBash args
         afterKept word = fromMaybe word (stripPrefix kept word)
 

@@ -53,7 +53,7 @@ import Haskoin.Wallet.Cli.Parser
     wrapsLines,
   )
 import Haskoin.Wallet.Cli.Parser.Args (Args (..), CommandGroup (..), CommandSpec (..), Name (..), OptDoc (..), Program (..))
-import Haskoin.Wallet.Cli.Parser.Completion (completionParts, escapedForBash, keptByBash)
+import Haskoin.Wallet.Cli.Parser.Completion (completionParts, escapedForBash, keptByBash, quoteLeftOpen, quotedForBash, tildeKeptAsTyped)
 import Haskoin.Wallet.Cli.Parser.Help (mentionedCommands, usageParts)
 import Haskoin.Wallet.Cli.Parser.Run (Request (..), commandNamed, pagerOff, requestOf)
 import Haskoin.Wallet.WalletFile (ImportScope (..))
@@ -1332,6 +1332,27 @@ spec = do
     it "escapes a ~ that does not start a path from the home" $
       escapedForBash "~notes" `shouldBe` "\\~notes"
 
+  describe "A word as bash inserts it after an open quote" $ do
+    -- bash closes the quote itself, and a space needs nothing there
+    it "is the word as it is between double quotes, with its spaces" $
+      quotedForBash '"' "my savings.psbt" `shouldBe` "my savings.psbt"
+
+    it "gets a backslash before a double quote, a backslash, a dollar and a backquote between double quotes" $
+      quotedForBash '"' "say \"hi\" a\\b $5 `x`" `shouldBe` "say \\\"hi\\\" a\\\\b \\$5 \\`x\\`"
+
+    -- A backslash does not escape a ! between double quotes: the quotes
+    -- close, the ! goes between single quotes, and they open again
+    it "puts an exclamation mark between single quotes of its own, outside the double quotes" $
+      quotedForBash '"' "wow!.psbt" `shouldBe` "wow\"'!'\".psbt"
+
+    -- Nothing escapes a single quote between single quotes: they close,
+    -- an escaped quote follows, and they open again
+    it "writes a single quote outside the single quotes, after a backslash" $
+      quotedForBash '\'' "it's mine.psbt" `shouldBe` "it'\\''s mine.psbt"
+
+    it "leaves every other character as it is between single quotes" $
+      quotedForBash '\'' "say \"hi\" a\\b $5 wow!" `shouldBe` "say \"hi\" a\\b $5 wow!"
+
   describe "The words of a shell completion" $ do
     it "are read without the backslashes the shell typed to escape a space or a colon" $
       completionParts ["--bash-completion-index", "2", "--bash-completion-word", "hw", "--bash-completion-word", "rent\\ 2026.csv", "--bash-completion-word", "0a1a\\:"]
@@ -1388,6 +1409,63 @@ spec = do
     -- An escaped colon breaks nothing: bash replaces the whole word
     it "say that bash keeps nothing of a word it did not break" $
       keptByBash (wordsTyped 2 ["hw", "lockcoin", "a1075db5\\:"]) `shouldBe` ""
+
+    -- The shell runs the command with rent 2026 as one word
+    it "are read without the double quotes the shell takes off a word" $
+      completionParts (wordsTyped 3 ["hw", "label", "\"rent 2026\"", "\"Cof"])
+        `shouldBe` (Just 3, ["hw", "label", "rent 2026", "Cof"], [])
+
+    it "are read without the single quotes the shell takes off a word" $
+      completionParts (wordsTyped 2 ["hw", "label", "'rent 2026'"])
+        `shouldBe` (Just 2, ["hw", "label", "rent 2026"], [])
+
+    -- The shell reads "docs/"my as docs/my
+    it "are read whole when the quotes close inside the word" $
+      completionParts (wordsTyped 2 ["hw", "importtx", "\"my docs/\"sav"])
+        `shouldBe` (Just 2, ["hw", "importtx", "my docs/sav"], [])
+
+    -- Between double quotes, the shell takes a backslash off before a
+    -- double quote, a backslash, a dollar and a backquote only
+    it "keep a backslash between double quotes, but before a character it escapes there" $
+      completionParts (wordsTyped 2 ["hw", "label", "\"say \\\"hi\\\" a\\ b \\$5\""])
+        `shouldBe` (Just 2, ["hw", "label", "say \"hi\" a\\ b $5"], [])
+
+    it "keep every backslash between single quotes, where the shell escapes nothing" $
+      completionParts (wordsTyped 2 ["hw", "label", "'a\\ b'"])
+        `shouldBe` (Just 2, ["hw", "label", "a\\ b"], [])
+
+    it "keep a colon between quotes in its word, which bash does not break there" $
+      completionParts (wordsTyped 2 ["hw", "lockcoin", "\"a1075db5:"])
+        `shouldBe` (Just 2, ["hw", "lockcoin", "a1075db5:"], [])
+
+    -- fish takes the quotes off a word before it passes it: a quote
+    -- still in the word is one of its characters
+    it "keep a quote in a word from zsh and fish, whose words are read without their backslashes alone" $
+      completionParts ("--bash-completion-enriched" : wordsTyped 2 ["hw", "label", "it's"])
+        `shouldBe` (Just 2, ["hw", "label", "it's"], ["--bash-completion-enriched"])
+
+    -- zsh and fish quote the word they insert themselves
+    it "say that no quote is left open for zsh and fish" $
+      quoteLeftOpen ("--bash-completion-enriched" : wordsTyped 2 ["hw", "send", "\"Coffee sh"]) `shouldBe` Nothing
+
+    it "say which quote the word to complete leaves open" $ do
+      quoteLeftOpen (wordsTyped 2 ["hw", "send", "\"Coffee sh"]) `shouldBe` Just '"'
+      quoteLeftOpen (wordsTyped 2 ["hw", "send", "'Coffee sh"]) `shouldBe` Just '\''
+
+    it "say that a word without a quote, or with its quotes closed, leaves none open" $ do
+      quoteLeftOpen (wordsTyped 2 ["hw", "send", "Coffee\\ sh"]) `shouldBe` Nothing
+      quoteLeftOpen (wordsTyped 2 ["hw", "importtx", "\"my docs/\"sav"]) `shouldBe` Nothing
+
+    -- An escaped quote opens nothing
+    it "say that a quote after a backslash opens nothing" $
+      quoteLeftOpen (wordsTyped 2 ["hw", "label", "it\\'s"]) `shouldBe` Nothing
+
+    it "say that the word to complete starts with a ~ the shell does not expand, when quotes or a backslash hold it" $ do
+      tildeKeptAsTyped (wordsTyped 2 ["hw", "importtx", "\"~/do"]) `shouldBe` True
+      tildeKeptAsTyped (wordsTyped 2 ["hw", "importtx", "\\~/do"]) `shouldBe` True
+
+    it "say that a ~ typed as it is starts a path the shell expands" $
+      tildeKeptAsTyped (wordsTyped 2 ["hw", "importtx", "~/do"]) `shouldBe` False
 
     it "ask for the script of bash with the name to run hw by" $
       requestOf unitOptions ["--bash-completion-script", "/usr/local/bin/hw"] `shouldBe` BashScript "/usr/local/bin/hw"

@@ -11814,6 +11814,29 @@ the colon, which bash writes `\:`. Press Tab again to list the coins, or type
 the index. bash removes the backslash when the command runs, as it does in a
 name with a space, such as `my\ savings`.
 
+### Quotes in bash
+
+Tab completes a word that starts with a quote too, such as the label of a
+contact or the name of a file with a space:
+
+```console
+hw send "Coffee sh<Tab>           # becomes: hw send "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU:"
+hw importwallet "my wal<Tab>      # becomes: hw importwallet "my wallet.json"
+```
+
+bash closes the quote itself. It closes it after the colon of a recipient
+too: type the amount right after the quote. It also closes it after a
+directory: go on typing right after the quote, and press Tab again. bash then
+writes the word without quotes, with a backslash before each space:
+
+```console
+hw importwallet "work/my do<Tab>          # becomes: hw importwallet "work/my docs/"
+hw importwallet "work/my docs/"wal<Tab>   # becomes: hw importwallet work/my\ docs/wallet.json
+```
+
+Between quotes, bash does not read `~` as your home directory, so Tab offers
+no file of the home after `"~/`. Type `~/` without a quote.
+
 ## Upgrading from an earlier version
 
 `hw` 0.10 reads nothing that an earlier version wrote: no database, no

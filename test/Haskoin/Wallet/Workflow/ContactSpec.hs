@@ -17,6 +17,7 @@ module Haskoin.Wallet.Workflow.ContactSpec (spec) where
 
 import Control.Monad (void)
 import qualified Data.ByteString as BS
+import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -972,6 +973,28 @@ completionSpec =
       withHome $ \home -> do
         threeContacts home
         bashCompletion home ["send", "ali"] `shouldReturn` ["bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4\\:"]
+
+    -- bash inserts the address after the quote, and closes the quote
+    -- itself: the colon needs no backslash there
+    it "writes the address of a contact for a label typed after a double quote, with no backslash" $
+      withHome $ \home -> do
+        threeContacts home
+        bashCompletion home ["send", "\"ali"] `shouldReturn` ["bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4:"]
+
+    it "writes the address of a contact for a label of two words typed after a quote" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", landlord, "Coffee shop"] []
+        bashCompletion home ["sendall", "\"Coffee sh"] `shouldReturn` ["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU"]
+        bashCompletion home ["sendall", "'coffee sh"] `shouldReturn` ["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU"]
+
+    -- No word is typed yet, so the options of sendall are offered too,
+    -- and left out here
+    it "offers every contact after a quote alone" $
+      withHome $ \home -> do
+        threeContacts home
+        offered <- bashCompletion home ["sendall", "\""]
+        sort [word | word <- offered, not ("-" `Text.isPrefixOf` word)]
+          `shouldBe` ["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ", "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"]
 
     it "does the same for a recipient of preparetx" $
       withHome $ \home -> do

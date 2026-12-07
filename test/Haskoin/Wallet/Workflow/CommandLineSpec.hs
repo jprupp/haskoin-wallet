@@ -1274,6 +1274,13 @@ commandLineSpec = do
         synced home
         bashCompletion home ["show", txidArg payment <> "\\:"] `shouldReturn` [Text.pack (txidArg payment <> "\\:0")]
 
+    -- bash does not break a word at a colon between quotes: it replaces
+    -- all that follows the quote, so the coin is offered whole
+    it "offers a coin whole, with no backslash, after show, a quote, its txid and a colon" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        bashCompletion home ["show", "\"" <> txidArg payment <> ":"] `shouldReturn` [Text.pack (txidArg payment <> ":0")]
+
     -- The one coin of the wallet in the paid chain, at index 0
     it "offers the index of a coin after show, the short id of its txid and a colon, through the script of bash" $
       withChain paidChain $ \home _ -> do
@@ -1398,6 +1405,45 @@ commandLineSpec = do
       withHome $ \home -> do
         writeFile (home </> "my savings.psbt") ""
         bashCompletion home ["importtx", "my"] `shouldReturn` ["my\\ savings.psbt"]
+
+    -- bash inserts the name after the quote, where a space is a space,
+    -- and closes the quote itself
+    it "offers the name of a file as it is after a double quote, through the script of bash" $
+      withHome $ \home -> do
+        writeFile (home </> "my savings.psbt") ""
+        bashCompletion home ["importtx", "\"my"] `shouldReturn` ["my savings.psbt"]
+
+    it "offers the name of a file as it is after a single quote" $
+      withHome $ \home -> do
+        writeFile (home </> "my savings.psbt") ""
+        bashCompletion home ["importtx", "'my sav"] `shouldReturn` ["my savings.psbt"]
+
+    it "escapes, in a name offered after a double quote, the dollar that bash reads there" $
+      withHome $ \home -> do
+        writeFile (home </> "pay $5.psbt") ""
+        bashCompletion home ["importtx", "\"pay"] `shouldReturn` ["pay \\$5.psbt"]
+
+    it "closes the single quotes around a single quote of a name offered after one" $
+      withHome $ \home -> do
+        writeFile (home </> "it's mine.psbt") ""
+        bashCompletion home ["importtx", "'it"] `shouldReturn` ["it'\\''s mine.psbt"]
+
+    -- bash closes the quote after a directory. The word then holds its
+    -- quotes closed, and bash replaces it whole with the word offered.
+    it "offers the files of a directory typed between quotes, escaped as a word without quotes" $
+      withHome $ \home -> do
+        createDirectory (home </> "my docs")
+        writeFile (home </> "my docs" </> "my savings.psbt") ""
+        bashCompletion home ["importtx", "\"my"] `shouldReturn` ["my docs/"]
+        bashCompletion home ["importtx", "\"my docs/\"my"] `shouldReturn` ["my\\ docs/my\\ savings.psbt"]
+
+    -- bash does not expand a ~ between quotes, nor one after a backslash:
+    -- the word names a directory ~ of the working directory
+    it "offers nothing of the home after a ~/ typed between quotes or after a backslash" $
+      withHome $ \home -> do
+        createDirectory (home </> "docs")
+        bashCompletion home ["importtx", "\"~/do"] `shouldReturn` []
+        bashCompletion home ["importtx", "\\~/do"] `shouldReturn` []
 
     -- bash passes ~/do as typed, and expands the ~ when the command runs.
     -- donut.json is in the working directory, not in the home.

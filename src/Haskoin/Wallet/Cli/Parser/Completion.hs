@@ -19,12 +19,16 @@ module Haskoin.Wallet.Cli.Parser.Completion
     completionArgs,
     enrichedRequest,
     escapedForBash,
+    quoteLeftOpen,
+    quotedForBash,
+    tildeKeptAsTyped,
     completeFile,
   )
 where
 
 import Control.Monad (forM)
 import Data.List (isPrefixOf, sort, stripPrefix)
+import Data.Maybe (listToMaybe)
 import qualified System.Directory as D
 import Text.Read (readMaybe)
 import UnliftIO.Exception (handleAny)
@@ -116,6 +120,12 @@ scriptNameAfter _ [] = Nothing
 -- up to its colon. They are taken out, as the shell takes them out of
 -- the command it runs.
 --
+-- bash passes the quotes of a word too: \"my wallet.ods\", or \"my wal
+-- while the user types it. They are taken out the same way (@shellWord@).
+-- The words of zsh and fish are read as before, without their backslashes
+-- alone: fish takes the quotes off a word before it passes it, so a quote
+-- left in a word is a character of it.
+--
 -- bash breaks a word at a colon typed as it is, so that TXID:0 comes as
 -- TXID, : and 0. The pieces are joined again, and the index moves with
 -- the words.
@@ -130,7 +140,7 @@ completionParts args = (index', words', others)
   where
     (_, _, others) = requestParts args
     (joined, joinedIndex, _) = bashWords args
-    (words', index') = withoutEquals joinedIndex (map unescaped joined)
+    (words', index') = withoutEquals joinedIndex (map (asTheShellReads args) joined)
 
 -- | What bash keeps of the word to complete: the part up to the last
 -- colon it broke the word at, which it leaves as it is. It replaces only
@@ -138,7 +148,7 @@ completionParts args = (index', words', others)
 -- the word starts with, which hw matched it on. It is empty for a word
 -- bash did not break, and for zsh and fish.
 keptByBash :: [String] -> String
-keptByBash args = unescaped kept
+keptByBash args = asTheShellReads args kept
   where
     (_, _, kept) = bashWords args
 
@@ -220,12 +230,87 @@ withoutEquals index = go 0
     go position (w : rest) = let (ws, indexLeft) = go (position + 1) rest in (w : ws, indexLeft)
     go _ [] = ([], index)
 
--- | A word as the shell typed it, without the backslashes that escape its
--- characters: my\ savings is my savings
-unescaped :: String -> String
-unescaped ('\\' : c : rest) = c : unescaped rest
-unescaped (c : rest) = c : unescaped rest
-unescaped [] = []
+-- | A word of the request as the shell that sent it reads it: without
+-- the backslashes and the quotes that hold its characters for bash, so
+-- that my\ savings, \"my savings\" and \"my sav are my savings, my
+-- savings and my sav. Without the backslashes alone for zsh and fish
+-- ('completionParts' says why).
+asTheShellReads :: [String] -> String -> String
+asTheShellReads args
+  | enrichedRequest args = withoutBackslashes
+  | otherwise = fst . shellWord
+  where
+    withoutBackslashes ('\\' : c : rest) = c : withoutBackslashes rest
+    withoutBackslashes (c : rest) = c : withoutBackslashes rest
+    withoutBackslashes [] = []
+
+-- | A word as the shell typed it, read as the shell reads it, and the
+-- quote the word leaves open at its end, when the user is still typing
+-- between quotes.
+--
+-- Outside quotes, a backslash holds the character after it. Between
+-- double quotes it does so only before a double quote, a backslash, a
+-- dollar and a backquote, and stays itself before any other character.
+-- Between single quotes every character is itself. Quotes may open and
+-- close anywhere in a word: \"my docs\/\"sav is my docs\/sav. These are
+-- the rules of bash. A dollar is not expanded: hw completes the word as
+-- it stands.
+shellWord :: String -> (String, Maybe Char)
+shellWord = plain
+  where
+    plain ('\\' : c : rest) = held c (plain rest)
+    plain ('"' : rest) = double rest
+    plain ('\'' : rest) = single rest
+    plain (c : rest) = held c (plain rest)
+    plain [] = ([], Nothing)
+    double ('\\' : c : rest) | c `elem` escapedInDoubleQuotes = held c (double rest)
+    double ('"' : rest) = plain rest
+    double (c : rest) = held c (double rest)
+    double [] = ([], Just '"')
+    single ('\'' : rest) = plain rest
+    single (c : rest) = held c (single rest)
+    single [] = ([], Just '\'')
+    held c (word, open) = (c : word, open)
+
+-- | The characters a backslash escapes between double quotes, in bash
+escapedInDoubleQuotes :: String
+escapedInDoubleQuotes = "\"\\$`"
+
+-- | The word to complete, as the shell typed it, with the pieces bash
+-- broke it into joined again
+wordToComplete :: [String] -> Maybe String
+wordToComplete args = do
+  let (typed, indexM, _) = bashWords args
+  index <- indexM
+  if index >= 0 then listToMaybe (drop index typed) else Nothing
+
+-- | The quote that the word to complete leaves open, for bash: the user
+-- typed \"Coffee sh and Tab. bash then replaces what follows the quote
+-- with the word offered, as it is, and closes the quote itself. So the
+-- word must be offered as it reads between these quotes
+-- ('quotedForBash'), not with the backslashes of a word without quotes
+-- ('escapedForBash').
+--
+-- A word whose quotes are closed leaves none open: \"my docs\/\"sav,
+-- which is what the line holds after bash completed a directory between
+-- quotes, since it closes the quote there too. bash replaces that word
+-- whole, quotes included, so it takes the form without quotes.
+--
+-- It is Nothing for zsh and fish, which quote a word themselves.
+quoteLeftOpen :: [String] -> Maybe Char
+quoteLeftOpen args
+  | enrichedRequest args = Nothing
+  | otherwise = snd . shellWord =<< wordToComplete args
+
+-- | Whether the word to complete starts with a ~ that bash does not
+-- expand, since quotes or a backslash hold it: \"~\/do or \\~\/do. The
+-- word names a directory ~ of the working directory, not the home, so
+-- the files of the home ('completeFile') are not what completes it. It
+-- is False for zsh and fish, whose words are read as before.
+tildeKeptAsTyped :: [String] -> Bool
+tildeKeptAsTyped args = case wordToComplete args of
+  Just typed | not (enrichedRequest args) -> not ("~" `isPrefixOf` typed) && "~" `isPrefixOf` fst (shellWord typed)
+  _ -> False
 
 -- | The arguments that ask to complete the word of the index among the
 -- words typed
@@ -256,6 +341,28 @@ escapedForBash word = case stripPrefix "~/" word of
       | c `elem` special = ['\\', c]
       | otherwise = [c]
     special = " \t\\\"'@<>=;|&()#$`?*[!:{~" :: String
+
+-- | A word as bash inserts it after a quote the user left open
+-- ('quoteLeftOpen'), which bash closes after it. A space is a space
+-- there, and needs nothing.
+--
+-- Between double quotes, a backslash goes before each character bash
+-- still reads there: a double quote, a backslash, a dollar and a
+-- backquote. A backslash does not hold an exclamation mark there, which
+-- recalls a command of the history: the double quotes close, the mark
+-- goes between single quotes, and the double quotes open again.
+--
+-- Between single quotes, nothing holds a single quote: the quotes close,
+-- a single quote follows after a backslash, and the quotes open again.
+-- Every other character is itself.
+quotedForBash :: Char -> String -> String
+quotedForBash quote = concatMap inside
+  where
+    inside c
+      | quote == '\'' = if c == '\'' then "'\\''" else [c]
+      | c == '!' = "\"'!'\""
+      | c `elem` escapedInDoubleQuotes = ['\\', c]
+      | otherwise = [c]
 
 {- Files -}
 
