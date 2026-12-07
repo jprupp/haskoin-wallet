@@ -1982,7 +1982,7 @@ alone, since their recipient has no amount: it takes what remains.
 | [`exportwallet`](#hw-exportwallet), [`importwallet`](#hw-importwallet) | Write the address book to a file with the labels, and read it back |
 | `contacts --csv`, [`exportsheet`](#hw-exportsheet) | Write the address book to a spreadsheet |
 | `--csv` on `txs` and `pendingtxs`, the tabs of transactions of `exportsheet` | Give the label and the tags of the contact beside its address |
-| [`exportjournal`](#hw-exportjournal) | Names the entry of a payment after the contact it pays, and writes the label of the contact below the amount it was paid. Files that payment under the account you gave a tag of the contact. Files a payment received under the account of a tag of the contact it came from |
+| [`exportjournal`](#hw-exportjournal) | Names the entry of a payment after the contact it pays, and the entry of a payment received after the contact it came from. Writes the address and the label of the contact below the amount it was paid, or below the amount that came from it. Files a payment under the account you gave a tag of the contact it pays, and a payment received under the account of a tag of the contact it came from |
 
 **A contact that becomes your own address.** A wallet of the database may come
 to hold the address of a contact. [`importwallet`](#hw-importwallet) or
@@ -10102,7 +10102,7 @@ money came from and where it went.
 | Account | What is posted to it |
 |---|---|
 | `Assets:hw:wallet0:portfolio0` | What the portfolio gains or loses, fee included. The name is made of the indexes of the wallet and of the portfolio, which never change, so the account keeps its name |
-| `Income:Unknown` | What comes from others, when no tag says where from. `hw` cannot tell a salary from a refund |
+| `Income:Unknown` | What comes from others, when no tag says where from. `hw` cannot tell a salary from a refund. Each contact among the addresses it came from is below the posting, with its address and its label. The other addresses it came from are left out: they are the coins of the sender |
 | `Expenses:Unknown` | What goes to others, when no tag says what it is for. Each address paid has a posting. The address is below the posting, with the label of its contact when the address book has it |
 | `Expenses:Fees:Mining` | The fee of a transaction the wallet made |
 | An account of yours, such as `Expenses:Housing:Rent` | What a payment with a tag pays or receives, once you give the tag that account |
@@ -10207,7 +10207,7 @@ notes and its tags are on the lines below.
 | The date | The day of the transaction on the clock of the computer. The note `time` gives the time in UTC |
 | The state | `*` for a confirmed transaction, which ledger calls cleared, and `!` for an unconfirmed one, which it calls pending |
 | The code | The [short id](#short-ids) of the transaction, which finds it in `hw`, as in `hw show ab6c4eff` |
-| The name | The label of the transaction. When it has none, the label of the contact that the payment pays. When there is none either, the label of the address that received the payment. Otherwise `Payment received`, `Payment sent`, `Internal transfer` or `Transfer between portfolios` |
+| The name | The label of the transaction. When it has none, the label of the contact that the payment pays, or of the contact that a payment received came from. When there is none either, the label of the address that received the payment. Otherwise `Payment received`, `Payment sent`, `Internal transfer` or `Transfer between portfolios` |
 | The notes | `txid`, the id in full, `time`, and `block`, the height of the block of a confirmed transaction |
 | The tags | The [tags](#tags-on-addresses-and-transactions) of the transaction, between colons, as ledger writes tags |
 
@@ -10517,8 +10517,8 @@ the balance that the second opens with.
 
 Each line describes its transaction by its [label](#hw-label). When the
 transaction has none, the line uses the label of the
-[contact](#hw-contacts) it pays, or else the label of the address that
-received it. Without any label, the description is `Payment received`,
+[contact](#hw-contacts) it pays or came from, or else the label of the
+address that received it. Without any label, the description is `Payment received`,
 `Payment sent` or `Internal transfer`. The journal of
 [`exportjournal`](#hw-exportjournal) names its entries the same way. Below
 the description are the txid in full and the height of the block, so that a

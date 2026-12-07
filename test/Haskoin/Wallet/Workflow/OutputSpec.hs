@@ -2986,6 +2986,25 @@ exportJournalSpec =
                            "    Assets:hw:wallet0:portfolio0   0.00000000 BTC = 0.00050000 BTC"
                          ]
 
+    -- The payment of 50000 to the wallet comes from
+    -- 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU, which then becomes the contact
+    -- Employer
+    it "names a payment received after the contact it came from, with the address and the label of the contact below what came from it" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        _ <- answer home ["newcontact", textOf (otherAddr 0), "Employer"] []
+        let file = home </> "hw.ledger"
+        _ <- answer home ["exportjournal", file] []
+        entry <- takeWhile (not . Text.null) . dropWhile (not . Text.isSuffixOf "Employer") <$> linesOf file
+        (Text.drop 24 <$> take 1 entry, drop 4 entry)
+          `shouldBe` ( ["Employer"],
+                       [ "    Assets:hw:wallet0:portfolio0   0.00050000 BTC",
+                         "    Income:Unknown                -0.00050000 BTC",
+                         "    ; address: 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU",
+                         "    ; contact: Employer"
+                       ]
+                     )
+
     -- The wallet pays 20000 to 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ at 10
     -- satoshis a byte for 226 bytes: 2260 of fee. 20000 + 2260 = 22260
     -- leave the portfolio, which keeps 50000 - 22260 = 27740. The address
@@ -3217,16 +3236,17 @@ keptJournalSpec =
         _ <- answer home ["renametag", "salary", "wages"] []
         filter (Text.isPrefixOf "    ; :") <$> linesOf (keptJournalOf home) `shouldReturn` ["    ; :wages:"]
 
-    -- The wallet pays 20000 to 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU, and
+    -- The wallet pays 20000 to 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ, and
     -- the sync finds the payment in the mempool. The address then
-    -- becomes a contact.
+    -- becomes a contact. The payment the wallet received came from
+    -- another address.
     it "is written again after newcontact, with the label of the contact as the name of the payment to it" $
       withChain paidChain $ \home _ -> do
         keepJournalIn home
         synced home
-        _ <- answer home ["send", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] seedOnce
+        _ <- answer home ["send", fixedTo (otherAddr 1) "0.0002", "--fee-rate", "10"] seedOnce
         _ <- answer home ["sync"] []
-        _ <- answer home ["newcontact", textOf (otherAddr 0), "Landlord"] []
+        _ <- answer home ["newcontact", textOf (otherAddr 1), "Landlord"] []
         entryNamesOf (keptJournalOf home) `shouldReturn` ["Payment received", "Landlord"]
 
     -- The payment the wallet sent is in preparation until a sync finds

@@ -327,6 +327,12 @@ type View = (PortfolioRef, TxInfo)
 -- tagged contact in the unknown account, where the payments to that
 -- contact were filed.
 --
+-- That posting names each contact among the addresses the payment came
+-- from, by its address and its label, as the posting of an address paid
+-- does. The other addresses it came from are left out: they are the
+-- coins of the sender, dozens of them at times, and say nothing to the
+-- accounts.
+--
 -- The postings come in the order money is read: what receives first,
 -- what pays last.
 txEntry :: TagAccounts -> ZoneAt -> Network -> ChainStatus -> NonEmpty View -> Entry
@@ -335,7 +341,7 @@ txEntry accounts zoneAt net status views =
     { entryDate = dayIn (zoneAt time) time,
       entryState = if chainConfirmations status > 0 then Cleared else StillPending,
       entryCode = Just (cs (shortHashText (chainTxid status))),
-      entryPayee = fromMaybe fallbackPayee (listToMaybe (labelsOfTx <> labelsOfContacts <> labelsOfOwnAddresses)),
+      entryPayee = fromMaybe fallbackPayee (listToMaybe (labelsOfTx <> labelsOfContacts <> labelsOfPayers <> labelsOfOwnAddresses)),
       entryNotes =
         [("txid", txHashToHex (chainTxid status)), ("time", utcText time)]
           <> [("block", cs (show height)) | Store.BlockRef height _ <- [chainBlock status]],
@@ -346,7 +352,11 @@ txEntry accounts zoneAt net status views =
           <> [posting net (filedAccount unknownExpenses [filedByTransaction]) rest | rest > 0]
           <> [posting net miningFees feePaid | feePaid > 0]
           <> [loss | loss <- portfolioPostings, postingAmount loss < 0]
-          <> [posting net (filedAccount unknownIncome [filedByTransaction, filedByPayers]) rest | rest < 0]
+          <> [ (posting net (filedAccount unknownIncome [filedByTransaction, filedByPayers]) rest)
+                 { postingNotes = concatMap addressNotes (filter (`Map.member` contacts) payers)
+                 }
+               | rest < 0
+             ]
     }
   where
     viewList = NonEmpty.toList views
@@ -363,7 +373,9 @@ txEntry accounts zoneAt net status views =
     -- account of what the wallet received: those of every contact among
     -- the addresses of others it spends from, taken together
     filedByPayers = filingOf accounts (concatMap contactTagsAt payers)
-    payers = Set.toAscList (Set.unions (Map.keysSet . summaryOtherInputs <$> summaries))
+    -- The addresses of others the transaction spends from, the one that
+    -- put in the most first
+    payers = fst <$> sortOn (Down . snd) (Map.assocs (Map.unions (summaryOtherInputs <$> summaries)))
     summaries = txInfoSummary . snd <$> viewList
     -- What the transaction means to the first portfolio that sees it.
     -- Every summary of a transaction has the same fee and the same
@@ -391,25 +403,32 @@ txEntry accounts zoneAt net status views =
         ]
     paidToOthers =
       [ (posting net (filedAccount unknownExpenses [filedByTransaction, filedByContactAt address]) value)
-          { postingNotes =
-              [("address", text) | Just text <- [addrToText net address]]
-                <> [("contact", label) | Just label <- [contactLabelAt address]]
+          { postingNotes = addressNotes address
           }
         | (address, value) <- outside
       ]
+    -- What a posting says of an address of others: the address, and the
+    -- label of its contact
+    addressNotes address =
+      [("address", text) | Just text <- [addrToText net address]]
+        <> [("contact", label) | Just label <- [contactLabelAt address]]
     contactLabelAt address = nonEmpty . journalSafe . contactLabel =<< Map.lookup address contacts
     -- What the postings above leave out of balance: more than zero went
     -- to others, less than zero came from others
     rest = negate (sum (postingAmount <$> portfolioPostings)) - feePaid - sum (snd <$> outside)
     paysOthers = rest > 0 || not (null outside)
     -- The name of the entry: the label of the transaction, or else that
-    -- of the contact it pays the most, or else, for a transaction that
-    -- pays no one else, that of the address of the wallet it pays the
-    -- most. The last tells an invoice from the label of the address it
-    -- was paid at. It is left out of a payment to others, whose change
+    -- of the contact it pays the most, or else that of the contact a
+    -- payment received came from the most, or else, for a transaction
+    -- that pays no one else, that of the address of the wallet it pays
+    -- the most. The name is the payee of ledger, the other party: so a
+    -- contact comes before an address of the wallet, whichever way the
+    -- money goes. The last tells an invoice from the label of the address
+    -- it was paid at. It is left out of a payment to others, whose change
     -- may come back to a labelled address.
     labelsOfTx = mapMaybe (nonEmpty . journalSafe . txInfoLabel . snd) viewList
     labelsOfContacts = mapMaybe (contactLabelAt . fst) outside
+    labelsOfPayers = [label | rest < 0, Just label <- contactLabelAt <$> payers]
     labelsOfOwnAddresses =
       [ label
         | not paysOthers,
@@ -443,9 +462,9 @@ saysWhatItDid :: Text -> Bool
 saysWhatItDid = (`elem` [paymentSent, paymentReceived, transferBetweenPortfolios, internalTransfer])
 
 -- | The name of a transaction of a network, as its entry has it: its
--- label, or else the label of the contact it pays the most, or else
--- that of the address of the wallet it pays the most, or else what it
--- did, as in Payment received (@txEntry@). The views are those of every
+-- label, or else the label of the contact it pays the most or came from
+-- the most, or else that of the address of the wallet it pays the most,
+-- or else what it did, as in Payment received (@txEntry@). The views are those of every
 -- portfolio that sees the transaction, and the label of the first one
 -- comes first.
 --

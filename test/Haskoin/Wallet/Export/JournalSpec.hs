@@ -411,6 +411,15 @@ spec = do
     let firstLines rows = [first | first : _ <- txEntries (cetJournal rows)]
         landlord = Contact "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" "Landlord" [] seenTime
         toLandlord label = (txOnChain spendSummary 2 (Store.BlockRef 800001 1) 2 False label) {txInfoContacts = Map.fromList [(otherAddr 0, landlord)]}
+        -- A payment received from the address of the contact Employer
+        employer = Contact "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" "Employer" [] seenTime
+        fromEmployer summary label = (txOnChain summary 1 (Store.BlockRef 800000 1) 3 False label) {txInfoContacts = Map.fromList [(otherAddr 0, employer)]}
+        -- The payment of 50000 with its fee of 1000, from two addresses:
+        -- 11000 of the employer and 40000 at
+        -- 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ, which a test makes the
+        -- address of the contact Client
+        fromTwoAddresses = paymentSummary {summaryOtherInputs = Map.fromList [(otherAddr 0, 11000), (otherAddr 1, 40000)]}
+        withClient info = info {txInfoContacts = Map.insert (otherAddr 1) (Contact "1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ" "Client" [] seenTime) (txInfoContacts info)}
 
     it "is the label of the transaction" $
       firstLines [(mainPlace, received "Salary")] `shouldBe` ["2023-11-14 * (00000000) Salary"]
@@ -426,6 +435,65 @@ spec = do
         `shouldBe` [ [ "    Expenses:Unknown               0.00040000 BTC",
                        "    ; address: 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU",
                        "    ; contact: Landlord"
+                     ]
+                   ]
+
+    -- The 50000 come from 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU, the address
+    -- of the contact Employer
+    it "is the label of the contact a payment received came from, when the transaction has no label" $
+      firstLines [(mainPlace, ListedTx (fromEmployer paymentSummary "") (Just 50000))]
+        `shouldBe` ["2023-11-14 * (00000000) Employer"]
+
+    it "is the label of the transaction rather than that of the contact a payment received came from, when it has both" $
+      firstLines [(mainPlace, ListedTx (fromEmployer paymentSummary "Salary of November") (Just 50000))]
+        `shouldBe` ["2023-11-14 * (00000000) Salary of November"]
+
+    -- The address that received the payment is labelled "Rent"
+    it "is the label of the contact a payment received came from rather than that of the address it was received at" $
+      firstLines [(mainPlace, ListedTx (fromEmployer paymentToRent "") (Just 50000))]
+        `shouldBe` ["2023-11-14 * (00000000) Employer"]
+
+    -- The employer put in 11000, and the contact Client 40000
+    it "is the label of the contact that put in the most, when a payment received came from two contacts" $
+      firstLines [(mainPlace, ListedTx (withClient (fromEmployer fromTwoAddresses "")) (Just 50000))]
+        `shouldBe` ["2023-11-14 * (00000000) Client"]
+
+    -- The employer put in 11000. The address that put in 40000 is no
+    -- contact: a sender often spends coins at several addresses.
+    it "is the label of the one contact among the addresses a payment received came from, though another address put in more" $
+      firstLines [(mainPlace, ListedTx (fromEmployer fromTwoAddresses "") (Just 50000))]
+        `shouldBe` ["2023-11-14 * (00000000) Employer"]
+
+    it "says payment received when the contact the payment came from has no label" $ do
+      let unnamed = (txOnChain paymentSummary 1 (Store.BlockRef 800000 1) 3 False "") {txInfoContacts = Map.fromList [(otherAddr 0, employer {contactLabel = ""})]}
+      firstLines [(mainPlace, ListedTx unnamed (Just 50000))] `shouldBe` ["2023-11-14 * (00000000) Payment received"]
+
+    it "comes with the address and the label of the contact below the posting of what a payment received came from" $
+      drop 4 <$> txEntries (cetJournal [(mainPlace, ListedTx (fromEmployer paymentSummary "Salary of November") (Just 50000))])
+        `shouldBe` [ [ "    Assets:hw:wallet0:portfolio0   0.00050000 BTC",
+                       "    Income:Unknown                -0.00050000 BTC",
+                       "    ; address: 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU",
+                       "    ; contact: Employer"
+                     ]
+                   ]
+
+    -- The employer put in 11000, and the contact Client 40000
+    it "comes with each contact a payment received came from below that posting, the one that put in the most first" $
+      drop 5 <$> txEntries (cetJournal [(mainPlace, ListedTx (withClient (fromEmployer fromTwoAddresses "")) (Just 50000))])
+        `shouldBe` [ [ "    Income:Unknown                -0.00050000 BTC",
+                       "    ; address: 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ",
+                       "    ; contact: Client",
+                       "    ; address: 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU",
+                       "    ; contact: Employer"
+                     ]
+                   ]
+
+    -- 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ put in 40000 and is no contact
+    it "leaves out an address a payment received came from that is no contact" $
+      drop 5 <$> txEntries (cetJournal [(mainPlace, ListedTx (fromEmployer fromTwoAddresses "") (Just 50000))])
+        `shouldBe` [ [ "    Income:Unknown                -0.00050000 BTC",
+                       "    ; address: 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU",
+                       "    ; contact: Employer"
                      ]
                    ]
 

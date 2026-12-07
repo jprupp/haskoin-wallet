@@ -89,8 +89,8 @@
 --
 -- A transaction is described as the journal for ledger names it
 -- ('transactionName'): by its label, or by the label of the contact it
--- pays, or by the label of the address it was received at, or else by
--- what it did. The two documents then call a transaction the same
+-- pays or came from, or by the label of the address it was received at,
+-- or else by what it did. The two documents then call a transaction the same
 -- thing.
 --
 -- The line of a payment from one portfolio to another says more: that it
@@ -873,7 +873,7 @@ accountStatementReport prepared statement =
                <> (if accountsScope statement == EveryWallet then "" else " A portfolio the statement does not cover has no account here. A transfer to it or from it is counted as sent or received, and its line still names that portfolio."),
              periodNote,
              Text.unwords ("Transactions that were not confirmed are not listed." : [sentence | whole, asset <- assets, Just sentence <- [leftOutSentence (activityNetwork asset) (activityUnconfirmed asset)]]),
-             "A transaction is described by its label, or else by the label of the contact it pays, or else by the label of the address it was received at. Without a label, it is described by what it did. Below the description are the identifier of the transaction on the blockchain and the height of its block.",
+             "A transaction is described by its label, or else by the label of the contact it pays or came from, or else by the label of the address it was received at. Without a label, it is described by what it did. Below the description are the identifier of the transaction on the blockchain and the height of its block.",
              "The date of a transaction is the date of its block, on the clock of the computer that prepared the statement.",
              "Amounts are in units of each asset, to eight decimal places. One unit is 100,000,000 satoshis."
                <> (if null valuation then " The statement gives no value in a currency." else "")
