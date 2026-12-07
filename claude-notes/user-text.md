@@ -23,11 +23,17 @@ a text it did not write. The rulings are in the memories `labels` and
 - A cell of the CSV file or the spreadsheet: `visibleText` in `Export/`.
 - The signed message of `signmsg`: on a terminal only, in `responsePrinter`.
   A pipe, `--output` and `--json` keep the bytes.
+- The message of a signed message file that `verifymsg` checked:
+  `showCheckedMessage` (`Commands/MessageSigning.hs`), on stderr. `answer` of
+  `Main.hs` calls it on the screen path, since a command does not know of
+  `--json`, whose answer must stay alone.
 
 ## Tests
 
 - A label with a control character cannot be typed. Import it: write a line
   of BIP 329 to a file and run `importwallet`, as `Workflow/LabelSpec.hs` does
   ("reach the terminal of show").
+- To pin all of stderr, name a file relative to the home, where `hw` runs:
+  the path of the temporary home would move the breaks of a wrapped line.
 - A command that asks for a secret, with its answer on a terminal:
   `hwOnScreenTyped` (`HwTestUtils.hs`). Its lines end with `\r\n`.
