@@ -341,6 +341,37 @@ databaseCopiesSpec =
                            "savings-version-5-2026-11-14T10-05-33.123Z-wallets-1-portfolios-1.sqlite"
                          ]
 
+    -- A command killed while it copied the database left the file it was
+    -- filling: the name of the copy, a number, and .tmp. SQLite left its
+    -- journal beside it.
+    it "remove the unfinished file of a copy that a killed command left, and the journal beside it" $
+      inScratchDirectory $ \dir -> do
+        let database = dir </> "portfolios.sqlite"
+            backups = dir </> "auto-backups"
+            unfinished = "portfolios-version-5-2026-11-13T09-00-00.000Z-wallets-1-portfolios-1.sqlite13761972-0.tmp"
+        newDatabase database
+        createDirectory backups
+        writeFile (backups </> unfinished) "half a database"
+        writeFile (backups </> unfinished <> "-journal") "its journal"
+        _ <- rollDatabaseCopy (newestAlone 3) database 5 (CopyStamp copyTime1 1 1)
+        listDirectory backups `shouldReturn` ["portfolios-version-5-2026-11-14T10-05-33.123Z-wallets-1-portfolios-1.sqlite"]
+
+    -- Files of the user that end in .tmp: notes, and an unfinished file
+    -- of a copy that the user named
+    it "leave alone a file that ends in .tmp and is not the unfinished file of a copy" $
+      inScratchDirectory $ \dir -> do
+        let database = dir </> "portfolios.sqlite"
+            backups = dir </> "auto-backups"
+        newDatabase database
+        createDirectory backups
+        forM_ ["notes.tmp", "before-the-move.sqlite13761972-0.tmp"] $ \name -> writeFile (backups </> name) "kept\n"
+        _ <- rollDatabaseCopy (newestAlone 3) database 5 (CopyStamp copyTime1 1 1)
+        sort <$> listDirectory backups
+          `shouldReturn` [ "before-the-move.sqlite13761972-0.tmp",
+                           "notes.tmp",
+                           "portfolios-version-5-2026-11-14T10-05-33.123Z-wallets-1-portfolios-1.sqlite"
+                         ]
+
     -- Three of each are kept: 3 + 3 = 6
     it "are counted apart from the copies of the labels, which they do not remove" $
       inScratchDirectory $ \dir -> do
@@ -622,6 +653,16 @@ rotationSpec =
                            "portfolios-labels-2026-11-14T10-05-33.456Z-wallets-1-portfolios-1.jsonl",
                            "portfolios-labels-2026-11-14T10-20-00.000Z-wallets-1-portfolios-1.jsonl"
                          ]
+
+    -- A command killed while it wrote the labels left the file it was
+    -- filling: the name of the copy, a number, and .tmp
+    it "removes the unfinished file of a copy that a killed command left" $
+      inScratchDirectory $ \dir -> do
+        let backups = dir </> "auto-backups"
+        createDirectory backups
+        writeFile (backups </> "portfolios-labels-2026-11-13T09-00-00.000Z-wallets-1-portfolios-1.jsonl13761972-0.tmp") "half the labels"
+        writeLabelCopies (newestAlone 3) (dir </> "portfolios.sqlite") [copyTime1]
+        listDirectory backups `shouldReturn` ["portfolios-labels-2026-11-14T10-05-33.123Z-wallets-1-portfolios-1.jsonl"]
 
     -- A directory and a link, each under the name of a copy with a time
     -- after the four copies made next. Counted as copies, they would be

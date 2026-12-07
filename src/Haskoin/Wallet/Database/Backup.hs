@@ -138,10 +138,18 @@
 --   it fills the copy ("Haskoin.Wallet.FileIO"). It counts for nothing,
 --   and the next rotation removes it.
 --
+-- The new file a write fills before it takes its name is no copy either:
+-- its name is the name of the copy, a number and .tmp
+-- ("Haskoin.Wallet.FileIO"). A command that was killed leaves it there,
+-- perhaps half written, and SQLite may leave its journal beside it. The
+-- next rotation removes both. No other hw can be filling that file: every
+-- copy is written by a command that holds the database, in its own
+-- transaction or in the one hw runs after it, so one copy is written at a
+-- time.
+--
 -- Every other file is left alone: it is neither counted among the copies
--- kept nor removed. That covers a file of the user under any other name, a
--- copy an earlier hw named otherwise, and the new file a write fills
--- before it takes its name. A copy of the database of another computer
+-- kept nor removed. That covers a file of the user under any other name,
+-- and a copy an earlier hw named otherwise. A copy of the database of another computer
 -- is not covered. Every database of hw is named portfolios.sqlite, so
 -- such a copy has a name hw writes, and counts as one of the copies.
 --
@@ -208,7 +216,7 @@ import Data.ByteString (ByteString)
 import Data.Char (isDigit)
 import Data.List (sortOn, stripPrefix)
 import qualified Data.List.NonEmpty as NonEmpty
-import Data.Maybe (listToMaybe)
+import Data.Maybe (isJust, listToMaybe)
 import Data.Ord (Down (..))
 import qualified Data.Set as Set
 import Data.String.Conversions (cs)
@@ -216,7 +224,7 @@ import Data.Time (Day, TimeOfDay (..), UTCTime (..), defaultTimeLocale, formatTi
 import Data.Time.Calendar.WeekDate (toWeekDate)
 import Database.Persist.Sql (PersistValue (PersistText))
 import qualified Database.Sqlite as Sqlite
-import Haskoin.Wallet.FileIO (Placement (..), placeFile, privateDirectory, readFileBytes, systemReason, writeFileBytes)
+import Haskoin.Wallet.FileIO (Placement (..), placeFile, privateDirectory, readFileBytes, systemReason, unfinishedFor, writeFileBytes)
 import Haskoin.Wallet.Util (jsonTime)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, listDirectory, removeFile)
 import System.FilePath (splitExtension, takeBaseName, takeDirectory, (</>))
@@ -467,9 +475,10 @@ rollBackup retention database version stamp labels = runExceptT $ do
   return (copy, labelsFile)
 
 -- | What a directory holds of one kind of copy: the copies, each with
--- the time its name gives, the oldest first, then the empty files under
--- the name of a copy, which a write that was cut short left. Or why the
--- directory could not be read.
+-- the time its name gives, the oldest first, then what a write that was
+-- cut short left: the empty files under the name of a copy, and the
+-- unfinished files of a copy, each with the journal of SQLite beside it
+-- (@unfinishedCopy@). Or why the directory could not be read.
 --
 -- The function given reads the time of a copy from the name of a file,
 -- and gives nothing for any other name. A file is a copy when its name
@@ -487,12 +496,20 @@ rollingFiles directory timeOf = fmap (first couldNotRead) . systemReason $ do
     -- The status of the file itself, not of what a link points at
     status <- getSymbolicLinkStatus file
     return [(time, file, fileSize status == 0) | isRegularFile status]
+  unfinished <- forM (filter unfinishedCopy names) $ \name -> do
+    let file = directory </> name
+    status <- getSymbolicLinkStatus file
+    return [file | isRegularFile status]
   let byTime = sortOn (\(time, file, _) -> (time, file)) (concat named)
       copies = [(time, file) | (time, file, empty) <- byTime, not empty]
       leftovers = [file | (_, file, empty) <- byTime, empty]
-  return (copies, leftovers)
+  return (copies, leftovers <> concat unfinished)
   where
     couldNotRead reason = "The directory " <> directory <> " could not be read: " <> reason
+    -- The file a write was filling for a copy of this kind, or the
+    -- journal SQLite kept for that file, which has its name and -journal
+    unfinishedCopy name = isJust (timeOf =<< unfinishedFor (withoutSuffix "-journal" name))
+    withoutSuffix suffix name = maybe name reverse (stripPrefix (reverse suffix) (reverse name))
 
 -- | Once a copy is written, remove the copies of its kind that the
 -- retention given first no longer keeps ('retained'). The directory is

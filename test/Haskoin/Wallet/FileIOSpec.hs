@@ -8,6 +8,7 @@ import Control.Exception (ErrorCall (..), finally, throwIO)
 import Control.Monad.Except (runExceptT)
 import Data.Aeson (Value, object, (.=))
 import Data.Bits ((.&.))
+import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (isPrefixOf)
 import Data.Text (Text)
 import Haskoin (btc)
@@ -15,7 +16,7 @@ import Haskoin.Wallet.Database.Coin (JsonCoin)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.TestUtils (inScratchDirectory, underUmask)
 import System.Directory (createDirectory, createFileLink, getPermissions, listDirectory, pathIsSymbolicLink, setOwnerWritable, setPermissions)
-import System.FilePath ((</>))
+import System.FilePath (takeDirectory, takeExtension, (</>))
 import System.Posix.Files (fileMode, getFileStatus)
 import Test.Hspec
 
@@ -151,6 +152,15 @@ spec = do
       inScratchDirectory $ \dir -> do
         writeJsonFile (dir </> "doc.json") document `shouldReturn` Right ()
         listDirectory dir `shouldReturn` ["doc.json"]
+
+    -- A command killed while it writes leaves the file it was filling.
+    -- Its name must not be taken for the name of a whole file.
+    it "is filled next to its path, under a name that ends in .tmp" $
+      inScratchDirectory $ \dir -> do
+        filled <- newIORef ""
+        placeFile AtFreePath (dir </> "doc.json") (writeIORef filled)
+        new <- readIORef filled
+        (takeDirectory new, takeExtension new) `shouldBe` (dir, ".tmp")
 
     it "is its owner's alone to read and write" $
       inScratchDirectory $ \dir -> do

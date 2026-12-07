@@ -8,7 +8,9 @@
 -- path that must be free, or in place of a file the user agreed to replace.
 -- Every file is written whole next to its path first, and put on the disk,
 -- before it takes the path in one step ('placeFile'): a crash leaves no
--- part of a file behind. A file that cannot be read or written is a
+-- part of a file under its name. What a command that was killed leaves is
+-- the file it was filling, under a name that ends in .tmp
+-- ('newFileNextTo'). A file that cannot be read or written is a
 -- message naming it, with the reason the system gives, never an exception.
 module Haskoin.Wallet.FileIO where
 
@@ -22,7 +24,8 @@ import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
-import Data.Char (toLower)
+import Data.Char (isDigit, toLower)
+import Data.List (dropWhileEnd, stripPrefix)
 import Data.Text (Text)
 import Data.Text.Encoding (decodeUtf8', encodeUtf8)
 import GHC.IO.Exception (IOException (..))
@@ -197,12 +200,34 @@ privateFile file = (closeFd =<< openFd file WriteOnly defaultFileFlags {creat = 
 alreadyThere :: IOException -> IO ()
 alreadyThere e = unless (isAlreadyExistsError e) (throwIO e)
 
--- | A new, empty file next to the given one, named after it, that no
--- other process can have made or opened
+-- | A new, empty file next to the given one, that no other process can
+-- have made or opened. Its name is the name of the given file, a number
+-- and .tmp.
+--
+-- A write that fails removes this file, but a command that is killed, or
+-- a power loss, leaves it there, perhaps half written. The name once kept
+-- the extension of the file, so that what a kill left of a copy of the
+-- database ended in .sqlite: it looked like a copy, `show` read it, and
+-- restoredatabase restored it. The .tmp says that the file is not whole.
 newFileNextTo :: FilePath -> IO FilePath
 newFileNextTo file = do
-  (new, h) <- openBinaryTempFile (takeDirectory file) (takeFileName file)
+  (new, h) <- openBinaryTempFile (takeDirectory file) (takeFileName file <> unfinishedExtension)
   new <$ hClose h
+
+-- | What ends the name of a file that is being filled
+unfinishedExtension :: String
+unfinishedExtension = ".tmp"
+
+-- | The name of the file that an unfinished file was filled for, when
+-- the name given is one that 'newFileNextTo' makes: that name, a number
+-- made of digits and dashes, and .tmp. A name that ends with digits of
+-- its own comes back without them, so this is for a caller that knows
+-- the names it looks for, as the rotation of the copies does.
+unfinishedFor :: FilePath -> Maybe FilePath
+unfinishedFor name = do
+  numbered <- reverse <$> stripPrefix (reverse unfinishedExtension) (reverse name)
+  let whole = dropWhileEnd (\c -> isDigit c || c == '-') numbered
+  if null whole || whole == numbered then Nothing else Just whole
 
 -- | Put the contents of a file on the disk
 syncFile :: FilePath -> IO ()

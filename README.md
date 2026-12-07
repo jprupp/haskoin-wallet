@@ -2090,8 +2090,10 @@ removes it when you turn it off. The second is the blank
 wallet in `~/.hw/mnemonic-sheets`. `deletewallet` removes it with its wallet.
 
 `hw` writes a file in full before it gives the file its name, so a crash or a
-power loss leaves no half-written file. The file is readable by its owner
-alone.
+power loss leaves no half-written file under that name. What can stay is the
+file that `hw` was filling, next to it: the same name, followed by a number
+and `.tmp`. Delete such a file when you find one. The file is readable by its
+owner alone.
 
 `hw` checks that it can write the file before it starts the work of the
 command, and before it asks for a mnemonic or a key. A folder that does not
@@ -2240,6 +2242,11 @@ of these are true:
 - It is not empty. A crash or a power loss can leave an empty file under
   such a name, in place of a copy that was not finished. `hw` does not count
   it among the copies it keeps, and removes it when it makes the next copy.
+
+A copy that was not finished can also leave the file that `hw` was filling:
+the name of the copy, followed by a number and `.tmp`, at times with a second
+file that ends in `.tmp-journal`. Neither is a copy. `hw` removes them when it
+makes the next copy of that kind.
 
 A file under any other name stays where it is, and `hw` does not count it
 among the copies it keeps. So a file you name yourself is safe there, such
