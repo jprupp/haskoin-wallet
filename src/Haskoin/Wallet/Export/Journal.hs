@@ -153,7 +153,7 @@ import Data.List (sortOn)
 import Data.List.NonEmpty (NonEmpty)
 import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, listToMaybe, mapMaybe, maybeToList)
+import Data.Maybe (fromMaybe, isNothing, listToMaybe, mapMaybe, maybeToList)
 import Data.Ord (Down (..))
 import qualified Data.Set as Set
 import Data.String.Conversions (cs)
@@ -327,11 +327,13 @@ type View = (PortfolioRef, TxInfo)
 -- tagged contact in the unknown account, where the payments to that
 -- contact were filed.
 --
--- That posting names each contact among the addresses the payment came
--- from, by its address and its label, as the posting of an address paid
--- does. The other addresses it came from are left out: they are the
--- coins of the sender, dozens of them at times, and say nothing to the
--- accounts.
+-- That posting names the contact the payment came from, by its address
+-- and its label, as the posting of an address paid does: among several
+-- contacts, the one that put in the most. ledger keeps one value of a
+-- note of a posting, the last one written, so the notes of a second
+-- contact would hide those of the first from its queries. The other
+-- addresses the payment came from are left out: they are the coins of
+-- the sender, dozens of them at times, and say nothing to the accounts.
 --
 -- The postings come in the order money is read: what receives first,
 -- what pays last.
@@ -353,7 +355,7 @@ txEntry accounts zoneAt net status views =
           <> [posting net miningFees feePaid | feePaid > 0]
           <> [loss | loss <- portfolioPostings, postingAmount loss < 0]
           <> [ (posting net (filedAccount unknownIncome [filedByTransaction, filedByPayers]) rest)
-                 { postingNotes = concatMap addressNotes (filter (`Map.member` contacts) payers)
+                 { postingNotes = maybe [] addressNotes payingContact
                  }
                | rest < 0
              ]
@@ -376,6 +378,10 @@ txEntry accounts zoneAt net status views =
     -- The addresses of others the transaction spends from, the one that
     -- put in the most first
     payers = fst <$> sortOn (Down . snd) (Map.assocs (Map.unions (summaryOtherInputs <$> summaries)))
+    -- The contact a payment received came from: among those addresses,
+    -- the contact that put in the most, one with a label before one
+    -- without, since its label names the entry
+    payingContact = listToMaybe (sortOn (isNothing . contactLabelAt) (filter (`Map.member` contacts) payers))
     summaries = txInfoSummary . snd <$> viewList
     -- What the transaction means to the first portfolio that sees it.
     -- Every summary of a transaction has the same fee and the same
@@ -428,7 +434,7 @@ txEntry accounts zoneAt net status views =
     -- may come back to a labelled address.
     labelsOfTx = mapMaybe (nonEmpty . journalSafe . txInfoLabel . snd) viewList
     labelsOfContacts = mapMaybe (contactLabelAt . fst) outside
-    labelsOfPayers = [label | rest < 0, Just label <- contactLabelAt <$> payers]
+    labelsOfPayers = [label | rest < 0, Just label <- [contactLabelAt =<< payingContact]]
     labelsOfOwnAddresses =
       [ label
         | not paysOthers,

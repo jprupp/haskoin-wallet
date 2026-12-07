@@ -464,6 +464,20 @@ spec = do
       firstLines [(mainPlace, ListedTx (fromEmployer fromTwoAddresses "") (Just 50000))]
         `shouldBe` ["2023-11-14 * (00000000) Employer"]
 
+    -- The contact at 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ put in 40000 and has
+    -- no label. The employer put in 11000.
+    it "is the label of the contact that has one, and comes with that contact, when a contact that put in more has no label" $ do
+      let unnamedClient = Contact "1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ" "" [] seenTime
+          info = fromEmployer fromTwoAddresses ""
+          row = ListedTx info {txInfoContacts = Map.insert (otherAddr 1) unnamedClient (txInfoContacts info)} (Just 50000)
+      [take 1 entry <> drop 5 entry | entry <- txEntries (cetJournal [(mainPlace, row)])]
+        `shouldBe` [ [ "2023-11-14 * (00000000) Employer",
+                       "    Income:Unknown                -0.00050000 BTC",
+                       "    ; address: 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU",
+                       "    ; contact: Employer"
+                     ]
+                   ]
+
     it "says payment received when the contact the payment came from has no label" $ do
       let unnamed = (txOnChain paymentSummary 1 (Store.BlockRef 800000 1) 3 False "") {txInfoContacts = Map.fromList [(otherAddr 0, employer {contactLabel = ""})]}
       firstLines [(mainPlace, ListedTx unnamed (Just 50000))] `shouldBe` ["2023-11-14 * (00000000) Payment received"]
@@ -477,14 +491,13 @@ spec = do
                      ]
                    ]
 
-    -- The employer put in 11000, and the contact Client 40000
-    it "comes with each contact a payment received came from below that posting, the one that put in the most first" $
+    -- The employer put in 11000, and the contact Client 40000. ledger
+    -- keeps one contact of a posting, the last one written.
+    it "comes with the contact that put in the most alone below that posting, when a payment received came from two contacts" $
       drop 5 <$> txEntries (cetJournal [(mainPlace, ListedTx (withClient (fromEmployer fromTwoAddresses "")) (Just 50000))])
         `shouldBe` [ [ "    Income:Unknown                -0.00050000 BTC",
                        "    ; address: 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ",
-                       "    ; contact: Client",
-                       "    ; address: 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU",
-                       "    ; contact: Employer"
+                       "    ; contact: Client"
                      ]
                    ]
 

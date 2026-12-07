@@ -10104,7 +10104,7 @@ money came from and where it went.
 | Account | What is posted to it |
 |---|---|
 | `Assets:hw:wallet0:portfolio0` | What the portfolio gains or loses, fee included. The name is made of the indexes of the wallet and of the portfolio, which never change, so the account keeps its name |
-| `Income:Unknown` | What comes from others, when no tag says where from. `hw` cannot tell a salary from a refund. Each contact among the addresses it came from is below the posting, with its address and its label. The other addresses it came from are left out: they are the coins of the sender |
+| `Income:Unknown` | What comes from others, when no tag says where from. `hw` cannot tell a salary from a refund. The contact it came from is below the posting, with its address and its label. When it came from several contacts, that is the one that put in the most: ledger keeps one contact of a posting. The other addresses it came from are left out: they are the coins of the sender |
 | `Expenses:Unknown` | What goes to others, when no tag says what it is for. Each address paid has a posting. The address is below the posting, with the label of its contact when the address book has it |
 | `Expenses:Fees:Mining` | The fee of a transaction the wallet made |
 | An account of yours, such as `Expenses:Housing:Rent` | What a payment with a tag pays or receives, once you give the tag that account |
