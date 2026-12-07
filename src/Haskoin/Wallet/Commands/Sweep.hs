@@ -32,7 +32,7 @@ import Haskoin.Wallet.Cli.PrettyPrinter.Sweep (sweepDoc, sweepDustReportDoc)
 import Haskoin.Wallet.Cli.Prompt
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Answer (seenFromPlace, txAnswer)
-import Haskoin.Wallet.Commands.Payment (chooseFeeRate, coinsWithDust, confirmFeeRate, dustOptions, storePrepared, withLabel)
+import Haskoin.Wallet.Commands.Payment (chooseFeeRate, coinsWithDust, confirmFeeRate, dustOptions, namingContactLabel, storePrepared, withLabel)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
 import Haskoin.Wallet.Commands.Scope (poolAmong, shownAmong)
 import Haskoin.Wallet.Commands.Send (Agreement (..), sendJustSigned, sendTxRead)
@@ -182,7 +182,7 @@ sweepPlace cfg opts = do
       -- A destination that reads on no network is a typo, of an address
       -- of the wallet perhaps: said here, before a --network and an
       -- --output are asked for a sweep that was never meant to leave it
-      when (isNothing opts.network) $ liftEither (mapM_ (checkAddressReads allNets) opts.sweepTo)
+      when (isNothing opts.network) . namingContactLabel opts.sweepTo $ liftEither (mapM_ (checkAddressReads allNets) opts.sweepTo)
       net <-
         liftMaybe
           "Give the --network of a sweep that pays no portfolio of the wallet: the default-network of the configuration file does not apply to it"
@@ -251,7 +251,7 @@ buildSweep cfg store choice opts keySource net poolM = do
   unit <- liftEither (paymentUnit net choice)
   typed <- liftEither $ mapM sweptAddress opts.sweepFrom
   listed <- maybe (return []) addressesOfFile opts.addressFile
-  sweepTo <- liftEither $ readRecipients net unit opts.sweepTo
+  sweepTo <- namingContactLabel opts.sweepTo . liftEither $ readRecipients net unit opts.sweepTo
   liftEither $ checkSharing sweepTo
   liftEither $ checkPaidOnce net opts.repeatAddress sweepTo
   refuseOwnAddresses net (typed <> listed)

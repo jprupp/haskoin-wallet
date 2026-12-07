@@ -18,6 +18,7 @@ spec = do
   paymentSpec
   legacyFormSpec
   addressSpec
+  labelSpec
   repeatSpec
   shareSpec
 
@@ -189,6 +190,40 @@ addressSpec =
     it "is none when the text has no address" $ do
       recipientAddress btc "nonsense" `shouldBe` Nothing
       recipientAddress btc "nonsense:0.001" `shouldBe` Nothing
+
+-- The address book has two labels, "Landlord" and "Rent: flat"
+labelSpec :: Spec
+labelSpec =
+  describe "A recipient typed as the label of a contact" $ do
+    let labels = ["Landlord", "Rent: flat"]
+
+    it "is found before its amount" $
+      recipientByLabel labels ["Landlord:0.001"] `shouldBe` Just "Landlord"
+
+    it "is found without an amount, as sendall takes a recipient" $
+      recipientByLabel labels ["Landlord"] `shouldBe` Just "Landlord"
+
+    it "is found whatever the case of its letters, and named as it was typed" $
+      recipientByLabel labels ["LANDlord:0.001"] `shouldBe` Just "LANDlord"
+
+    it "is found when the label has a colon of its own: the amount is after the last colon" $
+      recipientByLabel labels ["Rent: flat:0.001"] `shouldBe` Just "Rent: flat"
+
+    it "is the first one, among recipients that are addresses" $
+      recipientByLabel labels ["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU:0.001", "Rent: flat:0.002", "Landlord:0.003"] `shouldBe` Just "Rent: flat"
+
+    it "is none for a word that is the label of no contact" $
+      recipientByLabel labels ["Nobody:0.001"] `shouldBe` Nothing
+
+    it "is none for the start of a label" $
+      recipientByLabel labels ["Land:0.001"] `shouldBe` Nothing
+
+    -- A contact may have an address as its label
+    it "is none for an address, which a payment takes" $
+      recipientByLabel ["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU"] ["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU:0.001"] `shouldBe` Nothing
+
+    it "is refused with what it is, and where its address is listed" $
+      labelNotAddress "Landlord" `shouldBe` "Landlord is the label of a contact, and a payment takes an address: hw contacts lists it"
 
 -- Coins of 80000 satoshis in all, with a dust limit of 546
 shareSpec :: Spec

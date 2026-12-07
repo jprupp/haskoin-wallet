@@ -12,6 +12,7 @@ module Haskoin.Wallet.Database.ContactSpec (spec) where
 import Control.Monad.Except (ExceptT, runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans (lift)
+import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import Haskoin
@@ -342,6 +343,13 @@ shellSpec =
         added btc alice "Alice"
         lift $ contactsLabelled btc "ali" `dbShouldBe` [alice]
         lift $ contactsLabelled btc "LAND" `dbShouldBe` [landlord]
+
+    it "give their labels over every network, but a contact without a label" $
+      inDatabaseE $ do
+        added btc landlord "Landlord"
+        added btc alice ""
+        added bch cashAddr "Bob"
+        lift $ (sort <$> contactLabels) `dbShouldBe` ["Bob", "Landlord"]
 
     it "are none by label for an empty word, which starts every label" $
       inDatabaseE $ do

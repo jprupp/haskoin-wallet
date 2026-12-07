@@ -2044,8 +2044,10 @@ command that changes it, as [Automatic backups](#automatic-backups) says.
 >   payee gave you, over a channel you trust. After that, the label vouches
 >   for the address each time you pay it.
 > - **A payment takes an address, never a label.** `hw send Landlord:0.001` is
->   refused. Two contacts may share a label, and a command line must say
->   exactly where the funds go. The Tab key writes the address for you.
+>   refused: `hw` answers that `Landlord` is the label of a contact, and that
+>   `hw contacts` lists its address. Two contacts may share a label, and a
+>   command line must say exactly where the funds go. The Tab key writes the
+>   address for you.
 > - **Each computer has its own address book.** A transaction file carries no
 >   contact. On an offline computer, [`show FILE`](#hw-show) and `signtx`
 >   underline the addresses of the address book of that computer. Copy the

@@ -33,6 +33,7 @@ module Haskoin.Wallet.Commands.Payment
     prepareSendAll,
     dustOptions,
     coinsWithDust,
+    namingContactLabel,
   )
 where
 
@@ -68,6 +69,7 @@ import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.BestBlock (BestBlock (..), getBest)
 import Haskoin.Wallet.Database.Coin
+import Haskoin.Wallet.Database.Contact (contactLabels)
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
@@ -83,7 +85,7 @@ import Haskoin.Wallet.Tx.Dust (DustReport (dustCoins), SizedCoin (coin), dustQue
 import Haskoin.Wallet.Tx.FeeRates
 import Haskoin.Wallet.Tx.LockTime (isStale, lockTimeFor)
 import Haskoin.Wallet.Tx.Mixing (SpentGroup (..), joinsOutsideTags, spentGroups)
-import Haskoin.Wallet.Tx.Recipient (Share, checkChangeApart, checkPaidOnce, checkSharing, isNotCovered, readPayments, readRecipients)
+import Haskoin.Wallet.Tx.Recipient (Share, checkChangeApart, checkPaidOnce, checkSharing, isNotCovered, labelNotAddress, readPayments, readRecipients, recipientByLabel)
 import Haskoin.Wallet.Tx.SendAll (buildSendAllSignData, noCoinsToSend, sendAllDustReport, walletSized)
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Size (checkFeeRate, highFeeRate)
@@ -489,6 +491,17 @@ onChosenNetwork cfg netM controlled net refusal
       refusal <> ". The payment is on " <> net.name <> ", the network of the coins, addresses or tags given"
   | otherwise = refusal
 
+-- | Read the recipients typed, and when they are refused and one of them
+-- is the label of a contact, say that instead: the reading called the
+-- label an address that is not valid
+-- ('Haskoin.Wallet.Tx.Recipient.recipientByLabel'). The address book is
+-- read after a refusal alone, so a payment that reads costs no query.
+namingContactLabel :: [Text] -> ExceptT String (DB IO) a -> ExceptT String (DB IO) a
+namingContactLabel typed reading =
+  reading `catchError` \refusal -> do
+    labels <- lift contactLabels
+    throwError (maybe refusal labelNotAddress (recipientByLabel labels typed))
+
 -- | Refuse the tags of --spend-from-tag whose coins --coin-type all
 -- left out, when no address chosen holds a coin. The user knows that the
 -- tags have coins, and read "The addresses chosen [...] hold no coins" as
@@ -630,7 +643,7 @@ preparePayment cfg storeOn choice opts = do
         (Nothing, NamedByPath {}) -> throwError (refused <> "it has none at " <> addressNamedText named)
   -- Before the transaction is built, not after
   for_ opts.output checkFileToWrite
-  recipients <- withExceptT (onChosenNetwork cfg opts.network controlled net) . liftEither $ readPayments net unit opts.recipients
+  recipients <- namingContactLabel opts.recipients . withExceptT (onChosenNetwork cfg opts.network controlled net) . liftEither $ readPayments net unit opts.recipients
   liftEither $ checkPaidOnce net opts.repeatAddress recipients
   heightM <- lockTimeHeight opts.yes net
   feeByte <- chooseFeeRate cfg net (storeOn net) 1 opts.feeRate
@@ -821,7 +834,7 @@ prepareSendAll cfg storeOn choice opts = do
   for_ opts.coinType $ liftEither . checkKindOnNetwork net
   -- Before the transaction is built, not after
   for_ opts.output checkFileToWrite
-  recipients <- withExceptT (onChosenNetwork cfg opts.network controlled net) . liftEither $ readRecipients net unit opts.recipients
+  recipients <- namingContactLabel opts.recipients . withExceptT (onChosenNetwork cfg opts.network controlled net) . liftEither $ readRecipients net unit opts.recipients
   liftEither $ checkSharing recipients
   liftEither $ checkPaidOnce net opts.repeatAddress recipients
   when (controlled && isJust opts.dustCoins) $

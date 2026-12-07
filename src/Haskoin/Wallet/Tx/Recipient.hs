@@ -31,6 +31,8 @@ module Haskoin.Wallet.Tx.Recipient
     readPayment,
     recipientAddress,
     checkAddressReads,
+    recipientByLabel,
+    labelNotAddress,
     checkPaidOnce,
     checkChangeApart,
     checkSharing,
@@ -43,7 +45,7 @@ import Control.Applicative ((<|>))
 import Control.Monad (forM_, guard, unless, when)
 import Data.List (isPrefixOf, mapAccumL, nub)
 import Data.List.NonEmpty (nonEmpty)
-import Data.Maybe (isJust, mapMaybe)
+import Data.Maybe (isJust, listToMaybe, mapMaybe)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -144,6 +146,38 @@ checkAddressReads :: [Network] -> Text -> Either String ()
 checkAddressReads networks typed =
   unless (any (\net -> isJust (recipientAddress net typed)) networks) $
     Left (notAnAddress (maybe typed fst (withAmount typed)) "any network")
+
+-- | The first recipient typed that names a contact by its label, where a
+-- payment takes an address, as the user typed it. The labels are those
+-- of the address book.
+--
+-- A user who keeps an address book types the name first, as in @hw send
+-- Landlord:0.001@, and was told that the address Landlord is not valid:
+-- the name read as a damaged address, and nothing led to the address
+-- book. This is no guess about the word: it is a label of the address
+-- book, whatever the case of its letters, or it is not. A recipient that
+-- reads as an address on some network is never taken for a label, though
+-- a contact may have that label.
+--
+-- hw does not pay the contact: two contacts may share a label, and a
+-- command line must say exactly where the funds go.
+recipientByLabel :: [Text] -> [Text] -> Maybe Text
+recipientByLabel labels typed =
+  listToMaybe
+    [ word
+      | recipient <- typed,
+        not (any (\net -> isJust (recipientAddress net recipient)) allNets),
+        -- A label alone, or a label before its amount
+        word <- recipient : [beforeAmount | Just (beforeAmount, _) <- [splitAtLastColon recipient]],
+        Text.toCaseFold word `Set.member` known
+    ]
+  where
+    known = Set.fromList (Text.toCaseFold <$> labels)
+
+-- | The refusal of a recipient that is the label of a contact
+-- ('recipientByLabel'), with where the user finds its address
+labelNotAddress :: Text -> String
+labelNotAddress label = Text.unpack label <> " is the label of a contact, and a payment takes an address: hw contacts lists it"
 
 -- | The address of a recipient as typed, whether its amount reads or not:
 -- preparesweep looks for the account it pays with it, before it knows the

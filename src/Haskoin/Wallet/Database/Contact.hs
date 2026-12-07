@@ -76,6 +76,7 @@ module Haskoin.Wallet.Database.Contact
     -- * For the shell
     contactsStarting,
     contactsLabelled,
+    contactLabels,
   )
 where
 
@@ -339,6 +340,14 @@ contactsStarting net start atMost = do
       "select address from d_b_contact where network = ? and substr(address, instr(address, ':') + 1, ?) = ? order by address limit ?"
       [P.toPersistValue (networkKey net), P.toPersistValue (Text.length start), P.toPersistValue start, P.toPersistValue (rowLimit atMost :: Int)]
   return (unSingle <$> rows)
+
+-- | The labels of the contacts of every network, but the empty ones: what
+-- tells a recipient typed as the label of a contact
+-- ('Haskoin.Wallet.Tx.Recipient.recipientByLabel').
+contactLabels :: (MonadUnliftIO m) => DB m [Text]
+contactLabels = do
+  rows <- P.selectList [DBContactLabel P.!=. ""] []
+  return [dBContactLabel row | P.Entity _ row <- rows]
 
 -- | The addresses of the contacts of a network whose label starts with
 -- the text, capital and small letters alike, in the order contacts

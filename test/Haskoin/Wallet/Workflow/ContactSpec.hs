@@ -48,6 +48,7 @@ spec = do
   listingSpec
   heldSpec
   transactionSpec
+  labelRecipientSpec
   completionSpec
   walletFileSpec
   sheetSpec
@@ -894,6 +895,69 @@ transactionSpec =
         _ <- paymentSigned home
         run <- hwOnScreen [] home ["pendingtxs", "--no-pager"]
         runOut run `shouldSatisfy` (not . Text.isInfixOf "\ESC[0;4m")
+
+-- | A user who keeps an address book types the name first: a payment
+-- takes an address, and the refusal says what the word is
+labelRecipientSpec :: Spec
+labelRecipientSpec =
+  describe "The label of a contact given as a recipient" $ do
+    let refusal = "Landlord is the label of a contact, and a payment takes an address: hw contacts lists it"
+        -- A wallet with a coin of 50000, and the contact Landlord at
+        -- 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ
+        withLandlord test = withChain paidChain $ \home _ -> do
+          synced home
+          _ <- answer home ["newcontact", textOf (otherAddr 1), "Landlord"] []
+          test home
+
+    it "is refused by send, which says that it is the label of a contact and where the address is listed" $
+      withLandlord $ \home ->
+        (errorOf <$> hwJson home ["send", "Landlord:0.0002", "--fee-rate", "10"] []) `shouldReturn` Right refusal
+
+    it "is refused the same way by preparetx" $
+      withLandlord $ \home ->
+        (errorOf <$> hwJson home ["preparetx", "Landlord:0.0002", "--fee-rate", "10"] []) `shouldReturn` Right refusal
+
+    it "is refused the same way by sendall, which takes it without an amount" $
+      withLandlord $ \home ->
+        (errorOf <$> hwJson home ["sendall", "Landlord", "--fee-rate", "10"] []) `shouldReturn` Right refusal
+
+    it "is refused the same way by preparesendall" $
+      withLandlord $ \home ->
+        (errorOf <$> hwJson home ["preparesendall", "Landlord", "--fee-rate", "10"] []) `shouldReturn` Right refusal
+
+    it "is refused the same way as the --sweep-to of preparesweep, before the keys are typed" $
+      withLandlord $ \home -> do
+        run <- hw home ["preparesweep", "--key-file", "-", "--sweep-to", "Landlord", "--network", "btc", "--output", home </> "sweep.json", "--fee-rate", "10"] []
+        run `shouldSatisfy` printedSentence ("Error: " <> refusal)
+        runErr run `shouldNotSatisfy` Text.isInfixOf "Private keys"
+
+    it "is refused the same way as the --sweep-to of a preparesweep without a --network" $
+      withLandlord $ \home ->
+        (errorOf <$> hwJson home ["preparesweep", "--key-file", "-", "--sweep-to", "Landlord", "--fee-rate", "10"] []) `shouldReturn` Right refusal
+
+    it "is refused the same way as the --sweep-to of sweep" $
+      withLandlord $ \home ->
+        (errorOf <$> hwJson home ["sweep", "--key-file", "-", "--sweep-to", "Landlord", "--network", "btc", "--fee-rate", "10"] []) `shouldReturn` Right refusal
+
+    it "is named whole when it has several words" $
+      withLandlord $ \home -> do
+        _ <- answer home ["newcontact", textOf (otherAddr 2), "Landlord both"] []
+        (errorOf <$> hwJson home ["send", "Landlord both:0.0002", "--fee-rate", "10"] [])
+          `shouldReturn` Right "Landlord both is the label of a contact, and a payment takes an address: hw contacts lists it"
+
+    it "is on the screen as an error, on its two lines" $
+      withLandlord $ \home -> do
+        run <- hw home ["send", "Landlord:0.0002", "--fee-rate", "10"] []
+        (runExit run, Text.lines (runOut run))
+          `shouldBe` ( ExitFailure 1,
+                       [ "Error: Landlord is the label of a contact, and a payment takes an address: hw",
+                         "contacts lists it"
+                       ]
+                     )
+
+    it "leaves the refusal of a word that is the label of no contact as it was" $
+      withLandlord $ \home ->
+        (errorOf <$> hwJson home ["send", "Nobody:0.0002", "--fee-rate", "10"] []) `shouldReturn` Right "The address Nobody is not valid on btc"
 
 completionSpec :: Spec
 completionSpec =

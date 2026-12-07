@@ -11,6 +11,14 @@ contacts of a transaction are in `claude-notes/transaction-view.md`.
   address book. Only `deletecontact` (`contactNamed`) reaches a contact whose
   address a wallet holds.
 
+## A label where a payment takes an address
+
+- `namingContactLabel` (`Commands/Payment.hs`) wraps each reading of the
+  recipients of a payment or of a sweep: after a refusal, it says that a
+  recipient is the label of a contact (`recipientByLabel`, `Tx/Recipient.hs`).
+  A new command that pays wraps its reading too. `label`, `tag`, `untag` and
+  `show` given a label keep their refusal, by a ruling.
+
 ## The form of the address of a new contact
 
 - `newcontact` and a contact record of `importwallet` read the address with
