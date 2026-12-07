@@ -1870,6 +1870,30 @@ pagerSpec =
         _ <- answer home ["receive"] []
         (fst <$> paged home ["addresses"]) `shouldReturn` "FRX"
 
+    -- less reads LESS from left to right: the options of the user come
+    -- after those of hw, so the user's win where both set the same thing
+    it "gives less its options in front of those the user set in LESS, which still apply" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        environment <- pagerOfTests home
+        _ <- hwOnScreen (("LESS", "-i") : environment) home ["addresses", "--tabular"]
+        (fst <$> kept home) `shouldReturn` "FRXS -i"
+
+    it "keeps the header of a table on the screen when the user set LESS" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        environment <- pagerOfTests home
+        _ <- hwOnScreen (("LESS", "-M") : environment) home ["portfolios", "--tabular"]
+        (fst <$> kept home) `shouldReturn` "FRXS --header=2 -M"
+
+    it "gives less its own options alone when the LESS of the user is empty" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        environment <- pagerOfTests home
+        _ <- hwOnScreen (("LESS", "") : environment) home ["portfolios", "--tabular"]
+        (fst <$> kept home) `shouldReturn` "FRXS --header=2"
+
     -- An earlier build made the database: its pending transactions lack
     -- a column, so pendingtxs fails before its first row. The pager cuts
     -- a long line at the edge of the screen, which no error must be. The
@@ -2008,6 +2032,12 @@ helpPagerSpec =
     it "has its lines wrapped by the pager rather than cut" $
       withHome $ \home ->
         (fst <$> paged home ["unlockcoin", "--help"]) `shouldReturn` "FRX"
+
+    it "gives less its options in front of those the user set in LESS" $
+      withHome $ \home -> do
+        environment <- pagerOfTests home
+        _ <- hwOnScreen (("LESS", "-i") : environment) home ["unlockcoin", "--help"]
+        (fst <$> kept home) `shouldReturn` "FRX -i"
 
     -- The pager of the tests would keep the help in a file of the home
     it "is printed as it is with --no-pager, through no pager" $

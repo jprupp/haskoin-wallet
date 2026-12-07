@@ -1336,9 +1336,14 @@ With `less` 608 or later, a table taller than the screen keeps its title and
 its header at the top while its rows scroll. Two kinds of table do not. A
 listing of several sections, such as `hw txs` without `--network`, has a title
 and a header in each section. A table that `--tag` or `--untagged` filters
-starts with the line that says which rows it shows. `hw` sets the
-options of `less` in the environment variable `LESS`. When you set `LESS`
-yourself, `hw` leaves it as it is.
+starts with the line that says which rows it shows.
+
+`hw` sets the options of `less` in the environment variable `LESS`: `FRX`
+for every view, `S` for a table, and `--header` for a tall table. When you
+set `LESS` yourself, `hw` writes its options in front of yours. So your
+options still apply, and the colours show even when your `LESS` has no `R`.
+`less` reads `LESS` from left to right, so an option that you turn off wins
+over the same option of `hw`: with `-+S` in your `LESS`, a long row wraps.
 
 **Paths.** Every view writes the path of an address with the type of its
 account in front, such as `bip84/0/0`. The path inside the account, `/0/0`, is

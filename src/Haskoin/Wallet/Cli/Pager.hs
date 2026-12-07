@@ -6,7 +6,8 @@
 -- file has no key for it: a user who wants another pager for hw alone
 -- sets HW_PAGER where the shell starts. less quits by itself when the listing fits on the screen,
 -- shows the colours and leaves the listing on the screen when it quits
--- (-F, -R and -X), unless LESS is set to something else. It keeps each
+-- (-F, -R and -X). The options of a LESS that the user set come after
+-- those of hw, and still apply ('lessWith'). It keeps each
 -- row of a table on one line of the screen (-S), and a table of one
 -- section taller than the screen also keeps its title and its header on
 -- the screen. The lines of the other views wrap: hw laid
@@ -40,6 +41,7 @@ module Haskoin.Wallet.Cli.Pager
   ( Paged (..),
     Shown (..),
     lessOptions,
+    lessWith,
     pagedBeforeQuestion,
     showBeforeQuestion,
     pagerCommand,
@@ -54,7 +56,7 @@ where
 import Control.Applicative ((<|>))
 import Control.Exception (IOException, catch, finally, throwIO, try)
 import Control.Monad (void)
-import Data.Char (isDigit)
+import Data.Char (isDigit, isSpace)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Maybe (fromMaybe)
 import GHC.IO.Exception (IOErrorType (ResourceVanished))
@@ -225,8 +227,7 @@ pipedThrough paged command shownOf width output action = do
   action write `finally` (mapM_ stopPager =<< readIORef started)
 
 -- | Start the pager command, which the shell runs, with the options of
--- less for what the listing shows. LESS, when the user set it, stays as it
--- is, for a table too.
+-- less for what the listing shows, in LESS ('lessWith').
 --
 -- The pager prints on the stream given, the one hw would print on
 -- without it. A pager prints on its stdout, which it gets from hw. For a
@@ -237,16 +238,12 @@ startPager :: Paged -> String -> Shown -> IO Running
 startPager paged command shown = do
   let stream = pagedOn paged
   environment <- securedFor paged <$> getEnvironment
-  withLess <-
-    if any ((== "LESS") . fst) environment
-      then return environment
-      else do
-        -- Only a tall table asks, and only less: --header depends on its
-        -- version
-        version <- case shown of
-          TallTable _ -> lessVersion command
-          _ -> return Nothing
-        return (("LESS", lessOptions shown version) : environment)
+  -- Only a tall table asks, and only less: --header depends on its
+  -- version
+  version <- case shown of
+    TallTable _ -> lessVersion command
+    _ -> return Nothing
+  let withLess = ("LESS", lessWith (lookup "LESS" environment) (lessOptions shown version)) : filter ((/= "LESS") . fst) environment
   let pagerOutput = if stream == stdout then Inherit else UseHandle stream
   (inputM, _, _, pager) <- createProcess (shell command) {std_in = CreatePipe, std_out = pagerOutput, env = Just withLess}
   input <- maybe (ioError (userError "The pager has no input")) return inputM
@@ -267,6 +264,22 @@ stopPager (Running input pager previous) = do
   hClose input `catch` \(_ :: IOException) -> return ()
   _ <- waitForProcess pager
   void (installHandler sigINT previous Nothing)
+
+-- | What hw sets LESS to: the options of the user, if LESS is set, after
+-- those of hw given second. less reads LESS from left to right, so every
+-- option of the user still applies, and one that the user turns off, as
+-- -+S does, wins over the same option of hw.
+--
+-- hw once left a LESS of the user as it was, as git does. A LESS without
+-- R, such as -i for a search that ignores case, then showed every colour
+-- as its escape code, and one without F kept a listing of four lines on
+-- the screen until q. The options go in LESS and not on the command line
+-- of the pager: the pager may be another program than less, which would
+-- refuse them.
+lessWith :: Maybe String -> String -> String
+lessWith user own = case user of
+  Just options | not (all isSpace options) -> own <> " " <> options
+  _ -> own
 
 -- | The options hw gives less in LESS, given the version of less if
 -- known. The first three are those git gives it: quit when the listing
