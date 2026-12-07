@@ -2813,7 +2813,8 @@ hw newportfolio --existing --match          # the same, and never a new wallet
 | `--show-master-key` | Also prints the master private key of the new wallet, which a script gives in place of the mnemonic and the passphrase. |
 
 **A new mnemonic.** Without `--existing`, `newportfolio` makes a mnemonic from
-the entropy of the operating system. It first asks for a passphrase, and asks
+the entropy of the operating system. It says so first, since the system may
+take a moment to gather that entropy. It then asks for a passphrase, and asks
 twice to catch a typo. Leave it empty if you want none. It then shows the
 mnemonic, once, and creates the wallet with its `portfolio0`. A new mnemonic
 is a new wallet, which takes the lowest free index. In a new database, that is
@@ -2821,6 +2822,9 @@ is a new wallet, which takes the lowest free index. In a new database, that is
 
 ```console
 $ hw newportfolio
+Reading the entropy of the system, which can take a moment while the system
+gathers it
+Passphrase for the new wallet, or nothing for none:
 Mnemonic of 12 words, from /dev/random
    1. ...        2. ...        3. ...        4. ...
    5. ...        6. ...        7. ...        8. ...
@@ -2872,6 +2876,9 @@ backup gets a line of its own, under its number.
 
 ```console
 $ hw newportfolio --one-line
+Reading the entropy of the system, which can take a moment while the system
+gathers it
+Passphrase for the new wallet, or nothing for none:
 Mnemonic of 12 words, from /dev/random
 ... ... ... ... ... ... ... ... ... ... ... ...
 
@@ -2897,6 +2904,9 @@ same key.
 
 ```console
 $ hw newportfolio --show-master-key
+Reading the entropy of the system, which can take a moment while the system
+gathers it
+Passphrase for the new wallet, or nothing for none:
 Mnemonic of 12 words, from /dev/random
    1. ...        2. ...        3. ...        4. ...
    5. ...        6. ...        7. ...        8. ...

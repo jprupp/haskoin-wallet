@@ -323,7 +323,7 @@ readMnemonic typed
   | Just position <- elemIndex False (map (`Map.member` wordListMap) ws) =
       Left $ "Word " <> show (position + 1) <> " is not a word of the mnemonic list"
   | otherwise =
-      either (const $ Left "The words do not check out: one of them is mistyped") Right $
+      either (const $ Left "The words do not check out: one of them is mistyped, or they are out of order") Right $
         toMnemonic =<< fromMnemonic (Text.unwords ws)
   where
     ws = Text.words (Text.toLower typed)

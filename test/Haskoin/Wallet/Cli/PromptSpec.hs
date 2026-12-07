@@ -173,7 +173,12 @@ readingSpec =
 
     it "is refused when its words do not check out" $
       readMnemonic "slow senior nerve virus fabric now fringe clip marble interest analyst can"
-        `shouldBe` Left "The words do not check out: one of them is mistyped"
+        `shouldBe` Left "The words do not check out: one of them is mistyped, or they are out of order"
+
+    -- The first two words of the test mnemonic, one for the other
+    it "is refused when two of its words changed places" $
+      readMnemonic "senior snow nerve virus fabric now fringe clip marble interest analyst can"
+        `shouldBe` Left "The words do not check out: one of them is mistyped, or they are out of order"
 
     it "lets through a typo that keeps the checksum: only the account, or a second typing, tells" $
       readMnemonic typoWords `shouldBe` Right typoWords
@@ -218,7 +223,7 @@ mnemonicSpec =
     it "tells what is wrong with its words as for a mnemonic, when it has as many words as one" $
       answering ["slow senior nerve virus fabric now fringe clip marble interest analyst can", testWords] askSeedWords
         `shouldReturn` ( Right (MnemonicWords testWords),
-                         [mnemonicPrompt, "The words do not check out: one of them is mistyped", mnemonicPrompt],
+                         [mnemonicPrompt, "The words do not check out: one of them is mistyped, or they are out of order", mnemonicPrompt],
                          []
                        )
 

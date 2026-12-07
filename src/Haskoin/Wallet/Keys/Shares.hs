@@ -188,7 +188,7 @@ readShare :: Text -> Either String Share
 readShare typed
   | count < 20 || paddingBits > 8 = Left ("A share of a backup has 20 or 33 words, not " <> show count)
   | Just position <- elemIndex Nothing indices = Left ("Word " <> show (position + 1) <> " is not a word of the share list")
-  | not checked = Left "The words of the share do not check out: one of them is mistyped"
+  | not checked = Left "The words of the share do not check out: one of them is mistyped, or they are out of order"
   | otherwise = first ("This is not a share hw can read: " <>) (decodeShare (Text.unwords ws))
   where
     ws = Text.words (Text.toLower typed)

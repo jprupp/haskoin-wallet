@@ -292,7 +292,12 @@ readingSpec =
     -- "always" for "acid", the fourth word
     it "is refused when its words do not check out" $
       readShare "acid fawn academic always axis auction endless award answer random spew dryer again public civil unwrap scandal pleasure extra member"
-        `shouldBe` Left "The words of the share do not check out: one of them is mistyped"
+        `shouldBe` Left "The words of the share do not check out: one of them is mistyped, or they are out of order"
+
+    -- "axis" and "auction", the fifth and sixth words, one for the other
+    it "is refused when two of its words changed places" $
+      readShare "acid fawn academic acid auction axis endless award answer random spew dryer again public civil unwrap scandal pleasure extra member"
+        `shouldBe` Left "The words of the share do not check out: one of them is mistyped, or they are out of order"
 
 {- The shares of a backup as they are typed -}
 
