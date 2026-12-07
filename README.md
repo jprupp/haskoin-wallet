@@ -10726,8 +10726,10 @@ gains confirmations.
 
 **The blocks.** A report names the blocks it rests on, on each network, by
 their height and their hash: the block the last sync reached, and the last
-block it counts. An account statement also names the last block before its
-period. A payment confirmation names the block of its transaction. The hash
+block with a transaction of your wallets that it counts. That block can be
+dated days before the date of the report: the blocks after it hold nothing of
+yours, and a note of the report says so. An account statement also names the
+last such block before its period. A payment confirmation names the block of its transaction. The hash
 lets a reader check the report against the chain. `hw` asks the server for
 the hashes it does not have. This is the only thing that a report asks of a
 server.

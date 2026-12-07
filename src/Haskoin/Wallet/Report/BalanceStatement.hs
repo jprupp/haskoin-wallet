@@ -600,7 +600,7 @@ statementReport prepared statement =
       [ GroupBlock (assetTitle (assetNetwork asset)) "",
         FactsBlock
           [ Fact "Last block of the sync" (maybe ["Not synchronised"] blockLines (assetSynced asset)),
-            Fact "Last block counted" (maybe ["None: the statement counts no transaction"] blockLines (assetLastBlock asset))
+            Fact "Last block with a transaction" (maybe ["None: the statement counts no transaction"] blockLines (assetLastBlock asset))
           ]
       ]
 
@@ -614,9 +614,9 @@ statementReport prepared statement =
                    <> " when the statement was prepared. A tag is a word the holder gave to an address, to group addresses. The wallets may hold more at other addresses, so a total is that of the addresses listed. A balance is what the confirmed transactions paid to an address, less what they spent from it.",
              case statementDate statement of
                AtEndOf _ _ ->
-                 "A transaction is counted when its block is dated on the statement date or before, on the clock of the computer that prepared the statement. A block may be dated before the block that precedes it. Every block up to the last one dated in time is therefore counted, so that the balances are a state the blockchain went through. The section Blockchain data names the last block counted."
+                 "A transaction is counted when its block is dated on the statement date or before, on the clock of the computer that prepared the statement. A block may be dated before the block that precedes it. Every block up to the last one dated in time is therefore counted, so that the balances are a state the blockchain went through. The section Blockchain data names the last of these blocks that holds a transaction of the wallets. The blocks after it, up to the statement date, hold none."
                AtPreparation ->
-                 "Every transaction confirmed in the blockchain data of the last synchronisation is counted. The section Blockchain data names the last block counted.",
+                 "Every transaction confirmed in the blockchain data of the last synchronisation is counted. The section Blockchain data names the last block that holds a transaction of the wallets. The blocks after it, up to the last synchronisation, hold none.",
              Text.unwords ("Transactions that were not confirmed are not counted." : mapMaybe (\asset -> leftOutSentence (assetNetwork asset) (assetUnconfirmed asset)) assets),
              "Amounts are in units of each asset, to eight decimal places. One unit is 100,000,000 satoshis."
                <> (if null valuation then " The statement gives no value in a currency." else ""),

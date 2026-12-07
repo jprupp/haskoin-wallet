@@ -854,7 +854,7 @@ accountStatementReport prepared statement =
         FactsBlock
           [ Fact "Last block of the sync" (maybe ["Not synchronised"] blockLines (activitySynced asset)),
             Fact "Last block before the period" (maybe ["None: no transaction came before the period"] blockLines (activityOpeningBlock asset)),
-            Fact "Last block counted" (maybe ["None: the statement counts no transaction"] blockLines (activityLastBlock asset))
+            Fact "Last block with a transaction" (maybe ["None: the statement counts no transaction"] blockLines (activityLastBlock asset))
           ]
       ]
 
@@ -909,4 +909,4 @@ accountStatementReport prepared statement =
       )
         <> " A block may be dated before the block that precedes it. Every block up to the last one dated in time is therefore counted, at each end of the period, "
         <> (if whole then "so that each balance is a state the blockchain went through. A transaction may for that reason" else "so a transaction may")
-        <> " be listed with a date just outside the period. The section Blockchain data names the last block before the period and the last block counted."
+        <> " be listed with a date just outside the period. The section Blockchain data names two blocks that hold a transaction of the wallets: the last one before the period, and the last one that the statement counts. The blocks after each of them, up to that end of the period, hold none."

@@ -17,7 +17,7 @@ import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Report.AccountStatement
 import Haskoin.Wallet.Report.Layout
-import Haskoin.Wallet.Report.Pdf (Mark (..))
+import Haskoin.Wallet.Report.Pdf (Font (..), Mark (..), textWidth)
 import Haskoin.Wallet.Report.Price (Price (..))
 import Haskoin.Wallet.Report.Statement
 import Haskoin.Wallet.Report.TestUtils
@@ -469,16 +469,27 @@ spec = do
 
     -- No transaction came before November, so no block is before the
     -- period. The payment made is the last one counted, in block 800001.
-    it "names on each network the block of the last sync, the last block before the period and the last block counted" $
+    it "names on each network the block of the last sync, the last block before the period and the last block with a transaction" $
       fmap (\report -> [(factName fact, factLines fact) | FactsBlock facts <- drop 1 (reportBlocks report), fact <- facts]) (reportOfNovember [spent, received])
         `shouldBe` Right
           [ ("Last block of the sync", ["Block 800002, dated 2 January 2024, 13:00", "Hash " <> hashOfBlock2]),
             ("Last block before the period", ["None: no transaction came before the period"]),
-            ("Last block counted", ["Block 800001, dated 14 November 2023, 23:13", "Hash not available: the server did not give it"]),
+            ("Last block with a transaction", ["Block 800001, dated 14 November 2023, 23:13", "Hash not available: the server did not give it"]),
             ("Last block of the sync", ["Block 800002, dated 2 January 2024, 13:00", "Hash " <> hashOfBlock2]),
             ("Last block before the period", ["None: no transaction came before the period"]),
-            ("Last block counted", ["None: the statement counts no transaction"])
+            ("Last block with a transaction", ["None: the statement counts no transaction"])
           ]
+
+    -- The value of a fact starts 118 points to the right of its name
+    it "gives every fact a name that ends before its value starts" $
+      fmap (\report -> [factName fact | FactsBlock facts <- reportBlocks report, fact <- facts, textWidth Regular bodySize 0 (factName fact) >= 118]) (reportOfNovember [spent, received])
+        `shouldBe` Right []
+
+    -- A reader who sees a block dated weeks before the period must not
+    -- take it for the block where the opening balance stops
+    it "says that the two blocks it names hold a transaction of the wallets, and that the blocks after each hold none" $
+      fmap (any (Text.isSuffixOf "The section Blockchain data names two blocks that hold a transaction of the wallets: the last one before the period, and the last one that the statement counts. The blocks after each of them, up to that end of the period, hold none.") . notesOf) (reportOfNovember [spent, received])
+        `shouldBe` Right True
 
     it "says first who prepared it, that the wallets are self-custody wallets, and what it covers" $
       fmap (take 3 . notesOf) (reportOfNovember [spent, received])

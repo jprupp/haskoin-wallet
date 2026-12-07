@@ -17,7 +17,7 @@ import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Export.AddressSelection (AddressSelection (..))
 import Haskoin.Wallet.Database.Tag (TagFilter (..))
 import Haskoin.Wallet.Report.BalanceStatement
-import Haskoin.Wallet.Report.Pdf (Mark (..))
+import Haskoin.Wallet.Report.Pdf (Font (..), Mark (..), textWidth)
 import Haskoin.Wallet.Report.Layout
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), WalletNaming (..))
 import Haskoin.Wallet.Database.TxInfo
@@ -430,16 +430,31 @@ spec = do
     -- The sync reached the block 800002, whose hash the database has.
     -- The payment is in the block 800000, dated 23:13 on 14 Nov 2023 in
     -- Central Europe, whose hash nobody gave. Nothing counts on bch.
-    it "names the block of the last sync and the last block counted on each network, with their dates and hashes" $
+    it "names the block of the last sync and the last block with a transaction on each network, with their dates and hashes" $
       fmap (drop 1 . (\report -> [[(factName fact, factLines fact) | fact <- facts] | FactsBlock facts <- reportBlocks report])) (reportOfYear [received])
         `shouldBe` Right
           [ [ ("Last block of the sync", ["Block 800002, dated 2 January 2024, 13:00", "Hash " <> hashOfBlock2]),
-              ("Last block counted", ["Block 800000, dated 14 November 2023, 23:13", "Hash not available: the server did not give it"])
+              ("Last block with a transaction", ["Block 800000, dated 14 November 2023, 23:13", "Hash not available: the server did not give it"])
             ],
             [ ("Last block of the sync", ["Block 800002, dated 2 January 2024, 13:00", "Hash " <> hashOfBlock2]),
-              ("Last block counted", ["None: the statement counts no transaction"])
+              ("Last block with a transaction", ["None: the statement counts no transaction"])
             ]
           ]
+
+    -- The value of a fact starts 118 points to the right of its name
+    it "gives every fact a name that ends before its value starts" $
+      fmap (\report -> [factName fact | FactsBlock facts <- reportBlocks report, fact <- facts, textWidth Regular bodySize 0 (factName fact) >= 118]) (reportOfYear [received])
+        `shouldBe` Right []
+
+    -- A reader who sees a block dated days before the statement date must
+    -- not take it for the block where the statement stops
+    it "says that the block it names is the last one with a transaction of the wallets, and that the later blocks hold none" $
+      fmap (any (Text.isSuffixOf "The section Blockchain data names the last of these blocks that holds a transaction of the wallets. The blocks after it, up to the statement date, hold none.") . notesOf) (reportOfYear [received])
+        `shouldBe` Right True
+
+    it "says the same of a statement of now, up to the last synchronisation" $
+      fmap (elem "Every transaction confirmed in the blockchain data of the last synchronisation is counted. The section Blockchain data names the last block that holds a transaction of the wallets. The blocks after it, up to the last synchronisation, hold none." . notesOf . statementReport preparedAt) (statementAt AtPreparation [savings [received]])
+        `shouldBe` Right True
 
     it "says first who prepared it, that the wallets are self-custody wallets, and what it covers" $
       fmap (take 3 . notesOf) (reportOfYear [received])
