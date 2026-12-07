@@ -466,6 +466,26 @@ blockSpec =
               NonEmpty.:| [("address1", "signature1", "one")]
           )
 
+    -- A signature covers the message of its block, and no other text of
+    -- the file that carries the block
+    it "tells that a text holds nothing outside the block that signmsg writes, blank lines aside" $
+      fmap (fmap snd) (signedMessageBlocksIn (Text.unlines ([""] <> helloSignedBlock "hello" <> ["", "  "])))
+        `shouldBe` Right (NonEmpty.singleton False)
+
+    it "tells that a text holds a line above its block" $
+      fmap (fmap snd) (signedMessageBlocksIn (Text.unlines ("I owe you 5 btc" : helloSignedBlock "hello")))
+        `shouldBe` Right (NonEmpty.singleton True)
+
+    it "tells that a text holds a line below its block" $
+      fmap (fmap snd) (signedMessageBlocksIn (Text.unlines (helloSignedBlock "hello" <> ["I owe you 5 btc"])))
+        `shouldBe` Right (NonEmpty.singleton True)
+
+    -- Read up to the last marker, the message holds the first block and
+    -- nothing is outside. Read up to the first one, the second block is.
+    it "tells, of a text with two blocks, that the first block alone leaves text outside it" $
+      fmap (fmap snd) (signedMessageBlocksIn (Text.unlines (helloSignedBlock "hello" <> helloSignedBlock "another message")))
+        `shouldBe` Right (False NonEmpty.:| [True])
+
     it "gives no block for a signature marker that no address and signature follow" $
       signedMessageBlocks
         (Text.unlines ["-----BEGIN BITCOIN SIGNED MESSAGE-----", "Line one", "-----BEGIN BITCOIN SIGNATURE-----", "Line three", "-----BEGIN BITCOIN SIGNATURE-----", addr, helloSignature, "-----END BITCOIN SIGNATURE-----"])

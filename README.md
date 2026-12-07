@@ -9643,6 +9643,37 @@ answers with the first one whose signature is valid. In place of the `--json`
 answer, `hw` also reads any JSON object that has `address`, `message` and
 `signature`.
 
+You did not type the message of such a file, so `hw` shows the message that
+it checked, above its answer. The answer is about that message, and about no
+other text of the file:
+
+```console
+$ hw verifymsg --signed-message-file signed.txt
+The message of the file signed.txt:
+hello
+
+The key of 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj signed this message
+```
+
+A file may hold more than the signed message: the lines of a mail above it, a
+sentence that somebody added, or a second signed message below it. The
+signature covers none of that, and `hw` says so before the message:
+
+```console
+$ hw verifymsg --signed-message-file signed.txt
+The file signed.txt holds text outside the signed message, which the signature
+does not cover.
+The message of the file signed.txt:
+hello
+
+The key of 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj signed this message
+```
+
+`hw` shows the message with the characters that a terminal would obey written
+out, as [`signmsg`](#hw-signmsg) does. The message and the sentence go to the
+error output, so the standard output still holds the one line of the answer.
+With `--json`, `hw` does not show the message, which the answer holds.
+
 `--message-file` reads the message as [`signmsg --message-file`](#hw-signmsg)
 does: the text of the file, without the line break that ends the file.
 
@@ -9662,6 +9693,9 @@ carriage returns too, and says so when the signature is valid that way:
 $ hw verifymsg --signed-message-file signed.txt
 The lines of the message end with carriage returns in this file, as Windows
 writes them. The signature is valid for the message without them.
+The message of the file signed.txt:
+hello
+
 The key of 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj signed this message
 ```
 

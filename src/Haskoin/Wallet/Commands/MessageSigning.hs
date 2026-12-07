@@ -12,6 +12,7 @@
 module Haskoin.Wallet.Commands.MessageSigning
   ( cmdSignMsg,
     cmdVerifyMsg,
+    showCheckedMessage,
   )
 where
 
@@ -29,6 +30,7 @@ import Data.Maybe (fromMaybe, isJust)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
+import qualified Data.Text.IO as Text
 import Haskoin
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Prompt
@@ -43,6 +45,7 @@ import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Keys (PoolPath (..), poolPathText, readingNetworks)
 import Haskoin.Wallet.Keys.MessageSigning
 import Haskoin.Wallet.Util
+import System.IO (hPutStrLn, stderr)
 
 -- | Sign a message with the key of an address of the wallet. The answer is
 -- the signed message, or the --output file its armored block went to.
@@ -168,12 +171,44 @@ cmdVerifyMsg _ opts =
       -- A copy from a mail or a chat adds white space around the two, and
       -- a mail breaks the line of a long signature, as the block of a
       -- --signed-message-file may (@signedMessageBlocks@)
-      Given address signature message -> NonEmpty.singleton . (Text.strip address,Text.filter (not . isSpace) signature,) <$> messageReadings message
+      Given address signature message -> NonEmpty.singleton . (,False) . (Text.strip address,Text.filter (not . isSpace) signature,) <$> messageReadings message
       InSignedMessageFile file -> signedMessageFromFile file
     checked <- liftEither $ signedAmong (checkedMessage opts.network <$> candidates)
     -- On stderr, to keep the --json answer clean
-    liftIO $ mapM_ warn $ verifyingNotes checked.readings checked.signed <> [note | Nothing <- [checked.signed], note <- signedMessageAsMessage opts.source checked.readings]
+    liftIO . mapM_ warn $
+      verifyingNotes checked.readings checked.signed
+        <> [note | Nothing <- [checked.signed], note <- signedMessageAsMessage opts.source checked.readings]
+        <> [textOutsideMessage file | checked.textOutside, InSignedMessageFile file <- [opts.source]]
     return $ ResponseVerifyMsg (fromMaybe (NonEmpty.head checked.readings) checked.signed) checked.signature checked.address (isJust checked.signed)
+
+-- | What verifymsg says when the file of a signed message holds text
+-- outside the block it checked
+-- ('Haskoin.Wallet.Keys.MessageSigning.signedMessageBlocksIn')
+textOutsideMessage :: FilePath -> String
+textOutsideMessage file = "The file " <> file <> " holds text outside the signed message, which the signature does not cover."
+
+-- | Show on the screen the message of a signed message file that
+-- verifymsg checked, before its answer, which says \"this message\":
+-- given the command and its answer, for any other command nothing.
+--
+-- The user typed a message given as an argument, and a --message-file
+-- is its message whole. The message of a signed message file is a part
+-- of the file that hw picked, between two marker lines, and the answer
+-- named the address alone: a sentence above the block read as signed,
+-- and so did the second of two blocks. hw now shows which text the
+-- answer is about.
+--
+-- It goes on stderr, as the notes of verifymsg do: the answer on stdout
+-- stays one line for a script. The caller shows nothing with --json,
+-- whose answer holds the message. The lines of the message are not
+-- wrapped, and what they hide is written out ('visibleLines'), since a
+-- terminal would obey it. An empty line ends the message.
+showCheckedMessage :: Command -> Response -> IO ()
+showCheckedMessage (CommandVerifyMsg VerifyMsg {source = InSignedMessageFile file}) (ResponseVerifyMsg message _ _ _) = do
+  warn ("The message of the file " <> file <> ":")
+  Text.hPutStrLn stderr (visibleLines message)
+  hPutStrLn stderr ""
+showCheckedMessage _ _ = return ()
 
 -- | A signed message that verifymsg checked: its address and its
 -- signature as read, the readings of its message, and the reading that
@@ -182,15 +217,18 @@ data CheckedMessage = CheckedMessage
   { address :: Text,
     signature :: Text,
     readings :: NonEmpty Text,
-    signed :: Maybe Text
+    signed :: Maybe Text,
+    -- | Whether its file holds text outside it
+    textOutside :: Bool
   }
 
 -- | Check a signed message as read: the reading of its message that the
 -- key of its address signed ('signedReading'), or why hw cannot check it
-checkedMessage :: Maybe Network -> (Text, Text, NonEmpty Text) -> Either String CheckedMessage
-checkedMessage netM (address, signature, readings) = do
+checkedMessage :: Maybe Network -> ((Text, Text, NonEmpty Text), Bool) -> Either String CheckedMessage
+checkedMessage netM ((address, signature, readings), textOutside) = do
   (net, addr) <- signerAddress netM address
-  CheckedMessage address signature readings <$> signedReading net addr signature readings
+  signed <- signedReading net addr signature readings
+  return (CheckedMessage address signature readings signed textOutside)
 
 -- | The answer for a file that may be read as several signed messages
 -- ('signedMessageBlocks'): the first one found signed. A signature that
@@ -255,9 +293,10 @@ signerAddress Nothing typed = case readingNetworks typed of
   [] -> Left (notAnAddress typed "any network")
 
 -- | The signed messages that the output of signmsg saved in a file may
--- hold, each with its address, its signature and the readings of its
--- message ('readSignedMessage'), or what is wrong with the file
-signedMessageFromFile :: FilePath -> ExceptT String IO (NonEmpty (Text, Text, NonEmpty Text))
+-- hold, each with its address, its signature, the readings of its
+-- message and whether the file holds text outside it
+-- ('readSignedMessage'), or what is wrong with the file
+signedMessageFromFile :: FilePath -> ExceptT String IO (NonEmpty ((Text, Text, NonEmpty Text), Bool))
 signedMessageFromFile file = do
   content <- liftEitherIO $ readTextFile file
   liftEither $ first (("The file " <> file <> " ") <>) (readSignedMessage content)

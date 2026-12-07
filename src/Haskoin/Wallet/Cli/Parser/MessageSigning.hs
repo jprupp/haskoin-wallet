@@ -176,6 +176,11 @@ follows the block, as a second block does, the signature is not valid for the
 message read that way: hw then checks the message that ends at each earlier
 signature marker, and answers with the first one whose signature is valid.
 
+You did not type the message of such a file, so hw shows the message it
+checked, above its answer. The answer is about that message alone. When the
+file holds other text above or below the signed message, hw says that the
+signature does not cover that text.
+
 A file saved on Windows, or by a mail program, may end each line with a
 carriage return that the signer did not write. When the signature is not
 valid for the message as the file has it, hw checks the message without these

@@ -19,6 +19,7 @@ import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Maybe (isNothing, maybeToList)
 import qualified Data.ByteString.Char8 as C8
 import GHC.IO.Encoding (setFileSystemEncoding, setLocaleEncoding, utf8)
+import Haskoin.Wallet.Commands.MessageSigning (showCheckedMessage)
 import Haskoin.Wallet.Commands (answerWalletNaming, commandListing, commandResponse, journalBeforeCommand, keptTagsOfListing, listingTagWidths, listingWalletNaming, refusedNetwork, runsOnDamagedDatabase)
 import Haskoin.Wallet.Config (Config (..), commandUnit, databaseFile, initConfig)
 import Haskoin.Wallet.Amounts (UnitChoice)
@@ -129,6 +130,7 @@ runCommand = do
         | json = jsonPrinter res
         | otherwise = do
             naming <- answerWalletNaming cfg res
+            showCheckedMessage cmd res
             prettyPrinter choice view naming (addressCodeOf cmd) (txShownOf cmd) (coinsListedOf cmd) (wordsLayoutOf cmd) res
             printNextSteps cmd res
   -- A --network the configuration hides is refused before the command

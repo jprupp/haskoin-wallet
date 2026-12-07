@@ -4851,6 +4851,91 @@ verifySpec =
         hwJson home ["verifymsg", "--signed-message-file", file] []
           `shouldReturn` ResponseVerifyMsg "hello" helloSignature (externalAddrsText !! 0) True
 
+    -- The user did not type the message of a file: hw shows the message
+    -- it checked, so that "this message" is no other text of the file.
+    -- hw runs in the home, and the file is named from there.
+    it "shows the message of a signed message file before its answer" $
+      withHome $ \home -> do
+        writeFile (home </> "signed.txt") (Text.unpack (Text.unlines (helloSignedBlock "hello")))
+        run <- hw home ["verifymsg", "--signed-message-file", "signed.txt"] []
+        (runErr run, runOut run)
+          `shouldBe` ( "The message of the file signed.txt:\nhello\n\n",
+                       "The key of 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj signed this message\n"
+                     )
+
+    -- The signature is that of "hello", and the message is "bye"
+    it "shows the message of a signed message file whose signature is not valid" $
+      withHome $ \home -> do
+        writeFile (home </> "signed.txt") (Text.unpack (Text.unlines (helloSignedBlock "bye")))
+        run <- hw home ["verifymsg", "--signed-message-file", "signed.txt"] []
+        (runErr run, runOut run)
+          `shouldBe` ( "The message of the file signed.txt:\nbye\n\n",
+                       "This is not a signature of this message by the key of 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\n"
+                     )
+
+    it "shows each line of a message of several lines" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        _ <- hw home ["signmsg", textOf (externalAddr 0), "two\nlines", "--output", "signed.txt"] seedOnce
+        run <- hw home ["verifymsg", "--signed-message-file", "signed.txt"] []
+        runErr run `shouldBe` "The message of the file signed.txt:\ntwo\nlines\n\n"
+
+    -- A terminal would obey the escape, and show another text than the
+    -- one that was signed
+    it "shows the message with what it hides written out" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        _ <- hw home ["signmsg", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "red text \ESC[2K\rhidden", "--output", "signed.txt"] seedOnce
+        run <- hw home ["verifymsg", "--signed-message-file", "signed.txt"] []
+        drop 1 (Text.lines (runErr run)) `shouldBe` ["red text \\x1b[2K\\rhidden", ""]
+
+    -- The answer in JSON holds the message
+    it "does not show the message beside an answer in JSON" $
+      withHome $ \home -> do
+        writeFile (home </> "signed.txt") (Text.unpack (Text.unlines (helloSignedBlock "hello")))
+        run <- hw home ["verifymsg", "--signed-message-file", "signed.txt", "--json"] []
+        (runErr run, runExit run) `shouldBe` ("", ExitSuccess)
+
+    it "shows the message of a file that holds the --json answer of signmsg" $
+      withHome $ \home -> do
+        writeFile (home </> "signed.json") ("{\"address\":\"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\",\"message\":\"hello\",\"signature\":\"" <> Text.unpack helloSignature <> "\"}")
+        run <- hw home ["verifymsg", "--signed-message-file", "signed.json"] []
+        (runErr run, runExit run) `shouldBe` ("The message of the file signed.json:\nhello\n\n", ExitSuccess)
+
+    -- The user typed the message, or named a file that is the message whole
+    it "does not show a message that was typed" $
+      withHome $ \home -> do
+        run <- hw home ["verifymsg", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", Text.unpack helloSignature, "hello"] []
+        (runErr run, runExit run) `shouldBe` ("", ExitSuccess)
+
+    -- A sentence above the block reads as if the signature covered it
+    it "says that the signature does not cover the text above the signed message" $
+      withHome $ \home -> do
+        writeFile (home </> "signed.txt") (Text.unpack (Text.unlines ("I owe you 5 btc" : helloSignedBlock "hello")))
+        run <- hw home ["verifymsg", "--signed-message-file", "signed.txt"] []
+        (runErr run, runExit run)
+          `shouldBe` ( "The file signed.txt holds text outside the signed message, which the signature\ndoes not cover.\nThe message of the file signed.txt:\nhello\n\n",
+                       ExitSuccess
+                     )
+
+    it "says that the signature does not cover the text below the signed message" $
+      withHome $ \home -> do
+        writeFile (home </> "signed.txt") (Text.unpack (Text.unlines (helloSignedBlock "hello" <> ["", "I owe you 5 btc"])))
+        run <- hw home ["verifymsg", "--signed-message-file", "signed.txt"] []
+        take 2 (Text.lines (runErr run))
+          `shouldBe` ["The file signed.txt holds text outside the signed message, which the signature", "does not cover."]
+
+    -- The second block is text that the signature of the first one does
+    -- not cover
+    it "says that the signature does not cover a second signed message of the file" $
+      withHome $ \home -> do
+        writeFile (home </> "two.txt") (Text.unpack (Text.unlines (helloSignedBlock "hello" <> [""] <> helloSignedBlock "another message")))
+        run <- hw home ["verifymsg", "--signed-message-file", "two.txt"] []
+        (take 2 (Text.lines (runErr run)), runExit run)
+          `shouldBe` (["The file two.txt holds text outside the signed message, which the signature does", "not cover."], ExitSuccess)
+
     -- The message holds the marker that starts the signature part
     it "reads the file signmsg --output wrote of a message that holds a line that is the signature marker" $
       withHome $ \home -> do
@@ -4962,8 +5047,10 @@ verifySpec =
         run <- hw home ["verifymsg", "--signed-message-file", file] []
         runExit run `shouldBe` ExitSuccess
         runOut run `shouldBe` "The key of " <> externalAddrsText !! 0 <> " signed this message\n"
-        unwrapped (runErr run)
-          `shouldBe` "The lines of the message end with carriage returns in this file, as Windows writes them. The signature is valid for the message without them."
+        take 2 (Text.lines (runErr run))
+          `shouldBe` [ "The lines of the message end with carriage returns in this file, as Windows",
+                       "writes them. The signature is valid for the message without them."
+                     ]
 
     it "reads a message of several lines from a block saved with the line ends of Windows" $
       withHome $ \home -> do
@@ -5002,8 +5089,10 @@ verifySpec =
         run <- hw home ["verifymsg", "--signed-message-file", file] []
         runExit run `shouldBe` ExitFailure 1
         runOut run `shouldBe` "This is not a signature of this message by the key of " <> externalAddrsText !! 0 <> "\n"
-        unwrapped (runErr run)
-          `shouldBe` "The lines of the message end with carriage returns in this file, as Windows writes them. The signature is not valid without them either."
+        take 2 (Text.lines (runErr run))
+          `shouldBe` [ "The lines of the message end with carriage returns in this file, as Windows",
+                       "writes them. The signature is not valid without them either."
+                     ]
         hwJson home ["verifymsg", "--signed-message-file", file] []
           `shouldReturn` ResponseVerifyMsg "hello!\r" helloSignature (externalAddrsText !! 0) False
 

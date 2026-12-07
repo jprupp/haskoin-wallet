@@ -267,20 +267,41 @@ readSignedMessageBlock = fmap NonEmpty.head . signedMessageBlocks
 -- next line for the address. The last marker alone found the first of two
 -- blocks not valid.
 signedMessageBlocks :: Text -> Either String (NonEmpty (Text, Text, Text))
-signedMessageBlocks content =
+signedMessageBlocks = fmap (fmap fst) . signedMessageBlocksIn
+
+-- | The blocks of 'signedMessageBlocks', each with whether the text
+-- holds something outside it: a line that is not blank above the marker
+-- that starts the message, or below the marker line that closes the
+-- signature part.
+--
+-- The signature covers the message of its block and nothing else. A
+-- sentence above the block, or a second block below it, is in the same
+-- file, and a reader of "signed this message" takes it for signed too.
+-- verifymsg says so of the block it checked. A mail that carries a block
+-- has such text as a rule, so this is no reason to refuse the file.
+signedMessageBlocksIn :: Text -> Either String (NonEmpty ((Text, Text, Text), Bool))
+signedMessageBlocksIn content =
   case break (isMarker beginsMessage) (Text.splitOn "\n" content) of
     (_, []) -> Left noMessageMarker
-    (_, _ : afterBegin) ->
+    (above, _ : afterBegin) ->
       case reverse [(messageLines, part) | (messageLines, line : part) <- zip (inits afterBegin) (tails afterBegin), isMarker beginsSignature line] of
         [] -> Left "no \"-----BEGIN BITCOIN SIGNATURE-----\" line after the message"
-        endings -> case mapMaybe block endings of
+        endings -> case mapMaybe (block (any written above)) endings of
           [] -> Left "the signature part of the block must hold the address, then the signature"
-          written : others -> Right (written NonEmpty.:| others)
+          asWritten : others -> Right (asWritten NonEmpty.:| others)
   where
-    block (messageLines, part) = case filter isValue (takeWhile (isNothing . markerWords) part) of
+    block textAbove (messageLines, part) = case filter isValue signaturePart of
       address : signatureLines@(_ : _) ->
-        Just (Text.strip address, Text.concat (Text.strip <$> signatureLines), Text.intercalate "\n" messageLines)
+        Just
+          ( (Text.strip address, Text.concat (Text.strip <$> signatureLines), Text.intercalate "\n" messageLines),
+            -- The first line after the signature part is the marker that
+            -- closes it
+            textAbove || any written (drop 1 below)
+          )
       _ -> Nothing
+      where
+        (signaturePart, below) = span (isNothing . markerWords) part
+    written = not . Text.null . Text.strip
     beginsMessage ws = take 1 ws == ["BEGIN"] && drop (length ws - 2) ws == ["SIGNED", "MESSAGE"]
     beginsSignature ws = take 1 ws == ["BEGIN"] && drop (length ws - 1) ws == ["SIGNATURE"]
     isMarker kind line = maybe False kind (markerWords line)
@@ -376,13 +397,17 @@ withoutByteOrderMark content = fromMaybe content (Text.stripPrefix "\xFEFF" cont
 -- has the marker line of a message, whatever it starts with: a block
 -- quoted in a mail may follow a line such as @[Forwarded]@.
 --
+-- Each comes with whether the file holds text outside it
+-- ('signedMessageBlocksIn'). The answer of signmsg is the whole file, so
+-- nothing is outside it.
+--
 -- Left is what is wrong with the file, written to follow its name:
 -- @The file signed.txt@, then @holds ...@ or @could not be read: ...@.
-readSignedMessage :: Text -> Either String (NonEmpty (Text, Text, NonEmpty Text))
+readSignedMessage :: Text -> Either String (NonEmpty ((Text, Text, NonEmpty Text), Bool))
 readSignedMessage content = case Json.decodeStrict' (encodeUtf8 text) of
-  Just json -> NonEmpty.singleton . withReadings NonEmpty.singleton <$> readSignMsgAnswer json
-  Nothing -> case signedMessageBlocks text of
-    Right blocks -> Right (withReadings lineEndReadings <$> blocks)
+  Just json -> NonEmpty.singleton . (\answer -> (withReadings NonEmpty.singleton answer, False)) <$> readSignMsgAnswer json
+  Nothing -> case signedMessageBlocksIn text of
+    Right blocks -> Right ((\(block, outside) -> (withReadings lineEndReadings block, outside)) <$> blocks)
     Left reason
       | reason /= noMessageMarker -> notRead reason
       | "{" `Text.isPrefixOf` Text.stripStart text ->

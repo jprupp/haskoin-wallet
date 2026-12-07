@@ -1525,6 +1525,20 @@ externalAddr2Text = "1ExqWGU8LFmemQzHVq6DszGDa3j2K1CsR2"
 helloSignature :: Text
 helloSignature = "IJ6CSrFWDRjgP/CfS+0UTM6ziJ2pil12tGj0xLBzPTEGeN2FipE7Y/tWxGnLliGzRObBxkgxKXQEZEgCmoeWeMo="
 
+-- | The lines of a signed message as signmsg prints it, with the message
+-- given and 'helloSignature': the address is the first one of the test
+-- wallet, 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj, whose key signed "hello".
+-- So the block is valid for "hello" alone.
+helloSignedBlock :: Text -> [Text]
+helloSignedBlock message =
+  [ "-----BEGIN BITCOIN SIGNED MESSAGE-----",
+    message,
+    "-----BEGIN BITCOIN SIGNATURE-----",
+    "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj",
+    helloSignature,
+    "-----END BITCOIN SIGNATURE-----"
+  ]
+
 externalAddr2 :: Address
 externalAddr2 = testAddress externalAddr2Text
 
