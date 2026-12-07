@@ -72,7 +72,7 @@ module Haskoin.Wallet.HwTestUtils
   )
 where
 
-import Control.Exception (IOException, try)
+import Control.Exception (IOException, finally, try)
 import Control.Monad (filterM, forM_, join, unless, when)
 import Control.Monad.Except (ExceptT, runExceptT, throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
@@ -107,11 +107,11 @@ import System.FilePath (takeDirectory, (</>))
 import qualified System.IO as IO
 import System.Posix.IO (closeFd, dup, fdToHandle)
 import System.Posix.IO.ByteString (fdWrite)
-import System.Posix.Signals (Signal, signalProcess)
+import System.Posix.Signals (Signal, sigKILL, signalProcess)
 import System.Posix.Terminal (TerminalMode (EnableEcho), getTerminalAttributes, openPseudoTerminal, terminalMode)
 import System.Posix.Types (ProcessID)
 import qualified System.Process as Process
-import System.Process.Typed (byteStringInput, createPipe, getStderr, nullStream, proc, readProcess, readProcessStderr, readProcessStdout, runProcess_, setEnv, setStderr, setStdin, setStdout, setWorkingDir, unsafeProcessHandle, useHandleClose, useHandleOpen, waitExitCode, withProcessTerm)
+import System.Process.Typed (Process, ProcessConfig, byteStringInput, createPipe, getStderr, nullStream, proc, readProcess, readProcessStderr, readProcessStdout, runProcess_, setEnv, setStderr, setStdin, setStdout, setWorkingDir, unsafeProcessHandle, useHandleClose, useHandleOpen, waitExitCode, withProcessTerm)
 import System.Timeout (timeout)
 import qualified Toml
 import UnliftIO.Async (wait, withAsync)
@@ -509,13 +509,34 @@ whileHwWaitsAt home args prompt look = do
           . setEnv [("HOME", home)]
           . setWorkingDir home
           $ proc binary args
-  withProcessTerm process $ \running -> do
+  withHwRunning process $ \running -> do
     shown <- timeout 60000000 (shownUpTo prompt (getStderr running))
     pid <- Process.getPid (unsafeProcessHandle running)
     case (shown, pid) of
       (Just seen, Just waiting) | prompt `shownIn` seen -> look waiting
       (Just seen, _) -> fail $ "hw " <> unwords args <> " ended without asking, after: " <> show seen
       (Nothing, _) -> fail $ "hw " <> unwords args <> " did not ask within a minute"
+
+-- | Start hw, and end it when the test is done with it, if it still runs.
+-- hw is killed, and seen to be gone, before anything else is cleaned up.
+--
+-- 'withProcessTerm' alone is not enough for a hw that waits for a line. It
+-- closes the pipes of hw first, so hw reads the end of its input and ends
+-- by itself. It then stops its own wait for hw, and waits a second time
+-- when that wait had not ended. On a busy computer, the first wait may
+-- have taken hw out of the processes of the system already, and the
+-- second one fails: \"waitForProcess: does not exist (No child
+-- processes)\". Here the one wait of 'waitExitCode' sees hw end, and
+-- 'withProcessTerm' finds nothing left to stop.
+--
+-- The signal is SIGKILL, which no program can catch or miss: this is the
+-- cleanup of a test, and not a test of how hw ends.
+withHwRunning :: ProcessConfig stdin stdout stderr -> (Process stdin stdout stderr -> IO a) -> IO a
+withHwRunning process test =
+  withProcessTerm process $ \running ->
+    test running `finally` do
+      mapM_ (signalProcess sigKILL) =<< Process.getPid (unsafeProcessHandle running)
+      waitExitCode running
 
 -- | Run hw in a home with its input and its error output on a terminal,
 -- as a user has it, and send it a signal once it shows the prompt given
@@ -535,7 +556,7 @@ hwSignalledAt signal home args prompt = do
           . setEnv [("HOME", home), ("TERM", "xterm")]
           . setWorkingDir home
           $ proc binary args
-  done <- timeout 60000000 $ withProcessTerm process $ \running -> do
+  done <- timeout 60000000 $ withHwRunning process $ \running -> do
     seen <- shownUpTo prompt screen
     unless (prompt `shownIn` seen) $ fail ("hw " <> unwords args <> " ended without asking, after: " <> show seen)
     mapM_ (signalProcess signal) =<< Process.getPid (unsafeProcessHandle running)
