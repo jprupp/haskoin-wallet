@@ -34,7 +34,7 @@ import Haskoin.Wallet.Util
 import qualified System.Directory as D
 import System.FilePath (takeDirectory, takeFileName)
 import System.IO (IOMode (ReadMode), hClose, openBinaryTempFile, withBinaryFile)
-import System.IO.Error (isAlreadyExistsError)
+import System.IO.Error (catchIOError, isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Directory (createDirectory)
 import System.Posix.IO (OpenFileFlags (..), OpenMode (..), closeFd, defaultFileFlags, openFd)
 import System.Posix.Unistd (fileSynchronise)
@@ -188,6 +188,36 @@ privateDirectory :: FilePath -> IO ()
 privateDirectory dir = do
   exists <- D.doesDirectoryExist dir
   unless exists $ createDirectory dir 0o700 `catch` alreadyThere
+
+-- | Refuse a path where a directory of hw goes when it is a link to
+-- nothing, or to something that is not a directory. The directory is on
+-- a drive that is not mounted, most often, and its files are there: hw
+-- must neither create another directory in its place nor take it for
+-- empty ("Haskoin.Wallet.Config" says so of ~\/.hw, and
+-- "Haskoin.Wallet.Database.Backup" of the directories of the backups).
+-- Nothing is created. A path with nothing at it passes: it is no link.
+checkDirectoryLink :: FilePath -> ExceptT String IO ()
+checkDirectoryLink dir = do
+  linked <- liftEither . first notRead =<< liftIO (systemReason (isSymbolicLink dir))
+  when linked $ do
+    target <- liftIO $ D.getSymbolicLinkTarget dir
+    isDirectory <- liftIO $ D.doesDirectoryExist dir
+    -- doesPathExist follows the link, so it is False for a link that
+    -- leads nowhere
+    exists <- liftIO $ D.doesPathExist dir
+    unless isDirectory . throwError $
+      if exists
+        then "The directory " <> dir <> " links to " <> target <> ", which is not a directory"
+        else "The directory " <> dir <> " links to " <> target <> ", which does not exist. If it is on a drive, mount the drive and try again."
+  where
+    notRead reason = "The directory " <> dir <> " could not be read: " <> reason
+
+-- | Whether a path is a symbolic link. A path with nothing at it is no
+-- link.
+isSymbolicLink :: FilePath -> IO Bool
+isSymbolicLink path =
+  D.pathIsSymbolicLink path `catchIOError` \failure ->
+    if isDoesNotExistError failure then return False else ioError failure
 
 -- | Create an empty file, if missing, that its owner alone can read and
 -- write, mode 0600: the database before SQLite opens it, which takes an

@@ -235,31 +235,12 @@ hwDataDirectory = D.getAppUserDataDirectory "hw"
 -- Only the setup creates the directory, since it is what writes the
 -- first file in it ("Haskoin.Wallet.Cli.Setup"). A command that finds no
 -- configuration file is refused before it creates anything
--- ('readConfig'), after the link is checked ('checkDataDirectoryLink').
+-- ('readConfig'), after the link is checked ('checkDirectoryLink').
 openDataDirectory :: FilePath -> ExceptT String IO FilePath
 openDataDirectory dir = do
-  checkDataDirectoryLink dir
+  checkDirectoryLink dir
   liftEither . first (directoryNotCreated dir) =<< liftIO (systemReason (privateDirectory dir))
   return dir
-
--- | Refuse a data directory that is a link to nothing, or to something
--- that is not a directory ('openDataDirectory' says why). Nothing is
--- created. A path with nothing at it passes: it is no link.
-checkDataDirectoryLink :: FilePath -> ExceptT String IO ()
-checkDataDirectoryLink dir = do
-  linked <- liftEither . first notRead =<< liftIO (systemReason (isSymbolicLink dir))
-  when linked $ do
-    target <- liftIO $ D.getSymbolicLinkTarget dir
-    isDirectory <- liftIO $ D.doesDirectoryExist dir
-    -- doesPathExist follows the link, so it is False for a link that
-    -- leads nowhere
-    exists <- liftIO $ D.doesPathExist dir
-    unless isDirectory . throwError $
-      if exists
-        then "The directory " <> dir <> " links to " <> target <> ", which is not a directory"
-        else "The directory " <> dir <> " links to " <> target <> ", which does not exist. If it is on a drive, mount the drive and try again."
-  where
-    notRead reason = "The directory " <> dir <> " could not be read: " <> reason
 
 -- | Refuse a configuration file that is a link to nothing. The file is
 -- on a drive that is not mounted, most often: hw is set up there, and the
@@ -278,7 +259,7 @@ checkConfigLink dir = do
 -- | Refuse, before the first question of the setup, a data directory
 -- where the configuration file could not be written, so that the user
 -- does not answer the questions for nothing. Its links are checked first
--- ('checkDataDirectoryLink', 'checkConfigLink'). Then what the setup
+-- ('checkDirectoryLink', 'checkConfigLink'). Then what the setup
 -- will write is tried, and removed at once: the file in a directory that
 -- is there ('tryFileAt'), or else the directory itself. A file with the
 -- name of the directory, a home that cannot be written and a directory
@@ -286,7 +267,7 @@ checkConfigLink dir = do
 -- system.
 checkSetupCanWrite :: FilePath -> ExceptT String IO ()
 checkSetupCanWrite dir = do
-  checkDataDirectoryLink dir
+  checkDirectoryLink dir
   isDirectory <- liftIO $ D.doesDirectoryExist dir
   if isDirectory
     then checkConfigLink dir >> tryFileAt (configFile dir)
@@ -296,13 +277,6 @@ checkSetupCanWrite dir = do
 -- reason of the system
 directoryNotCreated :: FilePath -> String -> String
 directoryNotCreated dir reason = "The directory " <> dir <> " could not be created: " <> reason
-
--- | Whether a path is a symbolic link. A path with nothing at it is no
--- link.
-isSymbolicLink :: FilePath -> IO Bool
-isSymbolicLink path =
-  D.pathIsSymbolicLink path `catchIOError` \failure ->
-    if isDoesNotExistError failure then return False else ioError failure
 
 -- | The configuration file of a data directory
 configFile :: FilePath -> FilePath
@@ -1207,7 +1181,7 @@ notSetUp file = "hw is not set up yet: there is no configuration file at " <> fi
 initConfig :: IO (Either String (Config, [String]))
 initConfig = runExceptT $ do
   dir <- liftIO hwDataDirectory
-  checkDataDirectoryLink dir
+  checkDirectoryLink dir
   checkConfigLink dir
   readConfig dir
 

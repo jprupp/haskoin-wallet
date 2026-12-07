@@ -30,7 +30,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.FileIO (newFileNextTo)
 import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.TestUtils
-import System.Directory (createDirectory, createFileLink, doesDirectoryExist, getPermissions, listDirectory, setOwnerReadable, setPermissions)
+import System.Directory (createDirectory, createDirectoryLink, createFileLink, doesDirectoryExist, getPermissions, listDirectory, setOwnerReadable, setPermissions)
 import System.FilePath (takeDirectory, takeFileName, (</>))
 import System.Posix.Files (fileMode, getFileStatus)
 import Test.Hspec
@@ -894,6 +894,44 @@ backupsShownSpec =
       inScratchDirectory $ \dir -> do
         shown <- backupsShown False True (dir </> "portfolios.sqlite")
         (backupsDatabaseOn <$> shown, backupsLabelsOn <$> shown) `shouldBe` (Right False, Right True)
+
+    -- The directory is on a drive that is not mounted. Its copies are
+    -- there, so "no copy yet" would be wrong.
+    it "says that the directory of the automatic backups links to a directory that is not there, and shows no count" $
+      inScratchDirectory $ \dir -> do
+        createDirectoryLink (dir </> "drive" </> "backups") (dir </> "auto-backups")
+        backupsShown True True (dir </> "portfolios.sqlite")
+          `shouldReturn` Left ("The directory " <> (dir </> "auto-backups") <> " links to " <> (dir </> "drive" </> "backups") <> ", which does not exist. If it is on a drive, mount the drive and try again.")
+
+    it "says the same of the directory of the backups of the user" $
+      inScratchDirectory $ \dir -> do
+        createDirectoryLink (dir </> "drive" </> "backups") (dir </> "user-backups")
+        backupsShown True True (dir </> "portfolios.sqlite")
+          `shouldReturn` Left ("The directory " <> (dir </> "user-backups") <> " links to " <> (dir </> "drive" </> "backups") <> ", which does not exist. If it is on a drive, mount the drive and try again.")
+
+    it "says that a directory of backups links to a file" $
+      inScratchDirectory $ \dir -> do
+        writeFile (dir </> "notes.txt") "notes\n"
+        createFileLink (dir </> "notes.txt") (dir </> "auto-backups")
+        backupsShown True True (dir </> "portfolios.sqlite")
+          `shouldReturn` Left ("The directory " <> (dir </> "auto-backups") <> " links to " <> (dir </> "notes.txt") <> ", which is not a directory")
+
+    it "says that a file stands where a directory of backups goes" $
+      inScratchDirectory $ \dir -> do
+        writeFile (dir </> "user-backups") "notes\n"
+        backupsShown True True (dir </> "portfolios.sqlite")
+          `shouldReturn` Left ((dir </> "user-backups") <> " is not a directory, so it can hold no backup")
+
+    -- The copies are named by the path of the link, as hw writes them
+    it "counts the copies of a directory that a link leads to" $
+      inScratchDirectory $ \dir -> do
+        let database = dir </> "portfolios.sqlite"
+        createDirectory (dir </> "drive")
+        createDirectoryLink (dir </> "drive") (dir </> "auto-backups")
+        newDatabase database
+        rollFourCopies autoBackupRetention database
+        (fmap backupsDatabase <$> backupsShown True True database)
+          `shouldReturn` Right (CopiesShown 4 (Just (dir </> "auto-backups" </> "portfolios-version-5-2026-11-15T08-00-00.000Z-wallets-1-portfolios-4.sqlite", copyTime4)))
 
 -- | The times of the copies: two in the same second, one later that day,
 -- and one the next day

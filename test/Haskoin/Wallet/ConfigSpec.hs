@@ -22,6 +22,7 @@ import Haskoin (bch, bchRegTest, bchTest3, bchTest4, btc, btcRegTest, btcTest4)
 import Haskoin.Wallet.Amounts (AmountUnit (..))
 import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Config
+import Haskoin.Wallet.FileIO (checkDirectoryLink)
 import Haskoin.Wallet.Keys (AccountKind (..))
 import Haskoin.Wallet.TestUtils (configIn, configWith, inScratchDirectory, kycTag, rentTag)
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
@@ -635,13 +636,13 @@ directorySpec =
     it "is refused by its link alone when the link leads nowhere, and nothing is created" $
       inScratchDirectory $ \dir -> do
         createDirectoryLink (dir </> "drive") (dir </> ".hw")
-        checked <- runExceptT $ checkDataDirectoryLink (dir </> ".hw")
+        checked <- runExceptT $ checkDirectoryLink (dir </> ".hw")
         checked `shouldBe` Left ("The directory " <> (dir </> ".hw") <> " links to " <> (dir </> "drive") <> ", which does not exist. If it is on a drive, mount the drive and try again.")
         doesPathExist (dir </> "drive") `shouldReturn` False
 
     it "passes the check of its link when it is not there at all, and is not created by it" $
       inScratchDirectory $ \dir -> do
-        checked <- runExceptT $ checkDataDirectoryLink (dir </> ".hw")
+        checked <- runExceptT $ checkDirectoryLink (dir </> ".hw")
         checked `shouldBe` Right ()
         doesPathExist (dir </> ".hw") `shouldReturn` False
 

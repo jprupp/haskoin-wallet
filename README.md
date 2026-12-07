@@ -9860,6 +9860,20 @@ automatic kinds also say whether they are on, under `enabled`.
 > - **A user backup counts once.** Each has two files, the copy of the
 >   database and the file of its labels. `showbackups` counts the copies of
 >   the database.
+> - **A directory that is not there is not taken for an empty one.** When a
+>   directory of backups is a link to a directory that does not exist, as on
+>   a drive that is not mounted, its copies are out of reach, not missing.
+>   `showbackups` then fails and says so, in place of `no copy yet`:
+>
+>   ```console
+>   $ hw showbackups
+>   Error: The directory /home/you/.hw/auto-backups links to
+>   /media/you/vault/backups, which does not exist. If it is on a drive, mount the
+>   drive and try again.
+>   ```
+>
+>   It fails too when a file stands where the directory goes, since `hw` can
+>   write no copy there.
 
 #### `hw restoredatabase`
 

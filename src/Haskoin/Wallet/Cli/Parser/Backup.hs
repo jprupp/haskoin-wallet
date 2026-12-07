@@ -104,6 +104,10 @@ older than your last change, hw missed a copy. Run `backup` to make one now.
 A deletion and a restore are the exception: hw makes their copy right before
 them, and none after.
 
+showbackups fails when a directory of backups is a link to a directory that
+does not exist, as on a drive that is not mounted, or when a file stands in
+its place. It does not count the copies as none then.
+
 `show` FILENAME lists the wallets and the portfolios of a copy of the
 database, and restoredatabase FILENAME restores it.
 |],

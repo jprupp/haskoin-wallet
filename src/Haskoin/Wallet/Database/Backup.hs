@@ -206,8 +206,8 @@ module Haskoin.Wallet.Database.Backup
 where
 
 import Control.Exception (bracket, try)
-import Control.Monad (forM, forM_, guard, void)
-import Control.Monad.Except (ExceptT (..), liftEither, runExceptT)
+import Control.Monad (forM, forM_, guard, void, when)
+import Control.Monad.Except (ExceptT (..), liftEither, runExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Data.Aeson (object, withObject, (.:), (.=))
 import Data.Aeson.Types (Object, Pair, Parser)
@@ -224,9 +224,9 @@ import Data.Time (Day, TimeOfDay (..), UTCTime (..), defaultTimeLocale, formatTi
 import Data.Time.Calendar.WeekDate (toWeekDate)
 import Database.Persist.Sql (PersistValue (PersistText))
 import qualified Database.Sqlite as Sqlite
-import Haskoin.Wallet.FileIO (Placement (..), placeFile, privateDirectory, readFileBytes, systemReason, unfinishedFor, writeFileBytes)
+import Haskoin.Wallet.FileIO (Placement (..), checkDirectoryLink, placeFile, privateDirectory, readFileBytes, systemReason, unfinishedFor, writeFileBytes)
 import Haskoin.Wallet.Util (jsonTime)
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, listDirectory, removeFile)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesPathExist, listDirectory, removeFile)
 import System.FilePath (splitExtension, takeBaseName, takeDirectory, (</>))
 import System.IO.Error (catchIOError, isDoesNotExistError)
 import System.Posix.Files (fileSize, getSymbolicLinkStatus, isRegularFile)
@@ -702,6 +702,12 @@ data BackupsShown = BackupsShown
 -- A file counts as a copy when the rotation would take it for one
 -- ('rollingFiles'). So the counts are those of the files hw looks after,
 -- and a file of the user in a directory is left out.
+--
+-- A path that is something else than a directory is a failure, with what
+-- it is (@checkCopyDirectory@). This is the answer of the command that
+-- checks whether hw makes its copies: \"no copy yet\" there would be
+-- false of a directory on a drive that is not mounted, whose copies
+-- exist, and of a path where hw can write none.
 backupsShown :: Bool -> Bool -> FilePath -> IO (Either String BackupsShown)
 backupsShown databaseOn labelsOn database = runExceptT $ do
   let automatic = autoBackupDirectory database
@@ -721,12 +727,26 @@ backupsShown databaseOn labelsOn database = runExceptT $ do
       }
   where
     copiesIn directory timeOf = do
+      checkCopyDirectory directory
       (copies, _) <- ExceptT (rollingFiles directory timeOf)
       return
         CopiesShown
           { copiesCount = length copies,
             copiesNewest = (\(time, file) -> (file, time)) <$> listToMaybe (reverse copies)
           }
+
+-- | Refuse a path where a directory of copies goes and something else
+-- stands: a link to a directory that is not there, as when its drive is
+-- not mounted, a link to a file, or a file. A directory passes, and so
+-- does a path with nothing at it, where hw makes the directory with its
+-- first copy.
+checkCopyDirectory :: FilePath -> ExceptT String IO ()
+checkCopyDirectory directory = do
+  checkDirectoryLink directory
+  isDirectory <- liftIO (doesDirectoryExist directory)
+  taken <- liftIO (doesPathExist directory)
+  when (taken && not isDirectory) $
+    throwError (directory <> " is not a directory, so it can hold no backup")
 
 -- | The keys of the copies of one kind as the --json answer of
 -- showbackups writes them: how many there are, and the newest one with

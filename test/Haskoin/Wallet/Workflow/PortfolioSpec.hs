@@ -54,7 +54,7 @@ import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Tx.SignData (TxFile (..), TxSignData (..))
 import Haskoin.Wallet.Workflow.TestUtils
 import Numeric.Natural (Natural)
-import System.Directory (copyFile, createDirectory, createFileLink, doesDirectoryExist, doesFileExist, listDirectory, pathIsSymbolicLink, removeDirectoryRecursive, removeFile)
+import System.Directory (copyFile, createDirectory, createDirectoryLink, createFileLink, doesDirectoryExist, doesFileExist, listDirectory, pathIsSymbolicLink, removeDirectoryRecursive, removeFile)
 import System.Exit (ExitCode (..))
 import System.FilePath (takeDirectory, (</>))
 import System.Posix.Files (fileMode, getFileStatus, setFileMode)
@@ -5391,3 +5391,18 @@ showBackupsSpec =
         earlier <- sort <$> listDirectory (home </> ".hw" </> "auto-backups")
         _ <- answer home ["showbackups"] []
         sort <$> listDirectory (home </> ".hw" </> "auto-backups") `shouldReturn` earlier
+
+    -- The copies are on a drive that is not mounted: the directory is
+    -- moved away and a link to nothing stands in its place
+    it "are not counted as none when their directory links to a directory that is not there: the command fails and says so" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        let backups = home </> ".hw" </> "auto-backups"
+        removeDirectoryRecursive backups
+        createDirectoryLink (home </> "drive" </> "backups") backups
+        run <- hw home ["showbackups"] []
+        (runExit run, unwrapped (runOut run), runErr run)
+          `shouldBe` ( ExitFailure 1,
+                       Text.pack ("Error: The directory " <> backups <> " links to " <> (home </> "drive" </> "backups") <> ", which does not exist. If it is on a drive, mount the drive and try again."),
+                       ""
+                     )
