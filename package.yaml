@@ -123,7 +123,11 @@ executables:
   hw:
     main: Main.hs
     source-dirs: app
-    ghc-options: -Wall
+    # Threaded: the plain runtime of GHC can miss a signal that arrives
+    # just as hw starts to wait for a line. A kill sent at the question of
+    # the mnemonic then did nothing until a key was typed. The threaded
+    # runtime does not miss it.
+    ghc-options: -Wall -threaded
     dependencies:
       - haskoin-wallet
 tests:

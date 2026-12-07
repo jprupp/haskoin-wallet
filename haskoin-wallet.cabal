@@ -316,7 +316,7 @@ executable hw
       Paths_haskoin_wallet
   hs-source-dirs:
       app
-  ghc-options: -Wall
+  ghc-options: -Wall -threaded
   build-depends:
       Decimal >=0.5.1
     , aeson >=1.4.6.0
