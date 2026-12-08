@@ -4,8 +4,10 @@ This is the complete manual of Haskoin Wallet (`hw`). The
 [README](../README.md) of the repository says what `hw` is, and has the
 short way to install it and to make a first payment.
 
-Each page is a file of this directory. To find a command, start from the
-table of [Commands](commands.md): it lists every command with what it does.
+Each page is a file of this directory, and has one subject: the page of a
+group of commands explains the subject first, then each command. To find a
+command, start from the table of [Commands](commands.md): it lists every
+command with what it does.
 
 - [Install](install.md)
   - [What the build needs](install.md#what-the-build-needs)
@@ -19,23 +21,17 @@ table of [Commands](commands.md): it lists every command with what it does.
   - [A first payment](quick-start.md#a-first-payment)
   - [Signing on an offline computer](quick-start.md#signing-on-an-offline-computer)
 - [Keep your funds safe](keep-your-funds-safe.md)
-- [Using `hw`](using-hw.md)
-  - [Getting help](using-hw.md#getting-help)
-  - [Options of every command](using-hw.md#options-of-every-command)
-  - [Where a command works](using-hw.md#where-a-command-works)
-  - [Amounts](using-hw.md#amounts)
-  - [Listings](using-hw.md#listings)
-  - [Short ids](using-hw.md#short-ids)
-  - [Tags on addresses and transactions](using-hw.md#tags-on-addresses-and-transactions)
-  - [The address book](using-hw.md#the-address-book)
-  - [Files](using-hw.md#files)
-  - [Automatic backups](using-hw.md#automatic-backups)
-  - [A damaged database](using-hw.md#a-damaged-database)
-  - [A journal kept up to date](using-hw.md#a-journal-kept-up-to-date)
-  - [One command at a time](using-hw.md#one-command-at-a-time)
-  - [Scripts](using-hw.md#scripts)
+- [The command line](command-line.md)
+  - [Getting help](command-line.md#getting-help)
+  - [Options of every command](command-line.md#options-of-every-command)
+  - [Amounts](command-line.md#amounts)
+  - [Short ids](command-line.md#short-ids)
+  - [Files](command-line.md#files)
+  - [One command at a time](command-line.md#one-command-at-a-time)
+- [Listings](listings.md)
 - [Commands](commands.md)
   - [Wallets and portfolios](wallets-and-portfolios.md)
+    - [Where a command works](wallets-and-portfolios.md#where-a-command-works)
   - [Addresses](addresses.md)
   - [Coins](coins.md)
   - [Payments](payments.md)
@@ -45,10 +41,14 @@ table of [Commands](commands.md): it lists every command with what it does.
   - [Sweeps](sweeps.md)
   - [Messages](messages.md)
   - [The wallet](the-wallet.md)
+    - [Automatic backups](the-wallet.md#automatic-backups)
+    - [A damaged database](the-wallet.md#a-damaged-database)
+    - [A journal kept up to date](the-wallet.md#a-journal-kept-up-to-date)
 - [Transaction files](transaction-files.md)
   - [What a file holds](transaction-files.md#what-a-file-holds)
   - [Files of other wallets](transaction-files.md#files-of-other-wallets)
   - [Paths `hw` refuses](transaction-files.md#paths-hw-refuses)
+- [Scripts](scripts.md)
 - [Configuration](configuration.md)
   - [The setup](configuration.md#the-setup)
   - [The configuration file](configuration.md#the-configuration-file)

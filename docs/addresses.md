@@ -5,9 +5,9 @@ This page is part of the [manual of `hw`](README.md), under [Commands](commands.
 ## `hw receive`
 
 Gives a new address to hand to a payer: the next receiving address of one
-account of the [active portfolio](using-hw.md#the-active-portfolio). `--network` and
+account of the [active portfolio](wallets-and-portfolios.md#the-active-portfolio). `--network` and
 `--type` pick the account. Without them, it is a `bip44` address on `btc`, or
-what [the defaults](using-hw.md#the-two-options) say. On a terminal, `receive` prints
+what [the defaults](wallets-and-portfolios.md#the-two-options) say. On a terminal, `receive` prints
 the QR code of the address under it, for the payer to scan, then the address
 again.
 
@@ -21,7 +21,7 @@ hw receive --type bip84
 ```
 
 The answer ends with the account of the address: its portfolio, its network
-and its type. When the address is in the [address book](using-hw.md#the-address-book),
+and its type. When the address is in the [address book](address-book.md),
 one more field follows, `Address book`: you added an address of the wallet as
 a contact before this computer generated it, and the field says to delete the
 contact.
@@ -61,7 +61,7 @@ the path inside it. The full path of this address is `m/44'/0'/0'/0/0`, where
 the third step is the index of the portfolio.
 
 `--label` gives the new address a label, to recognize the payment later.
-`--tag` puts a [tag](using-hw.md#tags-on-addresses-and-transactions) on it: a word that
+`--tag` puts a [tag](tags.md) on it: a word that
 puts the address in a group, such as `kyc`. Repeat `--tag` for several tags.
 [`label`](#hw-label) and [`tag`](tags.md#hw-tag) do the same later, on an address
 you gave out before. The answer shows the tags at the end of its first line,
@@ -112,12 +112,12 @@ its shape:
 |---|---|
 | none | The newest receiving address of the account of the active portfolio, which is the first one that `addresses` lists |
 | `bip84/0/i` or `bip84/1/i` | The receiving address number `i`, or the change address number `i`, of the account of that type. `show` derives it from the public key, and hides its middle when the wallet does not hold the address. A path without the type, such as `/0/i`, is in the account that `--type` picks |
-| An address | That address of the wallet, a change address too, or that contact of the [address book](using-hw.md#the-address-book) |
+| An address | That address of the wallet, a change address too, or that contact of the [address book](address-book.md) |
 | A txid or a nosigHash | That transaction, pending or in the history |
 | `TXID:INDEX` | That coin, with every detail, as `coins --verbose` shows it, then the account that holds it |
 | Any other word | That file: a [transaction file](transaction-files.md#transaction-files), as its portfolio sees it, a file of a wallet, as [`importwallet`](wallets-and-portfolios.md#hw-importwallet) would take it, or a database file, with its wallets and portfolios |
 
-Give a hash in full or by its [short id](using-hw.md#short-ids), its first 8 digits.
+Give a hash in full or by its [short id](command-line.md#short-ids), its first 8 digits.
 
 ```console
 hw show                                     # the newest receiving address
@@ -134,17 +134,17 @@ hw show copy.sqlite                         # a copy of the database
 
 **An address.** `show` prints an address of the wallet the way `receive`
 prints a new one, with its QR code on a terminal. Its
-[tags](using-hw.md#tags-on-addresses-and-transactions) come at the end of its first
+[tags](tags.md) come at the end of its first
 line, each between brackets. Use it to give an address out again: `show`
 gives out no new address. The address can be in any portfolio. Its `Account`
 field says so when it is not in the active one.
 
-When the address is also in the [address book](using-hw.md#the-address-book), the answer
+When the address is also in the [address book](address-book.md), the answer
 ends with the field `Address book`, which names its contact and says to delete
 it: a wallet came to hold the address of a contact.
 
 When no wallet of the database holds the address, `show` looks for it in the
-[address book](using-hw.md#the-address-book). It prints the contact as
+[address book](address-book.md). It prints the contact as
 [`newcontact`](address-book.md#hw-newcontact) does: the address in one piece, then in groups
 of four characters, with its label, its tags and its network. `show` refuses
 an address that is in neither, and names the command that adds it to the
@@ -215,10 +215,10 @@ and incoming in the other. Each of the two views names the address of the
 other portfolio with its path and that portfolio, as in
 `bip84/0/5 of portfolio1`. When a view is that of a portfolio that is not the
 active one, its `Portfolio` field says so, and every path in it names its
-portfolio. See [Paths of another portfolio](using-hw.md#paths-of-another-portfolio). In
+portfolio. See [Paths of another portfolio](wallets-and-portfolios.md#paths-of-another-portfolio). In
 a payment between two wallets, both views name the wallet of every portfolio,
 as in `bip84/0/5 of portfolio1 of wallet0`. See
-[How the views name a portfolio](using-hw.md#how-the-views-name-a-portfolio). The tags
+[How the views name a portfolio](wallets-and-portfolios.md#how-the-views-name-a-portfolio). The tags
 of the transaction are in a `Tags` field. The tags of its addresses are on
 the line below each address, as [`txs --verbose`](transactions.md#hw-txs) shows them.
 
@@ -430,7 +430,7 @@ Another holds a bare key on a line, which is not a record of [BIP 329].
 **A database file.** Run `show` on a copy of the database before you restore
 it with [`restoredatabase`](the-wallet.md#hw-restoredatabase), to see which wallets and
 portfolios come back. The copy is one that [`backup`](the-wallet.md#hw-backup) wrote, or
-one of the [automatic backups](using-hw.md#automatic-backups). `show` recognizes a
+one of the [automatic backups](the-wallet.md#automatic-backups). `show` recognizes a
 database of `hw` by its first bytes, which every SQLite database starts with.
 It lists the wallets of the file and the portfolios of each:
 
@@ -578,7 +578,7 @@ In each section, the newest address comes first. `--reverse` lists each
 section from its first address instead. Each address takes two lines. The
 first line gives its path, such as `bip44/0/0`, which starts with the type of
 its account. Then come the address, its label and its
-[tags](using-hw.md#tags-on-addresses-and-transactions), each between brackets, as in
+[tags](tags.md), each between brackets, as in
 `[kyc]`. The second line gives the total of the address, what it received,
 and how many transactions it has: those that paid it and those that spent
 from it. An address that no transaction has paid yet is `unused`.
@@ -695,7 +695,7 @@ Error: There is no tag nope. hw tags lists the tags.
 no group yet. The first line of the listing is then `Addresses without a tag`.
 With `--tag` as well, the listing shows both.
 
-`--csv FILE` writes the addresses to a [CSV file](using-hw.md#listings): the wallet, the
+`--csv FILE` writes the addresses to a [CSV file](listings.md#listings): the wallet, the
 portfolio, the network and the type of each, the address, its path, its chain,
 its label and its tags, its total, what it can spend of it, its confirmed and
 unconfirmed balances, what it received, its coins and transactions, and when
@@ -752,7 +752,7 @@ On each network, the address with the largest total comes first, or the one
 with the smallest with `--reverse`. Each address takes two lines. The first
 line gives its path, which starts with the type of its account, then the
 address and its label, or `change address`, and its
-[tags](using-hw.md#tags-on-addresses-and-transactions), each between brackets. The type
+[tags](tags.md), each between brackets. The type
 tells apart the two addresses at `/0/0`, one in each account. The second line
 gives the three amounts of the address. The unspendable amount counts the
 coins that a pending transaction, `lockcoin` or a [tag](tags.md#hw-tag) locks, the
@@ -816,7 +816,7 @@ bip84/0/0  bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc  "Savings plan"  [savings]
 network then tells what is in no group. With `--tag` as well, the listing
 shows both.
 
-`--csv FILE` writes the addresses to a [CSV file](using-hw.md#listings): the wallet, the
+`--csv FILE` writes the addresses to a [CSV file](listings.md#listings): the wallet, the
 portfolio, the network and the type of each, the address, its path, its chain,
 its label and its tags, its total, what it can spend, and the parts it
 cannot spend: the four above, then what its coins that hold tokens are worth.
@@ -842,7 +842,7 @@ hw balances --reverse                       # the smallest total first
 
 `hw label ADDRESS|TXID|PATH|portfolio|wallet LABEL` sets the label of a
 receiving address, of a transaction, or of a contact of the
-[address book](using-hw.md#the-address-book). After the word `portfolio` or the word
+[address book](address-book.md). After the word `portfolio` or the word
 `wallet`, it sets the description of the active portfolio or of its wallet.
 The new label or description replaces the old one. An empty label, `""`,
 removes it.
@@ -872,7 +872,7 @@ A label and a description do the same job. They say what a thing is for, in
 your own words. So one command sets them all, and the words you type tell
 `label` which thing to label. To put several addresses or transactions in a
 group that the other commands work on, give them a
-[tag](using-hw.md#tags-on-addresses-and-transactions) instead.
+[tag](tags.md) instead.
 
 A label or a description is one line of text, as the screen shows it. `label`
 refuses one that starts or ends with a space, which a slip with the quotes
@@ -929,7 +929,7 @@ its type.
 
 **A transaction.** Name a pending transaction by the hash that `pendingtxs`
 shows, and a transaction of the history by its txid. Give either hash in full
-or by its [short id](using-hw.md#short-ids). A pending transaction keeps its label in
+or by its [short id](command-line.md#short-ids). A pending transaction keeps its label in
 its file while an offline computer signs it, and in the history once the
 network has the transaction. A label that you set while the file is away
 stays when the signed file comes back.

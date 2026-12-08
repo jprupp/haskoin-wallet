@@ -30,7 +30,7 @@ This page is part of the [manual of `hw`](README.md).
 - **The mnemonic does not bring back your labels.** It brings back the funds,
   but not the descriptions and labels you typed. `hw` copies them, and the
   database, to `~/.hw/auto-backups` after each change
-  ([Automatic backups](using-hw.md#automatic-backups)). [`backup`](the-wallet.md#hw-backup) writes
+  ([Automatic backups](the-wallet.md#automatic-backups)). [`backup`](the-wallet.md#hw-backup) writes
   both to `~/.hw/user-backups`. Keep a copy of those directories on another
   disk too.
 - **The database and the wallet files are private.** They hold no private key.

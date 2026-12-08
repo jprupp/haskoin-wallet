@@ -2,6 +2,200 @@
 
 This page is part of the [manual of `hw`](README.md), under [Commands](commands.md).
 
+## Automatic backups
+
+`hw` backs up your wallets by itself. After each command that changes your
+wallets, your labels, your [tags](tags.md) or
+your [address book](address-book.md), it writes a copy into
+`~/.hw/auto-backups`. It keeps the recent copies, and fewer and fewer of the
+older ones. There are two kinds of copy:
+
+- **The database**, after each command that adds a wallet or a portfolio:
+  `newportfolio`, `recover` and `importwallet`. `recover` and `importwallet`
+  make a copy only when they create a portfolio.
+- **The labels**, after each command that changes the labels, the tags or
+  the address book. A copy of the labels is the file that
+  [`exportwallet`](wallets-and-portfolios.md#hw-exportwallet) writes without options. It holds every
+  portfolio of every wallet, with their descriptions, the labels and the
+  tags of their addresses and transactions, the coins locked with
+  [`lockcoin`](coins.md#hw-lockcoin), and the address book. A database that holds
+  contacts and no wallet gets these copies too: each is the address book
+  alone.
+
+```console
+$ ls ~/.hw/auto-backups
+portfolios-labels-2026-11-14T09-12-05.317Z-wallets-1-portfolios-2.jsonl
+portfolios-labels-2026-11-14T10-05-33.123Z-wallets-1-portfolios-2.jsonl
+portfolios-labels-2026-11-14T10-20-48.902Z-wallets-1-portfolios-3.jsonl
+portfolios-version-5-2026-11-14T09-11-40.250Z-wallets-1-portfolios-1.sqlite
+portfolios-version-5-2026-11-14T09-12-05.104Z-wallets-1-portfolios-2.sqlite
+portfolios-version-5-2026-11-14T10-20-48.689Z-wallets-1-portfolios-3.sqlite
+```
+
+Each name gives the time of the copy and how many wallets and portfolios it
+holds. The name of a copy of the database also gives its format version. The
+time is in UTC, to the millisecond. So the names sort in the order in which
+`hw` made the copies, whatever your time zone, and two commands in the same
+second make two files.
+
+`hw` makes a copy after the change, so the newest copy holds the wallet as
+the last command left it. When you create your third portfolio, the copy
+holds three portfolios. `hw` writes the new copy first, and then removes the
+copies it no longer keeps.
+
+Three commands remove data: `deleteportfolio`, `deletewallet` and
+`restoredatabase`. `hw` makes a copy of the database and of the labels before
+each of them. That copy is the last one that holds what the command removed,
+and the answer of the command names its two files. It is in
+`~/.hw/auto-backups` with the other copies, and `hw` keeps it by the same
+rules.
+
+These three commands make no copy after they are done. Each command makes
+one backup, of what is worth the most, and here that is the data the command
+removes. What the database holds afterwards is in another file already. After
+a deletion, the copy made before holds everything that is left. After a
+restore, the file you restored from holds everything that the database holds.
+A copy made after would also take the place of the copy made before as the
+last copy of its hour, which is one of the copies that `hw` keeps longest.
+
+**Which copies are kept.** For each kind, `hw` keeps a copy when at least one
+row of this table keeps it:
+
+| Kept | Which copies |
+|---|---|
+| The 10 newest | Whatever their times |
+| 24 by the hour | The last copy of each hour |
+| 7 by the day | The last copy of each day |
+| 4 by the week | The last copy of each week, which starts on Monday |
+| 12 by the month | The last copy of each month |
+
+Each row reaches back over one unit of the next row: the hourly copies cover
+a day, the daily copies a week, the weekly copies a month and the monthly
+copies a year. One copy often counts for several rows. So the directory holds
+at most 57 copies of each kind, and usually far fewer.
+
+The ten newest copies let you step back through your last ten changes. The
+other rows keep older copies, which a plain count of ten would lose. Each
+label you set makes a copy. So a script that sets twenty labels makes twenty
+copies in a few seconds. If `hw` kept the ten newest copies only, that script
+would push out every copy made before it ran. With the other rows, the last
+copy of the hour before the script stays, and so do the copies of the days
+and months before. Backup programs call this scheme grandfather-father-son.
+
+`hw` counts the hours, days, weeks and months in which it made a copy, in
+UTC, as the names give them. It does not count back from today. So a wallet
+left alone for two years loses no copy, since only a newer copy pushes an
+older one out. The numbers of the table are fixed, and no key of the
+configuration changes them.
+
+These commands make a copy of the labels: `newportfolio`, `recover`,
+`importwallet`, `label`, `tag`, `untag`, `renametag`, `deletetag`,
+`newcontact`, `deletecontact`, `receive` with `--label` or `--tag`,
+`lockcoin`, `unlockcoin`, `preparetx` with `--tag-change`, `signtx`,
+`signsweep`, `send`, `sendall`, `sweep`, `broadcast`, `importtx` and
+`deletetx`. `hw` does not write a copy of the labels that is equal to the
+newest one. So a
+command that changes nothing pushes out no older copy. Nor does `hw` write a
+copy that would be empty, of a database with no wallet and no contact.
+
+A command that fails makes no copy. `hw` prints nothing when it makes a copy.
+When it cannot make one, it warns on stderr, and the command itself is still
+done:
+
+```console
+$ hw label portfolio "Savings"
+The labels were not backed up. Another hw command took the database before the
+copy was made. The command itself is done. To make a copy now, run: hw backup
+```
+
+[`showbackups`](#hw-showbackups) tells how many copies there are of each kind,
+and how long ago the newest was made. Run it to check that the copies are
+being made.
+
+Before you restore a copy, give it to [`show`](addresses.md#hw-show) to see what it
+holds. For a copy of the database, `show` lists the wallets and their
+portfolios. For a copy of the labels, it shows what `importwallet` would do
+with the file.
+
+To restore a copy of the database, run
+[`restoredatabase`](#hw-restoredatabase) with it. To restore a copy of the
+labels, run [`importwallet`](wallets-and-portfolios.md#hw-importwallet) with it in a new database.
+`importwallet` brings back the portfolios, their labels and their tags, and
+a `sync` then brings back their history.
+
+The copies are on by default. To turn them off, set `autobackup-database` or
+`autobackup-labels` to `false` in the [configuration](configuration.md#configuration).
+
+**Files of your own in `auto-backups`.** `hw` removes the older copies it made
+there, and nothing else. It treats a file as one of its copies only when all
+of these are true:
+
+- Its whole name has the form `hw` writes. That is `portfolios-version-`,
+  the version, the time and the two counts, ending in `.sqlite`. Or it is
+  `portfolios-labels-`, the time and the two counts, ending in `.jsonl`.
+  Every part is written as `hw` writes it, with nothing added.
+- It is a regular file, not a directory or a link.
+- It is not empty. A crash or a power loss can leave an empty file under
+  such a name, in place of a copy that was not finished. `hw` does not count
+  it among the copies it keeps, and removes it when it makes the next copy.
+
+A copy that was not finished can also leave the file that `hw` was filling:
+the name of the copy, followed by a number and `.tmp`, at times with a second
+file that ends in `.tmp-journal`. Neither is a copy. `hw` removes them when it
+makes the next copy of that kind.
+
+A file under any other name stays where it is, and `hw` does not count it
+among the copies it keeps. So a file you name yourself is safe there, such
+as `before-the-move.sqlite`. A copy that `hw` made is safe too, once you add
+a word to its name, as in
+`portfolios-labels-2026-11-14T10-05-33.123Z-wallets-1-portfolios-2-keep.jsonl`.
+Still, the better place for a file you want to keep is outside this directory.
+[`backup`](#hw-backup) writes the same two files to `~/.hw/user-backups`,
+where `hw` removes nothing.
+
+> **Good to know**
+>
+> - **`preparetx` makes no copy of the labels, unless it has
+>   `--tag-change`.** Nor do `preparesendall`, `preparesweep` and `bumpfee`.
+>   The file of the labels holds only the transactions that are signed. So
+>   the label and the tags of a pending transaction go into a copy once
+>   `signtx`, `signsweep`, `send`, `sendall` or `sweep` signs the
+>   transaction.
+>   `preparetx --tag-change` makes a copy because it tags a change address,
+>   and the file holds every tagged address.
+> - **`sync` makes no copy.** In the file of the labels, a sync changes only
+>   what the chain tells: the height, the fee and the value of a transaction,
+>   and the locked coins that were spent. A sync after `importwallet` brings
+>   all of that back.
+> - **A `send` or a `sendall` that could not send its transaction makes no
+>   copy.** The transaction stays signed and pending, with its label. The
+>   [`broadcast`](payments.md#hw-broadcast) or [`deletetx`](transactions.md#hw-deletetx) that you run
+>   next makes the copy.
+> - **A wallet you delete disappears from the copies with time.** The copy
+>   made right before `deletewallet` is the last one that holds it. The
+>   copies made after later changes do not hold it, and they push out the
+>   older ones with time, by the table above. To keep a wallet for good, run
+>   [`backup`](#hw-backup) before you delete it: `hw` never removes a file in
+>   `~/.hw/user-backups`.
+> - **After a deletion, the newest copy still holds what was deleted.** That
+>   stays so until the next command that makes a copy. To bring back the
+>   database as it is now from that copy, restore it and delete again.
+> - **After a restore, the newest copy holds the database that was
+>   replaced.** `hw` makes no copy of the restored database: the file you
+>   restored from is that copy, so keep it. To have a copy of the restored
+>   database in `~/.hw` too, run [`backup`](#hw-backup).
+> - **`hw` treats a file moved in from `user-backups` as one of its copies.**
+>   A copy of the database or of the labels has the same form of name in both
+>   directories. Once you move it into `auto-backups`, `hw` removes it when
+>   no row of the table above keeps it.
+> - **The copies stay with the database.** `auto-backups` is in `~/.hw`, next
+>   to the database. When `~/.hw` is a
+>   [link to another disk](configuration.md#keep-hw-on-another-disk), an encrypted one for
+>   instance, the copies are on that disk too.
+> - **The copies show every address of every wallet**, as a file of
+>   `exportwallet` does. When `hw` creates `auto-backups`, it lets only you
+>   enter the directory. It makes each copy readable by you alone.
+
 ## `hw backup`
 
 `hw backup` copies the database to a file you name, or into
@@ -17,7 +211,7 @@ hw backup ~/hw-2026-10-30.sqlite
 Without a file name, `backup` writes two files into `~/.hw/user-backups`: the
 copy of the database, and a file of its labels. The file of the labels is
 the one that [`exportwallet`](wallets-and-portfolios.md#hw-exportwallet) writes without options. `hw`
-names the two files as it names the [automatic backups](using-hw.md#automatic-backups).
+names the two files as it names the [automatic backups](#automatic-backups).
 The name of the copy of the database starts with `portfolios-version-` and
 its format version. The name of the file of the labels starts with
 `portfolios-labels-`. Both names then give the time of the backup in UTC, and
@@ -33,7 +227,7 @@ Only an `hw` with the same database format can read the copy of the
 database. The file of the labels lasts longer:
 [`importwallet`](wallets-and-portfolios.md#hw-importwallet) of any later `hw` can read it, and so can
 other wallets. `hw` never removes a file in `~/.hw/user-backups`. It keeps
-its own [automatic backups](using-hw.md#automatic-backups) apart, in
+its own [automatic backups](#automatic-backups) apart, in
 `~/.hw/auto-backups`, where it removes the older ones. When you name a file,
 `backup` writes the copy of the database only, without the labels.
 
@@ -69,10 +263,10 @@ both directories, and names the newest of each.
 ## `hw showbackups`
 
 `hw showbackups` shows the backups that `hw` keeps, and changes nothing. It
-runs on [a damaged database](using-hw.md#a-damaged-database) too. It
+runs on [a damaged database](#a-damaged-database) too. It
 reads the two directories of backups:
 
-- `~/.hw/auto-backups`, the [copies `hw` makes by itself](using-hw.md#automatic-backups)
+- `~/.hw/auto-backups`, the [copies `hw` makes by itself](#automatic-backups)
   of the database and of the labels.
 - `~/.hw/user-backups`, the copies [`backup`](#hw-backup) wrote.
 
@@ -177,7 +371,7 @@ Next, sync the wallet, to bring the history of the copy up to date:
 ```
 
 Before it replaces the database, `hw` copies it and its labels into
-`~/.hw/auto-backups`, with its other [automatic backups](using-hw.md#automatic-backups).
+`~/.hw/auto-backups`, with its other [automatic backups](#automatic-backups).
 So if you restore the wrong copy, run `restoredatabase` with that backup to
 undo it. `hw` keeps that backup by the rules for the automatic backups, so
 newer copies push it out with time.
@@ -187,7 +381,7 @@ everything that the database holds now, so keep that file. The backup made
 before the restore stays the newest copy in `~/.hw/auto-backups` until the
 next command that makes one.
 
-`--yes` answers the question in advance, for [scripts](using-hw.md#scripts). A database
+`--yes` answers the question in advance, for [scripts](scripts.md#scripts). A database
 without a wallet and without a contact has nothing to lose, so `hw` asks
 nothing and makes no backup of it. That is the case when you restore on a new
 computer. `hw` then makes no copy at all, and `~/.hw/auto-backups` stays
@@ -195,7 +389,7 @@ empty until the next command that makes a copy. To have a copy on the new
 computer at once, run [`backup`](#hw-backup) after the restore.
 
 A database that holds contacts and no wallet has its
-[address book](using-hw.md#the-address-book) to lose, which the restore replaces with
+[address book](address-book.md) to lose, which the restore replaces with
 that of the copy. `hw` asks nothing there either, and backs up the database
 and its labels first, as above. The answer names the two files, and
 [`importwallet`](wallets-and-portfolios.md#hw-importwallet) with the file of the labels brings the
@@ -207,7 +401,7 @@ part of the database, and stay as they are.
 
 `restoredatabase` also replaces a database that SQLite cannot read. It asks
 nothing then, and moves the damaged file into `~/.hw/broken-databases` in
-place of a backup. [A damaged database](using-hw.md#a-damaged-database) shows it.
+place of a backup. [A damaged database](#a-damaged-database) shows it.
 
 **Why a command, and not a file put in place.** You could restore a copy by
 hand, by putting it in place of `~/.hw/portfolios.sqlite`. That has two
@@ -239,7 +433,7 @@ command takes. A restore that fails half way leaves the database as it was.
 >   `portfolios.sqlite` aside first, with the files `portfolios.sqlite-wal`
 >   and `portfolios.sqlite-shm` if they are there. `hw` then starts a new
 >   database, and `restoredatabase` fills it. A
->   [damaged database](using-hw.md#a-damaged-database) is another matter: `hw` moves
+>   [damaged database](#a-damaged-database) is another matter: `hw` moves
 >   that one itself.
 > - **The newest copy of the labels may be newer than the copy of the
 >   database.** `hw` copies the database only when a command adds a wallet or
@@ -249,17 +443,141 @@ command takes. A restore that fails half way leaves the database as it was.
 >   itself makes no copy of the labels after it, so the newest one is still
 >   the one from before the restore.
 
+## A damaged database
+
+A copy of `~/.hw/portfolios.sqlite` that stopped halfway, a full disk or a
+file put there by mistake can leave a file that SQLite cannot read. `hw`
+then tells you so, and how to get your wallet back. Every command stops with
+the same answer, and changes nothing:
+
+```console
+$ hw portfolios
+The database /home/you/.hw/portfolios.sqlite is damaged: SQLite cannot read it
+(database disk image is malformed). To put the newest backup in its place, run:
+
+  hw restoredatabase /home/you/.hw/auto-backups/portfolios-version-5-2026-11-14T10-05-33.123Z-wallets-1-portfolios-2.sqlite
+
+restoredatabase first moves the damaged database into the directory
+/home/you/.hw/broken-databases. hw showbackups shows the other backups.
+```
+
+The words between the parentheses are those of SQLite. The backup that `hw`
+names is the newest copy of the database in `~/.hw/auto-backups` and
+`~/.hw/user-backups`, by the time in its name. Two commands still run on a
+damaged database: [`showbackups`](#hw-showbackups), to see the other backups,
+and [`restoredatabase`](#hw-restoredatabase), to put one in place:
+
+```console
+$ hw restoredatabase ~/.hw/auto-backups/portfolios-version-5-2026-11-14T10-05-33.123Z-wallets-1-portfolios-2.sqlite
+The database was restored from /home/you/.hw/auto-backups/portfolios-version-5-2026-11-14T10-05-33.123Z-wallets-1-portfolios-2.sqlite
+
+wallet0  fingerprint bc560f95
+  * portfolio0  created 21 Oct 2026  "Savings"
+    portfolio1  created 28 Oct 2026
+
+The damaged database it replaced was moved to /home/you/.hw/broken-databases/portfolios-2026-11-16T08-12-45.310Z.sqlite
+
+Next, sync the wallet, to bring the history of the copy up to date:
+  hw sync
+```
+
+`restoredatabase` asks nothing here, and makes no backup first: `hw` cannot
+read what the damaged database holds. It moves the file instead, and deletes
+nothing. Three steps bring the wallet back as it was:
+
+```console
+hw restoredatabase FILE     # the newest copy of the database
+hw sync                     # its history, up to date
+hw importwallet FILE        # the newest copy of the labels in ~/.hw/auto-backups
+```
+
+The last step matters when you changed a label, a tag or a contact after the
+copy of the database was made. `hw` copies the database when a command adds a
+wallet or a portfolio, and the labels after each change to them. So the
+newest copy of the labels is often the newer one.
+
+**The directory `broken-databases`.** The damaged database goes to
+`~/.hw/broken-databases`, under the name of the database and the time of the
+move, as in `portfolios-2026-11-16T08-12-45.310Z.sqlite`. The files that
+SQLite keeps beside a database, `portfolios.sqlite-wal` and
+`portfolios.sqlite-shm`, go with it under the same name. `hw` never reads the
+directory again and never removes a file there. Delete the files once your
+wallet is back.
+
+**Why `hw` does not move the file at once.** `hw` could move a damaged
+database aside as soon as it sees one, and start a new database. The next
+command would then show a wallet without a portfolio, with no word of why. So
+`hw` changes nothing until you run `restoredatabase`, and repeats its answer
+until then. `restoredatabase` is also safer than a move by hand: a
+`portfolios.sqlite-wal` left behind holds changes of the old database, and
+SQLite would apply them to the new one.
+
+**Without a backup of the database.** When `hw` has no copy of the database
+in its two directories, its answer says so. It takes a backup you keep
+elsewhere with `restoredatabase FILE`. Without one, it gives the commands that
+move the database aside and create the wallet again, in two ways:
+
+```console
+$ hw portfolios
+The database /home/you/.hw/portfolios.sqlite is damaged: SQLite cannot read it
+(file is not a database). hw has no backup of it in the directories
+/home/you/.hw/auto-backups and /home/you/.hw/user-backups.
+
+With a backup kept elsewhere, run hw restoredatabase FILE, which first moves the
+damaged database into the directory /home/you/.hw/broken-databases.
+
+Without one, move the damaged database aside and create the wallet again:
+
+  mv /home/you/.hw/portfolios.sqlite /home/you/.hw/portfolios-old.sqlite
+
+Then, from the newest copy of its labels, which brings back the portfolios,
+their labels and their tags:
+
+  hw importwallet /home/you/.hw/auto-backups/portfolios-labels-2026-11-15T17-40-02.551Z-wallets-1-portfolios-2.jsonl
+  hw sync
+  hw importwallet /home/you/.hw/auto-backups/portfolios-labels-2026-11-15T17-40-02.551Z-wallets-1-portfolios-2.jsonl
+
+The second importwallet sets the labels of what the sync found. Or, from the
+mnemonic, which brings back the portfolios that were paid, without their labels:
+
+  hw recover
+```
+
+The first way needs no mnemonic. [`importwallet`](wallets-and-portfolios.md#hw-importwallet) runs
+twice because a label of a transaction or of an address that the new database
+does not have yet waits for the [`sync`](wallets-and-portfolios.md#hw-sync) to find it. The second way
+is [`recover`](wallets-and-portfolios.md#hw-recover). When `hw` has no copy of the labels either, it
+gives the second way only. A database that another build of `hw` made, with
+other tables, gets the same two ways: no backup of the database helps there,
+since that build made the backups too.
+
+> **Good to know**
+>
+> - **`hw` tells a damaged database by what SQLite says, and checks nothing
+>   more.** A file that SQLite reads is taken as sound.
+> - **Other failures of the database get a sentence too.** A full disk stops
+>   the command with the words of SQLite, as in `SQLite could not use the
+>   database /home/you/.hw/portfolios.sqlite (database or disk is full)`.
+>   Nothing is moved then.
+> - **`hw` must be able to write `~/.hw`, even for a command that only
+>   reads.** SQLite keeps the journal of the database there, beside it. A
+>   directory you may not write, such as one on a disk mounted read-only,
+>   stops every command with `The folder /home/you/.hw cannot be written`.
+>   A database file you may not write stops it with `The database
+>   /home/you/.hw/portfolios.sqlite cannot be written`. Each sentence says
+>   what to give the right to write to.
+
 ## `hw exportsheet`
 
 `hw exportsheet FILE` writes the whole wallet to a new spreadsheet. Each of
 the six listings has a tab: the portfolios, the addresses, the balances, the
 coins, the transactions and the pending transactions. A last tab,
 `Address book`, holds the contacts of the
-[address book](using-hw.md#the-address-book), in the columns of `contacts --csv`. The
+[address book](address-book.md), in the columns of `contacts --csv`. The
 file is an OpenDocument spreadsheet (`.ods`), the format of LibreOffice,
 which Excel and Google Sheets open too. Each tab holds every row of its
 listing, in the same columns and the same order as its
-[CSV file](using-hw.md#listings). So rows copied from a CSV file fit under the headings
+[CSV file](listings.md#listings). So rows copied from a CSV file fit under the headings
 of its tab, and the other way round.
 
 Two more tabs hold the addresses of the transactions. `Transaction addresses`
@@ -269,7 +587,7 @@ three addresses at most, and counts the others. These two tabs have a row
 for every address that [`show`](addresses.md#hw-show) lists for a transaction, however
 many there are. An address that several outputs pay has a row for each
 output, with what that output pays. So you can filter on an address, sum by
-label or by [tag](using-hw.md#tags-on-addresses-and-transactions), or find every payment
+label or by [tag](tags.md), or find every payment
 to one address, even when the transaction paid more to another address.
 
 | Column | What it holds |
@@ -282,7 +600,7 @@ to one address, even when the transaction paid more to another address.
 | `Value (sats)` | What the transaction spends from the address or pays it |
 | `Address`, `Path`, `Chain`, `Address label`, `Address tags` | The address in full. Then its path, with the type of its account, such as `bip84/0/2`, its chain, its label and its tags, when the wallet holds the address |
 | `Held by wallet`, `Held by portfolio` | The portfolio that holds the address, empty for an address of another wallet |
-| `Contact label`, `Contact tags` | The label and the tags of the contact, when the address is in the [address book](using-hw.md#the-address-book). Filter on a label to find every payment to or from that contact. Its rows `to` give what each payment paid it |
+| `Contact label`, `Contact tags` | The label and the tags of the contact, when the address is in the [address book](address-book.md). Filter on a label to find every payment to or from that contact. Its rows `to` give what each payment paid it |
 | `Transaction label`, `Transaction tags` | The label and the tags of the transaction, repeated on each of its rows |
 
 Under each role, a contact of the address book comes first, then the address
@@ -297,7 +615,7 @@ the spreadsheet on a word in that cell. Without `--tag` or `--untagged`, the
 tabs hold every row, whatever its tags.
 
 The tabs hold every portfolio of every wallet, whichever one is active, on the
-[networks `hw` shows](using-hw.md#shown-and-hidden-networks). A hidden network has no row
+[networks `hw` shows](wallets-and-portfolios.md#shown-and-hidden-networks). A hidden network has no row
 in any tab. Each row starts with the columns that say where it belongs: its
 wallet, its portfolio, its network and its type. So you can sort and sum one
 tab across every wallet. In the tab of the portfolios, the column `Active`
@@ -319,7 +637,7 @@ hw exportsheet wallet.ods
 
 **The rows of a tag.** With `--tag` or `--untagged`, each tab holds only the
 rows that its listing shows with the same option. The spreadsheet then holds
-one group of your [tags](using-hw.md#tags-on-addresses-and-transactions), and not the
+one group of your [tags](tags.md), and not the
 whole wallet:
 
 ```console
@@ -395,7 +713,7 @@ Written to hw.ledger
 Each transaction is one entry. An entry has a line for each account it
 changes, called a posting, and its postings add up to zero. In this example,
 a salary comes in, a rent goes to a contact of the
-[address book](using-hw.md#the-address-book), and a payment moves money from
+[address book](address-book.md), and a payment moves money from
 `portfolio0` to `portfolio1`:
 
 ```
@@ -454,7 +772,7 @@ which moves the money between their two accounts. Its fee is the only
 expense. A journal of one portfolio alone would count that money as spent.
 
 **Tags as categories.** `hw` cannot tell a rent from a gift, but you can. Put
-a [tag](using-hw.md#tags-on-addresses-and-transactions) on the payment, and give the tag
+a [tag](tags.md) on the payment, and give the tag
 an account. The table `journal-accounts` of the
 [configuration file](configuration.md#the-configuration-file) gives accounts to tags, with a
 line for each tag:
@@ -539,16 +857,16 @@ notes and its tags are on the lines below.
 |---|---|
 | The date | The day of the transaction on the clock of the computer. The note `time` gives the time in UTC |
 | The state | `*` for a confirmed transaction, which ledger calls cleared, and `!` for an unconfirmed one, which it calls pending |
-| The code | The [short id](using-hw.md#short-ids) of the transaction, which finds it in `hw`, as in `hw show ab6c4eff` |
+| The code | The [short id](command-line.md#short-ids) of the transaction, which finds it in `hw`, as in `hw show ab6c4eff` |
 | The name | The label of the transaction. When it has none, the label of the contact that the payment pays, or of the contact that a payment received came from. When there is none either, the label of the address that received the payment. Otherwise `Payment received`, `Payment sent`, `Internal transfer` or `Transfer between portfolios` |
 | The notes | `txid`, the id in full, `time`, and `block`, the height of the block of a confirmed transaction |
-| The tags | The [tags](using-hw.md#tags-on-addresses-and-transactions) of the transaction, between colons, as ledger writes tags |
+| The tags | The [tags](tags.md) of the transaction, between colons, as ledger writes tags |
 
 **What the journal leaves out.** A dead transaction, one that was replaced or
 dropped, has no entry, since its money never moved. A
 [pending transaction](transactions.md#hw-pendingtxs) has none either, since it is not on the
 chain yet. The journal leaves out the
-[hidden networks](using-hw.md#shown-and-hidden-networks), as `txs` does.
+[hidden networks](wallets-and-portfolios.md#shown-and-hidden-networks), as `txs` does.
 
 **The order.** The entries of one network come together, in the order of the
 chain, the oldest first. The entries of the next network follow them.
@@ -586,7 +904,7 @@ which transactions it holds:
 Such a journal has no entry `Balances of hw`. The transactions it leaves out
 moved money too, so its entries do not add up to what the portfolios hold, and
 ledger would refuse the file. The journal that `hw`
-[keeps up to date](using-hw.md#a-journal-kept-up-to-date) always holds every
+[keeps up to date](#a-journal-kept-up-to-date) always holds every
 transaction.
 
 **The same history gives the same file**, byte for byte. The file does not
@@ -648,7 +966,7 @@ ledger -f my.ledger balance Income              # the salary, out of Income:Unkn
 >   that confirms, one that is replaced, and a reorganisation of the chain
 >   all show in the next file. So delete the old file, then run
 >   `exportjournal` again, or let `hw`
->   [keep the journal up to date](using-hw.md#a-journal-kept-up-to-date). Do not edit
+>   [keep the journal up to date](#a-journal-kept-up-to-date). Do not edit
 >   the file: you lose your changes when you delete it. Keep them in a
 >   journal of your own.
 > - **Post nothing else to the accounts of the portfolios.** The balances at
@@ -709,6 +1027,94 @@ ledger -f my.ledger balance Income              # the salary, out of Income:Unkn
 >   line break would let it add lines to the journal.
 > - **The journal tells your history.** `hw` makes it readable by you alone.
 
+## A journal kept up to date
+
+A journal is a text file that lists your transactions as accounting entries.
+[ledger], the command-line accounting program, reads it and makes reports
+from it. [`exportjournal`](#hw-exportjournal) writes such a journal once, and
+the file is out of date after the next sync. `hw` can keep a journal up to
+date for you instead. The last question of the [setup](quick-start.md#set-up-hw) asks
+whether you want it. `setconfig --journal` turns it on later:
+
+```console
+$ hw setconfig --journal
+journal: true
+Written to /home/you/.hw/config.toml
+hw now keeps a journal for ledger at /home/you/.hw/portfolios.ledger
+```
+
+`hw` writes the journal to `~/.hw/portfolios.ledger` at once, next to the
+database. It then writes the journal again after each command that changes
+what it holds. The file is the one `exportjournal` writes, byte for byte.
+Include it once in a journal of your own, and your reports are up to date
+after every sync:
+
+```
+include ~/.hw/portfolios.ledger
+```
+
+| Command | What it changes in the journal |
+|---|---|
+| [`sync`](wallets-and-portfolios.md#hw-sync), [`recover`](wallets-and-portfolios.md#hw-recover) | The transactions of the chain: new ones, confirmations, and the ones replaced or dropped |
+| [`label`](addresses.md#hw-label) | The name of an entry |
+| [`tag`](tags.md#hw-tag), [`untag`](tags.md#hw-untag), [`renametag`](tags.md#hw-renametag), [`deletetag`](tags.md#hw-deletetag) | The tags of an entry, and the account a tag files a payment under |
+| [`newcontact`](address-book.md#hw-newcontact), [`deletecontact`](address-book.md#hw-deletecontact) | The contact that an entry names. The tags of a contact can also file a payment under an account |
+| [`importwallet`](wallets-and-portfolios.md#hw-importwallet) | Labels, tags and contacts of a file |
+| [`deletewallet`](wallets-and-portfolios.md#hw-deletewallet), [`deleteportfolio`](wallets-and-portfolios.md#hw-deleteportfolio), [`restoredatabase`](#hw-restoredatabase) | The portfolios the journal covers |
+| [`setconfig`](wallets-and-portfolios.md#hw-setconfig) `--show-network`, `--hide-network` | The networks the journal covers |
+
+No other command changes the journal. A payment you prepare, sign or send is
+not in it yet. It enters the journal with the sync that finds it on the chain.
+
+**The next command writes a journal that is missing.** Before each command,
+`hw` looks for the file, and writes it when it is not there. So `hw` writes
+the journal at your first command after the setup, after you set
+`journal = true` in the configuration file by hand, and after the file was
+deleted. Any command does this, even a listing. `hw` does not wait for a
+sync, because ledger refuses a journal that includes a missing file.
+
+**The next command also writes the journal again when its accounts changed.**
+The table `journal-accounts` of the configuration file
+[gives tags an account](#hw-exportjournal), and you write it by hand. The
+journal names these tags and their accounts in its first comment. Before each
+command, `hw` compares that comment with the configuration file, and writes
+the journal again when they differ. So a line you add to the table shows in
+ledger after your next command, whatever the command.
+
+`hw` does not write a journal that did not change, so the file keeps the time
+of its last real change. `hw` puts the new file in place of the old one in
+one step, so ledger never reads half a journal. `--journal` sets the key
+`journal` of the [configuration file](configuration.md#configuration).
+
+`hw setconfig --no-journal` turns the journal off, and `hw` removes the
+file. If the file stayed, your own journal would still include it, and it
+would fall further behind your wallet with each sync.
+
+> **Good to know**
+>
+> - **The file belongs to `hw`, not to you.** `hw` replaces it without
+>   asking. It never does that to a file you name. Do not edit the file, and
+>   keep your own entries in your own journal.
+> - **`hw` keeps no journal unless you ask.** The file tells your whole
+>   history in plain text, so `hw` makes it readable by you alone.
+> - **A journal that cannot be written does not stop a command.** The
+>   command is still done, and `hw` warns on stderr that the journal is out
+>   of date. `hw setconfig --journal` writes it again.
+> - **Most commands leave a journal that is in place alone.** Any command
+>   writes a journal that is missing, or one whose accounts differ from the
+>   configuration file. Otherwise, only the commands of the table write the
+>   journal again. A listing then reads no transaction for it.
+> - **A journal turned off by hand stays where it is.** Only
+>   `setconfig --no-journal` removes the file. Delete it yourself after you
+>   set `journal = false` in the configuration file.
+> - **The dates follow the time zone of the computer.** When the time zone
+>   changes, the journal keeps the dates of the old zone. `hw` writes the
+>   dates of the new zone at the next command that changes the journal.
+> - **`hw` reads and writes the whole journal each time.** This takes longer
+>   as the history grows. With many thousands of transactions, each command
+>   of the table may take a second or so longer.
+> - **The offline computer needs no journal.** It has no history to write.
+
 ## `hw report`
 
 `hw report FILE` writes a report to a new PDF file. Print it, keep it with
@@ -736,7 +1142,7 @@ Written to rent-november.pdf
 | `--date YYYY-MM-DD` | With `--balances`: the statement is for the end of that day. Without it, the statement is for now. |
 | `--from YYYY-MM-DD` | With `--transactions`: the first day of the period. Without it, the first day of the month of `--to`, or of the current month. |
 | `--to YYYY-MM-DD` | With `--transactions`: the last day of the period. Without it, the period runs up to now. |
-| `--tag TAG` | With `--transactions`: only the transactions that have this [tag](using-hw.md#tags-on-addresses-and-transactions). With `--balances`: only the addresses that have it. Give it once for each tag. |
+| `--tag TAG` | With `--transactions`: only the transactions that have this [tag](tags.md). With `--balances`: only the addresses that have it. Give it once for each tag. |
 | `--address-tag TAG` | With `--transactions`: only the transactions that spend from or pay an address that has this tag, or a contact that has it. |
 | `--untagged` | With `--transactions`: only the transactions left to sort, as [`txs --untagged`](transactions.md#hw-txs) lists them. With `--balances`: only the addresses that have no tag. |
 | `--wallet M` | Reports on `walletM` only. Without it, every wallet, or with `--portfolio`, the wallet of the active portfolio. With `--payment`: the side the confirmation is for. |
@@ -781,7 +1187,7 @@ blocks dated on that day or before. A statement for now says in a note how
 many unconfirmed transactions it left out, and what they would change.
 
 **A statement of some addresses.** With `--tag`, the balance statement lists
-only the addresses that have a [tag](using-hw.md#tags-on-addresses-and-transactions).
+only the addresses that have a [tag](tags.md).
 With `--untagged`, it lists only the addresses that have none. These are the
 addresses that [`balances`](addresses.md#hw-balances) lists with the same options. Use
 them for the statement of one group of coins. For instance, the accountant
@@ -916,7 +1322,7 @@ lists it for the portfolio of that address only.
 the advice a bank prints for one transfer, for a wallet that no bank holds.
 Send it to the person you paid, or file it with the invoice it settles.
 `--payment` names the transaction by its txid or its
-[short id](using-hw.md#short-ids), as [`txs`](transactions.md#hw-txs) lists it:
+[short id](command-line.md#short-ids), as [`txs`](transactions.md#hw-txs) lists it:
 
 ```console
 $ hw report rent-november.pdf --payment a1075db5 \
@@ -1135,7 +1541,7 @@ whose text is in the folder `fonts` of the source.
 >   may differ by a hundredth from the sum of the portfolios above it.
 > - **The statement shows the test networks `hw` shows.** A price of 0 for a
 >   test network keeps its coins out of the total. To leave a test network
->   out, [hide it](using-hw.md#shown-and-hidden-networks) and write the statement again.
+>   out, [hide it](wallets-and-portfolios.md#shown-and-hidden-networks) and write the statement again.
 > - **A server that does not answer does not stop a report.** `hw` writes the
 >   report all the same, and the report says that the hash of a block is not
 >   available.

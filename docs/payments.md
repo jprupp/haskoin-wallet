@@ -155,7 +155,7 @@ depends on whether the transaction was signed.
 - **Signed and not sent: the transaction stays pending.** `send` keeps the
   signed transaction in the wallet before anything leaves the computer. When
   the sending fails, `send` says why, as `broadcast` does, and names the
-  transaction by the [short id](using-hw.md#short-ids) of its txid. The transaction is
+  transaction by the [short id](command-line.md#short-ids) of its txid. The transaction is
   then signed and pending, as it is after `signtx`. `broadcast` sends it
   again, and [`deletetx`](transactions.md#hw-deletetx) deletes it and frees its coins.
 
@@ -179,7 +179,7 @@ deletetx 8d9d52e5 deletes it and frees its coins
 >   questions that `preparetx` may ask: about a high fee rate, about a wallet
 >   behind the chain, and about coins of different tags. `send` still asks
 >   for the mnemonic. A script writes the mnemonic and the passphrase to the
->   standard input of `send`, one line each, as [Scripts](using-hw.md#scripts) shows.
+>   standard input of `send`, one line each, as [Scripts](scripts.md#scripts) shows.
 > - **The transaction shown is not signed yet.** It reads `not signed` and has
 >   a nosigHash, as the answer of `preparetx` does. The answer of `send`
 >   gives its txid, once it is sent.
@@ -284,7 +284,7 @@ syncs the wallet for that, as [`send`](#hw-send) does after a payment. With
 leaves. A payment that was not signed leaves nothing. The wallet has no new
 pending transaction, and no coin is locked. A transaction that was signed and
 could not be sent stays signed and pending, as it is after `signtx`. The
-error names it by the [short id](using-hw.md#short-ids) of its txid, so that you can
+error names it by the [short id](command-line.md#short-ids) of its txid, so that you can
 send it again with `broadcast` or delete it with [`deletetx`](transactions.md#hw-deletetx).
 The section of [`send`](#hw-send) says more about both cases.
 
@@ -300,7 +300,7 @@ The section of [`send`](#hw-send) says more about both cases.
 >   rate, about a wallet behind the chain, and about coins of different tags.
 >   `--spend-dust` or `--leave-dust` answers the question about the dust
 >   coins. A script writes the mnemonic and the passphrase to the standard
->   input of `sendall`, one line each, as [Scripts](using-hw.md#scripts) shows.
+>   input of `sendall`, one line each, as [Scripts](scripts.md#scripts) shows.
 > - **`sendall` sends what the portfolio can spend now.** A coin that is not
 >   spendable yet and a locked coin stay, and so do the coins of the other
 >   portfolios. Run [`sync`](wallets-and-portfolios.md#hw-sync) first, and read the list of the coins
@@ -313,12 +313,12 @@ The section of [`send`](#hw-send) says more about both cases.
 
 `hw preparetx ADDRESS:AMOUNT...` prepares a payment without signing it, and
 keeps it as a pending transaction. It needs no mnemonic. It spends the coins
-of the [active portfolio](using-hw.md#the-active-portfolio) on one network, the one
+of the [active portfolio](wallets-and-portfolios.md#the-active-portfolio) on one network, the one
 `--network` names or the default one. To pay from another portfolio, switch to
 it first. [`send`](#hw-send) takes the same options, and goes on to sign the
 transaction and send it.
 
-A recipient may be a contact of the [address book](using-hw.md#the-address-book). The Tab
+A recipient may be a contact of the [address book](address-book.md). The Tab
 key completes its address. The answer underlines that address and names the
 contact after it, so that you see whom the payment goes to before you sign.
 
@@ -353,18 +353,18 @@ control, below, explains both.
 | `--min-conf N` | Filter: spends only the coins that have at least N confirmations, among every coin or among the chosen coins. The default is 0. |
 | `--coin-type TYPE` | Filter: spends only the coins of one type, `bip44` or `bip84`, among every coin or among the chosen coins. Without it, the payment spends coins of both types. |
 | `--strategy STRATEGY` | Sets how the coins are selected: `least-waste`, the default, `random-draw`, `largest-first` or `smallest-first`. The paragraph below the table says what each one does. |
-| `--coin TXID:INDEX` | Chooser: adds a coin to the chosen coins. Give its txid in full or by its [short id](using-hw.md#short-ids). Repeat it for several coins. |
+| `--coin TXID:INDEX` | Chooser: adds a coin to the chosen coins. Give its txid in full or by its [short id](command-line.md#short-ids). Repeat it for several coins. |
 | `--spend-from ADDRESS` | Chooser: adds the coins at an address to the chosen coins. Give the address or its path, such as `bip44/1/0`. Repeat it for several addresses. |
-| `--spend-from-tag TAG` | Chooser: adds to the chosen coins the coins at every address of the portfolio that has the [tag](using-hw.md#tags-on-addresses-and-transactions). Repeat it for several tags. It is the only way to spend the coins of a tag that [locks its coins](tags.md#hw-tag). |
+| `--spend-from-tag TAG` | Chooser: adds to the chosen coins the coins at every address of the portfolio that has the [tag](tags.md). Repeat it for several tags. It is the only way to spend the coins of a tag that [locks its coins](tags.md#hw-tag). |
 | `--select` | Spends only the coins the payment needs among the chosen coins, as `--strategy` selects them. Without it, the payment spends every chosen coin. |
 | `--change-back ADDRESS` | Sends the change to this address of the active portfolio instead of a new change address. Give the address or its path. |
 | `--change-back largest` | Sends the change back to the address of the largest coin the payment spends. Only the coins that have the type of the change count. |
 | `--change-back smallest` | Sends the change back to the address of the smallest coin the payment spends. Only the coins that have the type of the change count. |
-| `--tag-change` | Tags the new change address with the [tags](using-hw.md#tags-on-addresses-and-transactions) that all the coins the payment spends share. Without it, the change address gets no tag. `hw` refuses it with `--change-back`. |
+| `--tag-change` | Tags the new change address with the [tags](tags.md) that all the coins the payment spends share. Without it, the change address gets no tag. `hw` refuses it with `--change-back`. |
 | `--change-type TYPE` | Sets the type of address the change goes to, `bip44` or `bip84`. It is the type of the new change address, or of the coin that `--change-back largest` or `smallest` picks. |
 | `--output FILE` | Also writes the transaction to a [file](transaction-files.md#transaction-files). |
 | `--label LABEL` | Gives the transaction a label. The `--output` file carries the label, and the label stays on the transaction once the network has it. |
-| `--tag TAG` | Puts a [tag](using-hw.md#tags-on-addresses-and-transactions) on the transaction, as [`tag`](tags.md#hw-tag) does afterwards. Repeat it for several tags. It does not choose the coins to spend: `--spend-from-tag` does. |
+| `--tag TAG` | Puts a [tag](tags.md) on the transaction, as [`tag`](tags.md#hw-tag) does afterwards. Repeat it for several tags. It does not choose the coins to spend: `--spend-from-tag` does. |
 | `--yes` | Answers yes to the questions about a high fee rate, about a wallet behind the chain, and about coins of different tags. |
 
 **How `hw` selects the coins.** Each coin pays the fee of its own
@@ -385,7 +385,7 @@ may spend:
 
 **What the payment is for.** `--label` and `--tag` record it, at the moment
 you make the payment. A label is a text of your own, such as
-`"rent of October"`. A [tag](using-hw.md#tags-on-addresses-and-transactions) is one word
+`"rent of October"`. A [tag](tags.md) is one word
 that puts the payment in a group, such as `rent`.
 [`txs --tag rent`](transactions.md#hw-txs) then lists the payments of the group, and the
 [journal](the-wallet.md#hw-exportjournal) can file them under an account. `--tag` does
@@ -460,7 +460,7 @@ holds 0.00050000 btc more on btc, in 1 coin with fewer confirmations than
 --min-conf asks for`.
 
 **`--spend-from-tag TAG`** chooses the coins at every address of the portfolio
-that has the [tag](using-hw.md#tags-on-addresses-and-transactions). You put a tag on an
+that has the [tag](tags.md). You put a tag on an
 address with [`tag`](tags.md#hw-tag). The option works as `--spend-from` does, for a
 whole group of addresses at once. Use it to pay with one kind of coins only,
 such as the coins that an exchange knows to be yours. Repeat it for several
@@ -514,7 +514,7 @@ address as a tag, and the error would be about a tag you never meant.
 
 **Coins of different tags.** `preparetx` asks before a payment spends coins
 that do not all have the same tags. A
-[tag](using-hw.md#tags-on-addresses-and-transactions) names a group of coins, such as
+[tag](tags.md) names a group of coins, such as
 `kyc` for the coins bought at an exchange that knows your name, and `p2p` for
 the coins bought from a person. The selection picks coins by their value,
 whatever their tags, so a payment may spend coins of both groups. A
@@ -571,7 +571,7 @@ Or export it, to sign it on an offline computer:
   error, and the wallet is as it was. Then choose the coins yourself:
   `--spend-from-tag kyc` pays from one group alone, and `--coin` and
   `--spend-from` name the coins or their addresses.
-- **`--yes` answers the question in advance**, for [scripts](using-hw.md#scripts). The
+- **`--yes` answers the question in advance**, for [scripts](scripts.md#scripts). The
   transaction prepared still shows the tags under each address it spends
   from.
 - **Every command that builds a payment asks this question.**
@@ -593,7 +593,7 @@ On a network of Bitcoin Cash, every coin is `bip44`, so the change is too.
 `hw` refuses an option that asks for `bip84` there.
 
 **The tags of the change.** The new change address has no
-[tag](using-hw.md#tags-on-addresses-and-transactions), whatever tags the coins spent
+[tag](tags.md), whatever tags the coins spent
 have. With `--tag-change`, it gets the tags that all the coins the payment
 spends share. A coin has the tags of its address. The change of a payment
 that spends the coins of one group then stays in that group. This is an
@@ -807,10 +807,10 @@ payment: the networks where the portfolio has an address at that path.
 > **Good to know**
 >
 > - **An amount without a unit is in whole coins**, or in the unit of the
->   configuration. See [Amounts](using-hw.md#amounts).
+>   configuration. See [Amounts](command-line.md#amounts).
 > - **An amount in `bch` is refused on Bitcoin, and one in `btc` on Bitcoin
 >   Cash.** So is `--unit` with the coin of the other chain. See
->   [Amounts](using-hw.md#amounts).
+>   [Amounts](command-line.md#amounts).
 > - **Nodes do not relay an output that is too small.** The limit is 546
 >   satoshis for a legacy output, and 294 for a native SegWit one. `hw`
 >   refuses a payment below the limit, and says what the recipient would get
@@ -906,7 +906,7 @@ answers in advance. It shows each dust coin as [`coins`](coins.md#hw-coins) does
 then the fee rates at which the coin is worth spending.
 
 Every coin sent goes into one transaction. When the coins do not all have the
-same [tags](using-hw.md#tags-on-addresses-and-transactions), `hw` names each group and
+same [tags](tags.md), `hw` names each group and
 asks before it prepares anything, as [`preparetx`](#hw-preparetx) does, unless
 `--yes` answers in advance. `--spend-from-tag` sends the coins of one tag.
 
@@ -927,7 +927,7 @@ The filter `--coin-type` sends the coins of one type only. The last example
 moves every legacy coin of a portfolio to a native SegWit address of the same
 portfolio, one that `receive --type bip84` gave. The chooser
 `--spend-from-tag` sends only the coins at the addresses that have a
-[tag](using-hw.md#tags-on-addresses-and-transactions), which empties a group of
+[tag](tags.md), which empties a group of
 addresses. With both, as in `--spend-from-tag kyc --coin-type bip44`,
 `preparesendall` sends the `bip44` coins of the tag and leaves its `bip84`
 ones.
@@ -984,7 +984,7 @@ this payment, and is empty for every other reason.
 ## `hw signtx`
 
 Signs a pending transaction, or a transaction file. Name a pending transaction
-by its nosigHash, in full or by its [short id](using-hw.md#short-ids). `signtx` first
+by its nosigHash, in full or by its [short id](command-line.md#short-ids). `signtx` first
 shows the transaction, as [`show`](addresses.md#hw-show) does. It then asks for the
 mnemonic and the passphrase of the wallet, or for the shares of its backup.
 Check what it shows before you type the mnemonic, and stop it with Ctrl-C if
@@ -992,7 +992,7 @@ it is not the payment you mean. Once the transaction is signed, `signtx`
 prints the txid and the file it wrote. `signsweep` shows the transaction in
 the same way before it asks for the keys. A script can give the master private
 key of the wallet in place of the mnemonic and the passphrase: see
-[Scripts](using-hw.md#scripts).
+[Scripts](scripts.md#scripts).
 
 ```console
 hw signtx NOSIGHASH
@@ -1003,7 +1003,7 @@ hw signtx --input payment.psbt --yes        # sign the file in place, without th
 Without `--output`, `signtx` offers to replace the `--input` file with the
 signed transaction, since the unsigned file is of no use once it is signed.
 It asks this before it asks for the mnemonic. `--yes` answers the question in
-advance, for [scripts](using-hw.md#scripts): `signtx` then signs the file in place. A
+advance, for [scripts](scripts.md#scripts): `signtx` then signs the file in place. A
 script gives `--yes` or `--output`. Otherwise the question takes the line of
 the mnemonic as its answer, reads it as a no, and `signtx` stops. With
 `--output`, the `--input` file stays as it is, even with `--yes`. A file that
@@ -1034,7 +1034,7 @@ that pays signs it. `signtx` then shows the transaction as that portfolio
 sees it, and says so when that portfolio is not the active one. When
 `signtx` cannot tell between several portfolios, it takes the active one if
 it is among them. Otherwise it names them, and you switch to the one to use.
-[What each command takes](using-hw.md#what-each-command-takes) gives the rule.
+[What each command takes](wallets-and-portfolios.md#what-each-command-takes) gives the rule.
 
 On an offline computer, `signtx` refuses a file of a portfolio that the
 database does not have: "The transaction does not involve this wallet". That
@@ -1265,7 +1265,7 @@ dead, and names the replacement on it: `replaced by 2b69e4f4`. To raise the fee 
 replacement. `bumpfee` refuses the txid of the dead payment, and names the
 replacement to bump instead.
 
-The replacement takes the [tags](using-hw.md#tags-on-addresses-and-transactions) of the
+The replacement takes the [tags](tags.md) of the
 payment it replaces, as it takes its label. It is the same payment, so you find
 it under the same tag whichever of the two the network keeps.
 

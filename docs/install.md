@@ -128,7 +128,7 @@ complete what you type after `hw`, once you set up
 | What | Package | What it is for |
 |---|---|---|
 | The secp256k1, zlib and GMP libraries | Installed with the packages of the build | `hw` loads them when it starts. For a computer that lacks them, see [An `hw` for another computer](#an-hw-for-another-computer) |
-| `less` | `less` | The [pager](using-hw.md#listings) of a listing, of a help and of a tall transaction. Without it, `hw` says so and prints them as they are |
+| `less` | `less` | The [pager](listings.md#listings) of a listing, of a help and of a tall transaction. Without it, `hw` says so and prints them as they are |
 | The certificates of the system | `ca-certificates` | `hw` checks with them the certificate of a server whose address starts with `https://` |
 
 A desktop system has the last two already. A container or a minimal system

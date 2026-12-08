@@ -2,14 +2,227 @@
 
 This page is part of the [manual of `hw`](README.md), under [Commands](commands.md).
 
-A tag is a word you put on addresses and transactions to group them.
-[Tags on addresses and transactions](using-hw.md#tags-on-addresses-and-transactions) says
-what tags are for, how they differ from labels, and which options take one.
+A tag is a word you put on addresses and transactions to group them, such as
+`kyc`, `savings` or `rent`. The other commands then work on the whole group. A
+listing can show only the rows that have a tag, and a payment can spend only
+the coins at the addresses that have a tag.
+
+```console
+hw tag ADDRESS kyc                          # put an address in the group kyc
+hw receive --tag kyc                        # a new address, tagged from the start
+hw addresses --tag kyc                      # the receiving addresses of the group
+hw balances --tag kyc                       # what the group holds
+hw send ADDRESS:0.01 --spend-from-tag kyc --tag-change --fee-rate low   # pay from the group, and keep the change in it
+hw tag ADDRESS kyc --with-change            # the address, and the change of the payments made from it
+hw tag savings --lock-coins                 # keep the coins of a group out of everyday payments
+hw send ADDRESS:0.01 --tag rent --fee-rate low   # a payment, tagged as you make it
+hw txs --untagged                           # the transactions left to sort
+hw report business.pdf --transactions --tag business   # a statement of one tag
+hw tags                                     # every tag, with what has it
+```
+
+**A tag is not a label.** A [label](addresses.md#hw-label) says what one thing is for, in
+your own words, and no command acts on it. A tag names a group that many
+things belong to, and the commands take it as an option. An address or a
+transaction has one label, and any number of tags. A change address takes
+tags, although it takes no label. It needs no label, since the label of its
+payment already says what the change is for. It needs tags, since the change
+of a payment belongs to a group as much as the coins you received.
+
+**The change stays in its group when you ask.** A coin of a group does not
+stay at the address you tagged. A payment spends it, and what is left goes to
+a change address, which has no tag. `hw` does not tag that address by itself.
+A tag may describe the address alone, such as what it receives, so only you
+know whether the change still belongs to the group. Two options tag the
+change.
+
+- **`--tag-change`, as you pay.** On [`send`](payments.md#hw-send) and
+  [`preparetx`](payments.md#hw-preparetx), the new change address takes the tags that
+  every coin spent has. A payment with `--spend-from-tag kyc --tag-change`
+  spends coins that all have `kyc`, so its change is tagged `kyc`.
+  `balances --tag kyc` still counts it, and the next `--spend-from-tag kyc`
+  spends it.
+- **`tag --with-change`, afterwards.** [`tag`](#hw-tag) tags the address, then
+  the change of every payment that spent from it, then the change of the
+  payments that spent that change, and so on down to the coins you hold now.
+  Use it to make a group out of an address that has a history.
+  [`untag --with-change`](#hw-untag) takes a tag off the same way.
+
+Both follow one rule. A change address takes a tag only when every coin that
+the payment spent has the tag. A payment that spends a `kyc` coin and a coin
+without the tag mixes the two, and its change belongs to neither group. A tag
+passes from the coins a payment spends to its change, and never the other
+way. A tag on a change address says nothing about the addresses its coins
+came from.
+
+**When to use them.** Coins are not all alike to their owner. Some came from
+an exchange that knows your name, and others from a sale between two people.
+A payment that spends both tells whoever reads the chain that one person
+holds them. Tag the addresses of each kind, and `--spend-from-tag` pays from
+one kind alone. Before a payment spends coins of different tags together,
+`hw` [asks first](payments.md#hw-preparetx). So it never joins two kinds unless you
+agree. Tags sort a history too. Tag the payments of a kind, such as `rent`,
+and `txs --tag rent` lists them.
+
+**Tag a payment as you make it.** You know what a payment is for at the
+moment you make it. `--tag` on [`send`](payments.md#hw-send), [`sendall`](payments.md#hw-sendall),
+[`preparetx`](payments.md#hw-preparetx) and [`preparesendall`](payments.md#hw-preparesendall) tags
+the new transaction at that moment. `hw tag TXID rent` does the same
+afterwards. The tag stays on the transaction through signing and sending, and
+in the history afterwards. If you gave the tag an
+[account of the journal](the-wallet.md#hw-exportjournal), the journal files the payment
+under that account without another step.
+
+**What is left to sort.** `hw txs --untagged` lists the transactions that no
+tag sorts yet. Tag those you recognize, and list again. The listing gets
+shorter until it is empty, and the month is sorted. A transaction counts as
+sorted when it has a tag of its own, or when a contact that it pays, or that
+paid it, has a tag. So tag your landlord once, and the rent payments no
+longer show in this listing. The tags of your own addresses do not count.
+`kyc` on an address says which group its coins are in, not what a payment to
+it was for. The other listings take `--untagged` too: `coins --untagged`
+lists the coins in no group, and `balances --untagged` adds them up.
+
+**One tag for your accountant.** The commands that write files for others
+take the same options. So you can hand over one group, and not your whole
+wallet:
+
+- `hw report business.pdf --transactions --tag business` writes a
+  [statement](the-wallet.md#hw-report) of the transactions tagged `business`.
+- `hw exportjournal business.ledger --tag business` writes a
+  [journal](the-wallet.md#hw-exportjournal) of them.
+- `hw exportsheet business.ods --tag business` writes a
+  [spreadsheet](the-wallet.md#hw-exportsheet) of everything that has the tag.
+- `hw report kyc.pdf --balances --tag kyc --date 2025-12-31` states what the
+  addresses tagged `kyc` held on that day. `hw balances --tag kyc` lists what
+  they hold now.
+
+Each file holds what the listings show with the same options, so look at
+`hw txs --tag business` first.
+
+**A tag can lock its coins.** A tag alone protects no coin. A payment without
+`--spend-from-tag` selects among every coin of the portfolio, tagged or not,
+so a payment for groceries may spend your savings.
+`hw tag savings --lock-coins` stops that. From then on, no payment spends a
+coin at an address tagged `savings`, unless the payment names the tag with
+`--spend-from-tag`:
+
+```console
+hw tag savings --lock-coins                 # the tag locks its coins
+hw send ADDRESS:0.01 --fee-rate low         # spends other coins, never those of savings
+hw send ADDRESS:0.5 --spend-from-tag savings --fee-rate low   # spends them, this once
+hw tag savings --unlock-coins               # the tag no longer locks its coins
+```
+
+The lock is on the tag, not on each coin. A coin that arrives tomorrow at an
+address that has the tag is locked at once. [`lockcoin`](coins.md#hw-lockcoin) cannot
+do that, since it locks only the coins you name, one by one.
+[`tags`](#hw-tags) says which tags lock their coins, [`coins`](coins.md#hw-coins)
+shows each of their coins as `locked by tag`, and [`balances`](addresses.md#hw-balances)
+counts them as unspendable. [`tag`](#hw-tag) gives the rules of the lock.
+
+For funds that must never mix, a second
+[portfolio](wallets-and-portfolios.md#where-a-command-works) is safer still, since a payment spends
+from one portfolio only.
+
+**The word.** A tag is one word, made of the letters `a` to `z`, digits, `-`
+and `_`. It starts with a letter or a digit, and has 32 characters at most.
+Capital letters are taken as small ones, so `Kyc` and `kyc` are one tag.
+Spaces, accented letters and other signs are refused.
+
+These rules keep a tag easy to type. Such a word needs no quotes in any shell,
+and several fit on a command line and in one cell of a spreadsheet. It is
+never taken for a path, which has slashes, or for a coin, which has a colon.
+Accented letters are refused because one can be written as one character or
+as two that look the same. Two tags that look alike would then be two groups.
+
+A tag exists from the first time you use it. No command creates one first. It
+belongs to the whole database, not to a portfolio. Addresses tagged `kyc` in
+two portfolios are in one group, under one colour. [`tags`](#hw-tags) lists
+every tag, [`renametag`](#hw-renametag) gives one a new name, and
+[`deletetag`](#hw-deletetag) deletes one everywhere.
+
+**Colours.** A tag can have a colour: `red`, `green`, `yellow`, `blue`,
+`magenta` or `cyan`. The screen then shows the tag in that colour.
+`hw tag kyc --color red` sets it, and `--color none` removes it. A colour is
+only a help to the eye. No command behaves differently for it. A tag without
+one is shown in the colour of the text.
+
+**How they are shown.** The compact and the verbose views write each tag of an
+address between brackets after its label, as in `"Wages"  [cold] [kyc]`. The
+brackets set a tag apart from the words around it, even on a screen without
+colours. The compact view of a transaction writes the tags of the transaction
+at the end of its first line, as in `3 confirmations  [salary]`. The lines
+below are about the addresses of the transaction, so the line of a tag says
+what the tag is on. The verbose view gives them a field, `Tags`, without
+brackets: the field holds the tags alone, with no other words to set them
+apart from. A table has a `Tags` column, and a [CSV file](listings.md#listings) the
+columns `Address tags` and `Transaction tags`. With `--json`, an address and a
+transaction give their tags under `tags`, each with its `name` and its
+`color`. A coin gives the tags of its address under `addresstags`.
+
+**What takes a tag.**
+
+| Command or option | What it does |
+|---|---|
+| [`tag`](#hw-tag), [`untag`](#hw-untag) | Put tags on an address, a transaction or a contact of the [address book](address-book.md), and take them off |
+| `--tag TAG` on [`contacts`](address-book.md#hw-contacts), and on [`newcontact`](address-book.md#hw-newcontact) | On `contacts`, lists only the contacts that have the tag. On `newcontact`, tags the new contact |
+| [`receive --tag TAG`](addresses.md#hw-receive) | Tags the new address |
+| `--tag TAG` on [`addresses`](addresses.md#hw-addresses), [`balances`](addresses.md#hw-balances) and [`coins`](coins.md#hw-coins) | Lists only the rows of the addresses that have the tag |
+| `--tag TAG` on [`txs`](transactions.md#hw-txs) and [`pendingtxs`](transactions.md#hw-pendingtxs) | Lists only the transactions that have the tag |
+| `--address-tag TAG` on `txs` and `pendingtxs` | Lists only the transactions that spend from or pay an address that has the tag, and those that pay or were paid from a contact that has it |
+| `--untagged` on `addresses`, `balances`, `coins` and `contacts` | Lists only the rows that have no tag. For a coin, its address has no tag |
+| `--untagged` on `txs` and `pendingtxs` | Lists only the transactions left to sort: those that have no tag, and that neither pay nor were paid from a contact that has one |
+| `--tag TAG`, `--address-tag TAG` and `--untagged` on [`report --transactions`](the-wallet.md#hw-report) and [`exportjournal`](the-wallet.md#hw-exportjournal) | Write to the statement or the journal only the transactions that `txs` lists with the same options |
+| `--tag TAG` and `--untagged` on [`report --balances`](the-wallet.md#hw-report) | Write to the balance statement only the addresses that `balances` lists with the same options |
+| `--tag TAG` and `--untagged` on [`exportsheet`](the-wallet.md#hw-exportsheet) | Write to each tab only the rows that its listing shows with the same option |
+| `--tag TAG` on [`send`](payments.md#hw-send), [`preparetx`](payments.md#hw-preparetx), [`sendall`](payments.md#hw-sendall) and [`preparesendall`](payments.md#hw-preparesendall) | Tags the payment as it is made. It chooses no coin |
+| `--spend-from-tag TAG` on `send`, `preparetx`, `sendall` and `preparesendall` | Spends the coins at the addresses that have the tag. `--coin-type` narrows them down to one type |
+| `--lock-coins` and `--unlock-coins` on [`tag`](#hw-tag), with a tag alone | Make the tag lock its coins, or stop it from locking them. A payment does not spend the coins that a tag locks, unless `--spend-from-tag` names the tag |
+| `--tag-change` on `send` and `preparetx` | Tags the new change address with the tags that every coin spent has |
+| `send`, `preparetx`, `sendall`, `preparesendall` and [`bumpfee`](payments.md#hw-bumpfee) | Ask before they spend together coins that do not all have the same tags. `--yes` answers in advance |
+| `--with-change` on [`tag`](#hw-tag) and [`untag`](#hw-untag) | Also tags the change of the payments that spent from the address, then the change of the payments that spent that change, and so on. On `untag`, takes the tags off them |
+| [`exportwallet`](wallets-and-portfolios.md#hw-exportwallet), [`importwallet`](wallets-and-portfolios.md#hw-importwallet) | Write the tags to a file with the labels, and read them back |
+| `--csv`, [`exportsheet`](the-wallet.md#hw-exportsheet) | Give the tags of each row in a column |
+| [`exportjournal`](the-wallet.md#hw-exportjournal) | Writes the tags of a transaction on its entry, as tags of ledger. Files a payment under the account you gave its tag, as in `Expenses:Housing:Rent` for `rent` |
+
+The tags are in the database. `hw` copies them with the labels after each
+command that changes them, as [Automatic backups](the-wallet.md#automatic-backups) says.
+
+> **Good to know**
+>
+> - **The change of a payment has no tag unless you ask.** `--tag-change`
+>   tags it as you pay, and `tag --with-change` tags it afterwards. The change
+>   of a payment that mixes groups takes only the tags that every coin spent
+>   has, so neither option puts it in one of the groups. To put it in a group
+>   all the same, tag the change address itself, by the path that the answer
+>   of the payment shows, as in `hw tag bip84/1/0 kyc`. `untag` takes off a
+>   tag you do not want on it.
+> - **On a payment, `--tag` and `--spend-from-tag` do different things.**
+>   `--tag rent` says what the payment is for, and puts the tag on the
+>   transaction. `--spend-from-tag kyc` says which coins pay it, and puts no
+>   tag on the transaction. A payment can take both.
+> - **A new receiving address has no tag.** `receive --tag` gives it one. An
+>   address that `sync` finds used has none either.
+> - **`--untagged` looks at the tags, not at the journal.** A transaction
+>   with a tag counts as sorted, so `txs --untagged` leaves it out, whether or
+>   not the tag has an [account of the journal](the-wallet.md#hw-exportjournal). When the
+>   tag has no account, the journal still posts the transaction to
+>   `Expenses:Unknown` or `Income:Unknown`.
+>   `ledger -f hw.ledger register Unknown` lists those.
+> - **A tag stays when nothing has it any more.** It keeps its colour, for the
+>   day you use it again, and `tags` shows it as `not used`. `deletetag`
+>   deletes it.
+> - **A transaction file carries no tag.** The tags of a pending transaction
+>   stay in the database where you set them, with `tag` or with
+>   `preparetx --tag`. They are still there when the signed file comes back
+>   from the offline computer. [`show FILE`](addresses.md#hw-show) on the offline computer
+>   shows none.
 
 ## `hw tag`
 
 `hw tag ADDRESS|TXID|PATH TAG...` puts tags on an address, on a transaction or
-on a contact of the [address book](using-hw.md#the-address-book). The tags that are
+on a contact of the [address book](address-book.md). The tags that are
 there already stay. With one word and an option, `tag` changes a tag itself
 instead: `--color` gives the tag a colour, and `--lock-coins` makes it lock
 its coins.
@@ -169,7 +382,7 @@ in the account that `--type` picks, or in the account of the default type.
 
 **A transaction.** Name a pending transaction by the hash that `pendingtxs`
 shows, and a transaction of the history by its txid. Give either in full or
-by its [short id](using-hw.md#short-ids). `tag` tags a transaction in every portfolio
+by its [short id](command-line.md#short-ids). `tag` tags a transaction in every portfolio
 that holds it. A pending transaction keeps its tags through signing, and in
 the history once the network has it. `--tag` on [`send`](payments.md#hw-send) and on
 [`preparetx`](payments.md#hw-preparetx) tags a payment as you make it, so no `tag` has
@@ -298,7 +511,7 @@ names the tag still spends them.
 >   by `tag` and by `untag`.
 > - **A new tag that looks like a transaction id is not coloured.** A word of
 >   8 hexadecimal digits, such as `deadbeef` or `20261115`, has the shape of a
->   [short id](using-hw.md#short-ids). With `hw tag 20261115 --color red`, you most
+>   [short id](command-line.md#short-ids). With `hw tag 20261115 --color red`, you most
 >   likely left out the tags of a transaction. So `hw` refuses it while no
 >   such tag exists. Put the tag on something first, and you can then colour
 >   it as any other.
@@ -313,7 +526,7 @@ names the tag still spends them.
 ## `hw untag`
 
 `hw untag ADDRESS|TXID|PATH TAG...` takes tags off an address, a transaction
-or a contact of the [address book](using-hw.md#the-address-book), and leaves its other
+or a contact of the [address book](address-book.md), and leaves its other
 tags. The first word names what to take the tags off: an address of the
 wallet or of the address book, a path of the active portfolio, or a
 transaction. [`tag`](#hw-tag) takes the same first word.
@@ -330,7 +543,7 @@ does. `untag` refuses a tag that the address or the transaction does not
 have, and changes nothing. You most likely mistyped the tag, or named the
 wrong address. The tag may also be on a contact whose address the wallet came
 to hold: the refusal then says so, and names the command that deletes the
-contact ([The address book](using-hw.md#the-address-book)). When it refuses one of
+contact ([The address book](address-book.md)). When it refuses one of
 several tags, it takes none of them off:
 
 ```console
@@ -368,7 +581,7 @@ tag everywhere.
 `hw tags` lists every tag of the database, in alphabetical order. Each
 line gives the tag in its colour, the name of that colour, and how many
 addresses, transactions and contacts of the
-[address book](using-hw.md#the-address-book) have it. A tag that
+[address book](address-book.md) have it. A tag that
 [locks its coins](#hw-tag) says so at the end of its line:
 
 ```console
@@ -436,7 +649,7 @@ To put one on an address or a transaction, run: hw tag ADDRESS|TXID|PATH TAG
 
 `hw renametag TAG NEW-NAME` gives a tag a new name in the whole database: on
 every address and every transaction that has it, in every portfolio of every
-wallet, and on every contact of the [address book](using-hw.md#the-address-book). The tag
+wallet, and on every contact of the [address book](address-book.md). The tag
 keeps its colour, and its lock when it [locks its coins](#hw-tag). The answer
 says how many addresses, transactions and contacts have it:
 
@@ -446,7 +659,7 @@ Renamed the tag kyc to verified
   It is on 2 addresses, 1 transaction
 ```
 
-The new name follows [the rules of a tag](using-hw.md#tags-on-addresses-and-transactions):
+The new name follows [the rules of a tag](#tags):
 one word, made of the letters `a` to `z`, digits, `-` and `_`. It starts with a
 letter or a digit, and has 32 characters at most. Capital letters are taken as
 small ones.
@@ -493,7 +706,7 @@ rename saving, leave out --merge.
 `renametag` asks no question, since it changes no funds, no key and no label.
 `hw` keeps a copy of the labels and the tags after each command that changes
 them, in `~/.hw/auto-backups`, unless the configuration turns the copies off
-([Automatic backups](using-hw.md#automatic-backups)). The copy made before a merge has
+([Automatic backups](the-wallet.md#automatic-backups)). The copy made before a merge has
 the two tags as they were.
 
 > **Good to know**
@@ -527,7 +740,7 @@ the two tags as they were.
 `hw deletetag TAG` deletes a tag from the whole database, with its colour. It
 takes the tag off every address and every transaction that has it, in every
 portfolio of every wallet, and off every contact of the
-[address book](using-hw.md#the-address-book). The answer says how many had it.
+[address book](address-book.md). The answer says how many had it.
 
 `deletetag` asks before it deletes. It says how many addresses, transactions
 and contacts lose the tag, and names the command that takes a tag off one of
@@ -545,7 +758,7 @@ Deleted the tag cold
 ```
 
 Any answer but `y` or `yes` deletes nothing, and `hw` exits with an error.
-`--yes` answers the question in advance, for [scripts](using-hw.md#scripts). With
+`--yes` answers the question in advance, for [scripts](scripts.md#scripts). With
 `--json`, the answer has the type `tagdeleted`, and gives the tag as it was
 under `tag`, as [`tags`](#hw-tags) gives it: its colour, how many had it, and
 whether it locked its coins.
@@ -567,7 +780,7 @@ Error: There is no tag cold. hw tags lists the tags.
 Nothing else is deleted. The addresses, the transactions and their labels stay
 as they are. `hw` keeps a copy of the labels and the tags after each command
 that changes them, in `~/.hw/auto-backups`, unless the configuration turns
-the copies off ([Automatic backups](using-hw.md#automatic-backups)).
+the copies off ([Automatic backups](the-wallet.md#automatic-backups)).
 [`importwallet`](wallets-and-portfolios.md#hw-importwallet) with the copy made before the deletion
 brings the tag back, on what had it.
 

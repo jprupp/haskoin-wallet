@@ -206,7 +206,7 @@ base64, it answers with an error instead.
 
 `hw` exits with 0 only when the signature is valid. It exits with 1 for a
 signature that is not valid, and also when it could not make the check.
-[Scripts](using-hw.md#scripts) says how a script tells the two apart.
+[Scripts](scripts.md#scripts) says how a script tells the two apart.
 
 `verifymsg` needs no `--network`. It finds the network from the address
 itself, whatever the default network. Some addresses are valid on several
@@ -216,7 +216,7 @@ answer, since a message is signed the same way on every network. With
 `--network`, `verifymsg` reads the address on that network alone.
 
 `verifymsg` also reads an address of a
-[hidden network](using-hw.md#shown-and-hidden-networks), and its `--network` can name
+[hidden network](wallets-and-portfolios.md#shown-and-hidden-networks), and its `--network` can name
 one. No other command does. The check reads nothing of the wallet and shows
 nothing of a network, so you do not have to change what your wallet shows to
 check the proof of somebody else.

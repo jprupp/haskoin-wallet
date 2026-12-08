@@ -106,7 +106,7 @@ depends on whether the sweep was signed, and on what it pays.
 - **Signed and not sent, to a portfolio: the sweep stays pending.** `sweep`
   keeps the signed sweep in the wallet before anything leaves the computer.
   When the sending fails, `sweep` says why, as `broadcast` does, and names
-  the transaction by the [short id](using-hw.md#short-ids) of its txid. The sweep is
+  the transaction by the [short id](command-line.md#short-ids) of its txid. The sweep is
   then signed and pending, as it is after `signsweep`. `broadcast` sends it
   again, and [`deletetx`](transactions.md#hw-deletetx) deletes it.
 - **Signed and not sent, to no portfolio: nothing is kept.** The three
@@ -134,7 +134,7 @@ deletetx b6ddfd44 deletes it and frees its coins
 >   `--leave-dust` does.
 > - **Keys on the standard input leave no line for an answer.** `sweep` reads
 >   them to the end of the input. A script gives `--yes`, and `--spend-dust`
->   or `--leave-dust`, as [Scripts](using-hw.md#scripts) shows. With `--key-file FILE`,
+>   or `--leave-dust`, as [Scripts](scripts.md#scripts) shows. With `--key-file FILE`,
 >   the input stays free for the answers.
 > - **A yes pasted with the keys answers nothing.** `hw` discards what was
 >   typed ahead once it has read the keys, so the question waits for an
@@ -337,7 +337,7 @@ Private keys (WIF, minikey or hex, separated by spaces):
 ```
 
 When the keys come from a pipe, both commands read them to its end, as the
-[Scripts](using-hw.md#scripts) section says.
+[Scripts](scripts.md#scripts) section says.
 
 **A key that does not read.** `hw` reads no key at all when one of them is
 wrong, on the terminal, from a pipe or from a file. The error gives the place

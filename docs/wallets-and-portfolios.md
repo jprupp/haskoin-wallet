@@ -2,6 +2,589 @@
 
 This page is part of the [manual of `hw`](README.md), under [Commands](commands.md).
 
+## Where a command works
+
+`hw` never asks you to create an account or to name one. It keeps a wallet for
+each mnemonic, and portfolios in each wallet. A portfolio holds all the
+accounts of the wallet that have the same account index, on every network and
+for both types of address. The commands work in one portfolio, the active
+portfolio. The database records which one it is. With one mnemonic, the
+active portfolio is `portfolio0` of `wallet0`, and you never name it. You only
+say the network and the type of address you want, and each has a default.
+
+| Term | What it is |
+|---|---|
+| Wallet | The master key of one mnemonic. A mnemonic with a passphrase gives another master key, so it is another wallet. |
+| Portfolio | All the accounts of a wallet that have the same account index. `portfolio0` holds the accounts at index 0. |
+| Active portfolio | The portfolio the commands work in. The first portfolio created becomes active, and only [`switch`](#hw-switch) changes it. |
+| Account | One derivation path, `m/purpose'/coin type'/index'`, on one network. |
+| Type | The type of address of an account: `bip44` or `bip84`. |
+
+**Why portfolios.** A mnemonic gives one account for each purpose, each coin
+and each index. A wallet built on single accounts makes you create each one
+and name it. You must then tell every command which account you mean. Most
+people only ever use the first index. So `hw` groups the accounts by their
+index, and creates all the accounts of an index at once. A new portfolio is
+ready for Bitcoin and Bitcoin Cash, with legacy and native SegWit addresses,
+and there is nothing to set up. A second portfolio is for funds you keep apart,
+such as savings. A payment spends the coins of one portfolio only, so it never
+mixes the two.
+
+The design gives up two things. An account has no name of its own, since the
+network and the type already tell it apart in its portfolio. You also cannot
+import a single key, such as an extended public key from another wallet. Such
+a key is one account, and it does not say which portfolio it belongs to.
+
+### What a portfolio holds
+
+`hw` creates a portfolio with all its accounts at once. A portfolio has twelve
+accounts, which come from five keys. In these paths, `i` is the index of the
+portfolio:
+
+| Path | Type | Networks |
+|---|---|---|
+| `m/44'/0'/i'` | `bip44` | `btc` |
+| `m/84'/0'/i'` | `bip84` | `btc` |
+| `m/44'/145'/i'` | `bip44` | `bch` |
+| `m/44'/1'/i'` | `bip44` | Every test network: `btctest`, `btctest4`, `btcreg`, `bchtest3`, `bchtest4` and `bchreg` |
+| `m/84'/1'/i'` | `bip84` | The test networks of Bitcoin: `btctest`, `btctest4` and `btcreg` |
+
+The type says which addresses an account has:
+
+| Type | Addresses | On Bitcoin, they start with |
+|---|---|---|
+| `bip44`, the default | Legacy P2PKH | `1` |
+| `bip84` | Native SegWit P2WPKH | `bc1q` |
+
+A payment that spends `bip84` coins pays about 40% less in fees. Other wallets
+make `bip84` accounts by default. `hw` can pay any kind of address from either
+type.
+
+**The test networks share their keys.** Every test network uses the coin type
+`1'`. So `btctest` and `btctest4`, for example, derive the same keys and the
+same addresses. This causes no mix-up. `hw` keeps the addresses, the coins and
+the transactions of each network apart, and knows which addresses it gave out
+on each.
+
+**Names and descriptions.** Wallets and portfolios have fixed names that
+follow their index: `wallet0`, `wallet1`, `portfolio0`, `portfolio1` and so on.
+You cannot rename them. The name of a portfolio comes from its account index,
+so it is the same on every computer that holds the wallet. With a name of
+your choice, you would have to keep the name the same on the offline and the
+online computer. A description says what a wallet or a portfolio is for, in
+your own words. [`label`](addresses.md#hw-label) sets it, after the word `portfolio` or
+the word `wallet`, and `portfolios` shows it.
+
+A new wallet takes the lowest free index. When you delete a wallet, the other
+wallets keep their names. After you delete `wallet0`, `wallet1` is still
+`wallet1`, and the next new wallet becomes `wallet0`. So a name does not
+identify a wallet for ever. The fingerprint of its master key does, and
+[`portfolios`](#hw-portfolios) shows it after the name of the wallet.
+
+### The active portfolio
+
+The database keeps one portfolio as the active one. Most commands work in it.
+`receive` gives out its addresses, `txs` lists its transactions, and
+`send` and `preparetx` pay from it. None of them takes an option to name
+another portfolio.
+
+The first portfolio created in a database becomes the active one, whether
+`newportfolio`, `recover` or `importwallet` creates it. A command that creates
+several makes the first one active: `portfolio0` of a new wallet, or else the
+lowest index it creates. A portfolio that you create later does not become
+active. The answer of the command then says which portfolio is still active,
+and gives the `switch` command that makes the new one active. After the first
+portfolio, only [`switch`](#hw-switch) changes the active portfolio:
+
+```console
+hw switch 1                                 # portfolio1 of the same wallet
+hw switch --wallet 1                        # portfolio0 of wallet1, another mnemonic
+```
+
+The portfolio stays active for every command until the next `switch`.
+[`portfolios`](#hw-portfolios) marks it with a `*`:
+
+```console
+$ hw portfolios
+wallet0  fingerprint bc560f95
+  * portfolio0  "daily spending"
+      created 11 Nov 2026
+      btc  total 0.00000000 btc, spendable 0.00000000 btc, no coins, 1 address
+
+    portfolio1  "savings"
+      created 11 Nov 2026
+      btc  total 0.00000000 btc, spendable 0.00000000 btc, no coins, 1 address
+```
+
+[`showconfig --portfolio`](#hw-showconfig) names it alone:
+
+```console
+$ hw showconfig --portfolio
+The active portfolio is portfolio0 of wallet0.
+```
+
+**Why one active portfolio.** You always know where `hw` works, and you never
+type it. An option on every command would make you name the portfolio each
+time. A slip of the finger would then give out an address of the wrong
+portfolio, or pay from it. A default in the configuration file would be hard
+to keep right. That file is separate from the database, so the default could
+name a portfolio that was deleted, or a portfolio of another database. `hw`
+keeps the active portfolio in the database itself, beside the portfolios. So
+it always names a portfolio that exists. `switch` refuses a portfolio that the
+database does not have. `deleteportfolio` refuses the active portfolio.
+`deletewallet` refuses the wallet of the active portfolio while the database
+has another wallet to switch to.
+
+The cost is that the command line does not show which portfolio is active.
+`portfolios` and `showconfig` show it, and so do the answers of the commands
+that create a portfolio. A script that needs a given portfolio runs `switch`
+before its commands, and that portfolio stays active after the script ends.
+
+`switch` takes a wallet and a portfolio by their index, `0` for `wallet0`, or
+by their name, as in `hw switch portfolio1`. An index must be below
+2147483648, which is 2^31. The index of a portfolio is the last step of the
+paths of its accounts, and [BIP32] allows that many hardened steps. `hw`
+refuses a larger index.
+
+### The two options
+
+Two options say which account of the active portfolio a command works on:
+`--network` and `--type`. Each has a default, and a key of the
+[configuration](configuration.md#configuration) changes that default.
+
+| Option | What it picks | Default | Configuration key |
+|---|---|---|---|
+| `--network NET`, or `-n` | `btc` or `bch`, or another [network you show](#shown-and-hidden-networks) | `btc` | `default-network` |
+| `--type TYPE`, or `-t` | `bip44` or `bip84` | `bip44` | `default-type` |
+
+```console
+hw receive                                  # the active portfolio, on btc, bip44
+hw receive --type bip84                     # the same portfolio, a native SegWit address
+hw receive --network bch                    # the same portfolio, on Bitcoin Cash
+```
+
+The name of a network may be typed in capitals: `--network BTC` is
+`--network btc`.
+
+[`setconfig`](#hw-setconfig) writes the defaults to the configuration file,
+so that you do not have to edit it:
+
+```console
+hw setconfig --type bip84                  # native SegWit addresses from now on
+hw setconfig --network bch                 # work on Bitcoin Cash
+```
+
+[`showconfig`](#hw-showconfig) shows them, as in
+`hw showconfig --network --type`.
+
+The table gives the defaults that apply when the configuration file does not
+set these keys. The [setup](quick-start.md#set-up-hw) asks you for both, and writes your
+answers to the file. The default type is `bip44` because it is the one type
+that every network has.
+
+The defaults of the network and the type are in the configuration file, while
+the active portfolio is in the database. The network and the type are a
+preference, the same for every portfolio, and they never name something that
+a command can delete. The active portfolio names a part of the wallet, so the
+database keeps it.
+
+**Bitcoin Cash has `bip44` only.** The networks of Bitcoin Cash, `bch`,
+`bchtest3`, `bchtest4` and `bchreg`, have no SegWit. They use `bip44` whatever
+`default-type` says, and they refuse `--type bip84`. So a default of `bip84`
+is safe if you use both chains: `hw receive --network bch` still gives an
+address of Bitcoin Cash.
+
+**On Bitcoin Cash, give the address of somebody else in its CashAddr form.**
+Bitcoin Cash writes one address in two forms. The CashAddr form, such as
+`bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a`, is valid on Bitcoin
+Cash only. The legacy form, such as `1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu`, is
+the form of Bitcoin, and the same text is a valid address on both chains. It
+does not say which chain the payee uses, and coins sent on the wrong chain are
+hard to get back, or lost. So `hw` refuses a legacy address on a network of
+Bitcoin Cash wherever you name somebody to pay or to keep: a recipient of
+[`send`](payments.md#hw-send), [`preparetx`](payments.md#hw-preparetx), [`sendall`](payments.md#hw-sendall) and
+[`preparesendall`](payments.md#hw-preparesendall), a `--sweep-to` address of
+[`sweep`](sweeps.md#hw-sweep) and [`preparesweep`](sweeps.md#hw-preparesweep), and the address
+of [`newcontact`](address-book.md#hw-newcontact). The refusal gives the CashAddr form of the
+address:
+
+```console
+$ hw preparetx 1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu:0.0002 --network bch --fee-rate 10
+Error: 1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu is a legacy address, which is valid on
+btc too. To pay it on btc, give --network btc. To pay it on bch, give its
+CashAddr form: bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a
+```
+
+Ask the payee which chain the address is for before you copy that form. A
+payment to several legacy addresses gets one refusal, with the CashAddr form
+of each address on a line of its own. With the refusal, `hw` always shows the
+address you typed, on the computer that signs too, so you can compare it with
+the one the payee gave.
+
+The prefix is optional. `qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a` is the
+same address, and it is valid on `bch` only, since the checksum of a CashAddr
+address covers its prefix.
+
+`hw` still reads a legacy address of Bitcoin Cash where the address names
+something it has already, and nothing is paid: an address of your wallet or a
+contact for `show`, `label`, `tag` and `untag`, a `--spend-from` address, a
+`--sweep-from` address, and the address of `signmsg` and `verifymsg`. A paper
+wallet from before Bitcoin Cash has a legacy address, and `--sweep-from` takes
+it.
+
+### Shown and hidden networks
+
+A portfolio has accounts on eight networks, and most people work on two of
+them. So `hw` shows some networks and hides the others. The
+[setup](quick-start.md#set-up-hw) asks which ones. Unless you check others there, `hw`
+shows `btc` and `bch`, and hides the six test networks. The answers of the
+commands then have no line about a test network that you never use.
+
+One of the test networks is deprecated: `btctest`, the testnet3 of Bitcoin.
+It still works, and the setup marks it. Bitcoin Core has deprecated testnet3
+for testnet4, and haskoin-core, the library that `hw` is built on, has
+deprecated the network and will remove it. `hw` will remove it then. Test on
+`btctest4` instead. The testnet3 of Bitcoin Cash, `bchtest3`, is not
+deprecated: Bitcoin Cash Node still runs it.
+
+A hidden network is not disabled. `hw` still keeps it up to date when it has
+a [server](configuration.md#a-server-for-each-network):
+
+| What `hw` does | On a shown network | On a hidden network |
+|---|---|---|
+| `sync` and `recover` work on it, when it has a server | Yes | Yes |
+| The status line of `sync` and `recover` names it | Yes | Yes |
+| The answers of the commands show it | Yes | No |
+| `--network` can name it | Yes | No |
+
+`sync` updates a hidden network that has a server with the others, and
+`recover` still finds a portfolio that was paid on it. So that network is
+ready the day you show it, with nothing to catch up on. A network has a
+server only when you gave it one. The setup asks for the servers of the
+networks you choose there, so a network that was hidden from the start has
+none: `hw` asks no server about it, and does not look for funds on it. A
+network that you hide later keeps its server. The status line names every
+network that `hw` works on,
+since it tells what you are waiting for. Everything else leaves the hidden
+networks out. A listing has no section for them, `portfolios` has no line for
+them, and `sync` and `recover` do not say what they synced or found there,
+not even that their server is down. The JSON answers, the CSV files, the
+spreadsheet of `exportsheet`, the journal of `exportjournal`, the reports of
+`report` and [tab completion](shell-completion.md#shell-completion) leave them out too.
+
+`hw` still does not say that a portfolio is unused when it is used on a
+hidden network. [`portfolios`](#hw-portfolios) writes
+`nothing on the shown networks` for a portfolio that has addresses or coins
+on hidden networks only, and `no addresses yet` for a portfolio that has none
+at all. [`recover`](#hw-recover) runs once, and its answer is where you learn
+what a mnemonic holds. So it names the hidden networks that each portfolio is
+used on, and gives the command that shows them. It can name only a hidden
+network that has a server.
+
+[`setconfig`](#hw-setconfig) shows and hides networks, so that you do not
+have to edit the configuration file:
+
+```console
+hw setconfig --show-network btctest4       # show a hidden network
+hw setconfig --hide-network bch            # hide a network
+```
+
+`hw` refuses a command that names a hidden network. The error says which
+networks `hw` shows, and gives the command that shows the hidden one too:
+
+```console
+$ hw receive --network btctest4
+Error: The network btctest4 is hidden. hw shows btc and bch. To show btctest4
+too, run: hw setconfig --show-network btctest4
+```
+
+A command that is given an address, a coin or a transaction looks for it on
+the shown networks. When the wallet has it on hidden networks only, `hw`
+refuses the command the same way. Answering that the wallet does not have it
+would be untrue. `hw` also refuses this way an address that the wallet does
+not have and that is valid on hidden networks only: every command that could
+take it, such as [`newcontact`](address-book.md#hw-newcontact), needs the network shown
+first. [`verifymsg`](messages.md#hw-verifymsg) is the exception. It takes anyone's
+address, reads nothing of the wallet, and checks a signature the same way on
+every network. So it reads an address of a hidden network too.
+
+```console
+$ hw show mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih
+Error: The address mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih is on btctest and
+btctest4, which are hidden. To show one of them, run for instance: hw setconfig
+--show-network btctest
+```
+
+**The default network is always shown.** A command works on the default
+network when you give no `--network`, so `hw` must show it. `setconfig`
+refuses to hide it, and refuses a hidden network as the default. One command
+can make both changes:
+
+```console
+hw setconfig --show-network btctest4 --network btctest4    # show it, and make it the default
+hw setconfig --hide-network btc --network bch              # hide the default, and name another
+```
+
+**Show one test network, not all of them.** The test networks
+[share their keys](#what-a-portfolio-holds), so an address of `btctest4` is
+also one of `btctest`. With both shown, a command given such an address may
+ask for `--network`. With `btctest4` shown alone, it never asks.
+
+**Why the file lists the networks to show.** It could list the networks to
+hide instead. A list of shown networks says what you see, in one place. With
+such a list, a network that a later version of `hw` adds also stays hidden
+until you ask for it.
+
+Hiding a network deletes nothing. Its addresses, coins, transactions and
+labels stay in the database, and [`exportwallet`](#hw-exportwallet) and
+[`backup`](the-wallet.md#hw-backup) still write them. A hidden network still counts for
+[`deleteportfolio`](#hw-deleteportfolio), which refuses to delete a portfolio
+that was used on any network.
+
+### What each command takes
+
+Not every command works in the active portfolio. A command about the whole
+wallet, such as `sync`, covers every portfolio. A command that is given a
+transaction, a coin or an address finds the portfolio that it belongs to, so
+it needs no `switch`.
+
+| Commands | Where they work |
+|---|---|
+| `receive`, and `show` with a path or with no argument | On one account of the active portfolio. `--network` and `--type` pick it, each with its default. |
+| `send`, `sendall`, `preparetx`, `preparesendall` | They spend the coins of the active portfolio on one network, of both types together. `--coin-type` narrows them down to one type. The coins and addresses that `--coin` and `--spend-from` name must be in the active portfolio. `--spend-from-tag` spends the coins at the addresses of the active portfolio that have the [tag](tags.md). |
+| `addresses`, `balances`, `coins`, `txs` | They list the whole active portfolio, in a section for each [shown network](#shown-and-hidden-networks). `--network` and `--type` show one network or one type only. `txs` takes no `--type`. `--tag` lists only the rows that have a [tag](tags.md), and `--untagged` only the rows that have none. |
+| `checkmnemonic`, `label portfolio`, and `label`, `tag`, `untag` and `signmsg` with a path | On the active portfolio. `label wallet DESCRIPTION` describes its wallet. |
+| `portfolios`, `pendingtxs`, `sync`, `exportsheet`, `exportjournal`, `report` | They cover every portfolio of every wallet. `--network` narrows `pendingtxs` and `sync` down to one network. `--wallet` and `--portfolio` narrow `report` down to one wallet or to one portfolio, as they narrow `exportwallet`. `sync` works on the hidden networks too, and the five others leave them out. |
+| `tags`, `renametag`, `deletetag`, and `tag` with a tag alone | They work on the whole database. A [tag](tags.md) is the same in every portfolio of every wallet, with one colour. |
+| `newcontact`, `contacts`, `deletecontact`, and `label`, `tag`, `untag` and `show` with the address of a contact | They work on the [address book](address-book.md), which belongs to the whole database and not to a portfolio. `--network` picks the network of a contact whose address is valid on several networks. |
+| `exportwallet` | It writes every portfolio of every wallet, on the hidden networks too. `--wallet` writes one wallet only. `--portfolio` writes one portfolio only, of the wallet `--wallet` names, or else of the wallet of the active portfolio. |
+| `signtx`, `signsweep`, `importtx`, `bumpfee`, `sweep`, `preparesweep`, and `show` with a transaction or a transaction file | They find the portfolio from the transaction, or from the destinations of a sweep. When several portfolios match, the active portfolio decides, as the paragraph below this table explains. |
+| `lockcoin`, `unlockcoin`, `signmsg` and `show` with an address or a coin, and `label`, `tag` and `untag` with an address or a transaction | They find the portfolio from the address or the coin. A transaction gets its label and its tags in every portfolio that holds it. You need `--network` only when the wallet has the address or the coin on several shown test networks. |
+| `importwallet`, and `show` with a file of a wallet | They find each wallet from the file. `--wallet` names one wallet of the file, by its fingerprint, and `--portfolio` one portfolio. The command then reads only that wallet or that portfolio. |
+| `show` with a database file | It lists every wallet and every portfolio of the file, whichever portfolio is active, and takes no option. |
+| `switch` | Its argument names the portfolio to make active, or `--portfolio` does, and `--wallet` names its wallet. Without `--wallet`, it is the wallet of the active portfolio. Without a portfolio, it is `portfolio0` of the wallet `--wallet` names. |
+| `deleteportfolio`, `deletewallet` | The active portfolio never decides what they delete. Each takes what to delete as its argument. `deleteportfolio` takes a portfolio of the wallet of the active portfolio, and refuses the active one. `deletewallet` takes a wallet, and refuses the wallet of the active portfolio while another wallet exists. |
+
+A transaction can involve several portfolios. A transfer between two portfolios
+belongs to the one that pays it, since that one locks the coins and signs. When
+several portfolios pay, or when none pays and the transaction pays several,
+`hw` uses the active portfolio if it is one of them. Otherwise it names them,
+and stops:
+
+```console
+$ hw importtx signed.psbt
+Error: The transaction spends from several portfolios, portfolio0 of wallet0 on
+btc and portfolio0 of wallet1 on btc: switch to the one to use first
+```
+
+Run `switch` to make the right one active, and run the command again. The
+destinations of a sweep follow the same rule. The active portfolio decides in
+these cases only. A transfer stays with the portfolio that pays it, whichever
+portfolio is active.
+
+A command that finds the portfolio by itself may answer about another
+portfolio than the active one. The paths and labels it shows are then those of
+that portfolio. The field that names the portfolio says so, in yellow on a
+terminal. For a transaction it reads
+`Portfolio: portfolio0, not the active portfolio1`. For an address or a coin,
+the `Account` field reads `portfolio0, not the active portfolio1  btc  bip84`.
+`hw` shows a transfer as the paying portfolio sees it, even when the receiving
+portfolio is active. The paying portfolio signs the transfer, so what `signtx`
+shows before it asks for the mnemonic matches what the mnemonic signs.
+
+### Paths of another portfolio
+
+A path alone, such as `bip84/0/3`, always means an address of the active
+portfolio. `show`, `label`, `tag`, `untag`, `signmsg`, `--spend-from` and
+`--change-back` read a path that way. When `hw` shows a path of another
+portfolio, it names that portfolio after the path, as in
+`bip84/0/3 of portfolio1`. So you never mistake it for a path that you can
+type. When the database has several wallets, `hw` names the wallet too, as in
+`bip84/0/3 of portfolio1 of wallet0`. See
+[How the views name a portfolio](#how-the-views-name-a-portfolio).
+
+You see such paths in two cases. The first is a payment between two
+portfolios. `hw` knows the address that the payment pays in the other
+portfolio, and shows it as an address of the wallet, not as a stranger's:
+
+```console
+$ hw show a1075db5
+14 Nov 2023 23:13  Outgoing     -0.00041000 btc  2 confirmations
+  Portfolio: portfolio0
+  Network  : btc
+  Types    : bip44
+  Txid     : a1075db5c0ffee00000000000000000000000000000000000000000000000001
+  Short id : a1075db5
+  Time     : 14 Nov 2023 23:13:20 CET
+  Fee      : 0.00001000 btc, 4.4 sat/vB
+  Lock time: block 800002
+  From     : 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  0.00050000 btc  bip44/0/0
+  To       : 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo  0.00040000 btc  bip44/0/0 of portfolio1
+  Change   : 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn  0.00009000 btc  bip44/1/0
+
+14 Nov 2023 23:13  Incoming     +0.00040000 btc  2 confirmations
+  Portfolio: portfolio1, not the active portfolio0
+  ...
+  From     : 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  0.00050000 btc  bip44/0/0 of portfolio0
+  To       : 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo  0.00040000 btc  bip44/0/0 of portfolio1
+```
+
+`show` gives the view of each portfolio that the payment concerns, the view of
+the portfolio that pays first. The second view above is the second case: a
+view of another portfolio than the active one. Every path in such a view names
+its portfolio, even a path of the active portfolio. Such a view holds paths of
+two portfolios, so a path alone could mean either. Here `portfolio1` is
+active, and the view of `portfolio0` still comes first:
+
+```console
+$ hw show a1075db5
+14 Nov 2023 23:13  Outgoing     -0.00041000 btc  2 confirmations
+  Portfolio: portfolio0, not the active portfolio1
+  ...
+  From     : 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  0.00050000 btc  bip44/0/0 of portfolio0
+  To       : 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo  0.00040000 btc  bip44/0/0 of portfolio1
+  Change   : 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn  0.00009000 btc  bip44/1/0 of portfolio0
+
+14 Nov 2023 23:13  Incoming     +0.00040000 btc  2 confirmations
+  Portfolio: portfolio1
+  ...
+  From     : 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  0.00050000 btc  bip44/0/0 of portfolio0
+  To       : 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo  0.00040000 btc  bip44/0/0
+```
+
+An address of another portfolio is blue on a terminal, like every address of
+the wallet. Blue means that the address is yours, which is the first thing to
+check about an address you pay. The name of its field, `To` here, says that
+the payment goes there. The amount is not green, since it leaves the portfolio
+of the view. The label of the address, if it has one in its portfolio, is on
+the line below.
+
+The short views name such an address by its path and its portfolio, in place
+of the address: `to bip44/0/0 of portfolio1`. The label of the payment comes
+after it. For an address of another wallet, the short views show the label of
+the payment in place of the address. For an address of another portfolio, they
+keep the path, because it tells you that the payment went to you.
+
+The answers about one address, one coin or one transaction follow this rule,
+and so does `pendingtxs`, which lists every portfolio. `addresses`,
+`balances`, `coins` and `txs` list the active portfolio, so their own paths
+name no portfolio. In `--json`, a transaction gives these addresses under
+`otherportfolios`, each with its `wallet`, `portfolio`, `type`, `path` and
+`label`. They stay under `otheroutputs` and `otherinputs` as well, with their
+values.
+
+> **Good to know**
+>
+> - **`hw` knows an address of a portfolio once that portfolio gave it out.**
+>   An address further along its chain, which no `receive` gave out and no
+>   `sync` found, is shown as an address of another wallet. An offline
+>   computer that never ran `receive` knows no address, so it shows every
+>   address of another portfolio that way.
+> - **The other portfolio must be in the same database.** To this database, a
+>   portfolio kept on another computer is another wallet.
+> - **The row of a transaction in a spreadsheet does not name the other
+>   portfolio.** In that row, `exportsheet` and `--csv` give an address of
+>   another portfolio without a path, like an address of another wallet. In
+>   the file of [`exportsheet`](the-wallet.md#hw-exportsheet), the tab that lists the
+>   addresses of the transactions names the portfolio that holds the address,
+>   with its path.
+
+### How the views name a portfolio
+
+A listing and the details of an address, a coin or a transaction name the
+portfolio they are about. With one wallet in the database, they name the
+portfolio alone, as in `portfolio1`. So with one mnemonic you never see a
+wallet name there. With several wallets, they name the wallet of every
+portfolio,
+`wallet0` too, as in `portfolio1 of wallet0`.
+
+The rule is the same wherever a view names a portfolio. That covers the
+`Portfolio` and `Account` fields, the note about the active portfolio, the
+titles of the listings and the portfolio after a path. It also covers the
+answer of `sync` and `recover`, and their status line.
+
+With several wallets, a portfolio named alone could be misread. Here
+`portfolio0` of `wallet0` pays `portfolio0` of `wallet1`, which is active.
+`show` gives the view of each. In the second view, `portfolio0` alone after
+the first path would read as the portfolio of that view:
+
+```console
+$ hw show c3e5a7b9
+14 Nov 2023 23:13  Outgoing     -0.00041000 btc  2 confirmations
+  Portfolio: portfolio0 of wallet0, not the active portfolio0 of wallet1
+  ...
+  From     : 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  0.00050000 btc  bip44/0/0 of portfolio0 of wallet0
+  To       : 1ExqWGU8LFmemQzHVq6DszGDa3j2K1CsR2  0.00040000 btc  bip44/0/0 of portfolio0 of wallet1
+  Change   : 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn  0.00009000 btc  bip44/1/0 of portfolio0 of wallet0
+
+14 Nov 2023 23:13  Incoming     +0.00040000 btc  2 confirmations
+  Portfolio: portfolio0 of wallet1
+  ...
+  From     : 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  0.00050000 btc  bip44/0/0 of portfolio0 of wallet0
+  To       : 1ExqWGU8LFmemQzHVq6DszGDa3j2K1CsR2  0.00040000 btc  bip44/0/0
+```
+
+These cases do not follow the count of the wallets in the database:
+
+- `portfolios` always names the wallet of each portfolio. It is where you
+  tell the wallets apart.
+- A message that is a sentence names the portfolio and its wallet, as in
+  `Created portfolio0 of wallet0`. So do the errors, and a suggested `switch`
+  to another portfolio.
+- [`show FILE`](addresses.md#hw-show) of a file of a wallet counts the wallets of the
+  file, not of the database. It names the wallet of each account when the
+  file holds several.
+- [`show FILE`](addresses.md#hw-show) of a database file names each wallet of the file on
+  a line of its own, with its portfolios under it.
+
+The next steps a command suggests work in the active portfolio, so they name
+no portfolio. A step about another portfolio starts with the `switch` to it.
+This happens after a command creates a portfolio that does not become active.
+It also happens after a `sync` that finds a pending transaction in conflict in
+another portfolio, or new transactions in other portfolios only.
+
+### What the accounts of a portfolio share
+
+On a network, the accounts of a portfolio work as one:
+
+- **A payment spends both types together.** `preparetx` and `send` select
+  among every coin of the portfolio on the network, `bip44` and `bip84`
+  alike. You can move to native SegWit addresses and still spend your legacy
+  coins, with no transfer between accounts first.
+- **A transaction is shown as the portfolio sees it.** It is `Incoming` when
+  funds enter the portfolio, and `Outgoing` when they leave it. It is
+  `Internal` when funds move inside the portfolio, from a `bip44` address to a
+  `bip84` one for example. A payment from `portfolio0` to `portfolio1` is
+  outgoing in `portfolio0` and incoming in `portfolio1`.
+- **A balance is for one network.** On `btc`, it adds up the `bip44` and
+  the `bip84` account. `hw` never adds the balances of two networks, since
+  they are different coins.
+
+> **Good to know**
+>
+> - **The listings do not use the default network or type.** Without
+>   `--network` and `--type`, `addresses`, `balances`, `coins` and `txs` show
+>   the whole portfolio, whatever `default-network` and `default-type` say.
+>   The two keys set the account from which `receive` gives an address. They
+>   also set the network a payment spends on, and the type of its change when
+>   it spends coins of both types.
+> - **Some commands find the portfolio themselves.** `signtx`, `importtx`,
+>   `bumpfee`, `sweep` and `preparesweep` use the portfolio of the
+>   transaction, whichever portfolio is active. A transaction between two portfolios
+>   belongs to the one that pays. `show` shows a transaction file as that
+>   portfolio sees it, and a transaction of the wallet as each portfolio that
+>   holds it sees it. A view of another portfolio than the active one says
+>   so.
+> - **Coin control works in the active portfolio.** `--coin` and `--spend-from`
+>   take the coins and addresses of the active portfolio only. `hw` refuses a
+>   coin or an address of another portfolio. The error names the portfolio
+>   that holds it and gives the `switch` to that portfolio. A
+>   [tag](tags.md) may be on addresses of several
+>   portfolios. `--spend-from-tag` spends the coins at those of the active
+>   portfolio, and leaves the others alone.
+> - **A sweep that pays no portfolio needs `--network`.** The default network
+>   does not apply to it. See [`preparesweep`](sweeps.md#hw-preparesweep).
+
 ## `hw newportfolio`
 
 Makes a new mnemonic and its wallet, or adds a portfolio to the wallet of a
@@ -116,7 +699,7 @@ prints the master private key of the new wallet, under the words. It is the
 key that [BIP32] derives from the mnemonic and the passphrase, and it starts
 with `xprv`. The commands that ask for the mnemonic take it in place of the
 mnemonic and the passphrase, so a signer can sign from a file that holds it:
-see [Scripts](using-hw.md#scripts). `hw` shows it here, where the mnemonic is made, so
+see [Scripts](scripts.md#scripts). `hw` shows it here, where the mnemonic is made, so
 that no other tool has to see the mnemonic. For a wallet made without this
 option, [`checkmnemonic --show-master-key`](#hw-checkmnemonic) prints the
 same key.
@@ -203,7 +786,7 @@ stops it with an error. In a database without a wallet no mnemonic can match,
 so `--match` is refused there before the mnemonic is asked.
 
 **The active portfolio.** The first portfolio of a database becomes the
-[active one](using-hw.md#the-active-portfolio), where the commands work. A portfolio
+[active one](#the-active-portfolio), where the commands work. A portfolio
 added later does not. `newportfolio` then says which portfolio is still
 active, and prints the `switch` command that makes the new one active:
 
@@ -224,12 +807,12 @@ keep working in the same portfolio as before, until you switch.
 
 **A portfolio is created whole.** It gets an account for every network, the
 test networks included, and for both types of address.
-[What a portfolio holds](using-hw.md#what-a-portfolio-holds) lists these twelve accounts.
+[What a portfolio holds](#what-a-portfolio-holds) lists these twelve accounts.
 You never create an account afterwards. The options `--network` and `--type`
 of a command, such as `receive`, choose the account.
 
 The answer counts only the accounts on the
-[networks `hw` shows](using-hw.md#shown-and-hidden-networks), and names the types of each
+[networks `hw` shows](#shown-and-hidden-networks), and names the types of each
 network. With `btc` and `bch` shown, that is
 `3, on btc (bip44 and bip84) and bch (bip44)`. Bitcoin Cash has `bip44`
 accounts only. The portfolio also has the accounts of the hidden test
@@ -319,7 +902,7 @@ server to each network that the mnemonic may have been used on.
 `hw` shows. `recover` names the shown networks without a server. It says
 nothing of a hidden network without a server.
 
-The search covers the [hidden networks](using-hw.md#shown-and-hidden-networks) that
+The search covers the [hidden networks](#shown-and-hidden-networks) that
 have a server too.
 `recover` still finds, creates and syncs a portfolio that was paid on a hidden
 network only. The answer does not name the hidden networks as searched. It
@@ -357,7 +940,7 @@ mnemonics may share one. When the database has a wallet with the fingerprint
 of the mnemonic but with other keys, `recover` refuses, and nothing changes.
 
 In a database without any portfolio, the first portfolio `recover` creates
-becomes the [active one](using-hw.md#the-active-portfolio). That is `portfolio0` of the
+becomes the [active one](#the-active-portfolio). That is `portfolio0` of the
 new wallet, even when only a later portfolio was paid. `recover` then prints,
 as the next step, the `switch` command to the first portfolio it found paid.
 In a database that has an active portfolio, that portfolio stays active.
@@ -465,7 +1048,7 @@ To check another portfolio, switch to it first.
 It answers that the mnemonic and passphrase matched the portfolio, or that
 they did not. When they did not, `hw` exits with 1. It also exits with 1 when
 it could not check, as when the input of a script ended:
-[Scripts](using-hw.md#scripts) says how a script tells the two apart. When the mnemonic
+[Scripts](scripts.md#scripts) says how a script tells the two apart. When the mnemonic
 and passphrase are those of another wallet of the database, the answer names
 that wallet, so you need not switch to each wallet in turn:
 
@@ -481,7 +1064,7 @@ prints the master private key of the wallet, under its answer. It is the key
 that [`newportfolio --show-master-key`](#hw-newportfolio) prints for a new
 mnemonic. Use it for a wallet that you made without that option. The commands
 that ask for the mnemonic take this key in place of the mnemonic and the
-passphrase: see [Scripts](using-hw.md#scripts).
+passphrase: see [Scripts](scripts.md#scripts).
 
 ```console
 $ hw checkmnemonic --show-master-key
@@ -587,8 +1170,8 @@ sheet of `mnemonicsheet`, which is of no wallet, you write them by hand.
 ## `hw exportwallet`
 
 `hw exportwallet FILE` writes every portfolio of every wallet to a file, with
-its labels and its [tags](using-hw.md#tags-on-addresses-and-transactions), then the
-[address book](using-hw.md#the-address-book).
+its labels and its [tags](tags.md), then the
+[address book](address-book.md).
 [`importwallet`](#hw-importwallet) adds the file to another database. The file
 holds public keys and no private key. Its public keys still reveal every
 address and balance, so keep the file private. `--wallet` and `--portfolio`
@@ -605,7 +1188,7 @@ hw exportwallet savings.jsonl --wallet 1 --portfolio 2    # portfolio2 of wallet
 |---|---|
 | none | Every portfolio of every wallet, and the address book |
 | `--wallet M` | Every portfolio of `walletM`, without the address book |
-| `--portfolio N` | `portfolioN` of the wallet of the [active portfolio](using-hw.md#the-active-portfolio), without the address book |
+| `--portfolio N` | `portfolioN` of the wallet of the [active portfolio](#the-active-portfolio), without the address book |
 | `--wallet M --portfolio N` | `portfolioN` of `walletM`, without the address book |
 
 `--portfolio` alone names a portfolio of the wallet of the active portfolio,
@@ -702,7 +1285,7 @@ without a label. A change address gets a record when it has tags.
 
 `hw` also writes this file by itself to `~/.hw/auto-backups`, after each
 command that changes the labels. It keeps the recent copies and fewer of the
-older ones ([Automatic backups](using-hw.md#automatic-backups)). [`backup`](the-wallet.md#hw-backup)
+older ones ([Automatic backups](the-wallet.md#automatic-backups)). [`backup`](the-wallet.md#hw-backup)
 writes the file to `~/.hw/user-backups`, beside its copy of the database.
 
 The file carries every account of each portfolio. So the computer that has the
@@ -731,7 +1314,7 @@ later.
 ## `hw importwallet`
 
 `hw importwallet FILE` adds the portfolios, the labels and the
-[tags](using-hw.md#tags-on-addresses-and-transactions) of a file to the database. The file
+[tags](tags.md) of a file to the database. The file
 is the one [`exportwallet`](#hw-exportwallet) writes. It holds public keys
 only, so `importwallet` asks for no mnemonic. Without the mnemonic, it cannot
 prove that the keys are yours, so import only a file you trust. The first
@@ -763,7 +1346,7 @@ Labels set: 1 wallet, 2 portfolios, 2 addresses
 
 **The active portfolio.** In a database without any portfolio, the first
 portfolio `importwallet` creates becomes the
-[active one](using-hw.md#the-active-portfolio). That is `portfolio0` of the file, as
+[active one](#the-active-portfolio). That is `portfolio0` of the file, as
 above. In a database that has an active portfolio, that portfolio stays
 active. `importwallet` then says so, and prints, as the next step, the
 `switch` command to the first portfolio it created.
@@ -1004,7 +1587,7 @@ that a pending transaction spends, `importwallet` locks the coin and
 [says so](tags.md#hw-tag): `signtx` and `broadcast` then refuse that transaction.
 `importwallet` skips a word of the file
 that is not a valid tag by the
-[rules of `hw`](using-hw.md#tags-on-addresses-and-transactions). When the file tagged
+[rules of `hw`](tags.md). When the file tagged
 something, a `Tags set` line follows the `Labels set` line. It counts the
 addresses and the transactions that got tags from the file:
 
@@ -1019,7 +1602,7 @@ Tags set: 2 addresses
 counts once for each portfolio that takes its tags.
 
 **The address book.** `importwallet` puts the contacts of the file in the
-[address book](using-hw.md#the-address-book), each on its network. It adds a contact that
+[address book](address-book.md), each on its network. It adds a contact that
 the address book does not have. A contact that the address book has takes the
 label of the file, when the file gives one, and gets the tags of the file
 besides its own. So you can bring a deleted contact back: import the copy of
@@ -1086,7 +1669,7 @@ added, and is counted under `Left aside`. `--json` gives the two counts as
 Shows every wallet, and under each wallet its portfolios with their balances.
 A wallet is the master key of one mnemonic, and a portfolio holds the accounts
 of a wallet that have the same account index
-([Where a command works](using-hw.md#where-a-command-works)).
+([Where a command works](#where-a-command-works)).
 
 ```console
 $ hw portfolios
@@ -1119,7 +1702,7 @@ key of the mnemonic.
 
 **The portfolios of a wallet.** They come under the line of the wallet. Each
 portfolio starts with a `*` when it is the
-[active one](using-hw.md#the-active-portfolio), or a space, then its name and its
+[active one](#the-active-portfolio), or a space, then its name and its
 description. Then come the date it was created, and one line for each network
 where it has addresses or coins. The line shows the total that the portfolio
 holds there, what it can spend of it now, and how many coins and addresses it
@@ -1171,7 +1754,7 @@ line, so a portfolio with twelve accounts still takes a few lines. A
 portfolio that has no line of a network has one line in their place. It reads
 `no addresses yet` for a portfolio that was never used. It reads
 `nothing on the shown networks` for a portfolio that has addresses or coins on
-[hidden networks](using-hw.md#shown-and-hidden-networks) only. With `--json`, each
+[hidden networks](#shown-and-hidden-networks) only. With `--json`, each
 portfolio has the key `usedonhidden`, which is `true` when the portfolio has
 addresses or coins on a hidden network. It names no network.
 
@@ -1179,7 +1762,7 @@ addresses or coins on a hidden network. It names no network.
 
 `--verbose` keeps the line of each wallet, and shows every detail of each
 portfolio under it. It gives the time the portfolio was created. It lists
-every [shown network](using-hw.md#shown-and-hidden-networks) of the portfolio, each with
+every [shown network](#shown-and-hidden-networks) of the portfolio, each with
 its total, its spendable and unspendable amounts, its confirmed and
 unconfirmed balances, its coins and its addresses. The confirmed
 and the unconfirmed balances are those that the server gave at the last sync.
@@ -1210,7 +1793,7 @@ $ hw portfolios --tabular
 ```
 
 `--csv FILE` writes one row for each shown network of each portfolio to a
-[CSV file](using-hw.md#listings). Its columns are the wallet, the portfolio, the network
+[CSV file](listings.md#listings). Its columns are the wallet, the portfolio, the network
 and the types of the accounts of the portfolio there, `Active`, the
 description of the portfolio and that of its wallet, the paths of its accounts,
 the total it holds, what it can spend, its confirmed and unconfirmed balances,
@@ -1267,7 +1850,7 @@ the form of SLIP-132 as `slip132`. `hw` writes descriptors and reads none:
 ## `hw switch`
 
 `hw switch [PORTFOLIO] [--wallet N]` makes another portfolio the
-[active one](using-hw.md#the-active-portfolio). The commands work in that portfolio from
+[active one](#the-active-portfolio). The commands work in that portfolio from
 then on, until the next `switch`, since the database keeps the choice.
 
 ```console
@@ -1334,7 +1917,7 @@ Some commands find their portfolio from what you give them, and need no
 it shows a transaction, a coin or an address. When such a command cannot tell
 which of several portfolios to use, it uses the active one if it is among them.
 Otherwise it names them, and you switch to the one to use. See
-[What each command takes](using-hw.md#what-each-command-takes).
+[What each command takes](#what-each-command-takes).
 
 > **Good to know**
 >
@@ -1498,10 +2081,10 @@ default, as you would give the option to a command:
 | `--network NET` | The network | `default-network` |
 | `--type TYPE` | The type of address | `default-type` |
 | `--unit UNIT` | The unit of the amounts | `unit` |
-| `--compact`, `--verbose` or `--tabular` | The [view of the listings](using-hw.md#listings) | `listing-view` |
-| `--reverse` or `--no-reverse` | Whether the [listings](using-hw.md#listings) list their rows in the reverse order on the screen | `listing-reverse` |
-| `--show-network NET`, `--hide-network NET` | The [networks `hw` shows](using-hw.md#shown-and-hidden-networks) | `shown-networks` |
-| `--journal` or `--no-journal` | Whether `hw` keeps a [journal for ledger](using-hw.md#a-journal-kept-up-to-date) up to date | `journal` |
+| `--compact`, `--verbose` or `--tabular` | The [view of the listings](listings.md#listings) | `listing-view` |
+| `--reverse` or `--no-reverse` | Whether the [listings](listings.md#listings) list their rows in the reverse order on the screen | `listing-reverse` |
+| `--show-network NET`, `--hide-network NET` | The [networks `hw` shows](#shown-and-hidden-networks) | `shown-networks` |
+| `--journal` or `--no-journal` | Whether `hw` keeps a [journal for ledger](the-wallet.md#a-journal-kept-up-to-date) up to date | `journal` |
 | `--host NETWORK=URL` | The [server of a network](configuration.md#a-server-for-each-network): the full address of its haskoin-store, or `none` for no server | `host-btc`, and the key of each network |
 
 ```console
@@ -1552,7 +2135,7 @@ Written to /home/you/.hw/config.toml
 `--journal` makes `hw` keep a journal of your transactions for [ledger], the
 command-line accounting program. `hw` writes the journal again after each
 command that changes it. `--no-journal` turns the journal off, and `hw` removes
-the file. [A journal kept up to date](using-hw.md#a-journal-kept-up-to-date) tells the
+the file. [A journal kept up to date](the-wallet.md#a-journal-kept-up-to-date) tells the
 rest. The answer of `--journal` says where the journal is, so that you can
 include it in a journal of your own:
 
@@ -1582,11 +2165,11 @@ Written to /home/you/.hw/config.toml
 [`showconfig`](#hw-showconfig) shows the settings as they are now. Other
 sections say what each setting does:
 
-- [The two options](using-hw.md#the-two-options): the network and the type.
-- [Shown and hidden networks](using-hw.md#shown-and-hidden-networks): what hiding a
+- [The two options](#the-two-options): the network and the type.
+- [Shown and hidden networks](#shown-and-hidden-networks): what hiding a
   network does.
-- [Amounts](using-hw.md#amounts) and [Listings](using-hw.md#listings): the unit and the view.
-- [Automatic backups](using-hw.md#automatic-backups): the copies of the database and of
+- [Amounts](command-line.md#amounts) and [Listings](listings.md#listings): the unit and the view.
+- [Automatic backups](the-wallet.md#automatic-backups): the copies of the database and of
   the labels.
 - [A server for each network](configuration.md#a-server-for-each-network): the servers.
 - [Configuration](configuration.md#configuration): the requests at once and the gap.
@@ -1647,7 +2230,7 @@ sections say what each setting does:
 >   `hw txs --unit btc` shows that one listing its own way, whatever the
 >   defaults say.
 > - **`hw setconfig --help` does not list `--unit`.** It is one of the
->   [options of every command](using-hw.md#options-of-every-command), which `hw --help`
+>   [options of every command](command-line.md#options-of-every-command), which `hw --help`
 >   lists. It goes before or after `setconfig`, as with any command.
 > - **Each computer has its own settings.** They are in the
 >   configuration file, not in the database. The file of `exportwallet` does
@@ -1656,7 +2239,7 @@ sections say what each setting does:
 ## `hw showconfig`
 
 Shows the settings that [`setconfig`](#hw-setconfig) writes, and the
-[active portfolio](using-hw.md#the-active-portfolio). It shows the settings as `hw` reads
+[active portfolio](#the-active-portfolio). It shows the settings as `hw` reads
 them from the [configuration file](configuration.md#configuration). Together they say where a
 command works when you give it no option, and how it answers. Without options,
 `showconfig` shows every setting, with the server of each network that `hw`
@@ -1694,10 +2277,10 @@ automatic backups, the requests at once and the gap have no option of
 | `--network` | The default network | `default-network` |
 | `--type` | The default type of address | `default-type` |
 | `--unit` | The unit of the amounts | `unit` |
-| `--view` | The [view of the listings](using-hw.md#listings) | `listing-view` |
-| `--reverse` | Whether the [listings](using-hw.md#listings) are reversed | `listing-reverse` |
-| `--shown-networks` | The [networks `hw` shows](using-hw.md#shown-and-hidden-networks) | `shown-networks` |
-| `--journal` | Whether `hw` keeps a [journal for ledger](using-hw.md#a-journal-kept-up-to-date) | `journal` |
+| `--view` | The [view of the listings](listings.md#listings) | `listing-view` |
+| `--reverse` | Whether the [listings](listings.md#listings) are reversed | `listing-reverse` |
+| `--shown-networks` | The [networks `hw` shows](#shown-and-hidden-networks) | `shown-networks` |
+| `--journal` | Whether `hw` keeps a [journal for ledger](the-wallet.md#a-journal-kept-up-to-date) | `journal` |
 | `--host` | The [server of each network](configuration.md#a-server-for-each-network) that `hw` shows | `host-btc`, and the key of each network |
 | `--portfolio` | The active portfolio, with its wallet | |
 | `--wallet` | The wallet of the active portfolio | |
@@ -1744,7 +2327,7 @@ $ hw showconfig --portfolio --json
 > - **`--unit` takes no value after `showconfig`.** `hw showconfig --unit`
 >   shows the unit, and `hw showconfig --unit sat` is refused, since
 >   `showconfig` shows no amount. Before the command, `--unit UNIT` is the
->   [option of every command](using-hw.md#options-of-every-command), and changes
+>   [option of every command](command-line.md#options-of-every-command), and changes
 >   nothing here.
 > - **A key that the file does not have shows its default.** `showconfig`
 >   shows the value that `hw` works with: the value of the key, or else the
@@ -1766,7 +2349,7 @@ $ hw showconfig --portfolio --json
 portfolio has no address, coin or transaction, so nothing is lost with it. Name
 the portfolio by its index, or by the name `portfolios` shows.
 `deleteportfolio` looks for it in the wallet of the
-[active portfolio](using-hw.md#the-active-portfolio). It deletes a portfolio only when all
+[active portfolio](#the-active-portfolio). It deletes a portfolio only when all
 of these are true:
 
 - It is not `portfolio0`.
@@ -1798,7 +2381,7 @@ portfolio1 of wallet0 has been deleted
 ...
 ```
 
-`--yes` answers the question in advance, for [scripts](using-hw.md#scripts).
+`--yes` answers the question in advance, for [scripts](scripts.md#scripts).
 
 Each rule has its reason. A wallet always keeps `portfolio0`: a new
 `portfolio0` would be the same portfolio, with the same keys, so deleting it
@@ -1832,7 +2415,7 @@ would be lost. So `hw` keeps a portfolio that has an address.
 >   portfolio3: portfolios lists the portfolios`.
 > - **`hw` backs up the database first.** Before it deletes, `hw` copies the
 >   database and its labels into `~/.hw/auto-backups`, with its other
->   [automatic backups](using-hw.md#automatic-backups). Its answer names the two files.
+>   [automatic backups](the-wallet.md#automatic-backups). Its answer names the two files.
 >   It makes no copy after the deletion. With `autobackup-database` set to
 >   `false` in the [configuration](configuration.md#configuration), `hw` makes no backup.
 > - **To stop using a mnemonic, delete its whole wallet** with
@@ -1859,10 +2442,10 @@ wallet by accident.
 delete, with its description, its fingerprint and how many portfolios it has.
 An index is easy to mistype, so check there that it is the wallet you mean. Any
 answer but `y` or `yes` deletes nothing, and `hw` exits with an error. `--yes`
-answers the question in advance, for [scripts](using-hw.md#scripts).
+answers the question in advance, for [scripts](scripts.md#scripts).
 
 Before it deletes, `hw` copies the database and its labels into
-`~/.hw/auto-backups`, with its other [automatic backups](using-hw.md#automatic-backups),
+`~/.hw/auto-backups`, with its other [automatic backups](the-wallet.md#automatic-backups),
 and names the two files under its answer:
 
 ```console
@@ -1893,7 +2476,7 @@ name then has an earlier time than the copy of the database.
 
 `hw` makes no copy after the deletion, so these two files stay the newest
 copies until the next change. They are automatic backups, so `hw` keeps them
-by [the rules for those](using-hw.md#automatic-backups): newer copies push them out with
+by [the rules for those](the-wallet.md#automatic-backups): newer copies push them out with
 time. To keep the wallet for good, run [`backup`](the-wallet.md#hw-backup) before you
 delete it.
 
@@ -1905,7 +2488,7 @@ still `wallet1`, and the next new wallet becomes `wallet0` again.
 `~/.hw/mnemonic-sheets`. A sheet you printed is yours to keep.
 
 `deletewallet` refuses the wallet of the
-[active portfolio](using-hw.md#the-active-portfolio) while the database has another
+[active portfolio](#the-active-portfolio) while the database has another
 wallet. The commands would otherwise be left with no portfolio to work in.
 Switch to a portfolio of another wallet first:
 
@@ -1932,7 +2515,7 @@ Its labels are in /home/you/.hw/auto-backups/portfolios-labels-2026-11-14T10-06-
 >
 > - **The wallet stays in the backups for a time.** A deleted wallet is still
 >   in the two files that the answer names, with every address it had. The
->   other [automatic backups](using-hw.md#automatic-backups) made before the deletion
+>   other [automatic backups](the-wallet.md#automatic-backups) made before the deletion
 >   hold it too. Newer copies replace them with time. To erase the wallet from
 >   this computer now, remove the copies that hold it.
 > - **Without the backup, the labels are lost.** With `autobackup-database` set
@@ -1964,7 +2547,7 @@ each network, and a payment may arrive on any of them. So `sync` also sees a
 payment to a portfolio that you are not working in. `--network` syncs one
 network only.
 
-`sync` also works on a [hidden network](using-hw.md#shown-and-hidden-networks) that has
+`sync` also works on a [hidden network](#shown-and-hidden-networks) that has
 a server, so that the network is up to date the day you show it. Its answer
 leaves the hidden networks out: it shows nothing for a hidden network, and
 does not say that the server of one is down or missing.
@@ -2173,7 +2756,7 @@ and is gone when `sync` ends, so scripts never see it.
 >   refuses in silence takes that much longer.
 > - **`sync` names the contacts that are your own addresses.** When a wallet
 >   of the database holds the address of a contact of the
->   [address book](using-hw.md#the-address-book), `sync` ends with that contact and the
+>   [address book](address-book.md), `sync` ends with that contact and the
 >   path of its address, each time, until you delete the contact. Its tags
 >   still count in `tags` and in the tag filters of `txs` until then.
 >   `sync --network` names those of that network only.
@@ -2189,10 +2772,10 @@ and is gone when `sync` ends, so scripts never see it.
 >   transactions only in other portfolios, its next steps start with the
 >   `switch` to them, before `txs`.
 
+[BIP 329]: https://github.com/bitcoin/bips/blob/master/bip-0329.mediawiki
+[ledger]: https://ledger-cli.org/
 [BIP32]: https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki
 [BIP39]: https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki
 [SLIP39]: https://github.com/satoshilabs/slips/blob/master/slip-0039.md
 [BIP44]: https://github.com/bitcoin/bips/blob/master/bip-0044.mediawiki
-[BIP 329]: https://github.com/bitcoin/bips/blob/master/bip-0329.mediawiki
 [BIP 380]: https://github.com/bitcoin/bips/blob/master/bip-0380.mediawiki
-[ledger]: https://ledger-cli.org/

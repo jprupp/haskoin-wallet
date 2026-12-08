@@ -46,10 +46,10 @@ them are lines to type.
 
 | Question | What it sets | If you only press Enter |
 |---|---|---|
-| Which networks do you work with? | The [networks `hw` shows](using-hw.md#shown-and-hidden-networks) | `btc` and `bch` |
+| Which networks do you work with? | The [networks `hw` shows](wallets-and-portfolios.md#shown-and-hidden-networks) | `btc` and `bch` |
 | Which network is the default? | The network that a command uses when you give no `--network` | `btc` |
 | Which type of address is the default? | The type of address that a command uses when you give no `--type` | `bip44` |
-| Should `hw` keep a journal for ledger, the accounting program? | Whether `hw` keeps a [journal of your transactions](using-hw.md#a-journal-kept-up-to-date) up to date | `no` |
+| Should `hw` keep a journal for ledger, the accounting program? | Whether `hw` keeps a [journal of your transactions](the-wallet.md#a-journal-kept-up-to-date) up to date | `no` |
 | Which server does `hw` ask about `btc`? Then the same for each other network you chose. | The [server of that network](configuration.md#a-server-for-each-network) | The public server, for a network it has. No server for the others. |
 
 With one network checked, `hw` does not ask the second question: that network
@@ -165,14 +165,14 @@ hw receive --network bch                    # an address on Bitcoin Cash
 hw setconfig --type bip84                  # native SegWit from now on
 ```
 
-[Where a command works](using-hw.md#where-a-command-works) explains wallets, portfolios,
+[Where a command works](wallets-and-portfolios.md#where-a-command-works) explains wallets, portfolios,
 the active portfolio and these options.
 
 `preparetx` prints the nosigHash of the new transaction, and the commands to
 run next. A nosigHash is a hash of the transaction without its signatures. It
 names the transaction until it is signed. `signtx` then prints its txid, the id
 the network knows it by, and `pendingtxs` shows the txid from then on. The
-commands take either hash, in full or by its [short id](using-hw.md#short-ids): its first
+commands take either hash, in full or by its [short id](command-line.md#short-ids): its first
 8 digits. The listings show the short id, and so do the next steps that a
 command suggests.
 
@@ -227,7 +227,7 @@ The file of `exportwallet` holds public keys and no private key. The online
 computer can then give out addresses, watch the funds and prepare payments,
 and it never sees the mnemonic.
 
-Each computer keeps its own [active portfolio](using-hw.md#the-active-portfolio). On
+Each computer keeps its own [active portfolio](wallets-and-portfolios.md#the-active-portfolio). On
 both, the first portfolio created becomes the active one, so both work in
 `portfolio0`. `signtx` works whichever portfolio is active. It finds the
 portfolio from the transaction.

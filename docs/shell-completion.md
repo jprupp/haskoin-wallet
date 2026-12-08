@@ -81,7 +81,7 @@ Tab offers each command the values that it takes from your wallet:
   txid, and the pending ones by the hash `pendingtxs` shows. `show` offers
   your coins too. `report --payment` offers the transactions of the history,
   and `txs --after` those of the active portfolio.
-- The contacts of your [address book](using-hw.md#the-address-book). `send`, `sendall`,
+- The contacts of your [address book](address-book.md). `send`, `sendall`,
   `preparetx` and `preparesendall` offer them for a recipient, and
   `deletecontact`, `label`, `tag`, `untag`, `show` and `contacts --after` for
   the contact they work on. For `send` and `preparetx`, Tab writes the
@@ -93,7 +93,7 @@ Tab offers each command the values that it takes from your wallet:
   landlord. When the word starts the labels of several contacts, Tab
   completes nothing, so type more of the label. zsh and fish complete a
   contact from the start of its address only.
-- Your [tags](using-hw.md#tags-on-addresses-and-transactions), wherever a command takes
+- Your [tags](tags.md), wherever a command takes
   one: after `--tag`, `--address-tag` and `--spend-from-tag`, after
   `renametag` and `deletetag`, and after what `tag` and `untag` name. `tag`
   offers them for its first word too, since that word is a tag when
@@ -124,9 +124,9 @@ The options that you type before the word narrow what Tab offers. `--network`
 and `--type` narrow it to the accounts they name. The defaults of the
 configuration do not apply here. Without an option, Tab offers the values of
 every shown network, since you may still type the option after the word. Tab
-offers nothing from a [hidden network](using-hw.md#shown-and-hidden-networks).
+offers nothing from a [hidden network](wallets-and-portfolios.md#shown-and-hidden-networks).
 
-Tab offers hashes and coins by their [short ids](using-hw.md#short-ids), such as
+Tab offers hashes and coins by their [short ids](command-line.md#short-ids), such as
 `a1075db5` and `a1075db5:1`, which every command takes. Eight digits are
 easier to tell apart in a list than 64. Type a ninth digit, and Tab completes
 the whole hash instead. Tab offers two hashes that share a short id in full,

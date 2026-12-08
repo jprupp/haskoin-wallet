@@ -16,7 +16,7 @@ lists the oldest coins first, and the unconfirmed ones last. The times shown
 follow that order only nearly, since the time of a block can be earlier than
 the time of the block before it. Each coin takes two lines:
 
-1. The [short id](using-hw.md#short-ids) of the coin, such as `a1075db5:1`, which
+1. The [short id](command-line.md#short-ids) of the coin, such as `a1075db5:1`, which
    `lockcoin` and `--coin` take. Then the time of the transaction that paid it,
    its value, its state, which says whether a payment can spend it now, and
    its confirmations, up to `999+ confirmations`. A coin that a payment can
@@ -36,7 +36,7 @@ the time of the block before it. Each coin takes two lines:
    counts its confirmations, as in `mined, 99 of 100 confirmations`.
 2. The address that holds it, in full, with its type and its derivation path,
    such as `bip44/0/0`, then the label of the address, or `change address` when
-   it is one, and the [tags](using-hw.md#tags-on-addresses-and-transactions) of the
+   it is one, and the [tags](tags.md) of the
    address, each between brackets.
 
 `coins` is the only listing whose compact view gives an address of the wallet
@@ -102,7 +102,7 @@ coins that no `--spend-from-tag` chooses. The first line is then
 `Coins at addresses without a tag`. With `--tag` as well, the listing shows
 both.
 
-`--csv FILE` writes the coins to a [CSV file](using-hw.md#listings): the wallet, the
+`--csv FILE` writes the coins to a [CSV file](listings.md#listings): the wallet, the
 portfolio, the network and the type of each, the coin as `TXID:INDEX`, in full
 and by its short id, its txid in full and by its short id, the index of its
 output, the time of its transaction, its value, state, confirmations and
@@ -177,7 +177,7 @@ hw coins --reverse                          # the oldest coins first
 ## `hw lockcoin`
 
 Keeps a coin from being spent, until [`unlockcoin`](#hw-unlockcoin) frees it.
-Name the coin by its [short id](using-hw.md#short-ids), as `coins` shows it, or in full.
+Name the coin by its [short id](command-line.md#short-ids), as `coins` shows it, or in full.
 `lockcoin` answers with the coin in every detail, as `coins --verbose` shows
 it, then the account that holds it. That field says so when the account is
 not in the active portfolio.

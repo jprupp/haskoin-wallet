@@ -20,13 +20,13 @@ index, on every network and for both types of address, legacy and native
 SegWit. The commands work in one portfolio, the active portfolio. With one
 mnemonic, that is `portfolio0`, and you never create or pick an account. You
 only say which network and which type of address you want.
-[Where a command works](docs/using-hw.md#where-a-command-works) explains this model.
+[Where a command works](docs/wallets-and-portfolios.md#where-a-command-works) explains this model.
 
 What `hw` does:
 
 - [Mnemonics](docs/wallets-and-portfolios.md#hw-newportfolio) as [BIP39] describes, or backups in shares as
   [SLIP39] describes.
-- [Portfolios](docs/using-hw.md#where-a-command-works) that hold the accounts of a mnemonic.
+- [Portfolios](docs/wallets-and-portfolios.md#where-a-command-works) that hold the accounts of a mnemonic.
   The accounts with legacy addresses follow [BIP44]. The accounts with native
   SegWit addresses, which pay lower fees, follow [BIP84]. A payment can spend
   the coins of both together.
@@ -41,20 +41,20 @@ What `hw` does:
 - [Sweeps](docs/sweeps.md#sweeps) of coins whose private keys you hold, in
   [one command](docs/sweeps.md#hw-sweep) or with the keys kept offline.
 - [Message signing](docs/messages.md#messages) in the Bitcoin Signed Message format.
-- [Tags](docs/using-hw.md#tags-on-addresses-and-transactions) that group addresses and
+- [Tags](docs/tags.md) that group addresses and
   transactions. A listing can show only the rows that have a tag, and a
   payment can spend only the coins at the addresses that have a tag.
   `send --tag rent` tags a payment as you make it, and `txs --untagged` lists
   the transactions that have no tag yet. A statement, a journal or a
   spreadsheet can cover one tag only, to give to an accountant for example.
-- [An address book](docs/using-hw.md#the-address-book) of the addresses of other people, each
+- [An address book](docs/address-book.md) of the addresses of other people, each
   with a label. The view of a transaction underlines these addresses. The Tab
   key completes them where you type the recipient of a payment.
 - [Labels](docs/wallets-and-portfolios.md#hw-exportwallet) in the format of [BIP 329], which other wallets
   read and write, and an [output descriptor](docs/wallets-and-portfolios.md#hw-portfolios) of each account,
   to watch it in another wallet.
-- [JSON answers](docs/using-hw.md#options-of-every-command) from every command, for scripts.
-- [CSV files](docs/using-hw.md#listings) of every listing, and a
+- [JSON answers](docs/command-line.md#options-of-every-command) from every command, for scripts.
+- [CSV files](docs/listings.md#listings) of every listing, and a
   [spreadsheet](docs/the-wallet.md#hw-exportsheet) of the whole wallet.
 - [A journal](docs/the-wallet.md#hw-exportjournal) of the transactions for [ledger], the
   command-line tool for double-entry accounting. `hw` keeps it up to date
@@ -196,7 +196,7 @@ hw receive --type bip84                     # a native SegWit address, for lower
 hw receive --network bch                    # an address on Bitcoin Cash
 ```
 
-[Where a command works](docs/using-hw.md#where-a-command-works) explains
+[Where a command works](docs/wallets-and-portfolios.md#where-a-command-works) explains
 wallets, portfolios and these options.
 
 ### A first payment
@@ -301,9 +301,11 @@ The [manual](docs/README.md) has everything else, a page for each subject:
 | [Install](docs/install.md) | Each package and what it is for, three ways to get Stack, the tests, what `hw` uses when it runs, an `hw` in one file for another computer |
 | [Quick start](docs/quick-start.md) | The questions of the first run, a first payment, signing on an offline computer, checking an address |
 | [Keep your funds safe](docs/keep-your-funds-safe.md) | What can go wrong, and what `hw` does about it |
-| [Using `hw`](docs/using-hw.md) | What every command shares: the help, the options, wallets and portfolios, amounts, listings, tags, the address book, files, backups, the journal, scripts |
-| [Commands](docs/commands.md) | The table of every command, and a page for each group: [wallets and portfolios](docs/wallets-and-portfolios.md), [addresses](docs/addresses.md), [coins](docs/coins.md), [payments](docs/payments.md), [transactions](docs/transactions.md), [tags](docs/tags.md), [address book](docs/address-book.md), [sweeps](docs/sweeps.md), [messages](docs/messages.md), [the wallet](docs/the-wallet.md) |
+| [The command line](docs/command-line.md) | What every command shares: the help, the options of every command, amounts, short ids, the files `hw` writes |
+| [Listings](docs/listings.md) | The views, the pager, the order of the rows, pages for scripts, CSV files |
+| [Commands](docs/commands.md) | The table of every command, and a page for each subject, with its explanation and its commands: [wallets and portfolios](docs/wallets-and-portfolios.md), [addresses](docs/addresses.md), [coins](docs/coins.md), [payments](docs/payments.md), [transactions](docs/transactions.md), [tags](docs/tags.md), [address book](docs/address-book.md), [sweeps](docs/sweeps.md), [messages](docs/messages.md), [the wallet](docs/the-wallet.md), with the backups, the exports and the reports |
 | [Transaction files](docs/transaction-files.md) | What a file holds, files of other wallets and of hardware wallets |
+| [Scripts](docs/scripts.md) | JSON answers, exit codes, secrets on the input, an option for each question |
 | [Configuration](docs/configuration.md) | The setup, the configuration file, a server for each network, `~/.hw` on another disk |
 | [Shell completion](docs/shell-completion.md) | The Tab key in bash, zsh and fish |
 | [Upgrading from an earlier version](docs/upgrading.md) | How to create in `hw` 0.10 the wallet of an earlier version |

@@ -44,7 +44,7 @@ identifier `hw`. Other software ignores these fields. They hold:
   the address at that path in each account of the portfolio, and checks which
   of them the coin pays.
 
-The file carries no [tag](using-hw.md#tags-on-addresses-and-transactions). The tags of a
+The file carries no [tag](tags.md). The tags of a
 pending transaction and of its addresses stay in the database where you set
 them.
 

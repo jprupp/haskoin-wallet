@@ -41,9 +41,9 @@ portfolio it touches. A transaction that spends `bip44` and `bip84` coins
 together is one transaction, with one amount. In the compact view, each
 transaction takes two lines:
 
-1. Its [short id](using-hw.md#short-ids), the first 8 digits of its txid, then its time,
+1. Its [short id](command-line.md#short-ids), the first 8 digits of its txid, then its time,
    in the time zone of the computer, its amount and its status, then its
-   [tags](using-hw.md#tags-on-addresses-and-transactions).
+   [tags](tags.md).
 2. The balance of the portfolio on the network after the transaction, then what
    the transaction is for.
 
@@ -56,7 +56,7 @@ column of the table uses the same words.
   `change address` instead.
 - A payment you made gives its label, or else the address it pays, as in
   `to 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU`.
-- A payment to a contact of the [address book](using-hw.md#the-address-book) always gives
+- A payment to a contact of the [address book](address-book.md) always gives
   the address, underlined on a terminal. Then comes the label of the payment,
   or else the label of the contact, as in
   `to 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU "Landlord"`. When the contact has no
@@ -67,7 +67,7 @@ column of the table uses the same words.
 - A payment to another portfolio of the wallet names the address it pays by
   its path and its portfolio, then gives its label, as in
   `to bip84/0/5 of portfolio1 "Savings"`. See
-  [Paths of another portfolio](using-hw.md#paths-of-another-portfolio).
+  [Paths of another portfolio](wallets-and-portfolios.md#paths-of-another-portfolio).
 - When the transaction pays other addresses too, the line says how many, as in
   `and 2 more`. In a payment received, it counts the other addresses of the
   portfolio only, as the verbose view lists them. When lines below the second
@@ -96,7 +96,7 @@ lines below are about its addresses. So a tag on the first line is always a
 tag of the transaction. A tag on a line below is a tag of the address beside
 it, which only a listing with `--address-tag` shows. The line of a tagged
 transaction can be wider than 80 columns. On a terminal, the tags that do not
-fit go to the next line, as [the width of the screen](using-hw.md#listings) says.
+fit go to the next line, as [the width of the screen](listings.md#listings) says.
 
 The amount has a plus sign when funds come in. The status counts the
 confirmations up to `999+ confirmations`. An unconfirmed transaction shows its
@@ -179,7 +179,7 @@ address.
 
 The line below an address of the wallet gives the label and the tags of that
 address. For a change address, it says `change address` instead. An address of
-the [address book](using-hw.md#the-address-book) is underlined, and the line below it
+the [address book](address-book.md) is underlined, and the line below it
 gives the label and the tags of its contact. Below an address that the
 transaction spends from, the line adds the labels of the coins spent, as
 `coins` shows them, after the word `from`. Before you sign, these labels tell
@@ -220,7 +220,7 @@ Three options filter the listing:
 - `--tag TAG` shows only the transactions that have the tag.
 - `--address-tag TAG` shows only the transactions that spend from or pay an
   address of the portfolio that has the tag. It also shows those that pay a
-  contact of the [address book](using-hw.md#the-address-book) that has the tag, or that
+  contact of the [address book](address-book.md) that has the tag, or that
   such a contact paid.
 - `--untagged` shows only the transactions left to sort: those that have no
   tag, and that neither pay a contact that has a tag nor were paid by one.
@@ -293,7 +293,7 @@ still shows the balance of the portfolio after it, as in the whole listing.
 `--json` gives the tags of a transaction under `tags`, and those of its
 addresses under `addresstags`, by address.
 
-`--csv FILE` writes the transactions to a [CSV file](using-hw.md#listings). Each row
+`--csv FILE` writes the transactions to a [CSV file](listings.md#listings). Each row
 starts with the wallet, the portfolio and the network of the transaction, and
 the types of address it involves. Then come its txid, in full and by its short
 id, its time, its direction, amount, fee, fee rate and size, the balance after
@@ -305,7 +305,7 @@ file has a fixed number of columns. So the file names three addresses of each
 transaction: the one it spends the most from, the one it pays the most, and
 its change. `--verbose` lists them under From, To and Change. Each has its
 value, and its path, label and tags when it is an address of the portfolio.
-When it is an address of the [address book](using-hw.md#the-address-book), the label and
+When it is an address of the [address book](address-book.md), the label and
 the tags of its contact are in columns of their own: `From contact label`,
 `From contact tags`, `To contact label` and `To contact tags`. A contact comes
 before the other addresses, whatever each is paid, as on the screen. So a
@@ -411,7 +411,7 @@ transaction is one that you prepared, signed, or sent, and that no sync has
 seen on the network yet. The command that sends a transaction syncs the
 wallet right away, so a sent transaction stays in this list only when that
 sync failed. Unlike the other listings, `pendingtxs` is not
-limited to the [active portfolio](using-hw.md#the-active-portfolio). Each pending
+limited to the [active portfolio](wallets-and-portfolios.md#the-active-portfolio). Each pending
 transaction waits for you to sign, send or delete it, and one that you forgot
 in another portfolio keeps its coins locked. The commands that take a pending
 transaction find its portfolio by themselves, so none needs a `switch`. They
@@ -419,22 +419,22 @@ refuse a hash that names no pending transaction by that hash. A transaction
 that a sync has seen on the network is no longer pending: they say so, and
 [`txs`](#hw-txs) shows where it stands.
 `--network` shows one network only. `pendingtxs` does not list a transaction
-that is pending on a [hidden network](using-hw.md#shown-and-hidden-networks): it locks
+that is pending on a [hidden network](wallets-and-portfolios.md#shown-and-hidden-networks): it locks
 coins of that network alone.
 
 In the compact view, each pending transaction takes two lines, as in `txs`:
 
-1. Its [short id](using-hw.md#short-ids). Until the transaction is signed, this is the
+1. Its [short id](command-line.md#short-ids). Until the transaction is signed, this is the
    short id of its nosigHash, the hash of the transaction without its
    signatures. Then it is the short id of its txid. The line then gives the
    time the transaction was created, its amount and its status, with its fee
-   rate. The [tags](using-hw.md#tags-on-addresses-and-transactions) of the transaction
+   rate. The [tags](tags.md) of the transaction
    end the line.
 2. Where the transaction is: its portfolio and its network, and its wallet too
    when the database has more than one, as in `portfolio0 of wallet1 btc`. A
    replacement then names the transactions it replaces, in yellow on a
    terminal. Then comes what the transaction is for, as in `txs`, with the
-   label of a contact of the [address book](using-hw.md#the-address-book) after the
+   label of a contact of the [address book](address-book.md) after the
    address it pays. Each other contact of the transaction takes a line of its
    own below, as in `txs`.
 
@@ -446,7 +446,7 @@ names the [`deletetx`](#hw-deletetx) that deletes it.
 
 When a transaction belongs to another portfolio than the active one, its paths
 name that portfolio, as in `bip44/1/0 of portfolio1`. See
-[Paths of another portfolio](using-hw.md#paths-of-another-portfolio).
+[Paths of another portfolio](wallets-and-portfolios.md#paths-of-another-portfolio).
 
 `pendingtxs` shows one list, not a list in sections, since each transaction
 names its portfolio and its network. The list is sorted by wallet and
@@ -473,7 +473,7 @@ replacement starts with the transactions it replaces, in yellow, as in
 as wide as their longest cell. Each amount has the unit of its network after
 it, since the table lists transactions of Bitcoin and of Bitcoin Cash.
 
-`--csv FILE` writes the pending transactions to a [CSV file](using-hw.md#listings). The
+`--csv FILE` writes the pending transactions to a [CSV file](listings.md#listings). The
 file has the columns of [`txs --csv`](#hw-txs) that apply to a pending
 transaction, in the same order. The nosigHash comes before the txid, each in
 full and by its short id, and the txid is empty until the transaction is
@@ -512,14 +512,14 @@ hw pendingtxs --reverse                     # the oldest first on each network
 >   other wallet to tell it from. With two wallets or more, every view names
 >   the wallet of each transaction, `wallet0` too. Every view of `hw` follows
 >   this rule: see
->   [How the views name a portfolio](using-hw.md#how-the-views-name-a-portfolio).
+>   [How the views name a portfolio](wallets-and-portfolios.md#how-the-views-name-a-portfolio).
 
 ## `hw exporttx`
 
 `hw exporttx HASH FILE` writes a pending transaction to a
 [file](transaction-files.md#transaction-files), signed or not, to carry it to another computer.
 Name the transaction by its nosigHash, or by its txid once it is signed, in
-full or by its [short id](using-hw.md#short-ids).
+full or by its [short id](command-line.md#short-ids).
 
 ```console
 hw exporttx NOSIGHASH unsigned.psbt
@@ -602,8 +602,8 @@ them, and imports nothing. Make the one to use active with
 
 `hw deletetx HASH` deletes a pending transaction and frees its coins. Name it
 by its nosigHash, or by its txid once it is signed, in full or by its
-[short id](using-hw.md#short-ids). A transaction you sent can be deleted only once the
-server no longer knows it. The [tags](using-hw.md#tags-on-addresses-and-transactions) of
+[short id](command-line.md#short-ids). A transaction you sent can be deleted only once the
+server no longer knows it. The [tags](tags.md) of
 the transaction are deleted with it.
 
 ```console
@@ -629,10 +629,10 @@ For a transaction in conflict, the question says that only the coins that no
 other transaction spent can be spent again: the other transaction holds the
 rest.
 
-`--yes` answers the question in advance, for [scripts](using-hw.md#scripts). `hw` refuses
+`--yes` answers the question in advance, for [scripts](scripts.md#scripts). `hw` refuses
 a transaction that the server still knows, without asking.
 
 The change address of the deleted transaction is free again, and loses its
-[tags](using-hw.md#tags-on-addresses-and-transactions). The next payment takes that
+[tags](tags.md). The next payment takes that
 address for its own change. With `--tag-change`, that payment gives the
 address the tags of its own coins.

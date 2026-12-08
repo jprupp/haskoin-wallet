@@ -4,9 +4,9 @@ This page is part of the [manual of `hw`](README.md).
 
 `hw` keeps everything in the directory `~/.hw`, which the
 [setup](#the-setup) creates: the database `portfolios.sqlite`, the settings
-in `config.toml`, the [backups](using-hw.md#automatic-backups), the blank
+in `config.toml`, the [backups](the-wallet.md#automatic-backups), the blank
 [sheets to print](wallets-and-portfolios.md#hw-mnemonicsheet) of `mnemonic-sheets`, and the
-[journal for ledger](using-hw.md#a-journal-kept-up-to-date) `portfolios.ledger` when you
+[journal for ledger](the-wallet.md#a-journal-kept-up-to-date) `portfolios.ledger` when you
 ask for one. To keep this directory on an encrypted disk or a removable
 drive, see [Keep `~/.hw` on another disk](#keep-hw-on-another-disk).
 
@@ -16,16 +16,16 @@ The settings of `config.toml` are:
 |---|---|---|
 | `host-btc`, `host-bch` and one such key for each network | `"none"`: no server | The [server of each network](#a-server-for-each-network): the full address of the haskoin-store of that network, or `"none"` for no server. `hw` asks a server only when its key names it. The setup proposes the public server for the networks you choose. |
 | `default-network` | `btc` | The network that a command uses when you give no `--network`. It must be one of `shown-networks`. |
-| `shown-networks` | `["btc", "bch"]` | The [networks `hw` shows](using-hw.md#shown-and-hidden-networks). `hw` hides the others: it leaves them out of every answer, and refuses them as a `--network`. `sync` and `recover` still work on those that have a server. |
+| `shown-networks` | `["btc", "bch"]` | The [networks `hw` shows](wallets-and-portfolios.md#shown-and-hidden-networks). `hw` hides the others: it leaves them out of every answer, and refuses them as a `--network`. `sync` and `recover` still work on those that have a server. |
 | `default-type` | `bip44` | The type of address that a command uses when you give no `--type`: `bip44` or `bip84`. The networks of Bitcoin Cash use `bip44` whatever this key says. |
-| `unit` | `btc` | The unit of the amounts when you give no `--unit`: `btc`, `bch`, `bit` or `sat`. `btc` and `bch` both stand for [whole coins](using-hw.md#amounts), on every network. |
-| `listing-view` | `compact` | The [view of a listing](using-hw.md#listings) when you give no `--compact`, `--verbose` or `--tabular`: `compact`, `verbose` or `tabular` |
-| `listing-reverse` | `false` | Whether a [listing](using-hw.md#listings) shows its rows in the reverse order on the screen when you give no `--reverse` or `--no-reverse`: `true` or `false`. The reverse order shows the oldest transaction first, for instance. `--json` and `--csv` keep the usual order. |
+| `unit` | `btc` | The unit of the amounts when you give no `--unit`: `btc`, `bch`, `bit` or `sat`. `btc` and `bch` both stand for [whole coins](command-line.md#amounts), on every network. |
+| `listing-view` | `compact` | The [view of a listing](listings.md#listings) when you give no `--compact`, `--verbose` or `--tabular`: `compact`, `verbose` or `tabular` |
+| `listing-reverse` | `false` | Whether a [listing](listings.md#listings) shows its rows in the reverse order on the screen when you give no `--reverse` or `--no-reverse`: `true` or `false`. The reverse order shows the oldest transaction first, for instance. `--json` and `--csv` keep the usual order. |
 | `gap` | `20` | How many unused addresses in a row `receive` gives out, and how far past the last used address of each account `sync` looks: a whole number from 1 to 1000. `sync` asks the server about this many addresses of each account every time, so a larger gap makes every `sync` slower. |
 | `parallel-requests` | `1` | How many requests go to a server at once: a whole number from 1 to 100. The public server takes one at a time, so keep it at 1 unless every server is a haskoin-store of your own. |
-| `autobackup-database` | `true` | Whether `hw` [copies the database](using-hw.md#automatic-backups) into `~/.hw/auto-backups` after each command that adds a wallet or a portfolio. The same key covers the backup that `hw` makes there before `deletewallet`, `deleteportfolio` and `restoredatabase`. |
-| `autobackup-labels` | `true` | Whether `hw` [copies the labels and the tags](using-hw.md#automatic-backups) into `~/.hw/auto-backups` after each command that changes them |
-| `journal` | `false` | Whether `hw` keeps a [journal of the transactions for ledger](using-hw.md#a-journal-kept-up-to-date) in `~/.hw/portfolios.ledger`, and writes it again after each command that changes it |
+| `autobackup-database` | `true` | Whether `hw` [copies the database](the-wallet.md#automatic-backups) into `~/.hw/auto-backups` after each command that adds a wallet or a portfolio. The same key covers the backup that `hw` makes there before `deletewallet`, `deleteportfolio` and `restoredatabase`. |
+| `autobackup-labels` | `true` | Whether `hw` [copies the labels and the tags](the-wallet.md#automatic-backups) into `~/.hw/auto-backups` after each command that changes them |
+| `journal` | `false` | Whether `hw` keeps a [journal of the transactions for ledger](the-wallet.md#a-journal-kept-up-to-date) in `~/.hw/portfolios.ledger`, and writes it again after each command that changes it |
 | `journal-accounts` | no tag | A table that gives each tag an [account of the journal for ledger](the-wallet.md#hw-exportjournal), with one line for each tag, as in `rent = "Expenses:Housing:Rent"`. The journal posts a payment that has the tag, or that pays a contact with the tag, to that account instead of `Expenses:Unknown` or `Income:Unknown`. |
 
 [`setconfig`](wallets-and-portfolios.md#hw-setconfig) writes these keys, so that you do not have to
@@ -51,7 +51,7 @@ value that `hw` uses. You write the table
 [The configuration file](#the-configuration-file) explains.
 
 The file does not say which portfolio a command works in. That is the
-[active portfolio](using-hw.md#the-active-portfolio): the database keeps it, and
+[active portfolio](wallets-and-portfolios.md#the-active-portfolio): the database keeps it, and
 [`switch`](wallets-and-portfolios.md#hw-switch) changes it.
 
 The default network and the default type do not apply everywhere. `sync` and
@@ -141,7 +141,7 @@ default network is not asked. An answer can be in capitals or in small
 letters, and `y` and `n` answer the fourth question too. When `hw` cannot
 accept an answer, it asks the question again, three times at most. After the
 third answer it cannot accept, the setup stops and says that nothing was
-written. [Scripts](using-hw.md#scripts) shows how a script answers.
+written. [Scripts](scripts.md#scripts) shows how a script answers.
 
 **What the setup writes.** The setup writes `~/.hw/config.toml` with the four
 keys set and the key of the server of each network you chose, and every other
@@ -383,7 +383,7 @@ aside: gaps
 >   a line `gap = ...` in the table `journal-accounts`. Such a line is most
 >   often the setting, written below the header by mistake.
 > - **The pager is not a setting.** `HW_PAGER` or `PAGER` name it in the
->   environment, for a listing and for a help, as [Listings](using-hw.md#listings)
+>   environment, for a listing and for a help, as [Listings](listings.md#listings)
 >   explains.
 
 ## A server for each network
@@ -428,7 +428,7 @@ or that it keeps a test network. To depend on no one, run a haskoin-store of
 your own and give `hw` its address.
 
 `sync` asks about every network that has a server, the
-[hidden ones](using-hw.md#shown-and-hidden-networks) too. A network that you hide keeps
+[hidden ones](wallets-and-portfolios.md#shown-and-hidden-networks) too. A network that you hide keeps
 its server. To stop asking that server, give the network `none`.
 
 `hw` asks the address as it is, and adds nothing to it. So the address is the
@@ -489,7 +489,7 @@ btctest4 without a server:
 ```
 
 Both are failures of that network alone: `sync` still syncs the others, and
-exits with an error. For a [hidden network](using-hw.md#shown-and-hidden-networks),
+exits with an error. For a [hidden network](wallets-and-portfolios.md#shown-and-hidden-networks),
 `sync` says nothing of them, as of any failure of its server.
 
 **What a server answers.** `hw` talks to a server in JSON. It needs a
