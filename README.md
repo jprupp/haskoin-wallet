@@ -143,23 +143,40 @@ library. On a system that has an older one, build the library from
 
 ### Stack
 
-Stack downloads the Haskell compiler and every Haskell package that `hw`
-uses. Debian and Ubuntu have a package of it:
+Stack builds `hw`: it gets the Haskell compiler and every Haskell package
+that `hw` uses. Install it one of three ways.
+
+**With GHCup.** [GHCup] is the main installer of the Haskell tools, and it
+installs Stack with them. It needs a few more packages:
 
 ```console
-sudo apt install haskell-stack
+sudo apt install build-essential curl libncurses-dev
+curl --proto '=https' --tlsv1.2 -sSf https://get-ghcup.haskell.org | sh
 ```
 
-The package of a distribution can be an old Stack. The
-[Stack site][Stack install] has the current one, with this installer for most
-Linux systems:
+Run the second command as yourself, without `sudo`: GHCup installs
+everything in your home directory. Its installer asks a few questions, and
+the answer it proposes for each one is right for `hw`. With these answers, it
+adds its directory `~/.ghcup/bin` to the `PATH` of your shell, and it
+installs Stack so that Stack takes its compiler from GHCup. Then open a new
+terminal, and check that `stack --version` prints a version.
+
+**With the installer of Stack.** The [Stack site][Stack install] has this
+installer for most Linux systems:
 
 ```console
 curl -sSL https://get.haskellstack.org/ | sh
 ```
 
 The installer runs `sudo`: it installs the packages Stack needs, and puts
-`stack` in `/usr/local/bin`.
+`stack` in `/usr/local/bin`. This Stack downloads the compiler itself.
+
+**With the package of your system.** Debian and Ubuntu have a package of
+Stack, which can be an old Stack:
+
+```console
+sudo apt install haskell-stack
+```
 
 ### Build and install
 
@@ -12004,5 +12021,6 @@ changed, and the commands and options that were renamed or removed.
 [ledger]: https://ledger-cli.org/
 [podman]: https://podman.io
 [Stack]: https://docs.haskellstack.org
+[GHCup]: https://www.haskell.org/ghcup/
 [Stack install]: https://docs.haskellstack.org/en/stable/install_and_upgrade/
 [libsecp256k1]: https://github.com/bitcoin-core/secp256k1
