@@ -200,7 +200,6 @@ import Haskoin.Wallet.Tags (Tag, readTag, tagMaxLength, tagText)
 import Numeric.Natural (Natural)
 import qualified System.Directory as D
 import System.FilePath ((</>))
-import System.IO.Error (catchIOError, isDoesNotExistError)
 import Toml (Position (..), Value, Value' (..), valueAnn)
 import Toml.Semantics (Table' (..))
 
