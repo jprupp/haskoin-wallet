@@ -20,9 +20,9 @@ commands and options have new names, so read
 - **`hw` 0.10 does not read the database of 0.9.** It keeps a new database,
   `~/.hw/portfolios.sqlite`, and leaves `~/.hw/accounts.sqlite` as it is.
   Create the wallet again from its mnemonic. `recover` finds the portfolios
-  that were paid. The README names the commands, for a mnemonic kept offline
+  that were paid. The manual names the commands, for a mnemonic kept offline
   too, under
-  [Upgrading from an earlier version](README.md#upgrading-from-an-earlier-version).
+  [Upgrading from an earlier version](docs/upgrading.md).
 - **Labels, account names and pending transactions are not carried over.**
   `hw` 0.9 can still show them from the old file.
 - **Accounts become portfolios.** A portfolio holds every account of a
@@ -37,8 +37,8 @@ commands and options have new names, so read
   [Removed](#removed).
 - **The settings are in a new file.** `hw` reads `~/.hw/config.toml` and no
   longer reads `~/.hw/config.json`. Run `hw` alone first, which sets the new
-  file up. Then set again what you had changed. The README shows the new file
-  under [The configuration file](README.md#the-configuration-file).
+  file up. Then set again what you had changed. The manual shows the new file
+  under [The configuration file](docs/configuration.md#the-configuration-file).
 - **The server is set for each network.** The key `host` is gone. A server of
   your own is now named with `hw setconfig --host btc=URL`, with the full
   address of the haskoin-store of that network: `hw` no longer adds the name

@@ -40,7 +40,7 @@ The amounts `hw` shows for a portfolio on a network: the line of
 - `portfolios` nests: `listedWalletDocs` (`Cli/PrettyPrinter/Portfolio.hs`)
   groups the views by wallet, and `walletDoc` puts the portfolios under
   `walletLine`. That line is also the one of `show FILE`, `importwallet` and
-  `restoredatabase`: search the tests and the README for `fingerprint bc560f95`.
+  `restoredatabase`: search the tests and the manual for `fingerprint bc560f95`.
 - `balances`, `coins`, `txs`: `groupSynced` of `Group` (`Cli/Response.hs`, JSON
   key `synced`). `sectionSync` of `Commands/Answer.hs` gives a network that
   never synced, with addresses, a group without rows. Such a section shows only
@@ -52,7 +52,7 @@ The amounts `hw` shows for a portfolio on a network: the line of
 - A change of the line breaks literal lines in `Cli/PrettyPrinterSpec`,
   `Workflow/PortfolioSpec`, `Workflow/SendSpec`, `Workflow/SweepCommandSpec`,
   `Workflow/TokenSpec` and `Workflow/OutputSpec` (its colour test too), and
-  `console` blocks all over the README: search it for `spendable 0.`.
+  `console` blocks all over the manual: search it for `spendable 0.`.
 - An unconfirmed payment from another wallet on the fake chain:
   `modifyIORef chain (takingTx (fundingTx 9 [(externalAddr 1, 20000)]))`, as
   `twoUnconfirmed` of `Workflow/TestUtils` does after a `send`.

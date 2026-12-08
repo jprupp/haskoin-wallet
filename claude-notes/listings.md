@@ -51,4 +51,4 @@ maintainer.
   `Cli/PrettyPrinterSpec` (the tests of `chunkDoc`), and in `OutputSpec`,
   `TagSpec`, `ContactSpec`, `PortfolioSpec` and `ShowSpec` of `Workflow/`.
   `haskell-dev test --jobs 14 Workflow Cli` runs them all in 30 seconds.
-- In the README, find the blocks with `grep -n -A4 '^\$ hw \(txs\|coins\|addresses\|contacts\|balances\)'`.
+- In the manual, find the blocks with `grep -n -A4 '^\$ hw \(txs\|coins\|addresses\|contacts\|balances\)' docs/*.md`.

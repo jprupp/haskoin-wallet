@@ -58,6 +58,6 @@ maintainer.
   after a change of a prompt, run this spec alone before the whole suite.
   A failure of `setconfig` is an answer: `Error: ...` on the output, not on
   the terminal, where the failure of the setup goes.
-- What a user sees on a terminal, for a README block: run the `hw` of the
+- What a user sees on a terminal, for a block of the manual: run the `hw` of the
   build under Python `pty.fork()` with `NO_COLOR=1`, write the keys of each
   question after a short wait, and read the escape codes out of what comes.

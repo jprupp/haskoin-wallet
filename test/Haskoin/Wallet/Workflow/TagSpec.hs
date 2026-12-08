@@ -2223,7 +2223,7 @@ walletFileSpec =
         filter (Text.isPrefixOf "Tags set") shown `shouldBe` ["Tags set: 1 address"]
 
     -- The tag is made to lock its coins before any address has it, as
-    -- the README of tag invites to
+    -- the manual of tag invites to
     it "bring back a tag that nothing has yet, with its colour and its lock" $
       withChain paidChain $ \home _ -> withHome $ \fresh -> do
         synced home

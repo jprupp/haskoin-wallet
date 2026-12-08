@@ -1951,7 +1951,7 @@ setConfigSpec =
           `shouldReturn` Right (Text.pack ("The file " <> configOf home <> " could not be written: permission denied"))
         readFile (configOf home) `shouldReturn` "host-btc = \"http://127.0.0.1:1/btc/\"\n"
 
-    -- The file of a user who wrote the table of the README by hand. A line
+    -- The file of a user who wrote the table of the manual by hand. A line
     -- at the end of the file would be read as the account of a tag.
     it "add a key above the table of a file that has one, and the table keeps its lines" $
       withHome $ \home -> do

@@ -41,7 +41,7 @@ one entry that moves the money from one account to the other.
 
 A tag can stand for an account of your own. In config.toml, a line such as
 rent = "Expenses:Housing:Rent" in the table journal-accounts posts the
-payments that have the tag rent to that account. The README explains it.
+payments that have the tag rent to that account. The manual explains it.
 
 The name of an entry is the label of its transaction. When the transaction
 has none, the name is the label of the contact that the payment pays, or else

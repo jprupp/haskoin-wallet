@@ -800,7 +800,7 @@ changeSpec =
           `shouldBe` Left ("The configuration file " <> configFile dir <> " has a comment inside the value of \"shown-networks\", at line 2, which the change would remove. hw left it as it is. Change it by hand, with this line: shown-networks = [\"btc\", \"bch\"]")
         Text.IO.readFile (configFile dir) `shouldReturn` file
 
-    -- The file of a user who wrote the table of the README by hand: a
+    -- The file of a user who wrote the table of the manual by hand: a
     -- line at its end would be read as the account of a tag
     it "adds a key to a file with a table and no comment above the table, and the table keeps its lines" $
       inScratchDirectory $ \dir -> do

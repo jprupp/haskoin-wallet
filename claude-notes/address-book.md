@@ -48,7 +48,7 @@ contacts of a transaction are in `claude-notes/transaction-view.md`.
   would be empty), `portfoliosToExport` of `exportwallet`, and the backup
   before `restoredatabase` (`hasContacts`, `Database/Contact.hs`).
 - Its file has no key record, so `namingUnusedTags` leaves out the tags that
-  nothing has. The README says so, under `hw exportwallet`.
+  nothing has. The manual says so, under `hw exportwallet`.
 
 ## Tests
 

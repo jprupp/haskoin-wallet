@@ -1,0 +1,56 @@
+# Keep your funds safe
+
+This page is part of the [manual of `hw`](README.md).
+
+- **The mnemonic is the only key to the funds.** `hw` never stores it. Without
+  the database, the mnemonic still spends the funds, and
+  [`recover`](wallets-and-portfolios.md#hw-recover) finds the portfolios again. Without the mnemonic,
+  the funds are lost.
+- **The mnemonic is in memory while a command runs.** `hw` cannot wipe it from
+  there, so it protects its memory as a whole. It writes no core file when it
+  crashes. On Linux, no other program of yours can read its memory or attach to
+  it as a debugger. The administrator of the computer still can. Type a
+  mnemonic on an offline computer if you can.
+- **A secret pasted with a line too many does not reach the shell.** A
+  terminal gives the shell what a program did not read. The shell shows it,
+  runs it as a command and keeps it in its history. A line pasted after a
+  mnemonic would end there, and so would the last lines of a list of private
+  keys. So a command that asked for a secret discards what is left on the
+  terminal when it ends. A command that asks for no secret discards nothing:
+  what you type while it works is for the shell.
+- **`send` and `sendall` ask for the mnemonic on the online computer.** They
+  need the server, so they cannot run offline. A computer that was tampered
+  with can steal a mnemonic typed on it. For funds in cold storage, pay in
+  three steps and
+  [sign on the offline computer](quick-start.md#signing-on-an-offline-computer).
+- **`sweep` reads the private keys on the online computer.** It needs the
+  server too. For keys that must stay offline, sweep in three steps:
+  [`preparesweep`](sweeps.md#hw-preparesweep) with the addresses of the keys,
+  [`signsweep`](sweeps.md#hw-signsweep) on the offline computer, and `broadcast`.
+- **The mnemonic does not bring back your labels.** It brings back the funds,
+  but not the descriptions and labels you typed. `hw` copies them, and the
+  database, to `~/.hw/auto-backups` after each change
+  ([Automatic backups](using-hw.md#automatic-backups)). [`backup`](the-wallet.md#hw-backup) writes
+  both to `~/.hw/user-backups`. Keep a copy of those directories on another
+  disk too.
+- **The database and the wallet files are private.** They hold no private key.
+  But the public keys in them reveal every address and balance of your
+  portfolios. `hw` makes `~/.hw` and the database readable by you alone.
+- **An online computer can show a wrong address.** A computer that was
+  tampered with can show an address of the attacker, and the payer then pays
+  the attacker. [Check an address](quick-start.md#check-an-address-before-you-give-it-out)
+  with `show` on the offline computer before you give it out.
+- **`hw` trusts what the server says about the chain.** It checks that the
+  server answers about the addresses and transactions it asked about and no
+  others, and that the counts agree. But it cannot detect a payment that the
+  server hides. `hw` keeps the transaction that each coin comes from, and
+  checks the coin against it, so a server cannot change what a coin is worth.
+  `hw` reads no answer of more than 64 MiB. A server that lies can report
+  used addresses without end. So after a thousand used addresses in a row,
+  `sync` and `recover` ask whether to keep looking. `recover` asks the same
+  after every 20 portfolios that the server reports as paid. `sync` also
+  refuses a server whose chain is not the one of the last sync: one that is
+  far behind the wallet, or that the configuration names by mistake. Before
+  that, it refuses a server that says it has another network than the one
+  `hw` asks it about. These checks catch a server that is wrong, and a server
+  that lies can pass them. To trust no one else, run your own haskoin-store.

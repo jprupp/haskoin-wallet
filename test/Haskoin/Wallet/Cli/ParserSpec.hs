@@ -73,9 +73,9 @@ import Test.Hspec
 spec :: Spec
 spec = do
   describe "The commands of the help" $ do
-    -- The groups and the order of the README, which follows the
+    -- The groups and the order of the manual, which follows the
     -- specification
-    it "come in the groups of the README, each command in its order" $
+    it "come in the groups of the manual, each command in its order" $
       [(group.title, [command.name | command <- group.commands]) | group <- program.groups]
         `shouldBe` [ ( "Wallets and portfolios",
                        ["newportfolio", "recover", "checkmnemonic", "mnemonicsheet", "exportwallet", "importwallet", "portfolios", "switch", "setconfig", "showconfig", "deleteportfolio", "deletewallet", "sync"]

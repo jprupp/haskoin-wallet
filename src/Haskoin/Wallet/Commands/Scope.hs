@@ -93,7 +93,7 @@ byNetwork accounts =
 -- narrowed to the --network, when given. When what is left is on several
 -- networks, as the same key is on each test network, the --network is
 -- asked for. The default network does not choose between them: a sweep
--- on the wrong one takes the coins of another chain, and the README
+-- on the wrong one takes the coins of another chain, and the manual
 -- promises a refusal. When it
 -- is in several portfolios, the pool of the active portfolio is taken, when
 -- it is one of them: the user who switched to a portfolio means that one.

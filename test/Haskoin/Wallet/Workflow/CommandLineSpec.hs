@@ -354,13 +354,13 @@ commandLineSpec = do
         runExit run `shouldBe` ExitFailure 1
         run `shouldSatisfy` printed "The wallet has not generated the address 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj on this computer"
 
-    -- The groups of the README, in its order
+    -- The groups of the manual, in its order
     it "of the program lists the commands in their groups, wallets and portfolios first" $
       withHome $ \home -> do
         run <- hw home ["--help"] []
         filter (`elem` helpGroups) (Text.lines (runOut run)) `shouldBe` helpGroups
 
-    it "of the program lists the commands of wallets and portfolios in their group, in the order of the README" $
+    it "of the program lists the commands of wallets and portfolios in their group, in the order of the manual" $
       withHome $ \home -> do
         run <- hw home ["--help"] []
         let commands = ["newportfolio", "recover", "checkmnemonic", "mnemonicsheet", "exportwallet", "importwallet", "portfolios", "switch", "setconfig", "showconfig", "deleteportfolio", "deletewallet", "sync"]
@@ -1824,7 +1824,7 @@ commandLineSpec = do
         doesPathExist (home </> "drive") `shouldReturn` False
 
 -- | The groups of the commands in the help of the program, in their order,
--- as the README has them
+-- as the manual has them
 helpGroups :: [Text]
 helpGroups = ["Wallets and portfolios", "Addresses", "Coins", "Payments", "Transactions", "Tags", "Sweeps", "Messages", "The wallet"]
 

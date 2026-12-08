@@ -315,7 +315,7 @@ derivedAddrDoc naming ref path cut =
 -- hidden. The user reads it in the middle of a payment, about to give the
 -- address out, so it says what to do in each case and alarms only when
 -- the ends differ. Why the address must not be paid from this screen, that
--- it may lie past the gap, is in the help and the README instead. The
+-- it may lie past the gap, is in the help and the manual instead. The
 -- word receive is in the colour of a command, as in the list of commands
 -- ('commandWord'), so that it reads as the name of one.
 cutAddressNote :: PoolPath -> Doc Style

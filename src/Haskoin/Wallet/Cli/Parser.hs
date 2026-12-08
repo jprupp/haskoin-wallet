@@ -266,7 +266,7 @@ this, which hw writes. In bash, add this line to ~/.bashrc:
 
   source <(hw --bash-completion-script hw)
 
-The README explains it for zsh and fish.
+The manual explains it for zsh and fish.
 
 Type hw COMMAND --help for the help of a command.
 |],

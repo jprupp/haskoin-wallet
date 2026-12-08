@@ -212,7 +212,7 @@ cancelled = "Cancelled: the input ended before the answer"
 -- | How a question is answered where nobody types, as in a script. The
 -- input has ended there, and the error of the question says what the
 -- script lacks ('cancelledIn'). "The input ended" alone left the writer
--- of a script to find the option in the README.
+-- of a script to find the option in the manual.
 data ScriptAnswer
   = -- | An option answers the question in advance, named as it is typed:
     -- "--yes", or "--spend-dust or --leave-dust"
