@@ -190,9 +190,8 @@ Read a file before any work on what its line names.
   `Haskoin.Wallet.Testnet3`, in tests too. Bitcoin Cash's is `bchTest3`, not deprecated.
 - A local function that reads a field with a dot (`row.field`) needs a type
   signature or `FlexibleContexts`: else `HasField`, "Non type-variable argument".
-- GitHub shows the first 500 KiB of `README.md` alone, and the file is larger: what
-  follows is cut, so the link targets are at its top. The page as shown: `curl -H
-  'Accept: application/vnd.github.html' https://api.github.com/repos/OWNER/REPO/readme`.
+- GitHub cuts `README.md` after 500 KiB, so the link targets are at its top. As shown:
+  `curl -H 'Accept: application/vnd.github.html' https://api.github.com/repos/OWNER/REPO/readme`.
 - A listing reaches the screen through `printListing` of `Main.hs` and
   `chunkDoc`. The `listing` case of `responsePrinter` serves the tests only.
 - Database work of a command goes through `catchDatabaseFailure cfg`
@@ -221,19 +220,17 @@ Read a file before any work on what its line names.
 - A secret asked on a terminal: `hw` discards what is still typed ahead when
   it ends (`forgetTypedSecrets`, `Cli/Prompt.hs`). `hwThenShell` gives the
   line a shell would read after `hw`, to test what a command leaves there.
-- The `hw` of the build, to run by hand: `.stack-work/install` holds some
-  twenty old ones. Take the path `haskell-dev build` prints after "Installing
-  executable hw in", or the newest of `.stack-work/install/*/*/*/bin/hw`.
+- The `hw` of the build, to run by hand: the path `haskell-dev build` prints after
+  "Installing executable hw in", or the newest of `.stack-work/install/*/*/*/bin/hw`.
 - A port podman published, with nothing behind it in the container: a request
   sent under 1 ms after the connection gets a reset, and a later one a plain
   close. A regtest of it takes both sentences of `unreachableStore`.
 - Keep the output of `haskell-dev test` in a file: a `grep` for the totals
   loses the name of a test that fails once.
-- `haskell-dev test` hides what a test prints. To read it, as for a temporary
-  timing, run the test binary itself with `HOME` and `TMPDIR` in the
-  scratchpad: `.stack-work/dist/*/*/build/spec/spec --match "/Module/"`.
-- A regtest spec run that way is all pending, "not built": podman keeps its
-  images under the real `HOME`. Run it with `haskell-dev test --match`.
+- `haskell-dev test` hides what a test prints. To read it, run the test binary from
+  the root of the repository, with `HOME` and `TMPDIR` in the scratchpad:
+  `.stack-work/dist/*/*/build/spec/spec --match "/Module/"`. A regtest spec is then all
+  pending, "not built" (podman's images are under the real `HOME`): `haskell-dev test --match`.
 - A test fails on CI alone: the temporary directory has a longer name there,
   so a path may be wider than 80 columns. Run it that way with a long `TMPDIR`.
 - The regtest containers are pods of podman-test (`Test.Podman`). What a killed
