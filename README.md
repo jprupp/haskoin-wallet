@@ -116,6 +116,30 @@ What `hw` does:
 - [Shell completion](#shell-completion)
 - [Upgrading from an earlier version](#upgrading-from-an-earlier-version)
 
+<!-- The targets of the links of this file. They are here and not at the
+end because GitHub shows the first 500 KiB of a README alone: a target
+after that point is cut, and each link to it shows as plain text. -->
+
+[BIP32]: https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki
+[BIP39]: https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki
+[SLIP39]: https://github.com/satoshilabs/slips/blob/master/slip-0039.md
+[BIP44]: https://github.com/bitcoin/bips/blob/master/bip-0044.mediawiki
+[BIP84]: https://github.com/bitcoin/bips/blob/master/bip-0084.mediawiki
+[BIP125]: https://github.com/bitcoin/bips/blob/master/bip-0125.mediawiki
+[BIP 137]: https://github.com/bitcoin/bips/blob/master/bip-0137.mediawiki
+[BIP 174]: https://github.com/bitcoin/bips/blob/master/bip-0174.mediawiki
+[BIP 321]: https://github.com/bitcoin/bips/blob/master/bip-0321.mediawiki
+[BIP 329]: https://github.com/bitcoin/bips/blob/master/bip-0329.mediawiki
+[BIP 370]: https://github.com/bitcoin/bips/blob/master/bip-0370.mediawiki
+[BIP 380]: https://github.com/bitcoin/bips/blob/master/bip-0380.mediawiki
+[haskoin-store]: https://github.com/haskoin/haskoin-store
+[ledger]: https://ledger-cli.org/
+[podman]: https://podman.io
+[Stack]: https://docs.haskellstack.org
+[GHCup]: https://www.haskell.org/ghcup/
+[Stack install]: https://docs.haskellstack.org/en/stable/install_and_upgrade/
+[libsecp256k1]: https://github.com/bitcoin-core/secp256k1
+
 ## Install
 
 `hw` is built from its source, with [Stack]. The commands of this section are
@@ -12004,23 +12028,3 @@ for each account index the old wallet used, and carry the portfolios over with
 Your funds are on the chain, and the mnemonic finds them again. The labels and
 the settings are not carried over. [CHANGELOG.md](CHANGELOG.md) lists what
 changed, and the commands and options that were renamed or removed.
-
-[BIP32]: https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki
-[BIP39]: https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki
-[SLIP39]: https://github.com/satoshilabs/slips/blob/master/slip-0039.md
-[BIP44]: https://github.com/bitcoin/bips/blob/master/bip-0044.mediawiki
-[BIP84]: https://github.com/bitcoin/bips/blob/master/bip-0084.mediawiki
-[BIP125]: https://github.com/bitcoin/bips/blob/master/bip-0125.mediawiki
-[BIP 137]: https://github.com/bitcoin/bips/blob/master/bip-0137.mediawiki
-[BIP 174]: https://github.com/bitcoin/bips/blob/master/bip-0174.mediawiki
-[BIP 321]: https://github.com/bitcoin/bips/blob/master/bip-0321.mediawiki
-[BIP 329]: https://github.com/bitcoin/bips/blob/master/bip-0329.mediawiki
-[BIP 370]: https://github.com/bitcoin/bips/blob/master/bip-0370.mediawiki
-[BIP 380]: https://github.com/bitcoin/bips/blob/master/bip-0380.mediawiki
-[haskoin-store]: https://github.com/haskoin/haskoin-store
-[ledger]: https://ledger-cli.org/
-[podman]: https://podman.io
-[Stack]: https://docs.haskellstack.org
-[GHCup]: https://www.haskell.org/ghcup/
-[Stack install]: https://docs.haskellstack.org/en/stable/install_and_upgrade/
-[libsecp256k1]: https://github.com/bitcoin-core/secp256k1

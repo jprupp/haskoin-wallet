@@ -190,6 +190,9 @@ Read a file before any work on what its line names.
   `Haskoin.Wallet.Testnet3`, in tests too. Bitcoin Cash's is `bchTest3`, not deprecated.
 - A local function that reads a field with a dot (`row.field`) needs a type
   signature or `FlexibleContexts`: else `HasField`, "Non type-variable argument".
+- GitHub shows the first 500 KiB of `README.md` alone, and the file is larger: what
+  follows is cut, so the link targets are at its top. The page as shown: `curl -H
+  'Accept: application/vnd.github.html' https://api.github.com/repos/OWNER/REPO/readme`.
 - A listing reaches the screen through `printListing` of `Main.hs` and
   `chunkDoc`. The `listing` case of `responsePrinter` serves the tests only.
 - Database work of a command goes through `catchDatabaseFailure cfg`
