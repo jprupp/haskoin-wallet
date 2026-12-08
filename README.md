@@ -70,6 +70,11 @@ What `hw` does:
 ## Contents
 
 - [Install](#install)
+  - [What the build needs](#what-the-build-needs)
+  - [Stack](#stack)
+  - [Build and install](#build-and-install)
+  - [Put `hw` on your `PATH`](#put-hw-on-your-path)
+  - [What `hw` uses when it runs](#what-hw-uses-when-it-runs)
   - [An `hw` for another computer](#an-hw-for-another-computer)
 - [Quick start](#quick-start)
   - [Set up `hw`](#set-up-hw)
@@ -113,10 +118,52 @@ What `hw` does:
 
 ## Install
 
-You need [Stack] and the secp256k1 library. On Debian or Ubuntu:
+`hw` is built from its source, with [Stack]. The commands of this section are
+for Debian and Ubuntu. Another system has the same things under other names.
+
+### What the build needs
 
 ```console
-sudo apt install libsecp256k1-dev
+sudo apt install git g++ gcc libc6-dev libffi-dev libgmp-dev make xz-utils \
+  gnupg netbase zlib1g-dev pkg-config libsecp256k1-dev
+```
+
+| Package | What it is for |
+|---|---|
+| `git` | Downloads the source of `hw`, and the packages that `stack.yaml` takes from GitHub |
+| `g++` `gcc` `libc6-dev` `libffi-dev` `libgmp-dev` `make` `xz-utils` `gnupg` `netbase` | What Stack and the Haskell compiler need, as the [Stack site][Stack install] lists them |
+| `zlib1g-dev` | The zlib library, which reads and writes compressed data |
+| `libsecp256k1-dev` | The secp256k1 library, which makes the keys and the signatures. `hw` needs its version 0.2.0 or later |
+| `pkg-config` | Tells the build where these two libraries are |
+
+`pkg-config --modversion libsecp256k1` prints the version of the secp256k1
+library. On a system that has an older one, build the library from
+[its source][libsecp256k1], with its recovery module:
+`./configure --enable-module-recovery`.
+
+### Stack
+
+Stack downloads the Haskell compiler and every Haskell package that `hw`
+uses. Debian and Ubuntu have a package of it:
+
+```console
+sudo apt install haskell-stack
+```
+
+The package of a distribution can be an old Stack. The
+[Stack site][Stack install] has the current one, with this installer for most
+Linux systems:
+
+```console
+curl -sSL https://get.haskellstack.org/ | sh
+```
+
+The installer runs `sudo`: it installs the packages Stack needs, and puts
+`stack` in `/usr/local/bin`.
+
+### Build and install
+
+```console
 git clone https://github.com/jprupp/haskoin-wallet.git
 cd haskoin-wallet
 stack build
@@ -124,9 +171,8 @@ stack test
 stack install
 ```
 
-`stack install` copies `hw` to `~/.local/bin`. Put that directory on your
-`PATH`, then check the install with `hw --help`. The first time, run `hw`
-alone to [set it up](#set-up-hw).
+The first `stack build` downloads the compiler and compiles every package
+that `hw` uses, so it takes much longer than the next ones.
 
 `stack test` runs most tests against a fake haskoin-store server that the
 tests provide, and needs nothing else. Some tests run `hw` against real nodes
@@ -137,8 +183,59 @@ node refuses. These tests need an image, which `regtest/build.sh services`
 builds with [podman]. Until you build it, `stack test` skips them and reports
 them as pending, with the reason. See [regtest/README.md](regtest/README.md).
 
-The Tab key can complete what you type after `hw`, once you set up
+### Put `hw` on your `PATH`
+
+`stack install` copies `hw` to `~/.local/bin`. Open a new terminal, and ask
+`hw` for its version:
+
+```console
+$ hw --version
+Software version: 0.10.0
+Database version: 5
+```
+
+A shell that does not find `hw` has no `~/.local/bin` on its `PATH`. On
+Debian and Ubuntu, a login adds that directory to the `PATH` when the
+directory exists. So if `stack install` created it, log out and log in again.
+On another system, or if `hw` is still not found, add the directory for your
+shell, then open a new terminal.
+
+**bash.**
+
+```console
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+```
+
+**zsh.**
+
+```console
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+```
+
+**fish.**
+
+```console
+fish_add_path ~/.local/bin
+```
+
+The first time, run `hw` alone to [set it up](#set-up-hw). The Tab key can
+complete what you type after `hw`, once you set up
 [shell completion](#shell-completion).
+
+### What `hw` uses when it runs
+
+| What | Package | What it is for |
+|---|---|---|
+| The secp256k1, zlib and GMP libraries | Installed with the packages of the build | `hw` loads them when it starts. For a computer that lacks them, see [An `hw` for another computer](#an-hw-for-another-computer) |
+| `less` | `less` | The [pager](#listings) of a listing, of a help and of a tall transaction. Without it, `hw` says so and prints them as they are |
+| The certificates of the system | `ca-certificates` | `hw` checks with them the certificate of a server whose address starts with `https://` |
+
+A desktop system has the last two already. A container or a minimal system
+may not:
+
+```console
+sudo apt install less ca-certificates
+```
 
 ### An `hw` for another computer
 
@@ -150,9 +247,12 @@ another computer, such as the
 three libraries inside:
 
 ```console
-sudo apt install libsecp256k1-dev zlib1g-dev libgmp-dev
 scripts/static-build.sh
 ```
+
+The script needs the same packages as the build. On Debian and Ubuntu,
+`libsecp256k1-dev`, `zlib1g-dev` and `libgmp-dev` hold the form of each
+library that goes into `hw`.
 
 The script writes `dist-static/hw`, and `scripts/static-build.sh DIRECTORY`
 writes `DIRECTORY/hw`. Each run compiles all of `hw`, which takes a few
@@ -11904,3 +12004,5 @@ changed, and the commands and options that were renamed or removed.
 [ledger]: https://ledger-cli.org/
 [podman]: https://podman.io
 [Stack]: https://docs.haskellstack.org
+[Stack install]: https://docs.haskellstack.org/en/stable/install_and_upgrade/
+[libsecp256k1]: https://github.com/bitcoin-core/secp256k1
