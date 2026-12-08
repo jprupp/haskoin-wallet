@@ -190,8 +190,8 @@ Read a file before any work on what its line names.
   `Haskoin.Wallet.Testnet3`, in tests too. Bitcoin Cash's is `bchTest3`, not deprecated.
 - A local function that reads a field with a dot (`row.field`) needs a type
   signature or `FlexibleContexts`: else `HasField`, "Non type-variable argument".
-- GitHub cuts `README.md` after 500 KiB, so the link targets are at its top. As shown:
-  `curl -H 'Accept: application/vnd.github.html' https://api.github.com/repos/OWNER/REPO/readme`.
+- The manual is `docs/*.md`, with `docs/README.md` as its contents. `README.md` is a short
+  landing page. After a change to either, run `scripts/check-docs.py`: links, anchors, sizes.
 - A listing reaches the screen through `printListing` of `Main.hs` and
   `chunkDoc`. The `listing` case of `responsePrinter` serves the tests only.
 - Database work of a command goes through `catchDatabaseFailure cfg`
@@ -210,7 +210,7 @@ Read a file before any work on what its line names.
   one module: `"/Haskoin.Wallet.Workflow.Sweep"` runs `SweepCommandSpec` too.
 - `hw` by hand in a scratch `HOME` needs `.hw/config.toml` with the keys
   `useStore` of `HwTestUtils.hs` writes, and holds no coin. For the output of
-  a funded wallet, as a README block needs, print `hw home args` from a
+  a funded wallet, as a block of the manual needs, print `hw home args` from a
   temporary test of a `Workflow` spec, and run it as the next entry says.
 - `hw` wraps at 80 columns a `sentence` of a report and every error, question
   and warning (`wrapText`, `Cli/Wrap.hs`). In a test, `printed` and `unwrapped`

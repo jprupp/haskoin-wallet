@@ -26,3 +26,11 @@ jobs:
     with:
       apt-packages: libsecp256k1-dev pkg-config
       docs-check: true
+
+  # The links and the sizes of README.md and of the manual in docs/, which
+  # no build reads: scripts/check-docs.py says what it checks, and why.
+  manual:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/check-docs.py
