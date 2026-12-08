@@ -70,6 +70,7 @@ What `hw` does:
 ## Contents
 
 - [Install](#install)
+  - [An `hw` for another computer](#an-hw-for-another-computer)
 - [Quick start](#quick-start)
   - [Set up `hw`](#set-up-hw)
   - [A first payment](#a-first-payment)
@@ -138,6 +139,39 @@ them as pending, with the reason. See [regtest/README.md](regtest/README.md).
 
 The Tab key can complete what you type after `hw`, once you set up
 [shell completion](#shell-completion).
+
+### An `hw` for another computer
+
+The `hw` of `stack install` loads three C libraries when it starts:
+secp256k1, zlib and GMP. A copy of that file does not start on a computer
+that lacks one of them, or has another version of it. For an `hw` to carry to
+another computer, such as the
+[offline computer](#signing-on-an-offline-computer), build one that has the
+three libraries inside:
+
+```console
+sudo apt install libsecp256k1-dev zlib1g-dev libgmp-dev
+scripts/static-build.sh
+```
+
+The script writes `dist-static/hw`, and `scripts/static-build.sh DIRECTORY`
+writes `DIRECTORY/hw`. Each run compiles all of `hw`, which takes a few
+minutes. The script fails if the new `hw` still loads one of the libraries.
+Its last line says where the file runs:
+
+```console
+Built /home/you/haskoin-wallet/dist-static/hw: it runs on Linux with glibc 2.43 or later, and needs no other library.
+```
+
+This `hw` still loads the C library of the system, glibc, which the usual
+Linux distributions have. Alpine Linux has another one, and does not run it.
+The file runs on a computer with the glibc of that line or a later one, and
+the same kind of processor. `ldd --version` prints the glibc of a computer.
+The version in that line depends on the system that built `hw`, so build on
+a system as old as the oldest one that must run `hw`.
+
+The system does not update a library that is inside `hw`. When secp256k1,
+zlib or GMP gets a security fix, build `hw` again.
 
 ## Quick start
 
@@ -337,6 +371,9 @@ same way.
    hw newportfolio --dice
    hw exportwallet wallet.jsonl
    ```
+
+   To put `hw` on the offline computer without the libraries it loads, see
+   [An `hw` for another computer](#an-hw-for-another-computer).
 
 2. On the online computer, import the wallet and prepare a payment to a file:
 

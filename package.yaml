@@ -116,6 +116,15 @@ dependencies:
   # The zip file that holds an OpenDocument spreadsheet, which exportsheet
   # writes: see Haskoin.Wallet.Export.Ods
   - zip-archive >= 0.4
+flags:
+  # Set by scripts/static-build.sh, which says why and makes the directory
+  # the flag names. Not for a build by hand.
+  static-c-libraries:
+    description:
+      Link hw with the static archives of secp256k1, zlib and GMP that
+      scripts/static-build.sh puts in .stack-work-static/c-archives
+    manual: true
+    default: false
 library:
   source-dirs: src
   ghc-options: -Wall
@@ -130,6 +139,15 @@ executables:
     ghc-options: -Wall -threaded
     dependencies:
       - haskoin-wallet
+    # A directory that holds the static archives alone, first on the search
+    # path of the linker, which then finds no shared library to take. On
+    # the program and not on the library: with it, GHC cannot run the
+    # Template Haskell of a module, since it loads the code that the
+    # module needs as a shared object, and the archives cannot go in one.
+    # So the modules of app/ use no Template Haskell.
+    when:
+      - condition: flag(static-c-libraries)
+        extra-lib-dirs: .stack-work-static/c-archives
 tests:
   spec:
     main: Spec.hs
