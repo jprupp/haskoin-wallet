@@ -418,15 +418,19 @@ checkGap cfg accId addrType = do
 -- | The refusal of an address past the gap. The gap is of one account, so
 -- the refusal names it: an account of the other type still gives
 -- addresses. A receiving address is given out again with show, and the
--- gap is a key of the configuration file.
+-- gap is a key of the configuration file. A change address is free again
+-- once its pending transaction is sent or deleted. A user who prepares
+-- more payments than the gap before sending any, a batch for one trip to
+-- the offline computer, raises the gap instead, so the refusal of a
+-- change address names that way out too.
 gapReached :: AddrType -> Network -> AccountKind -> Natural -> String
 gapReached addrType net kind gap = case addrType of
   AddrExternal
     | gap == 1 -> "The last receiving address of " <> account <> " awaits a payment. Give it out again with hw show PATH (hw addresses lists it), or raise gap in the configuration file"
     | otherwise -> "The last " <> show gap <> " receiving addresses of " <> account <> " await a payment. Give one of them out again with hw show PATH (hw addresses lists them), or raise gap in the configuration file"
   AddrInternal
-    | gap == 1 -> "The last change address of " <> account <> " is held by a pending transaction: send or delete it"
-    | otherwise -> "The last " <> show gap <> " change addresses of " <> account <> " are held by pending transactions: send or delete some of them"
+    | gap == 1 -> "The last change address of " <> account <> " is held by a pending transaction: send or delete it, or raise gap in the configuration file"
+    | otherwise -> "The last " <> show gap <> " change addresses of " <> account <> " are held by pending transactions: send or delete some of them, or raise gap in the configuration file"
   where
     account = net.name <> " " <> cs (kindName kind)
 

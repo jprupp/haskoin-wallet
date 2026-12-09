@@ -96,7 +96,7 @@ fixtureRow = DBAddress (toSqlKey 1) False 3 "1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1" 
 
 receivingGap, changeGap :: String
 receivingGap = "The last 20 receiving addresses of btc bip44 await a payment. Give one of them out again with hw show PATH (hw addresses lists them), or raise gap in the configuration file"
-changeGap = "The last 20 change addresses of btc bip44 are held by pending transactions: send or delete some of them"
+changeGap = "The last 20 change addresses of btc bip44 are held by pending transactions: send or delete some of them, or raise gap in the configuration file"
 
 receivingSpec :: Spec
 receivingSpec =
@@ -131,7 +131,7 @@ receivingSpec =
       inDatabaseE $ do
         accId <- account
         _ <- nextChangeAddress cfg {configGap = 1} accId [Deriv :/ 1 :/ 0]
-        lift $ dbShouldFailWith "The last change address of btc bip44 is held by a pending transaction: send or delete it" $ nextChangeAddress cfg {configGap = 1} accId [Deriv :/ 1 :/ 0]
+        lift $ dbShouldFailWith "The last change address of btc bip44 is held by a pending transaction: send or delete it, or raise gap in the configuration file" $ nextChangeAddress cfg {configGap = 1} accId [Deriv :/ 1 :/ 0]
 
     it "allows twenty addresses past the highest one that was paid" $
       inDatabaseE $ do

@@ -816,6 +816,16 @@ payment: the networks where the portfolio has an address at that path.
 >   refuses a payment below the limit, and says what the recipient would get
 >   and the limit for its kind of address. Change below the limit goes to
 >   the fee.
+> - **An account holds as many unsent payments as the `gap`, 20 unless you
+>   changed it.** Each pending payment that has change holds a change address
+>   of its own. `hw` generates no more unused change addresses than the
+>   `gap`, so that a restored wallet finds every change. After that,
+>   `preparetx` says
+>   `The last 20 change addresses of btc bip44 are held by pending
+>   transactions: send or delete some of them, or raise gap in the
+>   configuration file`. To prepare a larger batch, for one trip to the
+>   offline computer for instance, raise
+>   [`gap`](configuration.md#configuration).
 > - **A transaction takes at most 100,000 virtual bytes**, the largest that
 >   nodes relay. That is about 675 legacy coins, or 1,470 native SegWit ones.
 >   `hw` refuses to prepare a larger one. Send the coins in several
