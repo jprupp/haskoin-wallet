@@ -95,7 +95,9 @@ fixtureRow :: DBAddress
 fixtureRow = DBAddress (toSqlKey 1) False 3 "1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1" "Savings" 5000 300 2 3 9000 fixtureTime
 
 receivingGap, changeGap :: String
-receivingGap = "The last 20 receiving addresses of btc bip44 await a payment. Give one of them out again with hw show PATH (hw addresses lists them), or raise gap in the configuration file"
+-- No receiving address is used: the twenty after the last used one are
+-- the first twenty of the chain
+receivingGap = "The 20 receiving addresses bip44/0/0 to bip44/0/19 of btc await a payment. Give one of them out again with hw show PATH (hw addresses lists them), or raise gap in the configuration file"
 changeGap = "The last 20 change addresses of btc bip44 are held by pending transactions: send or delete some of them, or raise gap in the configuration file"
 
 receivingSpec :: Spec
@@ -125,13 +127,24 @@ receivingSpec =
       inDatabaseE $ do
         accId <- account
         _ <- genExtAddress cfg {configGap = 1} accId ""
-        lift $ dbShouldFailWith "The last receiving address of btc bip44 awaits a payment. Give it out again with hw show PATH (hw addresses lists it), or raise gap in the configuration file" $ genExtAddress cfg {configGap = 1} accId ""
+        lift $ dbShouldFailWith "The receiving address bip44/0/0 of btc awaits a payment. Give it out again with hw show bip44/0/0, or raise gap in the configuration file" $ genExtAddress cfg {configGap = 1} accId ""
 
     it "refuses a second change address with a gap of one, and says so of the one address" $
       inDatabaseE $ do
         accId <- account
         _ <- nextChangeAddress cfg {configGap = 1} accId [Deriv :/ 1 :/ 0]
         lift $ dbShouldFailWith "The last change address of btc bip44 is held by a pending transaction: send or delete it, or raise gap in the configuration file" $ nextChangeAddress cfg {configGap = 1} accId [Deriv :/ 1 :/ 0]
+
+    -- The chain holds 1000 addresses, as after a wallet file or a server
+    -- made hw generate them, and /0/2 is the last one used. A restored
+    -- wallet looks at /0/3 to /0/22: the last twenty, /0/980 to /0/999,
+    -- are out of its reach.
+    it "names the twenty addresses after the last used one, and not the last twenty of a chain generated further" $
+      inDatabaseE $ do
+        accId <- account
+        extendChainTo accId AddrExternal 1000
+        updateAddressBalances btc accId [paidOnce (externalAddr 2) 5000]
+        lift $ dbShouldFailWith "The 20 receiving addresses bip44/0/3 to bip44/0/22 of btc await a payment. Give one of them out again with hw show PATH (hw addresses lists them), or raise gap in the configuration file" $ genExtAddress cfg accId ""
 
     it "allows twenty addresses past the highest one that was paid" $
       inDatabaseE $ do
@@ -141,7 +154,7 @@ receivingSpec =
         lift (highestUsedIndex accId AddrExternal) `dbShouldBeE` Just 4
         -- Addresses 5 to 24 are the twenty unused ones past it
         replicateM_ 5 $ genExtAddress cfg accId ""
-        lift $ dbShouldFailWith receivingGap $ genExtAddress cfg accId ""
+        lift $ dbShouldFailWith "The 20 receiving addresses bip44/0/5 to bip44/0/24 of btc await a payment. Give one of them out again with hw show PATH (hw addresses lists them), or raise gap in the configuration file" $ genExtAddress cfg accId ""
         nextIndices accId `dbShouldBeE` (25, 0)
 
     it "counts an address whose coins were all spent as paid" $
@@ -338,7 +351,7 @@ restoringSpec =
         -- here in the bip84 account of the portfolio
         (accId2, _) <- testNewSegwitAcc
         extendChainTo accId2 AddrExternal 25
-        lift $ dbShouldFailWith "The last 20 receiving addresses of btc bip84 await a payment. Give one of them out again with hw show PATH (hw addresses lists them), or raise gap in the configuration file" $ genExtAddress cfg accId2 ""
+        lift $ dbShouldFailWith "The 20 receiving addresses bip84/0/0 to bip84/0/19 of btc await a payment. Give one of them out again with hw show PATH (hw addresses lists them), or raise gap in the configuration file" $ genExtAddress cfg accId2 ""
 
     it "lives with a hole in a chain, as an invalid child key leaves one" $
       inDatabaseE $ do

@@ -1659,6 +1659,12 @@ added, and is counted under `Left aside`. `--json` gives the two counts as
 >   used one of its chain.** A file can name any path, and a wrong one would
 >   have `hw` derive addresses for days. Such an address is counted as not in
 >   the wallet yet, and the answer says why.
+> - **An address that `importwallet` derives counts as given out,** and so
+>   does every address before it: the computer that wrote the file gave them
+>   out, and `receive` must not give them to another payer. When that leaves
+>   more than the [`gap`](configuration.md#configuration) of unused addresses, `receive`
+>   refuses, and names the addresses to
+>   [give out again](addresses.md#hw-receive).
 > - **A file without any record is refused.** A key alone and a descriptor on
 >   a line are such files. `importwallet` stops with an error and changes
 >   nothing. In a file that does hold records, a line that is not one is

@@ -924,6 +924,18 @@ exportImportSpec =
         (addressesOf <$> hwJson home ["addresses"] []) `shouldReturn` Right [(externalAddrsText !! 0, "Wages")]
         (fmap (lookup paidTxid) . historyLabels <$> hwJson home ["txs"] []) `shouldReturn` Right (Just "Salary")
 
+    -- The label of the file is at /0/25, so importwallet generates /0/0
+    -- to /0/25 in a wallet that gave out no address. The last twenty are
+    -- /0/6 to /0/25, and a restored wallet looks at /0/0 to /0/19.
+    it "leave receive naming the first twenty addresses, and not the last twenty that a label far along the chain generated" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        TextIO.writeFile (home </> "far.jsonl") "{\"type\":\"addr\",\"ref\":\"1CersG2jTkMPvgGXj6euwPbg9VH6hnDp75\",\"label\":\"deposit\",\"origin\":\"pkh([bc560f95/44h/0h/0h])\",\"keypath\":\"/0/25\",\"network\":\"btc\"}\n"
+        run <- hw home ["importwallet", home </> "far.jsonl"] []
+        runOut run `shouldSatisfy` Text.isInfixOf "Labels set: 1 address"
+        (errorOf <$> hwJson home ["receive"] [])
+          `shouldReturn` Right "The 20 receiving addresses bip44/0/0 to bip44/0/19 of btc await a payment. Give one of them out again with hw show PATH (hw addresses lists them), or raise gap in the configuration file"
+
     -- The address /0/1001 of the bip44 account on btc, with /0/0 used: one
     -- past the thousand that hw derives on the word of a file
     it "say which addresses hw would not derive, over a thousand past the last used one of their chain" $

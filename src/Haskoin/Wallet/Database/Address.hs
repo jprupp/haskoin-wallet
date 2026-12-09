@@ -413,26 +413,39 @@ checkGap cfg accId addrType = do
   used <- lift $ afterLastUsed accId addrType
   let gap = configGap cfg
   when (fromIntegral (dBAccountCount addrType acc) >= used + gap) $
-    throwError (gapReached addrType (accountNetwork acc) (accountKind acc) gap)
+    throwError (gapReached addrType (accountNetwork acc) (accountKind acc) gap used)
 
--- | The refusal of an address past the gap. The gap is of one account, so
--- the refusal names it: an account of the other type still gives
--- addresses. A receiving address is given out again with show, and the
--- gap is a key of the configuration file. A change address is free again
+-- | The refusal of an address past the gap, for a chain whose first
+-- address after the last used one has the index given. The gap is of one
+-- account, so the refusal names it: an account of the other type still
+-- gives addresses. A receiving address is given out again with show, and
+-- the gap is a key of the configuration file.
+--
+-- The refusal of a receiving address names, by their paths, the addresses
+-- to give out again: the gap of them that follows the last used address,
+-- which is as far as a wallet restored from the mnemonic looks. They are
+-- the last addresses of the chain when receive alone generated it. They
+-- are not when a wallet file or a server made hw generate further: a
+-- label of a file at \/0\/25, or a server that reported unused addresses
+-- as used. The refusal once named "the last 20 addresses", which then
+-- sent the user to addresses that a restored wallet does not find.
+--
+-- A change address is free again
 -- once its pending transaction is sent or deleted. A user who prepares
 -- more payments than the gap before sending any, a batch for one trip to
 -- the offline computer, raises the gap instead, so the refusal of a
 -- change address names that way out too.
-gapReached :: AddrType -> Network -> AccountKind -> Natural -> String
-gapReached addrType net kind gap = case addrType of
+gapReached :: AddrType -> Network -> AccountKind -> Natural -> Natural -> String
+gapReached addrType net kind gap used = case addrType of
   AddrExternal
-    | gap == 1 -> "The last receiving address of " <> account <> " awaits a payment. Give it out again with hw show PATH (hw addresses lists it), or raise gap in the configuration file"
-    | otherwise -> "The last " <> show gap <> " receiving addresses of " <> account <> " await a payment. Give one of them out again with hw show PATH (hw addresses lists them), or raise gap in the configuration file"
+    | gap == 1 -> "The receiving address " <> pathAt used <> " of " <> net.name <> " awaits a payment. Give it out again with hw show " <> pathAt used <> ", or raise gap in the configuration file"
+    | otherwise -> "The " <> show gap <> " receiving addresses " <> pathAt used <> " to " <> pathAt (used + gap - 1) <> " of " <> net.name <> " await a payment. Give one of them out again with hw show PATH (hw addresses lists them), or raise gap in the configuration file"
   AddrInternal
     | gap == 1 -> "The last change address of " <> account <> " is held by a pending transaction: send or delete it, or raise gap in the configuration file"
     | otherwise -> "The last " <> show gap <> " change addresses of " <> account <> " are held by pending transactions: send or delete some of them, or raise gap in the configuration file"
   where
     account = net.name <> " " <> cs (kindName kind)
+    pathAt index = chainPathText (Just kind) AddrExternal (fromIntegral index)
 
 -- | How far hw generates past the last used address of a chain on its
 -- own: a thousand addresses. A scan asks whether to go on each time it

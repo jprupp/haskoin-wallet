@@ -80,10 +80,18 @@ bip44/0/1  1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg  "invoice 42"  [kyc] [rent]
 >
 > - **`receive` stops after 20 unused addresses in a row** in an account. A
 >   wallet restored from the mnemonic stops looking after that many unused
->   addresses, so it would miss a payment to a later one. Give out one of the
->   unused addresses again with [`hw show PATH`](#hw-show), or raise `gap` in
->   the [configuration file](configuration.md#configuration). The message names the account,
->   such as `btc bip44`: an account of the other type still gives addresses.
+>   addresses, so it would miss a payment to a later one. `receive` then says
+>   `The 20 receiving addresses bip44/0/0 to bip44/0/19 of btc await a
+>   payment`. Give out one of them again with [`hw show PATH`](#hw-show), or
+>   raise `gap` in the [configuration file](configuration.md#configuration). The paths are of
+>   one account: an account of the other type still gives addresses.
+> - **The addresses that `receive` names are the 20 after the last used one.**
+>   They are the last ones of the account, unless a
+>   [wallet file](wallets-and-portfolios.md#hw-importwallet) or the server made `hw` generate
+>   further. A label of a file does so for an address far along the chain,
+>   and so does a server that reports unused addresses as used. Do not give
+>   out an address past the ones that `receive` names: a restored wallet
+>   would not find its payment.
 > - **Bitcoin Cash has `bip44` addresses only.** `receive --network bch` gives
 >   one whatever `default-type` says, and `--type bip84` is refused there.
 > - **The QR code holds a payment URI** as [BIP 321] describes, with the

@@ -3950,7 +3950,7 @@ addressSpec =
         newTestPortfolio home
         replicateM_ 20 $ answer home ["receive"] []
         (errorOf <$> hwJson home ["receive"] [])
-          `shouldReturn` Right "The last 20 receiving addresses of btc bip44 await a payment. Give one of them out again with hw show PATH (hw addresses lists them), or raise gap in the configuration file"
+          `shouldReturn` Right "The 20 receiving addresses bip44/0/0 to bip44/0/19 of btc await a payment. Give one of them out again with hw show PATH (hw addresses lists them), or raise gap in the configuration file"
 
     -- Each account has a gap of its own
     it "are given out by the bip84 account when the bip44 one has twenty that await a payment" $

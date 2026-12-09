@@ -4,8 +4,8 @@ This page is part of the [manual of `hw`](README.md).
 
 - **The mnemonic is the only key to the funds.** `hw` never stores it. Without
   the database, the mnemonic still spends the funds, and
-  [`recover`](wallets-and-portfolios.md#hw-recover) finds the portfolios again. Without the mnemonic,
-  the funds are lost.
+  [`recover`](wallets-and-portfolios.md#hw-recover) finds the portfolios again, from a server that tells
+  the truth. Without the mnemonic, the funds are lost.
 - **The mnemonic is in memory while a command runs.** `hw` cannot wipe it from
   there, so it protects its memory as a whole. It writes no core file when it
   crashes. On Linux, no other program of yours can read its memory or attach to
@@ -55,7 +55,13 @@ This page is part of the [manual of `hw`](README.md).
   checks the coin against it, so a server cannot change what a coin is worth.
   `hw` reads no answer of more than 64 MiB. A server that lies can report
   used addresses without end. So after a thousand used addresses in a row,
-  `sync` and `recover` ask whether to keep looking. `recover` asks the same
+  `sync` and `recover` ask whether to keep looking. Below that, `hw` takes
+  the word of the server: it generates each address that the server reports
+  as used, and the next address and the next change come after them. When
+  the report was false, they lie further along the chain than a wallet
+  restored from the mnemonic looks. A payment there is under your keys, and
+  a recovery with a larger [`gap`](configuration.md#configuration) finds it, up to 1000
+  addresses. `recover` asks the same
   after every 20 portfolios that the server reports as paid. `sync` also
   refuses a server whose chain is not the one of the last sync: one that is
   far behind the wallet, or that the configuration names by mistake. Before
