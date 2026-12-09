@@ -22,12 +22,19 @@ hw fees --network bch
 > **Good to know**
 >
 > - **Choosing a fee rate needs the server.** Without `--fee-rate`, `hw` reads
->   the rates of recent blocks, and stops if it cannot reach the server.
+>   the rates of recent blocks. It stops if it cannot reach the server, or
+>   if the server [fails its health check](configuration.md#a-server-for-each-network).
 > - **A chain where no recent block paid a fee has no rates.** A test chain
 >   of your own is often so. On a real network, it means a server that is
 >   behind. `fees` says so, and a payment still takes `--fee-rate`.
 > - **`hw` asks you to confirm a rate above 100 satoshis per virtual byte,**
 >   since such a rate is more often a typo than a choice.
+> - **`--yes` takes a rate above 100 as a number only.** The rate of `low`,
+>   `median` or `high` is what the server says that recent blocks paid. `hw`
+>   cannot check it, and with `--yes` nobody reads it before the payment is
+>   signed and sent. So with `--yes`, a level whose rate is above 100 stops
+>   the command, which gives the number to pay it all the same:
+>   `--fee-rate 118`.
 
 ## `hw send`
 

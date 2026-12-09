@@ -1016,7 +1016,8 @@ payUnseen chains chain home mnemonic options = do
 
 -- | Run a test with the address of a server in front of the store of the
 -- chains. The server hands every request on to the store, and is away for
--- one health check each time the store took a transaction ('awayOnce'):
+-- one question about its best block each time the store took a
+-- transaction ('awayOnce'):
 -- hw sends a transaction through it, and cannot sync after the sending.
 -- The fake store of the workflow tests does the same
 -- (@withChainAwayAfterSending@).

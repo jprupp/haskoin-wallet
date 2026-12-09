@@ -15,8 +15,9 @@ tests of all this. The memory `host-per-network` has the decisions.
   check of its own. `servedNetworks` sorts networks into up, down and none.
 - The health question of `webStore` checks the network of the store, then
   `storeRefusal` (`Store.hs`): a store not well, or whose mempool is still
-  loading. `sync`, `recover`, `send`, `broadcast` and the sweeps ask it
-  (`checkHealth`). `fees` does not, and never learns its store's network.
+  loading. A store of `webStores` asks it before its first answer and once
+  in a run (`checkedOnce`): a new command needs no check of its own. Call
+  `checkHealth` only where the moment matters, as before a mnemonic.
 - A message names the address as the file has it, with its path: `The store
   at http://localhost:3000/btc/`.
 - A server that cannot be reached is not asked again for its other networks.
@@ -34,6 +35,12 @@ tests of all this. The memory `host-per-network` has the decisions.
 - Regtest: `withHomeOn` names the proxy of the container for btcreg and
   bchreg, and `none` for the six others. `storeOf chains chain` is the address
   that a message names.
+- A test of one question against `withServerAnswering` takes
+  `uncheckedWebStores`: with `webStores`, the one text is read as a health
+  answer first. `misnameStore` gives a home a store that fails the check.
+- A sending that no sync saw (`withChainAwayAfterSending`, `payUnseen`): the
+  server fails the first question about the best block after a transaction
+  (`awayOnce`), since the sync after a sending asks no health again.
 - A health answer of your own: `withServerAnswering` with its JSON, which
   answers every question (`StoreSpec`, `Workflow/CommandLineSpec`). The fake
   store reports no mempool, which is taken. `waitSynced` of `RegtestUtils.hs`

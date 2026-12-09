@@ -317,8 +317,9 @@ Using `hw`:
 - **The commands that delete ask first.** `deleteportfolio`, `deletewallet`,
   `deletetx`, `deletetag` and `deletecontact` say what is about to go, and
   delete only after a yes. `--yes` answers in advance, for a script.
-- **`hw` asks before it takes a fee rate above 100 sat/vB.** It refuses a
-  transaction without a fee.
+- **`hw` asks before it takes a fee rate above 100 sat/vB.** `--yes` takes
+  such a rate as a number only: it refuses one that `low`, `median` or `high`
+  got from the server. `hw` refuses a transaction without a fee.
 - **A payment refuses an address given twice.** It is most often an address
   pasted twice, which would be paid twice. `--repeat-address` on `send`,
   `sendall`, `sweep` and the commands that prepare them pays the address in
@@ -420,6 +421,9 @@ changes:
 - **`hw` checks the server's answers.** It refuses data about addresses and
   transactions it did not ask about. It checks each coin against the
   transaction it comes from. It reads no answer of more than 64 MiB.
+- **Every command checks the health of the server first.** No command reads
+  a fee rate, a block or a transaction from a server that fails the check,
+  such as the server of another network.
 - **`hw` asks before it follows a server that may lie.** `sync` and `recover`
   ask after a thousand used addresses in a row. `recover` asks after every 20
   paid portfolios.

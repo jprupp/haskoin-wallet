@@ -3752,6 +3752,17 @@ reportSpec =
         texts <- textsOf file
         texts `shouldSatisfy` isInfixOf ["Block 800000, dated 14 November 2023, 23:13", "Hash not available: the server did not give it"]
 
+    -- The key host-btc names the store of bch after the sync. That store
+    -- has a block 800000 too, which is not the one of the statement.
+    it "is written without that hash when the server is the store of another network" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        _ <- misnameStore home "btc" "bch"
+        let file = home </> "balances.pdf"
+        _ <- hwWithEnv [("TZ", centralEurope)] home ["report", file, "--balances"] []
+        texts <- textsOf file
+        texts `shouldSatisfy` isInfixOf ["Block 800000, dated 14 November 2023, 23:13", "Hash not available: the server did not give it"]
+
     it "is refused for a day that is not over, and writes no file" $
       withHome $ \home -> do
         newTestPortfolio home

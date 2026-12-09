@@ -135,19 +135,40 @@ feeRateQuestion lowest rates =
     offered = offeredLevels lowest rates
     orList names = intercalate ", " (init names) <> " or " <> last names
 
+-- | The fee rate of a transaction, in satoshis per virtual byte, with who
+-- said the number: the user, who typed it, or the store, whose recent
+-- blocks paid it at the level the user named. The two are kept apart
+-- because hw cannot check the second one: a store that lies, or a miner
+-- who pays himself a fee in his own block, sets the rate of a level.
+-- So --yes takes a rate above 'Haskoin.Wallet.Tx.Size.highFeeRate' from
+-- the user alone.
+data ChosenRate
+  = TypedRate !Natural
+  | LevelRate !FeeLevel !Natural
+  deriving (Eq, Show)
+
+-- | The rate chosen, whoever said it
+chosenRate :: ChosenRate -> Natural
+chosenRate (TypedRate rate) = rate
+chosenRate (LevelRate _ rate) = rate
+
+-- | The rate of a level, as the store gives it
+levelRate :: FeeRates -> FeeLevel -> ChosenRate
+levelRate rates level = LevelRate level (rateAt level rates)
+
 -- | The fee rate an answer to 'feeRateQuestion' picks: a level offered,
 -- a number of at least the lowest rate, or the default level for an empty
 -- answer. Any other answer is a mistake, told with what to type instead.
-feeRateAnswer :: Natural -> FeeRates -> Text -> Either String Natural
+feeRateAnswer :: Natural -> FeeRates -> Text -> Either String ChosenRate
 feeRateAnswer lowest rates typed
-  | Text.null typed = maybe (Left whatToType) (Right . (`rateAt` rates)) (defaultLevel offered)
+  | Text.null typed = maybe (Left whatToType) (Right . levelRate rates) (defaultLevel offered)
   | otherwise =
       case readFeeRateChoice (Text.unpack typed) of
         Right (FeeRateOf rate)
           | rate < lowest -> Left $ "The fee rate must be at least " <> perByte lowest
-          | otherwise -> rate <$ checkFeeRate rate
+          | otherwise -> TypedRate rate <$ checkFeeRate rate
         Right (FeeLevelOf level)
-          | level `elem` offered -> Right (rateAt level rates)
+          | level `elem` offered -> Right (levelRate rates level)
           | otherwise ->
               Left $
                 "The " <> levelString level <> " rate is " <> perByte (rateAt level rates)

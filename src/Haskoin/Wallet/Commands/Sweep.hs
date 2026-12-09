@@ -48,6 +48,7 @@ import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Store
+import Haskoin.Wallet.Tx.FeeRates (chosenRate)
 import Haskoin.Wallet.Tx.Dust (SizedCoin (coin), dustQuestion)
 import Haskoin.Wallet.Tx.LockTime (isStale, lockTimeFor)
 import Haskoin.Wallet.Tx.Recipient (Share, checkAddressReads, checkPaidOnce, checkSharing, readRecipients, recipientAddress)
@@ -258,8 +259,9 @@ buildSweep cfg store choice opts keySource net poolM = do
   -- A store that is down stops the command here: before the fee rate,
   -- which a --fee-rate could give without it, and before the keys
   fromStore $ withExceptT (<> ". A sweep reads its coins from the server, and cannot be prepared without it") (checkHealth store)
-  feeByte <- chooseFeeRate cfg net store 1 opts.feeRate
-  confirmFeeRate opts.yes feeByte
+  chosen <- chooseFeeRate cfg net store 1 opts.feeRate
+  confirmFeeRate opts.yes chosen
+  let feeByte = chosenRate chosen
   keys <- maybe (return []) (readSecKeys terminal net anyKeys) keySource
   found <- fetchSweepCoins net store poolM keys (typed <> listed) opts.coins (fst <$> sweepTo)
   -- The coins of --coin and of the keys tell their addresses only now.

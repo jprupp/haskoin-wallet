@@ -65,6 +65,8 @@ module Haskoin.Wallet.HwTestUtils
     withChainAwayAfterSending,
     awayOnce,
     withServerAnswering,
+    misnameStore,
+    withChainStore,
     withServerSending,
     withServerCountingConnections,
     withServerNotingRequests,
@@ -196,6 +198,17 @@ useStoreOf served home url = do
         ("shown-networks", Toml.List (Toml.Text <$> everyNetworkName))
       ]
         <> [("host-" <> name, Toml.Text (if name `elem` served then storeAddress url name else "none")) | name <- everyNetworkName]
+
+-- | Name the store of another network as the server of a network of a
+-- home, as a mistake in the configuration file does: the address of the
+-- store of bch under the key host-btc. The address, as a message of hw
+-- names it. The store answers its health check with its own network.
+misnameStore :: FilePath -> Text -> Text -> IO Text
+misnameStore home net other = do
+  held <- configKeyOf home ("host-" <> other)
+  case held of
+    Just (Toml.Text address) -> address <$ setConfigKey home ("host-" <> net) (Toml.Text address)
+    _ -> fail $ "The home has no server for " <> Text.unpack other
 
 -- | The address of the store of a network at a server that has each store
 -- under the name of its network: http://127.0.0.1:1/btc/ for btc at
@@ -891,10 +904,10 @@ failingAfterHealth failing app req respond
 
 -- | 'withChain', with a store that is away for a moment each time it
 -- took a transaction: it publishes the transaction and lists it, then
--- answers the next health check with the error page of 'downOn', and the
--- ones after as a store that is up. hw sends a transaction, finds the
--- store down for the sync that follows the sending, and up again for the
--- next command. The store of the tests of a payment that is sent and
+-- answers the next question about its best block with the error page of
+-- 'downOn', and the ones after as a store that is up. hw sends a
+-- transaction, finds the store down for the sync that follows the
+-- sending, and up again for the next command. The store of the tests of a payment that is sent and
 -- that no sync has seen.
 withChainAwayAfterSending :: Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
 withChainAwayAfterSending = withStoreAwayAfterSending id
@@ -913,11 +926,15 @@ withStoreAwayAfterSending alter chain test = do
       useStore home ("http://127.0.0.1:" <> show port <> "/")
       test home ref
 
--- | The server, away for one health check each time the flag is set: that
--- check gets the error page of 'downOn', and takes the flag down
+-- | The server, away for one question about its best block each time the
+-- flag is set: that question gets the error page of 'downOn', and takes
+-- the flag down. The best block is the first thing a sync asks a store
+-- about. A sending asks nothing about it, and hw checks the health of a
+-- store once in a run, before the sending: so the sync that follows a
+-- sending fails there, and nothing before it.
 awayOnce :: IORef Bool -> Application -> Application
 awayOnce away app req respond = do
-  failing <- if drop 1 (pathInfo req) == ["health"] then atomicModifyIORef' away (\wasAway -> (False, wasAway)) else return False
+  failing <- if drop 1 (pathInfo req) == ["block", "best"] then atomicModifyIORef' away (\wasAway -> (False, wasAway)) else return False
   if failing
     then respond $ responseLBS status502 [] "<html><body><h1>502 Bad Gateway</h1></body></html>"
     else app req respond

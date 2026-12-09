@@ -221,7 +221,10 @@ coins that were spent or received since. preparetx then asks whether to
 prepare the transaction anyway, with a lock time of 0.
 
 A fee rate above 100 satoshis per virtual byte is more often a typo than a
-choice, so preparetx asks before it takes one.
+choice, so preparetx asks before it takes one. --yes answers for a rate
+given as a number. The rate of low, median or high is what the server says
+that recent blocks paid: above 100, --yes does not take it, and preparetx
+stops with the number to give.
 
 preparetx also asks before a payment spends coins that do not all have the
 same tags. A tag names a group of coins, such as kyc for the coins bought at
@@ -543,7 +546,9 @@ than eight hours ago, the wallet is behind the chain. preparesendall then
 asks whether to prepare the transaction anyway, with a lock time of 0.
 
 A fee rate above 100 satoshis per virtual byte is more often a typo than a
-choice, so preparesendall asks before it takes one.
+choice, so preparesendall asks before it takes one. --yes answers for a rate
+given as a number, and takes the rate of low, median or high up to 100 only,
+as for preparetx.
 
 When the coins it sends do not all have the same tags, preparesendall names
 each group of coins and asks before it prepares anything. A transaction shows

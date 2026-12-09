@@ -26,6 +26,8 @@ import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import GHC.IO.Exception (IOException (ioe_description))
 import Data.List (intercalate, isSuffixOf)
 import Data.List.Split (chunksOf)
+import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
 import Data.Monoid (Endo (..), appEndo)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
@@ -748,10 +750,82 @@ requestBatch = 100
 -- of all the networks share the connections of the run, which none of
 -- them has opened yet ('newConnections'). A command builds its stores
 -- once, here, and asks every network through them.
+--
+-- Each store checks its health before its first answer, and once in the
+-- run ('checkedOnce'). So no command reads anything from a store that
+-- fails the check, whatever it asks and wherever it asks it.
 webStores :: Config -> IO (Network -> Store)
 webStores cfg = do
+  storeOn <- uncheckedWebStores cfg
+  answers <- newHealthAnswers
+  return $ \net -> checkedOnce answers net (storeOn net)
+
+-- | The stores of 'webStores' as they answer each question, without the
+-- health check before the first answer. No command takes them: they are
+-- for a test of one question and of its answer, whose server answers
+-- nothing else.
+uncheckedWebStores :: Config -> IO (Network -> Store)
+uncheckedWebStores cfg = do
   connections <- newConnections
   return $ \net -> maybe (noStore net) (webStore connections net) (networkHost cfg net)
+
+-- | What the store of each network answered to its health check in this
+-- run of hw, by the name of the network: nothing for a store that was not
+-- asked yet
+newtype HealthAnswers = HealthAnswers (MVar (Map String (Either HealthFailure ())))
+
+-- | The answers of a run, none of them given yet
+newHealthAnswers :: IO HealthAnswers
+newHealthAnswers = HealthAnswers <$> newMVar Map.empty
+
+-- | The store of a network, with its health checked before its first
+-- answer and asked once in the run: a later check, and every question,
+-- gets the answer of the first check, a failure too.
+--
+-- The rule is that a command asks nothing of a store that fails its
+-- health check. It was the business of each command before, and several
+-- had no check: fees and a payment at a fee level read their rates from a
+-- store of another network, deletetx asked such a store whether the
+-- network had a payment, and a statement took the hash of a block from
+-- it. Here no command can forget the check, and a command that asks the
+-- store nothing still sends no request.
+--
+-- Once is enough for a run. A command that prepares, signs and sends
+-- asked four times before, in the preparation, before the mnemonic,
+-- before the sending and in the sync after it. A store can still fail
+-- between two questions of a run, as it always could between the check
+-- and the question after it: the question then fails, in its own words.
+--
+-- A command still asks for the check itself ('checkHealth') where the
+-- moment matters: before it asks for the mnemonic, so that nobody types
+-- it for a store that is down, and at the start of a sync, which sorts
+-- the networks by their failure ('servedNetworks').
+checkedOnce :: HealthAnswers -> Network -> Store -> Store
+checkedOnce (HealthAnswers cell) net store =
+  store
+    { storeHealth = health,
+      storeBestBlock = checked (storeBestBlock store),
+      storeBlocksAtHeights = checked . storeBlocksAtHeights store,
+      storeLatestBlocks = checked (storeLatestBlocks store),
+      storeBlockTransactions = checked . storeBlockTransactions store,
+      storeBalances = checked . storeBalances store,
+      storeAddressTxs = \addr count -> checked (storeAddressTxs store addr count),
+      storeTransactions = checked . storeTransactions store,
+      storeUnspents = checked . storeUnspents store,
+      storeRawTransactions = checked . storeRawTransactions store,
+      storePublish = \tx -> withExceptT (PublishFailed . healthMessage) health >> storePublish store tx
+    }
+  where
+    -- Requests in parallel wait for the first one to ask, so that the
+    -- run never asks twice
+    health :: ExceptT HealthFailure IO ()
+    health = ExceptT . modifyMVar cell $ \answers -> case Map.lookup net.name answers of
+      Just answer -> return (answers, answer)
+      Nothing -> do
+        answer <- runExceptT (storeHealth store)
+        return (Map.insert net.name answer answers, answer)
+    checked :: ExceptT String IO a -> ExceptT String IO a
+    checked question = withExceptT healthMessage health >> question
 
 -- | The store of a network without a server: every question fails, with
 -- the command that sets a server ('noServer'). Its health check says that

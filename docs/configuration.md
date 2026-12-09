@@ -463,9 +463,11 @@ the address of a haskoin-store of btcreg:
   hw setconfig --host btcreg=URL
 ```
 
-**An address checked before `hw` trusts it.** `sync` and `recover` first ask
-each server whether it is healthy. A haskoin-store names its network in that
-answer, and `hw` refuses one that has another network. The addresses of
+**An address checked before `hw` trusts it.** A command that needs a server
+first asks it whether it is healthy, once, before any other question. So no
+command reads a balance, a fee rate or a block from a server that fails the
+check. A haskoin-store names its network in that answer, and `hw` refuses one
+that has another network. The addresses of
 `btctest` and `btctest4` look the same, so a store of the wrong one would
 show the payments of one network as those of the other:
 
@@ -489,7 +491,8 @@ btctest4 without a server:
 ```
 
 Both are failures of that network alone: `sync` still syncs the others, and
-exits with an error. For a [hidden network](wallets-and-portfolios.md#shown-and-hidden-networks),
+exits with an error. A command on that one network, such as `fees` or a
+payment that reads a fee rate, stops with the same sentence. For a [hidden network](wallets-and-portfolios.md#shown-and-hidden-networks),
 `sync` says nothing of them, as of any failure of its server.
 
 **What a server answers.** `hw` talks to a server in JSON. It needs a
@@ -505,8 +508,9 @@ The store at https://api.haskoin.com/btc/ answered with an error: StringError
 "Bad Gateway"
 ```
 
-`sync` and `recover` first ask the server whether it is healthy. They skip a
-network whose server says it is not. `hw` then says what the server reports
+`sync` and `recover` skip a network whose server says it is not healthy, and
+any other command that needs that server stops. `hw` then says what the
+server reports
 as wrong, so that you can tell a server that is catching up from one that
 lost its nodes:
 
@@ -528,8 +532,8 @@ by more than two blocks at once, loads them again from its nodes. That
 takes it from a second to some twenty seconds, as its operator set it up.
 Until it has them all, it may show fewer than the network has, and a
 payment of the wallet that is not confirmed yet would look gone. `sync` and
-`recover` skip its network then, as for a server that is not healthy, and a
-payment or a sweep on that network stops. Each says why:
+`recover` skip its network then, as for a server that is not healthy, and
+any other command that needs the server stops. Each says why:
 
 ```console
 The store at http://localhost:3000/ is still loading its unconfirmed

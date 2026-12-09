@@ -130,6 +130,8 @@ deletetx b6ddfd44 deletes it and frees its coins
 >   does not answer stops it there, so you do not type the keys for nothing.
 > - **`--yes` answers two questions.** It takes a fee rate above 100 satoshis
 >   per virtual byte without asking, and it signs and sends without asking.
+>   The rate must be given as a number: `--yes` takes the rate of `low`,
+>   `median` or `high` [up to 100 only](payments.md#hw-fees).
 >   It does not answer the question about the dust coins: `--spend-dust` or
 >   `--leave-dust` does.
 > - **Keys on the standard input leave no line for an answer.** `sweep` reads
@@ -172,7 +174,8 @@ hw broadcast TXID
 
 `--label LABEL` gives the sweep a label, which goes with it to its `--output`
 file. `preparesweep` asks before it takes a fee rate above 100 satoshis per
-virtual byte, as `preparetx` does. `--yes` answers yes in advance.
+virtual byte, as `preparetx` does. `--yes` answers yes in advance, for a rate
+given as a number.
 
 `hw` refuses a `--sweep-to` address given more than once, which is most often
 an address pasted twice. With `--repeat-address`, the address gets an output

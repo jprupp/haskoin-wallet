@@ -10,8 +10,9 @@
 module Haskoin.Wallet.Workflow.PaymentSpec (spec) where
 
 import Control.Monad (forM_, void)
+import Control.Monad.IO.Class (liftIO)
 import qualified Data.Aeson as Json
-import Data.IORef (modifyIORef, readIORef, writeIORef)
+import Data.IORef (modifyIORef, newIORef, readIORef, writeIORef)
 import Data.List (isSuffixOf, sort)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust)
@@ -25,7 +26,7 @@ import Haskoin.Wallet.Database.Coin (CoinLock (..), LeftReason (..))
 import Haskoin.Wallet.Database.Portfolio (Place (..), PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.HwTestUtils
-import Haskoin.Wallet.Store (PublishFailure (..))
+import Haskoin.Wallet.Store (PublishFailure (..), Store (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.FeeRates (FeeRates (..))
 import Haskoin.Wallet.Tx.SignData (TxFile (..), TxSignData (..))
@@ -39,6 +40,7 @@ import qualified Toml
 spec :: Spec
 spec = do
   feesSpec
+  storeCheckSpec
   receivingSpec
   paymentSpec
   minConfSpec
@@ -210,6 +212,23 @@ feesSpec =
         (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002"] [])
           `shouldReturn` Right "The store at http://127.0.0.1:1/btc/ could not be reached: the connection failed. Give a --fee-rate to go on without the rates recent blocks paid"
 
+    -- The key host-btc names the store of bch, as a mistake in the
+    -- configuration file does. Its blocks are not those of btc.
+    it "are not read from a store of another network, which fees names with the key to check" $
+      withChain feesChain $ \home _ -> do
+        store <- misnameStore home "btc" "bch"
+        (errorOf <$> hwJson home ["fees"] [])
+          `shouldReturn` Right ("The store at " <> store <> " serves bch, not btc. Check the key host-btc of the configuration file")
+
+    it "are not read from a store of another network by preparetx, which still takes a number" $
+      withChain feesChain $ \home _ -> do
+        synced home
+        store <- misnameStore home "btc" "bch"
+        (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "median"] [])
+          `shouldReturn` Right ("The store at " <> store <> " serves bch, not btc. Check the key host-btc of the configuration file. Give a --fee-rate to go on without the rates recent blocks paid")
+        prepared <- txOf =<< answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "12"] []
+        feeRateText (txInfoSummary prepared) `shouldBe` "12"
+
     it "are offered to bumpfee only above what a replacement must pay" $
       withChain feesChain $ \home _ -> do
         stuck <- sentPayment home
@@ -240,6 +259,46 @@ feesSpec =
         run <- hw home ["bumpfee", stuck, "--output", file] ["25"]
         run `shouldSatisfy` printed "Which fee rate? Type a whole number of satoshis per virtual byte, at least 21:"
         (txSignDataFeeRate . txFileData <$> readTxFile file) `shouldReturn` Just 25
+
+{- The health check of the store -}
+
+-- | hw asks a store nothing before the store passed its health check,
+-- which it asks once in a run. The fee rates above are one case, and
+-- these are the others. The key host-btc names the store of bch, as a
+-- mistake in the configuration file does: a store that answers every
+-- question, about another chain.
+storeCheckSpec :: Spec
+storeCheckSpec = do
+  describe "A store of another network, named by mistake as the server of btc" $ do
+    it "is not asked by bumpfee about the payment to replace" $
+      withChain paidChain $ \home _ -> do
+        stuck <- sentPayment home
+        store <- misnameStore home "btc" "bch"
+        (errorOf <$> hwJson home ["bumpfee", stuck, "--fee-rate", "20"] [])
+          `shouldReturn` Right ("The store at " <> store <> " serves bch, not btc. Check the key host-btc of the configuration file")
+
+    -- The payment was sent, and no sync has seen it. deletetx deletes
+    -- such a payment once the store says that the network does not have
+    -- it, and the store of another chain would say so of any payment.
+    it "is not asked by deletetx whether the network has a payment sent, which stays pending" $
+      withChainAwayAfterSending paidChain $ \home _ -> do
+        stuck <- sentPayment home
+        store <- misnameStore home "btc" "bch"
+        (errorOf <$> hwJson home ["deletetx", stuck, "--yes"] [])
+          `shouldReturn` Right ("The store at " <> store <> " serves bch, not btc. Check the key host-btc of the configuration file")
+        (fmap length . txsOf <$> hwJson home ["pendingtxs"] []) `shouldReturn` Right 1
+
+  describe "The store of a payment" $
+    -- send reads the fee rates of the store, checks the store before it
+    -- asks for the mnemonic, sends the payment, and syncs
+    it "is asked about its health once by send, whatever send asks it after" $ do
+      asked <- newIORef (0 :: Int)
+      let counting store = store {storeHealth = liftIO (modifyIORef asked (+ 1)) >> storeHealth store}
+      withChainStore counting [] 180 feesChain $ \home _ -> do
+        synced home
+        writeIORef asked 0
+        _ <- answer home ["send", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "median"] seedOnce
+        readIORef asked `shouldReturn` 1
 
 {- Receiving -}
 
@@ -1081,6 +1140,60 @@ highFeeSpec =
         synced home
         prepared <- txOf =<< answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "101", "--yes"] []
         feeRateText (txInfoSummary prepared) `shouldBe` "101"
+
+    -- The high rate of the chain is 118. It is a number of the server,
+    -- which hw cannot check, and with --yes nobody reads it before the
+    -- payment is signed and sent.
+    it "is refused with --yes when it is the rate of a level, with the number to give" $
+      withChain feesChain $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "high", "--yes"] [])
+          `shouldReturn` Right "The high rate recent blocks paid, 118 satoshis per virtual byte, is above 100, the most that --yes takes from the server. To pay it, give the number: --fee-rate 118"
+        (txsOf <$> hwJson home ["pendingtxs"] []) `shouldReturn` Right []
+
+    it "is refused with --yes when the level is typed at the question of the rate" $
+      withChain feesChain $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--yes"] ["high"])
+          `shouldReturn` Right "The high rate recent blocks paid, 118 satoshis per virtual byte, is above 100, the most that --yes takes from the server. To pay it, give the number: --fee-rate 118"
+
+    -- The median rate of the chain is 12
+    it "leaves --yes taking a level of 100 or less" $
+      withChain feesChain $ \home _ -> do
+        synced home
+        prepared <- txOf =<< answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "median", "--yes"] []
+        feeRateText (txInfoSummary prepared) `shouldBe` "12"
+
+    -- The mnemonic is on the input, and no question is: a script. The
+    -- coin of 50000 is still the whole of the portfolio.
+    it "makes send --fee-rate high --yes send nothing" $
+      withChain feesChain $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["send", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "high", "--yes"] seedOnce)
+          `shouldReturn` Right "The high rate recent blocks paid, 118 satoshis per virtual byte, is above 100, the most that --yes takes from the server. To pay it, give the number: --fee-rate 118"
+        (txsOf <$> hwJson home ["pendingtxs"] []) `shouldReturn` Right []
+        (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
+
+    it "makes sendall --fee-rate high --yes send nothing" $
+      withChain feesChain $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["sendall", textOf (otherAddr 0), "--fee-rate", "high", "--yes"] seedOnce)
+          `shouldReturn` Right "The high rate recent blocks paid, 118 satoshis per virtual byte, is above 100, the most that --yes takes from the server. To pay it, give the number: --fee-rate 118"
+        (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
+
+    -- The payment sent pays 10 satoshis a byte
+    it "makes bumpfee --fee-rate high --yes replace nothing" $
+      withChain feesChain $ \home _ -> do
+        stuck <- sentPayment home
+        (errorOf <$> hwJson home ["bumpfee", stuck, "--fee-rate", "high", "--yes"] [])
+          `shouldReturn` Right "The high rate recent blocks paid, 118 satoshis per virtual byte, is above 100, the most that --yes takes from the server. To pay it, give the number: --fee-rate 118"
+
+    -- The second output of the block 800001 pays 70000 to the address
+    it "makes preparesweep --fee-rate high --yes prepare nothing" $
+      withChain feesChain $ \home _ -> do
+        synced home
+        (errorOf <$> hwJson home ["preparesweep", "--sweep-from", textOf (otherAddr 1), "--sweep-to", textOf (externalAddr 0), "--fee-rate", "high", "--yes"] [])
+          `shouldReturn` Right "The high rate recent blocks paid, 118 satoshis per virtual byte, is above 100, the most that --yes takes from the server. To pay it, give the number: --fee-rate 118"
 
     -- The keys would be typed for nothing
     it "is asked about by preparesweep before the private keys are typed" $

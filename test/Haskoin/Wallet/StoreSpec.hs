@@ -45,6 +45,62 @@ called = runExceptT . webCall "http://store.test/"
 
 -- | A call that fails as the web client fails on a request it could not
 -- complete
+-- | The store of a run of hw: 'checkedOnce', over stores that count the
+-- times their health is asked
+checkedOnceSpec :: Spec
+checkedOnceSpec =
+  describe "The store of a network, in one run of hw" $ do
+    it "is asked about its health once, whatever is asked of it and how often" $ do
+      asked <- newIORef (0 :: Int)
+      answers <- newHealthAnswers
+      let store = checkedOnce answers btc up {storeHealth = liftIO (modifyIORef asked (+ 1))}
+      _ <- runExceptT (storeBestBlock store)
+      _ <- runExceptT (storeBalances store [otherAddr 0])
+      _ <- runExceptT (storeHealth store)
+      _ <- runExceptT (storeLatestBlocks store)
+      readIORef asked `shouldReturn` 1
+
+    it "is asked about its health before its first answer, when the command has not asked" $ do
+      asked <- newIORef (0 :: Int)
+      answers <- newHealthAnswers
+      let store = checkedOnce answers btc up {storeHealth = liftIO (modifyIORef asked (+ 1))}
+      readIORef asked `shouldReturn` 0
+      _ <- runExceptT (storeBestBlock store)
+      readIORef asked `shouldReturn` 1
+
+    it "answers no question when it fails its health check: each one fails with the message of the check" $ do
+      answers <- newHealthAnswers
+      let store = checkedOnce answers btc (unhealthy up)
+      (() <$) <$> runExceptT (storeBestBlock store) `shouldReturn` Left "The store is down"
+      (() <$) <$> runExceptT (storeTransactions store [fakeTxHash 1]) `shouldReturn` Left "The store is down"
+      (() <$) <$> runExceptT (storeLatestBlocks store) `shouldReturn` Left "The store is down"
+
+    it "is handed no transaction when it fails its health check" $ do
+      handed <- newIORef (0 :: Int)
+      answers <- newHealthAnswers
+      let store = checkedOnce answers btc (unhealthy up) {storePublish = \_ -> liftIO (modifyIORef handed (+ 1))}
+      runExceptT (storePublish store (spendingTx [(fakeTxHash 1, 0)] [(otherAddr 0, 1000)]))
+        `shouldReturn` Left (PublishFailed "The store is down")
+      readIORef handed `shouldReturn` 0
+
+    it "keeps the failure of its health check for the run, and does not ask again" $ do
+      asked <- newIORef (0 :: Int)
+      answers <- newHealthAnswers
+      let store = checkedOnce answers btc up {storeHealth = liftIO (modifyIORef asked (+ 1)) >> throwError (Unhealthy "The store is down")}
+      runExceptT (storeHealth store) `shouldReturn` Left (Unhealthy "The store is down")
+      runExceptT (storeHealth store) `shouldReturn` Left (Unhealthy "The store is down")
+      readIORef asked `shouldReturn` 1
+
+    -- The stores of a run share the answers, by network
+    it "answers on a network whose store is up when the store of another network is down" $ do
+      answers <- newHealthAnswers
+      let onBtc = checkedOnce answers btc (unhealthy up)
+          onBch = checkedOnce answers bch up
+      (() <$) <$> runExceptT (storeBestBlock onBtc) `shouldReturn` Left "The store is down"
+      (() <$) <$> runExceptT (storeBestBlock onBch) `shouldReturn` Right ()
+  where
+    up = toStore emptyStore
+
 failingWith :: HttpExceptionContent -> ExceptT Store.Except IO [Word64]
 failingWith content = liftIO $ throwIO (HttpExceptionRequest defaultRequest content)
 
@@ -61,6 +117,7 @@ spec = do
   connectionsSpec
   workersSpec
   healthSpec
+  checkedOnceSpec
   failureSpec
   broadcastSpec
 
@@ -204,14 +261,14 @@ answerSpec =
       withServerAnswering
         [r|["01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff4d04ffff001d0104455468652054696d65732030332f4a616e2f32303039204368616e63656c6c6f72206f6e206272696e6b206f66207365636f6e64206261696c6f757420666f722062616e6b73ffffffff0100f2052a01000000434104678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5fac00000000"]|]
         $ \_ url -> do
-          storeOn <- webStores (storesAt (cs url))
+          storeOn <- uncheckedWebStores (storesAt (cs url))
           runExceptT (map (txHashToHex . txHash) <$> storeRawTransactions (storeOn btc) [typedTxid "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b"])
             `shouldReturn` Right ["4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b"]
 
     -- The best block is an object, and this server answers a list
     it "fails as an answer hw could not read when it is not the JSON of what was asked" $
       withServerAnswering "[]" $ \_ url -> do
-        storeOn <- webStores (storesAt (cs url))
+        storeOn <- uncheckedWebStores (storesAt (cs url))
         failed <- runExceptT (storeBestBlock (storeOn btc))
         failed `shouldSatisfy` either (isPrefixOf ("The store at " <> url <> " gave an answer hw could not read: ")) (const False)
 
@@ -223,7 +280,7 @@ unwritableSpec =
     -- in a request
     it "is refused, and nothing is sent, when it is about an address its network cannot write" $
       withServerCountingConnections "[]" $ \url opened -> do
-        storeOn <- webStores (storesAt (cs url))
+        storeOn <- uncheckedWebStores (storesAt (cs url))
         refused <- runExceptT (storeAddressTxs (storeOn bch) segwitAddr 1)
         refused `shouldSatisfy` isLeft
         opened `shouldReturn` 0
@@ -237,20 +294,20 @@ blockQuestionSpec =
   describe "A question to the web store about blocks" $ do
     it "asks for the best block without the list of its transactions" $
       withServerNotingRequests "[]" $ \url asked -> do
-        storeOn <- webStores (storesAt (cs url))
+        storeOn <- uncheckedWebStores (storesAt (cs url))
         _ <- runExceptT (storeBestBlock (storeOn btc))
         asked `shouldReturn` ["/block/best?notx=true"]
 
     it "asks for the blocks at some heights in one request, without the lists of their transactions" $
       withServerNotingRequests "[]" $ \url asked -> do
-        storeOn <- webStores (storesAt (cs url))
+        storeOn <- uncheckedWebStores (storesAt (cs url))
         _ <- runExceptT (storeBlocksAtHeights (storeOn btc) [799902, 800002])
         -- A comma inside a parameter is written %2C in a request
         asked `shouldReturn` ["/block/heights?heights=799902%2C800002&notx=true"]
 
     it "asks for the latest blocks without the lists of their transactions" $
       withServerNotingRequests "[]" $ \url asked -> do
-        storeOn <- webStores (storesAt (cs url))
+        storeOn <- uncheckedWebStores (storesAt (cs url))
         _ <- runExceptT (storeLatestBlocks (storeOn btc))
         asked `shouldReturn` ["/block/latest?notx=true"]
 
@@ -265,7 +322,7 @@ connectionsSpec =
     -- Bitcoin Cash, at the same host.
     it "carry every request of the run over the one connection the first request opened" $
       withServerCountingConnections "[]" $ \url opened -> do
-        storeOn <- webStores (storesAt (cs url))
+        storeOn <- uncheckedWebStores (storesAt (cs url))
         _ <- runExceptT (storeRawTransactions (storeOn btc) [fakeTxHash 1])
         _ <- runExceptT (storeRawTransactions (storeOn btc) [fakeTxHash 2])
         _ <- runExceptT (storeRawTransactions (storeOn bch) [fakeTxHash 3])
@@ -313,7 +370,7 @@ urlSpec =
     it "is reached with a host typed without a slash at the end" $
       withServerAnswering "[]" $ \_ url -> do
         let hostWithoutSlash = cs (init url)
-        storeOn <- webStores (storesAt hostWithoutSlash)
+        storeOn <- uncheckedWebStores (storesAt hostWithoutSlash)
         runExceptT (storeRawTransactions (storeOn btc) [fakeTxHash 1])
           `shouldReturn` Right []
 
@@ -333,14 +390,14 @@ healthSpec = do
 
     -- The configuration of a new hw names no server for a regtest chain
     it "of a network the configuration names no server for says so, with the command that sets one" $ do
-      storeOn <- webStores def
+      storeOn <- uncheckedWebStores def
       runExceptT (storeHealth (storeOn btcRegTest))
         `shouldReturn` Left (NoServer "The network btcreg has no server to ask about its chain. To set one, give the address of a haskoin-store of btcreg:\n  hw setconfig --host btcreg=URL")
 
     -- Nothing listens at port 1 of this computer, so the connection is
     -- refused
     it "of the web store tells a host hw could not reach apart from a store that is down" $ do
-      storeOn <- webStores (storesAt "http://127.0.0.1:1/")
+      storeOn <- uncheckedWebStores (storesAt "http://127.0.0.1:1/")
       runExceptT (storeHealth (storeOn btc))
         `shouldReturn` Left (Unreachable "http://127.0.0.1:1/" "the connection failed")
 
@@ -354,7 +411,7 @@ healthSpec = do
       withServerAnswering
         [r|{"blocks":{"blocks":160880,"diff":0,"headers":160880,"max":3,"ok":true},"last-block":{"age":335,"max":14400,"ok":true},"last-tx":{"age":1,"max":1800,"ok":true},"net":"btctest4","ok":true,"peers":{"count":5,"min":1,"ok":true},"pending-txs":{"count":0,"max":10000,"ok":true},"database":{"background-errors":0,"delayed-write-rate":0,"immutable-memtables":0,"live-data-bytes":11208732114,"ok":true,"pending-compaction-bytes":0,"running-compactions":0,"running-flushes":0,"size-bytes":11840220544,"text":"RocksDB writes at full speed. Its files hold 11.8 GB, 11.2 GB of them live data. Nothing waits to be compacted or flushed.","writes":"flowing"},"redis":{"ok":true,"text":"Redis answers."},"time":"2026-11-12 16:54:00 UTC","version":"2.0.0"}|]
         $ \_ url -> do
-          storeOn <- webStores (storesAt (cs url))
+          storeOn <- uncheckedWebStores (storesAt (cs url))
           runExceptT (storeHealth (storeOn btcTest4)) `shouldReturn` Right ()
 
     -- The same store, just started: it has not yet read the mempool of
@@ -363,7 +420,7 @@ healthSpec = do
       withServerAnswering
         [r|{"blocks":{"blocks":160880,"diff":0,"headers":160880,"max":3,"ok":true},"last-block":{"age":335,"max":14400,"ok":true},"last-tx":{"age":1,"max":1800,"ok":true},"net":"btctest4","ok":true,"peers":{"count":5,"min":1,"ok":true},"pending-txs":{"count":0,"max":10000,"ok":true},"database":{"background-errors":0,"delayed-write-rate":0,"immutable-memtables":0,"live-data-bytes":11208732114,"ok":true,"pending-compaction-bytes":0,"running-compactions":0,"running-flushes":0,"size-bytes":11840220544,"text":"RocksDB writes at full speed. Its files hold 11.8 GB, 11.2 GB of them live data. Nothing waits to be compacted or flushed.","writes":"flowing"},"redis":{"ok":true,"text":"Redis answers."},"mempool":{"sources":1,"dirty":false,"known":0,"held":0,"sync":"syncing","text":"The store has 1 source to read a whole mempool from again, which it does when it may have missed a transaction. Its mempool is still syncing: it has not yet taken in all that its nodes have, and shows fewer unconfirmed transactions than its node until it has."},"time":"2026-11-12 16:54:00 UTC","version":"2.0.0"}|]
         $ \_ url -> do
-          storeOn <- webStores (storesAt (cs url))
+          storeOn <- uncheckedWebStores (storesAt (cs url))
           runExceptT (storeHealth (storeOn btcTest4))
             `shouldReturn` Left (Unhealthy ("The store at " <> url <> " is still loading its unconfirmed transactions. Try again in a few minutes"))
 
@@ -373,7 +430,7 @@ healthSpec = do
       withServerAnswering
         [r|{"blocks":{"blocks":160880,"diff":0,"headers":160880,"max":3,"ok":true},"last-block":{"age":335,"max":14400,"ok":true},"last-tx":{"age":1,"max":1800,"ok":true},"net":"btctest4","ok":true,"peers":{"count":5,"min":1,"ok":true},"pending-txs":{"count":0,"max":10000,"ok":true},"time":"2026-11-12 16:54:00 UTC","version":"2.0.0"}|]
         $ \_ url -> do
-          storeOn <- webStores (storesAt (cs url))
+          storeOn <- uncheckedWebStores (storesAt (cs url))
           runExceptT (storeHealth (storeOn btcTestnet3))
             `shouldReturn` Left (Unhealthy ("The store at " <> url <> " serves btctest4, not btctest. Check the key host-btctest of the configuration file"))
 
@@ -381,7 +438,7 @@ healthSpec = do
     -- what an address with a wrong path gets
     it "of the web store tells an address that answers 404 as one without a store, with the key to check and the way to go without a server" $
       withServerRefusing 404 [r|{"error":"Not Found"}|] $ \url -> do
-        storeOn <- webStores (storesAt (cs url))
+        storeOn <- uncheckedWebStores (storesAt (cs url))
         runExceptT (storeHealth (storeOn btc))
           `shouldReturn` Left (Unhealthy ("There is no haskoin-store at " <> url <> ": the server answered its health check with 404 Not Found. Check the key host-btc of the configuration file. To leave btc without a server:\n  hw setconfig --host btc=none"))
 
@@ -390,7 +447,7 @@ healthSpec = do
       withServerAnswering
         [r|{"blocks":{"blocks":160880,"diff":0,"headers":160880,"max":3,"ok":true},"last-block":{"age":335,"max":14400,"ok":true},"last-tx":{"age":1,"max":1800,"ok":true},"net":"btctest4","ok":false,"peers":{"count":0,"min":1,"ok":false},"pending-txs":{"count":0,"max":10000,"ok":true},"database":{"background-errors":0,"delayed-write-rate":0,"immutable-memtables":0,"live-data-bytes":11208732114,"ok":true,"pending-compaction-bytes":0,"running-compactions":0,"running-flushes":0,"size-bytes":11840220544,"text":"RocksDB writes at full speed. Its files hold 11.8 GB, 11.2 GB of them live data. Nothing waits to be compacted or flushed.","writes":"flowing"},"redis":{"ok":true,"text":"Redis answers."},"time":"2026-11-12 16:54:00 UTC","version":"2.0.0"}|]
         $ \_ url -> do
-          storeOn <- webStores (storesAt (cs url))
+          storeOn <- uncheckedWebStores (storesAt (cs url))
           runExceptT (storeHealth (storeOn btcTest4)) `shouldReturn` Left (Unhealthy ("The store at " <> url <> " says it is not healthy: it has no peer"))
 
     -- The same store, with a time that is none. haskoin-store-data
@@ -399,7 +456,7 @@ healthSpec = do
       withServerAnswering
         [r|{"blocks":{"blocks":160880,"diff":0,"headers":160880,"max":3,"ok":true},"last-block":{"age":335,"max":14400,"ok":true},"last-tx":{"age":1,"max":1800,"ok":true},"net":"btctest4","ok":true,"peers":{"count":5,"min":1,"ok":true},"pending-txs":{"count":0,"max":10000,"ok":true},"database":{"background-errors":0,"delayed-write-rate":0,"immutable-memtables":0,"live-data-bytes":11208732114,"ok":true,"pending-compaction-bytes":0,"running-compactions":0,"running-flushes":0,"size-bytes":11840220544,"text":"RocksDB writes at full speed. Its files hold 11.8 GB, 11.2 GB of them live data. Nothing waits to be compacted or flushed.","writes":"flowing"},"redis":{"ok":true,"text":"Redis answers."},"time":"soon","version":"2.0.0"}|]
         $ \_ url -> do
-          storeOn <- webStores (storesAt (cs url))
+          storeOn <- uncheckedWebStores (storesAt (cs url))
           failed <- runExceptT (storeHealth (storeOn btcTest4))
           failed `shouldSatisfy` \answer -> case answer of
             Left (Unhealthy message) -> ("The store at " <> url <> " gave an answer hw could not read: ") `isPrefixOf` message
@@ -412,7 +469,7 @@ healthSpec = do
       runExceptT (checkHealth (withoutServer up)) `shouldReturn` Left "The network has no server"
 
     it "fails every question about a network the configuration names no server for, with the command that sets one" $ do
-      storeOn <- webStores def
+      storeOn <- uncheckedWebStores def
       runExceptT (storeBestBlock (storeOn btcRegTest))
         `shouldReturn` Left "The network btcreg has no server to ask about its chain. To set one, give the address of a haskoin-store of btcreg:\n  hw setconfig --host btcreg=URL"
 
@@ -678,7 +735,7 @@ broadcastSpec = do
     let tx = spendingTx [(fakeTxHash 1, 0)] [(otherAddr 0, 20000)]
         published :: String -> IO (Either PublishFailure ())
         published url = do
-          storeOn <- webStores (storesAt (cs url))
+          storeOn <- uncheckedWebStores (storesAt (cs url))
           runExceptT (storePublish (storeOn btc) tx)
 
     -- The store checked the transaction itself, and says what is wrong

@@ -1,3 +1,4 @@
+{-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | The coins of a portfolio on a network sent by preparesendall, those of
@@ -13,7 +14,7 @@ import Haskoin
 import Haskoin.Wallet.Database.Coin (CoinLock (..), LeftReason (..))
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.TestUtils
-import Haskoin.Wallet.Tx.SignData (TxFile (..))
+import Haskoin.Wallet.Tx.SignData (TxFile (..), TxSignData (..))
 import Haskoin.Wallet.Workflow.TestUtils
 import System.FilePath ((</>))
 import Test.Hspec
@@ -277,6 +278,17 @@ dustSpec =
         synced home
         prepared <- txOf =<< answer home ["preparesendall", textOf (otherAddr 0), "--fee-rate", "10"] ["y"]
         paidToOthers prepared `shouldBe` Map.fromList [(otherAddr 0, 74806)]
+
+    -- --yes answers the questions about the fee rate, a wallet behind the
+    -- chain and the tags. A script that gives it must not spend, without
+    -- a word, the coins that a stranger sent to link its addresses.
+    it "are still asked about with --yes, and stay in the portfolio when the answer is no" $
+      withChain (confirmedChain dustCoinsTx) $ \home _ -> do
+        synced home
+        let file = home </> "unsigned.psbt"
+        run <- hw home ["preparesendall", textOf (otherAddr 0), "--fee-rate", "10", "--yes", "--output", file] ["n"]
+        runErr run `shouldSatisfy` Text.isInfixOf dustQuestion
+        (map (.value) . (.outputs) . txSignDataTx . txFileData <$> readTxFile file) `shouldReturn` [76600]
 
     it "stay in the portfolio without a question with --leave-dust, which the answer lists" $
       withChain (confirmedChain dustCoinsTx) $ \home _ -> do

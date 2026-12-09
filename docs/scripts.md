@@ -14,6 +14,11 @@ hw bumpfee TXID --fee-rate high --yes --json
 printf '%s\n%s\n' "$MNEMONIC" "$PASSPHRASE" | hw signtx NOSIGHASH --json
 ```
 
+**A fee level is the word of the server.** `--fee-rate median` takes the rate
+that recent blocks paid, as the server reports it. No one reads that rate in
+a script, so `--yes` takes it up to 100 satoshis per virtual byte, and the
+command stops above. A script that must pay more gives the rate as a number.
+
 **An error is an answer too.** With `--json`, an error comes on stdout as a
 JSON object, whose `"type"` is `"error"` and whose `"error"` holds the reason.
 That holds for every error once `hw` has read the command line: those of the
@@ -151,7 +156,7 @@ script, --yes answers this question.`
 | Question | Commands | Option |
 |---|---|---|
 | Which fee rate | `send`, `sendall`, `preparetx`, `preparesendall`, `bumpfee`, `sweep`, `preparesweep` | `--fee-rate` |
-| A fee rate above 100 sat/vB | The same | `--yes` |
+| A fee rate above 100 sat/vB | The same | `--yes`, for a rate given as a number |
 | The wallet is behind the chain | `send`, `sendall`, `preparetx`, `preparesendall`, `bumpfee` | `--yes` |
 | Spend coins that do not all have the same tags | `send`, `sendall`, `preparetx`, `preparesendall`, `bumpfee` | `--yes` |
 | Spend the coins worth less than their fee | `sendall`, `preparesendall`, `sweep`, `preparesweep` | `--spend-dust` or `--leave-dust` |

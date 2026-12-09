@@ -73,7 +73,9 @@ takes. It then shows the sweep in full, and asks whether to sign it and send
 it. Check it then: the addresses, the amounts and the fee. Sending cannot be
 undone. Any answer but yes stops the command. --yes signs and sends without
 asking, for scripts. It also takes a fee rate above 100 satoshis per virtual
-byte without asking. The sweep is shown all the same.
+byte without asking, when the rate is given as a number: the rate of low,
+median or high comes from the server, and --yes takes it up to 100 only. The
+sweep is shown all the same.
 
 A sweep that is not signed leaves nothing in the wallet. When `sweep` refuses
 the sweep, and when your answer to a question stops it, the wallet is as it
@@ -114,7 +116,7 @@ left for an answer: give --yes, and --spend-dust or --leave-dust.
                   <*> pure Nothing
                   <*> txLabelOptionSaying "The label stays on a sweep that pays this wallet, once the network has it."
                   <*> underFee feeOption
-                  <*> underFee (yesOption "Sign the sweep and send it without asking first, and take a fee rate above 100 satoshis per virtual byte without asking")
+                  <*> underFee (yesOption "Sign the sweep and send it without asking first, and take a fee rate above 100 satoshis per virtual byte, given as a number, without asking")
               )
     }
 
@@ -225,7 +227,9 @@ a sweep is prepared online.
 
 A fee rate above 100 satoshis per virtual byte is more often a typo than a
 choice, so preparesweep asks before it takes one. It asks before the private
-keys are typed. --yes takes it without asking, for scripts.
+keys are typed. --yes takes it without asking, for scripts, when it is given
+as a number: the rate of low, median or high comes from the server, and
+--yes takes it up to 100 only.
 |],
       args =
         CommandPrepareSweep
@@ -292,7 +296,7 @@ sweepCoinOption =
 
 -- | Whether preparesweep takes a high fee rate without asking
 highFeeYesOption :: Args Bool
-highFeeYesOption = yesOption "Take a fee rate above 100 satoshis per virtual byte without asking"
+highFeeYesOption = yesOption "Take a fee rate above 100 satoshis per virtual byte, given as a number, without asking"
 
 -- | A coin outside the wallet, as a block explorer writes it: TXID:INDEX,
 -- the txid in full. preparesweep fetches it from the server, which looks a

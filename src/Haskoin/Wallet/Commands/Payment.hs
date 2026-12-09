@@ -123,19 +123,40 @@ storePrepared cfg pool changeBackM opened output tsd = do
   writeOutput (Just pool) pool.poolNetwork output info tsd
   return info
 
--- | Ask before preparing a transaction at a fee rate above 'highFeeRate',
--- unless --yes: a rate that high is more often a typo than a choice. A fee
--- rate no transaction can be built with is refused first, without a
--- question.
-confirmFeeRate :: Bool -> Natural -> ExceptT String (DB IO) ()
-confirmFeeRate yes feeByte = do
+-- | Ask before preparing a transaction at a fee rate above 'highFeeRate':
+-- a rate that high is more often a typo than a choice. A fee rate no
+-- transaction can be built with is refused first, without a question.
+--
+-- --yes answers the question for a rate that the user typed as a number,
+-- and for no other. The rate of a level is a number of the store, which
+-- hw cannot check, and with --yes nobody reads it before the transaction
+-- is signed and sent: a store that lied, or one block with a transaction
+-- that paid a fortune, had send --fee-rate high --yes pay 0.9 btc of fee
+-- for a payment of 0.001. So a rate of the store above 'highFeeRate' is
+-- refused with --yes, with the number to give to pay it all the same. A
+-- script then stops, and its owner decides.
+confirmFeeRate :: Bool -> ChosenRate -> ExceptT String (DB IO) ()
+confirmFeeRate yes chosen = do
   liftEither $ checkFeeRate feeByte
-  when (feeByte > highFeeRate && not yes) $ do
-    accepted <-
-      askYes terminal (ScriptOption "--yes") $
-        "The fee rate of " <> perByte feeByte <> " is above " <> show highFeeRate
-          <> ", the most hw takes without asking. Prepare the transaction anyway?"
-    unless accepted $ throwError "The transaction was not prepared: give a lower --fee-rate"
+  when (feeByte > highFeeRate) $ case chosen of
+    LevelRate level _ | yes -> throwError (levelAboveYes level feeByte)
+    _ -> unless yes $ do
+      accepted <-
+        askYes terminal (ScriptOption "--yes") $
+          "The fee rate of " <> perByte feeByte <> " is above " <> show highFeeRate
+            <> ", the most hw takes without asking. Prepare the transaction anyway?"
+      unless accepted $ throwError "The transaction was not prepared: give a lower --fee-rate"
+  where
+    feeByte = chosenRate chosen
+
+-- | The refusal of the rate of a level above 'highFeeRate' with --yes,
+-- with the option that pays it
+levelAboveYes :: FeeLevel -> Natural -> String
+levelAboveYes level rate =
+  "The " <> cs (levelName level) <> " rate recent blocks paid, " <> perByte rate <> ", is above "
+    <> show highFeeRate
+    <> ", the most that --yes takes from the server. To pay it, give the number: --fee-rate "
+    <> show rate
 
 -- | Whether the wallet is behind the chain on the network: its best block,
 -- as the last sync left it, was mined more than eight hours ago
@@ -246,9 +267,10 @@ lockTimeHeight yes net = do
 -- replacement has, is not offered, and a number below it is asked again.
 -- The rates and the question go to stderr, to keep the --json answer
 -- clean. hw never guesses a rate: without a --fee-rate, a store that
--- cannot be reached stops the command.
-chooseFeeRate :: Config -> Network -> Store -> Natural -> Maybe FeeRateChoice -> ExceptT String (DB IO) Natural
-chooseFeeRate _ _ _ _ (Just (FeeRateOf rate)) = return rate
+-- cannot be reached stops the command. The rate comes with who said the
+-- number (the type t'ChosenRate'), for 'confirmFeeRate'.
+chooseFeeRate :: Config -> Network -> Store -> Natural -> Maybe FeeRateChoice -> ExceptT String (DB IO) ChosenRate
+chooseFeeRate _ _ _ _ (Just (FeeRateOf rate)) = return (TypedRate rate)
 chooseFeeRate cfg net store lowest choice = do
   rates <- fromStore $ withExceptT (<> ". Give a --fee-rate to go on without the rates recent blocks paid") $ recentFeeRates (configParallelRequests cfg) store
   case choice of
@@ -256,7 +278,7 @@ chooseFeeRate cfg net store lowest choice = do
       let rate = rateAt level rates
       when (rate < lowest) $ throwError (levelTooLow level rate)
       liftIO . tell terminal $ "The " <> cs (levelName level) <> " rate recent blocks paid: " <> perByte rate
-      return rate
+      return (LevelRate level rate)
     _ -> do
       now <- liftIO getCurrentTime
       liftIO $ showBeforeQuestion (configNoPager cfg) (feeRatesDoc net now rates)
@@ -653,8 +675,9 @@ preparePayment cfg storeOn choice opts = do
   recipients <- namingContactLabel opts.recipients . withExceptT (onChosenNetwork cfg opts.network controlled net) . liftEither $ readPayments net unit opts.recipients
   liftEither $ checkPaidOnce net opts.repeatAddress recipients
   heightM <- lockTimeHeight opts.yes net
-  feeByte <- chooseFeeRate cfg net (storeOn net) 1 opts.feeRate
-  confirmFeeRate opts.yes feeByte
+  chosen <- chooseFeeRate cfg net (storeOn net) 1 opts.feeRate
+  confirmFeeRate opts.yes chosen
+  let feeByte = chosenRate chosen
   -- The chosen coins it may not spend, with why, as a refusal lists them
   (control, left, heldM) <-
     if not controlled
@@ -847,8 +870,9 @@ prepareSendAll cfg storeOn choice opts = do
   when (controlled && isJust opts.dustCoins) $
     throwError "The coins chosen with --coin, --spend-from or --spend-from-tag are all sent: give --spend-dust or --leave-dust without them"
   heightM <- lockTimeHeight opts.yes net
-  feeByte <- chooseFeeRate cfg net (storeOn net) 1 opts.feeRate
-  confirmFeeRate opts.yes feeByte
+  chosen <- chooseFeeRate cfg net (storeOn net) 1 opts.feeRate
+  confirmFeeRate opts.yes chosen
+  let feeByte = chosenRate chosen
   spendable <- spendableCoinsOpening opts.spendFromTags pool opts.minConf
   unspendable <- unspendableCoinsOpening opts.spendFromTags pool opts.minConf
   (sent, left) <-

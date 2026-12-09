@@ -155,17 +155,17 @@ questionSpec = do
 
   describe "An answer to the question of the fee rate" $ do
     it "takes a level by its name" $
-      feeRateAnswer 1 rates "high" `shouldBe` Right 118
+      feeRateAnswer 1 rates "high" `shouldBe` Right (LevelRate High 118)
 
     it "takes a whole number of satoshis per virtual byte" $
-      feeRateAnswer 11 rates "15" `shouldBe` Right 15
+      feeRateAnswer 11 rates "15" `shouldBe` Right (TypedRate 15)
 
     it "takes the median when empty" $
-      feeRateAnswer 1 rates "" `shouldBe` Right 12
+      feeRateAnswer 1 rates "" `shouldBe` Right (LevelRate Median 12)
 
     -- The median, 12, is below 13
     it "takes the default the question shows when empty: high when the median is too low" $
-      feeRateAnswer 13 rates "" `shouldBe` Right 118
+      feeRateAnswer 13 rates "" `shouldBe` Right (LevelRate High 118)
 
     it "refuses a number below the lowest rate" $
       feeRateAnswer 11 rates "10" `shouldBe` Left "The fee rate must be at least 11 satoshis per virtual byte"

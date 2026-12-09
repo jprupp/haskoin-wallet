@@ -90,7 +90,8 @@ cmdBumpFee cfg choice opts =
           "The transaction pays " <> rateWords (paidRateText (summaryFeeRate stuck.sentSummary))
             <> ": a replacement must pay at least "
             <> show (minimumRate stuck)
-    feeByte <- chooseFeeRate cfg net store (minimumRate stuck) opts.feeRate
+    chosen <- chooseFeeRate cfg net store (minimumRate stuck) opts.feeRate
+    let feeByte = chosenRate chosen
     when (feeByte < minimumRate stuck) $
       throwError $
         "The transaction pays " <> paidRateText (summaryFeeRate stuck.sentSummary)
@@ -117,7 +118,7 @@ cmdBumpFee cfg choice opts =
     -- The questions, once nothing can refuse the replacement any more. A
     -- change address a replacement took is given back if the answer is no,
     -- with everything else the command did.
-    confirmFeeRate opts.yes feeByte
+    confirmFeeRate opts.yes chosen
     either (confirmBehind opts.yes) (const (return ())) behind
     unless (null children) $ do
       liftIO $ showBeforeQuestion (configNoPager cfg) (childrenDoc children)

@@ -61,7 +61,10 @@ This page is part of the [manual of `hw`](README.md).
   the report was false, they lie further along the chain than a wallet
   restored from the mnemonic looks. A payment there is under your keys, and
   a recovery with a larger [`gap`](configuration.md#configuration) finds it, up to 1000
-  addresses. `recover` asks the same
+  addresses. The fee rates of `low`, `median` and `high` are the word of the
+  server too. `hw` shows the rate, asks above 100 satoshis per virtual byte,
+  and with `--yes` does not take such a rate from the server. Every command
+  asks the server whether it is healthy before anything else, once. `recover` asks the same
   after every 20 portfolios that the server reports as paid. `sync` also
   refuses a server whose chain is not the one of the last sync: one that is
   far behind the wallet, or that the configuration names by mistake. Before
