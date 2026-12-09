@@ -21,7 +21,7 @@ import Haskoin.Wallet.Keys (AccountKind (..), legacyPath)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.PsbtFile
 import Haskoin.Wallet.Tx.SignData
-import Haskoin.Wallet.Tx.Signing (noneHeld, parseOutsideTxSignData, parseTxFile, signWalletTx, verifySignedTx)
+import Haskoin.Wallet.Tx.Signing (parseOutsideTxSignData, parseTxFile, signWalletTx, verifySignedTx)
 import Haskoin.Wallet.Tx.Sweep (signTxWithKeys)
 import Haskoin.Wallet.Tx.SweepSpec (sweptKey)
 import System.FilePath ((</>))
@@ -433,7 +433,7 @@ signingIntoSpec =
           sweep = TxSignData (builtTx 800000 [(txHash nestedFunding, 0)] [(otherAddr 0, 90000)]) [nestedFunding] [] [] (Just 10) Nothing [] noLabel
           sweepFile tsd = TxFile (Just btc) tsd Map.empty Map.empty
       source <- expectRight $ txFilePsbt [] (sweepFile sweep)
-      (signedSweep, _) <- expectRight $ signTxWithKeys btc sweep [] noneHeld [sweptKey]
+      (signedSweep, _) <- expectRight $ signTxWithKeys btc sweep [] [sweptKey]
       signed <- expectRight $ signedPsbt [] source (sweepFile signedSweep)
       inputRedeemScript (inputAt 0 signed) `shouldBe` Right Nothing
       sigHashType (inputAt 0 signed) `shouldBe` Right Nothing

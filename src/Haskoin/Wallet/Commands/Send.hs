@@ -42,6 +42,7 @@ import Haskoin.Wallet.Commands.TxFile (TxFileRead (..), fileNetwork, heldTxRead,
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Coin
+import Haskoin.Wallet.Database.PastGap (fillPastGap)
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo (allPools, liveSummary)
@@ -157,11 +158,14 @@ sendTxRead cfg storeOn choice agreement givenM (TxFileRead (TxFile netM tsd _ _)
     SentOutside net txid -> ResponseSentTx net txid <$> syncAfterSending cfg storeOn net (txSignDataTx tsd)
   where
     -- On stderr, with the question, to keep the --json answer clean
-    beforeSending held net placeM info = do
+    beforeSending held net poolM info = do
       when (agreement == AsksFirst) $ do
-        seenM <- mapM seenFromPlace placeM
+        seenM <- mapM (seenFromPlace . snd) poolM
         naming <- lift walletNaming
-        liftIO $ showBeforeQuestion (configNoPager cfg) =<< txAnswerDoc naming net seenM choice info
+        -- With what a recovery would miss of it, which the user reads
+        -- before the answer
+        shown <- maybe (return info) (\(pool, _) -> fillPastGap (configGap cfg) pool info) poolM
+        liftIO $ showBeforeQuestion (configNoPager cfg) =<< txAnswerDoc naming net seenM choice shown
         confirmed <- askYes terminal (ScriptOption "--yes") "Send this transaction to the network? This cannot be undone."
         unless confirmed $ throwError "The transaction was not sent"
       if agreement == AgreedBeforeSecret

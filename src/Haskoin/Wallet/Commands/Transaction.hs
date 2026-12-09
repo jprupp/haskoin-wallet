@@ -208,7 +208,7 @@ cmdImportTx cfg file =
     (pendingHash, did) <- importedTx pool completed
     held <- requirePendingTx pendingHash
     when (did == HeldAlready) $ liftIO $ tell terminal (heldAlreadyNotice held)
-    txAnswer pool =<< pendingSummary held
+    txAnswer cfg pool =<< pendingSummary held
   where
     sweepStaysInFile =
       "A sweep that pays no address of the wallet stays in its file: \

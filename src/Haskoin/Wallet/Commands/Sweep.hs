@@ -52,7 +52,7 @@ import Haskoin.Wallet.Tx.Dust (SizedCoin (coin), dustQuestion)
 import Haskoin.Wallet.Tx.LockTime (isStale, lockTimeFor)
 import Haskoin.Wallet.Tx.Recipient (Share, checkAddressReads, checkPaidOnce, checkSharing, readRecipients, recipientAddress)
 import Haskoin.Wallet.Tx.SignData
-import Haskoin.Wallet.Tx.Signing (heldPoolOf, labelledTxFile, noneHeld, parseOutsideTxSignData)
+import Haskoin.Wallet.Tx.Signing (labelledTxFile, parseOutsideTxSignData)
 import Haskoin.Wallet.Tx.Sweep (SweepCoins (coins, withTokens), UnsweptCoin, UnsweptReason (..), addressesWithoutCoin, buildSweepSignData, fetchSweepCoins, signTxWithKeys, sizedSweepCoins, sweepDustReport, sweepableAddress, sweepingOnly, sweptAddresses, unsweptCoins)
 -- The addresses of a private key, where message signing has those of a
 -- public key under the same name
@@ -85,7 +85,7 @@ cmdPrepareSweep cfg choice opts =
       throwError "The sweep does not involve this wallet: give an --output file to write it to"
     storeOn <- liftIO $ webStores cfg
     built <- buildSweep cfg (storeOn net) choice opts opts.keys net poolM
-    info <- keepBuiltSweep net poolM opts.output built
+    info <- keepBuiltSweep cfg net poolM opts.output built
     placeM <- mapM poolPlace poolM
     activeM <- if isJust poolM then activePortfolioRef else return Nothing
     return $ ResponseSweep placeM net info built.builtEmpty built.builtUnswept activeM
@@ -128,7 +128,7 @@ cmdSweep cfg choice opts =
     -- As preparesweep --key-file: pending and unsigned in the portfolio
     -- it pays. Without a file, the keys are typed, as for signsweep.
     built <- buildSweep cfg (storeOn net) choice opts (opts.keys <|> Just KeysOnTerminal) net poolM
-    info <- keepBuiltSweep net poolM Nothing built
+    info <- keepBuiltSweep cfg net poolM Nothing built
     confirm net poolM info built
     case poolM of
       Just pool -> do
@@ -142,7 +142,7 @@ cmdSweep cfg choice opts =
       Nothing -> do
         -- As signsweep --input and broadcast --input --yes, without the
         -- files
-        (signed, _) <- liftEither $ signTxWithKeys net built.builtSweep [] noneHeld built.builtKeys
+        (signed, _) <- liftEither $ signTxWithKeys net built.builtSweep [] built.builtKeys
         sendTxRead cfg storeOn choice AgreedBeforeSecret (Just net) (TxFileRead (plainTxFile (Just net) signed) Nothing)
           `catchError` (throwError . (<> ". The wallet keeps nothing of a sweep that pays none of its portfolios: run sweep again to send it"))
   where
@@ -312,9 +312,9 @@ buildSweep cfg store choice opts keySource net poolM = do
 -- ('storePrepared'). One that pays none is in its --output file alone:
 -- the wallet does not hold it, so nothing keeps the time it was prepared,
 -- and the summary takes the time of now, when the file is written.
-keepBuiltSweep :: Network -> Maybe Pool -> Maybe FilePath -> BuiltSweep -> ExceptT String (DB IO) TxInfo
-keepBuiltSweep net poolM output built = case poolM of
-  Just pool -> storePrepared pool Nothing [] output built.builtSweep
+keepBuiltSweep :: Config -> Network -> Maybe Pool -> Maybe FilePath -> BuiltSweep -> ExceptT String (DB IO) TxInfo
+keepBuiltSweep cfg net poolM output built = case poolM of
+  Just pool -> storePrepared cfg pool Nothing [] output built.builtSweep
   Nothing -> do
     info <- lift . fillContacts net =<< liftEither (parseOutsideTxSignData net built.builtSweep)
     writeOutput Nothing net output info built.builtSweep
@@ -372,9 +372,9 @@ cmdSignSweep cfg choice signing keysM givenM =
     -- Without a file, the keys are typed: signing cannot do without them
     keys <- maybe (keysOn net tsd KeysOnTerminal) return fromFile
     case poolM of
-      Just pool -> txAnswer pool =<< signPoolSweep signing signedFile pool file keys
+      Just pool -> txAnswer cfg pool =<< signPoolSweep signing signedFile pool file keys
       Nothing -> do
-        (signed, bare) <- liftEither $ signTxWithKeys net tsd [] noneHeld keys
+        (signed, bare) <- liftEither $ signTxWithKeys net tsd [] keys
         -- No address of the sweep is the wallet's: none has a label
         writeSigned Nothing sourceM signedFile (labelledTxFile net bare signed)
         ResponseOutsideTx net <$> lift (fillContacts net bare)
@@ -390,7 +390,6 @@ cmdSignSweep cfg choice signing keysM givenM =
 -- of the portfolio tell which outputs are its own.
 signPoolSweep :: Signing -> SignedFile -> Pool -> TxFileRead -> [SecKey] -> ExceptT String (DB IO) TxInfo
 signPoolSweep signing signedFile pool file@(TxFileRead txFile _) keys = do
-  accounts <- lift $ poolAccounts pool
   keysOfPool <- lift $ poolKeys pool
-  (signed, info) <- liftEither $ signTxWithKeys pool.poolNetwork (txFileData txFile) keysOfPool (heldPoolOf (snd <$> accounts)) keys
+  (signed, info) <- liftEither $ signTxWithKeys pool.poolNetwork (txFileData txFile) keysOfPool keys
   keepSigned signing signedFile pool file signed info

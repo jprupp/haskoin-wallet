@@ -66,7 +66,7 @@ import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), poolPathText)
 import Haskoin.Wallet.ShortId (ShortId, shortCoinText, shortHashText, startsWith)
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Tx.SignData
-import Haskoin.Wallet.Tx.Signing (SpentCoin (..), checkOutputReach, heldPoolOf, parseOutsideTxSignData, parseTxSignData, spentCoins, verifySignedTx)
+import Haskoin.Wallet.Tx.Signing (SpentCoin (..), checkOutputReach, parseOutsideTxSignData, parseTxSignData, spentCoins, verifySignedTx)
 import Haskoin.Wallet.Util
 import Numeric.Natural (Natural)
 
@@ -698,15 +698,14 @@ heldInPool pool pendingHash = do
   return heldM
 
 -- | The transaction as the pool sees it, once it may become pending
--- there: its output paths are within reach of the addresses the pool
--- holds ('checkOutputReach'), and its signatures are valid when it is
--- signed
+-- there: no output path of its is beyond the furthest index hw pays
+-- ('checkOutputReach'), and its signatures are valid when it is signed
 checkedForPool :: (MonadUnliftIO m) => Pool -> TxSignData -> ExceptT String (DB m) TxInfo
 checkedForPool pool tsd = do
   let net = pool.poolNetwork
   accounts <- lift $ poolAccounts pool
   info <- liftEither $ parseTxSignData net [(accountKind acc, accountXPubKey acc) | (_, acc) <- accounts] tsd
-  liftEither $ checkOutputReach (heldPoolOf (snd <$> accounts)) tsd
+  liftEither $ checkOutputReach tsd
   when (isSigned (txSignDataTx tsd)) $ liftEither $ verifySignedTx net tsd
   return info
 
@@ -970,9 +969,8 @@ missingCoinRefusal pool tx outpoint = do
 --
 -- An address further than a thousand past the last used one of its
 -- chain is refused, as importwallet leaves it ('withinScanLimit'). The
--- limit of signtx does not do here ('checkOutputReach'): it counts from
--- the last address generated, which this function moves, so each file
--- could push the chain a thousand addresses further.
+-- limit of signtx does not do here ('checkOutputReach'): it is a million
+-- addresses, and a file would have hw generate them all.
 generatePaidAddresses :: (MonadUnliftIO m) => Pool -> TxSummary -> ExceptT String (DB m) ()
 generatePaidAddresses pool summary = do
   accounts <- lift $ poolAccounts pool
@@ -1302,8 +1300,9 @@ setPendingTxOnline nosigH =
 {- Sending and abandoning -}
 
 -- | What sending does last before a transaction goes on the network, for
--- good: given the transaction, its network, and where it is when the
--- wallet holds it, it may stop the sending with an error. broadcast shows
+-- good: given the transaction, its network, and its pool with where that
+-- is when the transaction is of a portfolio, it may stop the sending with
+-- an error. broadcast shows
 -- the transaction there and asks the user.
 --
 -- When it lets the sending go on, it gives what a failure of the sending
@@ -1314,7 +1313,7 @@ setPendingTxOnline nosigH =
 -- command says there what the wallet holds and what to do next. Only the
 -- command knows those words, and only the sending knows which failure
 -- came after the step.
-type BeforeSending m = Network -> Maybe Place -> TxInfo -> ExceptT String (DB m) (String -> String)
+type BeforeSending m = Network -> Maybe (Pool, Place) -> TxInfo -> ExceptT String (DB m) (String -> String)
 
 -- | Send a pending transaction of the wallet and wait for the store to see
 -- it. Once it does, the transaction is marked online, for the sync to send
@@ -1339,7 +1338,7 @@ sendPending storeOn beforeSending named = do
   -- replacement whose transaction confirmed is in conflict too, and
   -- replacedBy said so in more precise words already.
   when held.pendingTxConflicted $ throwError (conflictRefusal (shortHashText (txHash signedTx)))
-  afterAgreement <- beforeSending net (Just place) =<< pendingSummary held
+  afterAgreement <- beforeSending net (Just (pool, place)) =<< pendingSummary held
   withExceptT afterAgreement $ do
     -- The summary as it will read once sent, made before anything leaves
     summary <- pendingSummary held {pendingTxOnline = True}
@@ -1402,9 +1401,9 @@ conflictRefusal short =
 -- the wallet, is of none, and the user may not name a portfolio for it.
 -- One that involves no pool on the network named, and one on another
 -- network, is refused: the network named is then the wrong one.
--- Once the pool is known, an output path too far past the addresses it
--- holds is refused ('checkOutputReach'), so that a file cannot strand the
--- change at an index no scan reaches.
+-- Once the pool is known, an output path beyond the furthest index hw
+-- pays is refused ('checkOutputReach'), so that a file cannot strand the
+-- change at an index no wallet looks at.
 transactionPool ::
   (MonadUnliftIO m) =>
   -- | The configuration: its default network, and the networks hw shows
@@ -1494,12 +1493,10 @@ transactionPool cfg activeM netM tsd = do
         _ -> return found
 
 -- | The pool of a transaction, with its signing data completed, once the
--- paths of its outputs are checked against the addresses the pool holds
--- ('checkOutputReach')
-reachedPool :: (MonadUnliftIO m) => Pool -> TxSignData -> ExceptT String (DB m) (Maybe Pool, TxSignData)
+-- paths of its outputs are checked ('checkOutputReach')
+reachedPool :: (Monad m) => Pool -> TxSignData -> ExceptT String m (Maybe Pool, TxSignData)
 reachedPool pool completed = do
-  accounts <- lift $ poolAccounts pool
-  liftEither $ checkOutputReach (heldPoolOf (snd <$> accounts)) completed
+  liftEither $ checkOutputReach completed
   return (Just pool, completed)
 
 -- | The transaction as the pool sees it, when it involves the pool: its
@@ -1609,7 +1606,7 @@ sendSigned cfg storeOn beforeSending activeM netM tsd = do
       afterAgreement <- case poolM of
         Just pool -> do
           place <- poolPlace pool
-          beforeSending net (Just place) =<< txInfoOf pool completed
+          beforeSending net (Just (pool, place)) =<< txInfoOf pool completed
         Nothing -> beforeSending net Nothing =<< liftEither (parseOutsideTxSignData net tsd)
       withExceptT afterAgreement $ do
         fromStore $ checkHealth (storeOn net)

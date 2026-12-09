@@ -351,7 +351,11 @@ arbitraryTxStatus =
     ]
 
 arbitraryTxInfo :: Network -> Gen TxInfo
-arbitraryTxInfo net = TxInfo <$> arbitraryTxSummary net <*> arbitraryTxStatus <*> arbitraryText <*> arbitraryTxidLabels <*> arbitraryElsewhere net <*> arbitraryTxTags net <*> arbitraryContacts net
+arbitraryTxInfo net = TxInfo <$> arbitraryTxSummary net <*> arbitraryTxStatus <*> arbitraryText <*> arbitraryTxidLabels <*> arbitraryElsewhere net <*> arbitraryTxTags net <*> arbitraryContacts net <*> resize 2 (listOf arbitraryPastGap)
+
+-- | An output that a recovery from the mnemonic would not find
+arbitraryPastGap :: Gen PastGap
+arbitraryPastGap = PastGap <$> arbitraryPoolPath <*> oneof [pure Nothing, Just <$> arbitrarySoftPath] <*> arbitraryNatural
 
 -- | A contact of the address book on the network, as an answer shows it
 arbitraryContact :: Network -> Gen Contact

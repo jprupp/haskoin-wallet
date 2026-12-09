@@ -126,7 +126,7 @@ cmdBumpFee cfg choice opts =
     tsd <- agreedFunding cfg pool unit feeByte opts.yes opts.recipientsPay built
     confirmMixing cfg opts.yes unit pool (addsGroup (addedCoins plan tsd)) "Replace the transaction anyway?" "The transaction was not replaced" tsd
     inheritTags pool tsd
-    preparedAnswer pool Nothing opts.output tsd []
+    preparedAnswer cfg pool Nothing opts.output tsd []
   where
     -- The pool the transaction is replaced in: the one that holds it on a
     -- network hw shows, or among several the one that pays it. Among

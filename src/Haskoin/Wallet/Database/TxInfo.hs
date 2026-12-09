@@ -384,7 +384,36 @@ data TxInfo = TxInfo
     -- tags ('fillContacts', 'counterpartAddresses'). Filled in from the database when the
     -- transaction is shown, and never stored: the address book changes
     -- without the transaction.
-    txInfoContacts :: !(Map Address Contact)
+    txInfoContacts :: !(Map Address Contact),
+    -- | The outputs of the portfolio that a wallet recovered from the
+    -- mnemonic would not find (the type t'PastGap'). Filled in from the
+    -- database when a transaction in preparation is shown
+    -- ("Haskoin.Wallet.Database.PastGap"), and never stored: each sync
+    -- changes what a recovery finds.
+    txInfoPastGap :: ![PastGap]
+  }
+  deriving (Eq, Show)
+
+-- | An output of a transaction in preparation that pays an address of the
+-- portfolio past the gap: a wallet recovered from the mnemonic stops
+-- looking along a chain after the gap of addresses with no transaction,
+-- so it never asks about this address, and does not show what the output
+-- pays. The funds are not lost, since the key is the wallet's: a scan
+-- with a larger gap finds them.
+--
+-- "Haskoin.Wallet.Database.PastGap" says which outputs are past the gap,
+-- and on which computers hw can tell.
+data PastGap = PastGap
+  { -- | The path of the address paid
+    pastGapPath :: !PoolPath,
+    -- | The last address before it on its chain that a recovery reaches,
+    -- as a path below the key of the account: one in use, or one that a
+    -- pending transaction or this one pays. None when the recovery
+    -- reaches no address of the chain in use.
+    pastGapAfter :: !(Maybe SoftPath),
+    -- | The gap that the recovery was counted with: the one of the
+    -- configuration of this computer
+    pastGapSize :: !Natural
   }
   deriving (Eq, Show)
 
@@ -727,6 +756,26 @@ instance Json.FromJSON HeldElsewhere where
         <*> parseJSON (Json.Object o)
         <*> o .: "label"
 
+-- | An output past the gap is written with its path and the type of its
+-- account, as an address of the portfolio is, then the path of the last
+-- address in use before it, or null, and the gap
+instance Json.ToJSON PastGap where
+  toJSON (PastGap p after gap) =
+    object
+      [ "path" .= pathInAccount p,
+        "type" .= pathKind p,
+        "after" .= after,
+        "gap" .= gap
+      ]
+
+instance Json.FromJSON PastGap where
+  parseJSON =
+    withObject "PastGap" $ \o ->
+      PastGap
+        <$> parseJSON (Json.Object o)
+        <*> o .: "after"
+        <*> o .: "gap"
+
 instance MarshalJSON Network TxSummary where
   marshalValue net = object . summaryPairs net
   unmarshalValue net = withObject "TxSummary" (summaryParser net)
@@ -747,6 +796,7 @@ instance MarshalJSON Network TxInfo where
                 <*> o .:? "keptaddresstags" .!= []
             )
         <*> (maybe (return Map.empty) (mapTextAddr net) =<< o .:? "contacts")
+        <*> o .:? "pastgap" .!= []
 
 -- | The balance joins the keys of the transaction, in the same flat object
 instance MarshalJSON Network ListedTx where
@@ -774,8 +824,12 @@ instance MarshalJSON Network ListedTx where
 -- "contacts", by address, each with its label and its tags. They stay
 -- among "otheroutputs" and "otherinputs" too, as the addresses of other
 -- portfolios do.
+--
+-- The outputs of the portfolio that a recovery from the mnemonic would
+-- not find are under "pastgap" (the type t'PastGap'): none for a
+-- transaction on the chain, and none on a computer that never synced.
 txInfoPairs :: Network -> TxInfo -> [Pair]
-txInfoPairs net (TxInfo summary status label inputs elsewhere tags contacts) =
+txInfoPairs net (TxInfo summary status label inputs elsewhere tags contacts pastGap) =
   ["network" .= net.name, "types" .= summaryKinds summary]
     <> summaryPairs net summary
     <> statusPairs status
@@ -785,7 +839,8 @@ txInfoPairs net (TxInfo summary status label inputs elsewhere tags contacts) =
          "tags" .= txOwnTags tags,
          "addresstags" .= mapAddrText net (txAddressTags tags),
          "keptaddresstags" .= txKeptAddressTags tags,
-         "contacts" .= mapAddrText net contacts
+         "contacts" .= mapAddrText net contacts,
+         "pastgap" .= pastGap
        ]
 
 -- | The fields of a summary in JSON, which 'txInfoPairs' writes among
@@ -1534,7 +1589,7 @@ wholeHistory pool = do
         status = ChainStatus tid ref (Just (dBTxInfoTime row)) confirmations dead []
         ownTags = plainTag <$> Map.findWithDefault [] tid tags
         shownContacts = Map.restrictKeys contacts (Set.fromList (counterpartAddresses summary))
-        info = TxInfo summary (OnChain status) (Map.findWithDefault "" tid labels) Map.empty Map.empty noTxTags {txOwnTags = ownTags} shownContacts
+        info = TxInfo summary (OnChain status) (Map.findWithDefault "" tid labels) Map.empty Map.empty noTxTags {txOwnTags = ownTags} shownContacts []
     return (runIdentity (relabelAddresses labelOf info), dBTxInfoStanding row, tid)
   total <- lift $ poolTotal pool
   return $ fst <$> snd (mapAccumL (withBalance UsualOrder) total listed)
@@ -1796,7 +1851,7 @@ chainTxInfo heightM row = do
   replacements <- if dead then replacementsOf pool (dBTxInfoStanding row) summary else return []
   let status = ChainStatus tid ref (Just (dBTxInfoTime row)) confirmations dead replacements
   label <- lift $ txLabel pool tid
-  lift $ fillTxInfo pool $ TxInfo summary (OnChain status) label Map.empty Map.empty noTxTags Map.empty
+  lift $ fillTxInfo pool $ TxInfo summary (OnChain status) label Map.empty Map.empty noTxTags Map.empty []
 
 {- What replaced a dead transaction -}
 

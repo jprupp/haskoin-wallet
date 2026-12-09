@@ -93,7 +93,7 @@ import Haskoin.Wallet.Tx.Recipient (Share (..), shareAmounts)
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Tx.SignData
-import Haskoin.Wallet.Tx.Signing (HeldPool, SpentCoin (..), checkOutputReach, coinSigInput, parseTxSignData, spentCoins, verifySignedTx)
+import Haskoin.Wallet.Tx.Signing (SpentCoin (..), checkOutputReach, coinSigInput, parseTxSignData, spentCoins, verifySignedTx)
 import Haskoin.Wallet.Tx.Size (checkFeeRate, checkStandardSize, inputKind, outputDustLimit, recipientOutputKind, scriptOutputKind, txSize)
 import Haskoin.Wallet.Util
 import Numeric.Natural (Natural)
@@ -409,21 +409,21 @@ sweptAddresses net tsd = map (.address) <$> spentCoins net tsd
 -- with the key that matches the output script of its coin. The accounts
 -- of the pool the sweep pays, each by its kind and its public key, only
 -- identify the portfolio's own inputs and outputs, the paths of the
--- t'TxSignData' being of them, with the addresses the wallet holds of
--- them, which bound its output paths ('HeldPool'). A sweep outside the
--- wallet has no account.
+-- t'TxSignData' being of them. An output path of theirs beyond
+-- 'Haskoin.Wallet.Tx.Signing.furthestIndex' is refused
+-- ('checkOutputReach'). A sweep outside the wallet has no account: its
+-- paths, if it carries any, are of no portfolio, and are not looked at.
 signTxWithKeys ::
   Network ->
   TxSignData ->
   [(AccountKind, XPubKey)] ->
-  HeldPool ->
   [SecKey] ->
   Either String (TxSignData, TxInfo)
-signTxWithKeys net tsd accounts held secKeys = do
+signTxWithKeys net tsd accounts secKeys = do
   when (isSigned tsd.txSignDataTx) $ Left "The transaction is already signed"
   when (null secKeys) $ Left "There are no private keys to sign"
   info <- parse tsd
-  unless (null accounts) $ checkOutputReach held tsd
+  unless (null accounts) $ checkOutputReach tsd
   -- The sweep builder refuses a fee rate of zero; the signer checks the fee itself
   when (info.txInfoSummary.summaryFee == 0) $ Left "The transaction pays no fee"
   -- The coin of every input, in the order of the inputs

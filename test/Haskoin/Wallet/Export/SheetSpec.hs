@@ -418,7 +418,7 @@ txSheetSpec =
         `shouldBe` Just [[TextCell "bip44, bip84", TextCell "Internal"]]
 
     it "gives the short id of the txid, its first 8 digits, after the txid" $
-      under ["Txid", "Short txid"] (TxInfo spendSummary (OnChain (ChainStatus a1075db5First (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty)
+      under ["Txid", "Short txid"] (TxInfo spendSummary (OnChain (ChainStatus a1075db5First (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty [])
         `shouldBe` Just [[TextCell "a1075db5c0ffee00000000000000000000000000000000000000000000000001", TextCell "a1075db5"]]
 
     it "gives the label of the address a payment was received at in the column of its label" $
@@ -471,12 +471,12 @@ txSheetSpec =
         `shouldBe` Just [[EmptyCell, TextCell "dead"]]
 
     it "names the transaction that replaced a dead one, by its txid in full" $ do
-      let bumped = TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.MemRef 1700000000) (Just seenTime) 0 True [b2d4f6a8Txid])) "" Map.empty Map.empty noTxTags Map.empty
+      let bumped = TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.MemRef 1700000000) (Just seenTime) 0 True [b2d4f6a8Txid])) "" Map.empty Map.empty noTxTags Map.empty []
       under ["Status", "Replaced by"] bumped
         `shouldBe` Just [[TextCell "dead", TextCell "b2d4f6a8c0ffee00000000000000000000000000000000000000000000000001"]]
 
     it "names every transaction that replaced a dead one in one cell, apart by a comma and a space" $ do
-      let bumped = TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.MemRef 1700000000) (Just seenTime) 0 True [a1075db5First, b2d4f6a8Txid])) "" Map.empty Map.empty noTxTags Map.empty
+      let bumped = TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.MemRef 1700000000) (Just seenTime) 0 True [a1075db5First, b2d4f6a8Txid])) "" Map.empty Map.empty noTxTags Map.empty []
       under ["Replaced by"] bumped
         `shouldBe` Just [[TextCell "a1075db5c0ffee00000000000000000000000000000000000000000000000001, b2d4f6a8c0ffee00000000000000000000000000000000000000000000000001"]]
 
@@ -576,7 +576,7 @@ txSheetSpec =
 pendingSheetSpec :: Spec
 pendingSheetSpec =
   describe "The sheet of pending transactions" $ do
-    let prepared signedM online conflicted = TxInfo spendSummary (Pending (PendingStatus a1075db5First signedM online conflicted (Just seenTime) [])) "" Map.empty Map.empty noTxTags Map.empty
+    let prepared signedM online conflicted = TxInfo spendSummary (Pending (PendingStatus a1075db5First signedM online conflicted (Just seenTime) [])) "" Map.empty Map.empty noTxTags Map.empty []
         sheetOfPending infos = cetSheet (ResponsePendingTxs Nothing [(mainPlace, info) | info <- infos])
         under headings infos = cellsUnder headings <$> sheetOfPending infos
 
@@ -628,13 +628,13 @@ pendingSheetSpec =
         `shouldBe` Just [[TextCell "sent"], [TextCell "conflicted"]]
 
     it "names the transaction a replacement of bumpfee replaces, by its txid in full" $ do
-      let replacement = TxInfo spendSummary (Pending (PendingStatus a1075db5First Nothing False False (Just seenTime) [fakeTxHash 2])) "" Map.empty Map.empty noTxTags Map.empty
+      let replacement = TxInfo spendSummary (Pending (PendingStatus a1075db5First Nothing False False (Just seenTime) [fakeTxHash 2])) "" Map.empty Map.empty noTxTags Map.empty []
       under ["Replaces"] [replacement]
         `shouldBe` Just [[TextCell "0000000000000000000000000000000000000000000000000000000000000002"]]
 
     -- The fee of 1000 holds 300 of change too small for an output
     it "gives the change the fee of a transaction took in, when hw knows the rate it was built for" $ do
-      let withChange = TxInfo spendSummary {summaryChangeInFee = Just 300} (Pending (PendingStatus a1075db5First Nothing False False (Just seenTime) [])) "" Map.empty Map.empty noTxTags Map.empty
+      let withChange = TxInfo spendSummary {summaryChangeInFee = Just 300} (Pending (PendingStatus a1075db5First Nothing False False (Just seenTime) [])) "" Map.empty Map.empty noTxTags Map.empty []
       under ["Fee (sats)", "Change in fee (sats)"] [withChange]
         `shouldBe` Just [[SatoshiCell 1000, SatoshiCell 300]]
 
@@ -865,7 +865,7 @@ txAddressSheetSpec =
 pendingAddressSheetSpec :: Spec
 pendingAddressSheetSpec =
   describe "The sheet of the addresses of pending transactions" $ do
-    let prepared = TxInfo spendSummary (Pending (PendingStatus a1075db5First Nothing False False (Just seenTime) [])) "" Map.empty Map.empty noTxTags Map.empty
+    let prepared = TxInfo spendSummary (Pending (PendingStatus a1075db5First Nothing False False (Just seenTime) [])) "" Map.empty Map.empty noTxTags Map.empty []
 
     it "names its columns: those of the addresses of transactions in the same order, with both hashes first, no time on the chain, and when the wallet started holding the transaction last" $
       sheetHeadings <$> txAddressSheet (const cet) (ResponsePendingTxs Nothing [])

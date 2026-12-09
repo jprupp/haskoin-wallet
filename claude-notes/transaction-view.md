@@ -67,6 +67,12 @@ sending. The memory `output-views` has the decisions of the maintainer.
   sweep the wallet does not hold.
 - The contacts of the addresses shown: `shownCounterparts` and `fillContacts`
   in `Database/TxInfo.hs`.
+- The `Warning` field, an output that a recovery would not find, is
+  `txInfoPastGap`. Only `fillPastGap` (`Database/PastGap.hs`) fills it, and a
+  module of `Commands/` calls it, where the `Config` has the gap: `txAnswer`,
+  `storePrepared`, `showToSign`, `shownTxs`, the callback of `sendTxRead`.
+- `Database/PendingTx.hs` cannot call `fillPastGap`: `PastGap.hs` imports it.
+  A listing does not call it, so `pendingtxs` has no such line.
 
 ## What else a change here reaches
 
@@ -80,6 +86,9 @@ sending. The memory `output-views` has the decisions of the maintainer.
   hw (`paid_rate`), and does not know the type `external` of a sweep vector.
 - A new constructor of `TxType` or of `Response`: also `Arbitrary.hs`, and
   `placeOf` and `txOf` in `Workflow/TestUtils.hs`.
+- A new field of `TxInfo`: the tests build it by hand about 150 times, most
+  as `noTxTags Map.empty []`, which one replacement over `test/` extends.
+  Then `arbitraryTxInfo`, and the JSON literals named below.
 - A new field of `TxSummary`: `Arbitrary.hs`, the summaries of `TestUtils.hs`,
   `stuckSummary` of `Tx/BumpFeeSpec.hs`, and, for its JSON key, the two
   literals of `Database/TxInfoSpec.hs` that pin every key.

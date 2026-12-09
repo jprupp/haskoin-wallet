@@ -366,13 +366,13 @@ statusSpec :: Spec
 statusSpec =
   describe "The status of a transaction" $ do
     it "knows the id of a transaction on the chain" $
-      txInfoHash (TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty) `shouldBe` Just (fakeTxHash 2)
+      txInfoHash (TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []) `shouldBe` Just (fakeTxHash 2)
 
     it "gives a transaction in preparation its id once it is signed" $ do
       let unsigned = PendingStatus (fakeTxHash 7) Nothing False False Nothing []
           signed = PendingStatus (fakeTxHash 7) (Just (fakeTxHash 2)) False False Nothing []
-      (pendingSigned unsigned, txInfoHash (TxInfo spendSummary (Pending unsigned) "" Map.empty Map.empty noTxTags Map.empty)) `shouldBe` (False, Nothing)
-      (pendingSigned signed, txInfoHash (TxInfo spendSummary (Pending signed) "" Map.empty Map.empty noTxTags Map.empty)) `shouldBe` (True, Just (fakeTxHash 2))
+      (pendingSigned unsigned, txInfoHash (TxInfo spendSummary (Pending unsigned) "" Map.empty Map.empty noTxTags Map.empty [])) `shouldBe` (False, Nothing)
+      (pendingSigned signed, txInfoHash (TxInfo spendSummary (Pending signed) "" Map.empty Map.empty noTxTags Map.empty [])) `shouldBe` (True, Just (fakeTxHash 2))
 
 -- | The pending status of a transaction as written in JSON
 pendingOf :: Object -> Either String Object
@@ -391,7 +391,7 @@ jsonSpec :: Spec
 jsonSpec =
   describe "Transactions in JSON" $ do
     it "writes a transaction on the chain as txs prints it, and reads it back" $ do
-      let info = TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty
+      let info = TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
           json :: String
           json =
             [r|{
@@ -432,7 +432,8 @@ jsonSpec =
               "tags": [],
               "addresstags": {},
               "keptaddresstags": [],
-              "contacts": {}
+              "contacts": {},
+              "pastgap": []
             }|]
       eitherDecode (cs json) `shouldBe` Right (marshalValue btc info)
       unmarshalJSON btc (cs json) `shouldBe` Just info
@@ -440,7 +441,7 @@ jsonSpec =
     -- The total of the address stays under otheroutputs, for a script
     -- that reads that key alone
     it "writes what each output pays an address paid in several outputs under repeatedoutputs, in the order of the transaction" $ do
-      let info = TxInfo twoOutputsSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty
+      let info = TxInfo twoOutputsSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
           written = eitherDecode (marshalJSON btc info) :: Either String Object
       (KeyMap.lookup "repeatedoutputs" <$> written)
         `shouldBe` Right (Just (object ["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" .= [25000 :: Int, 15000]]))
@@ -450,20 +451,20 @@ jsonSpec =
 
     -- Stored before hw kept the time, until the next sync
     it "writes a transaction on the chain without its time as null" $ do
-      let info = TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) Nothing 3 False [])) "" Map.empty Map.empty noTxTags Map.empty
+      let info = TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) Nothing 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
       unmarshalJSON btc (marshalJSON btc info) `shouldBe` Just info
       let written = eitherDecode (marshalJSON btc info) :: Either String Object
       (KeyMap.lookup "time" <$> written) `shouldBe` Right (Just Null)
 
     it "writes the transactions that replaced a dead transaction under replacedby, each by its txid in full" $ do
-      let info = TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.MemRef 1700000000) (Just seenTime) 0 True [a1075db5First])) "" Map.empty Map.empty noTxTags Map.empty
+      let info = TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.MemRef 1700000000) (Just seenTime) 0 True [a1075db5First])) "" Map.empty Map.empty noTxTags Map.empty []
           written = eitherDecode (marshalJSON btc info) :: Either String Object
       (KeyMap.lookup "replacedby" <$> written)
         `shouldBe` Right (Just (toJSON ["a1075db5c0ffee00000000000000000000000000000000000000000000000001" :: Text]))
       unmarshalJSON btc (marshalJSON btc info) `shouldBe` Just info
 
     it "writes a transaction in preparation with its state, and the block of one that is nowhere yet" $ do
-      let info = TxInfo paymentSummary (Pending (PendingStatus (fakeTxHash 7) (Just (fakeTxHash 1)) True False (Just seenTime) [])) "" Map.empty Map.empty noTxTags Map.empty
+      let info = TxInfo paymentSummary (Pending (PendingStatus (fakeTxHash 7) (Just (fakeTxHash 1)) True False (Just seenTime) [])) "" Map.empty Map.empty noTxTags Map.empty []
           json :: String
           json =
             [r|{
@@ -503,25 +504,40 @@ jsonSpec =
               "tags": [],
               "addresstags": {},
               "keptaddresstags": [],
-              "contacts": {}
+              "contacts": {},
+              "pastgap": []
             }|]
       eitherDecode (cs json) `shouldBe` Right (marshalValue btc info)
       unmarshalJSON btc (cs json) `shouldBe` Just info
 
+    it "writes the outputs that a recovery would not find under pastgap, each with its path, the last address in use before it and the gap" $ do
+      let info = (txHeldPending spendSummary) {txInfoPastGap = [PastGap (legacyPath (Deriv :/ 1 :/ 30)) (Just (Deriv :/ 1 :/ 2)) 20, PastGap (segwitPath (Deriv :/ 0 :/ 25)) Nothing 20]}
+          written = eitherDecode (marshalJSON btc info) :: Either String Object
+      (KeyMap.lookup "pastgap" <$> written)
+        `shouldBe` Right
+          ( Just
+              ( toJSON
+                  [ object ["path" .= ("/1/30" :: Text), "type" .= ("bip44" :: Text), "after" .= ("/1/2" :: Text), "gap" .= (20 :: Int)],
+                    object ["path" .= ("/0/25" :: Text), "type" .= ("bip84" :: Text), "after" .= Null, "gap" .= (20 :: Int)]
+                  ]
+              )
+          )
+      unmarshalJSON btc (marshalJSON btc info) `shouldBe` Just info
+
     -- The network is that of the pool the transaction is shown for
     it "writes the network of a transaction among its keys" $ do
-      let info = TxInfo paymentSummary (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty
+      let info = TxInfo paymentSummary (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
       (KeyMap.lookup "network" <$> (eitherDecode (marshalJSON bch info) :: Either String Object)) `shouldBe` Right (Just "bch")
       (KeyMap.lookup "network" <$> (eitherDecode (marshalJSON btcTest4 info) :: Either String Object)) `shouldBe` Right (Just "btctest4")
 
     it "writes the types of the portfolio's addresses a transaction involves among its keys, both for one between a bip44 and a bip84 address" $ do
       let transfer = spendingStoreTx (fakeTxHash 3) (Store.BlockRef 800001 2) (fakeTxHash 1, 0) (externalAddr 0) [(segwitExternalAddr 0, 49000)]
-          info = TxInfo (storeSummary btc bothTypesPaths transfer) (OnChain (ChainStatus (fakeTxHash 3) (Store.BlockRef 800001 2) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty
+          info = TxInfo (storeSummary btc bothTypesPaths transfer) (OnChain (ChainStatus (fakeTxHash 3) (Store.BlockRef 800001 2) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
       (KeyMap.lookup "types" <$> (eitherDecode (marshalJSON btc info) :: Either String Object)) `shouldBe` Right (Just (toJSON ["bip44" :: Text, "bip84"]))
       unmarshalJSON btc (marshalJSON btc info) `shouldBe` Just info
 
     it "writes no type for a transaction that involves no address of the portfolio" $ do
-      let info = TxInfo (storeSummary btc Map.empty payment) (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty
+      let info = TxInfo (storeSummary btc Map.empty payment) (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
       (KeyMap.lookup "types" <$> (eitherDecode (marshalJSON btc info) :: Either String Object)) `shouldBe` Right (Just (toJSON ([] :: [Text])))
 
     it "writes an address of a bip84 account of the portfolio with its type, and reads it back" $ do
@@ -543,7 +559,7 @@ jsonSpec =
     it "writes the addresses another portfolio holds by address under otherportfolios, and reads them back" $ do
       let toPortfolio1 = spendSummary {summaryOtherOutputs = Map.fromList [(account1Addr, 40000)]}
           held = Map.fromList [(account1Addr, HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ 0 :/ 0)) "Savings")]
-          info = TxInfo toPortfolio1 (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 3 False [])) "" Map.empty held noTxTags Map.empty
+          info = TxInfo toPortfolio1 (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 3 False [])) "" Map.empty held noTxTags Map.empty []
           written = eitherDecode (marshalJSON btc info) :: Either String Object
           json :: String
           json = "{\"17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo\": {\"wallet\": 0, \"portfolio\": 1, \"path\": \"/0/0\", \"type\": \"bip44\", \"label\": \"Savings\"}}"
@@ -554,24 +570,24 @@ jsonSpec =
       unmarshalJSON btc (marshalJSON btc info) `shouldBe` Just info
 
     it "writes the label of a transaction among its other keys" $ do
-      let info = TxInfo paymentSummary (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "Salary" Map.empty Map.empty noTxTags Map.empty
+      let info = TxInfo paymentSummary (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "Salary" Map.empty Map.empty noTxTags Map.empty []
       (KeyMap.lookup "label" <$> (eitherDecode (marshalJSON btc info) :: Either String Object)) `shouldBe` Right (Just "Salary")
       unmarshalJSON btc (marshalJSON btc info) `shouldBe` Just info
 
     -- As hw wrote it before transactions had labels
     it "reads a transaction written without a label as one without a label" $ do
-      let info = TxInfo paymentSummary (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty
+      let info = TxInfo paymentSummary (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
       (unmarshalJSON btc . encode . Object . KeyMap.delete "label" <$> eitherDecode (marshalJSON btc info)) `shouldBe` Right (Just info)
 
     -- One the wallet does not hold, read from a file, has none
     it "writes no creation time for a transaction in preparation that has none as null" $ do
-      let info = TxInfo paymentSummary (Pending (PendingStatus (fakeTxHash 7) Nothing False False Nothing [])) "" Map.empty Map.empty noTxTags Map.empty
+      let info = TxInfo paymentSummary (Pending (PendingStatus (fakeTxHash 7) Nothing False False Nothing [])) "" Map.empty Map.empty noTxTags Map.empty []
       unmarshalJSON btc (marshalJSON btc info) `shouldBe` Just info
       (KeyMap.lookup "created" <$> (pendingOf =<< eitherDecode (marshalJSON btc info))) `shouldBe` Right (Just Null)
 
     -- As hw wrote it before it kept the time
     it "reads a transaction in preparation without its creation time" $ do
-      let info = TxInfo paymentSummary (Pending (PendingStatus (fakeTxHash 7) Nothing False False Nothing [])) "" Map.empty Map.empty noTxTags Map.empty
+      let info = TxInfo paymentSummary (Pending (PendingStatus (fakeTxHash 7) Nothing False False Nothing [])) "" Map.empty Map.empty noTxTags Map.empty []
       (unmarshalJSON btc . encode . Object . withoutCreated <$> eitherDecode (marshalJSON btc info)) `shouldBe` Right (Just info)
 
     -- A database made before the fee rate had a decimal holds the rate cut
@@ -1095,7 +1111,7 @@ listingSpec =
         _ <- record pool payment
         lift $ setTxLabel pool (fakeTxHash 1) "Salary"
         storedTxInfo pool (fakeTxHash 1)
-          `dbShouldBeE` Just (TxInfo paymentSummary (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 1 False [])) "Salary" Map.empty Map.empty noTxTags Map.empty)
+          `dbShouldBeE` Just (TxInfo paymentSummary (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 1 False [])) "Salary" Map.empty Map.empty noTxTags Map.empty [])
 
     it "gives no transaction the portfolio does not have" $
       inDatabaseE $ do
@@ -1681,8 +1697,8 @@ wholeHistorySpec =
       inDatabaseE $ do
         pool <- paidAndSpentAtRent
         wholeHistory pool
-          `dbShouldBeE` [ ListedTx (TxInfo spendFromRent (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty) (Just 9000),
-                          ListedTx (TxInfo paymentToRent (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty) (Just 50000)
+          `dbShouldBeE` [ ListedTx (TxInfo spendFromRent (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty []) (Just 9000),
+                          ListedTx (TxInfo paymentToRent (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []) (Just 50000)
                         ]
 
     it "gives each transaction the label the user gave it" $
@@ -1730,18 +1746,18 @@ historySpec =
         record pool spend `dbShouldBeE` True
         lift $ updateBest btc (fakeBlockHash 0) 800002 1700000000
         txsAfter pool Nothing Nothing
-          `dbShouldBeE` [ TxInfo spendFromRent (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty,
-                        TxInfo paymentToRent (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty
+          `dbShouldBeE` [ TxInfo spendFromRent (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty [],
+                        TxInfo paymentToRent (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
                       ]
         -- A reorganisation leaves the spending out: the payment stands
         lift $ markTxInfoDead pool 800002 (fakeTxHash 2)
         txsAfter pool Nothing Nothing
-          `dbShouldBeE` [ TxInfo spendFromRent (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 0 True [])) "" Map.empty Map.empty noTxTags Map.empty,
-                        TxInfo paymentToRent (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty
+          `dbShouldBeE` [ TxInfo spendFromRent (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 0 True [])) "" Map.empty Map.empty noTxTags Map.empty [],
+                        TxInfo paymentToRent (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
                       ]
         -- The spending is mined again, in the next block
         record pool (spendAt (Store.BlockRef 800002 4)) `dbShouldBeE` True
         txsAfter pool Nothing Nothing
-          `dbShouldBeE` [ TxInfo spendFromRent (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800002 4) (Just seenTime) 1 False [])) "" Map.empty Map.empty noTxTags Map.empty,
-                        TxInfo paymentToRent (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty
+          `dbShouldBeE` [ TxInfo spendFromRent (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800002 4) (Just seenTime) 1 False [])) "" Map.empty Map.empty noTxTags Map.empty [],
+                        TxInfo paymentToRent (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
                       ]

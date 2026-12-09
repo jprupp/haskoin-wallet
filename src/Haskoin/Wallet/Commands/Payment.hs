@@ -70,6 +70,7 @@ import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.BestBlock (BestBlock (..), getBest)
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.Contact (contactLabels)
+import Haskoin.Wallet.Database.PastGap (fillPastGap)
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
@@ -109,10 +110,16 @@ withLabel labelM tsd = tsd {txSignDataLabel = fromMaybe noLabel labelM}
 -- ('pendingSummary'), so that the answer shows the time it was created,
 -- as pendingtxs and show do from then on. The signing data alone has no
 -- time, and the answer started with "time unknown" before.
-storePrepared :: Pool -> Maybe Address -> [Tag] -> Maybe FilePath -> TxSignData -> ExceptT String (DB IO) TxInfo
-storePrepared pool changeBackM opened output tsd = do
+--
+-- It also says which of its outputs a recovery from the mnemonic would
+-- not find ('fillPastGap'), for the answer and for the view that send
+-- shows before the mnemonic. A payment takes the next change address,
+-- which a recovery finds, so this speaks of an address of the portfolio
+-- that the user pays far along a chain.
+storePrepared :: Config -> Pool -> Maybe Address -> [Tag] -> Maybe FilePath -> TxSignData -> ExceptT String (DB IO) TxInfo
+storePrepared cfg pool changeBackM opened output tsd = do
   pendingHash <- importPreparedTx pool changeBackM opened tsd
-  info <- pendingSummary =<< requirePendingTx pendingHash
+  info <- fillPastGap (configGap cfg) pool =<< pendingSummary =<< requirePendingTx pendingHash
   writeOutput (Just pool) pool.poolNetwork output info tsd
   return info
 
@@ -293,10 +300,10 @@ data Prepared = Prepared
 -- | Keep a transaction of the pool just prepared, as 'storePrepared' does,
 -- with the coins it leaves in the portfolio. The tags are those the
 -- payment named with --spend-from-tag ('storePrepared').
-keepPreparedLeaving :: Pool -> Maybe Address -> [Tag] -> Maybe FilePath -> TxSignData -> [(OutPoint, LeftReason)] -> ExceptT String (DB IO) Prepared
-keepPreparedLeaving pool changeBackM opened output tsd leftOut = do
+keepPreparedLeaving :: Config -> Pool -> Maybe Address -> [Tag] -> Maybe FilePath -> TxSignData -> [(OutPoint, LeftReason)] -> ExceptT String (DB IO) Prepared
+keepPreparedLeaving cfg pool changeBackM opened output tsd leftOut = do
   left <- leftCoinsOf pool opened leftOut
-  info <- storePrepared pool changeBackM opened output tsd
+  info <- storePrepared cfg pool changeBackM opened output tsd
   return (Prepared pool (nosigHash (txSignDataTx tsd)) info left)
 
 -- | A transaction just prepared, with the tags of --tag put on it. This is
@@ -349,9 +356,9 @@ preparedResponse prepared = do
 -- | Keep a transaction of the pool just prepared, as 'storePrepared' does,
 -- and answer with the coins it leaves in the portfolio, each as coins
 -- shows it, and why it stays
-preparedAnswer :: Pool -> Maybe Address -> Maybe FilePath -> TxSignData -> [(OutPoint, LeftReason)] -> ExceptT String (DB IO) Response
-preparedAnswer pool changeBackM output tsd leftOut =
-  preparedResponse =<< keepPreparedLeaving pool changeBackM [] output tsd leftOut
+preparedAnswer :: Config -> Pool -> Maybe Address -> Maybe FilePath -> TxSignData -> [(OutPoint, LeftReason)] -> ExceptT String (DB IO) Response
+preparedAnswer cfg pool changeBackM output tsd leftOut =
+  preparedResponse =<< keepPreparedLeaving cfg pool changeBackM [] output tsd leftOut
 
 -- | The pool a transaction is prepared from, with the addresses that coin
 -- control chose, read on its network. The pool is that of the active
@@ -690,7 +697,7 @@ preparePayment cfg storeOn choice opts = do
   confirmPaymentMixing cfg opts.yes unit pool opts.spendFromTags prepared.signData
   taggedPrepared opts.tags
     =<< changeTaggedPrepared opts.tagChange
-    =<< keepPreparedLeaving pool prepared.changeChosen opts.spendFromTags opts.output (withLabel opts.label prepared.signData) left
+    =<< keepPreparedLeaving cfg pool prepared.changeChosen opts.spendFromTags opts.output (withLabel opts.label prepared.signData) left
 
 -- | The refusal of a payment that the coins it may spend do not cover,
 -- with what it sends and what those coins hold. The user sees there what
@@ -863,7 +870,7 @@ prepareSendAll cfg storeOn choice opts = do
     buildSendAllSignData unit buildGen pool sent recipients feeByte lockTime
       `catchError` tellingHeldBack unit pool opts.minConf opts.spendFromTags (\failure -> failure == noCoinsToSend || isNotCovered failure)
   confirmPaymentMixing cfg opts.yes unit pool opts.spendFromTags tsd
-  taggedPrepared opts.tags =<< keepPreparedLeaving pool Nothing opts.spendFromTags opts.output (withLabel opts.label tsd) left
+  taggedPrepared opts.tags =<< keepPreparedLeaving cfg pool Nothing opts.spendFromTags opts.output (withLabel opts.label tsd) left
   where
     -- The spendable coins the transaction does not send
     notSent sent = filter (`notElem` sent)

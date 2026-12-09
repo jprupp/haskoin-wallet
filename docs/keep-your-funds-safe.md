@@ -40,6 +40,14 @@ This page is part of the [manual of `hw`](README.md).
   tampered with can show an address of the attacker, and the payer then pays
   the attacker. [Check an address](quick-start.md#check-an-address-before-you-give-it-out)
   with `show` on the offline computer before you give it out.
+- **The offline computer cannot tell where your change should go.** It
+  generates no address and never syncs, so it does not know which addresses
+  are in use. It refuses a file that names a path of no address, and an
+  output past the index 1000000 of a chain. Below that, it signs a file whose
+  change is further along the chain than a restored wallet looks. A computer
+  that syncs the portfolio warns of
+  [such an output](transaction-files.md#an-output-that-a-recovery-would-not-find). On the offline
+  computer, read the path of the `Change` line before you type the mnemonic.
 - **`hw` trusts what the server says about the chain.** It checks that the
   server answers about the addresses and transactions it asked about and no
   others, and that the counts agree. But it cannot detect a payment that the

@@ -988,9 +988,12 @@ by its nosigHash, in full or by its [short id](command-line.md#short-ids). `sign
 shows the transaction, as [`show`](addresses.md#hw-show) does. It then asks for the
 mnemonic and the passphrase of the wallet, or for the shares of its backup.
 Check what it shows before you type the mnemonic, and stop it with Ctrl-C if
-it is not the payment you mean. Once the transaction is signed, `signtx`
-prints the txid and the file it wrote. `signsweep` shows the transaction in
-the same way before it asks for the keys. A script can give the master private
+it is not the payment you mean. On a computer that syncs the portfolio, a
+`Warning` line names
+[an output that a recovery would not find](transaction-files.md#an-output-that-a-recovery-would-not-find).
+Once the transaction is signed, `signtx` prints the txid and the file it
+wrote. `signsweep` shows the transaction in the same way before it asks for
+the keys. A script can give the master private
 key of the wallet in place of the mnemonic and the passphrase: see
 [Scripts](scripts.md#scripts).
 

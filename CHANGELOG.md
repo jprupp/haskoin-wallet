@@ -435,8 +435,10 @@ changes:
 - **An index of 2^31 or more is refused.** Such an index wrapped around to a
   smaller one, and named another portfolio.
 - **A transaction file cannot hide funds.** `hw` refuses a key of an account
-  at any path but `/0/n` and `/1/n`. It refuses an output more than a
-  thousand addresses past the last one it knows.
+  at any path but `/0/n` and `/1/n`, and an output past the index 1000000 of
+  a chain. A computer that syncs the portfolio warns, before it signs or
+  sends, of an output that a wallet restored from the mnemonic would not
+  find.
 - **Text from a file cannot rewrite the screen.** Labels and other text are
   shown with their control characters written out, and the answers of
   `--json` write them as escapes.

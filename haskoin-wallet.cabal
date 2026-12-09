@@ -194,6 +194,7 @@ library
       Haskoin.Wallet.Database.Failure
       Haskoin.Wallet.Database.File
       Haskoin.Wallet.Database.Migration
+      Haskoin.Wallet.Database.PastGap
       Haskoin.Wallet.Database.PendingTx
       Haskoin.Wallet.Database.Portfolio
       Haskoin.Wallet.Database.RawTx
@@ -420,6 +421,7 @@ test-suite spec
       Haskoin.Wallet.Database.FileSpec
       Haskoin.Wallet.Database.Migration.TestUtils
       Haskoin.Wallet.Database.MigrationSpec
+      Haskoin.Wallet.Database.PastGapSpec
       Haskoin.Wallet.Database.PendingTxSpec
       Haskoin.Wallet.Database.PortfolioSpec
       Haskoin.Wallet.Database.TagSpec

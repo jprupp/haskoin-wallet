@@ -667,8 +667,8 @@ externalSummary =
 -- 00…07: one the wallet holds since 'seenTime', or one read from a file,
 -- which has no time
 txHeldPending, txOfFile :: TxSummary -> TxInfo
-txHeldPending summary = TxInfo summary (Pending (PendingStatus (fakeTxHash 7) Nothing False False (Just seenTime) [])) "" Map.empty Map.empty noTxTags Map.empty
-txOfFile summary = TxInfo summary (Pending (PendingStatus (fakeTxHash 7) Nothing False False Nothing [])) "" Map.empty Map.empty noTxTags Map.empty
+txHeldPending summary = TxInfo summary (Pending (PendingStatus (fakeTxHash 7) Nothing False False (Just seenTime) [])) "" Map.empty Map.empty noTxTags Map.empty []
+txOfFile summary = TxInfo summary (Pending (PendingStatus (fakeTxHash 7) Nothing False False Nothing [])) "" Map.empty Map.empty noTxTags Map.empty []
 
 -- | The tags of the tests: kyc and cold for addresses, rent for a
 -- payment made and salary for a payment received
@@ -687,7 +687,7 @@ spendFromRent = spendSummary {summaryMyInputs = Map.fromList [(externalAddr 0, M
 -- its block, its confirmations, whether it is dead, and its label
 txOnChain :: TxSummary -> Word8 -> Store.BlockRef -> Natural -> Bool -> Text -> TxInfo
 txOnChain summary txid block confirmations dead label =
-  TxInfo summary (OnChain (ChainStatus (fakeTxHash txid) block (Just seenTime) confirmations dead [])) label Map.empty Map.empty noTxTags Map.empty
+  TxInfo summary (OnChain (ChainStatus (fakeTxHash txid) block (Just seenTime) confirmations dead [])) label Map.empty Map.empty noTxTags Map.empty []
 
 -- | A payment to two addresses of another wallet from three coins: 50000,
 -- 30000 and 20000 at /0/0, /0/1 and /0/2 pay 60000 to
@@ -736,7 +736,7 @@ internalSummary =
 -- "Holidays" there
 paidToPortfolio1 :: TxInfo
 paidToPortfolio1 =
-  TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty (Map.fromList [(otherAddr 0, HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ 0 :/ 4)) "Holidays")]) noTxTags Map.empty
+  TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty (Map.fromList [(otherAddr 0, HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ 0 :/ 4)) "Holidays")]) noTxTags Map.empty []
 
 -- | The contact of the landlord: 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU, the
 -- address of another wallet that the spending of the shared story pays

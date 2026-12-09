@@ -44,6 +44,7 @@ import Haskoin.Wallet.Database.BestBlock (poolEverSynced)
 import Haskoin.Wallet.Database.ChangeChain (ChainRetagged (..), ChainStop (..))
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.Contact (contactAt)
+import Haskoin.Wallet.Database.PastGap (fillPastGap)
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
@@ -139,9 +140,11 @@ addressShown addr = do
 
 -- | The answer showing a transaction of a portfolio on a network. The
 -- portfolio may be another one than the active one, when the command
--- found it from the transaction.
-txAnswer :: Pool -> TxInfo -> ExceptT String (DB IO) Response
-txAnswer pool info = ResponseTx <$> poolPlace pool <*> pure info <*> activePortfolioRef
+-- found it from the transaction. A transaction in preparation says which
+-- of its outputs a recovery from the mnemonic would not find
+-- ('fillPastGap').
+txAnswer :: Config -> Pool -> TxInfo -> ExceptT String (DB IO) Response
+txAnswer cfg pool info = ResponseTx <$> poolPlace pool <*> fillPastGap (configGap cfg) pool info <*> activePortfolioRef
 
 -- | The portfolio of a place, with the active portfolio, as the view of a
 -- transaction names them: what signtx and broadcast show before they ask

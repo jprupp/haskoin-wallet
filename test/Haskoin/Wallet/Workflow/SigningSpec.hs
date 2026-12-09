@@ -32,6 +32,7 @@ import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import System.Posix.Files (setFileMode)
 import Test.Hspec
+import qualified Toml
 
 spec :: Spec
 spec = do
@@ -786,6 +787,21 @@ unsignedPayment =
 signedPayment :: TxSignData
 signedPayment = signedByWallet unsignedPayment
 
+-- | The coin of 'payment' paying 20000 to another wallet and 27740 of
+-- change to the bip44 account at \/1\/30, further than any wallet with the
+-- gap of 20 looks while no change address is in use: 2260 of fee
+changeAt30 :: TxSignData
+changeAt30 =
+  TxSignData tx [payment] [legacyPath (Deriv :/ 0 :/ 0)] [legacyPath farPath] (Just 10) Nothing [] noLabel
+  where
+    farPath = Deriv :/ 1 :/ 30 :: SoftPath
+    tx = spendingTx [(txHash payment, 0)] [(otherAddr 0, 20000), (keyAddress Bip44 (derivePubPath farPath testAccountPub), 27740)]
+
+-- | The warning of the full view of 'changeAt30' on a computer that
+-- synced the portfolio, its words on one line
+recoveryMisses30 :: Text.Text
+recoveryMisses30 = "Warning : A wallet restored from the mnemonic with a gap of 20 does not find bip44/1/30: no address of its chain is in use before it."
+
 -- | The files of signtx, signsweep and broadcast: what they refuse, and the
 -- --input file replaced by the signed transaction
 inputFileSpec :: Spec
@@ -1057,14 +1073,14 @@ inputFileSpec = do
         run `shouldNotSatisfy` askedMnemonic
 
     -- The change goes to the key of the account at /1/2000000000, as a
-    -- genuine record says: no scan of the account would find it there
-    it "refuses a file whose change lies far past every address of its chain, as show does, and writes no signed file" $
+    -- genuine record says: no wallet looks for funds there
+    it "refuses a file whose change lies beyond the index 1000000 of its chain, as show does, and writes no signed file" $
       withHome $ \home -> do
         newTestPortfolio home
         let farPath = Deriv :/ 1 :/ 2000000000 :: SoftPath
             farChange = keyAddress Bip44 (derivePubPath farPath testAccountPub)
             tx = spendingTx [(txHash payment, 0)] [(otherAddr 0, 20000), (farChange, 27740)]
-            refusal = "The path bip44/1/2000000000 of an output is over 1000 addresses past the last one of its chain that the wallet holds or the transaction spends from: no scan of the account would find what it pays there"
+            refusal = "The path bip44/1/2000000000 of an output is beyond the index 1000000, the furthest that hw pays along a chain of an account"
         writeTxFile (home </> "far.psbt") (TxSignData tx [payment] [legacyPath (Deriv :/ 0 :/ 0)] [legacyPath farPath] (Just 10) Nothing [] noLabel)
         review <- hw home ["show", home </> "far.psbt"] []
         review `shouldSatisfy` printed refusal
@@ -1072,6 +1088,59 @@ inputFileSpec = do
         run `shouldSatisfy` printed refusal
         run `shouldNotSatisfy` askedMnemonic
         doesFileExist (home </> "signed.psbt") `shouldReturn` False
+
+    -- The change of the file is at /1/30. The computer has synced the
+    -- portfolio, and no change address is in use: a recovery with the gap
+    -- of 20 asks about /1/0 to /1/19.
+    it "warns before the mnemonic of change that a recovery would not find, on a computer that synced the portfolio, and signs" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        writeTxFile (home </> "far.psbt") changeAt30
+        run <- hw home ["signtx", "--input", home </> "far.psbt", "--output", home </> "signed.psbt"] seedOnce
+        Text.unwords (Text.words (shownBeforeMnemonic run)) `shouldSatisfy` Text.isInfixOf recoveryMisses30
+        doesFileExist (home </> "signed.psbt") `shouldReturn` True
+
+    -- A signer generates no address and never syncs: it does not know
+    -- which addresses are in use
+    it "shows no such warning on a computer that never synced the portfolio, and signs" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        writeTxFile (home </> "far.psbt") changeAt30
+        run <- hw home ["signtx", "--input", home </> "far.psbt", "--output", home </> "signed.psbt"] seedOnce
+        run `shouldNotSatisfy` printed "Warning"
+        run `shouldNotSatisfy` printed "does not find"
+        doesFileExist (home </> "signed.psbt") `shouldReturn` True
+
+    it "show names the change of a file that a recovery would not find, in its view and under pastgap" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        writeTxFile (home </> "far.psbt") changeAt30
+        review <- hw home ["show", home </> "far.psbt"] []
+        Text.unwords (Text.words (runOut review)) `shouldSatisfy` Text.isInfixOf recoveryMisses30
+        shown <- txOf =<< answer home ["show", home </> "far.psbt"] []
+        txInfoPastGap shown `shouldBe` [PastGap (legacyPath (Deriv :/ 1 :/ 30)) Nothing 20]
+
+    it "show names it for the pending transaction that importtx kept, by its id" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        writeTxFile (home </> "far.psbt") changeAt30
+        imported <- txOf =<< answer home ["importtx", home </> "far.psbt"] []
+        txInfoPastGap imported `shouldBe` [PastGap (legacyPath (Deriv :/ 1 :/ 30)) Nothing 20]
+        nosig <- nosigOf imported
+        review <- hw home ["show", nosig] []
+        Text.unwords (Text.words (runOut review)) `shouldSatisfy` Text.isInfixOf recoveryMisses30
+
+    -- The portfolio hands out /0/1 to /0/4 with the gap of 20, then the
+    -- user lowers the gap to 3 and pays /0/4 from the coin at /0/0, the one
+    -- receiving address in use: a recovery with a gap of 3 asks about /0/1
+    -- to /0/3
+    it "preparetx warns of a payment to an address of the portfolio that the gap, once lowered, no longer reaches" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        forM_ [1 .. 4 :: Int] $ \_ -> receiveWith home []
+        setConfigKey home "gap" (Toml.Integer 3)
+        prepared <- txOf =<< answer home ["preparetx", fixedTo (externalAddr 4) "0.0002", "--fee-rate", "10"] []
+        txInfoPastGap prepared `shouldBe` [PastGap (legacyPath (Deriv :/ 0 :/ 4)) (Just (Deriv :/ 0 :/ 0)) 3]
 
     -- The input asks for the sighash ALL, 1. Another signer left it a
     -- signature that ends with 2, NONE, under the key of another wallet.

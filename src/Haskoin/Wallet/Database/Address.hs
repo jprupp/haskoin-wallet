@@ -462,12 +462,25 @@ afterLastUsed accId addrType = maybe 0 (fromIntegral . (+ 1)) <$> highestUsedInd
 
 -- | The highest index of the chain with transactions, if any
 highestUsedIndex :: (MonadUnliftIO m) => DBAccountId -> AddrType -> DB m (Maybe Int)
-highestUsedIndex accId addrType = do
+highestUsedIndex accId addrType = highestUsedWhere accId addrType (const (val True))
+
+-- | The highest index of the chain with transactions that is not past the
+-- index given, if any: the index itself when its address is in use, or
+-- else the last address in use before it
+highestUsedUpTo :: (MonadUnliftIO m) => DBAccountId -> AddrType -> Natural -> DB m (Maybe Natural)
+highestUsedUpTo accId addrType index =
+  fmap fromIntegral <$> highestUsedWhere accId addrType (\a -> a ^. DBAddressIndex <=. val (fromIntegral index))
+
+-- | The highest index with transactions among the addresses of the chain
+-- that the condition keeps, if any
+highestUsedWhere :: (MonadUnliftIO m) => DBAccountId -> AddrType -> (SqlExpr (Entity DBAddress) -> SqlExpr (E.Value Bool)) -> DB m (Maybe Int)
+highestUsedWhere accId addrType kept = do
   resM <- (flatMaybe <$>) . selectOne . from $ \a -> do
     where_ $
       a ^. DBAddressAccount ==. val accId
         &&. a ^. DBAddressInternal ==. val (isInternal addrType)
         &&. a ^. DBAddressBalanceTxs >. val 0
+        &&. kept a
     return $ max_ $ a ^. DBAddressIndex
   return $ fromIntegral <$> resM
 

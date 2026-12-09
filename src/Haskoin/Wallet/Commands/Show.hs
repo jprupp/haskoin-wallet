@@ -1,3 +1,4 @@
+{-# LANGUAGE TupleSections #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -34,6 +35,7 @@ import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.File (databaseHeaderLength, databaseShown, startsDatabase)
+import Haskoin.Wallet.Database.PastGap (fillPastGap)
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo
@@ -228,7 +230,7 @@ shownTxFile cfg target file bytes = do
     Just pool -> do
       keys <- lift $ poolKeys pool
       info <- liftEither (parseTxFile pool.poolNetwork keys txFile {txFileData = completed})
-      txAnswer pool =<< lift (fillAddresses pool info)
+      txAnswer cfg pool =<< lift (fillAddresses pool info)
     Nothing -> do
       let net = commandNetwork cfg named
       ResponseOutsideTx net <$> (lift . fillContacts net =<< liftEither (parseOutsideTxSignData net tsd))
@@ -268,11 +270,13 @@ shownTxs :: Config -> Target -> HashRef -> ExceptT String (DB IO) Response
 shownTxs cfg target named = do
   hash <- walletTxHashOf named
   views <- shownViews cfg named =<< transactionViews hash
-  let kept =
-        [ (place, info)
-          | (pool, place, info) <- views,
-            maybe True (== pool.poolNetwork) target.network
-        ]
+  -- A pending transaction says what a recovery would miss of it
+  kept <-
+    sequence
+      [ (place,) <$> fillPastGap (configGap cfg) pool info
+        | (pool, place, info) <- views,
+          maybe True (== pool.poolNetwork) target.network
+      ]
   when (null kept) $
     throwError $
       "The transaction "

@@ -22,7 +22,9 @@ Reading, signing and sending a transaction file (`show FILE`, `signtx
   pays first, the active one among several, the test networks.
 - Its refusals: a hidden network, several portfolios, "The transaction
   involves an account of another network" (a portfolio on another network
-  than the one named), an output path too far (`checkOutputReach`).
+  than the one named), an output past the index 1000000 of a chain
+  (`checkOutputReach` in `Tx/Signing.hs`: a fixed limit, which reads no
+  database, the same for the signers and for `checkedForPool`).
 - `importtx` generates the addresses its file pays, with a limit of its own:
   see "The change address" in `claude-notes/payments.md`.
 - No portfolio: the transaction is from outside the wallet

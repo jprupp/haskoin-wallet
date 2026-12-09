@@ -39,7 +39,7 @@ import Haskoin.Wallet.Commands.ShortId (pendingTxNamed)
 import Haskoin.Wallet.Commands.TxFile (TxFileRead (..), fileNetwork, heldTxRead, notInWallet, poolFileAccounts, readTxFileIn)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
-import Haskoin.Wallet.Database.Account
+import Haskoin.Wallet.Database.PastGap (fillPastGap)
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo
@@ -48,7 +48,8 @@ import Haskoin.Wallet.Keys
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Tx.PsbtFile (signedPsbt, signerChecks, txFilePsbt)
 import Haskoin.Wallet.Tx.SignData
-import Haskoin.Wallet.Tx.Signing (SpentCoin, outsideInputs, outsideUnsigned, heldPoolOf, labelledTxFile, labelsFromFile, parseOutsideTxSignData, parseTxSignData, signHeldWalletTx)
+import Haskoin.Wallet.Tx.Signing (SpentCoin, outsideInputs, outsideUnsigned, labelledTxFile, labelsFromFile, parseOutsideTxSignData, parseTxSignData)
+import qualified Haskoin.Wallet.Tx.Signing as Signing
 import Haskoin.Wallet.Util
 
 -- | The file a signed transaction is written to, besides the wallet that
@@ -205,7 +206,9 @@ showToSign cfg choice signing net poolM txFile = do
             Just held | held.pendingTxPool == pool -> filled {txInfoStatus = heldStatus held filled.txInfoStatus}
             _ -> filled
       seen <- seenFromPlace =<< poolPlace pool
-      return (info, Just seen)
+      -- With what a recovery would miss of it, which the user reads
+      -- before the secret
+      (,Just seen) <$> fillPastGap (configGap cfg) pool info
     Nothing -> (,Nothing) <$> (lift . fillContacts net =<< liftEither (parseOutsideTxSignData net tsd))
   naming <- lift walletNaming
   doc <- liftIO $ txAnswerDoc naming net seenM choice info
@@ -255,7 +258,7 @@ cmdSignTx :: Config -> UnitChoice -> Signing -> IO Response
 cmdSignTx cfg choice signing =
   runDBResponse cfg $ do
     (pool, signed) <- signWalletTx cfg signing $ \pool -> showToSign cfg choice signing pool.poolNetwork (Just pool)
-    txAnswer pool signed
+    txAnswer cfg pool signed
 
 -- | Sign a transaction of a portfolio with the keys of its mnemonic, or of
 -- the shares of its backup, and keep it signed ('keepSigned'): all that
@@ -285,12 +288,11 @@ signWalletTx cfg signing showFirst = do
   signedFile <- signedFileOf signing
   let net = pool.poolNetwork
   portfolio <- getPortfolio pool.poolPortfolio
-  accounts <- lift $ poolAccounts pool
   showFirst pool txFile
   keysOfPool <- lift $ poolKeys pool
   (seed, keys) <- askSigningKeys terminal (portfolioText portfolio) net (portfolioIndex portfolio.portfolioRow) keysOfPool
   -- The signed data names the seed, for the derivation records of its
   -- file
   let named = (txFileData txFile) {txSignDataFingerprint = Just (seedFingerprint seed)}
-  (signed, info) <- liftEither $ signHeldWalletTx net (heldPoolOf (snd <$> accounts)) named keys
+  (signed, info) <- liftEither $ Signing.signWalletTx net named keys
   (pool,) <$> keepSigned signing signedFile pool file signed info

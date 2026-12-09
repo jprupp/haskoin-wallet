@@ -28,11 +28,11 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Tx.Dust (DustReport (..), dustQuestion, isDustCoin)
 import Haskoin.Wallet.Tx.Recipient (Share (..))
-import Haskoin.Wallet.Keys (AccountKind (..), PoolPath, legacyPath)
+import Haskoin.Wallet.Keys (AccountKind (..), PoolPath, keyAddress, legacyPath)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Database.TxInfo (MyOutputs (..), TxInfo (..), TxSummary (..), TxType (..))
 import Haskoin.Wallet.Tx.SignData
-import Haskoin.Wallet.Tx.Signing (noneHeld, parseTxSignData)
+import Haskoin.Wallet.Tx.Signing (parseTxSignData)
 import Haskoin.Wallet.Tx.Sweep
 import Haskoin.Wallet.TxVectors
 import System.Random (mkStdGen)
@@ -60,7 +60,7 @@ sweepSigner v = do
   accountKey <- prefixError "account" $ accountSigningKey v.vecNetwork v.vecAccount
   keys <- prefixError "sweep key" $ mapM (vectorKey v.vecNetwork) specs
   let accountPub = deriveXPubKey accountKey
-  return $ signTxWithKeys v.vecNetwork v.vecSignData [(accountSpecKind v.vecAccount, accountPub)] noneHeld keys
+  return $ signTxWithKeys v.vecNetwork v.vecSignData [(accountSpecKind v.vecAccount, accountPub)] keys
 
 {- Key addresses -}
 
@@ -212,14 +212,22 @@ sweepBuilderSpec =
       tsd.txSignDataInputPaths `shouldBe` []
     it "builds a transaction the sweep signer accepts" $ do
       tsd <- expectRight $ build destinations
-      (signed, info) <- expectRight $ signTxWithKeys btc tsd [(Bip44, accountPub)] noneHeld [sweptKey]
+      (signed, info) <- expectRight $ signTxWithKeys btc tsd [(Bip44, accountPub)] [sweptKey]
       isSigned signed.txSignDataTx `shouldBe` True
       -- The wallet receives one of the two outputs, and spends no coin
       info.txInfoSummary.summaryType `shouldBe` TxIncoming
       info.txInfoSummary.summaryAmount `shouldBe` 746425
+    -- The first coin of the swept key, 100000, pays 90000 to the key of
+    -- the account at /0/2000000000, where no wallet looks
+    it "refuses to sign a sweep that pays the wallet beyond the index 1000000 of a chain" $ do
+      let farPath = Deriv :/ 0 :/ 2000000000 :: SoftPath
+          farAddr = keyAddress Bip44 (derivePubPath farPath accountPub)
+          tsd = TxSignData (spendingTx [(txHash keyFunding, 0)] [(farAddr, 90000)]) [keyFunding] [] [legacyPath farPath] (Just 10) Nothing [] noLabel
+      signTxWithKeys btc tsd [(Bip44, accountPub)] [sweptKey]
+        `shouldBe` Left "The path bip44/0/2000000000 of an output is beyond the index 1000000, the furthest that hw pays along a chain of an account"
     it "estimates the size of the signed transaction part by part, every signature counted as 72 bytes" $ do
       tsd <- expectRight $ build destinations
-      (signed, _) <- expectRight $ signTxWithKeys btc tsd [(Bip44, accountPub)] noneHeld [sweptKey]
+      (signed, _) <- expectRight $ signTxWithKeys btc tsd [(Bip44, accountPub)] [sweptKey]
       let tx = signed.txSignDataTx
           legacy = tx {witness = []}
       -- The estimate is 659 bytes outside the witnesses and 221 of
@@ -242,7 +250,7 @@ sweepBuilderSpec =
     -- wallet's too; the fee is the 7150 of the 715 virtual bytes
     it "is signed without an account when it is outside the wallet, every input and output another wallet's" $ do
       tsd <- expectRight $ build destinations
-      (signed, info) <- expectRight $ signTxWithKeys btc tsd [] noneHeld [sweptKey]
+      (signed, info) <- expectRight $ signTxWithKeys btc tsd [] [sweptKey]
       isSigned signed.txSignDataTx `shouldBe` True
       info.txInfoSummary.summaryFee `shouldBe` 7150
       (Map.null info.txInfoSummary.summaryMyInputs, Map.null info.txInfoSummary.summaryMyOutputs) `shouldBe` (True, True)
@@ -275,7 +283,7 @@ sweepBuilderSpec =
       tsd <- expectRight $ build [(otherAddr 0, Remainder), (taprootAddr, Remainder)]
       ((.value) <$> tsd.txSignDataTx.outputs) `shouldBe` [746380, 746380]
       tsd.txSignDataOutputPaths `shouldBe` []
-      (_, info) <- expectRight $ signTxWithKeys btc tsd [(Bip44, accountPub)] noneHeld [sweptKey]
+      (_, info) <- expectRight $ signTxWithKeys btc tsd [(Bip44, accountPub)] [sweptKey]
       info.txInfoSummary.summaryFee `shouldBe` 7240
       Map.toList info.txInfoSummary.summaryOtherOutputs `shouldBe` [(otherAddr 0, 746380), (taprootAddr, 746380)]
       -- A sweep has no change: nothing of the fee is change
@@ -287,7 +295,7 @@ sweepBuilderSpec =
       let paying = found {destinationPaths = Map.fromList [(segwitExternalAddr 0, segwitPath (Deriv :/ 0 :/ 0))]}
       tsd <- expectRight $ buildSweepSignData btc UnitSatoshi seed paying [(segwitExternalAddr 0, Remainder)] 10 800002
       tsd.txSignDataOutputPaths `shouldBe` [segwitPath (Deriv :/ 0 :/ 0)]
-      (_, info) <- expectRight $ signTxWithKeys btc tsd testPoolPubKeys noneHeld [sweptKey]
+      (_, info) <- expectRight $ signTxWithKeys btc tsd testPoolPubKeys [sweptKey]
       info.txInfoSummary.summaryMyOutputs `shouldBe` Map.fromList [(segwitExternalAddr 0, MyOutputs 1493220 (segwitPath (Deriv :/ 0 :/ 0)) "")]
     -- The same 715 virtual bytes and fee of 7150: 1500000 - 500000 - 7150 = 992850
     it "pays a destination its fixed amount, the fee paid by the destination without one" $ do
@@ -324,7 +332,7 @@ sweepBuilderSpec =
     -- 7790 / 712 = 10.94
     it "pays no less than the rate asked once signed, when it was prepared without the keys" $ do
       tsd <- expectRight $ buildWithoutKeys destinations
-      (_, info) <- expectRight $ signTxWithKeys btc tsd [(Bip44, accountPub)] noneHeld [sweptKey]
+      (_, info) <- expectRight $ signTxWithKeys btc tsd [(Bip44, accountPub)] [sweptKey]
       (info.txInfoSummary.summarySize, info.txInfoSummary.summaryFee, feeRateText info.txInfoSummary) `shouldBe` (712, 7790, "10.9")
     -- The coin of 100000 at the address of the compressed public key of
     -- the swept key, alone, to one P2PKH output: 10 + 148 + 34 = 192
@@ -367,14 +375,14 @@ sweepBuilderSpec =
       -- The later coin of 500000 is swept in full
       let tx = spendingTx [(txHash laterFunding, 0)] [(otherAddr 0, 500000)]
           unsigned = TxSignData tx [laterFunding] [] [] Nothing Nothing [] noLabel
-      signTxWithKeys btc unsigned [] noneHeld [sweptKey] `shouldBe` Left "The transaction pays no fee"
+      signTxWithKeys btc unsigned [] [sweptKey] `shouldBe` Left "The transaction pays no fee"
     -- The coin is paid to the swept key's public key itself. haskoin-core
     -- gives such a coin no address, since the P2PKH address of the key
     -- would mislead, and hw names a coin by its address.
     it "refuses to sign a sweep of a coin paid to a public key itself (P2PK), which has no address" $ do
       let tx = spendingTx [(txHash p2pkFunding, 0)] [(otherAddr 0, 98420)]
           unsigned = TxSignData tx [p2pkFunding] [] [] (Just 10) Nothing [] noLabel
-      signTxWithKeys btc unsigned [] noneHeld [sweptKey] `shouldBe` Left "There are non-standard inputs in the transaction"
+      signTxWithKeys btc unsigned [] [sweptKey] `shouldBe` Left "There are non-standard inputs in the transaction"
     -- A SegWit coin is spent with a compressed public key: a block may
     -- hold a spend with the other encoding, but nodes do not relay one.
     -- The coin here pays the hash of the swept key's uncompressed public
@@ -383,7 +391,7 @@ sweepBuilderSpec =
     it "refuses to sign a SegWit coin of the uncompressed public key of a key given, which nodes would not relay" $ do
       let tx = spendingTx [(txHash uncompressedWitnessFunding, 0)] [(otherAddr 0, 98000)]
           unsigned = TxSignData tx [uncompressedWitnessFunding] [] [] (Just 10) Nothing [] noLabel
-      signTxWithKeys btc unsigned [] noneHeld [sweptKey]
+      signTxWithKeys btc unsigned [] [sweptKey]
         `shouldBe` Left "The coin of input 0 (bc1qmtz9cyhf5zqaehgsd3apj2p9692zunjr89xa83) is a SegWit coin of an uncompressed public key: nodes do not relay a spend of it"
   where
     seed = mkStdGen 0
@@ -759,7 +767,7 @@ sweepIntoWalletSpec =
         -- signsweep by nosigHash, with the outside key only
         held <- requirePendingTx pendingHash
         liftIO $ held.pendingTxOnline `shouldBe` False
-        (signed, info) <- liftEither $ signTxWithKeys btc held.pendingTxData [(Bip44, accountPub)] noneHeld [sweptKey]
+        (signed, info) <- liftEither $ signTxWithKeys btc held.pendingTxData [(Bip44, accountPub)] [sweptKey]
         importPendingTx pool signed `dbShouldBeE` pendingHash
         ((pendingFlags <$>) <$> pendingTxsAfter pool Nothing Nothing)
           `dbShouldBeE` [Just ((pendingHash, True, False, False))]

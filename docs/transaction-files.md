@@ -114,18 +114,76 @@ an account at any other path. An output at such a path would belong to the
 account, but the wallet would never see it, since `hw` scans those two chains
 only.
 
-`hw` also refuses an output that is too far along a chain of an account. The
-limit is a thousand addresses past the last address of that chain that the
-wallet holds, or that the transaction spends from. No scan of `hw` or of
-another wallet looks that far, so a file could hide the change there, at
-`/1/2000000000` for instance.
+`hw` also refuses an output further than the index 1000000 of a chain of an
+account, at `/1/2000000000` for instance. It says `The path
+bip44/1/2000000000 of an output is beyond the index 1000000, the furthest
+that hw pays along a chain of an account`. No wallet has a million addresses
+on a chain, so this limit refuses no genuine file.
 
-This limit can refuse a genuine file on an offline computer. A wallet that
-never gives out an address holds none, so the limit counts from the coins
-that the payment spends. When the wallet has used more than a thousand change
-addresses, and the payment spends no coin near its change, `hw` refuses the
-file. Prepare the payment again, and add a recent change coin to its coins
-with `--coin`.
+The limit is a fixed number because an offline computer has nothing to count
+from. It generates no address and it never syncs, so it does not know which
+addresses of the wallet are in use. The coins that a file spends are no
+measure either: anybody who has the public key of the account can pay a coin
+to any address of it, for the file to spend.
+
+## An output that a recovery would not find
+
+A wallet restored from the mnemonic looks along each chain of an account, and
+stops after 20 addresses in a row that have no transaction. This is the gap
+of [BIP44], and the key `gap` of the
+[configuration file](configuration.md#configuration) sets it. A file can name any index for
+its change. Change past the gap is under a key of your wallet, but a restored
+wallet does not show it.
+
+A computer that has synced the portfolio knows which addresses are in use.
+There, the full view of a transaction that is not sent yet has a `Warning`
+line for each such output:
+
+```console
+$ hw show payment.psbt
+from a file        Outgoing     -0.00022260 btc  not signed, 10 sat/vB
+  Portfolio: portfolio0
+  Network  : btc
+  Types    : bip44
+  NoSigHash: 6397211649251b98a4c588c59dd95b425a805feabb32da028bfca0d125c8f0d4
+  Short id : 63972116
+  Warning  : A wallet restored from the mnemonic with a gap of 20 does not find
+             bip44/1/30: no address of its chain is in use before it.
+  Fee      : 0.00002260 btc, 10 sat/vB
+  From     : 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  0.00050000 btc  bip44/0/0
+  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00020000 btc
+  Change   : 1FvxFVrn5AQdyUUbZKVBKqHtD6cfaGNx5r  0.00027740 btc  bip44/1/30
+```
+
+When an address of the chain is in use before the output, the line names it:
+`it is 28 addresses past bip44/1/2, the last address in use before it`. An
+address is in use when it has a transaction. An address that a pending
+transaction of the portfolio pays counts too, and so does one that the same
+transaction pays, when a restored wallet reaches it. The gap is the one of
+the configuration file.
+
+Every command that shows a transaction in full before it is sent has the
+line: `show`, `signtx`, `signsweep`, `importtx` and `broadcast`, and the
+commands that prepare a payment. `signtx` shows it before it asks for the
+mnemonic. The line is a warning, and the command goes on: you may pay an
+address far along a chain for a reason. The listing of `pendingtxs` does not
+have it. With `--json`, the outputs are under `pastgap`, each with its `path`
+and `type`, the path of the last address in use before it under `after`, or
+`null`, and the `gap`.
+
+A payment that `hw` prepares takes the next change address, which a restored
+wallet finds. So the line means that another program wrote the file, that
+you pay an address of yours far along its chain, or that the `gap` is now
+smaller than when the address was given out. When funds are at such an
+address, raise `gap` for one sync, up to 1000: `sync` then looks that far.
+
+**The offline computer shows no such line.** It never syncs, so it cannot
+tell change at `/1/30` of a wallet that used 25 change addresses from change
+at `/1/30` of a new wallet. It shows the path of each address of the wallet,
+on the `Change` line for instance. An index far greater than the number of
+payments you made is the sign of a wrong file. To see the line, read the file
+with `show` on a computer that syncs the portfolio.
 
 [BIP 174]: https://github.com/bitcoin/bips/blob/master/bip-0174.mediawiki
+[BIP44]: https://github.com/bitcoin/bips/blob/master/bip-0044.mediawiki
 [BIP 370]: https://github.com/bitcoin/bips/blob/master/bip-0370.mediawiki

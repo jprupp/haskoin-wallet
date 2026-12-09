@@ -13,6 +13,9 @@ the scan of `sync` and `recover` looks for used addresses.
   the chain has from the last used one (`ChainState`), then the gap past the
   last used address found, each address once. A chain of a seed with no
   account, as `recover` scans, is `newChain`.
+- What a recovery would miss of a transaction not sent yet: `beyondGap` of
+  `Database/PastGap.hs` walks a chain as the scan does. See "A transaction
+  that is not sent yet" in `claude-notes/transaction-view.md`.
 
 ## Tests
 

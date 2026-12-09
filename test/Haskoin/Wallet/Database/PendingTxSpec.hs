@@ -41,7 +41,7 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.RawTx
 import Haskoin.Wallet.Database.Tag (setTagLocksCoins, tagAddress)
 import Haskoin.Wallet.Store
-import Haskoin.Wallet.Keys (AccountKind (..), legacyPath)
+import Haskoin.Wallet.Keys (AccountKind (..), keyAddress, legacyPath)
 import Haskoin.Wallet.ShortId (shortIdOf)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.Building (ChangeTo (..), CoinControl (..), PreparedPayment (..), buildTxSignData)
@@ -68,16 +68,16 @@ spec = do
   poolOfTxSpec
 
 -- | Nothing before sending: the transaction goes on, as with broadcast --yes
-withoutAsking :: (Monad m) => Network -> Maybe Place -> TxInfo -> ExceptT String m (String -> String)
+withoutAsking :: (Monad m) => Network -> Maybe (Pool, Place) -> TxInfo -> ExceptT String m (String -> String)
 withoutAsking _ _ _ = return id
 
 -- | A step before sending that refuses, as the user who answers no
-refusing :: (Monad m) => Network -> Maybe Place -> TxInfo -> ExceptT String m (String -> String)
+refusing :: (Monad m) => Network -> Maybe (Pool, Place) -> TxInfo -> ExceptT String m (String -> String)
 refusing _ _ _ = throwError "The transaction was not sent"
 
 -- | A step before sending that notes the network and the flags of the
 -- transaction it is given, then lets it go
-noting :: (MonadIO m) => IORef [(String, Maybe (TxHash, Bool, Bool, Bool))] -> Network -> Maybe Place -> TxInfo -> ExceptT String m (String -> String)
+noting :: (MonadIO m) => IORef [(String, Maybe (TxHash, Bool, Bool, Bool))] -> Network -> Maybe (Pool, Place) -> TxInfo -> ExceptT String m (String -> String)
 noting seen net _ info = id <$ liftIO (modifyIORef seen (<> [(net.name, pendingFlags info)]))
 
 -- | A store that knows the transaction of the signing data, in its mempool
@@ -312,6 +312,18 @@ importingSpec :: Spec
 importingSpec =
   describe "Importing a pending transaction" $ do
     let cfg = def :: Config
+    -- The coin of 20000 pays 8000 to another wallet and 11774 of change
+    -- to the key of the account at /1/2000000000, where no wallet looks
+    it "refuses a transaction whose change lies beyond the index 1000000 of its chain" $
+      inDatabaseE $ do
+        (accId, _) <- testNewAcc
+        fundAccount cfg accId
+        let farPath = Deriv :/ 1 :/ 2000000000 :: SoftPath
+            farAddr = keyAddress Bip44 (derivePubPath farPath testAccountPub)
+            tx = spendingTx [(txHash funding, 0)] [(otherAddr 0, 8000), (farAddr, 11774)]
+        lift $
+          dbShouldFailWith "The path bip44/1/2000000000 of an output is beyond the index 1000000, the furthest that hw pays along a chain of an account" $
+            importTo accId (TxSignData tx [funding] [legacyPath (Deriv :/ 0 :/ 0)] [legacyPath farPath] Nothing Nothing [] noLabel)
     it "locks the coins it spends and leaves the others free" $
       inDatabaseE $ do
         (accId, _) <- testNewAcc

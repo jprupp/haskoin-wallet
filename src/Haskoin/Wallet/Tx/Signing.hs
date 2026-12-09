@@ -22,8 +22,7 @@
 --    coin once, that the input and output paths are of the two chains of
 --    an account, \/0\/n and \/1\/n, and derive exactly the portfolio's
 --    addresses in the transaction, and computes the fee and the amount;
--- 3. checks that no output path lies more than 'scanLimit' past what the
---    wallet holds of its chain or an input spends from
+-- 3. checks that no output path lies beyond 'furthestIndex' of its chain
 --    ('checkOutputReach'), as the reader of a file does once it knows the
 --    portfolio;
 -- 4. signs every input of the portfolio, which must be a coin of the kind
@@ -43,11 +42,7 @@
 -- 'parseTxFile' reads a file with them, 'labelsFromFile' puts them on a
 -- t'TxInfo', and 'labelledTxFile' writes them from one.
 module Haskoin.Wallet.Tx.Signing
-  ( HeldChains (..),
-    HeldPool,
-    noneHeld,
-    heldChainsOf,
-    heldPoolOf,
+  ( furthestIndex,
     checkOutputReach,
     parseTxSignData,
     parseOutsideTxSignData,
@@ -55,7 +50,6 @@ module Haskoin.Wallet.Tx.Signing
     labelsFromFile,
     labelledTxFile,
     signWalletTx,
-    signHeldWalletTx,
     signInputs,
     outsideInputs,
     outsideUnsigned,
@@ -96,9 +90,6 @@ import Haskoin.Wallet.Database.TxInfo
     txType,
   )
 import Haskoin.Wallet.CashTokens (holdsTokens, tokensRefusal)
-import Haskoin.Wallet.Database (DBAccount (..))
-import Haskoin.Wallet.Database.Address (scanLimit)
-import Haskoin.Wallet.Database.Account (accountKind)
 import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), isChainPath, keyAddress, kindCoinName, kindName, poolPathText, spendsScript)
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Size (accountOutputKind, accountOutputSize, inputKind, inputVirtualSize, outputDustLimit, scriptOutputKind, signedTxSize, txSize)
@@ -106,37 +97,6 @@ import Haskoin.Wallet.Util (addrToString, safeSubtract)
 import Numeric.Natural (Natural)
 
 {- Entry points -}
-
--- | How many addresses of each chain of the account the wallet has
--- generated: a path of an output of the account must lie within
--- 'scanLimit' of them, or of the furthest input of its chain. An address
--- further away is past any gap a wallet scans, so no sync, recovery or
--- other wallet of the seed would find the coins paid there: a file could
--- send the change to \/1\/2000000000 and strand it.
-data HeldChains = HeldChains
-  { -- | The receiving addresses generated, \/0\/0 to \/0\/(n - 1)
-    heldReceiving :: !Natural,
-    -- | The change addresses generated, \/1\/0 to \/1\/(n - 1)
-    heldChange :: !Natural
-  }
-  deriving (Eq, Show)
-
--- | The addresses the wallet has generated of each account of a pool, by
--- the kind of the account. An account that is not listed holds none.
-type HeldPool = Map AccountKind HeldChains
-
--- | No address of any account, as on an offline signer that never
--- generates one
-noneHeld :: HeldPool
-noneHeld = Map.empty
-
--- | The addresses the wallet holds of the account of the row
-heldChainsOf :: DBAccount -> HeldChains
-heldChainsOf acc = HeldChains (fromIntegral (dBAccountExternal acc)) (fromIntegral (dBAccountInternal acc))
-
--- | The addresses the wallet holds of the accounts of a pool
-heldPoolOf :: [DBAccount] -> HeldPool
-heldPoolOf accounts = Map.fromList [(accountKind acc, heldChainsOf acc) | acc <- accounts]
 
 -- | The transaction of the signing data as a pool sees it, given the kind
 -- and the public key of each of its accounts: its summary, and its status
@@ -153,7 +113,7 @@ parseTxSignData net accounts tsd = do
       txid = if isSigned tx then Just (txHash tx) else Nothing
   -- What only the database knows, the wallet's own state, is filled in
   -- for a transaction it holds
-  return $ TxInfo summary (Pending (PendingStatus (nosigHash tx) txid False False Nothing tsd.txSignDataReplaces)) tsd.txSignDataLabel Map.empty Map.empty noTxTags Map.empty
+  return $ TxInfo summary (Pending (PendingStatus (nosigHash tx) txid False False Nothing tsd.txSignDataReplaces)) tsd.txSignDataLabel Map.empty Map.empty noTxTags Map.empty []
 
 -- | The transaction of signing data that involves no portfolio of the
 -- wallet, as a sweep between outside addresses: its summary, as
@@ -205,32 +165,21 @@ verifySignedTx net tsd = do
   verifyInputs net tsd.txSignDataTx coins
 
 -- | Sign a transaction of a pool with the private keys of its accounts,
--- each with its kind, the wallet holding no address of them
--- ('signHeldWalletTx')
+-- each with its kind. One call signs the inputs of every account, so a
+-- payment that spends BIP44 and BIP84 coins together is signed at once.
+-- An output path beyond 'furthestIndex' is refused first
+-- ('checkOutputReach').
 signWalletTx ::
   Network ->
   TxSignData ->
   [(AccountKind, XPrvKey)] ->
   Either String (TxSignData, TxInfo)
-signWalletTx net = signHeldWalletTx net noneHeld
-
--- | Sign a transaction of a pool with the private keys of its accounts,
--- each with its kind, the wallet holding the given addresses of them: an
--- output path too far past them is refused ('checkOutputReach'). One
--- call signs the inputs of every account, so a payment that spends BIP44
--- and BIP84 coins together is signed at once.
-signHeldWalletTx ::
-  Network ->
-  HeldPool ->
-  TxSignData ->
-  [(AccountKind, XPrvKey)] ->
-  Either String (TxSignData, TxInfo)
-signHeldWalletTx net held tsd accountKeys = do
+signWalletTx net tsd accountKeys = do
   when (isSigned tsd.txSignDataTx) $ Left "The transaction is already signed"
   let accountPubs = [(kind, deriveXPubKey key) | (kind, key) <- accountKeys]
   coins <- spentCoins net tsd
   summary <- summarize net accountPubs tsd coins
-  checkOutputReach held tsd
+  checkOutputReach tsd
   -- The builder refuses a fee rate of zero; the signer checks the fee itself
   when (summary.summaryFee == 0) $ Left "The transaction pays no fee"
   signedTx <- signInputs net accountKeys summary.summaryMyInputs tsd.txSignDataTx coins
@@ -420,41 +369,49 @@ summarize net accounts tsd coins = do
       Just accountPub -> Right (keyAddress path.pathKind (derivePubPath path.pathInAccount accountPub), path)
       Nothing -> Left ("The path " <> cs (poolPathText path) <> " is of a " <> cs (kindName path.pathKind) <> " account, which the portfolio does not have on " <> net.name)
 
--- | Refuse an output path of an account more than 'scanLimit' addresses
--- past the last address of its chain that the wallet holds or that an
--- input spends from: at \/1\/n, n must be below the change addresses held,
--- or one past the highest input at \/1\/m of the same account, plus
--- 'scanLimit', whichever is further. Each account of the pool has chains
--- of its own, so a path is measured against the chain of its kind. A
--- path not of the chains is refused apart ('isChainPath'). An input
--- spends a coin, so its address is in use, however far it lies: it is
--- not refused.
-checkOutputReach :: HeldPool -> TxSignData -> Either String ()
-checkOutputReach held tsd =
-  forM_ outputPaths $ \path -> forM_ (chainIndex path) $ \(chain, index) ->
-    unless (fromIntegral index < reach path.pathKind chain + scanLimit) $ Left (farPath path)
-  where
-    inputPaths = tsd.txSignDataInputPaths
-    outputPaths = tsd.txSignDataOutputPaths
-    -- One past the last address of the chain known to be the account's
-    reach kind chain = maximum $ held' kind chain : [fromIntegral i + 1 | input <- inputPaths, input.pathKind == kind, Just (c, i) <- [chainIndex input], c == chain]
-    held' kind chain = case Map.lookup kind held of
-      Nothing -> 0
-      Just chains -> if chain == 0 then chains.heldReceiving else chains.heldChange
-    chainIndex :: PoolPath -> Maybe (KeyIndex, KeyIndex)
-    chainIndex path = case pathToList path.pathInAccount of
-      [chain, index] -> Just (chain, index)
-      _ -> Nothing
+-- | The furthest index of a chain of an account that hw pays: an output
+-- of the portfolio at \/0\/n or \/1\/n is refused when n is beyond it
+-- ('checkOutputReach').
+--
+-- A file can name any index for its change, and no wallet looks for
+-- funds at \/1\/2000000000: the limit keeps a file from stranding them
+-- there. It is a fixed number because the signer has nothing to measure
+-- an index against. An offline computer generates no address, so it does
+-- not know how far the chains of the wallet go. The coins that the file
+-- spends say nothing either: whoever can write an output at a far index
+-- holds the public key of the account, and can first pay a coin to an
+-- address just as far, for the file to spend. The limit was once a
+-- thousand addresses past the addresses held and the coins spent, and
+-- such a coin moved it.
+--
+-- The number is the one of the firmware of Trezor, which treats a change
+-- output past it as a payment to somebody else. No wallet has a million
+-- addresses on a chain, so the limit refuses no genuine file. Below it,
+-- the signer cannot tell whether a recovery from the mnemonic would find
+-- an output: a computer that syncs can, and its views say so
+-- ("Haskoin.Wallet.Database.PastGap").
+furthestIndex :: KeyIndex
+furthestIndex = 1000000
 
--- | The refusal of an output path too far past the addresses of its chain
+-- | Refuse an output path of an account beyond 'furthestIndex' of its
+-- chain. A path not of the two chains is refused apart ('isChainPath').
+-- An input is not looked at: a coin is spent from where it is.
+checkOutputReach :: TxSignData -> Either String ()
+checkOutputReach tsd =
+  forM_ tsd.txSignDataOutputPaths $ \path ->
+    case pathToList path.pathInAccount of
+      [_, index] | index > furthestIndex -> Left (farPath path)
+      _ -> Right ()
+
+-- | The refusal of an output path beyond 'furthestIndex'
 -- ('checkOutputReach')
 farPath :: PoolPath -> String
 farPath path =
   "The path "
     <> cs (poolPathText path)
-    <> " of an output is over "
-    <> show scanLimit
-    <> " addresses past the last one of its chain that the wallet holds or the transaction spends from: no scan of the account would find what it pays there"
+    <> " of an output is beyond the index "
+    <> show furthestIndex
+    <> ", the furthest that hw pays along a chain of an account"
 
 -- | The refusal of a path at which an account has no address: a path
 -- of a chain other than its two ('Haskoin.Wallet.Keys.isChainPath'). hw

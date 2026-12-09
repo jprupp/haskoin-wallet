@@ -51,7 +51,7 @@ import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database.Address (isIntPath)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo
-import Haskoin.Wallet.Keys (PoolPath (..), kindName)
+import Haskoin.Wallet.Keys (PoolPath (..), kindName, poolPathText)
 import Haskoin.Wallet.ShortId (shortHashText)
 import Haskoin.Wallet.Tx.Addresses (HeldAddress (..), TxAddress (..), paidOutputs, paidTo, spentFrom)
 import Haskoin.Wallet.Tx.Size (PaidRate, paidRateText)
@@ -142,7 +142,7 @@ localTxTime = traverse utcToLocalZonedTime . txTime
 -- of a payment is: without a sign or a colour, since it is neither in
 -- nor out ('spentOfOthers').
 headlineDoc :: (Natural -> String) -> AmountUnit -> Maybe ZonedTime -> TxInfo -> Doc Style
-headlineDoc countText unit time (TxInfo summary status _ _ _ _ _) =
+headlineDoc countText unit time (TxInfo summary status _ _ _ _ _ _) =
   cellsLine
     [ plainCell (headlineTime status time),
       plainCell (text (typeWord (summaryType summary))),
@@ -468,7 +468,7 @@ pendingStatusWord status = styled style (pendingStatusText status)
 -- so no row names its portfolio, and its paths are written as given
 -- ('activePaths'): alone, but for an address of another portfolio.
 txRowDoc :: PathNaming -> Network -> AmountUnit -> [Column] -> Maybe Integer -> Maybe ZonedTime -> TxInfo -> Doc Style
-txRowDoc paths net unit headed balanceM time info@(TxInfo summary status _ _ _ _ _) =
+txRowDoc paths net unit headed balanceM time info@(TxInfo summary status _ _ _ _ _ _) =
   tableLine (zip headed cells)
   where
     cells =
@@ -726,7 +726,7 @@ pendingStatusWidth = 10
 -- transaction of another portfolio than the active one name their
 -- portfolio.
 pendingRowDoc :: UnitChoice -> WalletNaming -> PathNaming -> [Column] -> Place -> Maybe ZonedTime -> TxInfo -> Doc Style
-pendingRowDoc choice naming paths headed place time info@(TxInfo summary status _ _ _ _ _) =
+pendingRowDoc choice naming paths headed place time info@(TxInfo summary status _ _ _ _ _ _) =
   tableLine . zip headed $
     [hashWord status]
       <> [pretty (walletName (refWallet ref)) | naming == WithWallets]
@@ -769,7 +769,7 @@ pendingRowDoc choice naming paths headed place time info@(TxInfo summary status 
 -- (the type t'PathNaming'), and the path of an address of another portfolio
 -- names that portfolio.
 verboseTxDoc :: PathNaming -> Network -> AmountUnit -> [Doc Style] -> Maybe Integer -> Maybe ZonedTime -> TxInfo -> Doc Style
-verboseTxDoc paths net unit named balanceM time info@(TxInfo summary status label _ _ _ _) =
+verboseTxDoc paths net unit named balanceM time info@(TxInfo summary status label _ _ _ _ _) =
   vcat $
     headlineDoc fullConfirmations unit time info
       : ( indent 2
@@ -777,6 +777,7 @@ verboseTxDoc paths net unit named balanceM time info@(TxInfo summary status labe
               <> [field 9 "Label" <> labelWord label | not (Text.null label)]
               <> [field 9 "Tags" <> tagsCell tags | let tags = txOwnTags (txInfoTags info), not (null tags)]
               <> statusFields time summary status
+              <> pastGapField info
               <> spendsField unit info
               <> [feeField unit summary]
               <> [field 9 "Balance" <> neutralAmount unit balance | Just balance <- [balanceM]]
@@ -821,6 +822,36 @@ statusFields time _ (Pending status) =
              )
        | pendingConflicted status
        ]
+
+-- | The warning of a transaction in preparation that pays an address of
+-- the portfolio where a wallet recovered from the mnemonic would not find
+-- it (the type t'PastGap'): a sentence for each such output, with its
+-- path, and how far it lies past the last address in use before it. It
+-- is among the first fields, so that the first screen of a tall view has
+-- it, and its first words are in the colour of a failure.
+--
+-- The paths are written without their portfolio: the sentence is about
+-- the outputs of the portfolio of the view, which the lines below name.
+pastGapField :: TxInfo -> [Doc Style]
+pastGapField info =
+  [field 9 "Warning" <> align (vcat (warning <$> past)) | not (null past)]
+  where
+    past = txInfoPastGap info
+    warning (PastGap path afterM gap) =
+      flow $
+        (styled Failure <$> words "A wallet restored from the mnemonic")
+          <> wordsOf ("with a gap of " <> show gap <> " does not find")
+          <> [pathWord path <> ":"]
+          <> case afterM of
+            Just after ->
+              wordsOf ("it is " <> show (indexOf (pathInAccount path) - indexOf after) <> " addresses past")
+                <> [pathWord path {pathInAccount = after} <> ","]
+                <> wordsOf "the last address in use before it."
+            Nothing -> wordsOf "no address of its chain is in use before it."
+    pathWord = styled OwnAddress . cs . poolPathText
+    -- The index of an address in its chain, the last step of its path
+    indexOf :: SoftPath -> Integer
+    indexOf = maybe 0 toInteger . listToMaybe . reverse . pathToList
 
 -- | What became of a dead transaction, as its Status field says it.
 --

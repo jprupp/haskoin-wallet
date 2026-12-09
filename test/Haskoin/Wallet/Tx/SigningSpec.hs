@@ -351,61 +351,34 @@ analysisSpec =
       parseTxSignData btc [(Bip44, accountPub)] tsd `shouldBe` Left "The path bip44/2/7 is of no address of the account: its addresses are at /0/n and /1/n"
 
     -- The coin of 1 btc at /0/0 pays 50000000 out and the rest, less a fee
-    -- of 10000000, to the change at the path. No scan of the account looks
-    -- a thousand addresses past the last one it knows of a chain.
-    it "refuses change a thousand and one addresses into a chain of which the wallet holds no address and spends from none" $
-      checkOutputReach noneHeld (changeAt (Deriv :/ 1 :/ 1000) [])
-        `shouldBe` Left "The path bip44/1/1000 of an output is over 1000 addresses past the last one of its chain that the wallet holds or the transaction spends from: no scan of the account would find what it pays there"
-    it "takes change at the thousandth address of a chain of which the wallet holds no address and spends from none" $
-      checkOutputReach noneHeld (changeAt (Deriv :/ 1 :/ 999) []) `shouldBe` Right ()
-    -- The change address /1/2 the wallet holds is its third: 2 + 1000
-    it "takes change a thousand addresses past the last change address the wallet holds, and refuses it one further" $ do
-      checkOutputReach (Map.singleton Bip44 (HeldChains 0 3)) (changeAt (Deriv :/ 1 :/ 1002) []) `shouldBe` Right ()
-      checkOutputReach (Map.singleton Bip44 (HeldChains 0 3)) (changeAt (Deriv :/ 1 :/ 1003) [])
-        `shouldBe` Left "The path bip44/1/1003 of an output is over 1000 addresses past the last one of its chain that the wallet holds or the transaction spends from: no scan of the account would find what it pays there"
-    -- The coin at /1/5 is in use: 5 + 1000
-    it "takes change a thousand addresses past the furthest coin the transaction spends from the chain, and refuses it one further" $ do
-      checkOutputReach noneHeld (changeAt (Deriv :/ 1 :/ 1005) [Deriv :/ 1 :/ 5]) `shouldBe` Right ()
-      checkOutputReach noneHeld (changeAt (Deriv :/ 1 :/ 1006) [Deriv :/ 1 :/ 5])
-        `shouldBe` Left "The path bip44/1/1006 of an output is over 1000 addresses past the last one of its chain that the wallet holds or the transaction spends from: no scan of the account would find what it pays there"
-    -- The rows of the two accounts of the test portfolio on Bitcoin: 12
-    -- receiving and 3 change addresses in the bip44 account, 2 receiving
-    -- addresses and no change address in the bip84 account
-    it "counts the addresses the wallet holds of each account of the portfolio apart, to measure its output paths against" $
-      heldPoolOf [mainAccountRow, segwitAccountRow]
-        `shouldBe` Map.fromList [(Bip44, HeldChains 12 3), (Bip84, HeldChains 2 0)]
-    -- Each account of a portfolio has chains of its own. The change of the
-    -- payment of the bip84 account is at /1/1002 here, which is within
-    -- 1000 addresses of the third change address of the bip84 account.
-    it "measures a path against the chain of its own account: the change addresses the bip84 account holds, not those of the bip44 one" $ do
-      let unsigned' = segwitUnsigned
-          farChange = unsigned' {txSignDataOutputPaths = [segwitPath (Deriv :/ 1 :/ 1002)]}
-      checkOutputReach (Map.singleton Bip84 (HeldChains 0 3)) farChange `shouldBe` Right ()
-      checkOutputReach (Map.singleton Bip44 (HeldChains 0 3)) farChange
-        `shouldBe` Left "The path bip84/1/1002 of an output is over 1000 addresses past the last one of its chain that the wallet holds or the transaction spends from: no scan of the account would find what it pays there"
-    -- The coin at /1/5 of the bip44 account says nothing of the change
-    -- chain of the bip84 account
-    it "measures a path against the coins the transaction spends from the chain of its own account" $ do
-      let spending = changeAt (Deriv :/ 1 :/ 0) [Deriv :/ 1 :/ 5]
-      checkOutputReach noneHeld spending {txSignDataOutputPaths = [legacyPath (Deriv :/ 1 :/ 1005)]} `shouldBe` Right ()
-      checkOutputReach noneHeld spending {txSignDataOutputPaths = [segwitPath (Deriv :/ 1 :/ 1005)]}
-        `shouldBe` Left "The path bip84/1/1005 of an output is over 1000 addresses past the last one of its chain that the wallet holds or the transaction spends from: no scan of the account would find what it pays there"
-    -- The receiving addresses the wallet holds say nothing of the change chain
-    it "measures the change chain by the change addresses alone" $
-      checkOutputReach (Map.singleton Bip44 (HeldChains 5000 0)) (changeAt (Deriv :/ 1 :/ 1000) [])
-        `shouldBe` Left "The path bip44/1/1000 of an output is over 1000 addresses past the last one of its chain that the wallet holds or the transaction spends from: no scan of the account would find what it pays there"
-    it "refuses an output to a receiving address far past those the wallet holds" $
-      checkOutputReach (Map.singleton Bip44 (HeldChains 3 0)) (changeAt (Deriv :/ 0 :/ 2000000000) [])
-        `shouldBe` Left "The path bip44/0/2000000000 of an output is over 1000 addresses past the last one of its chain that the wallet holds or the transaction spends from: no scan of the account would find what it pays there"
-    it "refuses to sign change far past the addresses of its chain, before anything is signed" $
-      signHeldWalletTx btc noneHeld (changeAt (Deriv :/ 1 :/ 2000000000) []) [(Bip44, testAccountKey)]
-        `shouldBe` Left "The path bip44/1/2000000000 of an output is over 1000 addresses past the last one of its chain that the wallet holds or the transaction spends from: no scan of the account would find what it pays there"
-    -- A coin at /0/5000 is there to be spent, however far along its chain
-    it "takes an input far past the addresses the wallet holds" $ do
-      let coin = fundingTx 2 [(addrAt (Deriv :/ 0 :/ 5000), 100000)]
+    -- of 10000000, to the change at the path. hw pays no address past the
+    -- index 1000000 of a chain, whatever the wallet holds.
+    it "takes change at the index 1000000 of its chain" $
+      checkOutputReach (changeAt (Deriv :/ 1 :/ 1000000) []) `shouldBe` Right ()
+    it "refuses change at the index 1000001 of its chain" $
+      checkOutputReach (changeAt (Deriv :/ 1 :/ 1000001) [])
+        `shouldBe` Left "The path bip44/1/1000001 of an output is beyond the index 1000000, the furthest that hw pays along a chain of an account"
+    -- Anybody with the public key of the account can pay a coin to
+    -- /1/2000000 for the file to spend: the coin says nothing of where a
+    -- wallet looks
+    it "refuses change beyond the index 1000000 even when the transaction spends a coin further along the chain" $
+      checkOutputReach (changeAt (Deriv :/ 1 :/ 2000001) [Deriv :/ 1 :/ 2000000])
+        `shouldBe` Left "The path bip44/1/2000001 of an output is beyond the index 1000000, the furthest that hw pays along a chain of an account"
+    it "refuses an output to a receiving address beyond the index 1000000" $
+      checkOutputReach (changeAt (Deriv :/ 0 :/ 2000000000) [])
+        `shouldBe` Left "The path bip44/0/2000000000 of an output is beyond the index 1000000, the furthest that hw pays along a chain of an account"
+    it "refuses change of a bip84 account beyond the index 1000000" $
+      checkOutputReach segwitUnsigned {txSignDataOutputPaths = [segwitPath (Deriv :/ 1 :/ 1000001)]}
+        `shouldBe` Left "The path bip84/1/1000001 of an output is beyond the index 1000000, the furthest that hw pays along a chain of an account"
+    it "refuses to sign change beyond the index 1000000, before anything is signed" $
+      signWalletTx btc (changeAt (Deriv :/ 1 :/ 2000000000) []) [(Bip44, testAccountKey)]
+        `shouldBe` Left "The path bip44/1/2000000000 of an output is beyond the index 1000000, the furthest that hw pays along a chain of an account"
+    -- A coin at /0/5000000 is there to be spent, however far along its chain
+    it "takes an input beyond the index 1000000" $ do
+      let coin = fundingTx 2 [(addrAt (Deriv :/ 0 :/ 5000000), 100000)]
           tx = spendingTx [(txHash coin, 0)] [(otherAddr 0, 90000)]
-          tsd = TxSignData tx [coin] [legacyPath (Deriv :/ 0 :/ 5000)] [] Nothing Nothing [] noLabel
-      checkOutputReach noneHeld tsd `shouldBe` Right ()
+          tsd = TxSignData tx [coin] [legacyPath (Deriv :/ 0 :/ 5000000)] [] Nothing Nothing [] noLabel
+      checkOutputReach tsd `shouldBe` Right ()
   where
     unsigned = simpleTransaction
     accountPub = testAccountPub
