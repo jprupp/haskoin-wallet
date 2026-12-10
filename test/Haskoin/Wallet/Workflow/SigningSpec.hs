@@ -9,6 +9,8 @@
 module Haskoin.Wallet.Workflow.SigningSpec (spec) where
 
 import Control.Monad (forM_)
+import qualified Data.Aeson as Json
+import qualified Data.Aeson.Types as Json (parseEither)
 import Data.Char (isHexDigit)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Base64 as Base64
@@ -16,6 +18,7 @@ import qualified Data.Serialize as S
 import Data.IORef (modifyIORef, readIORef)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as Text
+import Data.Word (Word32)
 import Haskoin
 import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Database.TxInfo
@@ -787,6 +790,20 @@ unsignedPayment =
 signedPayment :: TxSignData
 signedPayment = signedByWallet unsignedPayment
 
+-- | 'unsignedPayment' as a file that was changed on its way holds it: in
+-- version 2, with the lock time and the sequence of its input given
+paymentWaiting :: Word32 -> Word32 -> TxSignData
+paymentWaiting lockTime inputSeq =
+  unsignedPayment {txSignDataTx = Tx 2 [TxIn input.outpoint input.script inputSeq | input <- tx.inputs] tx.outputs tx.witness lockTime}
+  where
+    tx = unsignedPayment.txSignDataTx
+
+-- | The warning of the full view of a file whose input waits for 1000
+-- confirmations of its coin, its words on one line: 1000 blocks of 10
+-- minutes are 6.9 days
+waitsFor1000 :: Text.Text
+waitsFor1000 = "Warning : The network takes this transaction only when a coin that it spends has 1000 confirmations (about 7 days). This is a relative lock, which hw never writes: the transaction was made or changed outside hw."
+
 -- | The coin of 'payment' paying 20000 to another wallet and 27740 of
 -- change to the bip44 account at \/1\/30, further than any wallet with the
 -- gap of 20 looks while no change address is in use: 2260 of fee
@@ -1088,6 +1105,59 @@ inputFileSpec = do
         run `shouldSatisfy` printed refusal
         run `shouldNotSatisfy` askedMnemonic
         doesFileExist (home </> "signed.psbt") `shouldReturn` False
+
+    -- A signer that never synced tells it too: the lock is in the file
+    it "warns before the mnemonic of a file whose input waits for 1000 confirmations of its coin, and signs" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        writeTxFile (home </> "waiting.psbt") (paymentWaiting 0 1000)
+        run <- hw home ["signtx", "--input", home </> "waiting.psbt", "--output", home </> "signed.psbt"] seedOnce
+        Text.unwords (Text.words (shownBeforeMnemonic run)) `shouldSatisfy` Text.isInfixOf waitsFor1000
+        doesFileExist (home </> "signed.psbt") `shouldReturn` True
+
+    -- ESC[33m is yellow. Each word has the colour, so that the sentence
+    -- keeps it over a line break.
+    it "show gives the same warning, its first sentence in yellow on a terminal" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        writeTxFile (home </> "waiting.psbt") (paymentWaiting 0 1000)
+        review <- hw home ["show", home </> "waiting.psbt"] []
+        Text.unwords (Text.words (runOut review)) `shouldSatisfy` Text.isInfixOf waitsFor1000
+        onScreen <- hwOnScreen [] home ["show", home </> "waiting.psbt"]
+        runOut onScreen `shouldSatisfy` Text.isInfixOf "\ESC[0;33mThe\ESC[0m \ESC[0;33mnetwork\ESC[0m \ESC[0;33mtakes\ESC[0m"
+        runOut onScreen `shouldSatisfy` Text.isInfixOf "\ESC[0;33mdays).\ESC[0m This is a relative lock"
+
+    it "shows no such warning for the same payment as hw writes it" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        writeTxFile (home </> "payment.psbt") (paymentWaiting 0 0xfffffffd)
+        run <- hw home ["signtx", "--input", home </> "payment.psbt", "--output", home </> "signed.psbt"] seedOnce
+        run `shouldNotSatisfy` printed "Warning"
+        doesFileExist (home </> "signed.psbt") `shouldReturn` True
+
+    -- The file names block 5000000 and its input is final: the network
+    -- takes the payment at once
+    it "says before the mnemonic that the lock time of a file has no effect when its input is final" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        writeTxFile (home </> "locked.psbt") (paymentWaiting 5000000 0xffffffff)
+        run <- hw home ["signtx", "--input", home </> "locked.psbt", "--output", home </> "signed.psbt"] seedOnce
+        shownBeforeMnemonic run `shouldSatisfy` Text.isInfixOf "  Lock time: block 5000000, with no effect: every input is final\n"
+
+    it "shows the lock time of a file alone when its input lets it apply" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        writeTxFile (home </> "locked.psbt") (paymentWaiting 5000000 0xfffffffd)
+        run <- hw home ["signtx", "--input", home </> "locked.psbt", "--output", home </> "signed.psbt"] seedOnce
+        shownBeforeMnemonic run `shouldSatisfy` Text.isInfixOf "  Lock time: block 5000000\n"
+
+    it "show --json gives the version of the transaction of a file and the sequence of each input" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        writeTxFile (home </> "waiting.psbt") (paymentWaiting 0 1000)
+        answered <- hwJsonValue home ["show", home </> "waiting.psbt"] []
+        Json.parseEither (Json.withObject "answer" (\o -> o Json..: "tx" >>= \tx -> (,) <$> tx Json..: "version" <*> tx Json..: "sequences")) answered
+          `shouldBe` Right (2 :: Int, [1000 :: Int])
 
     -- The change of the file is at /1/30. The computer has synced the
     -- portfolio, and no change address is in use: a recovery with the gap

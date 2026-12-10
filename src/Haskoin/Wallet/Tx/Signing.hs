@@ -326,12 +326,14 @@ summarize net accounts tsd coins = do
     TxSummary
       { -- Without an address of the portfolio in it, the amount is 0,
         -- which says nothing of the transaction
-        summaryType = if Map.null myInputs && Map.null myOutputs then TxExternal else txType amount fee,
+        summaryType = if Map.null myInputs && Map.null myOutputs then TxExternal else txType (not (Map.null myOutputs)) amount fee,
         summaryAmount = amount,
         summaryFee = fee,
         summaryChangeInFee = changeInFee,
         summarySize = size,
         summaryLockTime = tx.locktime,
+        summaryVersion = tx.version,
+        summarySequences = (.sequence) <$> tx.inputs,
         summaryMyOutputs = myOutputs,
         summaryOtherOutputs = otherOutputs,
         summaryRepeatedOutputs = repeatedOutputs,

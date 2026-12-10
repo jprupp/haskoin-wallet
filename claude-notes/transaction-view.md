@@ -9,9 +9,11 @@ sending. The memory `output-views` has the decisions of the maintainer.
 - One `TxSummary` (`Database/TxInfo.hs`) says what a transaction does to one
   portfolio. Every view is drawn from it, so a view is from the side of the
   portfolio. `--json` prints the whole summary, the plain view a part of it.
-- The type: `txType amount fee`, but `summarize` in `Tx/Signing.hs` gives
-  `TxExternal` to a transaction with no input and no output of the
-  portfolio. `typeWord` in `Database/TxInfo.hs` has the word of each type.
+- The type: `txType paysPortfolio amount fee`, but `summarize` in
+  `Tx/Signing.hs` gives `TxExternal` to a transaction with no input and no
+  output of the portfolio. `typeWord` in `Database/TxInfo.hs` has each word.
+- The journal names a transaction by a rule of its own (`fallbackPayee` in
+  `Export/Journal.hs`), which the statements share: keep it in step.
 - In `Cli/PrettyPrinter/Transaction.hs`: `verboseTxDoc` is the whole view, `headlineDoc`
   its first line (`headlineTime` for the time), `spendsField` the `Spends`
   line. `txAnswerDoc` is the view as an answer.
@@ -67,10 +69,13 @@ sending. The memory `output-views` has the decisions of the maintainer.
   sweep the wallet does not hold.
 - The contacts of the addresses shown: `shownCounterparts` and `fillContacts`
   in `Database/TxInfo.hs`.
-- The `Warning` field, an output that a recovery would not find, is
-  `txInfoPastGap`. Only `fillPastGap` (`Database/PastGap.hs`) fills it, and a
-  module of `Commands/` calls it, where the `Config` has the gap: `txAnswer`,
-  `storePrepared`, `showToSign`, `shownTxs`, the callback of `sendTxRead`.
+- The `Warning` field (`warningField`) has two sources. A relative lock is
+  read from the summary (`summaryVersion`, `summarySequences`, the rules in
+  `Tx/LockTime.hs`), so every verbose view has it. An output that a recovery
+  would not find is `txInfoPastGap`, which only `fillPastGap` fills.
+- A module of `Commands/` calls `fillPastGap` (`Database/PastGap.hs`), where
+  the `Config` has the gap: `txAnswer`, `storePrepared`, `showToSign`,
+  `shownTxs`, the callback of `sendTxRead`.
 - `Database/PendingTx.hs` cannot call `fillPastGap`: `PastGap.hs` imports it.
   A listing does not call it, so `pendingtxs` has no such line.
 
@@ -90,8 +95,12 @@ sending. The memory `output-views` has the decisions of the maintainer.
   as `noTxTags Map.empty []`, which one replacement over `test/` extends.
   Then `arbitraryTxInfo`, and the JSON literals named below.
 - A new field of `TxSummary`: `Arbitrary.hs`, the summaries of `TestUtils.hs`,
-  `stuckSummary` of `Tx/BumpFeeSpec.hs`, and, for its JSON key, the two
-  literals of `Database/TxInfoSpec.hs` that pin every key.
+  `stuckSummary` of `Tx/BumpFeeSpec.hs`, and, for its JSON key, the four
+  literals of `Database/TxInfoSpec.hs` that hold a summary.
+- `spendingTx`, `storeTx` and the summaries of `TestUtils.hs` are one family:
+  version 1, final sequences. `SyncSpec` matches a transaction of the store
+  with a pending one, and `TxInfoSpec` compares `storeSummary` with the
+  summaries: change the three together, or none.
 
 ## Tests
 

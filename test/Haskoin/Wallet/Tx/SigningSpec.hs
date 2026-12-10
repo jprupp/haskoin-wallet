@@ -326,6 +326,42 @@ analysisSpec =
           tsd = TxSignData tx [funding] [legacyPath (Deriv :/ 0 :/ 0)] [] (Just 10) Nothing [] noLabel
       info <- expectRight $ parseTxSignData btc [(Bip44, accountPub)] tsd
       info.txInfoSummary.summaryChangeInFee `shouldBe` Just 0
+    -- The coins of 60000 at /0/0 of the wallet and of 50000 of another
+    -- wallet pay 106300: 3700 of fee. Two inputs of 148 bytes, one output
+    -- of 34 and 10 more are 340 bytes, 3400 at 10 sat/vB. The 300 beyond
+    -- are below what a change output could have held (546 + 340), so they
+    -- would read as change in a payment of the wallet's own coins. Here
+    -- the other wallet chose the fee with the wallet, and hw cannot tell
+    -- whose 300 they are.
+    it "reports no change in the fee of a transaction that spends a coin of another wallet too, whatever rate its file names" $ do
+      let funding = fundingTx 1 [(externalAddr 0, 60000), (otherAddr 0, 50000)]
+          tx = spendingTx [(txHash funding, 0), (txHash funding, 1)] [(otherAddr 1, 106300)]
+          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ 0 :/ 0)] [] (Just 10) Nothing [] noLabel
+      info <- expectRight $ parseTxSignData btc [(Bip44, accountPub)] tsd
+      info.txInfoSummary.summaryFee `shouldBe` 3700
+      info.txInfoSummary.summaryOtherInputs `shouldBe` Map.fromList [(otherAddr 0, 50000)]
+      info.txInfoSummary.summaryChangeInFee `shouldBe` Nothing
+
+    -- The coin of 50000 at /0/0 pays 0 to another wallet: the whole coin
+    -- is the fee, and nothing moves inside the wallet
+    it "calls a transaction that leaves a coin of the wallet whole to the miners, beside an output of 0 to another wallet, outgoing" $ do
+      let funding = fundingTx 1 [(externalAddr 0, 50000)]
+          tx = spendingTx [(txHash funding, 0)] [(otherAddr 0, 0)]
+          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ 0 :/ 0)] [] Nothing Nothing [] noLabel
+      info <- expectRight $ parseTxSignData btc [(Bip44, accountPub)] tsd
+      (info.txInfoSummary.summaryType, info.txInfoSummary.summaryAmount, info.txInfoSummary.summaryFee) `shouldBe` (TxOutgoing, -50000, 50000)
+
+    -- The file brings the version and the sequences: here version 2, a
+    -- first input that waits for 1000 confirmations of its coin, and a
+    -- second one as hw writes it
+    it "carries the version of the transaction of a file and the sequence of each input, in their order" $ do
+      let funding = fundingTx 1 [(externalAddr 0, 60000), (externalAddr 1, 50000)]
+          spending inputSeq n = TxIn (OutPoint (txHash funding) n) "" inputSeq
+          tx = Tx 2 [spending 1000 0, spending 0xfffffffd 1] [TxOut 100000 (addressScript (otherAddr 0))] [] 0
+          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ 0 :/ 0), legacyPath (Deriv :/ 0 :/ 1)] [] Nothing Nothing [] noLabel
+      info <- expectRight $ parseTxSignData btc [(Bip44, accountPub)] tsd
+      (info.txInfoSummary.summaryVersion, info.txInfoSummary.summarySequences) `shouldBe` (2, [1000, 0xfffffffd])
+
     it "refuses an output at an address the network cannot write, a SegWit one on Bitcoin Cash" $ do
       -- The same script is a payment to a SegWit address on Bitcoin, and
       -- one to nobody the review could name on Bitcoin Cash

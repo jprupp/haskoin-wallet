@@ -40,7 +40,7 @@ import Data.Time (ZonedTime, utcToLocalZonedTime)
 import Haskoin
 import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.PrettyPrinter.AddressWords (bookAddressWord, contactNote, contactNoteBelow, heldPathText, heldPathWord, ownAddressNote, ownAddressNoteBelow, trailingPathWord, withNotesBelow, wrappingLabelWord)
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (Cell, amountCell, amountPiece, andListWords, block, cappedConfirmations, cellsLine, changeSign, commaList, field, flow, leftCell, rightCell, fullConfirmations, labelWord, plainCell, minuteWidth, minuteWord, neutralAmount, secondText, sentence, shownWidth, spaced, styled, tagMarks, text, valueText, withStyle, wordsOf)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (Cell, aboutText, amountCell, amountPiece, andListWords, block, cappedConfirmations, cellsLine, changeSign, commaList, field, flow, leftCell, rightCell, fullConfirmations, labelWord, plainCell, minuteWidth, minuteWord, neutralAmount, secondText, sentence, shownWidth, spaced, styled, tagMarks, text, valueText, withStyle, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (commandWord)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (PathNaming (..), SeenFrom (..), activePaths, pathsSeenFrom, portfolioWords, refText, seenPortfolioDoc)
 import Haskoin.Wallet.Cli.PrettyPrinter.Table (Column (..), Side (..), amountColumn, column, confsCell, shortIdWidth, tableLine, tagsCell, tagsColumn, timeCell, widestCell)
@@ -54,6 +54,7 @@ import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Keys (PoolPath (..), kindName, poolPathText)
 import Haskoin.Wallet.ShortId (shortHashText)
 import Haskoin.Wallet.Tx.Addresses (HeldAddress (..), TxAddress (..), paidOutputs, paidTo, spentFrom)
+import Haskoin.Wallet.Tx.LockTime (CoinAge (..), lockTimeApplies, longestLocks)
 import Haskoin.Wallet.Tx.Size (PaidRate, paidRateText)
 import Haskoin.Wallet.Util
 import Numeric.Natural (Natural)
@@ -777,7 +778,7 @@ verboseTxDoc paths net unit named balanceM time info@(TxInfo summary status labe
               <> [field 9 "Label" <> labelWord label | not (Text.null label)]
               <> [field 9 "Tags" <> tagsCell tags | let tags = txOwnTags (txInfoTags info), not (null tags)]
               <> statusFields time summary status
-              <> pastGapField info
+              <> warningField net info
               <> spendsField unit info
               <> [feeField unit summary]
               <> [field 9 "Balance" <> neutralAmount unit balance | Just balance <- [balanceM]]
@@ -823,20 +824,60 @@ statusFields time _ (Pending status) =
        | pendingConflicted status
        ]
 
--- | The warning of a transaction in preparation that pays an address of
+-- | The warnings of a transaction in preparation, in one field: what the
+-- user must know before signing or sending it, and would not look for.
+-- The field is among the first, so that the first screen of a tall view
+-- has it. The relative lock comes first: it is about the whole
+-- transaction, and it says that hw did not write it.
+warningField :: Network -> TxInfo -> [Doc Style]
+warningField net info =
+  [field 9 "Warning" <> align (vcat warnings) | not (null warnings)]
+  where
+    warnings = relativeLockWarning net info <> pastGapWarnings info
+
+-- | The warning of a transaction not sent yet that has a relative lock
+-- ('longestLocks'): the network takes it only when the coins it spends
+-- are old enough, up to 65535 blocks, which is 455 days. The sentence
+-- gives the longest lock of each sort, the blocks also as a time, at the
+-- block interval of the network.
+--
+-- hw writes no such lock, so the transaction is of a file that somebody
+-- else wrote or changed, and the second sentence says so: the user who
+-- prepared the payment with hw knows from it that the file is no longer
+-- that payment. The first sentence is in yellow, the colour of what
+-- waits, and whole, so that it is seen before the mnemonic is typed.
+--
+-- A transaction that was sent has none: the server took it, so its coins
+-- were old enough. Nor has one on the chain.
+relativeLockWarning :: Network -> TxInfo -> [Doc Style]
+relativeLockWarning net info =
+  [ flow $
+      (styled Waiting <$> words ("The network takes this transaction only when a coin that it spends " <> intercalate ", and another " (ageWords <$> locks) <> "."))
+        <> wordsOf "This is a relative lock, which hw never writes: the transaction was made or changed outside hw."
+  | notSent,
+    not (null locks)
+  ]
+  where
+    summary = txInfoSummary info
+    locks = longestLocks (summaryVersion summary) (summarySequences summary)
+    notSent = case txInfoStatus info of
+      Pending status -> not (pendingOnline status)
+      OnChain _ -> False
+    ageWords = \case
+      Confirmations count -> "has " <> fullConfirmations count <> " (" <> aboutText (count * fromIntegral net.targetSpacing) <> ")"
+      ConfirmedFor seconds -> "has been confirmed for " <> aboutText seconds
+
+-- | The warnings of a transaction in preparation that pays an address of
 -- the portfolio where a wallet recovered from the mnemonic would not find
 -- it (the type t'PastGap'): a sentence for each such output, with its
--- path, and how far it lies past the last address in use before it. It
--- is among the first fields, so that the first screen of a tall view has
--- it, and its first words are in the colour of a failure.
+-- path, and how far it lies past the last address in use before it. Its
+-- first words are in the colour of a failure.
 --
 -- The paths are written without their portfolio: the sentence is about
 -- the outputs of the portfolio of the view, which the lines below name.
-pastGapField :: TxInfo -> [Doc Style]
-pastGapField info =
-  [field 9 "Warning" <> align (vcat (warning <$> past)) | not (null past)]
+pastGapWarnings :: TxInfo -> [Doc Style]
+pastGapWarnings info = warning <$> txInfoPastGap info
   where
-    past = txInfoPastGap info
     warning (PastGap path afterM gap) =
       flow $
         (styled Failure <$> words "A wallet restored from the mnemonic")
@@ -926,12 +967,20 @@ feeField unit summary =
 -- which hw sets near the best block (see "Haskoin.Wallet.Tx.LockTime"). A
 -- lock time of 500,000,000 or more is a Unix time instead, which hw never
 -- writes.
+--
+-- A lock time waits for nothing when every input has the final sequence
+-- ('lockTimeApplies'), and the line says so: a file to sign can name a
+-- far block and be valid at once, and the line alone would promise a
+-- wait. hw writes no such transaction.
 lockTimeField :: TxSummary -> [Doc Style]
 lockTimeField summary =
-  [field 9 "Lock time" <> text (kind <> show lockTime) | lockTime /= 0]
+  [field 9 "Lock time" <> flow (wordsOf (kind <> show lockTime <> effect)) | lockTime /= 0]
   where
     lockTime = summaryLockTime summary
     kind = if lockTime < 500000000 then "block " else "Unix time "
+    effect
+      | lockTimeApplies (summarySequences summary) = ""
+      | otherwise = ", with no effect: every input is final"
 
 -- | The widths of the columns of the addresses of a transaction, each that
 -- of its widest cell

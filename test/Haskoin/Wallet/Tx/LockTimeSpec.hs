@@ -3,7 +3,8 @@
 
 -- | The version, the lock time and the input sequences of the transactions
 -- hw builds, which make them look like those of Bitcoin Core and Electrum,
--- and when a wallet counts as behind the chain.
+-- when a wallet counts as behind the chain, and what the sequences of any
+-- transaction mean for its lock time and for a relative lock.
 module Haskoin.Wallet.Tx.LockTimeSpec (spec) where
 
 import Data.List (unfoldr)
@@ -22,6 +23,7 @@ spec = do
   headerSpec
   lockTimeSpec
   staleSpec
+  sequencesSpec
 
 {- The header -}
 
@@ -98,3 +100,42 @@ staleSpec =
 
     it "is not one whose best block is dated after now, which a miner's clock allows" $
       isStale (posixSecondsToUTCTime 1800000000) (Just 1800003600) `shouldBe` False
+
+{- The sequences of any transaction -}
+
+sequencesSpec :: Spec
+sequencesSpec =
+  describe "The sequences of a transaction" $ do
+    it "let its lock time apply when one input is not final" $
+      lockTimeApplies [0xffffffff, 0xfffffffe] `shouldBe` True
+
+    it "leave its lock time with no effect when every input is final" $
+      lockTimeApplies [0xffffffff, 0xffffffff] `shouldBe` False
+
+    it "hold no relative lock when they are those that wallets write" $
+      relativeLock 2 <$> [0xffffffff, 0xfffffffe, 0xfffffffd] `shouldBe` [Nothing, Nothing, Nothing]
+
+    it "count the confirmations that the coin needs, up to 65535" $
+      relativeLock 2 <$> [1, 1000, 65535] `shouldBe` [Just (Confirmations 1), Just (Confirmations 1000), Just (Confirmations 65535)]
+
+    -- 0x00400000 is bit 22. One unit is 512 seconds, and 65535 units are
+    -- 33553920 seconds, 388 days.
+    it "count a time since the coin was confirmed, in units of 512 seconds, when bit 22 is set" $
+      relativeLock 2 <$> [0x00400001, 0x0040ffff] `shouldBe` [Just (ConfirmedFor 512), Just (ConfirmedFor 33553920)]
+
+    -- 0x000103e8 is 1000 with bit 16 set, which BIP 68 does not read
+    it "count from their low 16 bits alone" $
+      relativeLock 2 0x000103e8 `shouldBe` Just (Confirmations 1000)
+
+    it "hold no relative lock when they count nothing" $
+      relativeLock 2 <$> [0, 0x00400000] `shouldBe` [Nothing, Nothing]
+
+    it "hold no relative lock in a transaction of version 1" $
+      relativeLock 1 <$> [1000, 0x0040ffff] `shouldBe` [Nothing, Nothing]
+
+    -- 0x00400002 is 2 units of 512 seconds
+    it "give the longest lock of each sort, the confirmations first" $
+      longestLocks 2 [10, 1000, 0x00400002, 0x00400001, 0xfffffffd] `shouldBe` [Confirmations 1000, ConfirmedFor 1024]
+
+    it "give no lock for a transaction as hw writes it" $
+      longestLocks 2 [0xfffffffd, 0xfffffffd] `shouldBe` []

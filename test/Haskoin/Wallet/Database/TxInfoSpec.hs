@@ -261,9 +261,20 @@ summarySpec =
       summaryKinds (storeSummary btc Map.empty payment) `shouldBe` []
 
     it "tells an incoming transaction from an outgoing one from an internal transfer by what the portfolio loses" $ do
-      txType 50000 1000 `shouldBe` TxIncoming
-      txType (-41000) 1000 `shouldBe` TxOutgoing
-      txType (-1000) 1000 `shouldBe` TxInternal
+      txType True 50000 1000 `shouldBe` TxIncoming
+      txType True (-41000) 1000 `shouldBe` TxOutgoing
+      txType True (-1000) 1000 `shouldBe` TxInternal
+
+    -- Nothing moved inside the portfolio: what it lost went to the miners
+    it "calls a transaction that costs the portfolio exactly its fee, and pays it nothing, outgoing" $
+      txType False (-50000) 50000 `shouldBe` TxOutgoing
+
+    -- The coin of 50000 at /0/0 is spent whole as fee, beside an output
+    -- of 0 that pays no address, as a wallet that gets rid of dust writes
+    it "calls a transaction of the store that leaves a coin of the portfolio whole to the miners outgoing" $ do
+      let opReturn = Store.StoreOutput 0 (BS.pack [0x6a, 0x04, 0x74, 0x65, 0x73, 0x74]) Nothing Nothing
+          burnt = summarized $ storeTx (fakeTxHash 8) (Store.BlockRef 800001 1) [inputFrom (fakeTxHash 1, 0) (externalAddr 0) 50000] [opReturn] 50000
+      (summaryType burnt, summaryAmount burnt) `shouldBe` (TxOutgoing, -50000)
 
     it "writes the type of a transaction in JSON as outgoing, internal, incoming or external" $ do
       toJSON [TxOutgoing, TxInternal, TxIncoming, TxExternal] `shouldBe` toJSON ["outgoing" :: Text, "internal", "incoming", "external"]
@@ -325,6 +336,13 @@ summarySpec =
       let locked = storeTxLockedAt 814037 (fakeTxHash 1) (Store.BlockRef 800000 1) [inputFrom (fakeTxHash 0xee, 0) (otherAddr 0) 51000] [outputTo (externalAddr 0) 50000] 1000
       summaryLockTime (summarized locked) `shouldBe` 814037
       summaryLockTime (summarized payment) `shouldBe` 0
+
+    it "carries the version of the transaction and the sequence of each input, in their order, as the store reports them" $ do
+      let coin n = OutPoint (fakeTxHash 0xee) n
+          spending inputSeq n = Store.StoreInput (coin n) inputSeq BS.empty (addressScript (otherAddr 0)) 25500 [] (Just (otherAddr 0))
+          inVersion2 (Store.Transaction b _ l i o d r t x s w f) = Store.Transaction b 2 l i o d r t x s w f
+          sent = inVersion2 (storeTx (fakeTxHash 1) (Store.BlockRef 800000 1) [spending 1000 0, spending 0xfffffffd 1] [outputTo (externalAddr 0) 50000] 1000)
+      (summaryVersion (summarized sent), summarySequences (summarized sent)) `shouldBe` (2, [1000, 0xfffffffd])
 
     it "sees an address the portfolio does not have as an outsider's" $ do
       let summary = storeSummary btc Map.empty payment
@@ -405,6 +423,8 @@ jsonSpec =
               "changeinfee": null,
               "size": 226,
               "locktime": 0,
+              "version": 1,
+              "sequences": [4294967295],
               "myoutputs": {"17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn": {"value": 9000, "path": "/1/0", "type": "bip44", "label": ""}},
               "otheroutputs": {"1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU": 40000},
               "repeatedoutputs": {},
@@ -478,6 +498,8 @@ jsonSpec =
               "changeinfee": null,
               "size": 226,
               "locktime": 0,
+              "version": 1,
+              "sequences": [4294967295],
               "myoutputs": {"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj": {"value": 50000, "path": "/0/0", "type": "bip44", "label": ""}},
               "otheroutputs": {},
               "repeatedoutputs": {},
@@ -597,7 +619,7 @@ jsonSpec =
       let json :: String
           json =
             [r|{
-              "type": "incoming", "amount": 50000, "fee": 1000, "feebyte": 4, "size": 226, "locktime": 0,
+              "type": "incoming", "amount": 50000, "fee": 1000, "feebyte": 4, "size": 226, "locktime": 0, "version": 1, "sequences": [4294967295],
               "myoutputs": {"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj": {"value": 50000, "path": "/0/0", "type": "bip44", "label": ""}},
               "otheroutputs": {}, "nonstdoutputs": [], "myinputs": {}, "otherinputs": {"1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU": 51000}, "nonstdinputs": []
             }|]
@@ -610,7 +632,7 @@ jsonSpec =
       let json :: String
           json =
             [r|{
-              "type": "incoming", "amount": 50000, "fee": 1000, "feebyte": 4.4, "size": 226, "locktime": 0,
+              "type": "incoming", "amount": 50000, "fee": 1000, "feebyte": 4.4, "size": 226, "locktime": 0, "version": 1, "sequences": [4294967295],
               "myoutputs": {"nonsense": {"value": 50000, "path": "/0/0", "type": "bip44", "label": ""}},
               "otheroutputs": {}, "nonstdoutputs": [], "myinputs": {}, "otherinputs": {}, "nonstdinputs": []
             }|]

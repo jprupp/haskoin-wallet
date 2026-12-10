@@ -184,6 +184,81 @@ on the `Change` line for instance. An index far greater than the number of
 payments you made is the sign of a wrong file. To see the line, read the file
 with `show` on a computer that syncs the portfolio.
 
+## A lock in a file
+
+A transaction can tell the network to wait. `hw` writes one such lock, the
+lock time: the block that the transaction waits for, which `hw` sets near the
+best block. A file that `hw` did not write, or that was changed after `hw`
+wrote it, can hold two more things. The full view says both before you sign
+or send.
+
+**A lock time with no effect.** Each input of a transaction has a sequence
+number. A lock time applies only when one of them is below the highest
+number, `0xffffffff`, which is called final. When every input is final, the
+network takes the transaction at once, whatever block the file names. The
+line then says so:
+
+```
+  Lock time: block 5000000, with no effect: every input is final
+```
+
+`hw` writes the sequence `0xfffffffd` on Bitcoin and `0xfffffffe` on Bitcoin
+Cash. The lock time applies under both.
+
+**A relative lock.** In a transaction of version 2, a low sequence number is
+a lock on the age of the coin that its input spends ([BIP 68]). The network
+refuses the transaction until that coin has a number of confirmations, up to
+65535, which is about 455 days. The lock can also count a time since the coin
+was confirmed, up to about 388 days. `hw` never writes such a lock. The full
+view of a transaction that is not sent yet has a `Warning` line for it, with
+its first sentence in yellow on a terminal:
+
+```console
+$ hw show payment.psbt
+from a file        Outgoing     -0.00022260 btc  not signed, 10 sat/vB
+  Portfolio: portfolio0
+  Network  : btc
+  Types    : bip44
+  NoSigHash: 648d8999f693693f093da3fa56c6718f6cbd863cf848ddc369bb1d32d7fd87aa
+  Short id : 648d8999
+  Warning  : The network takes this transaction only when a coin that it spends
+             has 1000 confirmations (about 7 days). This is a relative lock,
+             which hw never writes: the transaction was made or changed outside
+             hw.
+  Fee      : 0.00002260 btc, 10 sat/vB
+  From     : 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  0.00050000 btc  bip44/0/0
+  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00020000 btc
+  Change   : 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn  0.00027740 btc  bip44/1/0
+```
+
+When several inputs have a relative lock, the line gives the longest one of
+each sort. Every command that shows a transaction in full before it is sent
+has the line: `show`, `signtx`, `signsweep`, `importtx`, `broadcast` and
+`pendingtxs --verbose`. `signtx` shows it before it asks for the mnemonic,
+on an offline computer too, since the lock is in the file.
+
+The line is a warning, and the command goes on: the lock is valid, and a
+transaction that you sign with somebody else can need one. But a payment that
+you prepared with `hw` has none. When its file shows this line on the offline
+computer, the file was changed on its way: stop with Ctrl-C, and prepare the
+payment again.
+
+A node refuses a transaction whose lock is not over, with the word
+`non-BIP68-final` for a relative lock and `non-final` for a lock time, and
+`hw` prints it. The signed transaction stays valid: whoever holds a copy of
+the file can send it once the lock is over. So do not pay the same bill again
+with other coins. Sign and send the payment as `hw` prepared it instead: it
+spends the same coins, so the network refuses the other transaction for good
+once the payment is confirmed.
+
+`hw` refuses no version of a transaction. Which versions a node relays
+changes from one release of the node to the next, and a node that refuses
+one says so when you send the transaction.
+
+With `--json`, a transaction has its `locktime`, its `version`, and its
+`sequences`: one number for each input, in the order of the inputs.
+
+[BIP 68]: https://github.com/bitcoin/bips/blob/master/bip-0068.mediawiki
 [BIP 174]: https://github.com/bitcoin/bips/blob/master/bip-0174.mediawiki
 [BIP44]: https://github.com/bitcoin/bips/blob/master/bip-0044.mediawiki
 [BIP 370]: https://github.com/bitcoin/bips/blob/master/bip-0370.mediawiki

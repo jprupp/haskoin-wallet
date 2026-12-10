@@ -154,6 +154,15 @@ data TxSummary = TxSummary
     -- | The lock time: the block the transaction waits for, 0 for none. hw
     -- sets one near the best block (see "Haskoin.Wallet.Tx.LockTime").
     summaryLockTime :: !Word32,
+    -- | The version of the transaction. hw writes 2. A relative lock
+    -- needs 2 or more ('Haskoin.Wallet.Tx.LockTime.relativeLock').
+    summaryVersion :: !Word32,
+    -- | The sequence of each input, in their order. They say whether the
+    -- lock time applies and whether the transaction has a relative lock
+    -- ('Haskoin.Wallet.Tx.LockTime.lockTimeApplies',
+    -- 'Haskoin.Wallet.Tx.LockTime.longestLocks'): a file to sign can hold
+    -- any, and a view must say when the network takes what the user signs.
+    summarySequences :: ![Word32],
     -- | The outputs paying the portfolio, by address
     summaryMyOutputs :: !(Map Address MyOutputs),
     -- | The outputs paying others, by address
@@ -268,13 +277,20 @@ walletTransaction summaries = not (Set.null spentByWallet) && all spendsWalletCo
         && null (summaryNonStdInputs summary)
 
 -- | The type of a transaction that involves the portfolio
--- ('involvesWallet'), from what the portfolio gains or loses and the fee:
--- a loss of exactly the fee moved money between its own addresses. One
--- that does not involve it is external, which the amount cannot tell.
-txType :: Integer -> Natural -> TxType
-txType amount fee
+-- ('involvesWallet'), from whether it pays an address of the portfolio,
+-- what the portfolio gains or loses, and the fee: a loss of exactly the
+-- fee moved money between its own addresses. One that does not involve
+-- it is external, which the amount cannot tell.
+--
+-- A loss of exactly the fee with no output to the portfolio moved
+-- nothing: the coins went to the miners, whole, beside an output of 0 or
+-- one that pays no address. That is outgoing. A file can hold such a
+-- transaction, and the word Internal before a signature would say that the
+-- money stays.
+txType :: Bool -> Integer -> Natural -> TxType
+txType paysPortfolio amount fee
   | amount > 0 = TxIncoming
-  | abs amount == fromIntegral fee = TxInternal
+  | paysPortfolio && abs amount == fromIntegral fee = TxInternal
   | otherwise = TxOutgoing
 
 {- Status -}
@@ -862,6 +878,8 @@ summaryPairs net s =
     "nonstdinputs" .= (marshalValue net <$> summaryNonStdInputs s),
     "size" .= summarySize s,
     "locktime" .= summaryLockTime s,
+    "version" .= summaryVersion s,
+    "sequences" .= summarySequences s,
     "fee" .= summaryFee s,
     "feebyte" .= summaryFeeRate s,
     "changeinfee" .= summaryChangeInFee s
@@ -878,6 +896,8 @@ summaryParser net o =
     <*> o .:? "changeinfee"
     <*> o .: "size"
     <*> o .: "locktime"
+    <*> o .: "version"
+    <*> o .: "sequences"
     <*> (mapTextAddr net =<< o .: "myoutputs")
     <*> (mapTextAddr net =<< o .: "otheroutputs")
     <*> (maybe (return Map.empty) (mapTextAddr net) =<< o .:? "repeatedoutputs")
@@ -953,12 +973,14 @@ statusParser o = do
 storeSummary :: Network -> Map Address PoolPath -> Store.Transaction -> TxSummary
 storeSummary net walletAddrs sTx =
   TxSummary
-    { summaryType = txType amount fee,
+    { summaryType = txType (not (Map.null myOutputs)) amount fee,
       summaryAmount = amount,
       summaryFee = fee,
       summaryChangeInFee = Nothing,
       summarySize = size,
       summaryLockTime = sTx.locktime,
+      summaryVersion = sTx.version,
+      summarySequences = (.sequence) <$> sTx.inputs,
       summaryMyOutputs = myOutputs,
       summaryOtherOutputs = outputs `Map.difference` walletAddrs,
       summaryRepeatedOutputs = repeated,

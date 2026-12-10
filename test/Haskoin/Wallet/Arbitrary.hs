@@ -333,6 +333,8 @@ arbitraryTxSummary net =
     <*> arbitraryMaybe arbitraryNatural
     <*> arbitraryNatural
     <*> arbitrary
+    <*> arbitrary
+    <*> resize 10 (listOf arbitrary)
     <*> addressMap arbitraryMyOutputs
     <*> addressMap arbitraryNatural
     <*> addressMap (resize 3 (listOf arbitraryNatural))

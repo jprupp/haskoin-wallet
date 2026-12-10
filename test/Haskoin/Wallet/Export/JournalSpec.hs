@@ -185,6 +185,19 @@ spec = do
                      ]
                    )
 
+    -- The coin of 50000 at /0/0 is spent whole as fee, with no output to
+    -- an address: nothing moved inside the wallet
+    it "calls a transaction that leaves a coin whole to the miners a payment sent, and posts its fee alone" $ do
+      let burnt = spendSummary {summaryAmount = -50000, summaryFee = 50000, summaryMyOutputs = Map.empty, summaryOtherOutputs = Map.empty}
+          listed = ListedTx (txOnChain burnt 2 (Store.BlockRef 800001 1) 2 False "") (Just 0)
+      (take 1 <$> txEntries (cetJournal [(mainPlace, listed)]), drop 4 <$> txEntries (cetJournal [(mainPlace, listed)]))
+        `shouldBe` ( [["2023-11-14 * (00000000) Payment sent"]],
+                     [ [ "    Expenses:Fees:Mining           0.00050000 BTC",
+                         "    Assets:hw:wallet0:portfolio0  -0.00050000 BTC"
+                       ]
+                     ]
+                   )
+
     -- portfolio0 pays 40000 to an address of portfolio1 with 1000 of fee.
     -- portfolio0 sees a payment of 41000, and portfolio1 a payment
     -- received of 40000 at its address labelled "Holidays". The wallet

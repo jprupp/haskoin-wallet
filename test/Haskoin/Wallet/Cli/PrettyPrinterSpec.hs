@@ -3385,7 +3385,7 @@ verboseSpec =
                    ]
 
     it "shows the lock time under the fee, as the block the transaction waits for, and no field without one" $ do
-      let locked = TxInfo spendSummary {summaryLockTime = 814037} (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty []
+      let locked = TxInfo spendSummary {summaryLockTime = 814037, summarySequences = [0xfffffffd]} (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty []
           unlocked = TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty []
       take 2 (drop 4 (renderedLines (verboseTxDoc (activePaths WithoutWallets) btc UnitBitcoin [] Nothing (Just seenTimeInCet) locked)))
         `shouldBe` [ "  Fee      : 0.00001000 btc, 4.4 sat/vB",
@@ -3395,9 +3395,70 @@ verboseSpec =
 
     -- 500,000,000 and above, a lock time is a Unix time; hw writes none
     it "shows a lock time of 500,000,000 or more as a Unix time" $ do
-      let locked = TxInfo spendSummary {summaryLockTime = 1700000000} (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty []
+      let locked = TxInfo spendSummary {summaryLockTime = 1700000000, summarySequences = [0xfffffffd]} (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty []
       renderedLines (verboseTxDoc (activePaths WithoutWallets) btc UnitBitcoin [] Nothing (Just seenTimeInCet) locked) !! 5
         `shouldBe` "  Lock time: Unix time 1700000000"
+
+    -- Every input is final, so the network takes the transaction at
+    -- once: the block of the line is no wait
+    it "says that a lock time has no effect when every input is final" $ do
+      let locked = txOfFile spendSummary {summaryLockTime = 5000000, summarySequences = [0xffffffff]}
+      renderedLines (verboseTxDoc (activePaths WithoutWallets) btc UnitBitcoin [] Nothing Nothing locked) !! 4
+        `shouldBe` "  Lock time: block 5000000, with no effect: every input is final"
+
+    it "says so too when one input of several is not final, and the lock time applies" $ do
+      let locked = txOfFile spendSummary {summaryLockTime = 5000000, summarySequences = [0xffffffff, 0xfffffffe]}
+      renderedLines (verboseTxDoc (activePaths WithoutWallets) btc UnitBitcoin [] Nothing Nothing locked) !! 4
+        `shouldBe` "  Lock time: block 5000000"
+
+    -- 1000 blocks of 10 minutes are 600000 seconds, 6.9 days
+    it "warns of a transaction not sent yet that waits for the confirmations of a coin, and says that hw did not write it so" $ do
+      let waiting = txOfFile spendSummary {summaryVersion = 2, summarySequences = [1000]}
+      renderedLines (verboseTxDoc (activePaths WithoutWallets) btc UnitBitcoin [] Nothing Nothing waiting) !! 3
+        `shouldBe` "  Warning  : The network takes this transaction only when a coin that it spends has 1000 confirmations (about 7 days). This is a relative lock, which hw never writes: the transaction was made or changed outside hw."
+
+    -- 0x0040ffff is 65535 units of 512 seconds: 33553920 seconds, 388.4 days
+    it "warns of a transaction that waits for a time after a coin was confirmed" $ do
+      let waiting = txOfFile spendSummary {summaryVersion = 2, summarySequences = [0x0040ffff]}
+      renderedLines (verboseTxDoc (activePaths WithoutWallets) btc UnitBitcoin [] Nothing Nothing waiting) !! 3
+        `shouldBe` "  Warning  : The network takes this transaction only when a coin that it spends has been confirmed for about 388 days. This is a relative lock, which hw never writes: the transaction was made or changed outside hw."
+
+    -- 65535 blocks are 39321000 seconds, 455.1 days. 0x00400001 is one
+    -- unit of 512 seconds, 8.5 minutes.
+    it "gives the longest wait of each sort when the inputs have several relative locks" $ do
+      let waiting = txOfFile spendSummary {summaryVersion = 2, summarySequences = [10, 65535, 0x00400001, 0xfffffffd]}
+      renderedLines (verboseTxDoc (activePaths WithoutWallets) btc UnitBitcoin [] Nothing Nothing waiting) !! 3
+        `shouldBe` "  Warning  : The network takes this transaction only when a coin that it spends has 65535 confirmations (about 455 days), and another has been confirmed for about 9 minutes. This is a relative lock, which hw never writes: the transaction was made or changed outside hw."
+
+    it "breaks the warning of a relative lock between words on a screen of 80 columns, under its first word" $ do
+      let waiting = txOfFile spendSummary {summaryVersion = 2, summarySequences = [1000]}
+      take 4 (drop 3 (linesOnScreen 80 (verboseTxDoc (activePaths WithoutWallets) btc UnitBitcoin [] Nothing Nothing waiting)))
+        `shouldBe` [ "  Warning  : The network takes this transaction only when a coin that it spends",
+                     "             has 1000 confirmations (about 7 days). This is a relative lock,",
+                     "             which hw never writes: the transaction was made or changed outside",
+                     "             hw."
+                   ]
+
+    it "gives the warning of a relative lock before the one of an output that a recovery would not find, in one field" $ do
+      let waiting = (txOfFile spendSummary {summaryVersion = 2, summarySequences = [1000]}) {txInfoPastGap = [PastGap (segwitPath (Deriv :/ 0 :/ 25)) Nothing 20]}
+      take 2 (drop 3 (renderedLines (verboseTxDoc (activePaths WithoutWallets) btc UnitBitcoin [] Nothing Nothing waiting)))
+        `shouldBe` [ "  Warning  : The network takes this transaction only when a coin that it spends has 1000 confirmations (about 7 days). This is a relative lock, which hw never writes: the transaction was made or changed outside hw.",
+                     "             A wallet restored from the mnemonic with a gap of 20 does not find bip84/0/25: no address of its chain is in use before it."
+                   ]
+
+    -- Version 1 has no relative lock (BIP 68)
+    it "shows no such warning for a transaction of version 1" $ do
+      let old = txOfFile spendSummary {summaryVersion = 1, summarySequences = [1000]}
+      renderedLines (verboseTxDoc (activePaths WithoutWallets) btc UnitBitcoin [] Nothing Nothing old)
+        `shouldSatisfy` (not . any ("  Warning" `isPrefixOf`))
+
+    -- The server took it, so its coins were old enough
+    it "shows no such warning once the transaction is sent, or on the chain" $ do
+      let locked = spendSummary {summaryVersion = 2, summarySequences = [1000]}
+          sent = TxInfo locked (Pending (PendingStatus (fakeTxHash 7) (Just (fakeTxHash 2)) True False (Just seenTime) [])) "" Map.empty Map.empty noTxTags Map.empty []
+          mined = TxInfo locked (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty []
+      concatMap (renderedLines . verboseTxDoc (activePaths WithoutWallets) btc UnitBitcoin [] Nothing (Just seenTimeInCet)) [sent, mined]
+        `shouldSatisfy` (not . any ("  Warning" `isPrefixOf`))
 
     it "shows an unsigned transaction by its nosigHash, in full then by its short id, with the time it was created" $ do
       let info = TxInfo spendSummary (Pending (PendingStatus a1075db5First Nothing False False (Just seenTime) [])) "" Map.empty Map.empty noTxTags Map.empty []

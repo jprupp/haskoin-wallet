@@ -595,7 +595,8 @@ feeRateText :: TxSummary -> String
 feeRateText = paidRateText . summaryFeeRate
 
 -- | What the payment means to the account: 226 bytes, so 4.4 satoshis per
--- byte of fee (1000 / 226 = 4.42)
+-- byte of fee (1000 / 226 = 4.42). It is in version 1 with a final input,
+-- as 'spendingTx' and 'storeTx' write a transaction.
 paymentSummary :: TxSummary
 paymentSummary =
   TxSummary
@@ -605,6 +606,8 @@ paymentSummary =
       summaryChangeInFee = Nothing,
       summarySize = 226,
       summaryLockTime = 0,
+      summaryVersion = 1,
+      summarySequences = [0xffffffff],
       summaryMyOutputs = Map.fromList [(externalAddr 0, MyOutputs 50000 (legacyPath (Deriv :/ 0 :/ 0)) "")],
       summaryOtherOutputs = Map.empty,
       summaryRepeatedOutputs = Map.empty,
@@ -624,6 +627,8 @@ spendSummary =
       summaryChangeInFee = Nothing,
       summarySize = 226,
       summaryLockTime = 0,
+      summaryVersion = 1,
+      summarySequences = [0xffffffff],
       summaryMyOutputs = Map.fromList [(internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ 1 :/ 0)) "")],
       summaryOtherOutputs = Map.fromList [(otherAddr 0, 40000)],
       summaryRepeatedOutputs = Map.empty,
@@ -1832,7 +1837,8 @@ spendingStoreTx tid block spent from paid =
   storeTx tid block [inputFrom spent from (sum (snd <$> paid) + 1000)] (uncurry outputTo <$> paid) 1000
 
 -- | A transaction of the store with the given inputs, outputs and fee,
--- 226 bytes long, at the given block, with no lock time
+-- 226 bytes long, at the given block, with no lock time, in version 1 as
+-- 'spendingTx' is
 storeTx :: TxHash -> Store.BlockRef -> [Store.StoreInput] -> [Store.StoreOutput] -> Word64 -> Store.Transaction
 storeTx = storeTxLockedAt 0
 
@@ -1854,7 +1860,8 @@ storeTxLockedAt lockTime tid block inputs outputs fee =
       Store.fee = fee
     }
 
--- | An input of the store spending the coin of an address, worth the amount
+-- | An input of the store spending the coin of an address, worth the
+-- amount, with the final sequence, as 'spendingTx' writes it
 inputFrom :: (TxHash, Word32) -> Address -> Word64 -> Store.StoreInput
 inputFrom (spentHash, spentIndex) from amount =
   Store.StoreInput (OutPoint spentHash spentIndex) 0xffffffff BS.empty (addressScript from) amount [] (Just from)

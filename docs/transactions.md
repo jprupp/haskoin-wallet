@@ -140,7 +140,9 @@ what the note cannot tell.
 The type is relative to the portfolio, not to an account. A move between the
 two accounts of a portfolio does not change what the portfolio holds, so it is
 internal. A payment from `portfolio0` to `portfolio1` is outgoing in
-`portfolio0`, and incoming in `portfolio1`. A transaction file that involves
+`portfolio0`, and incoming in `portfolio1`. A transaction that spends coins
+of the portfolio and pays no address of it is outgoing, also when all that it
+spends goes to the miners as its fee. A transaction file that involves
 no portfolio of the wallet has a type of its own, `External`: see
 [`show`](addresses.md#hw-show).
 
@@ -152,7 +154,9 @@ The verbose view then shows:
 - the txid in full, then its short id;
 - the addresses that it spends from and those that it pays, in full, each
   with its amount, and with its path when it is an address of the wallet;
-- the fee, the balance, and the full count of the confirmations.
+- the fee, the balance, and the full count of the confirmations;
+- the lock time, when the transaction has one, and whether it has an effect:
+  see [A lock in a file](transaction-files.md#a-lock-in-a-file).
 
 A payment received lists under `To` the addresses of the portfolio that it
 pays, and no other. The other addresses that its payer paid, the payer's

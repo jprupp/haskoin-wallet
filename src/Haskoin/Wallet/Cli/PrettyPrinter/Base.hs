@@ -43,6 +43,7 @@ module Haskoin.Wallet.Cli.PrettyPrinter.Base
     secondText,
     dayText,
     agoText,
+    aboutText,
     fullConfirmations,
     cappedConfirmations,
     cappedCount,
@@ -296,6 +297,19 @@ agoText now time
     hours = minutes `div` 60
     days = hours `div` 24
     count n unit = show n <> " " <> unit <> (if n == 1 then "" else "s") <> " ago"
+
+-- | A length of time in seconds, in round words, to the nearest minute,
+-- hour or day: "about 9 minutes", "about 2 hours", "about 455 days"
+aboutText :: Natural -> String
+aboutText seconds
+  | minutes < 120 = "about " <> counted minutes "minute" "minutes"
+  | hours < 48 = "about " <> counted hours "hour" "hours"
+  | otherwise = "about " <> counted days "day" "days"
+  where
+    nearest unit = (seconds + unit `div` 2) `div` unit
+    minutes = nearest 60
+    hours = nearest 3600
+    days = nearest 86400
 
 {- Confirmations -}
 

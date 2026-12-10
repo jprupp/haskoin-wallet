@@ -443,6 +443,9 @@ changes:
   index 1000000 of a chain. A computer that syncs the portfolio warns, before
   it signs or sends, of an output that a wallet restored from the mnemonic
   would not find. An offline computer cannot tell, and does not warn.
+- **`hw` says when the network takes a transaction file.** Before it signs or
+  sends, it warns of a relative lock, which `hw` never writes, and says when
+  a lock time has no effect.
 - **Text from a file cannot rewrite the screen.** Labels and other text are
   shown with their control characters written out, and the answers of
   `--json` write them as escapes.

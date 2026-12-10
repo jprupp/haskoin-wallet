@@ -110,7 +110,8 @@ data Style
   | -- | A state that waits for something, often the user: not signed,
     -- locked, not confirmed yet. A replacement too, with the transactions
     -- it replaces: the network keeps one of them, and the payment waits in
-    -- two places until it mines one.
+    -- two places until it mines one. The warning of a relative lock too:
+    -- the network takes the transaction only when its coins are old enough.
     Waiting
   | -- | The note that an answer about one thing shows it from another
     -- portfolio than the active one. Its paths and its labels are of that

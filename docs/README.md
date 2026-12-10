@@ -49,6 +49,7 @@ command with what it does.
   - [Files of other wallets](transaction-files.md#files-of-other-wallets)
   - [Paths `hw` refuses](transaction-files.md#paths-hw-refuses)
   - [An output that a recovery would not find](transaction-files.md#an-output-that-a-recovery-would-not-find)
+  - [A lock in a file](transaction-files.md#a-lock-in-a-file)
 - [Scripts](scripts.md)
 - [Configuration](configuration.md)
   - [The setup](configuration.md#the-setup)
