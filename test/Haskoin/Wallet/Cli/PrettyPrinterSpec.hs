@@ -805,11 +805,11 @@ importedWith wallets accounts =
       reportTxTags = 0,
       reportContacts = 0,
       reportContactsOwn = 0,
-      reportAddressLabelsReplaced = 0,
-      reportTxLabelsReplaced = 0,
-      reportContactLabelsReplaced = 0,
+      reportAddressLabelsKept = 0,
+      reportTxLabelsKept = 0,
+      reportContactLabelsKept = 0,
       reportCoinsLocked = 0,
-      reportCoinsUnlocked = 0,
+      reportCoinsKeptLocked = 0,
       reportAddressesMissing = 0,
       reportAddressesTooFar = 0,
       reportTxsMissing = 0,
@@ -820,7 +820,8 @@ importedWith wallets accounts =
       reportPortfolioLabelsKept = 0,
       reportChangeAddresses = 0,
       reportNotKept = 0,
-      reportUnreadable = []
+      reportUnreadable = [],
+      reportKeptRecords = []
     }
 
 -- | What an import says when it created no portfolio, in a database whose
@@ -865,9 +866,9 @@ importSpec =
       renderedLines (importDoc (importedWith [] [AccountLeftAside "xpub6CHK45s4QJWp" "The record names no network"]) stillActive)
         `shouldBe` ["xpub6CHK45s4QJWp", "  not imported: The record names no network", "", "Labels set: none"]
 
-    it "counts the labels set, and the coins locked and unlocked" $
-      renderedLines (importDoc ((importedWith [] []) {reportAddressLabels = 2, reportTxLabels = 1, reportCoinsLocked = 1, reportCoinsUnlocked = 3}) stillActive)
-        `shouldBe` ["Labels set: 2 addresses, 1 transaction", "Coins locked: 1", "Coins unlocked: 3"]
+    it "counts the labels set, and the coins locked" $
+      renderedLines (importDoc ((importedWith [] []) {reportAddressLabels = 2, reportTxLabels = 1, reportCoinsLocked = 1}) stillActive)
+        `shouldBe` ["Labels set: 2 addresses, 1 transaction", "Coins locked: 1"]
 
     it "counts the labels set on wallets and portfolios before those of addresses and transactions" $
       renderedLines (importDoc ((importedWith [] []) {reportWalletLabels = 1, reportPortfolioLabels = 2, reportAddressLabels = 2, reportTxLabels = 1}) stillActive)
@@ -877,14 +878,59 @@ importSpec =
       renderedLines (importDoc ((importedWith [] []) {reportWalletLabelsKept = 1, reportPortfolioLabelsKept = 2}) stillActive)
         `shouldBe` ["Labels set: none", "Left aside: 1 label of a wallet that keeps its own, 2 labels of portfolios that keep their own"]
 
-    -- Of the 2 addresses labelled, 1 had another label before
-    it "counts the labels of the database that a label of the file took the place of, under the labels set" $
-      renderedLines (importDoc ((importedWith [] []) {reportAddressLabels = 2, reportAddressLabelsReplaced = 1, reportTxLabelsReplaced = 2, reportContactLabelsReplaced = 1}) stillActive)
-        `shouldBe` ["Labels set: 2 addresses", "Labels replaced: 1 address, 2 transactions, 1 contact"]
+    it "counts the labels of addresses, transactions and contacts that keep their own among those left aside" $
+      renderedLines (importDoc ((importedWith [] []) {reportAddressLabelsKept = 1, reportTxLabelsKept = 2, reportContactLabelsKept = 1}) stillActive)
+        `shouldBe` ["Labels set: none", "Left aside: 1 label of an address that keeps its own, 2 labels of transactions that keep their own, 1 label of a contact that keeps its own"]
 
-    it "has no line for the labels replaced when the file replaced none" $
-      renderedLines (importDoc ((importedWith [] []) {reportAddressLabels = 2}) stillActive)
-        `shouldBe` ["Labels set: 2 addresses"]
+    it "counts the coins the user locked that the file says are spendable among what is left aside" $
+      renderedLines (importDoc ((importedWith [] []) {reportCoinsKeptLocked = 2}) stillActive)
+        `shouldBe` ["Labels set: none", "Left aside: 2 coins you locked, which a file does not unlock"]
+
+    -- The address 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj keeps "Rent", and
+    -- the contact 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU keeps "Mr Smith"
+    it "ends with each record of which the wallet kept its own label, with that label, after the counts" $
+      renderedLines
+        ( importDoc
+            ( (importedWith [] [])
+                { reportAddressLabelsKept = 1,
+                  reportContactLabelsKept = 1,
+                  reportKeptRecords =
+                    [ FileRecord (record AddrRecord "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj") {recordLabel = Just "Wages"} ["Rent"] FateKept,
+                      FileRecord (record AddrRecord "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU") {recordLabel = Just "Landlord", recordNetwork = Just "btc", recordContact = Just True} ["Mr Smith"] FateSet
+                    ]
+                }
+            )
+            stillActive
+        )
+        `shouldBe` [ "Labels set: none",
+                     "Left aside: 1 label of an address that keeps its own, 1 label of a contact that keeps its own",
+                     "",
+                     "Kept in place of the file",
+                     "  Address labels",
+                     "    1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  \"Wages\"  left aside: it keeps \"Rent\"",
+                     "  Address book",
+                     "    btc  1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  \"Landlord\"  left aside: it keeps \"Mr Smith\""
+                   ]
+
+    it "ends with each coin the user locked that the file says is spendable" $
+      renderedLines (importDoc ((importedWith [] []) {reportCoinsKeptLocked = 1, reportKeptRecords = [FileRecord (record OutputRecord (fileTxid <> ":1")) {recordSpendable = Just True} [] FateKept]}) stillActive)
+        `shouldBe` [ "Labels set: none",
+                     "Left aside: 1 coin you locked, which a file does not unlock",
+                     "",
+                     "Kept in place of the file",
+                     "  Coins",
+                     "    0000000000000000000000000000000000000000000000000000000000000001:1  unlocked  left aside: you locked it, and a file does not unlock a coin"
+                   ]
+
+    -- The file describes portfolio0 of wallet0 "daily spending", and it
+    -- keeps "offline copy"
+    it "ends with each wallet and portfolio that kept its own description, with that description" $
+      drop 4 (renderedLines (importDoc ((importedWith [WalletImport 0 testFingerprint False Nothing [PortfolioImport 0 False (Just (LabelImport "daily spending" (Just "offline copy")))]] []) {reportPortfolioLabelsKept = 1}) stillActive))
+        `shouldBe` [ "Left aside: 1 label of a portfolio that keeps its own",
+                     "",
+                     "Kept in place of the file",
+                     "  portfolio0 of wallet0  \"daily spending\"  left aside: it keeps \"offline copy\""
+                   ]
 
     -- The labels of a wallet and of a portfolio are counted, not written
     it "does not write the descriptions the file gives a wallet and a portfolio, which it counts" $
@@ -911,13 +957,13 @@ fileTxid = "0000000000000000000000000000000000000000000000000000000000000001"
 
 -- | A file of a wallet as show shows it, of the wallets and the accounts
 -- given, with what importwallet would do with them, and nothing else. No
--- record of an account replaces a label of the database, and the report
+-- record of an account meets a label of the database, and the report
 -- of the import counts nothing: the view ends with "Labels set: none".
 fileOf :: [WalletImport] -> [(AccountImport, [Record])] -> FileShown
 fileOf wallets accounts = FileShown (importedWith wallets (fst <$> accounts)) [(outcome, replacingNone <$> records) | (outcome, records) <- accounts] [] []
 
 -- | A record of a file as show shows it, which importwallet would set,
--- and which replaces no label of the database
+-- and which meets no label of the database
 replacingNone :: Record -> FileRecord
 replacingNone r = FileRecord r [] FateSet
 
@@ -1071,11 +1117,20 @@ walletFileSpec =
       renderedLines (walletFileDoc (fileOf [] [(AccountLeftAside "xpub6CHK45s4QJWp" "The record names no network", [])]))
         `shouldBe` ["xpub6CHK45s4QJWp", "  importwallet leaves it aside: The record names no network", "", "Labels set: none"]
 
-    it "says a coin the file unlocks is unlocked" $
+    it "says a coin the file says is spendable is unlocked" $
       renderedLines (walletFileDoc (fileOf [] [(AccountHeld mainAccountRef, [(record OutputRecord (fileTxid <> ":1")) {recordSpendable = Just True}])]))
         `shouldBe` [ "portfolio0  btc  bip44",
                      "  Coins",
                      "    0000000000000000000000000000000000000000000000000000000000000001:1  unlocked",
+                     "",
+                     "Labels set: none"
+                   ]
+
+    it "says of a coin the user locked, and that the file says is spendable, that the lock stays" $
+      renderedLines (walletFileDoc (fileOf [] []) {shownOthers = [FileRecord (record OutputRecord (fileTxid <> ":1")) {recordSpendable = Just True} [] FateKept]})
+        `shouldBe` [ "Labels without an account in the file",
+                     "  Coins",
+                     "    0000000000000000000000000000000000000000000000000000000000000001:1  unlocked  left aside: you locked it, and a file does not unlock a coin",
                      "",
                      "Labels set: none"
                    ]
@@ -1192,41 +1247,42 @@ walletFileSpec =
                      "Labels set: none"
                    ]
 
-    it "names after a label of the file the label of the database it would replace" $
-      renderedLines (walletFileDoc (fileOf [] []) {shownOthers = [FileRecord (record AddrRecord "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj") {recordLabel = Just "Wages 2027", recordKeypath = Just "/0/0"} ["Wages, renamed offline"] FateSet]})
+    it "names after a label of the file the label of the database kept in its place" $
+      renderedLines (walletFileDoc (fileOf [] []) {shownOthers = [FileRecord (record AddrRecord "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj") {recordLabel = Just "Wages 2027", recordKeypath = Just "/0/0"} ["Wages, renamed offline"] FateKept]})
         `shouldBe` [ "Labels without an account in the file",
                      "  Address labels",
-                     "    /0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  \"Wages 2027\"  replaces \"Wages, renamed offline\"",
+                     "    /0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  \"Wages 2027\"  left aside: it keeps \"Wages, renamed offline\"",
                      "",
                      "Labels set: none"
                    ]
 
     -- Two portfolios hold the transaction, each with a label of its own
-    it "names each label a label of a transaction would replace, one for each portfolio that has another" $
-      renderedLines (walletFileDoc (fileOf [] []) {shownOthers = [FileRecord (record TxRecord fileTxid) {recordLabel = Just "Salary"} ["Pay", "From work"] FateSet]})
+    it "names each label a transaction keeps in place of the label of the file, one for each portfolio that has another" $
+      renderedLines (walletFileDoc (fileOf [] []) {shownOthers = [FileRecord (record TxRecord fileTxid) {recordLabel = Just "Salary"} ["Pay", "From work"] FateKept]})
         `shouldBe` [ "Labels without an account in the file",
                      "  Transaction labels",
-                     "    0000000000000000000000000000000000000000000000000000000000000001  \"Salary\"  replaces \"Pay\" and \"From work\"",
+                     "    0000000000000000000000000000000000000000000000000000000000000001  \"Salary\"  left aside: it keeps \"Pay\" and \"From work\"",
                      "",
                      "Labels set: none"
                    ]
 
-    -- The label comes before the tags, and what it replaces between them
-    it "names the label a label would replace before the tags of the record" $
+    -- The label comes before the tags, and the label kept between them.
+    -- The tags are set: a file adds tags whatever the label.
+    it "names the label kept in place of a label of the file before the tags of the record" $
       renderedLines (walletFileDoc (fileOf [] []) {shownOthers = [FileRecord (record AddrRecord "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj") {recordLabel = Just "Wages", recordTags = Just ["rent"]} ["Pay"] FateSet]})
         `shouldBe` [ "Labels without an account in the file",
                      "  Address labels and tags",
-                     "    1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  \"Wages\"  replaces \"Pay\"  [rent]",
+                     "    1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  \"Wages\"  left aside: it keeps \"Pay\"  [rent]",
                      "",
                      "Labels set: none"
                    ]
 
-    -- A record with an empty label takes the label off its address
-    it "says of a record with an empty label that it removes the label of the database" $
-      renderedLines (walletFileDoc (fileOf [] []) {shownOthers = [FileRecord (record AddrRecord "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj") {recordLabel = Just ""} ["Pay"] FateSet]})
+    -- A record with an empty label takes no label off its address
+    it "says of a record with an empty label that the address keeps its label" $
+      renderedLines (walletFileDoc (fileOf [] []) {shownOthers = [FileRecord (record AddrRecord "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj") {recordLabel = Just ""} ["Pay"] FateKept]})
         `shouldBe` [ "Labels without an account in the file",
                      "  Address labels",
-                     "    1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  removes \"Pay\"",
+                     "    1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  left aside: it keeps \"Pay\"",
                      "",
                      "Labels set: none"
                    ]
@@ -4848,11 +4904,11 @@ addressBookSpec = do
                    ]
 
   describe "The address book in a file of a wallet, as show shows it" $ do
-    it "names after the label of a contact the label of the address book it would replace" $ do
+    it "names after the label of a contact the label the address book keeps in its place" $ do
       let contactRecord = (record AddrRecord "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU") {recordLabel = Just "Landlord", recordNetwork = Just "btc", recordTags = Just ["rent"], recordContact = Just True}
       renderedLines (walletFileDoc (fileOf [] []) {shownOthers = [FileRecord contactRecord ["Mr Smith"] FateSet]})
         `shouldBe` [ "Address book",
-                     "  btc  1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  \"Landlord\"  replaces \"Mr Smith\"  [rent]",
+                     "  btc  1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  \"Landlord\"  left aside: it keeps \"Mr Smith\"  [rent]",
                      "",
                      "Labels set: none"
                    ]
@@ -4899,7 +4955,7 @@ screenFixtures =
     ("database file", databaseFileDoc "/home/someone/.hw/user-backups/copy.sqlite" (databaseOf [shownWallet [shownPortfolio {portfolioShownDescription = "daily spending and the rest of my money"}]]) [[seenTimeInCet]]),
     ("restored", restoredDoc "/home/someone/.hw/user-backups/copy.sqlite" (databaseOf [shownWallet [shownPortfolio]]) [[seenTimeInCet]] (Just backupBefore) (Just "/home/someone/.hw/broken-databases/portfolios-2023-11-14T22-13-20.000Z.sqlite")),
     ("backups", backupsDoc seenTime backupsHeld {backupsDatabaseOn = False}),
-    ("import counts", importDoc ((importedWith [WalletImport 0 testFingerprint True (Just (LabelImport "family" Nothing)) [PortfolioImport 0 True Nothing]] []) {reportWalletLabels = 1, reportAddressLabels = 20, reportTxLabels = 11, reportAddressLabelsReplaced = 3, reportTxLabelsReplaced = 4, reportAddressesMissing = 5, reportTxsMissing = 6, reportCoinsMissing = 7, reportOtherAccounts = 2, reportOtherPortfolios = 3, reportChangeAddresses = 4, reportNotKept = 2, reportUnreadable = [4, 7, 9, 10, 11, 12, 13, 14, 15, 16], reportCoinsLocked = 2}) stillActive),
+    ("import counts", importDoc ((importedWith [WalletImport 0 testFingerprint True (Just (LabelImport "family" Nothing)) [PortfolioImport 0 True Nothing]] []) {reportWalletLabels = 1, reportAddressLabels = 20, reportTxLabels = 11, reportAddressLabelsKept = 3, reportTxLabelsKept = 4, reportAddressesMissing = 5, reportTxsMissing = 6, reportCoinsMissing = 7, reportOtherAccounts = 2, reportOtherPortfolios = 3, reportChangeAddresses = 4, reportNotKept = 2, reportUnreadable = [4, 7, 9, 10, 11, 12, 13, 14, 15, 16], reportCoinsLocked = 2}) stillActive),
     ("import left aside", importDoc (importedWith [] [AccountLeftAside "xpub6CHK45s4QJWp" "The key is not that of an account, three hardened steps below the master key"]) stillActive),
     ("file contact", walletFileDoc (fileOf [] []) {shownOthers = [FileRecord ((record AddrRecord "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU") {recordLabel = Just "Landlord", recordNetwork = Just "btc", recordTags = Just ["rent", "home"], recordContact = Just True}) ["Mr Smith", "Mrs Smith"] FateOtherAccount]}),
     ("file address", walletFileDoc (fileOf [] [(AccountHeld mainAccountRef, [(record AddrRecord "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj") {recordLabel = Just "Wages 2027", recordKeypath = Just "/0/0", recordTags = Just ["rent", "home"]}])])),

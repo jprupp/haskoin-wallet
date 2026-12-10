@@ -115,7 +115,7 @@ data RecordType
     XpubRecord
   | -- | The scan key of silent payments, which hw does not use
     SpscanRecord
-  deriving (Eq, Show, Enum, Bounded)
+  deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | The type of a record as its line writes it
 recordTypeName :: RecordType -> Text
@@ -189,7 +189,7 @@ data Record = Record
     -- dated at the minute of the import.
     recordAdded :: !(Maybe UTCTime)
   }
-  deriving (Eq, Show)
+  deriving (Eq, Ord, Show)
 
 -- | A record of the type with the reference, and no other field
 record :: RecordType -> Text -> Record

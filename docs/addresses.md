@@ -328,15 +328,15 @@ The line of a wallet or a portfolio ends with the description that the file
 gives it, when it gives one.
 
 The view ends with the lines that [`importwallet`](wallets-and-portfolios.md#hw-importwallet) would
-end its answer with, in the same words: the labels it would set, those it
-would replace, what the wallet does not have yet, and what it would leave
-aside. Nothing is set: `show` says what the import would do.
+end its answer with, in the same words: the labels it would set, what the
+wallet does not have yet, and what it would leave aside. Nothing is set:
+`show` says what the import would do.
 
 `show` also says what the import would change in a database that has the
-wallet. A wallet or a portfolio keeps the description it has: `show` then
-prints the description of the file with `left aside`, and the description
-that stays. A label of the file replaces the label that an address, a
-transaction or a contact has, and `show` names the label that would go:
+wallet. A label you set is kept: a wallet or a portfolio keeps its
+description, and an address, a transaction or a contact keeps its label.
+`show` then prints the label of the file with `left aside`, and the label
+that stays:
 
 ```console
 $ hw show wallet.jsonl
@@ -349,22 +349,23 @@ wallet0  fingerprint bc560f95  in the database  "Family"
 
 portfolio0  btc  bip44
   Address labels
-    bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  "Wages"  replaces "Wages, renamed offline"
+    bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  "Wages"  left aside: it keeps "Wages, renamed offline"
 
 portfolio0  btc  bip84
   Address labels
     bip84/0/0  bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc  "Savings plan"
 
-Labels set: 1 wallet, 1 portfolio, 2 addresses
-Labels replaced: 1 address
-Left aside: 1 label of a portfolio that keeps its own
+Labels set: 1 wallet, 1 portfolio, 1 address
+Left aside: 1 label of a portfolio that keeps its own, 1 label of an address that keeps its own
 ```
 
-A record with an empty label removes the label, and its line reads
-`removes "Wages, renamed offline"`. `--json` gives the labels that would go
-under `replaces`, on each record. It gives the description of the file as
-`label` on each wallet and each portfolio, with `keptdescription` when the
-one of the database stays.
+A coin that you locked with [`lockcoin`](coins.md#hw-lockcoin), and that the
+file says is spendable, stays locked: its line ends with
+`left aside: you locked it, and a file does not unlock a coin`. `--json`
+gives the labels that stay under `keeps`, on each record, and `"status":
+"kept"` on a record of which the import would set nothing. It gives the
+description of the file as `label` on each wallet and each portfolio, with
+`keptdescription` when the one of the database stays.
 
 **A file of labels of another wallet.** A [BIP 329] file of another wallet
 holds labels, and no key that `hw` imports. Its labels are of use when they

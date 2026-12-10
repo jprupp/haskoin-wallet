@@ -732,15 +732,15 @@ walletFileSpec =
 
     -- The address /0/0 has the label "Wages, renamed offline" on this
     -- computer, and the file labels it "Wages"
-    it "says that an address label of the file replaces the label the address has in the database, which it names" $
+    it "says that an address keeps the label it has in the database in place of the label of the file, and names it" $
       withHome $ \home -> do
         newTestPortfolio home
         _ <- answer home ["receive", "--label", "Wages, renamed offline"] []
         TextIO.writeFile (home </> "wallet.jsonl") mainWalletFile
         run <- hw home ["show", "wallet.jsonl"] []
-        run `shouldSatisfy` printed "    bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  \"Wages\"  replaces \"Wages, renamed offline\"\n"
+        run `shouldSatisfy` printed "    bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  \"Wages\"  left aside: it keeps \"Wages, renamed offline\"\n"
 
-    it "says of no label that it replaces another when the address has the label of the file already" $
+    it "says nothing more of a label when the address has the label of the file already" $
       withHome $ \home -> do
         newTestPortfolio home
         _ <- answer home ["receive", "--label", "Wages"] []
@@ -748,7 +748,7 @@ walletFileSpec =
         run <- hw home ["show", "wallet.jsonl"] []
         run `shouldSatisfy` printed "    bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  \"Wages\"\n"
 
-    it "leaves the address with the label it had, which only importwallet replaces" $
+    it "leaves the address with the label it had" $
       withHome $ \home -> do
         newTestPortfolio home
         _ <- answer home ["receive", "--label", "Wages, renamed offline"] []
@@ -757,13 +757,21 @@ walletFileSpec =
         (addressesOf <$> hwJson home ["show", "/0/0"] []) `shouldReturn` Right [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Wages, renamed offline")]
 
     -- importwallet says what show said it would do
-    it "is followed by an importwallet that counts the label it replaced" $
+    it "is followed by an importwallet that counts the label the address keeps among those left aside" $
       withHome $ \home -> do
         newTestPortfolio home
         _ <- answer home ["receive", "--label", "Wages, renamed offline"] []
         TextIO.writeFile (home </> "wallet.jsonl") mainWalletFile
         run <- hw home ["importwallet", "wallet.jsonl"] []
-        run `shouldSatisfy` printed "Labels set: 1 address, 1 transaction\nLabels replaced: 1 address\n"
+        run `shouldSatisfy` printed "Labels set: 1 transaction\nLeft aside: 1 label of an address that keeps its own\n"
+
+    it "is followed by an importwallet that ends with the label of the file the address did not take, and the label it keeps" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive", "--label", "Wages, renamed offline"] []
+        TextIO.writeFile (home </> "wallet.jsonl") mainWalletFile
+        run <- hw home ["importwallet", "wallet.jsonl"] []
+        run `shouldSatisfy` printed "Kept in place of the file\n  Address labels\n    /0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  \"Wages\"  left aside: it keeps \"Wages, renamed offline\"\n"
 
     -- A file of labels of another wallet, without a key. The first
     -- address is /0/0 of the wallet, and the second is of no wallet here.

@@ -1556,25 +1556,45 @@ that description already counts too, as when you import the same file again.
 `--json` gives the counts as `walletlabels`, `portfoliolabels`,
 `addresslabels` and `txlabels`.
 
-**Labels that the file replaces.** A label of the file replaces the label
-that an address, a transaction or a contact has in the database. So a copy of
-the labels puts back a label that you changed since. When the import replaces
-a label, a `Labels replaced` line counts them:
+**A label you set is kept.** The file gives a label only to what has none.
+An address, a transaction or a contact that has another label keeps it, as a
+wallet or a portfolio keeps its description. A file may come from somebody
+else, and a file that could rename a contact could give the name of a friend
+to the address of its author: your next payment to that name would go there.
+An empty label of the file removes no label. `importwallet` counts each label
+it did not take under `Left aside`, and ends its answer with each of them,
+beside the label that stays, for you to review:
 
 ```console
 $ hw importwallet wallet.jsonl
 ...
-Labels set: 1 address, 1 transaction
-Labels replaced: 1 address
+Labels set: 1 transaction
+Address book: 1 contact
+Left aside: 1 label of an address that keeps its own, 1 label of a contact that keeps its own
+
+Kept in place of the file
+  Address labels
+    /0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  "Wages"  left aside: it keeps "Wages, renamed offline"
+  Address book
+    btc  1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  "Landlord"  left aside: it keeps "Mr Smith"
 ```
 
-To see which labels would go, run [`show`](addresses.md#hw-show) on the file first: it
-names each label that the import would replace. A record that has the label
-of the database already replaces nothing, and a record without a label leaves
-the label as it is. A wallet or a portfolio follows the opposite rule: it
-keeps the description it has, as Good to know, below, explains. `--json`
-gives the counts as `addresslabelsreplaced`, `txlabelsreplaced` and
-`contactlabelsreplaced`.
+When the label of the file is the one you want, set it with
+[`label`](addresses.md#hw-label). So a copy of the labels does not put back a
+label that you changed after the copy was made: it puts back the labels that
+are gone. [`restoredatabase`](the-wallet.md#hw-restoredatabase) puts back a whole
+database as it was. [`show`](addresses.md#hw-show) names each label that would stay,
+before the import. `--json` gives the counts as `addresslabelskept`,
+`txlabelskept` and `contactlabelskept`, and the records under `keptrecords`,
+each with the labels that stay under `keeps`.
+
+**Coins that you locked.** The file locks a coin that it says is not
+spendable, as [`lockcoin`](coins.md#hw-lockcoin) does, and a `Coins locked` line counts
+them. It never unlocks a coin, as it never unlocks a tag: a coin that you
+locked, and that the file says is spendable, stays locked. The answer counts
+it under `Left aside`, as `1 coin you locked, which a file does not unlock`,
+and names it at its end. [`unlockcoin`](coins.md#hw-unlockcoin) frees it. `--json`
+gives the counts as `coinslocked` and `coinskeptlocked`.
 
 **Tags.** `importwallet` adds the tags of the file to the tags that its
 addresses and its transactions have already. It removes no tag, so importing a
@@ -1603,10 +1623,10 @@ counts once for each portfolio that takes its tags.
 
 **The address book.** `importwallet` puts the contacts of the file in the
 [address book](address-book.md), each on its network. It adds a contact that
-the address book does not have. A contact that the address book has takes the
-label of the file, when the file gives one, and gets the tags of the file
-besides its own. So you can bring a deleted contact back: import the copy of
-the labels that `hw` made before the [`deletecontact`](address-book.md#hw-deletecontact).
+the address book does not have. A contact that the address book has keeps its
+label, takes the label of the file only when it has none, and gets the tags of
+the file besides its own. So you can bring a deleted contact back: import the
+copy of the labels that `hw` made before the [`deletecontact`](address-book.md#hw-deletecontact).
 A contact that `importwallet` adds has the date the file gives it, the day
 you added it on the computer that wrote the file. A contact that the address
 book has keeps its date. A file without dates, as another wallet or an
@@ -1644,7 +1664,8 @@ added, and is counted under `Left aside`. `--json` gives the two counts as
 >   takes the description of the file. When the file gives a different
 >   description for one that keeps its own, the answer says so under
 >   `Left aside`, as
->   `1 label of a portfolio that keeps its own`. `--json` counts them as
+>   `1 label of a portfolio that keeps its own`, and names it at the end of
+>   its answer, beside the description that stays. `--json` counts them as
 >   `walletlabelskept` and `portfoliolabelskept`. To take the description of
 >   the file, set it with [`label`](addresses.md#hw-label).
 > - **A tag is on its address before the wallet has the address.**

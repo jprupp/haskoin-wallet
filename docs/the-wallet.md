@@ -441,7 +441,10 @@ command takes. A restore that fails half way leaves the database as it was.
 >   to them. After the restore, run [`importwallet`](wallets-and-portfolios.md#hw-importwallet) with
 >   the newest copy of the labels to bring the newer labels in. The restore
 >   itself makes no copy of the labels after it, so the newest one is still
->   the one from before the restore.
+>   the one from before the restore. `importwallet` gives a label only to
+>   what has none: it ends its answer with each label of the copy that it did
+>   not take, beside the label that stays. Set those you want with
+>   [`label`](addresses.md#hw-label).
 
 ## A damaged database
 
@@ -494,7 +497,10 @@ hw importwallet FILE        # the newest copy of the labels in ~/.hw/auto-backup
 The last step matters when you changed a label, a tag or a contact after the
 copy of the database was made. `hw` copies the database when a command adds a
 wallet or a portfolio, and the labels after each change to them. So the
-newest copy of the labels is often the newer one.
+newest copy of the labels is often the newer one. `importwallet` gives a
+label only to what has none, and ends its answer with each label of the copy
+that it did not take: a label that you changed after the copy of the database
+was made. Set those with [`label`](addresses.md#hw-label).
 
 **The directory `broken-databases`.** The damaged database goes to
 `~/.hw/broken-databases`, under the name of the database and the time of the

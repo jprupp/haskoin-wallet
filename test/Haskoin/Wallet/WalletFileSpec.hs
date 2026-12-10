@@ -272,7 +272,16 @@ addressLabels accId = do
 
 -- | A report of an import that changed nothing
 nothingDone :: ImportReport
-nothingDone = ImportReport [] [] 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 []
+nothingDone = ImportReport [] [] 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 [] []
+
+-- | The counts of a report, without the records it lists as kept
+countsOf :: ImportReport -> ImportReport
+countsOf report = report {reportKeptRecords = []}
+
+-- | The labels of the database that each record the report lists keeps
+-- in place of its own, in the order of the file
+keptLabelsOf :: ImportReport -> [[Text]]
+keptLabelsOf report = fileRecordKeeps <$> reportKeptRecords report
 
 -- | What a file reports of a key that is left aside, the start of the key
 -- and the reason: the file holds the lines given, then the test wallet,
@@ -1385,12 +1394,47 @@ contactRecordSpec = do
         lift $ (labelOf <$> contactAt btc landlord) `dbShouldBe` Just "Landlord"
         lift $ (tagsOf <$> contactAt btc landlord) `dbShouldBe` Just ["rent"]
 
-    it "gives a contact of the address book the label of the record, and counts the label it had as replaced" $
+    it "leaves a contact of the address book the label it has, whatever the label of the record" $
+      inDatabaseE $ do
+        addContact btc (otherAddr 0) "Mr Smith"
+        _ <- importFile wholeFile landlordLine
+        lift $ (labelOf <$> contactAt btc landlord) `dbShouldBe` Just "Mr Smith"
+
+    it "counts the label of the record that a contact does not take among the labels left aside" $
       inDatabaseE $ do
         addContact btc (otherAddr 0) "Mr Smith"
         report <- importFile wholeFile landlordLine
-        liftIO $ report `shouldBe` nothingDone {reportContacts = 1, reportContactLabelsReplaced = 1}
+        liftIO $ countsOf report `shouldBe` nothingDone {reportContacts = 1, reportContactLabelsKept = 1}
+
+    it "lists the record whose label a contact does not take, with the label the contact keeps" $
+      inDatabaseE $ do
+        addContact btc (otherAddr 0) "Mr Smith"
+        report <- importFile wholeFile landlordLine
+        liftIO $ keptLabelsOf report `shouldBe` [["Mr Smith"]]
+
+    it "gives a contact of the address book without a label the label of the record" $
+      inDatabaseE $ do
+        addContact btc (otherAddr 0) ""
+        report <- importFile wholeFile landlordLine
+        liftIO $ countsOf report `shouldBe` nothingDone {reportContacts = 1}
         lift $ (labelOf <$> contactAt btc landlord) `dbShouldBe` Just "Landlord"
+
+    -- A file renames the contact "Mr Smith" and gives that name to
+    -- another address, 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ
+    it "does not move the name of a contact to another address" $
+      inDatabaseE $ do
+        addContact btc (otherAddr 0) "Mr Smith"
+        _ <-
+          importFile wholeFile $
+            "{\"type\":\"addr\",\"ref\":\"1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU\",\"label\":\"archived-2025\",\"network\":\"btc\",\"contact\":true}\n"
+              <> "{\"type\":\"addr\",\"ref\":\"1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ\",\"label\":\"Mr Smith\",\"network\":\"btc\",\"contact\":true}\n"
+        lift $ (labelOf <$> contactAt btc landlord) `dbShouldBe` Just "Mr Smith"
+
+    it "leaves a contact its label against an empty label of the record" $
+      inDatabaseE $ do
+        addContact btc (otherAddr 0) "Mr Smith"
+        _ <- importFile wholeFile "{\"type\":\"addr\",\"ref\":\"1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU\",\"label\":\"\",\"network\":\"btc\",\"contact\":true}\n"
+        lift $ (labelOf <$> contactAt btc landlord) `dbShouldBe` Just "Mr Smith"
 
     it "gives a contact it adds the date the record says it was added" $
       inDatabaseE $ do
@@ -1508,6 +1552,7 @@ unusedTagSpec = do
   describe "A key record that names tags" $ do
     let withSettings = taggedKeyLine
         settingsOf tag = fmap (\s -> (colorName <$> tagSetColor s, tagSetLocksCoins s)) . Map.lookup tag <$> tagSettings
+        capitalTagLine = "{\"type\":\"xpub\",\"ref\":\"" <> testAccountXPub <> "\",\"origin\":\"" <> mainOrigin <> "\",\"network\":\"btc\",\"purpose\":44,\"tags\":[\"Cold\"],\"tagcolors\":{\"Cold\":\"Red\"},\"taglocks\":[\"Cold\"]}\n"
 
     it "makes each of them a tag of the database, with its colour or its lock, on nothing" $
       inDatabaseE $ do
@@ -1516,6 +1561,14 @@ unusedTagSpec = do
         lift (settingsOf kycTag) `dbShouldBeE` Just (Just "red", False)
         lift (settingsOf coldTag) `dbShouldBeE` Just (Nothing, True)
         lift (accountAddressTags accId) `dbShouldBeE` []
+
+    -- The record writes the tag Cold with a capital letter in its three
+    -- keys, and the colour Red too: the tag is cold, and the colour red
+    it "takes the colour and the lock of a tag that the record writes with capital letters" $
+      inDatabaseE $ do
+        _ <- mainWithAddress
+        _ <- importFile wholeFile capitalTagLine
+        lift (settingsOf coldTag) `dbShouldBeE` Just (Just "red", True)
 
     it "makes a tag of the database of one that has no colour and no lock" $
       inDatabaseE $ do
@@ -1549,16 +1602,28 @@ importAddressSpec = do
         liftIO $ report `shouldBe` nothingDone {reportAddressLabels = 1}
         lift (addressLabels accId) `dbShouldBeE` [(0, "Salary")]
 
-    -- A copy of the labels puts back a label that was changed since
-    it "replaces the label the address has with the one of the record, and counts it as replaced" $
+    it "leaves an address the label it has, whatever the label of the record" $
+      inDatabaseE $ do
+        (accId, _) <- mainWithAddress
+        _ <- setAddrLabel accId 0 "Rent"
+        _ <- importFile wholeFile "{\"type\":\"addr\",\"ref\":\"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\",\"label\":\"Salary\"}\n"
+        lift (addressLabels accId) `dbShouldBeE` [(0, "Rent")]
+
+    it "counts the label of the record that an address does not take among the labels left aside" $
       inDatabaseE $ do
         (accId, _) <- mainWithAddress
         _ <- setAddrLabel accId 0 "Rent"
         report <- importFile wholeFile "{\"type\":\"addr\",\"ref\":\"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\",\"label\":\"Salary\"}\n"
-        liftIO $ report `shouldBe` nothingDone {reportAddressLabels = 1, reportAddressLabelsReplaced = 1}
-        lift (addressLabels accId) `dbShouldBeE` [(0, "Salary")]
+        liftIO $ countsOf report `shouldBe` nothingDone {reportAddressLabelsKept = 1}
 
-    it "counts no label replaced for an address that has the label of the record already" $
+    it "lists the record whose label an address does not take, with the label the address keeps" $
+      inDatabaseE $ do
+        (accId, _) <- mainWithAddress
+        _ <- setAddrLabel accId 0 "Rent"
+        report <- importFile wholeFile "{\"type\":\"addr\",\"ref\":\"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\",\"label\":\"Salary\"}\n"
+        liftIO $ keptLabelsOf report `shouldBe` [["Rent"]]
+
+    it "counts as set the label of an address that has the label of the record already, and lists nothing" $
       inDatabaseE $ do
         (accId, _) <- mainWithAddress
         _ <- setAddrLabel accId 0 "Salary"
@@ -1710,12 +1775,12 @@ importAddressSpec = do
         liftIO $ report `shouldBe` nothingDone
         lift (addressLabels accId) `dbShouldBeE` [(0, "")]
 
-    it "removes a label with an empty one" $
+    it "leaves an address its label against an empty label of the record" $
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         _ <- genExtAddress def accId "Salary"
         _ <- importFile wholeFile "{\"type\":\"addr\",\"ref\":\"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\",\"label\":\"\"}\n"
-        lift (addressLabels accId) `dbShouldBeE` [(0, "")]
+        lift (addressLabels accId) `dbShouldBeE` [(0, "Salary")]
 
   describe "A pubkey record" $ do
     it "labels the address of the key, when the wallet has it" $
@@ -1747,13 +1812,26 @@ importTxSpec =
         liftIO $ report `shouldBe` nothingDone {reportTxLabels = 1}
         lift (txLabel pool (fakeTxHash 1)) `dbShouldBeE` "Salary"
 
-    it "replaces the label the transaction has in the portfolio, and counts it as replaced" $
+    it "leaves a transaction the label it has in the portfolio, and counts the label of the record among the labels left aside" $
       inDatabaseE $ do
         pool <- testPool
         lift $ setTxLabel pool (fakeTxHash 1) "Pay"
         report <- importFile wholeFile ("{\"type\":\"tx\",\"ref\":\"" <> paymentTxid <> "\",\"label\":\"Salary\",\"origin\":\"" <> mainOrigin <> "\"}\n")
-        liftIO $ report `shouldBe` nothingDone {reportTxLabels = 1, reportTxLabelsReplaced = 1}
-        lift (txLabel pool (fakeTxHash 1)) `dbShouldBeE` "Salary"
+        liftIO $ (countsOf report, keptLabelsOf report) `shouldBe` (nothingDone {reportTxLabelsKept = 1}, [["Pay"]])
+        lift (txLabel pool (fakeTxHash 1)) `dbShouldBeE` "Pay"
+
+    -- Portfolios 0 and 1 of the wallet both have the payment on Bitcoin.
+    -- Portfolio 0 labelled it "Pay", and portfolio 1 did not label it.
+    it "labels a transaction in the portfolio where it has no label, and leaves its label where it has one" $
+      inDatabaseE $ do
+        first <- testPortfolio
+        second <- nextPortfolioOf testMnemonic
+        lift $ paymentStored (portfolioPool first btc) 800002
+        lift $ paymentStored (portfolioPool second btc) 800002
+        lift $ setTxLabel (portfolioPool first btc) (fakeTxHash 1) "Pay"
+        report <- importFile wholeFile ("{\"type\":\"tx\",\"ref\":\"" <> paymentTxid <> "\",\"label\":\"Salary\"}\n")
+        liftIO $ countsOf report `shouldBe` nothingDone {reportTxLabels = 1, reportTxLabelsKept = 1}
+        lift (mapM (\portfolio -> txLabel (portfolioPool portfolio btc) (fakeTxHash 1)) [first, second]) `dbShouldBeE` ["Pay", "Salary"]
 
     -- A label is of the portfolio on a network, whichever of its accounts
     -- there the origin names
@@ -1848,13 +1926,34 @@ importCoinSpec =
         liftIO $ report `shouldBe` nothingDone {reportCoinsLocked = 1}
         lift (coinLocked accId) `dbShouldBeE` Just True
 
-    it "unlocks the coin when it is spendable" $
+    it "leaves a coin the user locked locked when the record says it is spendable" $
+      inDatabaseE $ do
+        (accId, _) <- mainWithAddress
+        lift $ coinStored accId True
+        _ <- importFile wholeFile ("{\"type\":\"output\",\"ref\":\"" <> paymentTxid <> ":0\",\"spendable\":true}\n")
+        lift (coinLocked accId) `dbShouldBeE` Just True
+
+    it "counts a coin the user locked, and that the record says is spendable, among what is left aside, and lists its record" $
       inDatabaseE $ do
         (accId, _) <- mainWithAddress
         lift $ coinStored accId True
         report <- importFile wholeFile ("{\"type\":\"output\",\"ref\":\"" <> paymentTxid <> ":0\",\"spendable\":true}\n")
-        liftIO $ report `shouldBe` nothingDone {reportCoinsUnlocked = 1}
+        liftIO $ (countsOf report, recordRef . fileRecord <$> reportKeptRecords report) `shouldBe` (nothingDone {reportCoinsKeptLocked = 1}, [paymentTxid <> ":0"])
+
+    it "sets nothing and counts nothing for a coin that is not locked and that the record says is spendable" $
+      inDatabaseE $ do
+        (accId, _) <- mainWithAddress
+        lift $ coinStored accId False
+        report <- importFile wholeFile ("{\"type\":\"output\",\"ref\":\"" <> paymentTxid <> ":0\",\"spendable\":true}\n")
+        liftIO $ report `shouldBe` nothingDone
         lift (coinLocked accId) `dbShouldBeE` Just False
+
+    -- A coin the wallet gets later is not locked, as the record says
+    it "counts nothing for a coin the wallet does not have that the record says is spendable" $
+      inDatabaseE $ do
+        _ <- mainWithAddress
+        report <- importFile wholeFile ("{\"type\":\"output\",\"ref\":\"" <> paymentTxid <> ":0\",\"spendable\":true}\n")
+        liftIO $ report `shouldBe` nothingDone
 
     -- A store that serves two test networks the same chain reports the
     -- coin on both, and each account keeps its row
@@ -1968,14 +2067,15 @@ shownOf content = fileShown wholeFile (readWalletFile content)
 recordsSorted :: FileShown -> ([[Text]], [Text])
 recordsSorted shown = ([recordRef . fileRecord <$> records | (_, records) <- shownAccounts shown], recordRef . fileRecord <$> shownOthers shown)
 
--- | The labels of the database that each record of a file would replace,
--- as show gives them: the records of the accounts of the file in their
--- order, then the records of no account of the file
-labelsReplaced :: FileShown -> [[Text]]
-labelsReplaced shown = fileRecordReplaces <$> (concatMap snd (shownAccounts shown) <> shownOthers shown)
+-- | The labels of the database that importwallet would keep in place of
+-- the label of each record of a file, as show gives them: the records of
+-- the accounts of the file in their order, then the records of no account
+-- of the file
+labelsKept :: FileShown -> [[Text]]
+labelsKept shown = fileRecordKeeps <$> (concatMap snd (shownAccounts shown) <> shownOthers shown)
 
 -- | What importwallet would make of each record of a file, as show gives
--- it, in the order of 'labelsReplaced'
+-- it, in the order of 'labelsKept'
 fatesOf :: FileShown -> [RecordFate]
 fatesOf shown = fileRecordFate <$> (concatMap snd (shownAccounts shown) <> shownOthers shown)
 
@@ -2100,25 +2200,39 @@ showFileSpec = do
         liftIO $ (reportNotKept (shownReport shown), reportUnreadable (shownReport shown)) `shouldBe` (3, [1, 5, 6])
 
     -- The wallet labelled its first receiving address "Rent"
-    it "gives the label of the database that the label of an address record would replace" $
+    it "gives the label of the database that an address would keep in place of the label of its record" $
       inDatabaseE $ do
         (accId, _) <- mainWithAddress
         _ <- setAddrLabel accId 0 "Rent"
         shown <- shownOf (mainKeyLine <> "{\"type\":\"addr\",\"ref\":\"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\",\"label\":\"Wages\",\"origin\":\"" <> mainOrigin <> "\"}\n")
-        liftIO $ labelsReplaced shown `shouldBe` [["Rent"]]
+        liftIO $ labelsKept shown `shouldBe` [["Rent"]]
 
-    it "gives no label replaced for an address that has the label of the record already" $
+    it "says of a record whose label the address would not take that importwallet would keep the label of the wallet" $
+      inDatabaseE $ do
+        (accId, _) <- mainWithAddress
+        _ <- setAddrLabel accId 0 "Rent"
+        shown <- shownOf (mainKeyLine <> "{\"type\":\"addr\",\"ref\":\"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\",\"label\":\"Wages\",\"origin\":\"" <> mainOrigin <> "\"}\n")
+        liftIO $ fatesOf shown `shouldBe` [FateKept]
+
+    it "says of a record that would unlock a coin the user locked that importwallet would keep the lock" $
+      inDatabaseE $ do
+        (accId, _) <- mainWithAddress
+        lift $ coinStored accId True
+        shown <- shownOf (mainKeyLine <> "{\"type\":\"output\",\"ref\":\"" <> paymentTxid <> ":0\",\"origin\":\"" <> mainOrigin <> "\",\"spendable\":true}\n")
+        liftIO $ fatesOf shown `shouldBe` [FateKept]
+
+    it "gives no label kept for an address that has the label of the record already" $
       inDatabaseE $ do
         (accId, _) <- mainWithAddress
         _ <- setAddrLabel accId 0 "Wages"
         shown <- shownOf (mainKeyLine <> "{\"type\":\"addr\",\"ref\":\"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\",\"label\":\"Wages\",\"origin\":\"" <> mainOrigin <> "\"}\n")
-        liftIO $ labelsReplaced shown `shouldBe` [[]]
+        liftIO $ labelsKept shown `shouldBe` [[]]
 
-    it "gives no label replaced for an address without a label, which takes that of the record" $
+    it "gives no label kept for an address without a label, which takes that of the record" $
       inDatabaseE $ do
         _ <- mainWithAddress
         shown <- shownOf (mainKeyLine <> "{\"type\":\"addr\",\"ref\":\"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\",\"label\":\"Wages\",\"origin\":\"" <> mainOrigin <> "\"}\n")
-        liftIO $ labelsReplaced shown `shouldBe` [[]]
+        liftIO $ labelsKept shown `shouldBe` [[]]
 
     it "leaves the address with the label it had: the database keeps nothing of what the records would set" $
       inDatabaseE $ do
@@ -2127,20 +2241,20 @@ showFileSpec = do
         _ <- shownOf (mainKeyLine <> "{\"type\":\"addr\",\"ref\":\"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\",\"label\":\"Wages\",\"origin\":\"" <> mainOrigin <> "\"}\n")
         lift (addressLabels accId) `dbShouldBeE` [(0, "Rent")]
 
-    it "gives the label of the database that the label of a tx record would replace, in the portfolio its origin names" $
+    it "gives the label of the database that a transaction would keep in place of the label of its record, in the portfolio its origin names" $
       inDatabaseE $ do
         pool <- testPool
         lift $ setTxLabel pool (fakeTxHash 1) "Pay"
         shown <- shownOf (mainKeyLine <> "{\"type\":\"tx\",\"ref\":\"" <> paymentTxid <> "\",\"label\":\"Salary\",\"origin\":\"" <> mainOrigin <> "\"}\n")
-        liftIO $ labelsReplaced shown `shouldBe` [["Pay"]]
+        liftIO $ labelsKept shown `shouldBe` [["Pay"]]
 
     -- 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU, an address of another wallet,
     -- is the contact "Mr Smith" of the address book
-    it "gives the label of the address book that the label of a contact record would replace" $
+    it "gives the label of the address book that a contact would keep in place of the label of its record" $
       inDatabaseE $ do
         addContact btc (otherAddr 0) "Mr Smith"
         shown <- shownOf "{\"type\":\"addr\",\"ref\":\"1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU\",\"label\":\"Landlord\",\"network\":\"btc\",\"contact\":true}\n"
-        liftIO $ labelsReplaced shown `shouldBe` [["Mr Smith"]]
+        liftIO $ labelsKept shown `shouldBe` [["Mr Smith"]]
 
     -- The files below hold labels and no key, as another wallet writes
     -- them. 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj is the first receiving
@@ -2208,15 +2322,15 @@ showFileSpec = do
                            [PortfolioImport 0 False (Just (LabelImport "savings" (Just "rent")))]
                        ]
 
-    -- As --json writes a record that replaces a label
-    it "writes a record as the file has it, with the labels it would replace and what importwallet would make of it" $
-      Just (Json.toJSON (FileRecord (record TxRecord paymentTxid) {recordLabel = Just "Salary"} ["Pay"] FateSet))
-        `shouldBe` Json.decode ("{\"type\":\"tx\",\"ref\":\"" <> cs paymentTxid <> "\",\"label\":\"Salary\",\"replaces\":[\"Pay\"],\"status\":\"set\"}")
+    -- As --json writes a record whose label the wallet keeps its own against
+    it "writes a record as the file has it, with the labels the wallet would keep in place of its label and what importwallet would make of it" $
+      Just (Json.toJSON (FileRecord (record TxRecord paymentTxid) {recordLabel = Just "Salary"} ["Pay"] FateKept))
+        `shouldBe` Json.decode ("{\"type\":\"tx\",\"ref\":\"" <> cs paymentTxid <> "\",\"label\":\"Salary\",\"keeps\":[\"Pay\"],\"status\":\"kept\"}")
 
-    -- As --json writes the three records importwallet would set nothing of
+    -- As --json writes the four records importwallet would set nothing of
     it "writes what importwallet would make of a record it would not set under the key status" $
-      Json.toJSON [FateNotInWallet, FateOtherAccount, FateOwnAddress]
-        `shouldBe` Json.toJSON ["notinwallet" :: Text, "otheraccount", "ownaddress"]
+      Json.toJSON [FateNotInWallet, FateOtherAccount, FateOwnAddress, FateKept]
+        `shouldBe` Json.toJSON ["notinwallet" :: Text, "otheraccount", "ownaddress", "kept"]
 
     it "gives the tags a key record names, which nothing has, each with its colour and with whether it locks its coins" $
       inDatabaseE $ do
@@ -2225,6 +2339,12 @@ showFileSpec = do
         liftIO $
           shownTagsNotUsed shown
             `shouldBe` [FileTag (ShownTag coldTag Nothing) True, FileTag (ShownTag kycTag (Just TagRed)) False, FileTag (ShownTag rentTag Nothing) False]
+
+    it "gives a tag that a key record writes with capital letters with its colour and its lock" $
+      inDatabaseE $ do
+        _ <- testPortfolio
+        shown <- shownOf ("{\"type\":\"xpub\",\"ref\":\"" <> testAccountXPub <> "\",\"origin\":\"" <> mainOrigin <> "\",\"network\":\"btc\",\"purpose\":44,\"tags\":[\"Cold\"],\"tagcolors\":{\"Cold\":\"Red\"},\"taglocks\":[\"Cold\"]}\n")
+        liftIO $ shownTagsNotUsed shown `shouldBe` [FileTag (ShownTag coldTag (Just TagRed)) True]
 
     it "gives no such tag for a file whose keys name none" $
       inDatabaseE $ do
@@ -2324,8 +2444,8 @@ reportJsonSpec =
               \\"accounts\":[{\"status\":\"added\",\"account\":{\"wallet\":0,\"portfolio\":0,\"network\":\"btc\",\"type\":\"bip44\",\"derivation\":\"/44'/0'/0'\"}},\
               \{\"status\":\"leftaside\",\"name\":\"xpub6CQF8An9...\",\"reason\":\"Unknown network nowhere\"}],\
               \\"walletlabels\":1,\"portfoliolabels\":1,\
-              \\"addresslabels\":1,\"txlabels\":0,\"addresstags\":0,\"txtags\":0,\"contacts\":0,\"contactsown\":0,\"addresslabelsreplaced\":0,\"txlabelsreplaced\":0,\"contactlabelsreplaced\":0,\"coinslocked\":0,\"coinsunlocked\":0,\"addressesmissing\":0,\"addressestoofar\":0,\"txsmissing\":0,\"coinsmissing\":0,\
-              \\"otheraccounts\":0,\"otherportfolios\":1,\"walletlabelskept\":0,\"portfoliolabelskept\":0,\"changeaddresses\":0,\"notkept\":0,\"unreadable\":[]}"
+              \\"addresslabels\":1,\"txlabels\":0,\"addresstags\":0,\"txtags\":0,\"contacts\":0,\"contactsown\":0,\"addresslabelskept\":0,\"txlabelskept\":0,\"contactlabelskept\":0,\"coinslocked\":0,\"coinskeptlocked\":0,\"addressesmissing\":0,\"addressestoofar\":0,\"txsmissing\":0,\"coinsmissing\":0,\
+              \\"otheraccounts\":0,\"otherportfolios\":1,\"walletlabelskept\":0,\"portfoliolabelskept\":0,\"changeaddresses\":0,\"notkept\":0,\"unreadable\":[],\"keptrecords\":[]}"
           )
 
     it "writes an account the wallet had already as held" $
@@ -2335,8 +2455,8 @@ reportJsonSpec =
           ( Json.decode
               "{\"wallets\":[],\"accounts\":[{\"status\":\"held\",\"account\":{\"wallet\":0,\"portfolio\":1,\"network\":\"bch\",\"type\":\"bip44\",\"derivation\":\"/44'/145'/1'\"}}],\
               \\"walletlabels\":0,\"portfoliolabels\":0,\
-              \\"addresslabels\":0,\"txlabels\":0,\"addresstags\":0,\"txtags\":0,\"contacts\":0,\"contactsown\":0,\"addresslabelsreplaced\":0,\"txlabelsreplaced\":0,\"contactlabelsreplaced\":0,\"coinslocked\":0,\"coinsunlocked\":0,\"addressesmissing\":0,\"addressestoofar\":0,\"txsmissing\":0,\"coinsmissing\":0,\
-              \\"otheraccounts\":0,\"otherportfolios\":0,\"walletlabelskept\":0,\"portfoliolabelskept\":0,\"changeaddresses\":0,\"notkept\":0,\"unreadable\":[]}"
+              \\"addresslabels\":0,\"txlabels\":0,\"addresstags\":0,\"txtags\":0,\"contacts\":0,\"contactsown\":0,\"addresslabelskept\":0,\"txlabelskept\":0,\"contactlabelskept\":0,\"coinslocked\":0,\"coinskeptlocked\":0,\"addressesmissing\":0,\"addressestoofar\":0,\"txsmissing\":0,\"coinsmissing\":0,\
+              \\"otheraccounts\":0,\"otherportfolios\":0,\"walletlabelskept\":0,\"portfoliolabelskept\":0,\"changeaddresses\":0,\"notkept\":0,\"unreadable\":[],\"keptrecords\":[]}"
           )
   where
     report =

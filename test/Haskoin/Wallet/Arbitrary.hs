@@ -579,6 +579,7 @@ arbitraryImportReport net =
     <*> arbitraryNatural
     <*> arbitraryNatural
     <*> resize 5 (listOf arbitraryNatural)
+    <*> resize 3 (listOf arbitraryFileRecord)
 
 -- | What became of a wallet a file names, and of its portfolios
 arbitraryWalletImport :: Gen WalletImport
@@ -595,9 +596,10 @@ arbitraryWalletImport =
 arbitraryLabelImport :: Gen (Maybe LabelImport)
 arbitraryLabelImport = oneof [pure Nothing, Just <$> (LabelImport <$> arbitraryText <*> oneof [pure Nothing, Just <$> arbitraryText])]
 
--- | A record of a file as show shows it, with the labels it would replace
+-- | A record of a file as show shows it, with the labels the wallet would
+-- keep in place of its label
 arbitraryFileRecord :: Gen FileRecord
-arbitraryFileRecord = FileRecord <$> arbitraryRecord <*> resize 2 (listOf arbitraryText) <*> elements [FateSet, FateNotInWallet, FateOtherAccount, FateOwnAddress]
+arbitraryFileRecord = FileRecord <$> arbitraryRecord <*> resize 2 (listOf arbitraryText) <*> elements [FateSet, FateNotInWallet, FateOtherAccount, FateOwnAddress, FateKept]
 
 -- | What became of an account a file names
 arbitraryAccountImport :: Network -> Gen AccountImport

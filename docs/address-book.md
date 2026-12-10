@@ -229,9 +229,13 @@ command that changes it, as [Automatic backups](the-wallet.md#automatic-backups)
 > **Good to know**
 >
 > - **`hw` cannot tell whose an address is.** A contact says only what you
->   typed. When you add it, compare the address in fours with the address the
->   payee gave you, over a channel you trust. After that, the label vouches
->   for the address each time you pay it.
+>   typed, or what a file you imported gave it. When you add it, compare the
+>   address in fours with the address the payee gave you, over a channel you
+>   trust. After that, the label vouches for the address each time you pay
+>   it. [`importwallet`](wallets-and-portfolios.md#hw-importwallet) never changes the label of a
+>   contact that has one. A file may still add a new contact with the label
+>   of one you have: `contacts` then lists the label twice, and the Tab key
+>   completes neither.
 > - **A payment takes an address, never a label.** `hw send Landlord:0.001` is
 >   refused: `hw` answers that `Landlord` is the label of a contact, and that
 >   `hw contacts` lists its address. Two contacts may share a label, and a

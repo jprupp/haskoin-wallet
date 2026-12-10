@@ -176,7 +176,9 @@ hw coins --reverse                          # the oldest coins first
 
 ## `hw lockcoin`
 
-Keeps a coin from being spent, until [`unlockcoin`](#hw-unlockcoin) frees it.
+Keeps a coin from being spent, until [`unlockcoin`](#hw-unlockcoin) frees it. A
+wallet file that [`importwallet`](wallets-and-portfolios.md#hw-importwallet) reads may lock a
+coin too, and never unlocks one.
 Name the coin by its [short id](command-line.md#short-ids), as `coins` shows it, or in full.
 `lockcoin` answers with the coin in every detail, as `coins --verbose` shows
 it, then the account that holds it. That field says so when the account is

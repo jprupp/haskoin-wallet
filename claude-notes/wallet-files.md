@@ -14,6 +14,10 @@
   from the counts the record moved: a new count needs a line there.
 - The last lines of `show FILE` are those of `importwallet`
   (`importCountsDoc`), from `shownReport`. `FileShown` holds no count of its own.
+- What the wallet keeps against a file (a label, a `lockcoin` lock) is a
+  `…Kept` count that `recordFate` reads as `FateKept`; `importNext` of
+  `importTelling` then adds the record to `reportKeptRecords`, which ends the
+  answer of `importwallet` (`keptDoc`). A new kind needs both.
 - A refusal of the keys starts with the lines that were not read
   (`linesNotRead` in `importKeys`): a key that `readWalletKey` refuses, and a
   line that is no record. `fileKeys` keeps the line number of each key.

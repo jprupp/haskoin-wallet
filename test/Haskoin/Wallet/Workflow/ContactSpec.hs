@@ -1135,7 +1135,7 @@ walletFileSpec =
         filter (Text.isInfixOf "\"contact\"") written `shouldBe` []
 
     -- The contact here is labelled Mr Smith, and Landlord in the file
-    it "gives a contact the address book has the label of the file, and adds its tags" $
+    it "leaves a contact the address book has its label, and adds the tags of the file" $
       withHome $ \home -> withHome $ \other -> do
         newTestPortfolio home
         _ <- answer home ["newcontact", landlord, "Landlord", "--tag", "rent"] []
@@ -1143,7 +1143,16 @@ walletFileSpec =
         _ <- answer other ["newcontact", landlord, "Mr Smith", "--tag", "kyc"] []
         _ <- answer other ["importwallet", home </> "wallet.jsonl"] []
         (contactOf <$> hwJson other ["show", landlord] [])
-          `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord", ["kyc", "rent"])
+          `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Mr Smith", ["kyc", "rent"])
+
+    it "names in the answer of importwallet the label of the file a contact did not take, and the label it keeps" $
+      withHome $ \home -> withHome $ \other -> do
+        newTestPortfolio home
+        _ <- answer home ["newcontact", landlord, "Landlord"] []
+        _ <- answer home ["exportwallet", home </> "wallet.jsonl"] []
+        _ <- answer other ["newcontact", landlord, "Mr Smith"] []
+        run <- hw other ["importwallet", home </> "wallet.jsonl"] []
+        run `shouldSatisfy` printed "Kept in place of the file\n  Address book\n    btc  1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  \"Landlord\"  left aside: it keeps \"Mr Smith\"\n"
 
     -- hw writes a contact of Bitcoin Cash in the CashAddr form. The last
     -- line was added by hand, with the address in its legacy form.

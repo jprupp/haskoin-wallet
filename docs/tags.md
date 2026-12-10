@@ -718,8 +718,8 @@ the two tags as they were.
 >   [`importwallet`](wallets-and-portfolios.md#hw-importwallet) with the copy made before the merge,
 >   which puts the two tags back on what had them. That copy is not the
 >   newest, since the merge made one too. Check it first with
->   [`show FILE`](addresses.md#hw-show). `importwallet` also sets the labels of that copy,
->   as they were then.
+>   [`show FILE`](addresses.md#hw-show). `importwallet` also gives the labels of that
+>   copy to what has no label, and lists those it did not take.
 > - **A name of two words is refused.** A tag is one word. Join the words with
 >   `-` or `_`, as in `hw renametag kyc know-your-customer`.
 > - **The same name in capital letters is refused.** `hw renametag kyc KYC`
@@ -789,4 +789,5 @@ brings the tag back, on what had it.
 > - **The copy to restore from is not the newest.** `deletetag` makes a copy
 >   too, without the tag. Take the one before it, and check it first with
 >   [`show FILE`](addresses.md#hw-show), which shows the tags of each address.
->   `importwallet` also sets the labels of that copy, as they were then.
+>   `importwallet` also gives the labels of that copy to what has no label,
+>   and lists those it did not take.

@@ -102,7 +102,9 @@ Wallets and portfolios:
   as a descriptor, and with its zpub or xpub.
 - **Wallet files in the BIP329 format.** `exportwallet` writes the wallets with
   their labels and locked coins. `importwallet` reads them back, and also
-  takes the labels of a BIP329 file of another wallet.
+  takes the labels of a BIP329 file of another wallet. A file never changes a
+  label you set and never unlocks a coin: `importwallet` lists what it left
+  aside for you to review.
 - **Automatic backups.** `hw` copies the database into `~/.hw/auto-backups`
   after each command that adds a wallet or a portfolio. It copies the labels
   after each command that changes them. It copies both before

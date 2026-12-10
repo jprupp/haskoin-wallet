@@ -17,7 +17,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin
 import Haskoin.Wallet.Cli.PrettyPrinter.Base (cellsLine, columns, commaList, counted, fileHeadingDoc, flow, labelWord, leftCell, plainCell, prose, proseIn, sentence, spaced, styled, tagMarks, text, withStyle, wordsOf)
-import Haskoin.Wallet.Cli.PrettyPrinter.Place (accountRefLine)
+import Haskoin.Wallet.Cli.PrettyPrinter.Place (accountRefLine, refText)
 import Haskoin.Wallet.Cli.PrettyPrinter.Portfolio (activeDoc, walletLine)
 import Haskoin.Wallet.Cli.PrettyPrinter.Tag (locksCoinsWords, recordShownTags, tagLines)
 import Haskoin.Wallet.Cli.Style
@@ -34,7 +34,8 @@ import Prettyprinter (Doc, indent, pretty, vcat)
 -- what became of it and of its portfolios, then which portfolio is active
 -- when the import created one ('activeDoc'), then the keys left aside, a
 -- blank line between them. Then come the counts of the import
--- (@importCountsDoc@).
+-- (@importCountsDoc@), and last what the wallet kept of its own in place
+-- of what the file says (@keptDoc@), for the user to review.
 importDoc :: ImportReport -> Maybe ActiveAfter -> Doc Style
 importDoc report activeM =
   vcat . intersperse mempty $
@@ -42,10 +43,38 @@ importDoc report activeM =
       <> [activeDoc active | Just active <- [activeM], not (null (importCreated report))]
       <> [leftAsideDoc "not imported:" name why | AccountLeftAside name why <- reportAccounts report]
       <> [importCountsDoc report]
+      <> keptDoc report
+
+-- | What the wallet kept of its own in place of what a file says, each
+-- with the label of the file and what was kept: the descriptions of
+-- wallets and portfolios, the labels of addresses, transactions and
+-- contacts, and the coins the user locked. A file gives a label only to
+-- what has none, and unlocks no coin, so this is what the file did not
+-- set. The counts say how many; this part says which, since a label of
+-- the file may be the better one, which the user then sets with label.
+-- Nothing when the wallet kept nothing.
+keptDoc :: ImportReport -> [Doc Style]
+keptDoc report =
+  [ vcat ("Kept in place of the file" : (indent 2 <$> descriptions <> recordsDocs Nothing others <> contactsPart))
+    | not (null descriptions && null kept)
+  ]
+  where
+    kept = reportKeptRecords report
+    (contacts, others) = partition (isContactRecord . fileRecord) kept
+    contactsPart = [vcat (styled Field "Address book" : (indent 2 . fileContactRow <$> contacts)) | not (null contacts)]
+    descriptions =
+      [ columns (pretty (walletName (walletImportIndex wallet)) `withStyle` Account : fileDescriptionDocs (Just label))
+        | wallet <- reportWallets report,
+          Just label@(LabelImport _ (Just _)) <- [walletImportLabel wallet]
+      ]
+        <> [ columns (text (refText (PortfolioRef (walletImportIndex wallet) (portfolioImportIndex portfolio))) `withStyle` Account : fileDescriptionDocs (Just label))
+             | wallet <- reportWallets report,
+               portfolio <- walletImportPortfolios wallet,
+               Just label@(LabelImport _ (Just _)) <- [portfolioImportLabel portfolio]
+           ]
 
 -- | The counts of an import, a line for each kind: the labels and locks
--- set, the labels of the database that those of the file replaced, what
--- the file labels that the wallet does not have yet, with the addresses
+-- set, what the file labels that the wallet does not have yet, with the addresses
 -- among them that hw would not derive from their key path, what is left
 -- aside, and the lines that are not records.
 --
@@ -57,19 +86,17 @@ importDoc report activeM =
 --
 -- The labels set go from the largest thing to the smallest: wallets,
 -- portfolios, addresses, transactions. The label of a wallet or a
--- portfolio is its description. Left aside are the labels of wallets and
--- portfolios that keep a description of their own, and what hw keeps no
--- label for.
+-- portfolio is its description. Left aside are the labels of what keeps a
+-- label of its own, the coins the user locked that the file says are
+-- spendable, and what hw keeps no label for.
 importCountsDoc :: ImportReport -> Doc Style
 importCountsDoc report = vcat summary
   where
     summary =
       [labelsLine]
-        <> [spaced ["Labels replaced:", commaList (text <$> labelsReplaced)] | not (null labelsReplaced)]
         <> [spaced ["Tags set:", commaList (text <$> tagsSet)] | not (null tagsSet)]
         <> [text ("Address book: " <> counted n "contact" "contacts") | let n = reportContacts report, n > 0]
         <> [text ("Coins locked: " <> show n) | let n = reportCoinsLocked report, n > 0]
-        <> [text ("Coins unlocked: " <> show n) | let n = reportCoinsUnlocked report, n > 0]
         <> [spaced ["Not in the wallet yet:", commaList (text <$> missing)] | not (null missing)]
         <> [indent 2 (sentence (wordsOf (tooFar n))) | let n = reportAddressesTooFar report, n > 0]
         <> [spaced ["Left aside:", commaList (prose <$> aside)] | not (null aside)]
@@ -82,13 +109,6 @@ importCountsDoc report = vcat summary
         <> countedIf (reportPortfolioLabels report) "portfolio" "portfolios"
         <> countedIf (reportAddressLabels report) "address" "addresses"
         <> countedIf (reportTxLabels report) "transaction" "transactions"
-    -- The labels of the database that a label of the file took the place
-    -- of. The line is there only when one did, so that a label that went
-    -- does not go without a word. show names each before the import.
-    labelsReplaced =
-      countedIf (reportAddressLabelsReplaced report) "address" "addresses"
-        <> countedIf (reportTxLabelsReplaced report) "transaction" "transactions"
-        <> countedIf (reportContactLabelsReplaced report) "contact" "contacts"
     -- What the file put tags on. The line is there only when it tagged
     -- something: most files hold no tag.
     tagsSet =
@@ -101,6 +121,10 @@ importCountsDoc report = vcat summary
     aside =
       keptOwn (reportWalletLabelsKept report) "wallet" "wallets"
         <> keptOwn (reportPortfolioLabelsKept report) "portfolio" "portfolios"
+        <> keptOwn (reportAddressLabelsKept report) "address" "addresses"
+        <> keptOwn (reportTxLabelsKept report) "transaction" "transactions"
+        <> keptOwn (reportContactLabelsKept report) "contact" "contacts"
+        <> [counted n "coin" "coins" <> " you locked, which a file does not unlock" | let n = reportCoinsKeptLocked report, n > 0]
         <> [counted n "record" "records" <> " of accounts the wallet does not have" | let n = reportOtherAccounts report, n > 0]
         <> [counted n "record" "records" <> " of the portfolios --wallet or --portfolio leaves out" | let n = reportOtherPortfolios report, n > 0]
         <> [counted n "label" "labels" <> " of change addresses" | let n = reportChangeAddresses report, n > 0]
@@ -108,11 +132,12 @@ importCountsDoc report = vcat summary
         <> [counted n "record" "records" <> " hw keeps no label for" | let n = reportNotKept report, n > 0]
     -- A count with its noun, when there is anything to count
     countedIf n singular plural = [counted n singular plural | n > 0]
-    -- The labels of the file that wallets or portfolios did not take,
-    -- since each keeps a description of its own: "1 label of a portfolio
-    -- that keeps its own", "2 labels of portfolios that keep their own"
+    -- The labels of the file that things did not take, since each keeps
+    -- a label or a description of its own: "1 label of a portfolio that
+    -- keeps its own", "2 labels of addresses that keep their own"
     keptOwn n singular plural =
-      countedIf n ("label of a " <> singular <> " that keeps its own") ("labels of " <> plural <> " that keep their own")
+      countedIf n ("label of " <> article singular <> " " <> singular <> " that keeps its own") ("labels of " <> plural <> " that keep their own")
+    article singular = if take 1 singular `elem` ["a", "e", "i", "o", "u"] then "an" else "a"
     -- Why hw derived none of these addresses from their key path: a file
     -- names any path, and hw generates no further than the scan limit
     -- past the last used address of a chain
@@ -164,14 +189,13 @@ fileDescriptionDocs labelM =
   [labelWord (labelGiven label) | Just label <- [labelM]]
     <> [flow (wordsOf "left aside: it keeps" <> [labelWord own]) | Just own <- [labelKeptInstead =<< labelM]]
 
--- | The labels of the database that the label of a record of a file would
--- replace, after the label, in the words of the answer of importwallet
--- (\"Labels replaced\"). A record with an empty label removes them.
-replacedLabelsDocs :: FileRecord -> [Doc Style]
-replacedLabelsDocs shown =
-  [flow (word : andBetween (labelWord <$> replaced)) | let replaced = fileRecordReplaces shown, not (null replaced)]
+-- | The labels of the database that importwallet keeps in place of the
+-- label of a record of a file, after that label, in the words that a
+-- description kept says it in (@fileDescriptionDocs@)
+keptLabelsDocs :: FileRecord -> [Doc Style]
+keptLabelsDocs shown =
+  [flow (wordsOf "left aside: it keeps" <> andBetween (labelWord <$> kept)) | let kept = fileRecordKeeps shown, not (null kept)]
   where
-    word = if maybe True Text.null (recordLabel (fileRecord shown)) then "removes" else "replaces"
     andBetween [] = []
     andBetween [label] = [label]
     andBetween (label : more) = label : "and" : andBetween more
@@ -180,13 +204,17 @@ replacedLabelsDocs shown =
 -- line, when it would set nothing of it: the words are those of the
 -- counts under the records (@importCountsDoc@), which say how many such
 -- records there are, and not which. A record importwallet would set
--- says nothing more.
+-- says nothing more, and nor does a label kept, which its line names
+-- (@keptLabelsDocs@). A coin kept locked says why.
 recordFateDocs :: FileRecord -> [Doc Style]
 recordFateDocs shown = case fileRecordFate shown of
   FateSet -> []
   FateNotInWallet -> [prose "not in the wallet yet"]
   FateOtherAccount -> [prose "left aside: the wallet does not have its account"]
   FateOwnAddress -> [prose "left aside: an address of the wallet"]
+  FateKept
+    | recordType (fileRecord shown) == OutputRecord -> [prose "left aside: you locked it, and a file does not unlock a coin"]
+    | otherwise -> []
 
 -- | A key of a file that is not one of an account of a wallet of hw: the
 -- start of the key, and why it is left aside
@@ -252,7 +280,7 @@ fileTagsDoc tags =
   vcat ("Tags not used" : (indent 2 <$> tagLines [(fileTag tag, [locksCoinsWords | fileTagLocksCoins tag]) | tag <- tags]))
 
 -- | A contact of the address book in a file: its network, its address,
--- then its label, the label of the address book it would replace, and its
+-- then its label, the label of the address book kept in its place, and its
 -- tags, as importwallet would put it in the address book, and why it
 -- would not (@recordFateDocs@). What comes from
 -- the file is written out, never as an order to the terminal.
@@ -262,7 +290,7 @@ fileContactRow shown =
     [text (cs (visibleText network)) | Just network <- [recordNetwork r]]
       <> [pretty (visibleText (recordRef r))]
       <> [labelWord label | Just label <- [recordLabel r], not (Text.null label)]
-      <> replacedLabelsDocs shown
+      <> keptLabelsDocs shown
       <> [flow (tagMarks tags) | let tags = recordShownTags r, not (null tags)]
       <> recordFateDocs shown
   where
@@ -288,8 +316,8 @@ fileAccountDocs naming outcome records = case outcome of
 -- nothing says which account it is in. A public key comes in place of an
 -- address, in hexadecimal. A transaction comes by its txid and a coin by its
 -- outpoint, in full: the wallet may hold neither, so a short id could
--- name nothing. A label is followed by the labels of the database it
--- would replace (@replacedLabelsDocs@). A line ends with why importwallet
+-- name nothing. A label is followed by the labels of the database kept in
+-- its place (@keptLabelsDocs@). A line ends with why importwallet
 -- would set nothing of its record (@recordFateDocs@). What comes from the
 -- file is written out, never as an order to the terminal.
 recordsDocs :: Maybe AccountKind -> [FileRecord] -> [Doc Style]
@@ -311,8 +339,8 @@ recordsDocs kindM shownRecords =
     typedPath path = maybe (pathToStr path) (\kind -> cs (poolPathText (PoolPath kind path))) kindM
     keypathWidth = maximum (0 : (length . keypathOf <$> ofTypes [AddrRecord, PubkeyRecord]))
     reference shown = pretty (visibleText (recordRef (fileRecord shown)))
-    -- The label of the record, then the labels it would replace
-    labelOf shown = [labelWord label | Just label <- [recordLabel (fileRecord shown)], not (Text.null label)] <> replacedLabelsDocs shown
+    -- The label of the record, then the labels kept in its place
+    labelOf shown = [labelWord label | Just label <- [recordLabel (fileRecord shown)], not (Text.null label)] <> keptLabelsDocs shown
     -- The tags of the record that are tags, each with the colour the
     -- file gives it, between brackets as every view writes them
     tagsOf shown = [flow (tagMarks tags) | let tags = recordShownTags (fileRecord shown), not (null tags)]

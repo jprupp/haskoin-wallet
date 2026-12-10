@@ -93,12 +93,25 @@
 -- label that meets a description of the user's own counts apart, among
 -- what is left aside. So the answer accounts for every label of the file.
 --
--- The label of an address, of a transaction or of a contact goes the
--- other way: the label of the file takes the place of the one in the
--- database. A copy of the labels must put back a label that was changed
--- since, which is what a restore is for. Such a label is counted as
--- replaced (@replacedBy@), and show names it beside the record of the
--- file, so that the user reads what goes before the import.
+-- The label of an address, of a transaction or of a contact follows the
+-- same rule: the file gives a label only to what has none. A label the
+-- user set here wins over a file, which anybody may have written. A file
+-- that could rename a contact could give the name of a friend to the
+-- address of its author, and the next payment to that name would go
+-- there. A label kept against the file is counted among what is left
+-- aside (@keptAgainst@), and the answer lists each record whose label
+-- was not taken, with the label kept, for the user to review. show names
+-- it beside the record, before the import. The cost: a copy of the labels
+-- no longer puts back a label changed since the copy. label does that one
+-- by one, and restoredatabase does it whole.
+--
+-- A file locks a coin and never unlocks one, as it never takes the lock
+-- off a tag: a file read again, or one of another wallet, would
+-- otherwise free a coin the user kept out of payments. A record that
+-- says a locked coin is spendable is left aside and listed with the
+-- labels kept. BIP 329 lets a wallet leave aside what a record says, and
+-- the file exportwallet writes holds no such record: it writes a coin
+-- only when the user locked it.
 --
 -- Nothing in a file proves that its keys are those of the mnemonic of the
 -- wallet it names: only the mnemonic could. importwallet trusts the file,
@@ -194,8 +207,8 @@ import qualified Data.Aeson as Json
 import Data.Aeson.Types (Pair, Parser)
 import Data.Bifunctor (first)
 import Data.Bits (clearBit, testBit)
+import Data.Containers.ListUtils (nubOrdOn)
 import Data.Either (rights)
-import Data.Function (on)
 import Data.List (elemIndex, genericLength, intercalate, nub, nubBy, partition, sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -225,7 +238,7 @@ import Haskoin.Wallet.Database.TxLabel (poolTxLabels, setTxLabel, txLabel)
 import Haskoin.Wallet.Keys.Descriptor
 import Haskoin.Wallet.Keys (AccountKind (..), accountDeriv, checkKindOnNetwork, kindName, kindOfPurpose, kindPurpose, portfolioAccounts, portfolioNetworks, sameKey, xPubIndex)
 import Haskoin.Wallet.PayeeAddress (payeeAddress)
-import Haskoin.Wallet.Tags (ShownTag (..), Tag, colorName, readTag, readTagColor, tagText)
+import Haskoin.Wallet.Tags (ShownTag (..), Tag, TagColor, colorName, readTag, readTagColor, tagText)
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), isSigned, nosigHash)
 import Haskoin.Wallet.Util (addrToTextE, visibleText)
 import Numeric.Natural (Natural)
@@ -456,16 +469,25 @@ recordTagsRead r = rights (readTag <$> fromMaybe [] (recordTags r))
 -- ones without a colour and without a lock too.
 takeTagSettings :: (MonadUnliftIO m) => Record -> DB m ()
 takeTagSettings r =
-  forM_ (recordTagsRead r) $ \tag -> do
+  forM_ (recordTagSettings r) $ \(tag, colorM, locks) -> do
     ensureTag tag
     heldM <- heldTag tag
-    case (shownTagColor =<< heldM, readTagColor =<< Map.lookup (tagText tag) colours) of
+    case (shownTagColor =<< heldM, colorM) of
       (Nothing, Just color) -> setTagColor tag (Just color)
       _ -> return ()
-    when (tagText tag `elem` locks) $ setTagLocksCoins tag True
+    when locks $ setTagLocksCoins tag True
+
+-- | The tags of a record ('recordTagsRead'), each with the colour and the
+-- lock the record gives it. The words of taglocks, the keys of tagcolors
+-- and the names of the colours are read as the words of tags are, small
+-- letters for capitals: hw writes small letters, and a person who writes
+-- Savings in each key of a file by hand means the tag savings. A word
+-- that is no tag, and a colour hw does not know, are passed over.
+recordTagSettings :: Record -> [(Tag, Maybe TagColor, Bool)]
+recordTagSettings r = [(tag, Map.lookup tag colours, tag `elem` locks) | tag <- recordTagsRead r]
   where
-    colours = fromMaybe Map.empty (recordTagColors r)
-    locks = fromMaybe [] (recordTagLocks r)
+    colours = Map.fromList [(tag, color) | (word, name) <- Map.toList (fromMaybe Map.empty (recordTagColors r)), Right tag <- [readTag word], Just color <- [readTagColor (Text.toLower name)]]
+    locks = rights (readTag <$> fromMaybe [] (recordTagLocks r))
 
 -- | The height of a block a transaction or a coin is in, once six blocks
 -- confirm it, as the BIP asks: before that, the height may still change
@@ -507,17 +529,19 @@ data ImportReport = ImportReport
     -- | The contacts of the file that are addresses of the wallet, which
     -- the address book does not take
     reportContactsOwn :: !Natural,
-    -- | The labels set on addresses that took the place of another label,
-    -- which the address had in the database
-    reportAddressLabelsReplaced :: !Natural,
-    -- | The labels set on transactions that took the place of another
-    -- label, each portfolio counting once
-    reportTxLabelsReplaced :: !Natural,
-    -- | The labels of contacts that took the place of another label,
-    -- which the contact had in the address book
-    reportContactLabelsReplaced :: !Natural,
+    -- | The labels of the file that addresses did not take, since each
+    -- keeps a label of its own, which differs from it
+    reportAddressLabelsKept :: !Natural,
+    -- | The labels of the file that transactions did not take, since each
+    -- keeps a label of its own, each portfolio counting once
+    reportTxLabelsKept :: !Natural,
+    -- | The labels of the file that contacts did not take, since each
+    -- keeps a label of its own
+    reportContactLabelsKept :: !Natural,
     reportCoinsLocked :: !Natural,
-    reportCoinsUnlocked :: !Natural,
+    -- | The coins the user locked that a record says are spendable: a
+    -- file unlocks no coin
+    reportCoinsKeptLocked :: !Natural,
     -- | The addresses the wallet does not have, and could not derive
     reportAddressesMissing :: !Natural,
     -- | Of those, the addresses hw did not derive from their key path,
@@ -547,7 +571,11 @@ data ImportReport = ImportReport
     -- public keys it cannot read, and the kinds the BIP does not define
     reportNotKept :: !Natural,
     -- | The lines that are not records, as a text editor numbers them
-    reportUnreadable :: ![Natural]
+    reportUnreadable :: ![Natural],
+    -- | The records of which the wallet kept its own in place of what they
+    -- say, in the order of the file: a label of its own, or the lock of a
+    -- coin. The answer lists them, for the user to review.
+    reportKeptRecords :: ![FileRecord]
   }
   deriving (Eq, Show)
 
@@ -663,11 +691,11 @@ emptyReport wallets accounts unreadable =
       reportTxTags = 0,
       reportContacts = 0,
       reportContactsOwn = 0,
-      reportAddressLabelsReplaced = 0,
-      reportTxLabelsReplaced = 0,
-      reportContactLabelsReplaced = 0,
+      reportAddressLabelsKept = 0,
+      reportTxLabelsKept = 0,
+      reportContactLabelsKept = 0,
       reportCoinsLocked = 0,
-      reportCoinsUnlocked = 0,
+      reportCoinsKeptLocked = 0,
       reportAddressesMissing = 0,
       reportAddressesTooFar = 0,
       reportTxsMissing = 0,
@@ -678,7 +706,8 @@ emptyReport wallets accounts unreadable =
       reportPortfolioLabelsKept = 0,
       reportChangeAddresses = 0,
       reportNotKept = 0,
-      reportUnreadable = unreadable
+      reportUnreadable = unreadable,
+      reportKeptRecords = []
     }
 
 -- | What of a file importwallet takes. With no wallet and no portfolio
@@ -739,7 +768,7 @@ data WalletFile = WalletFile
 readWalletFile :: Text -> WalletFile
 readWalletFile content =
   WalletFile
-    { fileKeys = nubBy ((==) `on` snd) [(number, r) | KeyLine number r <- classified],
+    { fileKeys = nubOrdOn snd [(number, r) | KeyLine number r <- classified],
       fileRecords = [(number, r) | RecordLine number r <- classified],
       fileOtherTypes = fromIntegral (length [() | OtherTypeLine <- classified]),
       fileUnreadable = [number | UnreadableLine number <- classified]
@@ -801,8 +830,10 @@ importTelling scope file = do
   where
     keys = fileKeys file
     importNext accounts report numbered@(_, r) = do
-      (next, replaced) <- importRecord accounts report numbered
-      return (next, FileRecord r (nub replaced) <$> recordFate report next)
+      (next, kept) <- importRecord accounts report numbered
+      let shown = FileRecord r (nub kept) <$> recordFate report next
+          keptAny = not (null kept) || reportCoinsKeptLocked next > reportCoinsKeptLocked report
+      return (if keptAny then next {reportKeptRecords = reportKeptRecords next <> maybeToList shown} else next, shown)
 
 -- | What importwallet makes of a record of anything but a key, as show
 -- says it on the line of the record
@@ -819,6 +850,9 @@ data RecordFate
   | -- | The record is a contact, and its address is one of the wallet,
     -- which the address book does not take
     FateOwnAddress
+  | -- | The wallet keeps its own in place of what the record says: the
+    -- label it has, or the lock of the coin
+    FateKept
   deriving (Eq, Show)
 
 -- | What the import made of one record, told from the report before the
@@ -842,11 +876,12 @@ recordFate before after
   | grew reportOtherAccounts = Just FateOtherAccount
   | grew reportContactsOwn = Just FateOwnAddress
   | any grew whatIsSet = Just FateSet
+  | any grew [reportAddressLabelsKept, reportTxLabelsKept, reportContactLabelsKept, reportCoinsKeptLocked] = Just FateKept
   | otherwise = Nothing
   where
     grew :: (ImportReport -> Natural) -> Bool
     grew count = count after > count before
-    whatIsSet = [reportAddressLabels, reportTxLabels, reportAddressTags, reportTxTags, reportContacts, reportCoinsLocked, reportCoinsUnlocked]
+    whatIsSet = [reportAddressLabels, reportTxLabels, reportAddressTags, reportTxTags, reportContacts, reportCoinsLocked]
 
 -- | Whether a record is of a wallet and a portfolio the scope reads. The
 -- origin of the record names both. With --wallet, a record of another
@@ -1061,8 +1096,8 @@ importKeys scope unreadable records = do
       notRead = linesNotRead (Map.toAscList (aside <> Map.fromList [(number, notARecord) | number <- unreadable]))
   imported <- withExceptT (concatMap (<> ". ") notRead <>) . forM fingerprints $ \fingerprint ->
     importWallet scope fingerprint [key | (_, key, Just other) <- named, other == fingerprint]
-  let taken = [(key.walletKeyRecord, outcome) | (key, outcome) <- concatMap snd imported]
-      outcomeOf (number, r) = lookup r taken <|> (AccountLeftAside (shownKey r) <$> Map.lookup number aside)
+  let taken = Map.fromList [(key.walletKeyRecord, outcome) | (key, outcome) <- concatMap snd imported]
+      outcomeOf (number, r) = Map.lookup r taken <|> (AccountLeftAside (shownKey r) <$> Map.lookup number aside)
       ofHw = [() | (number, r) <- records, number `Map.member` aside, isJust (recordNetwork r)]
   when (null taken && not (null ofHw)) $ throwError (noKeyImported notRead)
   return (fst <$> imported, mapMaybe outcomeOf records)
@@ -1272,20 +1307,25 @@ accountsOfRecord accounts r =
                 && originFingerprint origin == portfolioFingerprint portfolio
         _ -> False
 
--- | A report with the labels of the database that the label of a record
--- replaced: the label an address or a contact had, or the label a
--- transaction had in each portfolio that had another
+-- | A report with the labels of the database kept in place of the label
+-- of a record: the label an address or a contact has, or the label a
+-- transaction has in each portfolio that has another
 type Imported = (ImportReport, [Text])
 
--- | Of the labels a thing has, those a new label replaces: every one that
--- is a label and differs from it. An import replaces a label, as the same
--- file imported after a restore must put every label back, and the user
--- is told of each label that goes ('reportAddressLabelsReplaced').
-replacedBy :: Text -> [Text] -> [Text]
-replacedBy label held = [old | old <- held, not (Text.null old), old /= label]
+-- | Of the labels a thing has, those it keeps against the label of a
+-- file: every one that is a label and differs from it. A thing without
+-- a label takes that of the file, and one with that label has it
+-- already. An empty label of the file removes nothing.
+keptAgainst :: Text -> [Text] -> [Text]
+keptAgainst label held = [old | old <- held, not (Text.null old), old /= label]
+
+-- | Whether a thing that has the label takes the label of a file: when
+-- it keeps none against it ('keptAgainst')
+takesLabel :: Text -> Text -> Bool
+takesLabel label held = null (keptAgainst label [held])
 
 -- | Import a record of anything but a key, count what was done with it,
--- and give the labels it replaced
+-- and give the labels of the database kept in place of its label
 importRecord :: (MonadUnliftIO m) => [(Portfolio, DBAccountId, DBAccount)] -> ImportReport -> (Natural, Record) -> ExceptT String (DB m) Imported
 importRecord accounts report (number, r) =
   case recordType r of
@@ -1314,12 +1354,11 @@ importRecord accounts report (number, r) =
 -- | Put the contact of a record in the address book of the network the
 -- record names, with its label and its tags, and count it.
 --
--- A contact the address book lacks is added. One it has takes the label
--- of the record, when the record gives one, in place of its own, as an
--- address of the wallet takes the label of its record. It keeps its
--- tags, and gets those of the record besides. So a copy of the labels
--- brings back a contact that was deleted, and puts back a label that
--- was changed.
+-- A contact the address book lacks is added. One it has keeps its label,
+-- and takes that of the record only when it has none ('keptAgainst'): a
+-- file must not move the name of a contact to another address. It keeps
+-- its tags, and gets those of the record besides. So a copy of the labels
+-- brings back a contact that was deleted.
 --
 -- An address of a wallet of the database is not added, and is counted
 -- apart. The address book is for the addresses of others
@@ -1352,16 +1391,17 @@ importContactRecord accounts report r =
           case contactM of
             -- A contact the import creates is dated as the file dates it
             Nothing -> addContactDated net addr (fromMaybe "" (recordLabel r)) =<< maybe (liftIO getCurrentTime) return (recordAdded r)
-            Just _ -> lift $ forM_ (recordLabel r) (setContactLabel net address)
+            Just contact -> lift $ forM_ (recordLabel r) $ \label ->
+              when (takesLabel label (contactLabel contact)) (setContactLabel net address label)
           lift $ tagContact net address (recordTagsRead r)
           lift $ takeTagSettings r
-          let replaced = maybe [] (`replacedBy` (contactLabel <$> maybeToList contactM)) (recordLabel r)
+          let kept = maybe [] (`keptAgainst` (contactLabel <$> maybeToList contactM)) (recordLabel r)
           return
             ( report
                 { reportContacts = reportContacts report + 1,
-                  reportContactLabelsReplaced = reportContactLabelsReplaced report + genericLength replaced
+                  reportContactLabelsKept = reportContactLabelsKept report + genericLength kept
                 },
-              replaced
+              kept
             )
   where
     named = do
@@ -1390,8 +1430,9 @@ publicKeyAddress kind hex = do
 -- function gives it: see 'placeAddress'. A record with neither a label
 -- nor a tag sets nothing.
 --
--- The label goes to a receiving address, and that of a change address is
--- counted aside, since hw keeps none. A label waits for the row of its
+-- The label goes to a receiving address that has none, and one that has
+-- another keeps it ('keptAgainst'). That of a change address is counted
+-- aside, since hw keeps none. A label waits for the row of its
 -- address: that of a receiving address too far to generate is counted
 -- among the addresses the wallet does not have yet, and a sync followed
 -- by a second import places it.
@@ -1416,16 +1457,12 @@ labelAddressRecord accounts report r readOn =
           labelled <- case labelM of
             Nothing -> return (report, [])
             Just _ | dBAddressInternal addr -> return (labelAside, [])
-            Just label -> do
-              _ <- setAddrLabel accId (dBAddressIndex addr) label
-              let replaced = replacedBy label [dBAddressLabel addr]
-              return
-                ( report
-                    { reportAddressLabels = reportAddressLabels report + 1,
-                      reportAddressLabelsReplaced = reportAddressLabelsReplaced report + genericLength replaced
-                    },
-                  replaced
-                )
+            Just label
+              | takesLabel label (dBAddressLabel addr) -> do
+                  _ <- setAddrLabel accId (dBAddressIndex addr) label
+                  return (report {reportAddressLabels = reportAddressLabels report + 1}, [])
+              | otherwise ->
+                  return (report {reportAddressLabelsKept = reportAddressLabelsKept report + 1}, [dBAddressLabel addr])
           tagged tags (chainAddressOf addr) labelled
         PlacedOnChangeChain place -> tagged tags place (if isJust labelM then labelAside else report, [])
         PlacedTooFar place -> tagged tags place (if isJust labelM then labelTooFar else report, [])
@@ -1526,10 +1563,11 @@ firstJust (x : xs) f = do
 -- every portfolio on their network, which the next export would write
 -- under each of them.
 --
--- The tags of the record go where its label goes, besides the tags the
--- transaction has there. A pending transaction is tagged under its
--- nosigHash, as tag does. A record with neither a label nor a tag sets
--- nothing.
+-- A portfolio where the transaction has another label keeps it
+-- ('keptAgainst'), and the label goes to the others. The tags of the
+-- record go where the record goes, besides the tags the transaction has
+-- there. A pending transaction is tagged under its nosigHash, as tag
+-- does. A record with neither a label nor a tag sets nothing.
 labelTxRecord :: (MonadUnliftIO m) => [(Portfolio, DBAccountId, DBAccount)] -> ImportReport -> Record -> TxHash -> ExceptT String (DB m) Imported
 labelTxRecord accounts report r tid =
   case (recordLabel r, recordTagsRead r) of
@@ -1538,7 +1576,8 @@ labelTxRecord accounts report r tid =
       pendingM <- findPendingTx tid
       case pendingM of
         Just held | maybe (onNetwork held.pendingTxPool) (held.pendingTxPool `elem`) named -> do
-          lift $ forM_ labelM (setPendingTxLabel held)
+          lift $ forM_ labelM $ \label ->
+            when (takesLabel label (txSignDataLabel held.pendingTxData)) (setPendingTxLabel held label)
           lift $ tagTx held.pendingTxPool (nosigHash (txSignDataTx held.pendingTxData)) tags
           lift $ takeTagSettings r
           return (set labelM tags [txSignDataLabel held.pendingTxData])
@@ -1561,31 +1600,35 @@ labelTxRecord accounts report r tid =
     -- it names none
     onNetwork pool = maybe True (== poolNetworkName pool) (recordNetwork r)
     -- The report once the label and the tags were set in the portfolios
-    -- that held these labels, one for each, with those the label replaced
+    -- that held these labels, one for each, with the labels kept
     set labelM tags held =
       ( report
-          { reportTxLabels = reportTxLabels report + (if isJust labelM then n else 0),
+          { reportTxLabels = reportTxLabels report + (if isJust labelM then n - genericLength kept else 0),
             reportTxTags = reportTxTags report + (if null tags then 0 else n),
-            reportTxLabelsReplaced = reportTxLabelsReplaced report + genericLength replaced
+            reportTxLabelsKept = reportTxLabelsKept report + genericLength kept
           },
-        replaced
+        kept
       )
       where
         n = genericLength held
-        replaced = maybe [] (`replacedBy` held) labelM
+        kept = maybe [] (`keptAgainst` held) labelM
     setIn pools labelM tags = do
       held <- forM pools $ \pool -> lift $ do
         old <- txLabel pool tid
-        forM_ labelM (setTxLabel pool tid)
+        forM_ labelM $ \label -> when (takesLabel label old) (setTxLabel pool tid label)
         tagTx pool tid tags
         return old
       lift $ takeTagSettings r
       return (set labelM tags held)
 
--- | Lock or unlock the coin of a record as its spendable flag says, when
--- the wallet has the coin, in the accounts the record names or in any. A
--- record with a label alone is left aside, whether the wallet has the
--- coin or not: hw keeps no label on a coin, so no sync would place it.
+-- | Lock the coin of a record that says it is not spendable, when the
+-- wallet has the coin, in the accounts the record names or in any. A
+-- record never unlocks a coin. One that says a coin the user locked is
+-- spendable is left aside, and counted. One that says so of a coin that
+-- is not locked, or that the wallet does not have, sets nothing: a coin
+-- a sync brings later is not locked. A record with a label alone is left
+-- aside, whether the wallet has the coin or not: hw keeps no label on a
+-- coin, so no sync would place it.
 lockOutputRecord :: (MonadUnliftIO m) => [(Portfolio, DBAccountId, DBAccount)] -> ImportReport -> Record -> OutPoint -> ExceptT String (DB m) ImportReport
 lockOutputRecord accounts report r outpoint = do
   rows <- lift $ coinRows outpoint
@@ -1593,13 +1636,13 @@ lockOutputRecord accounts report r outpoint = do
       held = [row | row <- rows, maybe True (dBCoinAccount row `elem`) named]
   case (recordSpendable r, held) of
     (Nothing, _) -> return report {reportNotKept = reportNotKept report + 1}
-    (_, []) -> return report {reportCoinsMissing = reportCoinsMissing report + 1}
-    (Just spendable, _) -> do
-      forM_ held $ \row -> setLockedByUser (dBCoinAccount row) outpoint (not spendable)
-      return $
-        if spendable
-          then report {reportCoinsUnlocked = reportCoinsUnlocked report + 1}
-          else report {reportCoinsLocked = reportCoinsLocked report + 1}
+    (Just True, _)
+      | any dBCoinLockedByUser held -> return report {reportCoinsKeptLocked = reportCoinsKeptLocked report + 1}
+      | otherwise -> return report
+    (Just False, []) -> return report {reportCoinsMissing = reportCoinsMissing report + 1}
+    (Just False, _) -> do
+      forM_ held $ \row -> setLockedByUser (dBCoinAccount row) outpoint True
+      return report {reportCoinsLocked = reportCoinsLocked report + 1}
 
 {- The file show shows -}
 
@@ -1633,40 +1676,43 @@ data FileShown = FileShown
   deriving (Eq, Show)
 
 -- | A record of a file as show shows it: with the labels of the database
--- that importwallet would replace with its label, each once, and with
+-- that importwallet would keep in place of its label, each once, and with
 -- what importwallet would make of the record. The user reads there,
--- before the import, which label of their own the file takes the place
--- of, and which records name nothing of their wallet: the labels of a
--- file of another wallet read like any others. A transaction has a label
--- in each portfolio that holds it, so one record may replace several.
+-- before the import, which labels of the file their own labels win over,
+-- and which records name nothing of their wallet: the labels of a file of
+-- another wallet read like any others. A transaction has a label in each
+-- portfolio that holds it, so one record may meet several. importwallet
+-- lists the records of which it kept the wallet's own in the same form
+-- ('reportKeptRecords').
 data FileRecord = FileRecord
   { fileRecord :: !Record,
-    fileRecordReplaces :: ![Text],
+    fileRecordKeeps :: ![Text],
     fileRecordFate :: !RecordFate
   }
   deriving (Eq, Show)
 
 -- | A record of a file in JSON: the object of its line, as the file has
--- it, with the labels importwallet would replace under "replaces", and
--- what importwallet would make of it under "status"
+-- it, with the labels importwallet would keep in place of its label under
+-- "keeps", and what importwallet would make of it under "status"
 instance Json.ToJSON FileRecord where
   toJSON shown =
     Json.object $
       recordFields (fileRecord shown)
-        <> ["replaces" .= fileRecordReplaces shown, "status" .= fileRecordFate shown]
+        <> ["keeps" .= fileRecordKeeps shown, "status" .= fileRecordFate shown]
 
 instance Json.FromJSON FileRecord where
   parseJSON value =
-    Json.withObject "record" (\o -> FileRecord <$> Json.parseJSON value <*> o .: "replaces" <*> o .: "status") value
+    Json.withObject "record" (\o -> FileRecord <$> Json.parseJSON value <*> o .: "keeps" <*> o .: "status") value
 
 -- | What importwallet would make of a record, as --json writes it: "set",
--- "notinwallet", "otheraccount" or "ownaddress"
+-- "notinwallet", "otheraccount", "ownaddress" or "kept"
 instance Json.ToJSON RecordFate where
   toJSON fate = Json.String $ case fate of
     FateSet -> "set"
     FateNotInWallet -> "notinwallet"
     FateOtherAccount -> "otheraccount"
     FateOwnAddress -> "ownaddress"
+    FateKept -> "kept"
 
 instance Json.FromJSON RecordFate where
   parseJSON = Json.withText "record status" $ \case
@@ -1674,6 +1720,7 @@ instance Json.FromJSON RecordFate where
     "notinwallet" -> return FateNotInWallet
     "otheraccount" -> return FateOtherAccount
     "ownaddress" -> return FateOwnAddress
+    "kept" -> return FateKept
     _ -> fail "Unknown record status"
 
 -- | A tag as a record of a file names it: with the colour the record
@@ -1704,13 +1751,7 @@ instance Json.FromJSON FileTag where
 -- order: what show shows of a file, before the wallet takes anything of
 -- it. A colour hw does not know is no colour.
 recordFileTags :: Record -> [FileTag]
-recordFileTags r =
-  [ FileTag (ShownTag tag (readTagColor =<< Map.lookup (tagText tag) colours)) (tagText tag `elem` locks)
-    | tag <- recordTagsRead r
-  ]
-  where
-    colours = fromMaybe Map.empty (recordTagColors r)
-    locks = fromMaybe [] (recordTagLocks r)
+recordFileTags r = [FileTag (ShownTag tag colorM) locks | (tag, colorM, locks) <- recordTagSettings r]
 
 -- | Whether a file holds anything a file of a wallet holds: a key or a
 -- record, even one of a type the BIP does not define. A file of other
@@ -1723,7 +1764,7 @@ holdsAnything file = not (null (fileKeys file) && null (fileRecords file) && fil
 -- the database keeps nothing. Each wallet and each account shows as
 -- importwallet would leave it: created, found, added or left aside, with
 -- the reasons importwallet gives, each description of the file with the
--- one kept in its place, each label with those it would replace, and each
+-- one kept in its place, each label with those kept in its place, and each
 -- record with what importwallet would make of it. The report of the
 -- import comes with them. A file that importwallet would refuse is
 -- refused with its refusal, and so is a scope the file cannot answer
@@ -1806,11 +1847,11 @@ reportPairs report =
     "txtags" .= reportTxTags report,
     "contacts" .= reportContacts report,
     "contactsown" .= reportContactsOwn report,
-    "addresslabelsreplaced" .= reportAddressLabelsReplaced report,
-    "txlabelsreplaced" .= reportTxLabelsReplaced report,
-    "contactlabelsreplaced" .= reportContactLabelsReplaced report,
+    "addresslabelskept" .= reportAddressLabelsKept report,
+    "txlabelskept" .= reportTxLabelsKept report,
+    "contactlabelskept" .= reportContactLabelsKept report,
     "coinslocked" .= reportCoinsLocked report,
-    "coinsunlocked" .= reportCoinsUnlocked report,
+    "coinskeptlocked" .= reportCoinsKeptLocked report,
     "addressesmissing" .= reportAddressesMissing report,
     "addressestoofar" .= reportAddressesTooFar report,
     "txsmissing" .= reportTxsMissing report,
@@ -1821,7 +1862,8 @@ reportPairs report =
     "portfoliolabelskept" .= reportPortfolioLabelsKept report,
     "changeaddresses" .= reportChangeAddresses report,
     "notkept" .= reportNotKept report,
-    "unreadable" .= reportUnreadable report
+    "unreadable" .= reportUnreadable report,
+    "keptrecords" .= reportKeptRecords report
   ]
 
 -- | The report of an import, read from the keys 'reportPairs' writes
@@ -1838,11 +1880,11 @@ parseReport o =
     <*> o .:? "txtags" .!= 0
     <*> o .:? "contacts" .!= 0
     <*> o .:? "contactsown" .!= 0
-    <*> o .: "addresslabelsreplaced"
-    <*> o .: "txlabelsreplaced"
-    <*> o .: "contactlabelsreplaced"
+    <*> o .: "addresslabelskept"
+    <*> o .: "txlabelskept"
+    <*> o .: "contactlabelskept"
     <*> o .: "coinslocked"
-    <*> o .: "coinsunlocked"
+    <*> o .: "coinskeptlocked"
     <*> o .: "addressesmissing"
     <*> o .: "addressestoofar"
     <*> o .: "txsmissing"
@@ -1854,6 +1896,7 @@ parseReport o =
     <*> o .: "changeaddresses"
     <*> o .: "notkept"
     <*> o .: "unreadable"
+    <*> o .: "keptrecords"
 
 -- | The label a file gives a wallet or a portfolio, in the object of the
 -- wallet or of the portfolio: the label under "label", and under
