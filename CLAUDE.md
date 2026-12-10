@@ -57,13 +57,15 @@ and their index) and the working notes, and keeps them without asking:
 A change is not finished until the documentation it affects is updated, in
 the same change. Check each of these:
 
-- `README.md`: search it for every command, option and message the change
-  touches, and update each section concerned. A new section also goes in the
-  table of contents. In the `console` blocks, each command must still run and
+- The manual, `docs/*.md`, and `README.md`, its short landing page: search
+  them for every command, option and message the change touches, and update
+  each page concerned. A new section also goes in the contents of
+  `docs/README.md`. In the `console` blocks, each command must still run and
   each output must be what the new `hw` prints, word for word: check it
   against the test that pins it, or against a run of the new `hw` with `HOME`
   set to a scratch folder. Version numbers name the version in
-  `package.yaml`, even before it is released.
+  `package.yaml`, even before it is released. Then run
+  `scripts/check-docs.py`: it checks links, anchors and file sizes.
 - `CHANGELOG.md`, under `[Unreleased]`: meaningful high-level features only,
   not small details or housekeeping.
 - Haddock: for every new declaration, and for each module header and comment
@@ -72,7 +74,7 @@ the same change. Check each of these:
 Documentation explains the purpose of the code, not only its behaviour: what
 problem a module, type or function solves, why it is designed this way, the
 trade-offs and the alternatives it rejects, when to use it and when not. New
-README material goes in the section where a reader would look for it.
+material goes on the page of the manual where a reader would look for it.
 
 If a change needs no documentation update, say so in your report, with the
 reason.
@@ -127,8 +129,6 @@ Read a file before any work on what its line names.
   `Haskoin.Wallet.Testnet3`, in tests too. Bitcoin Cash's is `bchTest3`, not deprecated.
 - A local function that reads a field with a dot (`row.field`) needs a type
   signature or `FlexibleContexts`: else `HasField`, "Non type-variable argument".
-- The manual is `docs/*.md`, with `docs/README.md` as its contents. `README.md` is a short
-  landing page. After a change to either, run `scripts/check-docs.py`: links, anchors, sizes.
 - A listing reaches the screen through `printListing` of `Main.hs` and
   `chunkDoc`. The `listing` case of `responsePrinter` serves the tests only.
 - Database work of a command goes through `catchDatabaseFailure cfg`
