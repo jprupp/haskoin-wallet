@@ -98,7 +98,7 @@ import Haskoin.Wallet.Tx.CoinSelection (CoinSelection (..), FeePayer (..), Selec
 import Haskoin.Wallet.Database.TxLabel (txLabel)
 import Haskoin.Wallet.Tx.SendAll (sendAllFee)
 import Haskoin.Wallet.Tx.SignData
-import Haskoin.Wallet.Tx.Size (accountOutputKind, outputDustLimit, recipientOutputKind, txSize)
+import Haskoin.Wallet.Tx.Size (accountOutputKind, outputDustLimit, recipientOutputKind, signedTxSize, txSize)
 import Haskoin.Wallet.Tx.Signing (parseTxSignData)
 import Haskoin.Wallet.Util (addrToString, safeSubtract)
 import Numeric.Natural (Natural)
@@ -212,13 +212,30 @@ pendingSent p = do
   return $ Sent (txSignDataTx p.pendingTxData) info.txInfoSummary p.pendingTxData.txSignDataInputs p.pendingTxData.txSignDataLabel
 
 -- | A transaction of the pool's history, as bumpfee replaces it, with
--- the label the pool gives it
+-- the label the pool gives it. Its fee and size are counted from its raw
+-- transaction and those of its coins, which hash to the ids asked for:
+-- they set the lowest rate of a replacement and the fees it must pay.
+-- The summary the sync stored has the figures of the store, which nothing
+-- checks: a store that reports a higher fee would make the user pay more
+-- than needed.
 historySent :: (MonadUnliftIO m) => Store -> Pool -> TxHash -> TxSummary -> ExceptT String (DB m) Sent
 historySent store pool tid summary = do
   raw <- liftMaybe ("The store has no transaction " <> hex tid) . listToMaybe =<< rawTxs store [tid]
   parents <- rawTxs store $ nubOrd [input.outpoint.hash | input <- raw.inputs]
+  fee <- liftEither (paidFee raw parents)
   label <- lift $ txLabel pool tid
-  return $ Sent raw summary parents label
+  return $ Sent raw summary {summaryFee = fee, summarySize = signedTxSize raw} parents label
+
+-- | The fee a transaction pays: what the coins it spends are worth, read
+-- in the transactions they come from, less what it pays
+paidFee :: Tx -> [Tx] -> Either String Natural
+paidFee transaction parents = do
+  spent <- forM transaction.inputs $ \input ->
+    maybe (Left ("The coin " <> coinText input.outpoint <> " is missing")) Right (Map.lookup input.outpoint values)
+  maybe (Left ("The transaction " <> hex (txHash transaction) <> " pays more than its coins")) Right $
+    sum spent `safeSubtract` sum [fromIntegral out.value | out <- transaction.outputs]
+  where
+    values = Map.fromList [(OutPoint (txHash parent) index, fromIntegral out.value :: Natural) | parent <- parents, (index, out) <- zip [0 ..] parent.outputs]
 
 -- | The raw transactions: those the wallet keeps, and the others from the
 -- store

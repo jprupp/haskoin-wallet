@@ -205,12 +205,16 @@ spec = do
     it "is its size in bytes for a legacy transaction" $
       signedTxSize (fromJust (eitherToMaybe (S.decode (hexBytes trezorLegacyTx)))) `shouldBe` 226
 
-  describe "The size of a transaction the store reports" $
+  describe "The size of a transaction the store reports" $ do
     it "is its weight in quarters, rounded up" $ do
       -- The fixture: a weight of 904, 226 virtual bytes
       storeTxSize (storeTx (fakeTxHash 1) (Store.BlockRef 800000 0) [] [] 1000) `shouldBe` 226
       -- A weight of 565 is 141.25, rounded up to 142
       storeTxSize (withWeight 565 (storeTx (fakeTxHash 1) (Store.BlockRef 800000 0) [] [] 1000)) `shouldBe` 142
+    -- 4294967295 is 2^32 - 1, the largest weight of 32 bits: a quarter of
+    -- it is 1073741823.75, rounded up to 1073741824 (2^30)
+    it "is not 0 for the largest weight the store can report" $
+      storeTxSize (withWeight 4294967295 (storeTx (fakeTxHash 1) (Store.BlockRef 800000 0) [] [] 1000)) `shouldBe` 1073741824
   where
     -- The same transaction of the store with the weight given
     withWeight :: Word32 -> Store.Transaction -> Store.Transaction

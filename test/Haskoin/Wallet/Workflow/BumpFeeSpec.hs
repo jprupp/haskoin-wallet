@@ -13,6 +13,7 @@ import Data.List (find, findIndex, sort)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as Text
 import Haskoin
+import qualified Haskoin.Store.Data as Store (Transaction (..))
 import Haskoin.Wallet.Cli.Response (Group (..), Response (..))
 import Haskoin.Wallet.Database.Address (CoinBalance (..))
 import Haskoin.Wallet.Database.Coin (CoinLock (..), LeftReason (..))
@@ -359,6 +360,24 @@ bumpFeeSpec = do
         (errorOf <$> hwJson home ["bumpfee", stuck, "--fee-rate", "10"] [])
           `shouldReturn` Right "The transaction pays 10 sat/vB: give a --fee-rate of at least 11"
 
+    -- The store reports a fee of 9 × 2260 = 20340 for the payment, a rate
+    -- of 90. The payment paid 2260 for 226 bytes, 10 a byte, so 11 is
+    -- enough: 226 × 11 = 2486 of fee, and 50000 - 20000 - 2486 = 27514 of
+    -- change.
+    it "takes the fee it paid from its coins, not the fee the store reports" $
+      withChainReporting (\tx -> tx {Store.fee = 9 * tx.fee}) paidChain $ \home _ -> do
+        stuck <- sentPayment home
+        bumped <- txOf =<< answer home ["bumpfee", stuck, "--fee-rate", "11"] []
+        (paidToWallet bumped, feeOf bumped) `shouldBe` (Map.fromList [(internalAddr 0, 27514)], 2486)
+
+    -- 4294967295 is the largest weight of 32 bits. The payment has 226
+    -- bytes: at 11 a byte, 226 × 11 = 2486 of fee.
+    it "takes its size from its bytes, not the weight the store reports" $
+      withChainReporting (\tx -> tx {Store.weight = 4294967295}) paidChain $ \home _ -> do
+        stuck <- sentPayment home
+        bumped <- txOf =<< answer home ["bumpfee", stuck, "--fee-rate", "11"] []
+        feeOf bumped `shouldBe` 2486
+
     it "cannot be replaced once in a block" $
       withChain paidChain $ \home chain -> do
         stuck <- sentPayment home
@@ -696,6 +715,16 @@ bumpFeeSpec = do
         bumped <- txOf =<< answer home ["bumpfee", stuck, "--fee-rate", "54"] ["y"]
         (paidToOthers bumped, paidToWallet bumped, feeOf bumped)
           `shouldBe` (Map.fromList [(otherAddr 0, 20000), (otherAddr 1, 10000)], Map.fromList [(internalAddr 1, 5960)], 14040)
+
+    -- The store reports 3 × 2260 = 6780 for the stuck payment, a rate of
+    -- 30, and 3 × 11300 = 33900 for the child: 6780 + 33900 + 260 = 40940
+    -- to pay. The fees they paid, 2260 + 11300, still set what the
+    -- replacement pays: 54 a byte, 14040, as above.
+    it "is replaced at a rate that pays the fees both paid, not the fees the store reports" $
+      withChainReporting (\tx -> tx {Store.fee = 3 * tx.fee}) paidChain $ \home _ -> do
+        stuck <- withCostlyChild home
+        bumped <- txOf =<< answer home ["bumpfee", stuck, "--fee-rate", "54"] ["y"]
+        feeOf bumped `shouldBe` 14040
 
   describe "A stuck payment replaced from an online computer" $
     -- The command that sends the replacement syncs the wallet: the

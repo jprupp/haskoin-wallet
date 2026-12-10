@@ -62,6 +62,7 @@ module Haskoin.Wallet.HwTestUtils
     withChainFailingOn,
     withChainMinedAgo,
     withLyingChain,
+    withChainReporting,
     withChainNotListing,
     withChainNotPublishing,
     withChainNotPublishingAgain,
@@ -1049,6 +1050,12 @@ awayOnce away app req respond = do
 -- that lies does
 withLyingChain :: Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
 withLyingChain = withChainStore everyAddressUsed [] 180
+
+-- | 'withChain', with a store that reports each transaction changed by
+-- the function, as a store that lies does: its raw transactions stay
+-- true
+withChainReporting :: (Store.Transaction -> Store.Transaction) -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
+withChainReporting change = withChainStore (\store -> store {storeTransactions = fmap (map change) . storeTransactions store}) [] 180
 
 -- | 'withChain', with a store that takes every transaction it is handed
 -- and never lists it: a store whose node refused the transaction and gave

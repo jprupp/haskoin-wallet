@@ -16,6 +16,13 @@ are in the working notes of `CLAUDE.md`.
   paste to its end mark, so `runErr` holds `\ESC[?2004h` and `l` there. `MarkedPaste`,
   `InPieces` and `hwThenShell` (`HwTestUtils.hs`) play a paste and the shell after `hw`.
 
+## A store that lies
+
+- `withChainReporting` (`HwTestUtils.hs`) changes each transaction the fake
+  store reports; the raw ones stay true. To set `Store.fee` or `Store.weight`,
+  import `Haskoin.Store.Data as Store (Transaction (..))`: three records of
+  the store have those fields, and the plain import leaves them ambiguous.
+
 ## hw by hand
 
 - `hw` by hand in a scratch `HOME` needs `.hw/config.toml` with the keys

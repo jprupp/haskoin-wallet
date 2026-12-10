@@ -266,9 +266,11 @@ signedTxSize :: Tx -> Natural
 signedTxSize = fromIntegral . txVirtualSize
 
 -- | The virtual size of a transaction as the store reports it, from the
--- weight the store gives it
+-- weight the store gives it. The sum is taken past the 32 bits of the
+-- weight: in them, the three largest weights wrapped around to a size of
+-- 0.
 storeTxSize :: Store.Transaction -> Natural
-storeTxSize tx = fromIntegral ((tx.weight + 3) `div` 4)
+storeTxSize tx = (fromIntegral tx.weight + 3) `div` 4
 
 -- | A number of witness bytes in virtual bytes: a quarter, rounded up
 quarter :: Word64 -> Word64
