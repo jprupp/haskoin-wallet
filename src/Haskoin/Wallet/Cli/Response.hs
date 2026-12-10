@@ -79,7 +79,7 @@ import Haskoin.Wallet.Sync (ForeignFunds (..), SyncAfter (..), SyncRes (..), for
 import Haskoin.Wallet.Tags (ShownTag, Tag)
 import Haskoin.Wallet.Tx.FeeRates (FeeRates)
 import Haskoin.Wallet.Tx.Sweep (UnsweptCoin (..), UnsweptReason (..))
-import Haskoin.Wallet.Util (hidingSecKeys)
+import Haskoin.Wallet.Util (hidingSecrets)
 import Numeric.Natural (Natural)
 import qualified Toml
 
@@ -632,8 +632,8 @@ parseCoinBalance o = CoinBalance <$> o .: "total" <*> o .: "spendable" <*> o .: 
 
 instance ToJSON Response where
   toJSON = \case
-    -- No private key that the error quotes goes to a script
-    ResponseError err -> typed "error" ["error" .= hidingSecKeys err]
+    -- No private key or mnemonic that the error quotes goes to a script
+    ResponseError err -> typed "error" ["error" .= hidingSecrets err]
     -- The master private key is beside the mnemonic under "secret", and
     -- only when it was asked for ('secretsJson'). The warning is a key
     -- only when there is one, and the sheet only when one was written.

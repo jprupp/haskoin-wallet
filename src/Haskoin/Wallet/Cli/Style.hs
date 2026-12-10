@@ -52,7 +52,7 @@ import qualified Data.Text as Text
 import qualified Data.Text.IO as Text
 import Haskoin.Wallet.Cli.Wrap (proseColumns, screenColumns, screenWidthOf, wrapTextWithin)
 import Haskoin.Wallet.Tags (TagColor (..))
-import Haskoin.Wallet.Util (hidingSecKeys, isHidden, visibleText)
+import Haskoin.Wallet.Util (hidingSecrets, isHidden, visibleText)
 import Prettyprinter
 import Prettyprinter.Render.String (renderString)
 import qualified Prettyprinter.Render.Text as Plain
@@ -239,13 +239,14 @@ outputOf h = do
 
 -- | A failure, as an answer, a listing or a command line that cannot be
 -- parsed reports it. Every error on the screen is this line, so this is
--- where a private key the error quotes is taken out ('hidingSecKeys').
+-- where a private key or a mnemonic the error quotes is taken out
+-- ('hidingSecrets').
 --
 -- The message is wrapped between words ('wrappedAfter'), with its first
 -- line counted from the word Error. A long message was one line before,
 -- which the terminal cut in the middle of a word.
 errorDoc :: Text.Text -> Doc Style
-errorDoc err = wrappedAfter (annotate Failure (pretty label)) label (hidingSecKeys err)
+errorDoc err = wrappedAfter (annotate Failure (pretty label)) label (hidingSecrets err)
   where
     label = "Error:"
 

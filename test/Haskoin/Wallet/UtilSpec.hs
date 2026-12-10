@@ -15,6 +15,8 @@ import qualified Data.Map.Strict as Map
 import Data.Time (addUTCTime)
 import Data.String.Conversions (cs)
 import Haskoin
+import qualified Data.Text as Text
+import Haskoin.Wallet.Keys (MnemonicPass (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Util
 import Numeric.Natural (Natural)
@@ -262,37 +264,84 @@ hiddenKeySpec :: Spec
 hiddenKeySpec =
   describe "The text of an error" $ do
     it "has a private key replaced by a mention of it, and the rest kept" $
-      hidingSecKeys "The wallet has no address KwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98617"
+      hidingSecrets "The wallet has no address KwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98617"
         `shouldBe` "The wallet has no address (a private key, not shown)"
 
     it "has a private key replaced when a colon, quotes or a full stop touch it" $ do
-      hidingSecKeys "The coin KwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98617:0 is not valid"
+      hidingSecrets "The coin KwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98617:0 is not valid"
         `shouldBe` "The coin (a private key, not shown):0 is not valid"
-      hidingSecKeys "\"KwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98617\" is too long"
+      hidingSecrets "\"KwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98617\" is too long"
         `shouldBe` "\"(a private key, not shown)\" is too long"
-      hidingSecKeys "No address KwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98617. Give another."
+      hidingSecrets "No address KwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98617. Give another."
         `shouldBe` "No address (a private key, not shown). Give another."
 
     -- The same key for an uncompressed public key, in the WIF of the test
     -- networks, and the minikey of the wiki's "Mini private key format" page
     it "has every private key replaced, in each form" $
-      hidingSecKeys "5HueCGU8rMjxEXxiPuD5BDku4MkFqeZyd4dZ1jvhTVqvbTLvyTJ cMzLdeGd5vEqxB8B6VFQoRopQ3sLAAvEzDAoQgvX54xwofSWj1fx 91gGn1HgSap6CbU12F6z3pJri26xzp7Ay1VW6NHCoEayNXwRpu2 S6c56bnXQiBjk9mqSYE7ykVQ7NzrRy"
+      hidingSecrets "5HueCGU8rMjxEXxiPuD5BDku4MkFqeZyd4dZ1jvhTVqvbTLvyTJ cMzLdeGd5vEqxB8B6VFQoRopQ3sLAAvEzDAoQgvX54xwofSWj1fx 91gGn1HgSap6CbU12F6z3pJri26xzp7Ay1VW6NHCoEayNXwRpu2 S6c56bnXQiBjk9mqSYE7ykVQ7NzrRy"
         `shouldBe` "(a private key, not shown) (a private key, not shown) (a private key, not shown) (a private key, not shown)"
 
     -- A legacy address, a SegWit one, a Bitcoin Cash one, the id of the
     -- first transaction of the chain, and the master public key of the
     -- first test vector of BIP32
     it "keeps what is no private key: an address, a transaction id, an extended public key" $ do
-      hidingSecKeys "The address 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj is not valid on bch"
+      hidingSecrets "The address 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj is not valid on bch"
         `shouldBe` "The address 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj is not valid on bch"
-      hidingSecKeys "The address bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4 is not valid on bch"
+      hidingSecrets "The address bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4 is not valid on bch"
         `shouldBe` "The address bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4 is not valid on bch"
-      hidingSecKeys "The address bitcoincash:qryq64fz8ch3qcfk8twj57crv0pgt0ef353f374c3t is not valid on btc"
+      hidingSecrets "The address bitcoincash:qryq64fz8ch3qcfk8twj57crv0pgt0ef353f374c3t is not valid on btc"
         `shouldBe` "The address bitcoincash:qryq64fz8ch3qcfk8twj57crv0pgt0ef353f374c3t is not valid on btc"
-      hidingSecKeys "No transaction 4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b"
+      hidingSecrets "No transaction 4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b"
         `shouldBe` "No transaction 4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b"
-      hidingSecKeys "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8"
+      hidingSecrets "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8"
         `shouldBe` "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8"
+
+    -- A key in WIF has 51 characters when it starts with 5 or 9, and 52
+    -- when it starts with K, L or c. One character lost or added leaves the
+    -- key found again in moments, against its checksum.
+    it "has a private key replaced with a character lost or added" $ do
+      hidingSecrets "No address KwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP9861"
+        `shouldBe` "No address (a private key, not shown)"
+      hidingSecrets "No address KwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98617x"
+        `shouldBe` "No address (a private key, not shown)"
+      hidingSecrets "No address 5HueCGU8rMjxEXxiPuD5BDku4MkFqeZyd4dZ1jvhTVqvbTLvyT"
+        `shouldBe` "No address (a private key, not shown)"
+
+    -- The master key of the test wallet as BIP32 writes it (xprv), as a
+    -- tool set to a test network writes it (tprv), and the master key of
+    -- the test vector of BIP84, in the form of SLIP-132 (zprv)
+    it "has an extended private key replaced, in each form" $ do
+      hidingSecrets ("The address " <> testMasterXPrv <> " is not valid on btc")
+        `shouldBe` "The address (a private key, not shown) is not valid on btc"
+      hidingSecrets ("The address " <> testMasterTPrv <> " is not valid on btc")
+        `shouldBe` "The address (a private key, not shown) is not valid on btc"
+      hidingSecrets "The address zprvAWgYBBk7JR8Gjrh4UJQ2uJdG1r3WNRRfURiABBE3RvMXYSrRJL62XuezvGdPvG6GFBZduosCc1YP5wixPox7zhZLfiUm8aunE96BBa4Kei5 is not valid on btc"
+        `shouldBe` "The address (a private key, not shown) is not valid on btc"
+
+    -- A key has 111 characters
+    it "has an extended private key replaced with a character mistyped, lost or added" $ do
+      hidingSecrets ("No address " <> testMasterXPrvTypo) `shouldBe` "No address (a private key, not shown)"
+      hidingSecrets ("No address " <> Text.init testMasterXPrv) `shouldBe` "No address (a private key, not shown)"
+      hidingSecrets ("No address " <> testMasterXPrv <> "x") `shouldBe` "No address (a private key, not shown)"
+
+    -- The smallest mnemonic of BIP39 has 12 words, and a share of SLIP-39
+    -- has 20 or 33
+    it "has a mnemonic replaced, and the rest kept" $
+      hidingSecrets ("\"" <> mnemonicWords testMnemonic <> "\" is one argument too many: hw recover takes no argument")
+        `shouldBe` "\"(a mnemonic, not shown)\" is one argument too many: hw recover takes no argument"
+
+    it "has a share of a backup replaced" $
+      hidingSecrets ("No address on line 1: " <> Text.concat (take 1 testShares))
+        `shouldBe` "No address on line 1: (a mnemonic, not shown)"
+
+    it "has a mnemonic in capitals replaced" $
+      hidingSecrets ("\"" <> Text.toUpper (mnemonicWords testMnemonic) <> "\" is one argument too many")
+        `shouldBe` "\"(a mnemonic, not shown)\" is one argument too many"
+
+    -- 11 words of the list are fewer than any mnemonic has
+    it "keeps fewer words of the lists than a mnemonic has" $
+      hidingSecrets "\"snow senior nerve virus fabric now fringe clip marble interest analyst\" is not a command of hw"
+        `shouldBe` "\"snow senior nerve virus fabric now fringe clip marble interest analyst\" is not a command of hw"
 
 -- The file format of --address-file, which is the one of --key-file
 addressFileSpec :: Spec

@@ -146,12 +146,25 @@ A script or a file that holds a mnemonic or a master private key holds the
 key to the funds. Keep it on the offline computer if you can, as
 [Keep your funds safe](keep-your-funds-safe.md#keep-your-funds-safe) says.
 
-**An error shows no private key.** An error quotes what was typed, and the
-log of a script keeps it. When a private key is given by mistake where an
-address, a hash or another word goes, `hw` writes `(a private key, not
-shown)` in its place, on the screen and in `--json`. `hw` knows a key in WIF
-and a minikey by their form, even with a typo. It cannot tell a key in 64
-hexadecimal digits from the id of a transaction, so it shows that one.
+**An error shows no private key or mnemonic.** An error quotes what was
+typed, and the log of a script keeps it. When a private key is given by
+mistake where an address, a hash or another word goes, `hw` writes `(a
+private key, not shown)` in its place, on the screen and in `--json`. For a
+mnemonic, it writes `(a mnemonic, not shown)`. `hw` knows these by their
+form, even with a typo:
+
+- A key in WIF, also with a character lost or added, and a minikey.
+- An extended private key, such as the master key of
+  [`--show-master-key`](wallets-and-portfolios.md#hw-newportfolio), also with
+  a character lost or added. It starts with `xprv` or `tprv`, or with
+  `yprv`, `zprv`, `Yprv`, `Zprv`, `uprv`, `vprv`, `Uprv` or `Vprv` as other
+  wallets write it.
+- A mnemonic or a share of a backup: 12 words or more in a row, each a
+  word of the list of mnemonics or of shares.
+
+Two things are shown. `hw` cannot tell a key in 64 hexadecimal digits from
+the id of a transaction. And a mistyped word cuts a mnemonic in two: a part
+of fewer than 12 words is shown.
 
 **Options answer the questions.** Each question below has an option that
 answers it in advance. Give every option that applies. A question that no

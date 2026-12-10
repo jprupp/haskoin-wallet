@@ -16,7 +16,7 @@ import Data.Aeson.Types (Parser)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
 import Data.Bits (shiftR, (.&.))
-import Data.Char (GeneralCategory (..), generalCategory, isAlphaNum, isAscii)
+import Data.Char (GeneralCategory (..), generalCategory, isAlpha, isAlphaNum, isAscii, isSpace)
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -27,6 +27,7 @@ import Data.Text.Encoding (decodeUtf8, encodeUtf8)
 import qualified Data.Text.Read as Read
 import Data.Time (TimeZone, UTCTime, defaultTimeLocale, formatTime)
 import Haskoin
+import Haskoin.Crypto.Keys.Slip39 (slip39WordListMap)
 import Numeric (showHex)
 import Numeric.Natural (Natural)
 import System.Random (StdGen, uniformShuffleList)
@@ -221,23 +222,88 @@ hasSecKeyForm word = Text.all isAsciiAlphaNum word && (wif || minikey)
 isAsciiAlphaNum :: Char -> Bool
 isAsciiAlphaNum c = isAscii c && isAlphaNum c
 
--- | The text of an error, with every private key in it replaced by a
--- mention of one ('hasSecKeyForm'). A command given a key in the place of
--- something else quotes what was typed in its refusal: an address the
--- wallet does not have, a hash that is not valid, an argument it cannot
--- parse. No command knows that it holds a key, so the key is taken out
--- where the error is printed, whatever wrote it: the error line of
--- "Haskoin.Wallet.Cli.Style" for the screen, and the JSON of an error
--- answer in "Haskoin.Wallet.Cli.Response".
+-- | Whether a word of an error may be a private key, valid or not, which
+-- the error must not show ('hidingSecrets'): a key in WIF or a minikey
+-- ('hasSecKeyForm'), a key in WIF with one character lost or added, or an
+-- extended private key with one character mistyped, lost or added. Such a
+-- key is the key all the same, found again in moments against its
+-- checksum.
 --
--- The words looked at are the runs of letters and digits, so that a key is
--- found with punctuation against it, as in KEY:0 or in quotes.
-hidingSecKeys :: Text -> Text
-hidingSecKeys = Text.concat . map hidden . Text.groupBy (\one other -> isAsciiAlphaNum one == isAsciiAlphaNum other)
+-- An extended private key is the master key that hw takes in place of the
+-- mnemonic and prints with --show-master-key, or the key of an account.
+-- BIP32 writes it in 111 characters that start with xprv, or tprv on a test
+-- network. SLIP-132 gives other wallets other first letters for other
+-- kinds of address: yprv, zprv, Yprv and Zprv, and uprv, vprv, Uprv and
+-- Vprv on a test network. No address, hash or path starts so, and an
+-- extended public key starts with pub after its first letter.
+--
+-- These longer forms are for the error alone. The refusals that tell a
+-- user what to do with a key ('secKeyNotAddress') know the exact forms of
+-- 'hasSecKeyForm', since their advice is for those keys.
+isSecretWord :: Text -> Bool
+isSecretWord word = Text.all isAsciiAlphaNum word && (hasSecKeyForm word || wif || extended)
   where
-    hidden run
-      | hasSecKeyForm run = "(a private key, not shown)"
+    wif = (first `elem` ["5", "9"] && near 51) || (first `elem` ["K", "L", "c"] && near 52)
+    first = Text.take 1 word
+    extended = Text.take 4 word `elem` ["xprv", "tprv", "yprv", "zprv", "Yprv", "Zprv", "uprv", "vprv", "Uprv", "Vprv"] && near 111
+    near len = abs (Text.length word - len) <= 1
+
+-- | Whether a word is one of the words of a mnemonic of BIP39 or of a
+-- share of SLIP-39, in any case
+isSeedWord :: Text -> Bool
+isSeedWord word = lower `Map.member` wordListMap || lower `Map.member` slip39WordListMap
+  where
+    lower = Text.toLower word
+
+-- | The text of an error, with every private key in it replaced by a
+-- mention of one ('isSecretWord'), and every mnemonic by a mention of one.
+-- A command given a key or a mnemonic in the place of something else
+-- quotes what was typed in its refusal: an address the wallet does not
+-- have, a hash that is not valid, an argument it cannot parse, a line of
+-- an --address-file. No command knows that it holds a secret, so the
+-- secret is taken out where the error is printed, whatever wrote it: the
+-- error line of "Haskoin.Wallet.Cli.Style" for the screen, and the JSON of
+-- an error answer in "Haskoin.Wallet.Cli.Response".
+--
+-- The words looked at for a key are the runs of letters and digits, so
+-- that a key is found with punctuation against it, as in KEY:0 or in
+-- quotes.
+--
+-- A mnemonic is 12 words or more in a row, each of the list of BIP39 or
+-- of SLIP-39 ('isSeedWord'), with spaces alone between them: 12 words for
+-- the smallest mnemonic of BIP39, and 20 or 33 for a share of SLIP-39. The
+-- sentences of hw have 6 such words in a row at most, since \"the\", \"a\"
+-- and \"is\" are of neither list. A word that is mistyped, or of neither
+-- list, cuts the run: a part of fewer than 12 words is shown. A word of the
+-- list that hw writes against the mnemonic, with a space alone between
+-- them, is taken with it. A looser rule would take more of the sentence.
+hidingSecrets :: Text -> Text
+hidingSecrets = hidingKeys . Text.concat . hidingMnemonics . Text.groupBy (\one other -> isAsciiLetter one == isAsciiLetter other)
+  where
+    hidingKeys = Text.concat . map hiddenKey . Text.groupBy (\one other -> isAsciiAlphaNum one == isAsciiAlphaNum other)
+    hiddenKey run
+      | isSecretWord run = "(a private key, not shown)"
       | otherwise = run
+    -- The pieces of the text, runs of letters and runs of other
+    -- characters, with each mnemonic replaced. A run of fewer than 12
+    -- words is passed over by its first word, so a word is looked at 12
+    -- times at most.
+    hidingMnemonics [] = []
+    hidingMnemonics pieces@(piece : rest) = case seedRun pieces of
+      (count, after) | count >= (12 :: Int) -> "(a mnemonic, not shown)" : hidingMnemonics after
+      _ -> piece : hidingMnemonics rest
+    -- The number of words of the run of seed words at the start of the
+    -- pieces, and the pieces after it
+    seedRun (word : rest)
+      | isSeedWord word = case rest of
+          gap : more
+            | Text.all isSpace gap,
+              (count, after) <- seedRun more,
+              count > 0 ->
+                (count + 1, after)
+          _ -> (1, rest)
+    seedRun pieces = (0, pieces)
+    isAsciiLetter c = isAscii c && isAlpha c
 
 -- | The addresses of a text, as an --address-file holds them: every
 -- word that is an address of the network, on any line, as 'wordsOfLines'

@@ -28,6 +28,13 @@ a text it did not write. The rulings are in the memories `labels` and
   `Main.hs` calls it on the screen path, since a command does not know of
   `--json`, whose answer must stay alone.
 
+## A secret that an error quotes
+
+- Every error goes through `hidingSecrets` (`Util.hs`): `errorDoc` for the
+  screen, the JSON of `ResponseError`. A new key form goes in `isSecretWord`.
+  `hasSecKeyForm` keeps the exact WIF and minikey forms: the refusals that
+  send a key to `--key-file` use it, and their advice is wrong for an `xprv`.
+
 ## Tests
 
 - A label with a control character cannot be typed. Import it: write a line

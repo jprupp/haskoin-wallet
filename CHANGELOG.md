@@ -451,8 +451,9 @@ changes:
 - **Text from a file cannot rewrite the screen.** Labels and other text are
   shown with their control characters written out, and the answers of
   `--json` write them as escapes.
-- **Secrets are never printed.** `hw` writes no core file. On Linux, no other
-  program of the user can read its memory.
+- **Secrets are never printed.** An error that quotes a private key or a
+  mnemonic given by mistake shows neither. `hw` writes no core file. On
+  Linux, no other program of the user can read its memory.
 - **A secret pasted with a line too many does not reach the shell.** `hw`
   discards what was typed ahead of a secret and not read, to the end of a
   paste on a terminal that marks its pastes. The shell showed such a line,

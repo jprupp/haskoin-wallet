@@ -240,6 +240,16 @@ sweepSpec =
         run `shouldSatisfy` printedSentence "Line 1 holds a private key, not an address. Give the keys with --key-file, or the address of the key in the --address-file"
         run `shouldNotSatisfy` printed "KwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98617"
 
+    -- The master key of the test wallet: it opens a whole wallet, and no
+    -- --key-file takes it
+    it "is refused a master private key in the --address-file, and does not print the key" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        writeFile (home </> "master.txt") (Text.unpack testMasterXPrv <> "\n")
+        run <- hw home ["preparesweep", "--address-file", home </> "master.txt", "--sweep-to", textOf (otherAddr 0), "--network", "btc", "--output", home </> "sweep.json", "--fee-rate", "10"] []
+        run `shouldSatisfy` printedSentence "No address on line 1: (a private key, not shown)"
+        run `shouldNotSatisfy` printed testMasterXPrv
+
     it "does not print a private key given as --sweep-from in its --json error" $
       withHome $ \home -> do
         newTestPortfolio home

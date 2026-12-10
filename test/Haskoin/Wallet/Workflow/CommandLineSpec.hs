@@ -1869,6 +1869,29 @@ commandLineSpec = do
         (errorOf <$> hwJson home ["label", "KwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98617", "paper"] [])
           `shouldReturn` Right "(a private key, not shown) is not an address, a path or the id of a transaction. label takes what to label first, then the label: hw label ADDRESS|TXID|PATH|portfolio|wallet LABEL"
 
+  -- hw prints the master private key with --show-master-key and takes it
+  -- in place of the mnemonic, so a user may have it at hand, and the
+  -- mnemonic too. The key and the words are those of the test wallet.
+  describe "A master private key or a mnemonic typed as an argument" $ do
+    it "is not shown by preparetx, as the address of a recipient" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        run <- hw home ["preparetx", Text.unpack testMasterXPrv <> ":0.001", "--fee-rate", "10"] []
+        run `shouldSatisfy` printedSentence "The address (a private key, not shown) is not valid on btc"
+        run `shouldNotSatisfy` printed testMasterXPrv
+
+    it "is not shown by preparetx in the error of --json" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        (errorOf <$> hwJson home ["preparetx", Text.unpack testMasterXPrv <> ":0.001", "--fee-rate", "10"] [])
+          `shouldReturn` Right "The address (a private key, not shown) is not valid on btc"
+
+    it "is not shown by recover, given the words of a mnemonic in one argument" $
+      withHome $ \home -> do
+        run <- hw home ["recover", Text.unpack (mnemonicWords testMnemonic)] []
+        run `shouldSatisfy` printedSentence "\"(a mnemonic, not shown)\" is one argument too many: hw recover takes no argument"
+        run `shouldNotSatisfy` printed "snow senior nerve"
+
   -- A user who keeps the wallet on another disk makes ~/.hw a link to a
   -- directory there
   describe "A directory ~/.hw that links elsewhere" $ do
