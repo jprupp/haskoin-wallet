@@ -1057,6 +1057,40 @@ typedKeysSpec =
         runErr run `shouldNotSatisfy` (`showsPartOf` keys)
         runErr run `shouldSatisfy` Text.isInfixOf "200 private keys read."
 
+    -- Five keys, an empty line, then the keys of the numbers 6 to 105:
+    -- 5566 bytes, written as a paste over ssh comes, in pieces of 4095
+    -- bytes, 20 ms apart. The empty line ends the keys, and the hundred
+    -- after it are read by nothing. The terminal marks its pastes, so hw
+    -- knows where this one ends.
+    it "show no key and leave none for the shell when a hundred keys follow an empty line of a pasted list" $
+      withChain oldKeyChain $ \home _ -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        let keys = numberedKeyWifs 105
+            pasted = encodeUtf8 (Text.unlines (take 5 keys <> [""] <> drop 5 keys))
+        (run, left) <-
+          hwThenShellTyping
+            home
+            ["preparesweep", "--key-file", "-", "--sweep-to", textOf (externalAddr 0), "--fee-rate", "10"]
+            [(keysPrompt, MarkedPaste 4095 20000 pasted)]
+        left `shouldBe` ""
+        runErr run `shouldNotSatisfy` (`showsPartOf` keys)
+        runErr run `shouldSatisfy` Text.isInfixOf "5 private keys read."
+        runErr run `shouldNotSatisfy` Text.isInfixOf "6 private keys read."
+
+    -- The key of the coin, then the keys of the numbers 1 to 100: 5353
+    -- bytes, in pieces of 128 bytes, 2 ms apart, so that the last ones
+    -- come when signsweep has signed. It needs the first key alone.
+    it "show no key and leave none for the shell when a hundred keys follow the one that signsweep needs" $
+      withChain oldKeyChain $ \home _ -> do
+        nosig <- sweepPrepared home
+        let keys = numberedKeyWifs 100
+        (run, left) <- hwThenShellTyping home ["signsweep", nosig] [(keysPrompt, MarkedPaste 128 2000 (encodeUtf8 (Text.unlines (wikiKeyWif : keys))))]
+        runExit run `shouldBe` ExitSuccess
+        left `shouldBe` ""
+        runErr run `shouldNotSatisfy` (`showsPartOf` (wikiKeyWif : keys))
+        onePendingState home `shouldReturn` Just (True, False)
+
     it "leave no line pasted after them to answer the question about the dust coins" $
       withChain smallCoinsChain $ \home _ -> do
         newTestPortfolio home

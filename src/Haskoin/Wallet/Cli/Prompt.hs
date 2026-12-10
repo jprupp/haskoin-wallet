@@ -74,7 +74,7 @@ import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8')
 import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret, Share)
-import Haskoin.Wallet.Cli.HiddenInput (forgetTypedAhead, hideInput, showInput)
+import Haskoin.Wallet.Cli.HiddenInput (forgetTypedAhead, hideInput, showInput, unmarked)
 import Haskoin.Wallet.Cli.Wrap (wrapOn)
 import Haskoin.Wallet.Keys.Descriptor (isPrivateKey)
 import Haskoin.Wallet.Keys.Entropy (diceBits, diceEntropy)
@@ -112,7 +112,10 @@ data Terminal = Terminal
 terminal :: Terminal
 terminal =
   onHandles
-    { askHidden = \prompt -> hideInput >> askHidden onHandles prompt,
+    { askHidden = \prompt -> do
+        hideInput
+        line <- lineOn IO.stdin IO.stderr False prompt
+        (>>= lineText) <$> traverse unmarked line,
       askVisible = \prompt -> showInput >> askVisible onHandles prompt,
       forgetTyped = forgetTypedAhead
     }
@@ -139,37 +142,52 @@ terminalOn input output =
       forgetTyped = return ()
     }
   where
-    askLine shown prompt = do
-      echo <- IO.hGetEcho input
-      typed <- bracket_ (IO.hSetEcho input shown) (IO.hSetEcho input echo) $ do
-        showPrompt prompt
-        try (C8.hGetLine input)
-      -- A terminal echoes the Enter key of a line shown; nothing else does
-      onTerminal <- IO.hIsTerminalDevice input
-      unless (shown && onTerminal) $ IO.hPutStrLn output ""
-      case typed of
-        Right line -> return $ decoded (stripReturn line)
-        Left e
-          | isEOFError e -> return (Left cancelled)
-          | otherwise -> ioError e
+    askLine shown prompt = (>>= lineText) <$> lineOn input output shown prompt
     askRest prompt = do
       onTerminal <- IO.hIsTerminalDevice input
       if onTerminal
         then return Nothing
         else do
-          showPrompt prompt
+          showPrompt output prompt
           IO.hPutStrLn output ""
           rest <- readToEnd
-          return . Just $ if BS.null rest then Left cancelled else decoded rest
-    showPrompt prompt = (IO.hPutStr output =<< wrapOn output prompt) >> IO.hFlush output
+          return . Just $ if BS.null rest then Left cancelled else utf8Text rest
     -- The handle stays open, so that a question asked later finds the
     -- end of the input, as after a last line
     readToEnd = do
       more <- BS.hGetSome input 65536
       if BS.null more then return BS.empty else (more <>) <$> readToEnd
-    decoded = either (const $ Left notUtf8) Right . decodeUtf8'
-    -- A line typed on Windows, or pasted from there, ends with a return
-    stripReturn line = fromMaybe line (BS.stripSuffix "\r" line)
+
+-- | Show a prompt and read the line typed after it, as its bytes, or why
+-- there is none: the end of the input. The line is shown as it is typed,
+-- or not, and the echo is afterwards as it was before.
+lineOn :: IO.Handle -> IO.Handle -> Bool -> String -> IO (Either String BS.ByteString)
+lineOn input output shown prompt = do
+  echo <- IO.hGetEcho input
+  typed <- bracket_ (IO.hSetEcho input shown) (IO.hSetEcho input echo) $ do
+    showPrompt output prompt
+    try (C8.hGetLine input)
+  -- A terminal echoes the Enter key of a line shown; nothing else does
+  onTerminal <- IO.hIsTerminalDevice input
+  unless (shown && onTerminal) $ IO.hPutStrLn output ""
+  case typed of
+    Right line -> return (Right line)
+    Left e
+      | isEOFError e -> return (Left cancelled)
+      | otherwise -> ioError e
+
+-- | Show a prompt, wrapped between words, and leave the cursor after it
+showPrompt :: IO.Handle -> String -> IO ()
+showPrompt output prompt = (IO.hPutStr output =<< wrapOn output prompt) >> IO.hFlush output
+
+-- | The text of a line read as bytes, without the return that ends a line
+-- typed on Windows, or pasted from there
+lineText :: BS.ByteString -> Either String Text
+lineText line = utf8Text (fromMaybe line (BS.stripSuffix "\r" line))
+
+-- | The text of bytes that are UTF-8
+utf8Text :: BS.ByteString -> Either String Text
+utf8Text = either (const $ Left notUtf8) Right . decodeUtf8'
 
 -- | A line typed without echo; the end of the input cancels the command
 hidden :: (MonadIO m) => Terminal -> String -> ExceptT String m Text

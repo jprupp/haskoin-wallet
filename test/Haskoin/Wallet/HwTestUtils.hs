@@ -79,8 +79,8 @@ where
 
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.Chan (newChan, readChan, writeChan)
-import Control.Exception (IOException, finally, try)
-import Control.Monad (filterM, forM_, forever, join, unless, when)
+import Control.Exception (IOException, finally, onException, try)
+import Control.Monad (filterM, forM_, forever, join, unless, void, when)
 import Control.Monad.Except (ExceptT, runExceptT, throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import qualified Data.Aeson as Json
@@ -97,6 +97,7 @@ import Data.Text.Encoding (decodeUtf8, encodeUtf8)
 import qualified Data.Text.IO as Text.IO
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Word (Word32)
+import GHC.Conc (atomically)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Store.WebCommon (HeightsParam (..), LimitParam (..), Param (..))
@@ -118,7 +119,7 @@ import System.Posix.Signals (Signal, sigKILL, signalProcess)
 import System.Posix.Terminal (TerminalMode (EnableEcho), getTerminalAttributes, openPseudoTerminal, terminalMode)
 import System.Posix.Types (Fd, ProcessID)
 import qualified System.Process as Process
-import System.Process.Typed (Process, ProcessConfig, byteStringInput, createPipe, getStderr, nullStream, proc, readProcess, readProcessStderr, readProcessStdout, runProcess_, setEnv, setStderr, setStdin, setStdout, setWorkingDir, unsafeProcessHandle, useHandleClose, useHandleOpen, waitExitCode, withProcessTerm)
+import System.Process.Typed (Process, ProcessConfig, byteStringInput, byteStringOutput, createPipe, getStderr, getStdout, nullStream, proc, readProcess, readProcessStderr, readProcessStdout, runProcess_, setEnv, setStderr, setStdin, setStdout, setWorkingDir, unsafeProcessHandle, useHandleClose, useHandleOpen, waitExitCode, waitExitCodeSTM, withProcessTerm, withProcessWait)
 import System.Timeout (timeout)
 import qualified Toml
 import UnliftIO.Async (wait, withAsync)
@@ -419,7 +420,14 @@ data Typed
     -- each. xterm writes 128 bytes at a turn of its loop with no pause,
     -- and a paste over ssh comes in pieces of 4095 bytes, some
     -- milliseconds apart. The steps after it wait for the last piece.
+    -- The terminal is one that never marks a paste.
     InPieces Int Int BS.ByteString
+  | -- | A paste written as 'InPieces' writes it, by a terminal that marks
+    -- a paste when the program asked it to, as the terminals of today
+    -- do: the paste is between the two marks of a bracketed paste when
+    -- the program has turned them on and not off since, and without them
+    -- otherwise.
+    MarkedPaste Int Int BS.ByteString
 
 -- | Run hw at a keyboard as 'hwAtKeyboard' does, with a paste that comes
 -- in pieces among its steps
@@ -470,7 +478,7 @@ atKeyboardTyping rowsM extra home program args steps = do
       pressing seen from pending = case pending of
         (marker, keys) : later
           | found marker (BS.drop from seen) -> do
-              writeChan toType keys
+              writeChan toType (asTerminalWrites seen keys)
               pressing seen (BS.length seen) later
         _ -> do
           more <- try (BS.hGetSome screen 4096) :: IO (Either IOException BS.ByteString)
@@ -482,12 +490,53 @@ atKeyboardTyping rowsM extra home program args steps = do
         keys <- readChan toType
         try (typeOn keyboard keys) :: IO (Either IOException ())
   done <- timeout 60000000 $ withAsync typing $ \_ -> withAsync (pressing BS.empty 0 steps) $ \shown -> do
-    (code, out) <- readProcessStdout process
+    (code, out) <- readStdoutOrKill process
     (,,) code out <$> wait shown
   closeFd keyboard
   case done of
     Nothing -> fail $ program <> " " <> unwords args <> " did not finish within a minute"
     Just (code, out, shown) -> return $ Run code (decodeUtf8 (BL.toStrict out)) (decodeUtf8 shown)
+
+-- | Run a program to its end: its exit code and what it wrote on its
+-- standard output, as @readProcessStdout@ gives them. When the caller
+-- gives up on it, as after a minute, the program is killed, and those
+-- that it started before it: an hw that waits for a key would keep the
+-- test waiting with it, for good. The library that runs the program
+-- cannot do it: it first stops its own wait for the program, which did
+-- not stop in a run of the tests.
+readStdoutOrKill :: ProcessConfig stdin stdout stderr -> IO (ExitCode, BL.ByteString)
+readStdoutOrKill process =
+  withProcessWait (setStdout byteStringOutput process) $ \running ->
+    atomically ((,) <$> waitExitCodeSTM running <*> getStdout running) `onException` killed running
+  where
+    killed running = do
+      pidM <- Process.getPid (unsafeProcessHandle running)
+      forM_ pidM $ \pid -> do
+        -- Linux lists the children of a thread there
+        listed <- try (readFile ("/proc/" <> show pid <> "/task/" <> show pid <> "/children")) :: IO (Either IOException String)
+        forM_ (either (const []) (map read . words) listed <> [pid]) $ \each ->
+          try (signalProcess sigKILL each) :: IO (Either IOException ())
+      -- Its end is known before the library looks for it
+      void (atomically (waitExitCodeSTM running))
+
+-- | What a step types, as its terminal writes it given all that the
+-- program has shown so far: a paste of a terminal that marks its pastes
+-- gets the two marks when the last word of the program on them turned
+-- them on
+asTerminalWrites :: BS.ByteString -> Typed -> Typed
+asTerminalWrites seen typed = case typed of
+  MarkedPaste size pause bytes
+    | marksOn -> InPieces size pause ("\ESC[200~" <> bytes <> "\ESC[201~")
+    | otherwise -> InPieces size pause bytes
+  _ -> typed
+  where
+    marksOn = lastWord False seen
+    -- The program turns the marks on with ESC [ ? 2004 h, and off with
+    -- the same and an l: 7 bytes before the letter
+    lastWord on shown = case BS.breakSubstring "\ESC[?2004" shown of
+      (_, rest)
+        | BS.null rest -> on
+        | otherwise -> lastWord ("h" `BS.isPrefixOf` BS.drop 7 rest) (BS.drop 7 rest)
 
 -- | Put on a terminal, through the descriptor of its keyboard, what a
 -- step types
@@ -495,6 +544,7 @@ typeOn :: Fd -> Typed -> IO ()
 typeOn keyboard typed = case typed of
   Keys keys -> written keys
   InPieces size pause bytes -> forM_ (pieces size bytes) $ \piece -> written piece >> threadDelay pause
+  MarkedPaste size pause bytes -> typeOn keyboard (InPieces size pause bytes)
   where
     written bytes = unless (BS.null bytes) $ do
       count <- fdWrite keyboard bytes

@@ -217,9 +217,9 @@ Read a file before any work on what its line names.
   read through the breaks, which move with the paths. Each prompt ends its line.
   Not on a run of `hwOnScreen`, whose lines end with `\r\n`: compare the words
   there, `Text.unwords (Text.words (runOut run))`.
-- A secret asked on a terminal: `hw` discards what is still typed ahead when
-  it ends (`forgetTypedSecrets`, `Cli/Prompt.hs`). `hwThenShell` gives the
-  line a shell would read after `hw`, to test what a command leaves there.
+- A secret asked on a terminal: `Cli/HiddenInput.hs` hides the input and drops a
+  paste to its end mark, so `runErr` holds `\ESC[?2004h` and `l` there. `MarkedPaste`,
+  `InPieces` and `hwThenShell` (`HwTestUtils.hs`) play a paste and the shell after `hw`.
 - The `hw` of the build, to run by hand: the path `haskell-dev build` prints after
   "Installing executable hw in", or the newest of `.stack-work/install/*/*/*/bin/hw`.
 - A port podman published, with nothing behind it in the container: a request

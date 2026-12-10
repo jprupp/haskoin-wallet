@@ -449,7 +449,8 @@ changes:
 - **Secrets are never printed.** `hw` writes no core file. On Linux, no other
   program of the user can read its memory.
 - **A secret pasted with a line too many does not reach the shell.** `hw`
-  discards what was typed ahead of a secret and not read. The shell showed
-  such a line, ran it as a command and kept it in its history.
+  discards what was typed ahead of a secret and not read, to the end of a
+  paste on a terminal that marks its pastes. The shell showed such a line,
+  ran it as a command and kept it in its history.
 - **New wallets are private.** A new `~/.hw` is readable by its owner alone,
   and so is every file `hw` writes.

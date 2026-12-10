@@ -64,6 +64,55 @@ typedAheadSpec = do
         runExit run `shouldBe` ExitFailure 1
         left `shouldBe` ""
 
+    -- The mnemonic, the passphrase, then the private keys of the numbers
+    -- 1 to 400, which hold nothing: 21200 bytes more, in pieces of 4095
+    -- bytes, 2 ms apart. The terminal marks its pastes, so hw knows where
+    -- this one ends, however long it takes to come.
+    it "is not shown, and not left for the shell, when it is a long paste after a mnemonic" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        let keys = numberedKeyWifs 400
+        (run, left) <- hwThenShellTyping home ["checkmnemonic"] [("Mnemonic", MarkedPaste 4095 2000 (encodeUtf8 (Text.unlines (seedOnce <> keys))))]
+        runExit run `shouldBe` ExitSuccess
+        left `shouldBe` ""
+        runErr run `shouldNotSatisfy` (`showsPartOf` keys)
+
+    -- The terminal puts its two marks around what is pasted. The words
+    -- are pasted, and the Enter key is pressed after them.
+    it "is read without the marks of the terminal when it is a pasted secret" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        run <-
+          hwAtKeyboardTyping
+            home
+            ["checkmnemonic"]
+            [ ("Mnemonic", MarkedPaste 4095 0 "snow senior nerve virus fabric now fringe clip marble interest analyst can"),
+              ("", Keys "\n"),
+              ("Passphrase", MarkedPaste 4095 0 "correct horse battery staple"),
+              ("", Keys "\n")
+            ]
+        run `shouldSatisfy` printed "The mnemonic and passphrase matched portfolio0 of wallet0"
+
+    -- A terminal that starts a paste and never says that it ended: hw
+    -- waits two seconds for the end, and ends
+    it "does not keep hw waiting when the terminal never marks the end of a paste" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        (run, left) <- hwThenShell home ["checkmnemonic"] [("Mnemonic", "\ESC[200~" <> encodeUtf8 (Text.unlines seedOnce))]
+        runExit run `shouldBe` ExitSuccess
+        left `shouldBe` ""
+
+    -- A shell turns the marks on again for its own line. A program that
+    -- reads the terminal after hw, and knows nothing of them, must not
+    -- get them.
+    it "leaves the terminal with the marks of a paste off, as hw found it" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        run <- hwAtKeyboard [] home ["checkmnemonic"] [("Mnemonic", encodeUtf8 (Text.unlines seedOnce))]
+        runExit run `shouldBe` ExitSuccess
+        -- The last word of hw on the marks: an h turns them on, an l off
+        Text.take 1 (snd (Text.breakOnEnd "\ESC[?2004" (runErr run))) `shouldBe` "l"
+
     -- A user types the next command while hw works
     it "is left for the shell by a command that asked for no secret" $
       withHome $ \home -> do

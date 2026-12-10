@@ -393,6 +393,7 @@ test-suite spec
       Haskoin.Wallet.Arbitrary
       Haskoin.Wallet.CashTokensSpec
       Haskoin.Wallet.Cli.CompletionSpec
+      Haskoin.Wallet.Cli.HiddenInputSpec
       Haskoin.Wallet.Cli.LayoutSpec
       Haskoin.Wallet.Cli.ListingSpec
       Haskoin.Wallet.Cli.PagerSpec

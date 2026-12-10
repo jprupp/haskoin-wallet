@@ -11,13 +11,25 @@ This page is part of the [manual of `hw`](README.md).
   crashes. On Linux, no other program of yours can read its memory or attach to
   it as a debugger. The administrator of the computer still can. Type a
   mnemonic on an offline computer if you can.
+- **A secret is not shown, to its last line.** The terminal shows nothing
+  that you type or paste from the first secret that `hw` asks for, until `hw`
+  asks a question whose answer you must see, or ends. A long list of private
+  keys pasted at once is hidden whole.
 - **A secret pasted with a line too many does not reach the shell.** A
   terminal gives the shell what a program did not read. The shell shows it,
   runs it as a command and keeps it in its history. A line pasted after a
   mnemonic would end there, and so would the last lines of a list of private
-  keys. So a command that asked for a secret discards what is left on the
-  terminal when it ends. A command that asks for no secret discards nothing:
-  what you type while it works is for the shell.
+  keys. So a command that asked for a secret discards what is left of a
+  paste once it has the secret, and again when it ends. A command that asks
+  for no secret discards nothing: what you type while it works is for the
+  shell.
+- **A terminal that does not mark its pastes keeps a limit.** To know where
+  a paste ends, `hw` asks the terminal to mark it (bracketed paste), as
+  shells and editors do. Nearly every terminal does. One that does not gives
+  no sign of the end, so `hw` discards what has come at that moment. The
+  end of a long paste that comes later is then shown, and it answers the
+  next question or reaches the shell. On such a terminal, give a long list
+  of private keys in a file, with `--key-file`.
 - **`send` and `sendall` ask for the mnemonic on the online computer.** They
   need the server, so they cannot run offline. A computer that was tampered
   with can steal a mnemonic typed on it. For funds in cold storage, pay in

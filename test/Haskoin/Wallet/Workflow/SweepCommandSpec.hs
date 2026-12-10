@@ -440,12 +440,44 @@ typedKeysSpec =
         runExit run `shouldBe` ExitSuccess
         ((handed <$>) . inMempool <$> readIORef chain) `shouldReturn` [plainHanded]
 
+    -- hw asks the terminal to mark its pastes while it reads the keys, and
+    -- no longer once it has them: the yes comes without marks, and is read
+    -- as a yes.
+    it "are followed by a question that takes a pasted yes" $
+      withChain oldKeyChain $ \home chain -> do
+        withFirstAddress home
+        run <-
+          hwAtKeyboardTyping
+            home
+            ("sweep" : plain)
+            [ (keysPrompt, MarkedPaste 4095 0 (line wikiKeyWif)),
+              ("1 private key read. More private keys, or Enter to continue: ", Keys "\n"),
+              (sweepQuestion, MarkedPaste 4095 0 "y\n")
+            ]
+        runExit run `shouldBe` ExitSuccess
+        ((handed <$>) . inMempool <$> readIORef chain) `shouldReturn` [plainHanded]
+
     -- The key, the empty line that ends the keys, then a yes, all pasted
     -- at once. The yes must not answer the question: the user answers no.
     it "leave no line pasted after them to answer whether to sign and send" $
       withChain oldKeyChain $ \home chain -> do
         withFirstAddress home
         run <- hwAtKeyboard [] home ("sweep" : plain) [(keysPrompt, line wikiKeyWif <> "\ny\n"), (sweepQuestion, "n\n")]
+        runExit run `shouldBe` ExitFailure 1
+        (inMempool <$> readIORef chain) `shouldReturn` []
+
+    -- The same paste, which comes in two pieces on a terminal that marks
+    -- its pastes: the mark of the start (6 bytes), the key and the end of
+    -- its line (53), and the empty line (1) are the first 60 bytes. The
+    -- yes comes 0.3 seconds later, when sweep would already ask.
+    it "leave no line of a paste that comes late to answer whether to sign and send" $
+      withChain oldKeyChain $ \home chain -> do
+        withFirstAddress home
+        run <-
+          hwAtKeyboardTyping
+            home
+            ("sweep" : plain)
+            [(keysPrompt, MarkedPaste 60 300000 (line wikiKeyWif <> "\ny\n")), (sweepQuestion, Keys "n\n")]
         runExit run `shouldBe` ExitFailure 1
         (inMempool <$> readIORef chain) `shouldReturn` []
 
