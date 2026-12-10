@@ -1355,6 +1355,17 @@ notPublishedSpec = do
         unreachable home
         (errorOf <$> hwJson home ["broadcast", nosig] ["y"]) `shouldReturn` Right (awayFailure <> keptNote txid)
 
+    -- The failure of a proxy in front of a store ends with a full stop,
+    -- and what the wallet keeps starts with one
+    it "puts one full stop between a failure that ends with one and what the wallet keeps" $
+      withChain paidChain $ \home _ -> do
+        nosig <- paymentSigned home
+        txid <- txidOf =<< onePendingTx home
+        withServerRefusing 502 "<html><body><h1>502 Bad Gateway</h1></body></html>" $ \url -> do
+          useStoreOf ["btc"] home url
+          failure <- errorOf <$> hwJson home ["broadcast", nosig, "--yes"] []
+          failure `shouldSatisfy` either (const False) (Text.isSuffixOf (": try again later" <> keptNote txid))
+
     -- The wallet held the unsigned version. The user agreed to the
     -- sending, so the signed version of the file stays: broadcast by its
     -- id sends it once the store is back.
@@ -1386,6 +1397,52 @@ notPublishedSpec = do
         unreachable home
         (errorOf <$> hwJson home ["broadcast", "--input", home </> "payment.psbt", "--yes"] [])
           `shouldReturn` Right (awayFailure <> ". The wallet does not hold this transaction, and its file is not changed: broadcast --input sends it again")
+
+  -- The store takes the payment and never lists it. Its node may hold the
+  -- payment, or may have refused it and said nothing: the network may
+  -- have it. A user who read "not sent" there paid again from another
+  -- coin, and the recipient was paid twice.
+  describe "broadcast when the store took the transaction and does not list it" $ do
+    let notListed = "The transaction was handed to the network but the store has not seen it after 10 seconds"
+        mayConfirm = ". It may still be confirmed, so do not pay again"
+        sentNote txid = ". The transaction stays pending as sent: sync looks for it and sends it again, and deletetx " <> Text.pack (shortOf txid) <> " gives it up"
+
+    it "fails, says that the payment may still be confirmed and not to pay again, and that it stays pending as sent" $
+      withChainNotListing paidChain $ \home _ -> do
+        nosig <- paymentSigned home
+        txid <- txidOf =<< onePendingTx home
+        (errorOf <$> hwJson home ["broadcast", nosig, "--yes"] []) `shouldReturn` Right (notListed <> mayConfirm <> sentNote txid)
+
+    -- 20000 paid and 2260 of fee
+    it "leaves a payment that pendingtxs lists as sent" $
+      withChainNotListing paidChain $ \home _ -> do
+        nosig <- paymentSigned home
+        _ <- hwJson home ["broadcast", nosig, "--yes"] []
+        run <- hw home ["pendingtxs"] []
+        run `shouldSatisfy` printed "-0.00022260 btc  sent, 10 sat/vB"
+
+    -- The payment of a file that another computer of the wallet prepared.
+    -- Nothing held its coin here: it is now pending, and holds it.
+    it "keeps as pending and sent a payment of the wallet read from a file, which the wallet did not hold" $
+      withChainNotListing paidChain $ \home _ -> do
+        synced home
+        writeOtherWalletTxFile (home </> "payment.psbt") signedPayment
+        _ <- hwJson home ["broadcast", "--input", home </> "payment.psbt", "--yes"] []
+        onePendingState home `shouldReturn` Just (True, True)
+
+    it "says of such a file that the payment may still be confirmed, and that it stays pending as sent" $
+      withChainNotListing paidChain $ \home _ -> do
+        synced home
+        writeOtherWalletTxFile (home </> "payment.psbt") signedPayment
+        (errorOf <$> hwJson home ["broadcast", "--input", home </> "payment.psbt", "--yes"] [])
+          `shouldReturn` Right (notListed <> mayConfirm <> sentNote (Text.unpack (txHashToHex (txHash (txSignDataTx signedPayment)))))
+
+    -- The home has no portfolio: the transaction is of nobody here
+    it "says of a file of no portfolio that the transaction may still be confirmed, and that the wallet does not hold it" $
+      withChainNotListing paidChain $ \home _ -> do
+        writeOtherWalletTxFile (home </> "payment.psbt") signedPayment
+        (errorOf <$> hwJson home ["broadcast", "--input", home </> "payment.psbt", "--yes"] [])
+          `shouldReturn` Right (notListed <> mayConfirm <> ". The wallet does not hold this transaction, and its file is not changed: broadcast --input sends it again")
 
   -- Another transaction spends the coin of the signed payment, and the
   -- sync sees it: the payment is in conflict

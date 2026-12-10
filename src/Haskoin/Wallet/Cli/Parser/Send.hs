@@ -110,6 +110,7 @@ inOneCommandDetails h =
           "Once the transaction is signed, the wallet keeps it as a pending transaction, before anything leaves the computer.",
           "If the sending then fails, for example when no node accepts the transaction, " <> name <> " says why. The transaction stays signed and pending, as it is after signtx.",
           "broadcast sends it again by its txid, and deletetx deletes it and frees its coins.",
+          "When the server took the transaction and does not list it, the network may have it: " <> name <> " fails, the transaction stays pending as sent, and you must not pay again.",
           "The help of broadcast explains what the server answers, and how long it waits."
         ],
       unwords
@@ -183,8 +184,12 @@ server cannot always tell: a node of Bitcoin gives its reason only to a
 server that its operator connected to the RPC of the node.
 
 After the server has taken the transaction, broadcast waits up to ten seconds
-for the server to list it in its mempool. If the server does not list it, hw
-records nothing, and broadcast says so.
+for the server to list it in its mempool. If the server does not list it,
+broadcast fails and says so. The transaction may still be confirmed: a node
+may hold it, or the server may be late. So do not pay again. hw marks the
+transaction as sent, and `sync` looks for it and sends it again. With
+--input, a transaction of a portfolio that the wallet did not hold becomes a
+pending transaction then, marked as sent, so that it holds its coins.
 
 Nothing is lost when the sending fails after you agreed to it: a server that
 cannot be reached, a node that refuses. The failure ends with what the wallet
@@ -194,7 +199,7 @@ signed version of the file in place of an unsigned one it held. A no to the
 question keeps what the wallet held.
 
 Give a pending transaction by its TXID, which signtx and pendingtxs show, in
-full or by its short id. Its nosigHash works too. Once the server lists the
+full or by its short id. Its nosigHash works too. Once the server took the
 transaction, hw marks it as sent.
 
 broadcast then syncs the portfolio that paid, and any other portfolio of the
@@ -206,10 +211,10 @@ holds and can spend. `send`, `sendall` and `sweep` do the same.
 When that sync fails, the transaction is still sent. broadcast says so, names
 `sync` as the next step, and exits as a success. The transaction stays
 pending and marked as sent. From then on, `sync` sends it again whenever the
-server loses it, and removes it from the pending transactions once the
-network lists it. When the transaction is not on the network after that,
-`sync` says so on every run, with what the server said, until you delete the
-transaction with deletetx.
+server does not list it, and removes it from the pending transactions once
+the network lists it. When the server does not list the transaction after
+that, `sync` says so on every run, with what the server said, until you
+delete the transaction with deletetx.
 
 A payment that a sync has seen on the network is no longer pending. broadcast
 has nothing to send for it, and says so. `txs` shows its state.

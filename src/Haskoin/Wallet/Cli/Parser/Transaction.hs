@@ -201,8 +201,9 @@ A pending transaction is one that preparetx, preparesendall, bumpfee or
 preparesweep made, or that importtx added, and that the network does not list
 yet. It is not signed, signed and not sent, or sent. A sent transaction leaves
 this list once a sync finds it on the network. The command that sends it runs
-that sync, so a sent transaction stays here only when that sync failed, and
-`sync` then takes it off. `show` HASH shows one pending transaction in full.
+that sync, so a sent transaction stays here only when that sync failed, or
+when the server took the transaction and does not list it. `sync` takes it
+off once the network lists it. `show` HASH shows one pending transaction in full.
 
 pendingtxs lists the pending transactions of every portfolio of every wallet,
 not those of the active portfolio alone. Each one waits for you to sign, send
@@ -405,10 +406,18 @@ deletetx removes a pending transaction from the wallet. The coins it spends
 can then be spent again, and its change address is free again. That address
 loses its tags, since the next payment takes it for its own change.
 
-A transaction sent with broadcast can be deleted only once the server no longer
-knows it. That happens when the nodes dropped it from their mempools, or never
-accepted it. While the server lists the transaction, it may still confirm, and
-the next `sync` takes it off the pending transactions.
+A transaction that was sent can be deleted only while the server does not
+list it. While the server lists the transaction, the next `sync` takes it off
+the pending transactions.
+
+A server that does not list a sent transaction does not prove that the
+network lacks it. The nodes may have dropped it from their mempools, or never
+accepted it. But the server may be late, a node may still hold the
+transaction, and whoever has it can send it again. So it may still be
+confirmed, and a new payment that spends none of its coins would then pay a
+second time. The question of deletetx says so. On Bitcoin, bumpfee replaces a
+sent transaction with one that spends the same coins: only one of the two can
+confirm.
 
 Delete a transaction that pendingtxs marks as conflicted. Another transaction
 spent one of its coins, or the coin no longer exists, so it can no longer be

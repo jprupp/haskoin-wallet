@@ -63,7 +63,10 @@ This page is part of the [manual of `hw`](README.md).
 - **`hw` trusts what the server says about the chain.** It checks that the
   server answers about the addresses and transactions it asked about and no
   others, and that the counts agree. But it cannot detect a payment that the
-  server hides. `hw` keeps the transaction that each coin comes from, and
+  server hides. So a payment that `hw` handed to the server is never called
+  "not sent": when the server does not list it, it stays pending as sent, and
+  [`deletetx`](transactions.md#hw-deletetx) warns that it may still be confirmed. Do not pay
+  again from other coins before you know. `hw` keeps the transaction that each coin comes from, and
   checks the coin against it, so a server cannot change what a coin is worth.
   `hw` reads no answer of more than 64 MiB. A server that lies can report
   used addresses without end. So after a thousand used addresses in a row,

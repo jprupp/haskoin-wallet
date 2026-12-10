@@ -524,9 +524,10 @@ spec = do
         ((pendingFlags <$>) <$> pendingTxsAfter pool Nothing Nothing)
           `dbShouldBeE` [Just ((pendingHash, True, True, False))]
 
-    -- The store took the payment and does not list it afterwards: its
-    -- node refused the payment and gave no reason, as a node of Bitcoin
-    -- does to a peer. The payment is not on the network.
+    -- The store took the payment and does not list it afterwards. Its
+    -- node may have refused the payment and given no reason, as a node of
+    -- Bitcoin does to a peer, or the store may be late: the network may
+    -- have the payment.
     it "does not count as sent again a transaction the store took and does not list" $
       inDatabaseE $ do
         pool <- account
@@ -536,7 +537,7 @@ spec = do
         res <- sync cfg (toStore realPaymentStore) pool Incremental noQuestion
         liftIO $ syncResRebroadcast res `shouldBe` 0
 
-    it "tells that a transaction the store took and does not list was not sent again, and why it may be so" $
+    it "tells apart a transaction the store took again and does not list, and why it may be so" $
       inDatabaseE $ do
         pool <- account
         _ <- syncWith realPaymentStore pool
@@ -544,11 +545,21 @@ spec = do
         lift (setPendingTxOnline pendingHash) `dbShouldBeE` 1
         res <- sync cfg (toStore realPaymentStore) pool Incremental noQuestion
         liftIO $
-          syncResNotPublished res
+          syncResNotListed res
             `shouldBe` [ ( txHash (txSignDataTx signedSpend),
                            "The transaction was handed to the network but the store has not seen it after 10 seconds. A node says nothing of a transaction it refuses, so its fee may be too low for the network"
                          )
                        ]
+
+    -- The store did not say that it did not publish the payment
+    it "does not tell a transaction the store took again and does not list as one the store did not publish" $
+      inDatabaseE $ do
+        pool <- account
+        _ <- syncWith realPaymentStore pool
+        pendingHash <- importPendingTx pool signedSpend
+        lift (setPendingTxOnline pendingHash) `dbShouldBeE` 1
+        res <- sync cfg (toStore realPaymentStore) pool Incremental noQuestion
+        liftIO $ syncResNotPublished res `shouldBe` []
 
     it "keeps pending and sent a transaction the store took and does not list" $
       inDatabaseE $ do

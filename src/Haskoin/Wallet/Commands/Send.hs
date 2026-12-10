@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -18,9 +19,10 @@ module Haskoin.Wallet.Commands.Send
 where
 
 import Control.Monad (unless, when)
-import Control.Monad.Except (ExceptT (..), catchError, runExceptT, throwError)
+import Control.Monad.Except (ExceptT (..), runExceptT, throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
+import Data.List (dropWhileEnd)
 import Data.Maybe (isJust, listToMaybe, maybeToList)
 import Data.String.Conversions (cs)
 import Haskoin
@@ -106,8 +108,8 @@ data Agreement
   | -- | With --yes of broadcast: nothing is shown or asked
     AgreedByOption
   | -- | Before the secret was typed: send, sendall and sweep showed the
-    -- transaction then. The command saved what it keeps already, and
-    -- says itself what a failure leaves.
+    -- transaction then. The command saved what it keeps already, so
+    -- every failure from here on says what that is.
     AgreedBeforeSecret
   deriving (Eq, Show)
 
@@ -119,6 +121,13 @@ data Agreement
 -- broadcast says so with --yes. send and sendall always do: they showed
 -- the transaction before they asked for the mnemonic, and typing the
 -- mnemonic was the answer.
+--
+-- A sending fails in two ways. The store did not take the transaction:
+-- it stays as it was, signed and not sent. Or the store took it and does
+-- not list it within the wait ('Haskoin.Wallet.Store.NotListed'): the
+-- network may have it, so the wallet keeps it marked as sent, and the
+-- failure says that it may still be confirmed (@mayStillConfirm@). A
+-- user who read \"not sent\" there paid again from other coins.
 --
 -- Once the user agreed to broadcast, what the wallet holds of the
 -- transaction is saved ('keepSoFar'), and a sending that fails says what
@@ -144,19 +153,26 @@ sendTxRead ::
   TxFileRead ->
   ExceptT String (DB IO) Response
 sendTxRead cfg storeOn choice agreement givenM (TxFileRead (TxFile netM tsd _ _) _) = do
-  named <- fileNetwork givenM netM
-  -- A file of a hidden network, or of a transaction pending on one, is
-  -- refused, as the pending transaction named by its hash is
-  heldM <- lookupPendingTx (nosigHash (txSignDataTx tsd))
-  _ <- shownAmong cfg "The transaction" id (maybeToList named <> [held.pendingTxPool.poolNetwork | Just held <- [heldM]])
-  activeM <- lift activePortfolioId
-  sent <- sendSigned cfg storeOn (beforeSending (isJust heldM)) activeM named tsd
-  case sent of
-    SentPending place info -> do
-      after <- syncAfterSending cfg storeOn (placeNetwork place) (txSignDataTx tsd)
+  heldM <- lookupPendingTx (nosigHash signedTx)
+  let held = isJust heldM
+  (sent, listing) <- sayingWhatIsLeft held $ do
+    named <- fileNetwork givenM netM
+    -- A file of a hidden network, or of a transaction pending on one, is
+    -- refused, as the pending transaction named by its hash is
+    _ <- shownAmong cfg "The transaction" id (maybeToList named <> [p.pendingTxPool.poolNetwork | Just p <- [heldM]])
+    activeM <- lift activePortfolioId
+    sendSigned cfg storeOn (beforeSending held) activeM named tsd
+  case (listing, sent) of
+    -- The network may have the transaction, and the command cannot say
+    -- that it has: a failure, after which the wallet keeps what it
+    -- recorded of the sending
+    (NotListed why, _) -> keepSoFar >> throwError (why `followedBy` mayStillConfirm sent)
+    (Listed, SentPending place info) -> do
+      after <- syncAfterSending cfg storeOn (placeNetwork place) signedTx
       ResponseSentPending place info after <$> activePortfolioRef
-    SentOutside net txid -> ResponseSentTx net txid <$> syncAfterSending cfg storeOn net (txSignDataTx tsd)
+    (Listed, SentOutside net txid) -> ResponseSentTx net txid <$> syncAfterSending cfg storeOn net signedTx
   where
+    signedTx = txSignDataTx tsd
     -- On stderr, with the question, to keep the --json answer clean
     beforeSending held net poolM info = do
       when (agreement == AsksFirst) $ do
@@ -170,16 +186,45 @@ sendTxRead cfg storeOn choice agreement givenM (TxFileRead (TxFile netM tsd _ _)
         unless confirmed $ throwError "The transaction was not sent"
       if agreement == AgreedBeforeSecret
         then return id
-        else (<> whatIsLeft held) <$ keepSoFar
-    -- What a sending that fails leaves, after the user agreed to it
+        else (`followedBy` whatIsLeft held) <$ keepSoFar
+    -- A command whose user agreed before the secret kept the signed
+    -- transaction by then, and gave the secret: every failure, whichever
+    -- step failed, says that the signature is not lost. After a question
+    -- of broadcast, only a failure that follows the yes does
+    -- (@beforeSending@).
+    sayingWhatIsLeft held
+      | agreement == AgreedBeforeSecret = withExceptT (`followedBy` whatIsLeft held)
+      | otherwise = id
+    -- What a sending that the store did not take leaves, after the user
+    -- agreed to it. A transaction the wallet does not hold is of a file,
+    -- but for the sweep of the command sweep, which has none.
     whatIsLeft held
-      | held = keptNote (txSignDataTx tsd)
-      | otherwise = ". The wallet does not hold this transaction, and its file is not changed: broadcast --input sends it again"
+      | held = keptNote signedTx
+      | agreement == AgreedBeforeSecret = sweepNotKept
+      | otherwise = ". " <> fileUnchanged
+    -- What the user must know of a transaction that the store took and
+    -- does not list, and what the wallet holds of it. One of the wallet
+    -- must not be paid a second time from other coins. One from outside
+    -- spends no coin of the wallet, and a sweep that is built again
+    -- spends the same coins.
+    mayStillConfirm = \case
+      SentPending _ _ -> ". It may still be confirmed, so do not pay again" <> sentNote signedTx
+      SentOutside _ _
+        | agreement == AgreedBeforeSecret -> ". It may still be confirmed" <> sweepNotKept
+        | otherwise -> ". It may still be confirmed, so do not pay again. " <> fileUnchanged
+    fileUnchanged = "The wallet does not hold this transaction, and its file is not changed: broadcast --input sends it again"
+
+-- | A failure of a sending, then what the command adds to it, which
+-- starts with a full stop. Some failures of a store end with one, as the
+-- advice to try again later: the two would make \"later..\".
+followedBy :: String -> String -> String
+followedBy failure note = dropWhileEnd (== '.') failure <> note
 
 -- | What a failure of a sending adds about a signed transaction the
--- wallet holds as pending: that the signature is not lost, and the two
--- commands that take it from there. The transaction is named by the
--- short id of its txid, as the next steps name one.
+-- wallet holds as pending, when the store did not take it: that the
+-- signature is not lost, and the two commands that take it from there.
+-- The transaction is named by the short id of its txid, as the next steps
+-- name one.
 keptNote :: Tx -> String
 keptNote signedTx =
   ". The transaction is signed and stays pending: broadcast "
@@ -189,6 +234,22 @@ keptNote signedTx =
     <> " deletes it and frees its coins"
   where
     short = shortHashText (txHash signedTx)
+
+-- | What a sending adds about a transaction that the store took and does
+-- not list, which the wallet holds as pending and sent: the sync follows
+-- it from here, and deletetx gives it up, after a question that says what
+-- that may cost ('Haskoin.Wallet.Commands.Deletion.deleteTxNotice')
+sentNote :: Tx -> String
+sentNote signedTx =
+  ". The transaction stays pending as sent: sync looks for it and sends it again, and deletetx "
+    <> shortHashText (txHash signedTx)
+    <> " gives it up"
+
+-- | What a sending adds about a sweep that pays no portfolio, of the
+-- command sweep: nothing of it is kept, and the command builds it again
+-- from the keys
+sweepNotKept :: String
+sweepNotKept = ". The wallet keeps nothing of a sweep that pays none of its portfolios: run sweep again to send it"
 
 -- | Sync the portfolios that a transaction just sent touches, on its
 -- network ('touchedPools'): the last step of every command that sends.
@@ -332,11 +393,9 @@ prepareSignSend cfg choice listed prepare =
 -- The signed transaction is saved first ('keepSoFar'): it is in the
 -- wallet from here on, whatever comes of the sending. A sending that
 -- fails says why, then what the wallet holds and what to do with it
--- (@keptNote@), whichever step failed. The user gave the secret and
--- reads a failure, so the failure says that the signature is not lost.
+-- ('sendTxRead').
 sendJustSigned :: Config -> (Network -> Store) -> UnitChoice -> TxHash -> ExceptT String (DB IO) Response
 sendJustSigned cfg storeOn choice pendingHash = do
   keepSoFar
   signed <- requirePendingTx pendingHash
   sendTxRead cfg storeOn choice AgreedBeforeSecret Nothing (heldTxRead signed)
-    `catchError` (throwError . (<> keptNote (txSignDataTx signed.pendingTxData)))

@@ -174,9 +174,11 @@ nextStepsPrinter cmd res =
     -- What a sync found wrong with pending transactions, and what to do
     -- about each: those in conflict, and those the store did not publish
     troubleSteps results =
-      case (sum (syncResConflicted <$> results), concatMap (map fst . syncResNotPublished) results) of
-        (0, []) -> []
-        (conflicts, refused) -> conflictSteps conflicts <> notPublishedSteps (conflicts > 0) refused
+      conflictSteps conflicts <> notPublishedSteps (conflicts > 0) refused <> notListedSteps notListed
+      where
+        conflicts = sum (syncResConflicted <$> results)
+        refused = concatMap (map fst . syncResNotPublished) results
+        notListed = concatMap (map fst . syncResNotListed) results
     -- The command that sent a transaction synced the wallet too
     -- ('Haskoin.Wallet.Cli.PrettyPrinter.Sync.syncAfterDocs'), so there
     -- is no next step, unless that sync did not go through, or found
@@ -246,6 +248,22 @@ notPublishedSteps afterOthers refused =
     (what, its) = case refused of
       [_] -> ("the pending transaction that was not sent again", "its")
       _ -> ("the pending transactions that were not sent again", "their")
+
+-- | The step after a sync that sent pending transactions again which
+-- the store took and does not list. The network may have such a
+-- transaction, and every sync looks for it and sends it again, so
+-- nothing is to do next: the step is the way out for a user who gives
+-- the transaction up, and it promises no coin. The question of deletetx
+-- says what giving it up may cost
+-- ('Haskoin.Wallet.Commands.Deletion.deleteTxNotice').
+notListedSteps :: [TxHash] -> [(String, Doc Style)]
+notListedSteps [] = []
+notListedSteps notListed =
+  [("To give up " <> what <> " that the server does not list", vcat [hwLine "deletetx" [pendingHashWord (shortHashText txid)] | txid <- notListed])]
+  where
+    what = case notListed of
+      [_] -> "the pending transaction"
+      _ -> "the pending transactions"
 
 -- | The steps after a sync that found no conflict, given the active
 -- portfolio and the portfolios whose transactions it updated, each once.

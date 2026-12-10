@@ -754,27 +754,44 @@ broadcastSpec = do
       withServerRefusing 502 "<html><body><h1>502 Bad Gateway</h1></body></html>" $ \url ->
         published url `shouldReturn` Left (PublishFailed ("The store at " <> url <> " answered with an error hw could not read: HTTP 502. The server behind this address is down or too busy: try again later."))
 
+    -- The answer of a store names the transaction it took. Another id
+    -- is no answer about the transaction that hw handed over.
+    it "is a failure of the store when the store answers with the id of another transaction" $
+      withServerAnswering [r|{"txid":"0000000000000000000000000000000000000000000000000000000000000009"}|] $ \_ url ->
+        published url
+          `shouldReturn` Left (PublishFailed "The store returned the wrong transaction id: 0000000000000000000000000000000000000000000000000000000000000009")
+
   describe "A transaction handed to the network" $ do
     let tx = spendingTx [(fakeTxHash 1, 0)] [(otherAddr 0, 20000)]
         -- A store that lists the transactions given, whatever it is asked
         listing listed = (toStore emptyStore) {storeTransactions = \_ -> return listed}
-    it "is seen once the store lists it" $
-      runExceptT (broadcastWith 0 1 (listing [storeTx (txHash tx) (Store.MemRef 0) [] [] 0]) tx) `shouldReturn` Right True
+    it "is listed once the store lists it" $
+      runExceptT (broadcastWith 0 1 (listing [storeTx (txHash tx) (Store.MemRef 0) [] [] 0]) tx) `shouldReturn` Right Listed
     -- A transaction replaced or dropped stays in the store, marked deleted
-    it "is not seen while the store lists it as deleted" $
-      runExceptT (broadcastWith 0 1 (listing [replaced (storeTx (txHash tx) (Store.MemRef 0) [] [] 0)]) tx) `shouldReturn` Right False
+    it "is not listed while the store lists it as deleted, which is an answer and no failure" $
+      runExceptT (broadcastWith 0 1 (listing [replaced (storeTx (txHash tx) (Store.MemRef 0) [] [] 0)]) tx)
+        `shouldReturn` Right (NotListed "The transaction was handed to the network but the store has not seen it after 10 seconds")
     -- The pause is an hour, and the test allows a second: a pause
     -- before the first ask would outlast it
-    it "is seen at once when the store lists it at once, before any pause" $
+    it "is listed at once when the store lists it at once, before any pause" $
       timeout 1000000 (runExceptT (broadcastWith 3600000000 3 (listing [storeTx (txHash tx) (Store.MemRef 0) [] [] 0]) tx))
-        `shouldReturn` Just (Right True)
+        `shouldReturn` Just (Right Listed)
     -- The store never lists it. Three asks have two pauses between
     -- them: 2 x 20 ms = 40 ms.
     it "is asked for again only after a pause: three asks 20 ms apart take 40 ms at least" $ do
       started <- getCurrentTime
-      runExceptT (broadcastWith 20000 3 (listing []) tx) `shouldReturn` Right False
+      runExceptT (broadcastWith 20000 3 (listing []) tx)
+        `shouldReturn` Right (NotListed "The transaction was handed to the network but the store has not seen it after 10 seconds")
       ended <- getCurrentTime
       (diffUTCTime ended started >= 0.04) `shouldBe` True
+    -- The store took the transaction, so the network may have it: a
+    -- store that fails afterwards does not make the sending a failure
+    it "is not listed, with the failure of the store, when the store fails after it took the transaction" $
+      runExceptT (broadcastWith 0 1 ((toStore emptyStore) {storeTransactions = \_ -> throwError "The store at http://store.test/ could not be reached: the connection failed"}) tx)
+        `shouldReturn` Right (NotListed "The transaction was handed to the network, and the store then failed before it said whether it has seen it. The store at http://store.test/ could not be reached: the connection failed")
+    it "fails when the store did not take the transaction" $
+      runExceptT (broadcastWith 0 1 ((toStore emptyStore) {storePublish = \_ -> throwError (NotPublished "The store at http://store.test/ refused the transaction: The fee is too low")}) tx)
+        `shouldReturn` Left "The store at http://store.test/ refused the transaction: The fee is too low"
 
   describe "Two transactions handed to a store that lists the first one alone" $ do
     let first = spendingTx [(fakeTxHash 1, 0)] [(otherAddr 0, 20000)]

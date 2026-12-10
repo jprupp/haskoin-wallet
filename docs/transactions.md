@@ -410,7 +410,8 @@ Lists the pending transactions of every portfolio of every wallet. A pending
 transaction is one that you prepared, signed, or sent, and that no sync has
 seen on the network yet. The command that sends a transaction syncs the
 wallet right away, so a sent transaction stays in this list only when that
-sync failed. Unlike the other listings, `pendingtxs` is not
+sync failed, or when the server took the transaction and does not list it.
+Unlike the other listings, `pendingtxs` is not
 limited to the [active portfolio](wallets-and-portfolios.md#the-active-portfolio). Each pending
 transaction waits for you to sign, send or delete it, and one that you forgot
 in another portfolio keeps its coins locked. The commands that take a pending
@@ -602,8 +603,8 @@ them, and imports nothing. Make the one to use active with
 
 `hw deletetx HASH` deletes a pending transaction and frees its coins. Name it
 by its nosigHash, or by its txid once it is signed, in full or by its
-[short id](command-line.md#short-ids). A transaction you sent can be deleted only once the
-server no longer knows it. The [tags](tags.md) of
+[short id](command-line.md#short-ids). A transaction you sent can be deleted only while the
+server does not list it. The [tags](tags.md) of
 the transaction are deleted with it.
 
 ```console
@@ -611,8 +612,8 @@ hw deletetx HASH
 ```
 
 `deletetx` asks before it deletes. It names the transaction by its short id,
-and says what state it is in: not signed, signed and not sent, sent and
-dropped by the server, or in conflict with another transaction. Any answer but
+and says what state it is in: not signed, signed and not sent, sent and not
+listed by the server, or in conflict with another transaction. Any answer but
 `y` or `yes` deletes nothing, and `hw` exits with an error:
 
 ```console
@@ -624,6 +625,25 @@ The coins it spends can be spent again, and its change address is free again.
 Delete the pending transaction? [y/N] y
 ...
 ```
+
+A transaction that you sent may still be confirmed, even when the server
+does not list it. The server may be late, a node may hold the transaction,
+and whoever has it can send it again. A new payment that spends none of its
+coins would then pay a second time, and the question says so:
+
+```console
+$ hw deletetx 3f2a9c1e
+The pending transaction 3f2a9c1e will be deleted from the wallet, with its label
+and its tags.
+It was sent, and the server does not list it. It may still be confirmed: a new
+payment that spends none of its coins would then pay twice.
+The coins it spends can be spent again, and its change address is free again.
+Delete the pending transaction? [y/N]
+```
+
+A payment that spends one of the same coins is safe, since only one of the
+two can be confirmed. On Bitcoin, [`bumpfee`](payments.md#hw-bumpfee) makes such a
+payment: it replaces a sent transaction at a higher fee, from the same coins.
 
 For a transaction in conflict, the question says that only the coins that no
 other transaction spent can be spent again: the other transaction holds the

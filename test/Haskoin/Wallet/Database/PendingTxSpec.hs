@@ -996,15 +996,21 @@ sendingSpec :: Spec
 sendingSpec =
   describe "Sending a pending transaction" $ do
     let cfg = def :: Config
-    it "marks it online once the store sees it, and stores its raw transaction" $
+    it "marks it online once the store took it, and stores its raw transaction" $
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         (pendingHash, signed) <- signedPending cfg accId
-        (_, sent) <- sendPending (const (toStore (storeKnowing signed))) withoutAsking pendingHash
+        (_, sent, _) <- sendPending (const (toStore (storeKnowing signed))) withoutAsking pendingHash
         liftIO $ pendingFlags sent `shouldBe` Just ((pendingHash, True, True, False))
         ((pendingFlags <$>) <$> pendingOf accId Nothing Nothing)
           `dbShouldBeE` [Just ((pendingHash, True, True, False))]
         lift (hasRawTx (txHash (txSignDataTx signed))) `dbShouldBeE` True
+    it "says that the store lists it, when the store does" $
+      inDatabaseE $ do
+        (accId, _) <- testNewAcc
+        (pendingHash, signed) <- signedPending cfg accId
+        (_, _, listing) <- sendPending (const (toStore (storeKnowing signed))) withoutAsking pendingHash
+        liftIO $ listing `shouldBe` Listed
     -- The row is keyed by the nosigHash, which marking it online must use
     it "marks a transaction named by its txid online" $
       inDatabaseE $ do
@@ -1021,19 +1027,42 @@ sendingSpec =
         lift (setPendingTxOnline pendingHash) `dbShouldBeE` 1
         lift $ insertRawTx (txSignDataTx signed)
         published <- liftIO $ newIORef []
-        (_, sent) <- sendPending (const (notingPublished published (toStore (storeKnowing signed)))) withoutAsking pendingHash
+        (_, sent, _) <- sendPending (const (notingPublished published (toStore (storeKnowing signed)))) withoutAsking pendingHash
         liftIO $ readIORef published `shouldReturn` [txSignDataTx signed]
         liftIO $ pendingFlags sent `shouldBe` Just ((pendingHash, True, True, False))
         -- The raw transaction is stored once, next to the parent of its coin
         lift (P.count ([] :: [P.Filter DBRawTx])) `dbShouldBeE` 2
-    -- What the wallet keeps of the transaction is for the command to say
-    it "records nothing when the store does not see it, and says so" $
+    -- The store took the transaction, so the network may have it: the
+    -- wallet can no longer call it not sent, and the sync follows it
+    it "marks it online when the store took it and does not list it, and stores its raw transaction" $
+      inDatabaseE $ do
+        (accId, _) <- testNewAcc
+        (pendingHash, signed) <- signedPending cfg accId
+        _ <- sendPending (const (toStore emptyStore)) withoutAsking pendingHash
+        ((pendingFlags <$>) <$> pendingOf accId Nothing Nothing)
+          `dbShouldBeE` [Just ((pendingHash, True, True, False))]
+        lift (hasRawTx (txHash (txSignDataTx signed))) `dbShouldBeE` True
+    -- No failure: what the wallet keeps of the transaction, and what the
+    -- user must know, is for the command to say
+    it "says that the store does not list it, when the store took it and does not" $
+      inDatabaseE $ do
+        (accId, _) <- testNewAcc
+        (pendingHash, _) <- signedPending cfg accId
+        (_, _, listing) <- sendPending (const (toStore emptyStore)) withoutAsking pendingHash
+        liftIO $ listing `shouldBe` NotListed "The transaction was handed to the network but the store has not seen it after 10 seconds"
+    it "says that the store does not list it, with the failure of the store, when the store fails after it took it" $
+      inDatabaseE $ do
+        (accId, _) <- testNewAcc
+        (pendingHash, _) <- signedPending cfg accId
+        (_, _, listing) <- sendPending (const (notAnswering (toStore emptyStore))) withoutAsking pendingHash
+        liftIO $ listing `shouldBe` NotListed "The transaction was handed to the network, and the store then failed before it said whether it has seen it. The store is down"
+    it "records nothing when the store did not take it" $
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         (pendingHash, _) <- signedPending cfg accId
         lift $
-          dbShouldFailWith "The transaction was handed to the network but the store has not seen it after 10 seconds" $
-            sendPending (const (toStore emptyStore)) withoutAsking pendingHash
+          dbShouldFailWith "The store at https://api.haskoin.com/ refused the transaction: The fee is too low" $
+            sendPending (const (refusingToPublish "The store at https://api.haskoin.com/ refused the transaction: The fee is too low" (toStore emptyStore))) withoutAsking pendingHash
         ((pendingFlags <$>) <$> pendingOf accId Nothing Nothing)
           `dbShouldBeE` [Just ((pendingHash, True, False, False))]
     it "sends nothing when the store is not healthy" $
@@ -1098,13 +1127,14 @@ sendingSpec =
     it "gives up after the asks it is allowed" $ do
       asks <- newIORef 0
       let tx = spendingTx [(fakeTxHash 1, 0)] [(otherAddr 0, 8000)]
-      runExceptT (broadcastWith 1000 3 (countingAsks asks (toStore emptyStore)) tx) `shouldReturn` Right False
+      runExceptT (broadcastWith 1000 3 (countingAsks asks (toStore emptyStore)) tx)
+        `shouldReturn` Right (NotListed "The transaction was handed to the network but the store has not seen it after 10 seconds")
       readIORef asks `shouldReturn` 3
     it "sees the transaction on the first ask" $ do
       asks <- newIORef 0
       let tsd = TxSignData (spendingTx [(fakeTxHash 1, 0)] [(otherAddr 0, 8000)]) [] [] [] Nothing Nothing [] noLabel
       runExceptT (broadcastWith 1000 3 (countingAsks asks (toStore (storeKnowing tsd))) (txSignDataTx tsd))
-        `shouldReturn` Right True
+        `shouldReturn` Right Listed
       readIORef asks `shouldReturn` 1
 
 sendingFileSpec :: Spec
@@ -1118,7 +1148,7 @@ sendingFileSpec =
         pendingHash <- importTo accId unsigned
         -- The file the offline signer returns
         (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
-        sent <- sendSigned cfg (const (toStore (storeKnowing signed))) withoutAsking Nothing Nothing signed
+        (sent, _) <- sendSigned cfg (const (toStore (storeKnowing signed))) withoutAsking Nothing Nothing signed
         liftIO $ case sent of
           SentPending _ info -> pendingFlags info `shouldBe` Just ((pendingHash, True, True, False))
           SentOutside _ _ -> expectationFailure "A transaction of the wallet was sent as an outside one"
@@ -1134,7 +1164,7 @@ sendingFileSpec =
         unsigned <- unsignedPayment cfg accId
         (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         pendingHash <- importTo accId signed {txSignDataLabel = "Rent of October"}
-        sent <- sendSigned cfg (const (toStore (storeKnowing signed))) withoutAsking Nothing Nothing signed {txSignDataLabel = "Rent"}
+        (sent, _) <- sendSigned cfg (const (toStore (storeKnowing signed))) withoutAsking Nothing Nothing signed {txSignDataLabel = "Rent"}
         liftIO $ case sent of
           SentPending _ info -> (pendingFlags info, txInfoLabel info) `shouldBe` (Just (pendingHash, True, True, False), "Rent of October")
           SentOutside _ _ -> expectationFailure "A transaction of the wallet was sent as an outside one"
@@ -1146,7 +1176,7 @@ sendingFileSpec =
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
         (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
-        sent <- sendSigned cfg (const (toStore (storeKnowing signed))) withoutAsking Nothing Nothing signed
+        (sent, _) <- sendSigned cfg (const (toStore (storeKnowing signed))) withoutAsking Nothing Nothing signed
         liftIO $ case sent of
           SentOutside net txid -> (net.name, txid) `shouldBe` ("btc", txHash (txSignDataTx signed))
           SentPending _ _ -> expectationFailure "A transaction the wallet does not hold was sent as pending"
@@ -1168,13 +1198,42 @@ sendingFileSpec =
         unsigned <- unsignedPayment cfg accId
         (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         published <- liftIO $ newIORef []
-        sent <- sendSigned cfg (const (notingPublished published (toStore (storeKnowing signed)))) withoutAsking Nothing (Just btc) signed
+        (sent, _) <- sendSigned cfg (const (notingPublished published (toStore (storeKnowing signed)))) withoutAsking Nothing (Just btc) signed
         liftIO $ case sent of
           SentOutside net txid -> (net.name, txid) `shouldBe` ("btc", txHash (txSignDataTx signed))
           SentPending _ _ -> expectationFailure "A transaction the wallet does not hold was sent as pending"
         liftIO $ readIORef published `shouldReturn` [txSignDataTx signed]
         pendingOf accId Nothing Nothing `dbShouldBeE` []
         lift (hasRawTx (txHash (txSignDataTx signed))) `dbShouldBeE` False
+    -- The network may have the payment, and the wallet would have no
+    -- trace of it: its coin free for a second payment
+    it "keeps as pending and sent a transaction of the wallet that it does not hold, when the store took it and does not list it" $
+      inDatabaseE $ do
+        (accId, _) <- testNewAcc
+        unsigned <- unsignedPayment cfg accId
+        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (sent, listing) <- sendSigned cfg (const (toStore emptyStore)) withoutAsking Nothing (Just btc) signed
+        liftIO $ listing `shouldBe` NotListed "The transaction was handed to the network but the store has not seen it after 10 seconds"
+        liftIO $ case sent of
+          SentPending _ info -> pendingFlags info `shouldBe` Just ((nosigHash (txSignDataTx signed), True, True, False))
+          SentOutside _ _ -> expectationFailure "A transaction of the wallet that the store does not list was not kept"
+        ((pendingFlags <$>) <$> pendingOf accId Nothing Nothing)
+          `dbShouldBeE` [Just ((nosigHash (txSignDataTx signed), True, True, False))]
+        lift (hasRawTx (txHash (txSignDataTx signed))) `dbShouldBeE` True
+    -- Another pending payment holds the coin: the file cannot become
+    -- pending beside it. The transaction left all the same, so the
+    -- sending answers, and does not fail on what importtx would refuse.
+    it "keeps nothing of such a transaction that cannot become pending, and still says that the store does not list it" $
+      inDatabaseE $ do
+        (accId, _) <- testNewAcc
+        unsigned <- unsignedPayment cfg accId
+        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        other <- importTo accId =<< payment cfg accId [] (otherAddr 1) 7000
+        (sent, listing) <- sendSigned cfg (const (toStore emptyStore)) withoutAsking Nothing (Just btc) signed
+        liftIO $ listing `shouldBe` NotListed "The transaction was handed to the network but the store has not seen it after 10 seconds"
+        liftIO $ sent `shouldBe` SentOutside btc (txHash (txSignDataTx signed))
+        ((pendingFlags <$>) <$> pendingOf accId Nothing Nothing)
+          `dbShouldBeE` [Just ((other, False, False, False))]
     -- The payment is never held, as a file prepared elsewhere: its nosigHash
     -- is that of its transaction
     it "gives the step before sending a transaction the wallet does not hold, on the network of its file" $

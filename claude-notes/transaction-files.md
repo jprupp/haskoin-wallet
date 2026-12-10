@@ -53,7 +53,8 @@ Reading, signing and sending a transaction file (`show FILE`, `signtx
 
 - `sendTxRead` in `Commands/Send.hs`, then `sendSigned`. A transaction held as
   pending goes on the network of its pool and is marked sent. One not held
-  goes through `transactionPool`, and nothing in the wallet is updated.
+  goes through `transactionPool`, and nothing in the wallet is updated, but
+  when the store took it and does not list it: `keptAsSent` imports it, sent.
 - "Invalid signature for input N (ADDRESS)" comes from `verifyInputs` in
   `Tx/Signing.hs`. A file signed for Bitcoin and sent on bch gets it when no
   portfolio is involved, since the two chains sign differently.

@@ -86,6 +86,8 @@ pays an address of this wallet is kept as a pending transaction once it is
 signed, before anything leaves the computer. If the sending then fails,
 `sweep` says why. The sweep stays signed and pending, as it is after
 signsweep. broadcast sends it again by its txid, and deletetx deletes it.
+When the server took the sweep and does not list it, the network may have
+it: `sweep` fails, and the sweep stays pending as sent.
 
 A sweep that pays no address of this wallet needs --network, as for
 preparesweep. The wallet keeps nothing of it, signed or not. If the sending

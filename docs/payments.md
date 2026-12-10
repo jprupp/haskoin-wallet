@@ -165,6 +165,12 @@ depends on whether the transaction was signed.
   transaction by the [short id](command-line.md#short-ids) of its txid. The transaction is
   then signed and pending, as it is after `signtx`. `broadcast` sends it
   again, and [`deletetx`](transactions.md#hw-deletetx) deletes it and frees its coins.
+- **Handed to the server and not listed: the transaction stays pending as
+  sent.** The server took the payment and does not list it within ten
+  seconds. The network may have it, so `send` fails and says that the payment
+  may still be confirmed. Do not pay again: a second payment spends other
+  coins, and the recipient may be paid twice. [`sync`](wallets-and-portfolios.md#hw-sync)
+  looks for the payment and sends it again. See [`broadcast`](#hw-broadcast).
 
 ```console
 $ hw send ADDRESS:0.0002 --fee-rate 10
@@ -293,7 +299,9 @@ pending transaction, and no coin is locked. A transaction that was signed and
 could not be sent stays signed and pending, as it is after `signtx`. The
 error names it by the [short id](command-line.md#short-ids) of its txid, so that you can
 send it again with `broadcast` or delete it with [`deletetx`](transactions.md#hw-deletetx).
-The section of [`send`](#hw-send) says more about both cases.
+A transaction that the server took and does not list stays pending as sent,
+and may still be confirmed: do not pay again. The section of
+[`send`](#hw-send) says more about these cases.
 
 > **Good to know**
 >
@@ -1153,7 +1161,8 @@ sending, and `broadcast TXID` sends it again without the file. When you
 answer no, or when `broadcast` refuses the transaction before it asks, the
 wallet keeps what it held. A file of a transaction that the wallet does not
 hold changes nothing in the wallet: the failure then says that the file is
-not changed, and that `broadcast --input` sends it again.
+not changed, and that `broadcast --input` sends it again. The one exception
+is a transaction that the server took and does not list, below.
 
 When a node refuses the transaction and says why, the server passes the
 reason on, as for a fee under what the network relays:
@@ -1176,9 +1185,34 @@ not:
 ```console
 $ hw broadcast 3f2a9c1e --yes
 Error: The transaction was handed to the network but the store has not seen it
-after 10 seconds. The transaction is signed and stays pending: broadcast
-3f2a9c1e sends it again, and deletetx 3f2a9c1e deletes it and frees its coins
+after 10 seconds. It may still be confirmed, so do not pay again. The
+transaction stays pending as sent: sync looks for it and sends it again, and
+deletetx 3f2a9c1e gives it up
 ```
+
+`hw` cannot tell then whether the network has the transaction. The node may
+have refused it. But the node may hold it, or the server may be late, and the
+payment may still be confirmed. So the transaction stays pending, marked as
+sent, and `hw` does not call it "not sent":
+
+- **Do not pay again.** The pending transaction holds its coins, so a new
+  payment spends other coins. If both are confirmed, the recipient is paid
+  twice.
+- [`sync`](wallets-and-portfolios.md#hw-sync) looks for the transaction. It removes it from the
+  pending transactions once the server lists it, and sends it again while
+  the server does not.
+- On Bitcoin, [`bumpfee`](#hw-bumpfee) replaces it at a higher fee. The
+  replacement spends the same coins, so only one of the two can be confirmed.
+- [`deletetx`](transactions.md#hw-deletetx) gives the transaction up. It asks first, and says
+  what a new payment then risks.
+
+With `--input`, this is the one case where a file of a transaction that the
+wallet did not hold changes the wallet. A transaction of one of your
+portfolios becomes a pending transaction, marked as sent, so that it holds
+its coins. `hw` keeps nothing of a transaction of no portfolio, or of one
+that cannot become pending, as when another pending transaction holds one of
+its coins. The failure then says that the wallet does not hold the
+transaction.
 
 > **Good to know**
 >
@@ -1188,9 +1222,10 @@ after 10 seconds. The transaction is signed and stays pending: broadcast
 >   `--spend-from-tag`. It holds for a pending transaction and for a file,
 >   with `--yes` too, and `broadcast` refuses before it asks. A lock that
 >   comes after a transaction was signed still stops it here.
-> - **`sync` sends again a transaction you sent, when the server has lost
->   it.** That is a transaction that is still pending: the sync after its
->   sending failed. When the transaction is not on the network after that,
+> - **`sync` sends again a transaction you sent, when the server does not
+>   list it.** That is a transaction that is still pending: the sync after
+>   its sending failed, or the server took it and did not list it. When the
+>   server does not list the transaction after that,
 >   [`sync`](wallets-and-portfolios.md#hw-sync) says so on every run, with what the server said or
 >   with the fact that the server does not list it, until you delete the
 >   transaction with [`deletetx`](transactions.md#hw-deletetx). That happens to a

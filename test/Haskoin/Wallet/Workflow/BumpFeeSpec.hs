@@ -76,6 +76,20 @@ bumpFeeSpec = do
         (paidToOthers bumped, paidToWallet bumped, feeOf bumped)
           `shouldBe` (Map.fromList [(otherAddr 0, 20000)], Map.fromList [(internalAddr 0, 25480)], 4520)
 
+    -- The store took the payment and never listed it: the network may
+    -- have it. Its replacement spends the same coin, so only one of the
+    -- two can confirm, which a payment made again from another coin does
+    -- not ensure. The coin of 50000 pays 20000 and 4520 of fee, and leaves
+    -- 25480.
+    it "replaces a payment that the store took and does not list" $
+      withChainNotListing paidChain $ \home _ -> do
+        nosig <- paymentSigned home
+        stuck <- txidOf =<< onePendingTx home
+        _ <- hwJson home ["broadcast", nosig, "--yes"] []
+        bumped <- txOf =<< answer home ["bumpfee", stuck, "--fee-rate", "20"] []
+        (spentFromWallet bumped, paidToOthers bumped, feeOf bumped)
+          `shouldBe` (Map.fromList [(externalAddr 0, 50000)], Map.fromList [(otherAddr 0, 20000)], 4520)
+
     -- The fee at 20 is 4520, 2260 more than the payment paid: the
     -- recipient gets 20000 - 2260 = 17740, and the change keeps its 27740
     it "takes what the higher fee adds from the recipient with --recipients-pay, and the change keeps its amount" $

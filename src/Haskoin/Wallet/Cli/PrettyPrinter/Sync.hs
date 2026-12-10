@@ -43,6 +43,7 @@ syncWorthShowing result =
     || syncResCoinUpdates result > 0
     || syncResRebroadcast result > 0
     || not (null (syncResNotPublished result))
+    || not (null (syncResNotListed result))
     || syncResConflicted result > 0
     || syncResNewAddrs result > 0
 
@@ -117,7 +118,7 @@ syncHoldsDoc unit result = commaList (shortBalanceFigures unit (syncResTotal res
 -- transactions sent again and those that could not be, the pending
 -- transactions found in conflict, and the addresses found
 syncNewsDocs :: AmountUnit -> SyncRes -> [Doc Style]
-syncNewsDocs unit result = locksMoved <> withTokens <> sentAgain <> notPublished <> conflicted <> found
+syncNewsDocs unit result = locksMoved <> withTokens <> sentAgain <> notPublished <> notListed <> conflicted <> found
   where
     -- A coin the user locked is gone, its payment replaced, and the coin
     -- of the replacement is locked: both short ids, since unlockcoin now
@@ -144,6 +145,13 @@ syncNewsDocs unit result = locksMoved <> withTokens <> sentAgain <> notPublished
     notPublished =
       [ flow (endingWith ":" (styled Failure <$> words (shortHashText txid <> " not sent again")) <> wordsOf why)
         | (txid, why) <- syncResNotPublished result
+      ]
+    -- A transaction the store took again and does not list stays pending
+    -- too. The network may have it, so the line does not say that it was
+    -- not sent.
+    notListed =
+      [ flow (endingWith ":" (styled Failure <$> words (shortHashText txid <> " sent again, not listed")) <> wordsOf why)
+        | (txid, why) <- syncResNotListed result
       ]
     -- A conflicted transaction can no longer be sent
     conflicted = [proseIn Failure (counted k "pending transaction" "pending transactions" <> " conflicted") | let k = syncResConflicted result, k > 0]

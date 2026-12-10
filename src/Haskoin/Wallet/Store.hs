@@ -1121,20 +1121,42 @@ rawTransactions store tids = do
 acceptanceWait :: Int
 acceptanceWait = 10
 
--- | Hand a signed transaction to the network and wait for the store to
--- list it, the only sign that the network accepted it: True once listed,
--- False after the wait ('listedSoon'). The transaction may then have been
+-- | Whether the network has a transaction that the store took, as far as
+-- hw can tell
+data Listing
+  = -- | The store lists the transaction: the network has it
+    Listed
+  | -- | The store does not list it, with why hw cannot tell more, in a
+    -- sentence without its full stop: the wait ended ('notAccepted'), or
+    -- the store failed while hw waited ('listingUnknown'). The network
+    -- may have the transaction all the same.
+    NotListed !String
+  deriving (Eq, Show)
+
+-- | Hand a signed transaction to the network, and wait for the store to
+-- list it, the only sign that the network accepted it ('listedSoon').
+--
+-- It fails only when the store did not take the transaction: the store
+-- said so, or did not answer. Once the store took it, hw can no longer
+-- say that the transaction was not sent. A store hands it to its node,
+-- which may keep it, and answers the same when it only passed it to its
+-- peers. So what follows is an answer and no failure: the store lists the
+-- transaction, or it does not, and the transaction may then have been
 -- refused, for a fee below what the nodes relay for instance, or may just
 -- be slow to come back.
-broadcast :: Store -> Tx -> ExceptT String IO Bool
+broadcast :: Store -> Tx -> ExceptT String IO Listing
 broadcast store = broadcastWith (storeListingPause store) (acceptanceWait + 1) store
 
 -- | 'broadcast' asking the store the given number of times at most, with
 -- a pause of the given microseconds between two asks ('listedWithin')
-broadcastWith :: Int -> Int -> Store -> Tx -> ExceptT String IO Bool
+broadcastWith :: Int -> Int -> Store -> Tx -> ExceptT String IO Listing
 broadcastWith pause asks store tx = do
   withExceptT publishFailureMessage (storePublish store tx)
-  not . null <$> listedWithin pause asks store [txHash tx]
+  listing <$> liftIO (runExceptT (listedWithin pause asks store [txHash tx]))
+  where
+    listing (Right (_ : _)) = Listed
+    listing (Right []) = NotListed notAccepted
+    listing (Left failure) = NotListed (listingUnknown failure)
 
 -- | Which of the transactions handed to the store it lists, in a block or
 -- in its mempool, within the time hw waits: asked at once, then at each
@@ -1165,10 +1187,17 @@ listedWithin pause asks store txids
 
 -- | What a sending answers when the store has not listed the
 -- transaction. What the wallet keeps of the transaction is not said
--- here: the command says it after every failure of a sending, and a
--- transaction from outside the wallet is not kept.
+-- here: the command says it, and a transaction from outside the wallet
+-- is not kept.
 notAccepted :: String
 notAccepted = handedNotListed
+
+-- | What a sending answers when the store took the transaction and then
+-- failed, with its failure, before it said whether it lists the
+-- transaction
+listingUnknown :: String -> String
+listingUnknown failure =
+  "The transaction was handed to the network, and the store then failed before it said whether it has seen it. " <> failure
 
 -- | What sync says of a transaction it sent again that the store took and
 -- has not listed. The store gave no reason, and the usual one is a fee

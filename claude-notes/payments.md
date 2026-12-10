@@ -70,20 +70,21 @@ pending transaction, its change address and the coins it holds.
 
 ## A transaction handed to the store
 
-- The store taking a transaction proves nothing: it must list it afterwards
-  (`listedSoon` in `Store.hs`). `broadcast` and the part of `sync` that sends
-  again (`syncPending`) both wait for that, ten seconds at most.
+- A transaction the store took is sent from then: `sendPending`
+  (`Database/PendingTx.hs`) marks it and saves, then waits for the store to
+  list it (`listedSoon` in `Store.hs`, ten seconds). `NotListed` of `Listing`
+  is data down there, and a failure in `sendTxRead` alone. `syncPending` too.
+- haskoin-store answers 202 to a transaction a node took by RPC and to one
+  it only handed to peers (`Web.hs` of the store): hw cannot tell which.
 - In a unit test, the fake store of `TestUtils.hs` takes a transaction and
-  never lists it, so a `sync` tells it as not sent again. `takingPublished`
-  makes a store that lists what it took. A fake store never pauses
-  (`storeListingPause` is 0), so such a test does not wait.
+  never lists it, without a pause: sent and `NotListed`, then
+  `syncResNotListed`. `takingPublished` lists what it took. For the `hw` of
+  the build: `withChainNotListing` (`HwTestUtils.hs`), ten seconds a test.
 - On a live chain, `startStoreWithoutNodeRpc` of `RegtestUtils.hs` gives the
   store that takes a payment Bitcoin Core refuses, and never lists it.
-
-- What a failed sending says the wallet keeps: the step before the sending
-  (`BeforeSending`, `Database/PendingTx.hs`) returns what a later failure
-  adds, so a failure before the agreement adds nothing. `Agreement` of
-  `Commands/Send.hs` says who agreed; `keepSoFar` keeps the signed file then.
+- What a failed sending says the wallet keeps: `whatIsLeft` and
+  `mayStillConfirm` of `sendTxRead`. `BeforeSending` (`Database/PendingTx.hs`)
+  returns what a failure after the agreement adds; `Agreement` says who agreed.
 
 ## The coins a transaction leaves
 

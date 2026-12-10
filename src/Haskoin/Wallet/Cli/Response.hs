@@ -960,7 +960,8 @@ syncResJson res =
            "locksmoved" .= [object ["from" .= old, "to" .= heir] | (old, heir) <- syncResLocksMoved res],
            "tokencoins" .= syncResTokenCoins res,
            "rebroadcast" .= syncResRebroadcast res,
-           "notpublished" .= [object ["txid" .= txid, "reason" .= why] | (txid, why) <- syncResNotPublished res],
+           "notpublished" .= (unsent <$> syncResNotPublished res),
+           "notlisted" .= (unsent <$> syncResNotListed res),
            "conflicted" .= syncResConflicted res,
            "discovered" .= syncResNewAddrs res
          ]
@@ -984,6 +985,7 @@ parseSyncRes =
       <*> o .: "tokencoins"
       <*> o .: "rebroadcast"
       <*> (mapM notPublished =<< o .: "notpublished")
+      <*> (mapM notPublished =<< o .: "notlisted")
       <*> o .: "conflicted"
       <*> o .: "discovered"
 
@@ -992,8 +994,13 @@ parseSyncRes =
 lockMoved :: Value -> Parser (OutPoint, OutPoint)
 lockMoved = withObject "lock moved" $ \o -> (,) <$> o .: "from" <*> o .: "to"
 
--- | A transaction the store did not publish back from its JSON, with what
--- the store said of it, as 'syncResJson' writes it
+-- | A transaction that a sync sent again in vain, in JSON, with the
+-- reason: what the store said when it did not publish it, or what hw
+-- knows of one the store took and does not list
+unsent :: (TxHash, String) -> Value
+unsent (txid, why) = object ["txid" .= txid, "reason" .= why]
+
+-- | Such a transaction back from its JSON, as 'unsent' writes it
 notPublished :: Value -> Parser (TxHash, String)
 notPublished = withObject "transaction not published" $ \o -> (,) <$> o .: "txid" <*> o .: "reason"
 

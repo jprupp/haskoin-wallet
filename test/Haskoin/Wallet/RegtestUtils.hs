@@ -97,6 +97,7 @@ module Haskoin.Wallet.RegtestUtils
     pendingOf,
     deadOn,
     notPublishedOn,
+    notListedOn,
     conflictedOn,
     sentAgainOn,
     tokenCoinsOn,
@@ -1184,6 +1185,14 @@ notPublishedOn :: Chain -> Response -> IO [(String, String)]
 notPublishedOn chain answered = do
   refused <- concat <$> onChain chain syncResNotPublished answered
   return [(Text.unpack (txHashToHex txid), why) | (txid, why) <- refused]
+
+-- | The pending transactions that a sync sent again on a chain, that the
+-- store took and that it does not list: the txid of each, as typed, with
+-- what hw says of it
+notListedOn :: Chain -> Response -> IO [(String, String)]
+notListedOn chain answered = do
+  missing <- concat <$> onChain chain syncResNotListed answered
+  return [(Text.unpack (txHashToHex txid), why) | (txid, why) <- missing]
 
 -- | How many pending transactions a sync found in conflict on a chain
 conflictedOn :: Chain -> Response -> IO Natural

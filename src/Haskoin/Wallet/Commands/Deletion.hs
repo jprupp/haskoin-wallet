@@ -188,6 +188,14 @@ deleteContactNotice contact holderM =
 -- transaction is prepared again in a moment. A signed one took the
 -- mnemonic. One in conflict can only be deleted, and another transaction
 -- spent a coin of it: only the others can be spent again.
+--
+-- One that was sent is deleted only when the store does not list it
+-- ('Haskoin.Wallet.Database.PendingTx.deleteTxAfter'), which does not
+-- say that the network lacks it: the store may be late, a node may hold
+-- it, and whoever has it can send it again. So the question says that
+-- it may still be confirmed, and what a new payment then risks. A
+-- payment that spends one of the same coins is safe: only one of the two
+-- can confirm.
 deleteTxNotice :: PendingTx -> [String]
 deleteTxNotice held =
   [ "The pending transaction " <> shortHashText (shownHash tx) <> " will be deleted from the wallet, with its label and its tags.",
@@ -201,6 +209,6 @@ deleteTxNotice held =
     tx = txSignDataTx held.pendingTxData
     standing
       | held.pendingTxConflicted = "It is in conflict with another transaction, and can no longer be sent."
-      | held.pendingTxOnline = "It was sent, and the server no longer knows it."
+      | held.pendingTxOnline = "It was sent, and the server does not list it. It may still be confirmed: a new payment that spends none of its coins would then pay twice."
       | isSigned tx = "It is signed, and was not sent."
       | otherwise = "It is not signed."

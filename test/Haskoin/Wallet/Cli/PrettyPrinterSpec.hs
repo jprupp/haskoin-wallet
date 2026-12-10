@@ -1822,6 +1822,16 @@ syncSpec =
                      "  00000000 not sent again: The store at https://api.haskoin.com/ refused the transaction: The fee is too low"
                    ]
 
+    -- The network may have the transaction, so the line does not say
+    -- that it was not sent
+    it "names a transaction the store took again and does not list as sent again and not listed, with what hw knows" $
+      renderedLines (syncResultDoc WithoutWallets (DefaultUnit UnitBitcoin) quietSync {syncResNotListed = [(fakeTxHash 9, "The transaction was handed to the network but the store has not seen it after 10 seconds")]})
+        `shouldBe` [ "portfolio0  btc",
+                     "  total 0.05100000 btc, spendable 0.04900000 btc, unspendable 0.00200000 btc, 3 coins",
+                     "  synced at block 800002",
+                     "  00000000 sent again, not listed: The transaction was handed to the network but the store has not seen it after 10 seconds"
+                   ]
+
     -- The payment of a coin the user locked was replaced: its coin went
     -- and the coin of the replacement came, which makes two coins updated
     it "names a coin that lost its lock to the coin that replaced it, both by their short ids, below the coins updated" $
@@ -3863,6 +3873,32 @@ nextStepsSpec = do
             "  hw deletetx HASH",
             "Also delete the pending transaction that was not sent again, to free its coins:",
             "  hw deletetx 00000000"
+          ]
+
+    -- The network may have it, and every sync sends it again: nothing
+    -- is to do next, and the step promises no coin
+    it "say how to give up the pending transaction the store took again and does not list, by its short id" $
+      synced [quietSync {syncResNotListed = [(fakeTxHash 9, "The store has not seen it")]}]
+        `shouldBe` Just
+          [ "To give up the pending transaction that the server does not list:",
+            "  hw deletetx 00000000"
+          ]
+
+    it "name each of several pending transactions the store took again and does not list" $
+      synced [quietSync {syncResNotListed = [(fakeTxHash 9, "The store has not seen it"), (typedTxid "a1075db500000000000000000000000000000000000000000000000000000000", "The store has not seen it")]}]
+        `shouldBe` Just
+          [ "To give up the pending transactions that the server does not list:",
+            "  hw deletetx 00000000",
+            "  hw deletetx a1075db5"
+          ]
+
+    it "come after those of a transaction the store did not publish, for a sync that found both" $
+      synced [quietSync {syncResNotPublished = [(fakeTxHash 9, "The fee is too low")], syncResNotListed = [(typedTxid "a1075db500000000000000000000000000000000000000000000000000000000", "The store has not seen it")]}]
+        `shouldBe` Just
+          [ "Next, delete the pending transaction that was not sent again, to free its coins:",
+            "  hw deletetx 00000000",
+            "To give up the pending transaction that the server does not list:",
+            "  hw deletetx a1075db5"
           ]
 
     it "are none after a sync that synced nothing" $

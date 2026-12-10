@@ -62,6 +62,7 @@ module Haskoin.Wallet.HwTestUtils
     withChainFailingOn,
     withChainMinedAgo,
     withLyingChain,
+    withChainNotListing,
     withChainNotPublishing,
     withChainNotPublishingAgain,
     withChainNotPublishingAtFirst,
@@ -1048,6 +1049,14 @@ awayOnce away app req respond = do
 -- that lies does
 withLyingChain :: Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
 withLyingChain = withChainStore everyAddressUsed [] 180
+
+-- | 'withChain', with a store that takes every transaction it is handed
+-- and never lists it: a store whose node refused the transaction and gave
+-- no reason, or held it, or one that hides it. hw cannot tell which. Each
+-- sending there waits the ten seconds hw gives a store to list a
+-- transaction.
+withChainNotListing :: Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
+withChainNotListing = withChainStore (\store -> store {storePublish = \_ -> return ()}) [] 180
 
 -- | 'withChain', with a store that publishes no transaction it is handed,
 -- and fails the way given. One that says why ('NotPublished') answers 400

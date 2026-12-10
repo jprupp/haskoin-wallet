@@ -2609,7 +2609,7 @@ of the coin: `hw` counts such a coin and never spends it. See
 
 - When the network lists the transaction, it is no longer pending, and `sync`
   removes it from the pending transactions.
-- When you sent the transaction and the server no longer knows it, `sync` sends
+- When you sent the transaction and the server does not list it, `sync` sends
   it again.
 - When another transaction spent one of its coins, `sync` marks it in conflict.
   It does the same when one of its coins is gone, as after a reorganization
@@ -2630,19 +2630,29 @@ Next, delete the pending transaction that was not sent again, to free its coins:
   hw deletetx 3f2a9c1e
 ```
 
-The server may also take the transaction and then not list it: its node
-refused the transaction and gave the server no reason. So `sync` waits up to
-ten seconds for the server to list what it sent again, and counts as sent
-again only what the server lists. It names each transaction that is still
-missing in the same way, on one line:
+The server may also take the transaction and then not list it. Its node may
+have refused the transaction and given the server no reason, or the server
+may be late: the network may have the transaction. So `sync` waits up to ten
+seconds for the server to list what it sent again, and counts as sent again
+only what the server lists. It names each transaction that is still missing
+as sent again and not listed, and does not say that it was not sent:
 
 ```console
-  3f2a9c1e not sent again: The transaction was handed to the network but the store has not seen it after 10 seconds. A node says nothing of a transaction it refuses, so its fee may be too low for the network
+$ hw sync
+portfolio0  btc
+  total 0.00050000 btc, spendable 0.00000000 btc, unspendable 0.00050000 btc, 1 coin
+  synced at block 800002
+  3f2a9c1e sent again, not listed: The transaction was handed to the network but the store has not seen it after 10 seconds. A node says nothing of a transaction it refuses, so its fee may be too low for the network
+
+To give up the pending transaction that the server does not list:
+  hw deletetx 3f2a9c1e
 ```
 
-The transaction stays pending, and holds its coins, until you delete it. Only
-you know whether to give it up: the same transaction may be worth sending
-again later, when the fees of the network are lower for example.
+The transaction stays pending, and holds its coins, until the server lists it
+or you delete it. Only you know whether to give it up: the same transaction
+may be worth sending again later, when the fees of the network are lower for
+example. [`deletetx`](transactions.md#hw-deletetx) asks first, and says that the transaction may
+still be confirmed.
 
 `--full` downloads the data of the portfolios again and writes it anew. Use it
 if the wallet shows something wrong. It keeps labels, locked coins and pending
@@ -2748,7 +2758,7 @@ and is gone when `sync` ends, so scripts never see it.
 >   the wallet was used that much. A no is for a report you do not believe:
 >   `sync` stops, and keeps nothing of what it found. A `sync` that cannot ask
 >   stops there.
-> - **`sync` sends again what you sent.** When the server no longer knows a
+> - **`sync` sends again what you sent.** When the server does not list a
 >   transaction that you sent, `sync` sends it again, since nodes forget
 >   unconfirmed transactions. See [`broadcast`](payments.md#hw-broadcast).
 > - **A transaction the server does not publish again does not stop `sync`.**

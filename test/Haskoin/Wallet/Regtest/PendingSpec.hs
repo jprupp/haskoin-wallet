@@ -251,11 +251,11 @@ spec = aroundAll withRegtest $
               _ <- refusedInSilence chains home
               (sentAgainOn chain =<< syncNow home) `shouldReturn` 0
 
-        it "is told by the sync as not sent again, since the store does not list it" $
+        it "is told by the sync as sent again and not listed, since the store took it" $
           onChains $ \chains ->
             withPaidWallet chains chain $ \home -> do
               txid <- refusedInSilence chains home
-              (notPublishedOn chain =<< syncNow home)
+              (notListedOn chain =<< syncNow home)
                 `shouldReturn` [(txid, "The transaction was handed to the network but the store has not seen it after 10 seconds. A node says nothing of a transaction it refuses, so its fee may be too low for the network")]
 
         it "stays pending and sent, for the user to delete" $
@@ -263,6 +263,18 @@ spec = aroundAll withRegtest $
             withPaidWallet chains chain $ \home -> do
               txid <- refusedInSilence chains home
               _ <- syncNow home
+              pendingOf home `shouldReturn` [(txid, True, True, False)]
+
+        -- The first sending of the payment, which pays 10 satoshis per
+        -- byte to a node that relays nothing under 20. The store took
+        -- it, so hw cannot say that the network lacks it.
+        it "stays pending and sent after a first broadcast that the store took and does not list" $
+          onChains $ \chains ->
+            withPaidWallet chains chain $ \home -> do
+              txid <- signedPayment home
+              startStoreWithoutNodeRpc chains chain
+              restartNode chains chain "-minrelaytxfee=0.0002"
+              _ <- hwJson home ["broadcast", txid, "--yes"] []
               pendingOf home `shouldReturn` [(txid, True, True, False)]
 
     describe ("A payment on " <> networkOf chain <> " that a sync saw, and that its node then forgot") $ do

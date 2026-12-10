@@ -403,6 +403,7 @@ arbitrarySyncRes net =
     <*> resize 2 (listOf arbitraryPositive)
     <*> arbitraryNatural
     <*> resize 2 (listOf ((,) <$> arbitraryTxHash <*> arbitrary))
+    <*> resize 2 (listOf ((,) <$> arbitraryTxHash <*> arbitrary))
     <*> arbitraryNatural
     <*> arbitraryNatural
 

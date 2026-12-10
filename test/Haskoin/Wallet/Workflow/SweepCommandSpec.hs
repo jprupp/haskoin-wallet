@@ -710,3 +710,11 @@ notSentSpec = do
         sweep <- outside home
         _ <- hwJson home sweep ["y"]
         (txsOf <$> hwJson home ["pendingtxs"] []) `shouldReturn` Right []
+
+    -- The store took the sweep, so the network may have it. A sweep
+    -- built again takes the same coins: only one of the two can confirm.
+    it "says that the sweep may still be confirmed, when the store took it and does not list it, then that nothing is kept and to run sweep again" $
+      withChainNotListing oldKeyChain $ \home _ -> do
+        sweep <- outside home
+        (errorOf <$> hwJson home sweep ["y"])
+          `shouldReturn` Right "The transaction was handed to the network but the store has not seen it after 10 seconds. It may still be confirmed. The wallet keeps nothing of a sweep that pays none of its portfolios: run sweep again to send it"

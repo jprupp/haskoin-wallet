@@ -756,12 +756,14 @@ receivingSpec = do
           run `shouldSatisfy` printedSentence "Next, delete the pending transaction that was not sent again, to free its coins"
           run `shouldSatisfy` printed (Text.pack ("hw deletetx " <> shortOf txid))
 
-      it "asks before the payment is deleted, with a word that it was sent and that the server no longer knows it" $
+      -- The server not listing it does not say that the network lacks
+      -- it: whoever has the payment can send it again
+      it "asks before the payment is deleted, and says that it was sent, that it may still be confirmed, and what a new payment then risks" $
         withChainNotPublishingAgain refusal paidChain $ \home chain -> do
           txid <- forgotten home chain
           _ <- answer home ["sync"] []
           run <- hw home ["deletetx", txid] ["n"]
-          take 1 (drop 2 (Text.lines (runErr run))) `shouldBe` ["It was sent, and the server no longer knows it."]
+          run `shouldSatisfy` printedSentence "It was sent, and the server does not list it. It may still be confirmed: a new payment that spends none of its coins would then pay twice. The coins it spends can be spent again"
 
       -- 50000 received, and nothing spent
       it "gives the coin back once the user deletes the payment" $

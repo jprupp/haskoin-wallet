@@ -580,7 +580,7 @@ coinViewAt path coin =
 -- 800002: it holds 0.05 btc confirmed and 0.001 btc unconfirmed in 3
 -- coins, 0.051 btc in all, and can spend 0.049 btc now
 quietSync :: SyncRes
-quietSync = SyncRes mainPlace 5000000 100000 3 5100000 4900000 (fakeBlockHash 2) 800002 0 0 [] [] 0 [] 0 0
+quietSync = SyncRes mainPlace 5000000 100000 3 5100000 4900000 (fakeBlockHash 2) 800002 0 0 [] [] 0 [] [] 0 0
 
 {- Transaction summaries -}
 

@@ -55,6 +55,13 @@ and with 1 when it did not. These are failures:
 A help that you ask for is an answer: `hw --help`, `hw COMMAND --help` and
 `hw` alone print it on stdout and exit with 0.
 
+**A sending that fails may have left the computer.** `send`, `sendall`,
+`sweep` and `broadcast` exit with 1 when the server took the transaction and
+does not list it within ten seconds. The payment may still be confirmed. So a
+script must not pay again on a 1. It reads `hw pendingtxs --json`: a payment
+that was handed to the server has `"online": true` there. `hw sync` then
+looks for it and sends it again. See [`broadcast`](payments.md#hw-broadcast).
+
 **The exit code does not give the reason.** `hw` has one code for every
 failure. So a 1 from `verifymsg` or `checkmnemonic` means that the check did
 not pass: its answer is no, or `hw` could not make the check, as with a file

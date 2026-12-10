@@ -34,7 +34,7 @@ import Control.Monad
 import Control.Monad.Except
 import Control.Monad.Reader (MonadIO (..), MonadTrans (lift))
 import Data.Containers.ListUtils (nubOrd, nubOrdOn)
-import Data.Either (rights)
+import Data.Either (lefts, rights)
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (find, genericLength, nub, partition, sort)
 import Data.Map.Strict (Map)
@@ -491,12 +491,16 @@ data SyncRes = SyncRes
     -- and listed by the store since
     syncResRebroadcast :: !Natural,
     -- | Transactions the user sent that the store had lost, and that
-    -- are not on the network after they were sent again. The store did
-    -- not publish them, and each comes with what it said
-    -- ('Haskoin.Wallet.Store.NotPublished'), or the store took them and
-    -- does not list them ('Haskoin.Wallet.Store.notListedAgain'). They
+    -- the store did not publish when they were sent again, each with
+    -- what the store said ('Haskoin.Wallet.Store.NotPublished'). They
     -- stay pending.
     syncResNotPublished :: ![(TxHash, String)],
+    -- | Transactions the user sent that the store had lost, took again,
+    -- and does not list since, each with what hw knows of that
+    -- ('Haskoin.Wallet.Store.notListedAgain'). They stay pending too,
+    -- and are apart from the others: the network may have these, so the
+    -- sync does not say that they were not sent.
+    syncResNotListed :: ![(TxHash, String)],
     -- | Pending transactions a coin of which was spent by another
     -- transaction, or is gone
     syncResConflicted :: !Natural,
@@ -719,8 +723,8 @@ sync cfg plainStore pool mode watch = do
   when full $ lift $ dropUnreadableDead pool
   -- The coins, the pending transactions and the raw transactions
   refreshed <- syncCoins store pool full lookedAt
-  (resent, refused, conflicted, retired) <- syncPending store plainStore pool (Set.fromList $ (.txid) <$> listed)
-  pruneRawTxs full refreshed retired
+  resending <- syncPending store plainStore pool (Set.fromList $ (.txid) <$> listed)
+  pruneRawTxs full refreshed resending.nowRetired
   lift $ do
     updateBest net (headerHash best.header) best.height best.header.timestamp
     updateSyncedBlock pool (SyncedBlock (headerHash best.header) best.height) seen.settledNow
@@ -740,9 +744,10 @@ sync cfg plainStore pool mode watch = do
         syncResCoinUpdates = fromIntegral refreshed.refreshedCount,
         syncResLocksMoved = refreshed.movedLocks,
         syncResTokenCoins = [dBCoinValue coin | coin <- refreshed.insertedCoins, dBCoinTokens coin],
-        syncResRebroadcast = resent,
-        syncResNotPublished = refused,
-        syncResConflicted = conflicted,
+        syncResRebroadcast = resending.listedAgain,
+        syncResNotPublished = resending.refusedAgain,
+        syncResNotListed = resending.takenNotListed,
+        syncResConflicted = resending.nowInConflict,
         syncResNewAddrs = found
       }
 
@@ -1067,6 +1072,22 @@ pruneRawTxs full refreshed retired
 
 {- The pending transactions -}
 
+-- | What a sync did with the pending transactions of a pool
+-- ('syncPending')
+data Resending = Resending
+  { -- | How many were sent again, and are listed by the store since
+    listedAgain :: !Natural,
+    -- | Those the store did not publish again, each with what it said
+    refusedAgain :: ![(TxHash, String)],
+    -- | Those the store took again and does not list, each with what hw
+    -- knows of that
+    takenNotListed :: ![(TxHash, String)],
+    -- | How many are in conflict
+    nowInConflict :: !Natural,
+    -- | The ids of those retired: the network has them
+    nowRetired :: ![TxHash]
+  }
+
 -- | The pending transactions of the pool after a sync, given the
 -- transactions the store listed. A signed one the store lists has reached
 -- the network and is retired, and so is one the history holds from an
@@ -1094,18 +1115,15 @@ pruneRawTxs full refreshed retired
 -- it: a node of Bitcoin says nothing to a peer of a transaction it
 -- refuses. So a transaction counts as sent again only once the store
 -- lists it ('listedSoon'), as for broadcast. One the store took and does
--- not list in that time is told to the user as not sent again
--- ('notListedAgain'). All of them share one wait.
+-- not list in that time is told to the user apart, as sent again and not
+-- listed ('notListedAgain'): the network may have it. All of them share
+-- one wait.
 --
 -- The first store tells the steps of the sync as it is asked, and the
 -- second is the same store without that. The wait asks the second, so
 -- that the status line goes on saying that a transaction is sent again:
 -- asked through the first, it would say that transactions are fetched.
---
--- Returns how many were sent again and are listed, those that were not
--- sent again, each with what the store said or with 'notListedAgain',
--- how many conflict, and the ids of those retired.
-syncPending :: (MonadUnliftIO m) => Store -> Store -> Pool -> Set TxHash -> ExceptT String (DB m) (Natural, [(TxHash, String)], Natural, [TxHash])
+syncPending :: (MonadUnliftIO m) => Store -> Store -> Pool -> Set TxHash -> ExceptT String (DB m) Resending
 syncPending store plainStore pool seen = do
   held <- pendingTxs pool
   inHistory <- filterM (fmap isJust . liveSummary pool . txHash . txOf) (filter (isSigned . txOf) held)
@@ -1119,13 +1137,14 @@ syncPending store plainStore pool seen = do
   lift $ forM_ done $ uncurry retirePendingTx
   handed <- forM resend sendAgain
   back <- fromStore $ listedSoon plainStore (rights handed)
-  let notListed txid = [(txid, notListedAgain) | txid `notElem` back]
   return
-    ( fromIntegral (length back),
-      concatMap (either pure notListed) handed,
-      fromIntegral (length conflicted),
-      txHash . txOf . fst <$> done
-    )
+    Resending
+      { listedAgain = fromIntegral (length back),
+        refusedAgain = lefts handed,
+        takenNotListed = [(txid, notListedAgain) | txid <- rights handed, txid `notElem` back],
+        nowInConflict = fromIntegral (length conflicted),
+        nowRetired = txHash . txOf . fst <$> done
+      }
   where
     -- The id of the transaction once the store took it, or the
     -- transaction with what the store said when it did not publish it

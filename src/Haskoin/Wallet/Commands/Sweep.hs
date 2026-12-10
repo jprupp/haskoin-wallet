@@ -16,7 +16,7 @@ where
 
 import Control.Applicative ((<|>))
 import Control.Monad (forM, forM_, unless, when, (<=<))
-import Control.Monad.Except (ExceptT (..), catchError, throwError, withExceptT)
+import Control.Monad.Except (ExceptT (..), throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Foldable (for_)
@@ -145,7 +145,6 @@ cmdSweep cfg choice opts =
         -- files
         (signed, _) <- liftEither $ signTxWithKeys net built.builtSweep [] built.builtKeys
         sendTxRead cfg storeOn choice AgreedBeforeSecret (Just net) (TxFileRead (plainTxFile (Just net) signed) Nothing)
-          `catchError` (throwError . (<> ". The wallet keeps nothing of a sweep that pays none of its portfolios: run sweep again to send it"))
   where
     -- The sweep as preparesweep answers with it, then the question. On
     -- stderr, as every question, to keep the --json answer clean.

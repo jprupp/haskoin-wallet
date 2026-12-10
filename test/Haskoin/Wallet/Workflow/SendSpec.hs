@@ -1191,6 +1191,22 @@ notSentSpec =
           _ <- answer home ["deletetx", shortOf txid, "--yes"] []
           (coinsShown <$> hwJson home ["coins"] []) `shouldReturn` Right [(OutPoint (txHash payment) 0, 50000, 3, Nothing, True)]
 
+    -- The store takes the payment and never lists it: the network may
+    -- have it. The command gave the secret and has the payment kept, as
+    -- sent from here on.
+    describe (one.oneName <> " of a transaction the store took and does not list") $ do
+      it "fails, says that the payment may still be confirmed and not to pay again, and that it stays pending as sent" $
+        withChainNotListing paidChain $ \home _ -> do
+          synced home
+          failure <- errorOf <$> hwJson home plain seedOnce
+          txid <- txidOf =<< onePendingTx home
+          failure
+            `shouldBe` Right
+              ( "The transaction was handed to the network but the store has not seen it after 10 seconds. It may still be confirmed, so do not pay again. The transaction stays pending as sent: sync looks for it and sends it again, and deletetx "
+                  <> Text.pack (shortOf txid)
+                  <> " gives it up"
+              )
+
     describe (one.oneName <> " of a transaction that the store has no node to hand to") $ do
       let silent = withChainNotPublishing (PublishFailed "the store has no node") paidChain
       it "fails as broadcast does, then with what to do with the signed transaction" $

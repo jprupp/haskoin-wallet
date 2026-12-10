@@ -66,7 +66,7 @@ there, and generates none of them.
 transaction, it is no longer pending, and `sync` removes it from the pending
 transactions. It does so even when the network lists it under another id, as
 when a miner or another signer changed its signatures. When you sent the
-transaction and the server no longer knows it, `sync` sends it again, since
+transaction and the server does not list it, `sync` sends it again, since
 nodes forget unconfirmed transactions. When another transaction spent one of
 its coins, `sync` marks it conflicted. It does the same when one of its coins
 is gone, as after a reorganization that removed the payment the coin came
@@ -88,6 +88,11 @@ relay. A haskoin-store server waits for its nodes before it gives that
 answer, 30 seconds by default, so such a sync takes that long. When a server
 gives no answer at all, the sync of its network fails, as it does for any
 other request.
+
+The server may also take the transaction again and still not list it. `sync`
+waits up to ten seconds for that. It then names the transaction as sent again
+and not listed, and does not say that it was not sent: the network may have
+it. The transaction stays pending, and deletetx gives it up.
 
 Each network has a server of its own, which the configuration file names. A
 network that the file gives no server has none, and hw asks nothing about it.
