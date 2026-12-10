@@ -15,25 +15,19 @@
 -- rate.
 --
 -- Secrets are typed without echo, as gpg, ssh and sudo take them: nothing
--- shows on the screen, not even their length. The prompts and the messages
+-- shows on the screen, not even their length. What the terminal of the
+-- user does meanwhile, and what becomes of the lines typed ahead of a
+-- secret, is in "Haskoin.Wallet.Cli.HiddenInput". The prompts and the messages
 -- go to stderr, so that they never mix with what a command writes, its
 -- JSON for instance. A long one is wrapped between words
 -- ("Haskoin.Wallet.Cli.Wrap"). A question allows three attempts, each mistake told
 -- before the next one, and the end of the input cancels the command. The
 -- error then says how a script answers the question (the type
 -- t'ScriptAnswer').
---
--- A terminal keeps what is typed before a program reads it, and gives
--- what hw did not read to the shell when hw ends: the shell shows it, runs
--- it as a command and keeps it in its history. A secret pasted with a
--- line too many would end there, a list of private keys on several lines
--- for instance. So hw forgets what was typed ahead when it ends, once it
--- has asked for a secret ('forgetTypedSecrets').
 module Haskoin.Wallet.Cli.Prompt
   ( Terminal (..),
     terminal,
     terminalOn,
-    forgetTypedSecrets,
     attempts,
     cancelled,
     notUtf8,
@@ -72,7 +66,6 @@ import Control.Monad.IO.Class (MonadIO (liftIO))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
 import Data.Char (digitToInt, isSpace, ord)
-import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (elemIndex, intercalate)
 import Data.Maybe (fromMaybe, listToMaybe)
 import qualified Data.Map.Strict as Map
@@ -81,6 +74,7 @@ import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8')
 import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret, Share)
+import Haskoin.Wallet.Cli.HiddenInput (forgetTypedAhead, hideInput, showInput)
 import Haskoin.Wallet.Cli.Wrap (wrapOn)
 import Haskoin.Wallet.Keys.Descriptor (isPrivateKey)
 import Haskoin.Wallet.Keys.Entropy (diceBits, diceEntropy)
@@ -90,9 +84,6 @@ import Haskoin.Wallet.Keys.Shares (Progress (..), addShare, noShares, progress, 
 import Numeric.Natural (Natural)
 import qualified System.IO as IO
 import System.IO.Error (isEOFError)
-import System.IO.Unsafe (unsafePerformIO)
-import System.Posix.IO (stdInput)
-import System.Posix.Terminal (QueueSelector (InputQueue), discardData, queryTerminal)
 
 {- The terminal -}
 
@@ -114,13 +105,16 @@ data Terminal = Terminal
   }
 
 -- | The terminal of the user: stdin, with the prompts and the messages on
--- stderr. It notes that a secret was asked for, so that hw forgets what
--- was typed ahead when it ends ('forgetTypedSecrets').
+-- stderr. Its input is hidden from the first secret asked for, and not
+-- for the one line of each secret: until a question whose answer is
+-- shown, or until hw ends, which then forgets what was typed ahead
+-- ("Haskoin.Wallet.Cli.HiddenInput").
 terminal :: Terminal
 terminal =
   onHandles
-    { askHidden = \prompt -> writeIORef secretAsked True >> askHidden onHandles prompt,
-      forgetTyped = discardTyped
+    { askHidden = \prompt -> hideInput >> askHidden onHandles prompt,
+      askVisible = \prompt -> showInput >> askVisible onHandles prompt,
+      forgetTyped = forgetTypedAhead
     }
   where
     onHandles = terminalOn IO.stdin IO.stderr
@@ -133,8 +127,8 @@ terminal =
 -- inside a character, and decoded as UTF-8, whatever the locale: a
 -- passphrase with accents gives the same seed in every terminal, and bytes
 -- that are not UTF-8 are refused rather than read as another passphrase.
--- It forgets nothing typed ahead: only the terminal of the user does
--- ('terminal').
+-- It forgets nothing typed ahead, and it hides one line at a time: only
+-- the terminal of the user does more ('terminal').
 terminalOn :: IO.Handle -> IO.Handle -> Terminal
 terminalOn input output =
   Terminal
@@ -176,30 +170,6 @@ terminalOn input output =
     decoded = either (const $ Left notUtf8) Right . decodeUtf8'
     -- A line typed on Windows, or pasted from there, ends with a return
     stripReturn line = fromMaybe line (BS.stripSuffix "\r" line)
-
--- | Whether hw asked for a secret on the terminal of the user. The
--- terminal is the one of the process, and so is this note of it: nothing
--- else in hw is kept so.
-secretAsked :: IORef Bool
-secretAsked = unsafePerformIO (newIORef False)
-{-# NOINLINE secretAsked #-}
-
--- | Forget what was typed ahead on the terminal of the user, when hw asked
--- for a secret there: hw runs this as it ends, whether it failed or not.
--- A command that asked for no secret leaves what was typed ahead to the
--- shell, as a user who types the next command while hw works expects.
-forgetTypedSecrets :: IO ()
-forgetTypedSecrets = do
-  asked <- readIORef secretAsked
-  when asked discardTyped
-
--- | Discard the input that the terminal of the user holds and that
--- nothing has read yet. An input that is no terminal is left alone: a
--- pipe holds what a script wrote for hw.
-discardTyped :: IO ()
-discardTyped = do
-  onTerminal <- queryTerminal stdInput
-  when onTerminal $ discardData stdInput InputQueue
 
 -- | A line typed without echo; the end of the input cancels the command
 hidden :: (MonadIO m) => Terminal -> String -> ExceptT String m Text

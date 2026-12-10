@@ -1023,6 +1023,40 @@ typedKeysSpec =
     -- of 900: the user answers no, and the coin of 30000 alone pays 1920
     -- for 192 bytes. With the two small coins, 180 bytes each without their
     -- key, 31500 would pay 5520 for 552 bytes, and 25980 would remain.
+    -- The keys of the numbers 1 to 100, which hold nothing: 53 bytes a
+    -- line, 5300 bytes in all, more than the 4096 that a terminal holds
+    -- for a program. The terminal writes them as xterm does, 128 bytes at
+    -- a turn, and the user then presses Enter on an empty line. hw hid
+    -- one line at a time, and the terminal showed the keys that it took
+    -- in between two lines.
+    it "show no part of a key on the terminal when a list of a hundred is pasted" $
+      withChain oldKeyChain $ \home _ -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        let keys = numberedKeyWifs 100
+        run <-
+          hwAtKeyboardTyping
+            home
+            ["preparesweep", "--key-file", "-", "--sweep-to", textOf (externalAddr 0), "--fee-rate", "10"]
+            [(keysPrompt, InPieces 128 0 (encodeUtf8 (Text.unlines keys) <> "\n"))]
+        runErr run `shouldNotSatisfy` (`showsPartOf` keys)
+        -- hw read them all, and the keys hold nothing
+        runErr run `shouldSatisfy` Text.isInfixOf "100 private keys read."
+        run `shouldSatisfy` printed "There are no coins to sweep in those addresses"
+
+    it "show no part of a key on the terminal when the terminal writes a list of two hundred at once" $
+      withChain oldKeyChain $ \home _ -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        let keys = numberedKeyWifs 200
+        run <-
+          hwAtKeyboardTyping
+            home
+            ["preparesweep", "--key-file", "-", "--sweep-to", textOf (externalAddr 0), "--fee-rate", "10"]
+            [(keysPrompt, Keys (encodeUtf8 (Text.unlines keys) <> "\n"))]
+        runErr run `shouldNotSatisfy` (`showsPartOf` keys)
+        runErr run `shouldSatisfy` Text.isInfixOf "200 private keys read."
+
     it "leave no line pasted after them to answer the question about the dust coins" $
       withChain smallCoinsChain $ \home _ -> do
         newTestPortfolio home

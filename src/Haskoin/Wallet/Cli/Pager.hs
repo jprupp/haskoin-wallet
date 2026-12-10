@@ -60,6 +60,7 @@ import Data.Char (isDigit, isSpace)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Maybe (fromMaybe)
 import GHC.IO.Exception (IOErrorType (ResourceVanished))
+import Haskoin.Wallet.Cli.HiddenInput (showInput)
 import Haskoin.Wallet.Cli.Style (Output, Style, outputOf, putDocWithin, renderWithin)
 import Numeric.Natural (Natural)
 import Prettyprinter (Doc)
@@ -234,8 +235,13 @@ pipedThrough paged command shownOf width output action = do
 -- help shown as a failure, the stream is stderr, so the pager gets stderr
 -- as its stdout. The help would otherwise land in the file of
 -- hw preparetx > file, where stdout goes.
+--
+-- The pager reads the keys of the user. When hw hid the input of the
+-- terminal for a secret asked before, it shows it again first
+-- ("Haskoin.Wallet.Cli.HiddenInput").
 startPager :: Paged -> String -> Shown -> IO Running
 startPager paged command shown = do
+  showInput
   let stream = pagedOn paged
   environment <- securedFor paged <$> getEnvironment
   -- Only a tall table asks, and only less: --header depends on its

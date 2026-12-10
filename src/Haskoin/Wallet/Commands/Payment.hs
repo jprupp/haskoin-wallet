@@ -675,9 +675,9 @@ preparePayment cfg storeOn choice opts = do
   recipients <- namingContactLabel opts.recipients . withExceptT (onChosenNetwork cfg opts.network controlled net) . liftEither $ readPayments net unit opts.recipients
   liftEither $ checkPaidOnce net opts.repeatAddress recipients
   heightM <- lockTimeHeight opts.yes net
-  chosen <- chooseFeeRate cfg net (storeOn net) 1 opts.feeRate
-  confirmFeeRate opts.yes chosen
-  let feeByte = chosenRate chosen
+  rateChosen <- chooseFeeRate cfg net (storeOn net) 1 opts.feeRate
+  confirmFeeRate opts.yes rateChosen
+  let feeByte = chosenRate rateChosen
   -- The chosen coins it may not spend, with why, as a refusal lists them
   (control, left, heldM) <-
     if not controlled
@@ -870,9 +870,9 @@ prepareSendAll cfg storeOn choice opts = do
   when (controlled && isJust opts.dustCoins) $
     throwError "The coins chosen with --coin, --spend-from or --spend-from-tag are all sent: give --spend-dust or --leave-dust without them"
   heightM <- lockTimeHeight opts.yes net
-  chosen <- chooseFeeRate cfg net (storeOn net) 1 opts.feeRate
-  confirmFeeRate opts.yes chosen
-  let feeByte = chosenRate chosen
+  rateChosen <- chooseFeeRate cfg net (storeOn net) 1 opts.feeRate
+  confirmFeeRate opts.yes rateChosen
+  let feeByte = chosenRate rateChosen
   spendable <- spendableCoinsOpening opts.spendFromTags pool opts.minConf
   unspendable <- unspendableCoinsOpening opts.spendFromTags pool opts.minConf
   (sent, left) <-

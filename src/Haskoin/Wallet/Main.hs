@@ -35,7 +35,7 @@ import Haskoin.Wallet.Database.Backup (backupDatabase, migrationBackupDirectory)
 import Haskoin.Wallet.Cli.Command (addressCodeOf, coinsListedOf, csvFileOf, namesFirstStep, txShownOf, viewOf, wordsLayoutOf, wrapsLines)
 import Haskoin.Wallet.Cli.Parser (GlobalOptions (..), generalOptionsAlone, parserMain)
 import Haskoin.Wallet.Config.View (View (..))
-import Haskoin.Wallet.Cli.Prompt (forgetTypedSecrets)
+import Haskoin.Wallet.Cli.HiddenInput (forgetTypedSecrets)
 import Haskoin.Wallet.Cli.PrettyPrinter (prettyPrinter)
 import Haskoin.Wallet.Cli.PrettyPrinter.Listing (chunkOfSections, firstStepDoc, keptTagsDoc, sectionsPrinter, tableHead)
 import Haskoin.Wallet.Cli.PrettyPrinter.NextSteps (printNextSteps)
@@ -62,7 +62,7 @@ clientMain = endingOnSignals (runCommand `finally` forgetTypedSecrets)
 -- | Run hw so that a kill (SIGTERM) or the end of its terminal (SIGHUP)
 -- ends it as Ctrl-C does. GHC turns Ctrl-C alone into an exception, whose
 -- way out runs the steps that put things back: the echo of the terminal
--- after a secret ("Haskoin.Wallet.Cli.Prompt") and what was typed ahead
+-- after a secret ("Haskoin.Wallet.Cli.HiddenInput") and what was typed ahead
 -- of it. A kill at the question of the mnemonic left the terminal without
 -- echo, and the user then typed commands that did not show.
 --
@@ -89,7 +89,7 @@ instance Exception EndedBySignal where
   fromException = asyncExceptionFromException
 
 -- | What 'clientMain' runs before it forgets what was typed ahead of a
--- secret ("Haskoin.Wallet.Cli.Prompt"): hw ends through an exit from
+-- secret ("Haskoin.Wallet.Cli.HiddenInput"): hw ends through an exit from
 -- several places here, and each must pass there.
 runCommand :: IO ()
 runCommand = do

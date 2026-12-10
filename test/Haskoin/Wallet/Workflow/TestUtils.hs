@@ -175,6 +175,8 @@ module Haskoin.Wallet.Workflow.TestUtils
     wikiAddr,
     keyTokenFunding,
     otherKeyWif,
+    numberedKeyWifs,
+    showsPartOf,
     otherKeyAddr,
     oldCoin,
     oldKeyChain,
@@ -1243,6 +1245,23 @@ keyTokenFunding = holdingTokens 1 $ fundingTx 9 [(wikiAddr, 50000), (wikiAddr, 3
 -- the address of that key: a key of no coin of the chains of the old key
 otherKeyWif :: Text
 otherKeyWif = "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn"
+
+-- | The private keys of the numbers 1, 2, 3 and so on, as many as asked,
+-- in WIF on btc with compressed public keys: a long list to paste, of
+-- keys that hold nothing. Each is 52 characters. The first one is
+-- 'otherKeyWif'.
+numberedKeyWifs :: Int -> [Text]
+numberedKeyWifs count = [toWif btc (wrapSecKey True (numbered n)) | n <- [1 .. count]]
+  where
+    numbered n = fromMaybe (error "numberedKeyWifs") (secKey (BS.replicate 30 0 <> BS.pack [fromIntegral (n `div` 256), fromIntegral (n `mod` 256)]))
+
+-- | Whether a text shows a part of one of the secrets: 8 of its
+-- characters in a row. A terminal that echoes a part of a paste shows
+-- pieces of lines, and not whole lines.
+showsPartOf :: Text -> [Text] -> Bool
+showsPartOf shown secrets = or [part `Text.isInfixOf` shown | secret <- secrets, part <- parts secret]
+  where
+    parts secret = [Text.take 8 (Text.drop from secret) | from <- [0 .. Text.length secret - 8]]
 
 otherKeyAddr :: Address
 otherKeyAddr = testAddress "1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH"

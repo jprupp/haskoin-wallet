@@ -259,9 +259,9 @@ buildSweep cfg store choice opts keySource net poolM = do
   -- A store that is down stops the command here: before the fee rate,
   -- which a --fee-rate could give without it, and before the keys
   fromStore $ withExceptT (<> ". A sweep reads its coins from the server, and cannot be prepared without it") (checkHealth store)
-  chosen <- chooseFeeRate cfg net store 1 opts.feeRate
-  confirmFeeRate opts.yes chosen
-  let feeByte = chosenRate chosen
+  rateChosen <- chooseFeeRate cfg net store 1 opts.feeRate
+  confirmFeeRate opts.yes rateChosen
+  let feeByte = chosenRate rateChosen
   keys <- maybe (return []) (readSecKeys terminal net anyKeys) keySource
   found <- fetchSweepCoins net store poolM keys (typed <> listed) opts.coins (fst <$> sweepTo)
   -- The coins of --coin and of the keys tell their addresses only now.

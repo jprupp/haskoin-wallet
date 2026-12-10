@@ -37,6 +37,9 @@ module Haskoin.Wallet.HwTestUtils
     hwAtKeyboard,
     hwAtKeyboardOfRows,
     hwThenShell,
+    Typed (..),
+    hwAtKeyboardTyping,
+    hwThenShellTyping,
     whileHwWaitsAt,
     hwSignalledAt,
     centralEurope,
@@ -74,8 +77,10 @@ module Haskoin.Wallet.HwTestUtils
   )
 where
 
+import Control.Concurrent (threadDelay)
+import Control.Concurrent.Chan (newChan, readChan, writeChan)
 import Control.Exception (IOException, finally, try)
-import Control.Monad (filterM, forM_, join, unless, when)
+import Control.Monad (filterM, forM_, forever, join, unless, when)
 import Control.Monad.Except (ExceptT, runExceptT, throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import qualified Data.Aeson as Json
@@ -111,7 +116,7 @@ import System.Posix.IO (closeFd, dup, fdToHandle)
 import System.Posix.IO.ByteString (fdWrite)
 import System.Posix.Signals (Signal, sigKILL, signalProcess)
 import System.Posix.Terminal (TerminalMode (EnableEcho), getTerminalAttributes, openPseudoTerminal, terminalMode)
-import System.Posix.Types (ProcessID)
+import System.Posix.Types (Fd, ProcessID)
 import qualified System.Process as Process
 import System.Process.Typed (Process, ProcessConfig, byteStringInput, createPipe, getStderr, nullStream, proc, readProcess, readProcessStderr, readProcessStdout, runProcess_, setEnv, setStderr, setStdin, setStdout, setWorkingDir, unsafeProcessHandle, useHandleClose, useHandleOpen, waitExitCode, withProcessTerm)
 import System.Timeout (timeout)
@@ -403,19 +408,48 @@ hwAtKeyboardOfRows rows extra home args steps = do
 -- shows it, runs it as a command and keeps it in its history. A paste of
 -- several lines is typed ahead so: give it as the keys of one step.
 hwThenShell :: FilePath -> [String] -> [(Text, BS.ByteString)] -> IO (Run, Text)
-hwThenShell home args steps = do
+hwThenShell home args steps = hwThenShellTyping home args [(shown, Keys keys) | (shown, keys) <- steps]
+
+-- | What a step of a run at a keyboard puts on the terminal
+data Typed
+  = -- | Keys pressed, or a short paste: the terminal gets them at once
+    Keys BS.ByteString
+  | -- | A long paste, as the program of a terminal writes one: in pieces
+    -- of the bytes given, with a pause of the microseconds given after
+    -- each. xterm writes 128 bytes at a turn of its loop with no pause,
+    -- and a paste over ssh comes in pieces of 4095 bytes, some
+    -- milliseconds apart. The steps after it wait for the last piece.
+    InPieces Int Int BS.ByteString
+
+-- | Run hw at a keyboard as 'hwAtKeyboard' does, with a paste that comes
+-- in pieces among its steps
+hwAtKeyboardTyping :: FilePath -> [String] -> [(Text, Typed)] -> IO Run
+hwAtKeyboardTyping home args steps = do
+  binary <- hwBinary
+  atKeyboardTyping Nothing [] home binary args steps
+
+-- | 'hwThenShell', with a paste that comes in pieces among its steps
+hwThenShellTyping :: FilePath -> [String] -> [(Text, Typed)] -> IO (Run, Text)
+hwThenShellTyping home args steps = do
   binary <- hwBinary
   -- bash waits half a second for a line, and writes it after the answer
   let script = "\"$0\" \"$@\"; code=$?; IFS= read -r -t 0.5 line; printf '\\n" <> marker <> "%s' \"$line\"; exit $code"
       marker = "left on the terminal: "
-  run <- atKeyboard Nothing [] home "bash" ("-c" : script : binary : args) steps
+  run <- atKeyboardTyping Nothing [] home "bash" ("-c" : script : binary : args) steps
   let (out, left) = Text.breakOnEnd (Text.pack marker) (runOut run)
   return (run {runOut = fromMaybe out (Text.stripSuffix (Text.pack ("\n" <> marker)) out)}, left)
 
 -- | Run a program as a user at a keyboard has it, as 'hwAtKeyboard'
 -- tells, on a terminal of the rows given if any
 atKeyboard :: Maybe Int -> [(String, String)] -> FilePath -> FilePath -> [String] -> [(Text, BS.ByteString)] -> IO Run
-atKeyboard rowsM extra home program args steps = do
+atKeyboard rowsM extra home program args steps = atKeyboardTyping rowsM extra home program args [(shown, Keys keys) | (shown, keys) <- steps]
+
+-- | 'atKeyboard', with what each step puts on the terminal ('Typed'). A
+-- thread of its own writes it, one step after the other, while the
+-- screen is read: a terminal that echoes a long paste would otherwise
+-- wait for a reader, and the paste for the terminal.
+atKeyboardTyping :: Maybe Int -> [(String, String)] -> FilePath -> FilePath -> [String] -> [(Text, Typed)] -> IO Run
+atKeyboardTyping rowsM extra home program args steps = do
   (screenFd, terminalFd) <- openPseudoTerminal
   -- The keys go in through a descriptor of their own: a handle on a
   -- terminal cannot be read and written in turns
@@ -423,6 +457,7 @@ atKeyboard rowsM extra home program args steps = do
   screen <- fdToHandle screenFd
   terminal <- fdToHandle terminalFd
   ofRows rowsM terminal
+  toType <- newChan
   let process =
         setStdin (useHandleOpen terminal)
           . setStderr (useHandleClose terminal)
@@ -435,20 +470,38 @@ atKeyboard rowsM extra home program args steps = do
       pressing seen from pending = case pending of
         (marker, keys) : later
           | found marker (BS.drop from seen) -> do
-              _ <- fdWrite keyboard keys
+              writeChan toType keys
               pressing seen (BS.length seen) later
         _ -> do
           more <- try (BS.hGetSome screen 4096) :: IO (Either IOException BS.ByteString)
           case more of
             Right bytes | not (BS.null bytes) -> pressing (seen <> bytes) from pending
             _ -> return seen
-  done <- timeout 60000000 $ withAsync (pressing BS.empty 0 steps) $ \shown -> do
+      -- A terminal whose program has ended takes no more keys
+      typing = forever $ do
+        keys <- readChan toType
+        try (typeOn keyboard keys) :: IO (Either IOException ())
+  done <- timeout 60000000 $ withAsync typing $ \_ -> withAsync (pressing BS.empty 0 steps) $ \shown -> do
     (code, out) <- readProcessStdout process
     (,,) code out <$> wait shown
   closeFd keyboard
   case done of
     Nothing -> fail $ program <> " " <> unwords args <> " did not finish within a minute"
     Just (code, out, shown) -> return $ Run code (decodeUtf8 (BL.toStrict out)) (decodeUtf8 shown)
+
+-- | Put on a terminal, through the descriptor of its keyboard, what a
+-- step types
+typeOn :: Fd -> Typed -> IO ()
+typeOn keyboard typed = case typed of
+  Keys keys -> written keys
+  InPieces size pause bytes -> forM_ (pieces size bytes) $ \piece -> written piece >> threadDelay pause
+  where
+    written bytes = unless (BS.null bytes) $ do
+      count <- fdWrite keyboard bytes
+      written (BS.drop (fromIntegral count) bytes)
+    pieces size bytes
+      | BS.null bytes = []
+      | otherwise = BS.take size bytes : pieces size (BS.drop size bytes)
 
 -- | Run hw as 'hw' does, with its answer on a terminal, as a user reads it,
 -- and these variables added to its environment. 'runOut' is all the
@@ -553,10 +606,11 @@ withHwRunning process test =
 
 -- | Run hw in a home with its input and its error output on a terminal,
 -- as a user has it, and send it a signal once it shows the prompt given
--- there: how hw ended, and whether the terminal echoes what is typed
--- after it. A terminal echoes when it is opened. A prompt that does not
--- show within a minute fails the test.
-hwSignalledAt :: Signal -> FilePath -> [String] -> Text -> IO (ExitCode, Bool)
+-- there: how hw ended, whether the terminal echoed what is typed while
+-- hw waited at the prompt, and whether it does once hw has ended. A
+-- terminal echoes when it is opened. A prompt that does not show within a
+-- minute fails the test.
+hwSignalledAt :: Signal -> FilePath -> [String] -> Text -> IO (ExitCode, Bool, Bool)
 hwSignalledAt signal home args prompt = do
   binary <- hwBinary
   (screenFd, terminalFd) <- openPseudoTerminal
@@ -572,10 +626,11 @@ hwSignalledAt signal home args prompt = do
   done <- timeout 60000000 $ withHwRunning process $ \running -> do
     seen <- shownUpTo prompt screen
     unless (prompt `shownIn` seen) $ fail ("hw " <> unwords args <> " ended without asking, after: " <> show seen)
+    echoedAtPrompt <- terminalMode EnableEcho <$> getTerminalAttributes terminalFd
     mapM_ (signalProcess signal) =<< Process.getPid (unsafeProcessHandle running)
     code <- waitExitCode running
     echoes <- terminalMode EnableEcho <$> getTerminalAttributes terminalFd
-    return (code, echoes)
+    return (code, echoedAtPrompt, echoes)
   IO.hClose screen
   IO.hClose terminal
   maybe (fail $ "hw " <> unwords args <> " did not ask within a minute") return done

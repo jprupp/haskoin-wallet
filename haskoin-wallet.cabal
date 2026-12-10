@@ -84,6 +84,7 @@ library
       Haskoin.Wallet.CashTokens
       Haskoin.Wallet.Cli.Command
       Haskoin.Wallet.Cli.Completion
+      Haskoin.Wallet.Cli.HiddenInput
       Haskoin.Wallet.Cli.Layout
       Haskoin.Wallet.Cli.Listing
       Haskoin.Wallet.Cli.Pager

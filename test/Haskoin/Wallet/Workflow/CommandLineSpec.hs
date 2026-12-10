@@ -72,23 +72,42 @@ typedAheadSpec = do
         runExit run `shouldBe` ExitSuccess
         left `shouldBe` "hw addresses"
 
+  describe "A secret typed on the terminal" $ do
+    -- The words of the test mnemonic and of its passphrase, typed at
+    -- their two questions
+    it "is not shown: neither the mnemonic nor its passphrase" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        run <-
+          hwAtKeyboard
+            []
+            home
+            ["signmsg", "bip44/0/0", "hello"]
+            [ ("Mnemonic, or a share of a backup:", "snow senior nerve virus fabric now fringe clip marble interest analyst can\n"),
+              ("Passphrase, or nothing if the seed has none:", "correct horse battery staple\n")
+            ]
+        runExit run `shouldBe` ExitSuccess
+        runErr run `shouldNotSatisfy` Text.isInfixOf "snow"
+        runErr run `shouldNotSatisfy` Text.isInfixOf "correct"
+
   -- hw hides what is typed at the question of the mnemonic. A signal that
   -- ends it there must put the echo back, as Ctrl-C does, and hw then
-  -- ends by that signal.
+  -- ends by that signal. The second value is the echo at the question,
+  -- and the third the echo once hw has ended.
   describe "A signal that ends hw at the question of the mnemonic" $ do
     -- SIGTERM is 15: a shell shows 143
-    it "puts the echo of the terminal back when hw is killed" $
+    it "finds the echo of the terminal off, and puts it back, when hw is killed" $
       withHome $ \home -> do
         newTestPortfolio home
         hwSignalledAt sigTERM home ["signmsg", "bip44/0/0", "hello"] "Mnemonic, or a share of a backup:"
-          `shouldReturn` (ExitFailure (-15), True)
+          `shouldReturn` (ExitFailure (-15), False, True)
 
     -- A terminal that closes sends SIGHUP, 1
-    it "puts the echo of the terminal back when its terminal hangs up" $
+    it "finds the echo of the terminal off, and puts it back, when its terminal hangs up" $
       withHome $ \home -> do
         newTestPortfolio home
         hwSignalledAt sigHUP home ["signmsg", "bip44/0/0", "hello"] "Mnemonic, or a share of a backup:"
-          `shouldReturn` (ExitFailure (-1), True)
+          `shouldReturn` (ExitFailure (-1), False, True)
 
 commandLineSpec :: Spec
 commandLineSpec = do

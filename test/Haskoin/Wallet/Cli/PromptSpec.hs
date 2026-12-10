@@ -55,9 +55,20 @@ spec = do
 -- lines left untyped. The lines are typed ahead, as a paste has them: hw
 -- reads them one by one, and those it forgets are left to nobody.
 answering :: [Text] -> (Terminal -> ExceptT String IO a) -> IO (Either String a, [String], [Text])
-answering lines' question = do
+answering lines' question = (\(answer, shown, left, _) -> (answer, shown, left)) <$> scripted lines' question
+
+-- | The prompts of the questions that hw asked without echo, on a
+-- terminal that types the given lines: those of its secrets, and no other
+askedWithoutEcho :: [Text] -> (Terminal -> ExceptT String IO a) -> IO [String]
+askedWithoutEcho lines' question = (\(_, _, _, hidden) -> hidden) <$> scripted lines' question
+
+-- | The scripted terminal of 'answering': its three results, then the
+-- prompts of the questions asked without echo
+scripted :: [Text] -> (Terminal -> ExceptT String IO a) -> IO (Either String a, [String], [Text], [String])
+scripted lines' question = do
   left <- newIORef lines'
   shown <- newIORef []
+  hidden <- newIORef []
   let typed prompt = do
         modifyIORef shown (<> [prompt])
         rest <- readIORef left
@@ -66,14 +77,14 @@ answering lines' question = do
           line : more -> writeIORef left more >> return (Right line)
       term =
         Terminal
-          { askHidden = typed,
+          { askHidden = \prompt -> modifyIORef hidden (<> [prompt]) >> typed prompt,
             askVisible = typed,
             tell = \message -> modifyIORef shown (<> [message]),
             askToEnd = \_ -> return Nothing,
             forgetTyped = writeIORef left []
           }
   answer <- runExceptT (question term)
-  (,,) answer <$> readIORef shown <*> readIORef left
+  (,,,) answer <$> readIORef shown <*> readIORef left <*> readIORef hidden
 
 -- | The answer alone
 answerOf :: [Text] -> (Terminal -> ExceptT String IO a) -> IO (Either String a)
@@ -210,8 +221,11 @@ shownWordsSpec =
 mnemonicSpec :: Spec
 mnemonicSpec =
   describe "Asking for a mnemonic" $ do
-    it "reads it whole, without echo" $
+    it "reads it whole" $
       answering [testWords] askSeedWords `shouldReturn` (Right (MnemonicWords testWords), [mnemonicPrompt], [])
+
+    it "asks for it without echo, and for its passphrase too" $
+      askedWithoutEcho [testWords, testPassphrase] askSeedSecret `shouldReturn` [mnemonicPrompt, passphrasePrompt]
 
     it "tells what is wrong with it and asks again" $
       answering ["snow senior", testWords] askSeedWords
@@ -734,9 +748,12 @@ diceSpec = do
       readRolls "3, 1" `shouldBe` Left "The line has something else than faces from 1 to 6: none of its rolls were taken"
 
   describe "Asking for dice rolls" $ do
-    it "takes the rolls of a byte from one line, without echo" $
+    it "takes the rolls of a byte from one line" $
       answering ["6 6 6 1"] (`askDiceEntropy` 1)
         `shouldReturn` (Right (BS.pack [0x01]), diceIntro <> [rollsPrompt, "Enough rolls: the 8 bits are complete"], [])
+
+    it "asks for each line of rolls without echo" $
+      askedWithoutEcho ["6 6", "6 1"] (`askDiceEntropy` 1) `shouldReturn` [rollsPrompt, rollsPrompt]
 
     it "takes rolls from several lines, telling after each how many it took and about how many are left" $
       answering ["6 6", "6 1"] (`askDiceEntropy` 1)
@@ -958,6 +975,10 @@ questionSpec = do
     it "shows the question with the answers it takes, no being the one of an empty line" $ do
       (_, shown, _) <- answering ["y"] asking
       shown `shouldBe` ["Send this transaction? [y/N] "]
+
+    -- The answer is no secret: the user reads what was typed
+    it "is asked with echo" $
+      askedWithoutEcho ["y"] asking `shouldReturn` []
 
     it "is cancelled by the end of the input" $
       answerOf [] asking `shouldReturn` Left "Cancelled: the input ended before the answer"
