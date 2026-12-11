@@ -329,31 +329,34 @@ regtestUsable = do
 
 {- The pod -}
 
--- | The pod of the chains: Valkey, then a node and a store for each chain.
+-- | The pod of the chains: Valkey alone at first. The node and the store
+-- of each chain are containers that the first 'startAgain' of the pod
+-- starts, as it would start them again anyway: a pod that started them
+-- too would start each twice.
 --
 -- The data of the nodes and of the stores is in the folder of the pod,
 -- which is in memory and goes with the pod. The RPC port of each node and
 -- the port of each store are published on random ports of the loopback
 -- interface, so that several test runs share a computer: hw takes its
 -- store as a URL, and so do the tests the RPC of a node, so a socket would
--- not do. Valkey listens on a socket of the pod alone.
+-- not do. Valkey listens on a socket of the pod alone. Podman publishes
+-- the ports of a pod when it makes the pod, and podman-test takes them
+-- from the containers of the spec: the container of Valkey carries those
+-- of the nodes and of the stores.
 --
--- The pod is ready when the socket of Valkey takes connections. The nodes
--- and the stores are replaced at the start of each test ('startAgain'),
--- which waits for them. podman-test would wait for a published port with a
--- helper container of one more image, and the tests pull only the images of
--- their table.
+-- The pod is ready when the socket of Valkey takes connections.
+-- 'startAgain' waits for the nodes and the stores. podman-test would wait
+-- for a published port with a helper container of one more image, and the
+-- tests pull only the images of their table.
 regtestPodSpec :: PodSpec
 regtestPodSpec =
-  (pod "hw-regtest" containers)
+  (pod "hw-regtest" [valkeyContainer {endpoints = valkeyContainer.endpoints <> published}])
     { ready = [Accepts "redis"],
       readyWithin = 120
     }
   where
-    containers =
-      valkeyContainer
-        : [nodeContainer chain epoch [] | chain <- [Btc, Bch]]
-          <> [storeContainer chain defaultAge defaultAge | chain <- [Btc, Bch]]
+    published =
+      concat [(nodeContainer chain epoch []).endpoints <> (storeContainer chain defaultAge defaultAge).endpoints | chain <- [Btc, Bch]]
 
 -- | Valkey, the Redis of both stores, from its image and as its user, on
 -- the socket @redis@ of the pod, with nothing saved to disk. Each store

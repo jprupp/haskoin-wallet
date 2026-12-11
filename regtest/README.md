@@ -50,8 +50,9 @@ haskell-dev test Regtest
 on a computer pulls the five images, some hundreds of megabytes. Later runs
 find them.
 
-Each spec runs one Podman pod with the five containers, and every test
-starts from two empty chains. The pod is run by
+Each spec runs one Podman pod, which starts with Valkey alone; the first
+test starts the nodes and the stores, and every test starts from two empty
+chains. The pod is run by
 [podman-test](https://github.com/jprupp/podman-test), as the integration
 tests of haskoin-store run theirs. It pulls the images by digest, starts the
 containers, gives the ports of the nodes and of the stores ports of the
