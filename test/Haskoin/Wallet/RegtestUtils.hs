@@ -31,8 +31,9 @@
 -- makes is checked by a node, and a reorganisation is one a node made.
 --
 -- The tests are skipped, each marked pending with the reason, when Podman
--- cannot run containers here, when the pod does not start, or when
--- @HW_NO_REGTEST@ is set. The first run on a computer pulls the five images
+-- cannot run containers here, or when @HW_NO_REGTEST@ is set. When Podman
+-- runs containers and the pod does not start, each test fails, with the
+-- reason. The first run on a computer pulls the five images
 -- (some hundreds of megabytes); later runs find them.
 --
 -- A regtest chain has rules that cost a timeout each to find. They are in
@@ -56,6 +57,7 @@
 module Haskoin.Wallet.RegtestUtils
   ( -- * The chains
     Regtest,
+    NoChains (..),
     Chain (..),
     networkOf,
     withRegtest,
@@ -189,7 +191,7 @@ import System.Directory (createFileLink, removePathForcibly)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
 import System.FilePath (takeDirectory, (</>))
-import Test.Hspec (Expectation, pendingWith, shouldReturn)
+import Test.Hspec (Expectation, expectationFailure, pendingWith, shouldReturn)
 import Test.Podman (Address (..), ContainerSpec (..), Endpoint (..), Pod, PodError, PodSpec (..), Readiness (..), container, containerName, pod, podName, socketFolder, socketInside, withPod)
 import qualified Test.Podman as Podman
 import Test.Podman.Command (PodmanError, podmanStatus, podmanUsable)
@@ -243,18 +245,26 @@ data Regtest = Regtest
     regtestTouched :: IORef [Chain]
   }
 
+-- | Why a spec has no chains
+data NoChains
+  = -- | The regtests cannot run here: Podman cannot run containers, or
+    -- @HW_NO_REGTEST@ is set. Each test is pending, with the reason.
+    Skipped String
+  | -- | Podman can run containers, and the pod did not start. Each test
+    -- fails, with the reason: a run that skipped them would pass without
+    -- them.
+    NotStarted String
+
 -- | Run the tests of a spec with the chains, or with the reason there are
 -- none. One pod serves every test of the spec, and is removed when they
 -- end. Used with 'Test.Hspec.aroundAll'.
 --
--- A pod that does not start leaves the tests pending, with the reason, as
--- a Podman that cannot run containers does. A failure after the start is
--- not caught here.
-withRegtest :: (Either String Regtest -> IO ()) -> IO ()
+-- A failure after the start is not caught here.
+withRegtest :: (Either NoChains Regtest -> IO ()) -> IO ()
 withRegtest tests = do
   usable <- regtestUsable
   case usable of
-    Left why -> tests (Left why)
+    Left why -> tests (Left (Skipped why))
     Right () -> do
       started <- newIORef False
       let onPod running = writeIORef started True >> regtestOf running >>= tests . Right
@@ -263,16 +273,18 @@ withRegtest tests = do
             ran <- readIORef started
             if ran
               then throwIO failure
-              else tests (Left ("The regtest pod did not start: " <> show failure))
+              else tests (Left (NotStarted ("The regtest pod did not start, on a machine where Podman runs containers: " <> show failure)))
       withPod regtestPodSpec onPod
         `catches` [ Handler (\failure -> notStarted (failure :: PodError)),
                     Handler (\failure -> notStarted (failure :: PodmanError))
                   ]
 
 -- | Run one test on two empty chains, with the clock of both nodes at its
--- start, or mark the test pending with the reason there are no chains
-onChains :: (Regtest -> IO ()) -> Either String Regtest -> Expectation
-onChains _ (Left why) = pendingWith why
+-- start, or mark the test pending or failed with the reason there are no
+-- chains ('NoChains')
+onChains :: (Regtest -> IO ()) -> Either NoChains Regtest -> Expectation
+onChains _ (Left (Skipped why)) = pendingWith why
+onChains _ (Left (NotStarted why)) = expectationFailure why
 onChains test (Right chains) = startAgain chains >> test chains
 
 -- | Start both chains again from their first block, with the clock of

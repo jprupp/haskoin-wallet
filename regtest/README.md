@@ -63,8 +63,11 @@ an address of its own, which the tests give `hw` with `host-btcreg` and
 The tests are skipped, each marked pending with the reason, when:
 
 - podman is missing, or cannot run a container here;
-- the pod does not start, or Valkey does not answer within two minutes;
 - `HW_NO_REGTEST` or `PODMAN_TEST_SKIP` is set.
+
+When podman runs containers and the pod does not start, or Valkey does not
+answer within two minutes, each test of the spec fails with the reason: a
+run that left them pending would pass without them.
 
 | Variable | What it sets |
 |---|---|

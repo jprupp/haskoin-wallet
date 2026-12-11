@@ -47,8 +47,9 @@ are in the working notes of `CLAUDE.md`.
   run left: `podman pod ps --filter label=podman-test.run`, then `podman pod rm`.
 - Regtests all fail with "The store of btc is not in step with its node": the
   store did not start, as with an option its version dropped (`regtest/README.md`).
-- A whole run ends with code 1, no failure and 7, 8 or 110 pending: regtest
-  pods did not start. Run the named group with `--match`, or `Regtest --jobs 4`.
+- Regtests fail with "The regtest pod did not start, on a machine where Podman
+  runs containers" (`NoChains`, `onChains`): run the named group with `--match`,
+  or `Regtest --jobs 4`. Only no Podman or `HW_NO_REGTEST` leaves them pending.
 - `startAgain` starts again only a chain marked changed (`touch`): by `rpc`
   not in `readOnly`, a container replaced, stopped or started, an `hw` run
   naming its network (`hwRunsFile`), or a non-empty node mempool. A new helper
