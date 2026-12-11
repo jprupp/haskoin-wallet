@@ -105,7 +105,7 @@ own commands. No script runs in a container. The helpers are in
 
 | To | The helpers do |
 |---|---|
-| start from empty chains | remove the nodes and the stores, empty Valkey with `valkey-cli FLUSHALL`, delete their folders, and run them again |
+| start from empty chains | for each chain that may have changed since it started (`startAgain`): remove its node and its store, delete its keys `hs3:NET:*` in Valkey with `valkey-cli`, delete their folders, and run them again |
 | stop or start a store | `podman stop` and `podman start` of its container |
 | start a node or a store with other options | run a new container of the same image in its place |
 | make a node forget its mempool | stop it, delete its `mempool.dat`, start it again |

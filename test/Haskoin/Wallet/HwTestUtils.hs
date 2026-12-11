@@ -15,6 +15,7 @@ module Haskoin.Wallet.HwTestUtils
     unwrappedParagraphs,
     withHome,
     withHomeOnStoreOf,
+    hwRunsFile,
     withNewHome,
     configOf,
     setDefaultNetwork,
@@ -318,6 +319,23 @@ hwBinary = do
     binary : _ -> return binary
     [] -> fail $ "The hw binary of this build is not next to the tests: " <> show candidates
 
+-- | The hw binary of this build ('hwBinary'), for a run in a home with
+-- these arguments. A home with a file 'hwRunsFile' gets the arguments as
+-- one line of it, which 'read' takes back: the regtests read it to start
+-- again a chain that a run of hw may have changed
+-- ('Haskoin.Wallet.RegtestUtils.startAgain').
+hwRunIn :: FilePath -> [String] -> IO FilePath
+hwRunIn home args = do
+  let runs = home </> hwRunsFile
+  noted <- doesFileExist runs
+  when noted $ appendFile runs (show args <> "\n")
+  hwBinary
+
+-- | The file of a home that 'hwRunIn' writes the arguments of each run of
+-- hw to, when the home has it
+hwRunsFile :: FilePath
+hwRunsFile = "hw-runs"
+
 -- | Run hw in a home, with the given arguments and the given lines typed
 -- on its input, which then ends. Nothing but HOME is in its environment:
 -- no locale, as cron jobs and containers run it. A run longer than a
@@ -329,7 +347,7 @@ hw = hwWithEnv []
 -- TZ, for instance, to show the times on a clock the test knows
 hwWithEnv :: [(String, String)] -> FilePath -> [String] -> [Text] -> IO Run
 hwWithEnv extra home args typed = do
-  binary <- hwBinary
+  binary <- hwRunIn home args
   let process =
         setStdin (byteStringInput (BL.fromStrict (encodeUtf8 (Text.unlines typed))))
           . setEnv (("HOME", home) : extra)
@@ -362,7 +380,7 @@ ofRows rowsM terminal =
 -- | Run hw with its error output on a terminal, of the rows given if any
 hwOnTerminalSized :: Maybe Int -> [(String, String)] -> FilePath -> [String] -> [Text] -> IO Run
 hwOnTerminalSized rowsM extra home args typed = do
-  binary <- hwBinary
+  binary <- hwRunIn home args
   (screenFd, terminalFd) <- openPseudoTerminal
   screen <- fdToHandle screenFd
   terminal <- fdToHandle terminalFd
@@ -394,14 +412,14 @@ hwOnTerminalSized rowsM extra home args typed = do
 -- end, or the minute runs out.
 hwAtKeyboard :: [(String, String)] -> FilePath -> [String] -> [(Text, BS.ByteString)] -> IO Run
 hwAtKeyboard extra home args steps = do
-  binary <- hwBinary
+  binary <- hwRunIn home args
   atKeyboard Nothing extra home binary args steps
 
 -- | Run hw as 'hwAtKeyboard' does, on a terminal of the rows given and
 -- of 80 columns: hw then knows how tall the screen is
 hwAtKeyboardOfRows :: Int -> [(String, String)] -> FilePath -> [String] -> [(Text, BS.ByteString)] -> IO Run
 hwAtKeyboardOfRows rows extra home args steps = do
-  binary <- hwBinary
+  binary <- hwRunIn home args
   atKeyboard (Just rows) extra home binary args steps
 
 -- | Run hw at a keyboard as 'hwAtKeyboard' does, from a shell that reads
@@ -436,13 +454,13 @@ data Typed
 -- in pieces among its steps
 hwAtKeyboardTyping :: FilePath -> [String] -> [(Text, Typed)] -> IO Run
 hwAtKeyboardTyping home args steps = do
-  binary <- hwBinary
+  binary <- hwRunIn home args
   atKeyboardTyping Nothing [] home binary args steps
 
 -- | 'hwThenShell', with a paste that comes in pieces among its steps
 hwThenShellTyping :: FilePath -> [String] -> [(Text, Typed)] -> IO (Run, Text)
 hwThenShellTyping home args steps = do
-  binary <- hwBinary
+  binary <- hwRunIn home args
   -- bash waits half a second for a line, and writes it after the answer
   let script = "\"$0\" \"$@\"; code=$?; IFS= read -r -t 0.5 line; printf '\\n" <> marker <> "%s' \"$line\"; exit $code"
       marker = "left on the terminal: "
@@ -582,7 +600,7 @@ hwOnScreenTyped = hwOnScreenSized Nothing
 -- (the program stty sets them), and the lines given on its standard input
 hwOnScreenSized :: Maybe Int -> [(String, String)] -> FilePath -> [String] -> [Text] -> IO Run
 hwOnScreenSized columnsM extra home args typed = do
-  binary <- hwBinary
+  binary <- hwRunIn home args
   (screenFd, terminalFd) <- openPseudoTerminal
   screen <- fdToHandle screenFd
   terminal <- fdToHandle terminalFd
@@ -620,7 +638,7 @@ shownOn screen = go BS.empty
 -- minute fails the test.
 whileHwWaitsAt :: FilePath -> [String] -> Text -> (ProcessID -> IO a) -> IO a
 whileHwWaitsAt home args prompt look = do
-  binary <- hwBinary
+  binary <- hwRunIn home args
   let process =
         setStdin createPipe
           . setStdout nullStream
@@ -665,7 +683,7 @@ withHwRunning process test =
 -- minute fails the test.
 hwSignalledAt :: Signal -> FilePath -> [String] -> Text -> IO (ExitCode, Bool, Bool)
 hwSignalledAt signal home args prompt = do
-  binary <- hwBinary
+  binary <- hwRunIn home args
   (screenFd, terminalFd) <- openPseudoTerminal
   screen <- fdToHandle screenFd
   terminal <- fdToHandle terminalFd

@@ -49,6 +49,10 @@ are in the working notes of `CLAUDE.md`.
   store did not start, as with an option its version dropped (`regtest/README.md`).
 - A whole run ends with code 1, no failure and 7, 8 or 110 pending: regtest
   pods did not start. Run the named group with `--match`, or `Regtest --jobs 4`.
+- `startAgain` starts again only a chain marked changed (`touch`): by `rpc`
+  not in `readOnly`, a container replaced, stopped or started, an `hw` run
+  naming its network (`hwRunsFile`), or a non-empty node mempool. A new helper
+  that changes a chain another way must `touch` it, or the next test inherits it.
 - The images are pinned by digest in `regtest/images`, read by `RegtestImages.hs`.
   Why a run left the regtests pending: `regtest/README.md` › Run the tests.
 - A store that starts answers `/health` with a check of type `preparation`

@@ -154,17 +154,18 @@ where
 
 import Control.Concurrent (threadDelay)
 import Control.Exception (Exception, Handler (..), SomeException, catches, throwIO, try)
-import Control.Monad (forM_, unless, void, when)
+import Control.Monad (filterM, forM_, unless, void, when)
 import qualified Data.Aeson as Json
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
 import Data.Char (isSpace)
 import Data.Foldable (toList)
-import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.List (dropWhileEnd, isPrefixOf, sort)
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
+import Data.List (dropWhileEnd, isPrefixOf, sort, stripPrefix)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8)
+import qualified Data.Text.IO as Text
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Word (Word64)
 import Haskoin (Network (..), OutPoint (..), txHashToHex)
@@ -172,7 +173,7 @@ import Haskoin.Wallet.Cli.Response (Group (..), Response (..))
 import Haskoin.Wallet.Database.Coin (CoinLock)
 import Haskoin.Wallet.Database.Portfolio (Place (..))
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), ListedTx (..), PendingStatus (..), TxInfo (..), TxStatus (..), TxSummary (..), TxType, pendingShownHash, pendingSigned)
-import Haskoin.Wallet.HwTestUtils (awayOnce, hwJson, setConfigKey, setDefaultNetwork, setShownNetworks, useStoreOf, withHome)
+import Haskoin.Wallet.HwTestUtils (awayOnce, hwJson, hwRunsFile, setConfigKey, setDefaultNetwork, setShownNetworks, useStoreOf, withHome)
 import Haskoin.Wallet.Keys (MnemonicPass)
 import Haskoin.Wallet.RegtestImages (publishedImage)
 import Haskoin.Wallet.Sync (SyncRes (..))
@@ -183,7 +184,7 @@ import Network.HTTP.Types (hContentType, statusCode, statusIsSuccessful)
 import qualified Network.Wai as Wai
 import Network.Wai.Handler.Warp (testWithApplication)
 import Numeric.Natural (Natural)
-import System.Directory (removePathForcibly)
+import System.Directory (createFileLink, removePathForcibly)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
 import System.FilePath (takeDirectory, (</>))
@@ -194,6 +195,7 @@ import Test.Podman.Command (PodmanError, podmanStatus, podmanUsable)
 import Test.Podman.Image (ensureImage)
 import Test.Podman.Run (runLabel, runName)
 import qualified Toml
+import UnliftIO.Async (mapConcurrently_)
 
 {- The chains -}
 
@@ -230,7 +232,14 @@ data Regtest = Regtest
     regtestManager :: Manager,
     -- | The time the clock of each node is set to, to start the node again
     -- at that time
-    regtestClock :: IORef [(Chain, Integer)]
+    regtestClock :: IORef [(Chain, Integer)],
+    -- | The reference of each image already ensured, by its name, so that
+    -- a container starts without asking Podman about its image again
+    regtestImages :: IORef [(String, String)],
+    -- | The chains that may have changed since they last started again:
+    -- 'startAgain' starts only these again, as one that nothing touched is
+    -- as it was when it started
+    regtestTouched :: IORef [Chain]
   }
 
 -- | Run the tests of a spec with the chains, or with the reason there are
@@ -269,23 +278,45 @@ onChains test (Right chains) = startAgain chains >> test chains
 -- both nodes at its start. Every test begins with this. A test also calls
 -- it to put a new chain under a wallet that has a history.
 --
--- The stores and the nodes go, with their data, and Valkey is emptied of
--- what the stores kept there. Then the nodes start, each with an empty
--- wallet, then the stores, and this waits until each store is in step with
--- its node.
+-- A chain that nothing changed since it last started is as it was then,
+-- and stays: starting it again takes seconds, and most tests use one
+-- chain. A chain counts as changed ('touch') after a call of its node
+-- that is not 'readOnly', a container of it replaced, stopped or started,
+-- a run of hw that named its network ('chainsOfHwRuns'), or with a
+-- transaction in the mempool of its node, which hw may have sent.
+--
+-- The store and the node of each changed chain go, with their data, and
+-- Valkey is emptied of the keys of that store. Then both chains start at
+-- once: the node, with an empty wallet, then the store, and this waits
+-- until the store is in step with its node.
 startAgain :: Regtest -> IO ()
 startAgain chains = do
-  forM_ [Btc, Bch] $ \chain -> removeContainer chains (storeName chain)
-  forM_ [Btc, Bch] $ \chain -> removeContainer chains (nodeName chain)
-  void $ inContainer chains "valkey" ["valkey-cli", "-s", socketInside "redis", "FLUSHALL"]
-  forM_ [Btc, Bch] $ \chain -> do
-    removePathForcibly (regtestFolder chains </> nodeFolder chain)
-    removePathForcibly (regtestFolder chains </> storeFolder chain)
-  writeIORef (regtestClock chains) [(Btc, epoch), (Bch, epoch)]
-  forM_ [Btc, Bch] $ \chain -> replace chains (nodeContainer chain epoch [])
-  forM_ [Btc, Bch] $ \chain -> nodeStarted chains chain
-  forM_ [Btc, Bch] $ \chain -> replace chains (storeContainer chain defaultAge defaultAge)
-  forM_ [Btc, Bch] $ \chain -> waitSynced chains chain
+  mapM_ (touch chains) =<< chainsOfHwRuns chains
+  touched <- readIORef (regtestTouched chains)
+  -- hw changes a chain only by sending a transaction through its store,
+  -- which hands it to its node: a sending on a chain that nothing marked
+  -- left the transaction in the mempool of the node
+  holding <- filterM (fmap (not . null) . mempoolOf chains) (filter (`notElem` touched) [Btc, Bch])
+  let again = filter (`elem` (touched <> holding)) [Btc, Bch]
+  unless (null again) $ do
+    void . podmanChecked $
+      ["rm", "--force", "--ignore", "--time", "0"] <> [containerName (regtestPod chains) (name chain) | chain <- again, name <- [storeName, nodeName]]
+    -- Each store keeps its keys in Valkey under the name of its network
+    forM_ again $ \chain -> void $ inContainer chains "valkey" (forget chain)
+    forM_ again $ \chain -> do
+      removePathForcibly (regtestFolder chains </> nodeFolder chain)
+      removePathForcibly (regtestFolder chains </> storeFolder chain)
+    times <- readIORef (regtestClock chains)
+    writeIORef (regtestClock chains) ([(chain, epoch) | chain <- again] <> filter ((`notElem` again) . fst) times)
+    mapConcurrently_ fresh again
+    writeIORef (regtestTouched chains) []
+  where
+    fresh chain = do
+      runContainer chains (nodeContainer chain epoch [])
+      nodeStarted chains chain
+      runContainer chains (storeContainer chain defaultAge defaultAge)
+      waitSynced chains chain
+    forget chain = ["valkey-cli", "-s", socketInside "redis", "EVAL", "for _, k in ipairs(redis.call('KEYS', ARGV[1])) do redis.call('DEL', k) end", "0", "hs3:" <> networkOf chain <> ":*"]
 
 -- | Whether the regtests can run here, or why not: a variable set to skip
 -- them, or a Podman that cannot run containers
@@ -486,6 +517,9 @@ regtestOf running = do
   cashStore <- urlOf (storeEndpoint Bch)
   manager <- newManager defaultManagerSettings {managerIdleConnectionCount = 0}
   clock <- newIORef []
+  images <- newIORef []
+  touched <- newIORef [Btc, Bch]
+  writeFile (folder </> hwRunsFile) ""
   return
     Regtest
       { regtestPod = running,
@@ -493,7 +527,9 @@ regtestOf running = do
         regtestStore = \chain -> if chain == Btc then coreStore else cashStore,
         regtestRpc = \chain -> if chain == Btc then core else cash,
         regtestManager = manager,
-        regtestClock = clock
+        regtestClock = clock,
+        regtestImages = images,
+        regtestTouched = touched
       }
   where
     urlOf endpoint = case Podman.address running endpoint of
@@ -507,8 +543,15 @@ regtestOf running = do
 -- removes it with the pod, and the folder of the pod.
 replace :: Regtest -> ContainerSpec -> IO ()
 replace chains spec = do
+  touchContainer chains spec.name
   removeContainer chains spec.name
-  ref <- ensureImage spec.image
+  runContainer chains spec
+
+-- | Start a container of the spec in the pod, where no container of that
+-- name is
+runContainer :: Regtest -> ContainerSpec -> IO ()
+runContainer chains spec = do
+  ref <- imageOf chains spec
   void . podmanChecked $
     [ "run",
       "--detach",
@@ -528,6 +571,46 @@ replace chains spec = do
       <> [ref]
       <> spec.command
 
+-- | The reference of the image of a container, ensured once for the pod
+imageOf :: Regtest -> ContainerSpec -> IO String
+imageOf chains spec = do
+  let key = show spec.image
+  known <- lookup key <$> readIORef (regtestImages chains)
+  case known of
+    Just ref -> return ref
+    Nothing -> do
+      ref <- ensureImage spec.image
+      modifyIORef' (regtestImages chains) ((key, ref) :)
+      return ref
+
+-- | Note that a chain may have changed, so that 'startAgain' starts it again
+touch :: Regtest -> Chain -> IO ()
+touch chains chain = modifyIORef' (regtestTouched chains) (chain :)
+
+-- | The chains that the runs of hw since the last call named with
+-- @--network@, from the file of the pod that every home of 'withHomeOn'
+-- links to ('hwRunsFile'), which this empties. A run that names no network
+-- is on the default one, or on all of them for sync: what it may have
+-- changed, 'startAgain' finds in the mempools of the nodes.
+chainsOfHwRuns :: Regtest -> IO [Chain]
+chainsOfHwRuns chains = do
+  let runs = regtestFolder chains </> hwRunsFile
+  noted <- lines . Text.unpack <$> Text.readFile runs
+  writeFile runs ""
+  return [chain | line <- noted, name <- named (read line), chain <- [Btc, Bch], networkOf chain == name]
+  where
+    named args =
+      [name | (flag, name) <- zip args (drop 1 args), flag `elem` ["--network", "-n"]]
+        <> [name | arg <- args, Just name <- [stripPrefix "--network=" arg]]
+
+-- | Note that the chains a container of the pod serves may have changed,
+-- by the name of the container: those of its node or of its store, or
+-- both for Valkey, which serves both stores
+touchContainer :: Regtest -> String -> IO ()
+touchContainer chains name = mapM_ (touch chains) (if null served then [Btc, Bch] else served)
+  where
+    served = [chain | chain <- [Btc, Bch], name `elem` [nodeName chain, storeName chain]]
+
 -- | Remove a container of the pod at once, if it is there
 removeContainer :: Regtest -> String -> IO ()
 removeContainer chains name = void $ podmanChecked ["rm", "--force", "--ignore", "--time", "0", containerName (regtestPod chains) name]
@@ -536,7 +619,7 @@ removeContainer chains name = void $ podmanChecked ["rm", "--force", "--ignore",
 -- wait until it has: a node writes its mempool to its folder, and a store
 -- closes its database. Half a minute at most, then it is killed.
 stopContainer :: Regtest -> String -> IO ()
-stopContainer chains name = void $ podmanChecked ["stop", "--time", "30", containerName (regtestPod chains) name]
+stopContainer chains name = touchContainer chains name >> void (podmanChecked ["stop", "--time", "30", containerName (regtestPod chains) name])
 
 -- | Run podman with the arguments, and give its exit code and what it
 -- printed. A call that has not ended after ten minutes is stuck, and
@@ -602,6 +685,7 @@ clockOf chains chain = do
 -- | Call a method of the node of a chain, which must succeed
 rpc :: Regtest -> Chain -> Text -> [Json.Value] -> IO Json.Value
 rpc chains chain name params = do
+  unless (name `elem` readOnly) $ touch chains chain
   request <- parseRequest (regtestRpc chains chain)
   let body = Json.object ["jsonrpc" Json..= ("1.0" :: Text), "id" Json..= ("test" :: Text), "method" Json..= name, "params" Json..= params]
       posted =
@@ -613,6 +697,10 @@ rpc chains chain name params = do
       | Just result <- field "result" answered, field "error" answered `elem` [Nothing, Just Json.Null] -> return result
       | Just failure <- field "error" answered -> ioError (userError (Text.unpack name <> " failed on the node of " <> chainName chain <> ": " <> show failure))
     _ -> ioError (userError ("The node of " <> chainName chain <> " gave no answer to " <> Text.unpack name))
+
+-- | The methods of a node that change nothing in it
+readOnly :: [Text]
+readOnly = ["getbestblockhash", "getblockchaininfo", "getblockcount", "getblockhash", "getmempoolentry", "getrawmempool", "getrawtransaction", "gettxout", "listunspent", "listwallets"]
 
 -- | A field of a JSON object
 field :: Text -> Json.Value -> Maybe Json.Value
@@ -1000,6 +1088,7 @@ stopService = stopContainer
 -- in step with its node
 startService :: Regtest -> Chain -> IO ()
 startService chains chain = do
+  touch chains chain
   void $ podmanChecked ["start", containerName (regtestPod chains) (storeName chain)]
   waitSynced chains chain
 
@@ -1051,6 +1140,8 @@ withWallet chains mnemonic test =
 withHomeOn :: Regtest -> (FilePath -> IO a) -> IO a
 withHomeOn chains test =
   withHome $ \home -> do
+    -- Each run of hw notes its arguments for 'startAgain'
+    createFileLink (regtestFolder chains </> hwRunsFile) (home </> hwRunsFile)
     useStoreOf [] home ""
     forM_ [Btc, Bch] $ \chain -> useStore home chain (storeOf chains chain)
     setShownNetworks home regtestNetworks
