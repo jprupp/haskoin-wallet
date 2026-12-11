@@ -77,8 +77,8 @@ import qualified Data.Set as Set
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import qualified Database.Persist as P
 import Data.Word (Word32)
+import qualified Database.Persist as P
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Config (Config)
@@ -90,16 +90,16 @@ import Haskoin.Wallet.Database.PendingTx (PendingTx (..), changeAddress, lookupP
 import Haskoin.Wallet.Database.Portfolio (poolPlace)
 import Haskoin.Wallet.Database.RawTx (lookupRawTx)
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), MyInputs (..), TxInfo (..), TxStatus (..), TxSummary (..), allPools, liveSummary, ownTransaction, storedTxInfo, txInfoBlockRefs, txInfoKey)
+import Haskoin.Wallet.Database.TxLabel (txLabel)
 import Haskoin.Wallet.Keys (AccountKind, PoolPath (..))
 import Haskoin.Wallet.Store (Store, fromStore, rawTransactions)
-import Haskoin.Wallet.Tx.Change (changeAmong)
 import Haskoin.Wallet.Tx.Building (BuiltTx (..), ChosenPayment (..), CoinControl (..), WalletCoins (..), assemblePayment, changeKindRule, choosePayment, recipientsPayFee)
+import Haskoin.Wallet.Tx.Change (changeAmong)
 import Haskoin.Wallet.Tx.CoinSelection (CoinSelection (..), FeePayer (..), Selection (..), coinInput)
-import Haskoin.Wallet.Database.TxLabel (txLabel)
 import Haskoin.Wallet.Tx.SendAll (sendAllFee)
 import Haskoin.Wallet.Tx.SignData
-import Haskoin.Wallet.Tx.Size (accountOutputKind, outputDustLimit, recipientOutputKind, signedTxSize, txSize)
 import Haskoin.Wallet.Tx.Signing (parseTxSignData)
+import Haskoin.Wallet.Tx.Size (accountOutputKind, outputDustLimit, recipientOutputKind, signedTxSize, txSize)
 import Haskoin.Wallet.Util (addrToString, liftMaybe, safeSubtract)
 import Numeric.Natural (Natural)
 import System.Random (StdGen)
@@ -305,7 +305,8 @@ spendingChildren store pool parents = go (sentId <$> parents) []
       fromPending <- forM pending $ \p -> do
         unless p.pendingTxOnline $
           throwError $
-            "The pending transaction " <> hex (nosigHash (txSignDataTx p.pendingTxData))
+            "The pending transaction "
+              <> hex (nosigHash (txSignDataTx p.pendingTxData))
               <> " spends the change of the transaction: send it, or delete it with deletetx, before replacing them"
         pendingSent p
       fromHistory <- forM history $ \(tid, summary) -> historySent store pool tid summary
@@ -329,7 +330,10 @@ refuseSpentElsewhere pool sents = do
     forM_ (listToMaybe spenders) $ \spender -> do
       place <- poolPlace other
       throwError $
-        "The transaction " <> hex spender <> " of " <> placeText place
+        "The transaction "
+          <> hex spender
+          <> " of "
+          <> placeText place
           <> " spends an output of the transaction, and would be removed with it: hw cannot replace it from this portfolio"
 
 {- The replacement -}
@@ -390,9 +394,9 @@ bumpPlan cfg pool sents = do
     liftEither $
       sequence
         [ (,,) s <$> addressOf out <*> pure (fromIntegral out.value)
-          | s <- sents,
-            (index, out) <- zip [0 ..] s.sentTx.outputs,
-            OutPoint (sentId s) index `Set.notMember` within
+        | s <- sents,
+          (index, out) <- zip [0 ..] s.sentTx.outputs,
+          OutPoint (sentId s) index `Set.notMember` within
         ]
   paths <- poolPaths pool [addr | (_, addr, _) <- paid]
   let changeOf :: Sent -> Maybe (Address, PoolPath)

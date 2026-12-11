@@ -180,7 +180,8 @@ keptTagsText = Text.unwords . keptTagsWords cs (tagText . shownTag)
 
 -- | A section of a listing, with rows and a cursor of its own kind, which
 -- the code that reads it does not see
-data Listing = forall cursor row.
+data Listing
+  = forall cursor row.
   Listing
   { -- | Where to start: after the row --after names, or at the first row
     listingStart :: Maybe cursor,

@@ -29,31 +29,31 @@ import Data.Time (UTCTime)
 import qualified Database.Persist as P
 import Haskoin
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Wallet.Config
+import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account (accountPool, getAccountById)
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Coin
-import Haskoin.Wallet.Testnet3 (btcTestnet3)
-import Haskoin.Wallet.Tx.CoinSelection (CoinSelection (..), FeePayer (..))
-import Haskoin.Wallet.Config
-import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.RawTx
 import Haskoin.Wallet.Database.Tag (setTagLocksCoins, tagAddress)
-import Haskoin.Wallet.Store
-import Haskoin.Wallet.Keys (AccountKind (..), keyAddress, legacyPath)
-import Haskoin.Wallet.ShortId (shortIdOf)
-import Haskoin.Wallet.TestUtils
-import Haskoin.Wallet.Tx.Building (ChangeTo (..), CoinControl (..), PreparedPayment (..), buildTxSignData)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Database.TxLabel (txLabel)
-import Haskoin.Wallet.Tx.SignData
+import Haskoin.Wallet.Keys (AccountKind (..), keyAddress, legacyPath)
+import Haskoin.Wallet.ShortId (shortIdOf)
+import Haskoin.Wallet.Store
+import Haskoin.Wallet.TestUtils
+import Haskoin.Wallet.Testnet3 (btcTestnet3)
+import Haskoin.Wallet.Tx.Building (ChangeTo (..), CoinControl (..), PreparedPayment (..), buildTxSignData)
+import Haskoin.Wallet.Tx.CoinSelection (CoinSelection (..), FeePayer (..))
 import Haskoin.Wallet.Tx.PsbtFile (FileAccount (..), psbtTxFile)
+import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Signing (signWalletTx, verifySignedTx)
+import Haskoin.Wallet.Util (liftMaybe)
 import Numeric.Natural (Natural)
 import System.Random (mkStdGen)
 import Test.Hspec
-import Haskoin.Wallet.Util (liftMaybe)
 
 spec :: Spec
 spec = do
@@ -1416,8 +1416,10 @@ conflictsSpec =
       conflictedInputs [] Set.empty spend `shouldBe` []
     it "name the other transactions that spend its coins, each once" $ do
       let twoCoins = spendingTx [(txHash funding, 0), (txHash funding, 1)] [(otherAddr 0, 19000)]
-          bothSpent = withSpender 1 (fakeTxHash 8, 1) $ withSpender 0 (fakeTxHash 8, 0) $
-            payoutTx (txHash funding) (Store.BlockRef 800000 1) [(externalAddr 0, 20000), (externalAddr 1, 10000)]
+          bothSpent =
+            withSpender 1 (fakeTxHash 8, 1) $
+              withSpender 0 (fakeTxHash 8, 0) $
+                payoutTx (txHash funding) (Store.BlockRef 800000 1) [(externalAddr 0, 20000), (externalAddr 1, 10000)]
       rivalSpenders [bothSpent] twoCoins `shouldBe` [fakeTxHash 8]
     it "name no rival while the coins are unspent, or spent by the transaction itself" $ do
       rivalSpenders [parent] spend `shouldBe` []

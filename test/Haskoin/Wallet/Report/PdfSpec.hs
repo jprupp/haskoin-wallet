@@ -63,8 +63,8 @@ tableStart file = case BS8.lines (snd (BS.breakSubstring "startxref\n" file)) of
 objectStarts :: BS.ByteString -> [Int]
 objectStarts file =
   [ read (BS8.unpack (BS.take 10 line))
-    | line <- BS8.lines (BS.drop (tableStart file) file),
-      " 00000 n " `BS.isSuffixOf` line
+  | line <- BS8.lines (BS.drop (tableStart file) file),
+    " 00000 n " `BS.isSuffixOf` line
   ]
 
 -- | For each stream of a file, whether the bytes that follow it, at the

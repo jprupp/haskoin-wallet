@@ -48,7 +48,7 @@ import Haskoin.Wallet.Keys
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Tx.PsbtFile (signedPsbt, signerChecks, txFilePsbt)
 import Haskoin.Wallet.Tx.SignData
-import Haskoin.Wallet.Tx.Signing (SpentCoin, outsideInputs, outsideUnsigned, labelledTxFile, labelsFromFile, parseOutsideTxSignData, parseTxSignData)
+import Haskoin.Wallet.Tx.Signing (SpentCoin, labelledTxFile, labelsFromFile, outsideInputs, outsideUnsigned, parseOutsideTxSignData, parseTxSignData)
 import qualified Haskoin.Wallet.Tx.Signing as Signing
 import Haskoin.Wallet.Util
 

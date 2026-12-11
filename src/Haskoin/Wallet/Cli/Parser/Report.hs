@@ -273,7 +273,8 @@ tells what you own.
           <$> fileArgument "The PDF file to write, such as balances.pdf. It must not exist yet."
           <*> ( flag' BalanceReport (long "balances" <> help "Write a balance statement: the balance of every portfolio and of every address that holds coins.")
                   <|> flag' AccountReport (long "transactions" <> help "Write an account statement: the transactions of every portfolio over a period, with the balance after each.")
-                  <|> PaymentReport <$> reportPaymentOption
+                  <|> PaymentReport
+                  <$> reportPaymentOption
               )
           <*> reportDayOption "date" "With --balances: the statement is for the end of this day, on the clock of this computer. The day must be over. Without it, the statement is for now."
           <*> reportDayOption "from" "With --transactions: the first day of the period, on the clock of this computer. Without it, the first day of the month of --to, or of the current month."

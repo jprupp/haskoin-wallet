@@ -28,17 +28,17 @@ import qualified Database.Persist as P
 import Database.Persist.Sql (toSqlKey)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.Database.Account
-import Haskoin.Wallet.Database.Address
+import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), testIdentity)
+import Haskoin.Wallet.Arbitrary (arbitraryAddressBalance, arbitraryDBAddress)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
+import Haskoin.Wallet.Database.Account
+import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), portfolioPool, portfolioRef)
 import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), PoolPath (..), foreignAddress, legacyPath, pathStep)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Numeric.Natural (Natural)
-import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), testIdentity)
-import Haskoin.Wallet.Arbitrary (arbitraryAddressBalance, arbitraryDBAddress)
 import Test.Hspec
 import Text.RawString.QQ (r)
 

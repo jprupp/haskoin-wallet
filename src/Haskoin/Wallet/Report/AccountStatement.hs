@@ -438,9 +438,9 @@ portfolioActivity zoneAt naming net seenBy openingBlock lastBlock history transa
       sortOn
         (\(height, _, _, _) -> height)
         [ (height, time, status, info)
-          | info <- reverse (listedTxInfo <$> transactions),
-            Just (height, time) <- [confirmedIn info],
-            OnChain status <- [txInfoStatus info]
+        | info <- reverse (listedTxInfo <$> transactions),
+          Just (height, time) <- [confirmedIn info],
+          OnChain status <- [txInfoStatus info]
         ]
     amountOf (_, _, _, info) = summaryAmount (txInfoSummary info)
     opening = sum [amountOf row | row@(height, _, _, _) <- confirmed, Just height <= openingBlock]
@@ -569,9 +569,9 @@ accountsValued valuation statement = do
 accountBlocksUnnamed :: AccountStatement -> [(Network, BlockHeight)]
 accountBlocksUnnamed statement =
   [ (activityNetwork asset, height)
-    | asset <- accountsAssets statement,
-      -- The two blocks are one when the period has no transaction
-      height <- nubOrd [blockNamedHeight block | Just block <- [activityOpeningBlock asset, activityLastBlock asset], blockNamedHash block == Nothing]
+  | asset <- accountsAssets statement,
+    -- The two blocks are one when the period has no transaction
+    height <- nubOrd [blockNamedHeight block | Just block <- [activityOpeningBlock asset, activityLastBlock asset], blockNamedHash block == Nothing]
   ]
 
 -- | The statement with the hashes given for the blocks it names, each
@@ -611,10 +611,10 @@ accountStatementReference prepared statement =
       <> concat
         [ [Text.unwords (account <> ["opening", shown (activityOpening activity)]) | isNothing (accountsSelection statement)]
             <> [Text.unwords (account <> [txHashToHex (lineTxid line), shown (lineAmount line)]) | line <- activityLines activity]
-          | asset <- accountsAssets statement,
-            activity <- activityPortfolios asset,
-            let ref = activityRef activity
-                account = [cs (activityNetwork asset).name, shown (refWallet ref), shown (refPortfolio ref)]
+        | asset <- accountsAssets statement,
+          activity <- activityPortfolios asset,
+          let ref = activityRef activity
+              account = [cs (activityNetwork asset).name, shown (refWallet ref), shown (refPortfolio ref)]
         ]
       <> valuationStated (accountsValuation statement)
   where
@@ -733,14 +733,14 @@ accountStatementReport prepared statement =
     -- transfer has no such row.
     transfersRow asset =
       [ Row BodyRow (plainCell "Transfers between portfolios" : [plainCell "" | whole] <> [plainCell (amount (negate moved)), plainCell (amount (negate moved)), plainCell ""])
-        | let moved = assetTransfers asset,
-          moved > 0
+      | let moved = assetTransfers asset,
+        moved > 0
       ]
     -- The columns of a summary, after its first one: the shares are
     -- their widths in points
     amountColumns =
       [ Column name 90 AlignRight
-        | name <- if whole then ["Opening balance", "Received", "Sent", "Closing balance"] else ["Received", "Sent", "Net amount"]
+      | name <- if whole then ["Opening balance", "Received", "Sent", "Closing balance"] else ["Received", "Sent", "Net amount"]
       ]
     -- The first column of a summary, which takes the width the amounts
     -- leave it
@@ -750,7 +750,7 @@ accountStatementReport prepared statement =
       Table
         (namedColumn "Asset" : amountColumns)
         [ Row BodyRow (remarkCell (assetTitle (activityNetwork asset)) (counted (assetTransactions asset) "transaction") : assetCells asset)
-          | asset <- assets
+        | asset <- assets
         ]
 
     -- The value of each closing balance at the price of its asset, and
@@ -769,8 +769,8 @@ accountStatementReport prepared statement =
                 plainCell (maybe "" priceText (priceOf valuation net)),
                 plainCell (maybe "" (\price -> valueText (valueAt price (assetClosing asset))) (priceOf valuation net))
               ]
-            | asset <- assets,
-              let net = activityNetwork asset
+          | asset <- assets,
+            let net = activityNetwork asset
           ]
             <> [Row TotalRow [plainCell "Total value", plainCell "", plainCell "", plainCell (valueText totalValue)]]
         )
@@ -784,7 +784,7 @@ accountStatementReport prepared statement =
           Table
             (namedColumn "Portfolio" : amountColumns)
             ( [ Row BodyRow (remarkCell (portfolioRefName naming (activityRef activity)) (portfolioRemark activity) : accountCells activity)
-                | activity <- activityPortfolios asset
+              | activity <- activityPortfolios asset
               ]
                 <> transfersRow asset
                 <> [Row TotalRow (plainCell ("Total " <> assetName net) : assetCells asset)]
@@ -825,8 +825,8 @@ accountStatementReport prepared statement =
                        ]
                 )
           ]
-          | activity <- activityPortfolios asset,
-            listed activity
+        | activity <- activityPortfolios asset,
+          listed activity
         ]
       where
         net = activityNetwork asset
@@ -883,7 +883,7 @@ accountStatementReport prepared statement =
                <> ". The value of a closing balance is the balance times the price of its asset, rounded to the nearest hundredth. The holder gave the prices."
                <> (if Text.null (valuationSource prices) then "" else " Their source: " <> valuationSource prices <> ".")
                <> " The prices are those of the end of the period, so the transactions and the opening balances are not valued."
-             | Just prices <- [valuation]
+           | Just prices <- [valuation]
            ]
         <> [ blockNote,
              "The reference is worked out from the statement period, the holder, "

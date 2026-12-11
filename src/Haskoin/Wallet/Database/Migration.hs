@@ -189,17 +189,17 @@ import Data.Maybe (listToMaybe)
 import Data.Text (Text)
 import Data.Time (getCurrentTime)
 import Data.Version (showVersion)
+import qualified Database.Persist as P
 import Database.Persist.Sql
   ( PersistValue (PersistInt64),
     rawSql,
     transactionUndo,
     unSingle,
   )
-import qualified Database.Persist as P
-import Haskoin.Wallet.Database.Backup (CopyStamp (..))
 -- The live tables. This module never imports a schema module by its
 -- version: see "Which schema to reference" in the header.
 import Haskoin.Wallet.Database
+import Haskoin.Wallet.Database.Backup (CopyStamp (..))
 import qualified Paths_haskoin_wallet as Paths
 import System.Directory (doesFileExist)
 import System.FilePath (takeBaseName, takeDirectory, takeExtension, (</>))

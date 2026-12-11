@@ -177,7 +177,7 @@ data BlockNamed = BlockNamed
 walletsOf :: [PortfolioHistory] -> [(Natural, Text, Int)]
 walletsOf histories =
   [ (index, description, length [() | history <- histories, refWallet (historyRef history) == index])
-    | (index, description) <- Map.toAscList (Map.fromList [(refWallet (historyRef history), historyWalletDescription history) | history <- histories])
+  | (index, description) <- Map.toAscList (Map.fromList [(refWallet (historyRef history), historyWalletDescription history) | history <- histories])
   ]
 
 -- | Every time a statement reads a day or a time of day from, in UTC:
@@ -189,9 +189,9 @@ statementTimes networks histories =
   nubOrd $
     [time | (_, Just synced) <- networks, Just time <- [syncedToTime synced]]
       <> [ time
-           | history <- histories,
-             (_, transactions) <- historyPools history,
-             Just (_, Just time) <- confirmedIn . listedTxInfo <$> transactions
+         | history <- histories,
+           (_, transactions) <- historyPools history,
+           Just (_, Just time) <- confirmedIn . listedTxInfo <$> transactions
          ]
 
 {- What a statement covers -}
@@ -323,10 +323,10 @@ unconfirmedLeftOut transactions = (length (nubOrd (fst <$> unconfirmed)), sum (s
   where
     unconfirmed =
       [ (chainTxid status, summaryAmount (txInfoSummary info))
-        | info <- listedTxInfo <$> transactions,
-          OnChain status <- [txInfoStatus info],
-          not (chainDead status),
-          Store.MemRef _ <- [chainBlock status]
+      | info <- listedTxInfo <$> transactions,
+        OnChain status <- [txInfoStatus info],
+        not (chainDead status),
+        Store.MemRef _ <- [chainBlock status]
       ]
 
 -- | The block the last sync reached, as a statement names it, with its
@@ -408,7 +408,7 @@ valuationStated valuation =
   concat
     [ ("currency " <> valuationCurrency prices)
         : [Text.unwords ["price", cs net.name, priceText price] | (net, price) <- valuationPrices prices]
-      | Just prices <- [valuation]
+    | Just prices <- [valuation]
     ]
 
 {- Naming things -}
@@ -518,7 +518,7 @@ coverageFacts scope naming wallets networks =
 valuationFacts :: Maybe Valuation -> [Fact]
 valuationFacts valuation =
   [ Fact "Valuation" (("In " <> valuationCurrency prices <> ", at the prices the holder gave") : ["Source of the prices: " <> valuationSource prices | not (Text.null (valuationSource prices))])
-    | Just prices <- [valuation]
+  | Just prices <- [valuation]
   ]
 
 -- | The fact that says how far each network was synced: the block its
@@ -526,9 +526,10 @@ valuationFacts valuation =
 syncFacts :: [(Network, Maybe BlockNamed)] -> [Fact]
 syncFacts networks = [Fact "Blockchain data" (syncedLine <$> networks)]
   where
-    syncedLine (net, synced) = assetName net <> ": " <> case synced of
-      Nothing -> "not synchronised"
-      Just block -> "synchronised to block " <> shown (blockNamedHeight block) <> maybe "" (\time -> ", dated " <> longTime time) (blockNamedTime block)
+    syncedLine (net, synced) =
+      assetName net <> ": " <> case synced of
+        Nothing -> "not synchronised"
+        Just block -> "synchronised to block " <> shown (blockNamedHeight block) <> maybe "" (\time -> ", dated " <> longTime time) (blockNamedTime block)
     shown = Text.pack . show
 
 -- | A block as the section Blockchain data names it, on two lines: its

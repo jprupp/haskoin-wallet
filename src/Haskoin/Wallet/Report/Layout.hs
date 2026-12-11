@@ -459,8 +459,8 @@ logoMarks = squares <> [textAt nameLeft kindBaseline Bold logoNameSize navy name
     rowTop row = lastRowTop - logoPitch * fromIntegral (length rows - 1 - row)
     squares =
       [ BoxMark (squaresLeft + logoPitch * fromIntegral column) (rowTop row) logoSquare logoSquare (if set then navy else hairline)
-        | (row, bits) <- zip [0 :: Int ..] rows,
-          (column, set) <- zip [0 :: Int ..] bits
+      | (row, bits) <- zip [0 :: Int ..] rows,
+        (column, set) <- zip [0 :: Int ..] bits
       ]
 
 -- | The foot of a page: a thin rule, a text on the left and one on the
@@ -663,7 +663,7 @@ titleLeading = 8.5
 columnTitleLines :: [Placed] -> [[Text]]
 columnTitleLines columns =
   [ wrapSpacedText Bold columnTitleSize titleSpacing (textRight placed - textLeft placed) (Text.toUpper (columnTitle (placedColumn placed)))
-    | placed <- columns
+  | placed <- columns
   ]
 
 -- | How high the titles of the columns are, with the rule below them:
@@ -688,7 +688,7 @@ placeColumnTitles columns layout = moveDown height (draw (titles <> [rule]) layo
     titles =
       concat
         [ [titleLine placed (lastBaseline - titleLeading * fromIntegral linesBelow) text | (linesBelow, text) <- zip [length titleLines - 1, length titleLines - 2 ..] titleLines]
-          | (placed, titleLines) <- zip columns (columnTitleLines columns)
+        | (placed, titleLines) <- zip columns (columnTitleLines columns)
         ]
     titleLine placed baseline text = case columnAlign (placedColumn placed) of
       AlignLeft -> TextMark (textLeft placed) baseline Bold columnTitleSize grey titleSpacing text
@@ -722,11 +722,11 @@ remarkLeading = 9.5
 rowLines :: [Placed] -> Row -> [CellLines]
 rowLines columns row =
   [ CellLines (wrapText (rowFont row) bodySize width (cellText cell)) (wrapText Regular remarkSize remarkWidth (cellRemark cell)) (cellRemarkRunsOn cell)
-    | (placed, cell) <- zip columns (rowCells row),
-      let width = textRight placed - textLeft placed
-          -- A remark that runs on has the width up to the right edge of
-          -- the table
-          remarkWidth = if cellRemarkRunsOn cell then contentRight - textLeft placed else width
+  | (placed, cell) <- zip columns (rowCells row),
+    let width = textRight placed - textLeft placed
+        -- A remark that runs on has the width up to the right edge of
+        -- the table
+        remarkWidth = if cellRemarkRunsOn cell then contentRight - textLeft placed else width
   ]
 
 -- | How high a row is: as high as its highest cell
@@ -774,7 +774,7 @@ placeTable table start = moveDown 8 (foldl' (flip placeRow) titled (zip rows (dr
             concat
               [ [cellLine placed (top + 12 + bodyLeading * line) (rowFont row) bodySize ink text | (line, text) <- zip [0 ..] textLines]
                   <> [remarkLine placed runsOn (remarkTop + remarkLeading * line) text | (line, text) <- zip [0 ..] remarkLines]
-                | (placed, CellLines textLines remarkLines runsOn) <- zip columns cellLines
+              | (placed, CellLines textLines remarkLines runsOn) <- zip columns cellLines
               ]
           rules = case rowKind row of
             BodyRow -> [RuleMark contentLeft contentRight (top + height) 0.4 hairline | next /= Just TotalRow]

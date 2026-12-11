@@ -13,7 +13,7 @@ module Haskoin.Wallet.Tx.FeeRates where
 import Control.Monad (when)
 import Control.Monad.Except (ExceptT, throwError)
 import Data.Aeson (FromJSON (..), ToJSON (..), object, withObject, (.:), (.=))
-import Data.List (intercalate, sortOn)
+import Data.List (intercalate, maximumBy, sortOn)
 import Data.Maybe (listToMaybe)
 import Data.Ord (comparing)
 import Data.Ratio ((%))
@@ -21,7 +21,6 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (UTCTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
-import Data.List (maximumBy)
 import Data.Word (Word32)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
@@ -173,7 +172,10 @@ feeRateAnswer lowest rates typed
           | level `elem` offered -> Right (levelRate rates level)
           | otherwise ->
               Left $
-                "The " <> levelString level <> " rate is " <> perByte (rateAt level rates)
+                "The "
+                  <> levelString level
+                  <> " rate is "
+                  <> perByte (rateAt level rates)
                   <> ", and the fee rate must be at least "
                   <> show lowest
         Left _ -> Left whatToType

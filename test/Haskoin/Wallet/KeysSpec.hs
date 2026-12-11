@@ -25,8 +25,8 @@ import Data.Text.Encoding (encodeUtf8)
 import Data.Text.Normalize (NormalizationMode (NFKD), normalize)
 import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret (..))
-import Haskoin.Wallet.Database.Address (genExtAddress, nextChangeAddress)
 import Haskoin.Wallet.Database (DB, DBAddress (..))
+import Haskoin.Wallet.Database.Address (genExtAddress, nextChangeAddress)
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
@@ -477,7 +477,6 @@ passphraseSpec =
       xPrvExport btc <$> masterKey (withPassphrase ("a" <> Text.replicate 31 "\x0301"))
         `shouldBe` Left "The passphrase has more than 30 combining characters in a row, such as accents: no real text has so many"
 
-
 {- Against other implementations of BIP39 -}
 
 -- | Three vectors of BIP39's Japanese test file, which BIP39 links to
@@ -843,8 +842,13 @@ sweepKeysSpec = do
     mistypedWif = "KwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98618"
     keyFile =
       "# The keys of the old wallet\n"
-        <> wikiKeyWif <> " first key\n"
+        <> wikiKeyWif
+        <> " first key\n"
         <> "\n"
         <> "  # indented comment\n"
-        <> miniKey <> "\n"
-        <> wikiKeyWifUncompressed <> " " <> wikiKeyHex <> " two keys on a line\n"
+        <> miniKey
+        <> "\n"
+        <> wikiKeyWifUncompressed
+        <> " "
+        <> wikiKeyHex
+        <> " two keys on a line\n"

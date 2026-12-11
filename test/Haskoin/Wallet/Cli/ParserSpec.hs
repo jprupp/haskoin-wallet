@@ -13,17 +13,17 @@ import Data.Maybe (isJust)
 import Data.Time (fromGregorian)
 import Haskoin (bch, bchTest4, btc, txHashToHex)
 import Haskoin.Wallet.Cli.Listing (ListingOrder (..), Paging (..))
-import Haskoin.Wallet.Database.Tag (TagFilter (..), TxTagFilter (..), noTxTagFilter)
 import Haskoin.Wallet.Cli.Parser
   ( BumpFee (..),
     ChangeBack (..),
     CheckMnemonic (..),
     Command (..),
-    DustCoins (..),
     Described (..),
+    DustCoins (..),
     Label (..),
     Labelled (..),
     ListingOutput (..),
+    MessageSource (..),
     MnemonicSheetOptions (..),
     NewPortfolio (..),
     PrepareSendAll (..),
@@ -35,18 +35,17 @@ import Haskoin.Wallet.Cli.Parser
     ReportKind (..),
     ReportOptions (..),
     Shown (..),
-    MessageSource (..),
     SignMsg (..),
     SignedMessageSource (..),
-    VerifyMsg (..),
     Signing (..),
     TagOptions (..),
-    Untag (..),
     Target (..),
-    program,
-    readCoinRef,
+    Untag (..),
+    VerifyMsg (..),
     indexedName,
     labelledShapeOf,
+    program,
+    readCoinRef,
     readDescribed,
     readLabelled,
     readShown,
@@ -56,18 +55,19 @@ import Haskoin.Wallet.Cli.Parser.Args (Args (..), CommandGroup (..), CommandSpec
 import Haskoin.Wallet.Cli.Parser.Completion (completionParts, escapedForBash, keptByBash, quoteLeftOpen, quotedForBash, tildeKeptAsTyped)
 import Haskoin.Wallet.Cli.Parser.Help (mentionedCommands, usageParts)
 import Haskoin.Wallet.Cli.Parser.Run (Request (..), commandNamed, pagerOff, requestOf)
-import Haskoin.Wallet.WalletFile (ImportScope (..))
-import Haskoin.Wallet.Report.Price (Price (..))
 import Haskoin.Wallet.Cli.Style (renderPlain)
 import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Database.Address (AddrType (..), AddressNamed (..))
+import Haskoin.Wallet.Database.Tag (TagFilter (..), TxTagFilter (..), noTxTagFilter)
 import Haskoin.Wallet.Keys (AccountKind (..))
+import Haskoin.Wallet.Report.Price (Price (..))
 import Haskoin.Wallet.ShortId (HashRef (..), coinRefText, shortIdText)
 import Haskoin.Wallet.Sync (SyncMode (..))
 import Haskoin.Wallet.Tags (TagColor (..), readTag, tagText)
 import Haskoin.Wallet.TestUtils (coldTag, parsedLine, rentTag)
 import Haskoin.Wallet.Tx.CoinSelection (CoinSelection (..), FeePayer (..))
 import Haskoin.Wallet.Tx.FeeRates (FeeRateChoice (..))
+import Haskoin.Wallet.WalletFile (ImportScope (..))
 import Test.Hspec
 
 spec :: Spec
@@ -611,19 +611,29 @@ spec = do
     -- its default. A coin is checked apart, by its text: a short id has
     -- no other form to write here.
     let everyOption =
-          [ "--network", "bch",
-            "--fee-rate", "7",
+          [ "--network",
+            "bch",
+            "--fee-rate",
+            "7",
             "--recipients-pay",
-            "--min-conf", "2",
-            "--coin-type", "bip44",
-            "--strategy", "largest-first",
-            "--label", "rent of October",
-            "--tag", "rent",
-            "--spend-from", "bip44/0/3",
+            "--min-conf",
+            "2",
+            "--coin-type",
+            "bip44",
+            "--strategy",
+            "largest-first",
+            "--label",
+            "rent of October",
+            "--tag",
+            "rent",
+            "--spend-from",
+            "bip44/0/3",
             "--select",
             "--yes",
-            "--change-back", "largest",
-            "--change-type", "bip84",
+            "--change-back",
+            "largest",
+            "--change-type",
+            "bip84",
             "--tag-change",
             "--repeat-address"
           ]
@@ -720,13 +730,20 @@ spec = do
     -- value that is not its default. A coin is checked apart, by its text.
     let recipient = "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU"
         everyOption =
-          [ "--network", "bch",
-            "--fee-rate", "7",
-            "--min-conf", "2",
-            "--coin-type", "bip44",
-            "--label", "closing the account",
-            "--tag", "cold",
-            "--spend-from", "bip44/0/3",
+          [ "--network",
+            "bch",
+            "--fee-rate",
+            "7",
+            "--min-conf",
+            "2",
+            "--coin-type",
+            "bip44",
+            "--label",
+            "closing the account",
+            "--tag",
+            "cold",
+            "--spend-from",
+            "bip44/0/3",
             "--leave-dust",
             "--yes",
             "--repeat-address"
@@ -1072,11 +1089,11 @@ spec = do
     -- for a mnemonic
     it "is refused with a space at an end by each command that takes one with --label" $
       [ (command, parsedLine (command : args <> ["--label", "rent "]))
-        | (command, args) <- everyCommandLine,
-          command `elem` ["receive", "send", "sendall", "preparetx", "preparesendall", "sweep", "preparesweep"]
+      | (command, args) <- everyCommandLine,
+        command `elem` ["receive", "send", "sendall", "preparetx", "preparesendall", "sweep", "preparesweep"]
       ]
         `shouldBe` [ (command, Left "option --label: The label must not start or end with a space")
-                     | command <- ["receive", "send", "sendall", "preparetx", "preparesendall", "sweep", "preparesweep"]
+                   | command <- ["receive", "send", "sendall", "preparetx", "preparesendall", "sweep", "preparesweep"]
                    ]
 
     it "is refused with a line break, which the refusal names as the views write it" $
@@ -1563,4 +1580,3 @@ preparedWith options = case parsedLine (["preparetx", payment] <> options) of
   Right (CommandPrepareTx opts) -> Right opts
   Right other -> Left ("Not a preparetx: " <> show other)
   Left err -> Left err
-

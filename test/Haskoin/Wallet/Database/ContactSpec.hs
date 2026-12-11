@@ -77,7 +77,8 @@ contactSpec =
 
     it "is not found before it is added" $
       inDatabaseE $
-        lift $ (labelAndTags <$> contactAt btc landlord) `dbShouldBe` Nothing
+        lift $
+          (labelAndTags <$> contactAt btc landlord) `dbShouldBe` Nothing
 
     it "is refused a second time, with the label it has and the way to change it" $
       inDatabase $ do

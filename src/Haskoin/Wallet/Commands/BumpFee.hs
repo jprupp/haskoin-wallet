@@ -50,9 +50,9 @@ import Haskoin.Wallet.Tx.LockTime (lockTimeFor)
 import Haskoin.Wallet.Tx.Mixing (addsGroup)
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Size (paidRateText)
+import Haskoin.Wallet.Util (liftMaybe)
 import Numeric.Natural (Natural)
 import System.Random (initStdGen)
-import Haskoin.Wallet.Util (liftMaybe)
 
 -- | Prepare the replacement of a stuck transaction of a portfolio at a
 -- higher fee rate, as "Haskoin.Wallet.Tx.BumpFee" builds it. The
@@ -88,14 +88,16 @@ cmdBumpFee cfg choice opts =
       Just (FeeRateOf _) -> return ()
       _ ->
         liftIO . tell terminal $
-          "The transaction pays " <> rateWords (paidRateText (summaryFeeRate stuck.sentSummary))
+          "The transaction pays "
+            <> rateWords (paidRateText (summaryFeeRate stuck.sentSummary))
             <> ": a replacement must pay at least "
             <> show (minimumRate stuck)
     rateChosen <- chooseFeeRate cfg net store (minimumRate stuck) opts.feeRate
     let feeByte = chosenRate rateChosen
     when (feeByte < minimumRate stuck) $
       throwError $
-        "The transaction pays " <> paidRateText (summaryFeeRate stuck.sentSummary)
+        "The transaction pays "
+          <> paidRateText (summaryFeeRate stuck.sentSummary)
           <> " sat/vB: give a --fee-rate of at least "
           <> show (minimumRate stuck)
     children <- spendingChildren store pool [stuck]
@@ -223,7 +225,8 @@ agreedFunding cfg pool unit feeByte yes payer built =
         agreed <- agreedTo (reducedQuestion (fst <$> ways))
         return $ if agreed then Just tsd else Nothing
       _
-        | yes, (shared, sharedTsd) : _ <- [(w, t) | (w, t) <- ways, w.reductionPaidBy == AllRecipients] ->
+        | yes,
+          (shared, sharedTsd) : _ <- [(w, t) | (w, t) <- ways, w.reductionPaidBy == AllRecipients] ->
             takeShares held shared sharedTsd
         | otherwise -> do
             liftIO $ showBeforeQuestion (configNoPager cfg) (reducedDoc net unit feeByte held (fst <$> ways))

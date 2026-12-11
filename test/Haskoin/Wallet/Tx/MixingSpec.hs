@@ -37,7 +37,7 @@ spending coins =
         { summaryMyInputs =
             Map.fromList
               [ (externalAddr index, MyInputs value (legacyPath (Deriv :/ idx 0 :/ pathStep index)) "" [coinAt index])
-                | (index, value, _) <- coins
+              | (index, value, _) <- coins
               ]
         }
 

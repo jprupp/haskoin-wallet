@@ -899,7 +899,9 @@ screenSpec = do
           staying `shouldSatisfy` Text.isPrefixOf one.oneAroundLockedHeading
           staying
             `shouldSatisfy` Text.isInfixOf
-              ( "\n" <> Text.pack (shortCoinArg twoAddressesTx 1) <> "  14 Nov 2023 23:13      0.00030000 btc  locked by you, 3 confirmations\n"
+              ( "\n"
+                  <> Text.pack (shortCoinArg twoAddressesTx 1)
+                  <> "  14 Nov 2023 23:13      0.00030000 btc  locked by you, 3 confirmations\n"
                   <> "  at 1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg  bip44/0/1\n"
                   <> "  you locked it\n"
               )

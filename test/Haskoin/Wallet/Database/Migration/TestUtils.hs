@@ -39,8 +39,8 @@ import Data.IORef (modifyIORef, newIORef, readIORef)
 import Data.Text (Text)
 import qualified Database.Persist as P
 import Database.Persist.Sql (PersistValue (..), Single (..), rawExecute, rawSql, transactionSave)
-import Haskoin.Wallet.Database.Backup (CopyStamp (..))
 import Haskoin.Wallet.Database (DB, DBVersion (..), globalMigration, migrateAll)
+import Haskoin.Wallet.Database.Backup (CopyStamp (..))
 import Haskoin.Wallet.Database.Migration (Hooks (..), Step, migrateDB, migrateWith)
 import Haskoin.Wallet.TestUtils (createTables, inMemory, tableRows)
 

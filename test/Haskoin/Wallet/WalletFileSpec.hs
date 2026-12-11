@@ -28,11 +28,10 @@ import Data.Time (UTCTime (..), fromGregorian)
 import qualified Database.Persist as P
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.WalletFile.Bip329
+import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address (AddrType (..), extendChainTo, genExtAddress, setAddrLabel, updateAddressBalances)
-import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database.BestBlock (updateBest)
 import Haskoin.Wallet.Database.Contact (addContact, addContactDated, contactAt, tagContact)
 import Haskoin.Wallet.Database.Portfolio
@@ -40,10 +39,11 @@ import Haskoin.Wallet.Database.Tag (TagSettings (..), accountAddressTags, lockin
 import Haskoin.Wallet.Database.TxInfo (repsertSummary)
 import Haskoin.Wallet.Database.TxLabel (setTxLabel, txLabel)
 import Haskoin.Wallet.Keys (AccountKind (..), PublicSeed (..), seedPortfolioKeys)
-import Haskoin.Wallet.WalletFile
 import Haskoin.Wallet.Tags (ShownTag (..), TagColor (..), colorName, readTagColor, tagText)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
+import Haskoin.Wallet.WalletFile
+import Haskoin.Wallet.WalletFile.Bip329
 import Numeric.Natural (Natural)
 import Test.Hspec
 
@@ -764,13 +764,13 @@ mergeSpec =
         lift accountsStored `dbShouldBeE` twelveStored 0 0
 
     -- The database has no wallet. The file has one account of portfolio 0.
-    it "refuses the portfolio0 of a new wallet when the file lacks some of its accounts, naming the wallet by its fingerprint" $
-      inDatabase $
-        dbShouldFailWith
-          "The file gives 1 of the 12 accounts of portfolio0 of the wallet bc560f95, which the database does not have: \
-          \importwallet creates a portfolio only whole, with every account. \
-          \Write the file with exportwallet on the computer that has the whole portfolio"
-          $ importFile wholeFile mainKeyLine
+    it "refuses the portfolio0 of a new wallet when the file lacks some of its accounts, naming the wallet by its fingerprint"
+      $ inDatabase
+      $ dbShouldFailWith
+        "The file gives 1 of the 12 accounts of portfolio0 of the wallet bc560f95, which the database does not have: \
+        \importwallet creates a portfolio only whole, with every account. \
+        \Write the file with exportwallet on the computer that has the whole portfolio"
+      $ importFile wholeFile mainKeyLine
 
     it "creates no wallet when it refuses the portfolio0 of the wallet" $
       inDatabaseE $ do
@@ -912,7 +912,9 @@ twoPortfoliosFile = do
     testWalletFile
       <> second
       <> "{\"type\":\"addr\",\"ref\":\"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\",\"label\":\"Salary\",\"origin\":\"pkh([bc560f95/44'/0'/0'])\",\"network\":\"btc\",\"keypath\":\"/0/0\"}\n"
-      <> "{\"type\":\"tx\",\"ref\":\"" <> paymentTxid <> "\",\"label\":\"Rent\",\"origin\":\"pkh([bc560f95/44'/0'/1'])\",\"network\":\"btc\"}\n"
+      <> "{\"type\":\"tx\",\"ref\":\""
+      <> paymentTxid
+      <> "\",\"label\":\"Rent\",\"origin\":\"pkh([bc560f95/44'/0'/1'])\",\"network\":\"btc\"}\n"
 
 -- | The scope of importwallet --portfolio 1
 portfolioOne :: ImportScope
@@ -1229,9 +1231,15 @@ foreignSpec =
         (accId, _) <- mainWithAddress
         report <-
           importFile wholeFile $
-            "{\"type\":\"xpub\",\"ref\":\"" <> testAccountXPub <> "\",\"label\":\"BIP39\"}\n"
+            "{\"type\":\"xpub\",\"ref\":\""
+              <> testAccountXPub
+              <> "\",\"label\":\"BIP39\"}\n"
               <> "{\"type\":\"addr\",\"ref\":\"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\",\"label\":\"Salary\"}\n"
-              <> "{\"type\":\"tx\",\"ref\":\"" <> paymentTxid <> "\",\"label\":\"First salary\",\"origin\":\"" <> mainOrigin <> "\"}\n"
+              <> "{\"type\":\"tx\",\"ref\":\""
+              <> paymentTxid
+              <> "\",\"label\":\"First salary\",\"origin\":\""
+              <> mainOrigin
+              <> "\"}\n"
         liftIO $ (reportAddressLabels report, reportTxLabels report) `shouldBe` (1, 1)
         lift (addressLabels accId) `dbShouldBeE` [(0, "Salary")]
         lift (txLabel (portfolioPool portfolio btc) (fakeTxHash 1)) `dbShouldBeE` "First salary"
@@ -2115,8 +2123,12 @@ showFileSpec = do
           shownOf $
             mainKeyLine
               <> secondKeyLine
-              <> "{\"type\":\"tx\",\"ref\":\"" <> paymentTxid <> "\",\"label\":\"Savings\",\"origin\":\"pkh([bc560f95/44'/0'/1'])\"}\n"
-              <> "{\"type\":\"addr\",\"ref\":\"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\",\"label\":\"Wages\",\"origin\":\"" <> mainOrigin <> "\"}\n"
+              <> "{\"type\":\"tx\",\"ref\":\""
+              <> paymentTxid
+              <> "\",\"label\":\"Savings\",\"origin\":\"pkh([bc560f95/44'/0'/1'])\"}\n"
+              <> "{\"type\":\"addr\",\"ref\":\"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\",\"label\":\"Wages\",\"origin\":\""
+              <> mainOrigin
+              <> "\"}\n"
         liftIO $ recordsSorted shown `shouldBe` ([["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"], [paymentTxid]], [])
 
     -- The keys of the bip44 accounts on btctest and on btctest4 are one
@@ -2128,7 +2140,9 @@ showFileSpec = do
           shownOf $
             keyLine testAccountXPubTest "pkh([bc560f95/44'/1'/0'])" "btctest" "44"
               <> keyLine testAccountXPubTest "pkh([bc560f95/44'/1'/0'])" "btctest4" "44"
-              <> "{\"type\":\"tx\",\"ref\":\"" <> paymentTxid <> "\",\"label\":\"Faucet\",\"origin\":\"pkh([bc560f95/44'/1'/0'])\",\"network\":\"btctest4\"}\n"
+              <> "{\"type\":\"tx\",\"ref\":\""
+              <> paymentTxid
+              <> "\",\"label\":\"Faucet\",\"origin\":\"pkh([bc560f95/44'/1'/0'])\",\"network\":\"btctest4\"}\n"
         liftIO $ recordsSorted shown `shouldBe` ([[], [paymentTxid]], [])
 
     -- Nothing in the file says which account the address is of
@@ -2153,9 +2167,15 @@ showFileSpec = do
         _ <- nextPortfolioOf testMnemonic
         shown <-
           shownOf $
-            "{\"type\":\"xpub\",\"ref\":\"" <> testAccountXPub <> "\",\"network\":\"btc\",\"purpose\":44}\n"
+            "{\"type\":\"xpub\",\"ref\":\""
+              <> testAccountXPub
+              <> "\",\"network\":\"btc\",\"purpose\":44}\n"
               <> secondKeyLine
-              <> "{\"type\":\"tx\",\"ref\":\"" <> paymentTxid <> "\",\"label\":\"Salary\",\"origin\":\"" <> mainOrigin <> "\"}\n"
+              <> "{\"type\":\"tx\",\"ref\":\""
+              <> paymentTxid
+              <> "\",\"label\":\"Salary\",\"origin\":\""
+              <> mainOrigin
+              <> "\"}\n"
         liftIO $ recordsSorted shown `shouldBe` ([[paymentTxid], []], [])
 
     -- The wallet does not have the coin

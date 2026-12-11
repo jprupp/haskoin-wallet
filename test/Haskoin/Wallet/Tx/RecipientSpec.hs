@@ -7,8 +7,8 @@ module Haskoin.Wallet.Tx.RecipientSpec (spec) where
 
 import Haskoin
 import Haskoin.Wallet.Amounts (AmountUnit (..))
-import Haskoin.Wallet.Tx.Recipient
 import Haskoin.Wallet.TestUtils
+import Haskoin.Wallet.Tx.Recipient
 import Numeric.Natural (Natural)
 import Test.Hspec
 

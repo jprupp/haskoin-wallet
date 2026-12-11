@@ -29,25 +29,25 @@ module Haskoin.Wallet
   )
 where
 
-import Haskoin.Wallet.Database.Account as Account
-import Haskoin.Wallet.Database.Address as Address
 import Haskoin.Wallet.Amounts as Amounts
-import Haskoin.Wallet.Database.BestBlock as BestBlock
-import Haskoin.Wallet.Database.Coin as Coin
-import Haskoin.Wallet.Tx.CoinSelection as CoinSelection
+import Haskoin.Wallet.Cli.Parser as Parser
+import Haskoin.Wallet.Cli.Prompt as Prompt
+import Haskoin.Wallet.Cli.Response as Response
 import Haskoin.Wallet.Commands as Commands
 import Haskoin.Wallet.Config as Config
 import Haskoin.Wallet.Database as Database
-import Haskoin.Wallet.Keys.Entropy as Entropy
+import Haskoin.Wallet.Database.Account as Account
+import Haskoin.Wallet.Database.Address as Address
+import Haskoin.Wallet.Database.BestBlock as BestBlock
+import Haskoin.Wallet.Database.Coin as Coin
+import Haskoin.Wallet.Database.PendingTx as PendingTx
+import Haskoin.Wallet.Database.RawTx as RawTx
+import Haskoin.Wallet.Database.TxInfo as TxInfo
 import Haskoin.Wallet.FileIO as FileIO
 import Haskoin.Wallet.Keys as Keys
-import Haskoin.Wallet.Cli.Parser as Parser
-import Haskoin.Wallet.Database.PendingTx as PendingTx
-import Haskoin.Wallet.Cli.Prompt as Prompt
-import Haskoin.Wallet.Database.RawTx as RawTx
-import Haskoin.Wallet.Cli.Response as Response
+import Haskoin.Wallet.Keys.Entropy as Entropy
 import Haskoin.Wallet.Store as Store
 import Haskoin.Wallet.Tx.Building as TxBuilding
-import Haskoin.Wallet.Database.TxInfo as TxInfo
+import Haskoin.Wallet.Tx.CoinSelection as CoinSelection
 import Haskoin.Wallet.Tx.SignData as TxSignData
 import Haskoin.Wallet.Util as Util

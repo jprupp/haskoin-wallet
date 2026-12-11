@@ -21,8 +21,8 @@ import Haskoin
 import Haskoin.Wallet.Cli.Command (Command (..), SetConfig (..), ShowConfig (..))
 import Haskoin.Wallet.Cli.Completion (hiddenNetworkNames, shownNetworkNames)
 import Haskoin.Wallet.Cli.Parser.Args
-import Haskoin.Wallet.Config (hostOfText, noHostWord)
 import Haskoin.Wallet.Cli.Parser.Options (everyNetwork, networkOptionWith, orderFlags, readNetwork, typeOptionWith, viewFlags)
+import Haskoin.Wallet.Config (hostOfText, noHostWord)
 import Haskoin.Wallet.Keys (portfolioNetworks)
 import Haskoin.Wallet.Testnet3 (isDeprecatedNetwork)
 import Text.RawString.QQ (r)

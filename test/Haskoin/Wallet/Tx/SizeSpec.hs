@@ -15,10 +15,10 @@ import qualified Data.Serialize as S
 import Data.Word (Word32)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Util.Arbitrary (arbitraryInputKind, arbitraryOutputKind)
 import Haskoin.Wallet.Keys (AccountKind (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.Size
-import Haskoin.Util.Arbitrary (arbitraryInputKind, arbitraryOutputKind)
 import Test.Hspec
 import Test.Hspec.QuickCheck (prop)
 import Test.QuickCheck (Gen, choose, forAll, vectorOf, (===))

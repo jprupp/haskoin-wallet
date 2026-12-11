@@ -940,7 +940,9 @@ bumpFeeSpec = do
         run `shouldSatisfy` printedSentence "The coins of the transaction cannot pay its fee at 60 sat/vB, and this coin of the portfolio would:"
         runErr run
           `shouldSatisfy` Text.isInfixOf
-            ( "\n" <> Text.pack (shortCoinArg twoAddressesTx 1) <> "  14 Nov 2023 23:13      0.00030000 btc  spendable, 3 confirmations\n"
+            ( "\n"
+                <> Text.pack (shortCoinArg twoAddressesTx 1)
+                <> "  14 Nov 2023 23:13      0.00030000 btc  spendable, 3 confirmations\n"
                 <> "  at 1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg  bip44/0/1\n"
             )
         runErr run `shouldSatisfy` Text.isInfixOf "Add it? [y/N]"

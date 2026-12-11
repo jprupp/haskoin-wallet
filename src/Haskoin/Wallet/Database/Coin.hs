@@ -146,10 +146,11 @@ import Control.Monad.Except
 import Control.Monad.IO.Class (MonadIO (liftIO))
 import Control.Monad.Reader (MonadTrans (lift))
 import Control.Monad.State (StateT, evalStateT, gets, modify)
-import Data.Aeson ((.:?), (.!=), FromJSON (..), ToJSON (..), Value (String), object, withObject, withText, (.:), (.=))
+import Data.Aeson (FromJSON (..), ToJSON (..), Value (String), object, withObject, withText, (.!=), (.:), (.:?), (.=))
 import Data.Aeson.Types (Pair)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
+import Data.Char (toUpper)
 import Data.Containers.ListUtils (nubOrd, nubOrdOn)
 import Data.Either (rights)
 import Data.Foldable (fold)
@@ -157,37 +158,36 @@ import Data.List (genericLength, genericTake, intercalate, partition, sortOn)
 import Data.List.Split (chunksOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Set (Set)
-import qualified Data.Set as Set
 import Data.Maybe (catMaybes, fromMaybe, isNothing, listToMaybe, mapMaybe)
 import Data.Ord (Down (..))
 import qualified Data.Serialize as S
+import Data.Set (Set)
+import qualified Data.Set as Set
 import Data.String.Conversions (cs)
-import Data.Char (toUpper)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Database.Persist.Sql (Single (..), rawSql)
 import Data.Time (UTCTime, getCurrentTime)
 import Data.Word (Word32, Word64)
 import Database.Esqueleto.Legacy (InnerJoin (..), SqlExpr, SqlQuery, Value (..), from, groupBy, having, in_, just, limit, on, orderBy, select, sum_, val, valList, where_, (&&.), (==.), (^.), (||.))
 import qualified Database.Esqueleto.Legacy as E
 import qualified Database.Persist as P
+import Database.Persist.Sql (Single (..), rawSql)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.CashTokens (holdsTokens, lockingScript)
-import Haskoin.Wallet.Database.BestBlock
-import Haskoin.Wallet.Database
 import Haskoin.Wallet.Config (Config, configDefaultNetwork, networksText, onHiddenNetworks, onShownNetworks)
+import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account (CoinTotals (..), accountNetwork, accountPool, accountsOnNetwork, getAccountById, getAccountsById, poolAccounts)
 import Haskoin.Wallet.Database.Address (CoinBalance (..), addrPath)
-import Haskoin.Wallet.Database.Portfolio (Place, poolPlace)
-import Haskoin.Wallet.Database.Tag (TagFilter, addressTagsAt, coinAtKept, isTagFiltered, noTagFilter)
-import Haskoin.Wallet.Tags (ShownTag, Tag, tagText)
-import Haskoin.Wallet.Keys (PoolPath (..), addressKind)
+import Haskoin.Wallet.Database.BestBlock
 import Haskoin.Wallet.Database.PendingTx (CoinHold (..), PendingTx, intercalateAnd, paysPool, pendingHolds, pendingShortId, pendingTxShownHash, poolsPaidBy, sentHolds, tagLockedOutpoints, tagLocks, userLockedOutpoints)
+import Haskoin.Wallet.Database.Portfolio (Place, poolPlace)
 import Haskoin.Wallet.Database.RawTx (getRawTx, lookupRawTx)
-import Haskoin.Wallet.ShortId (ShortId, shortHashText, shortIdKey)
+import Haskoin.Wallet.Database.Tag (TagFilter, addressTagsAt, coinAtKept, isTagFiltered, noTagFilter)
 import Haskoin.Wallet.Database.TxInfo (coinLabel, liveSummaries, spentTxids, walletTransaction)
+import Haskoin.Wallet.Keys (PoolPath (..), addressKind)
+import Haskoin.Wallet.ShortId (ShortId, shortHashText, shortIdKey)
+import Haskoin.Wallet.Tags (ShownTag, Tag, tagText)
 import Haskoin.Wallet.Ticks (maturityConfirmations, nextMaturityConfirmations)
 import Haskoin.Wallet.Util (addressJson, jsonTime, liftMaybe, rowLimit)
 import Numeric.Natural (Natural)
@@ -1382,11 +1382,11 @@ refreshCoins net accId timeOf addrs unspents = mconcat <$> mapM refreshAddress a
           new = Map.elems $ current `Map.difference` stored
           moved =
             [ coin
-              | (coin, row) <- Map.elems (Map.intersectionWith (,) current stored),
-                S.encode coin.block /= dBCoinBlockRef row
-                  || coin.value /= dBCoinValue row
-                  || timeOf coin.outpoint.hash /= dBCoinTime row
-                  || holdsTokens net coin.script /= dBCoinTokens row
+            | (coin, row) <- Map.elems (Map.intersectionWith (,) current stored),
+              S.encode coin.block /= dBCoinBlockRef row
+                || coin.value /= dBCoinValue row
+                || timeOf coin.outpoint.hash /= dBCoinTime row
+                || holdsTokens net coin.script /= dBCoinTokens row
             ]
       heirs <- lockHeirs gone ((.outpoint) <$> new)
       lift $ forM_ gone deleteCoin
@@ -1652,8 +1652,8 @@ lockNames opened net = LockNames <$> tagLocks opened net <*> (Map.map (pendingTx
 leftOutpoints :: [Store.Unspent] -> [(Store.Unspent, LeftReason)] -> [Store.Unspent] -> [(OutPoint, LeftReason)]
 leftOutpoints dustLeft unspendable notGiven =
   [ (coin.outpoint, reason)
-    | reason <- leftReasons,
-      coin <- sortOn (Down . (.value)) [coin | (coin, why) <- everyLeft, why == reason]
+  | reason <- leftReasons,
+    coin <- sortOn (Down . (.value)) [coin | (coin, why) <- everyLeft, why == reason]
   ]
   where
     everyLeft =

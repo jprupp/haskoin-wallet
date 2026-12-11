@@ -67,8 +67,8 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
 import Data.Char (digitToInt, isSpace, ord)
 import Data.List (elemIndex, intercalate)
-import Data.Maybe (fromMaybe, listToMaybe)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8')
@@ -76,10 +76,10 @@ import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret, Share)
 import Haskoin.Wallet.Cli.HiddenInput (forgetTypedAhead, hideInput, showInput, unmarked)
 import Haskoin.Wallet.Cli.Wrap (wrapOn)
-import Haskoin.Wallet.Keys.Descriptor (isPrivateKey)
-import Haskoin.Wallet.Keys.Entropy (diceBits, diceEntropy)
 import Haskoin.Wallet.FileIO (readTextFile)
 import Haskoin.Wallet.Keys
+import Haskoin.Wallet.Keys.Descriptor (isPrivateKey)
+import Haskoin.Wallet.Keys.Entropy (diceBits, diceEntropy)
 import Haskoin.Wallet.Keys.Shares (Progress (..), addShare, noShares, progress, readShare, rebuilt)
 import Numeric.Natural (Natural)
 import qualified System.IO as IO

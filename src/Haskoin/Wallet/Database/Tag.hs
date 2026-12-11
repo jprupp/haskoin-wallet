@@ -273,7 +273,7 @@ tagSettings = do
   return . Map.fromList $
     rights
       [ (\tag -> (tag, TagSettings (readTagColor (dBTagColor row)) (dBTagLocksCoins row))) <$> readTag (dBTagName row)
-        | row <- P.entityVal <$> rows
+      | row <- P.entityVal <$> rows
       ]
 
 -- | Every tag of the database with its colour, in the order of the
@@ -348,7 +348,7 @@ tagUses = do
       usesIn byName shown = Map.findWithDefault 0 (tagText (shownTag shown)) byName
   return
     [ TagUse shown (usesIn (counts addresses) shown) (usesIn txs shown) (usesIn (counts contacts) shown) (shownTag shown `elem` locking)
-      | shown <- tags
+    | shown <- tags
     ]
 
 -- | How many transactions have each tag, by the word of the tag: every

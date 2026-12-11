@@ -180,7 +180,7 @@ sheetPages = \case
           pageWordsTitle = "The " <> spelled count <> " words of this share",
           pageNotes = shareNotes threshold shares
         }
-      | number <- [1 .. shares]
+    | number <- [1 .. shares]
     ]
 
 -- | The page of a share by its number among the shares, without what

@@ -27,7 +27,7 @@ module Haskoin.Wallet.Commands.Portfolio
 where
 
 import Control.Monad (forM, guard, join, when)
-import Control.Monad.Except (catchError, ExceptT (..), liftEither, runExceptT, throwError)
+import Control.Monad.Except (ExceptT (..), catchError, liftEither, runExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Bifunctor (first)

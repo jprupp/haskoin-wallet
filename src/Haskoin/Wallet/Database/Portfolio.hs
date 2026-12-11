@@ -46,8 +46,8 @@ import qualified Database.Persist as P
 import Haskoin
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Keys (AccountKind, accountDeriv, indexFits, kindName)
-import Numeric.Natural (Natural)
 import Haskoin.Wallet.Util (liftMaybe)
+import Numeric.Natural (Natural)
 
 {- Names -}
 

@@ -327,9 +327,9 @@ balanceStatement asked zoneAt date networks histories = do
 countedSummaries :: Maybe BlockHeight -> [ListedTx] -> [TxSummary]
 countedSummaries lastBlock transactions =
   [ txInfoSummary info
-    | info <- listedTxInfo <$> transactions,
-      Just (height, _) <- [confirmedIn info],
-      Just height <= lastBlock
+  | info <- listedTxInfo <$> transactions,
+    Just (height, _) <- [confirmedIn info],
+    Just height <= lastBlock
   ]
 
 -- | The addresses of a portfolio with a balance, given the summaries of
@@ -403,9 +403,9 @@ valued valuation statement = do
 lastBlocksUnnamed :: Statement -> [(Network, BlockHeight)]
 lastBlocksUnnamed statement =
   [ (assetNetwork asset, blockNamedHeight block)
-    | asset <- statementAssets statement,
-      Just block <- [assetLastBlock asset],
-      blockNamedHash block == Nothing
+  | asset <- statementAssets statement,
+    Just block <- [assetLastBlock asset],
+    blockNamedHash block == Nothing
   ]
 
 -- | The statement with the hashes given for the last blocks it counts,
@@ -437,10 +437,10 @@ statementReference prepared statement =
       <> scopeStated (statementScope statement)
       <> ["selection " <> stated | Just stated <- [statementSelection statement]]
       <> [ Text.unwords [cs (assetNetwork asset).name, shown (refWallet ref), shown (refPortfolio ref), holdingAddress holding, shown (holdingBalance holding)]
-           | asset <- statementAssets statement,
-             holdings <- assetPortfolios asset,
-             let ref = holdingsRef holdings,
-             holding <- holdingsAddresses holdings
+         | asset <- statementAssets statement,
+           holdings <- assetPortfolios asset,
+           let ref = holdingsRef holdings,
+           holding <- holdingsAddresses holdings
          ]
       <> valuationStated (statementValuation statement)
   where
@@ -543,8 +543,8 @@ statementReport prepared statement =
         ( [ Row BodyRow $
               [plainCell (assetName net), plainCell (assetUnit net), plainCell (count (assetFunded asset)), plainCell (amount (assetTotal asset))]
                 <> whenValued [plainCell (maybe "" priceText (priceOf valuation net)), valueCell net (assetTotal asset)]
-            | asset <- assets,
-              let net = assetNetwork asset
+          | asset <- assets,
+            let net = assetNetwork asset
           ]
             <> whenValued [Row TotalRow [plainCell "Total value", plainCell "", plainCell "", plainCell "", plainCell "", plainCell (valueText totalValue)]]
         )
@@ -562,8 +562,8 @@ statementReport prepared statement =
             ( [ Row BodyRow $
                   [plainCell (portfolioRefName naming (holdingsRef holdings)), plainCell (holdingsDescription holdings), plainCell (count (length (holdingsAddresses holdings))), plainCell (amount (holdingsTotal holdings))]
                     <> whenValued [valueCell net (holdingsTotal holdings)]
-                | holdings <- assetPortfolios asset,
-                  whole || not (null (holdingsAddresses holdings))
+              | holdings <- assetPortfolios asset,
+                whole || not (null (holdingsAddresses holdings))
               ]
                 <> [ Row TotalRow $
                        [plainCell (totalOf (assetName net)), plainCell "", plainCell (count (assetFunded asset)), plainCell (amount (assetTotal asset))]
@@ -583,13 +583,13 @@ statementReport prepared statement =
               Table
                 [Column "Address" 9 AlignLeft, Column "Path" 3 AlignLeft, Column ("Balance (" <> assetUnit net <> ")") 4 AlignRight]
                 ( [ Row BodyRow [remarkCell (holdingAddress holding) (holdingLabel holding), plainCell (poolPathText (holdingPath holding)), plainCell (amount (holdingBalance holding))]
-                    | holding <- holdingsAddresses holdings
+                  | holding <- holdingsAddresses holdings
                   ]
                     <> [Row TotalRow [plainCell (totalOf (portfolioRefName naming (holdingsRef holdings))), plainCell "", plainCell (amount (holdingsTotal holdings))]]
                 )
           ]
-          | holdings <- assetPortfolios asset,
-            not (null (holdingsAddresses holdings))
+        | holdings <- assetPortfolios asset,
+          not (null (holdingsAddresses holdings))
         ]
       where
         net = assetNetwork asset
@@ -623,14 +623,14 @@ statementReport prepared statement =
              "A funded address is an address with a balance at the statement date. Addresses without a balance are not listed."
            ]
         <> [ "The path of an address is its place in its portfolio: the type of its account, bip44 for legacy addresses and bip84 for native SegWit addresses, then 0 for a receiving address or 1 for a change address, then its index."
-             | not (null held)
+           | not (null held)
            ]
         <> [ "Values are in "
                <> valuationCurrency prices
                <> ". A value is a balance times the price of its asset, rounded to the nearest hundredth. The holder gave the prices."
                <> (if Text.null (valuationSource prices) then "" else " Their source: " <> valuationSource prices <> ".")
                <> " The total of an asset is worked out from its total balance, so it may differ by a hundredth from the sum of the lines above it."
-             | Just prices <- [valuation]
+           | Just prices <- [valuation]
            ]
         <> [ blockNote,
              "The reference is worked out from the statement date, the holder, "

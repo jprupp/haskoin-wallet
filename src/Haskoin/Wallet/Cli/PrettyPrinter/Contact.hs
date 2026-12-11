@@ -160,7 +160,7 @@ heldContactsDoc naming groups =
   vcat $
     prose heading
       : concatMap section groups
-      <> [sentence (wordsOf stillCount) | any (not . null . contactTags . fst) held]
+        <> [sentence (wordsOf stillCount) | any (not . null . contactTags . fst) held]
   where
     held = concatMap snd groups
     several = length held > 1
@@ -184,7 +184,7 @@ alsoContactField :: Natural -> Contact -> Doc Style
 alsoContactField pad contact =
   field pad "Address book" <> (flow (endingWith (styled Waiting ":") (start <> notes) <> waiting "delete the contact"))
   where
-    notes = [labelWord label | let label = contactLabel contact, not (Text.null label)] <> tagMarks (contactTags contact)
+    notes = [labelWord label | let { label = contactLabel contact }, not (Text.null label)] <> tagMarks (contactTags contact)
     waiting = map (styled Waiting) . words
     start
       | null notes = waiting "also a contact"

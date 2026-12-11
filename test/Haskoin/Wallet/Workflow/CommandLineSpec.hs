@@ -22,16 +22,16 @@ import qualified Data.Text as Text
 import Data.Text.Encoding (encodeUtf8)
 import Haskoin
 import Haskoin.Wallet.Database (databaseInUse, runDBWith)
-import Haskoin.Wallet.HwTestUtils
-import Haskoin.Wallet.Keys (MnemonicPass (..))
 import Haskoin.Wallet.Database.Migration (StoredVersion (..), storedVersion)
 import Haskoin.Wallet.Database.Migration.TestUtils (version4Database)
+import Haskoin.Wallet.HwTestUtils
+import Haskoin.Wallet.Keys (MnemonicPass (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Workflow.TestUtils
 import System.Directory (createDirectory, createDirectoryLink, doesDirectoryExist, doesFileExist, doesPathExist, listDirectory, removeDirectoryRecursive, renameDirectory)
 import System.Exit (ExitCode (..))
-import System.Posix.Signals (sigHUP, sigTERM)
 import System.FilePath ((</>))
+import System.Posix.Signals (sigHUP, sigTERM)
 import Test.Hspec
 import UnliftIO.Async (async, wait)
 
@@ -1774,13 +1774,13 @@ commandLineSpec = do
 
     -- The server answers every question with the health check of a
     -- healthy store of btc that has not yet read the mempool of its node
-    it "refuses to sync with a store that is still loading its unconfirmed transactions, and says to try again in a few minutes" $
-      withServerAnswering
+    it "refuses to sync with a store that is still loading its unconfirmed transactions, and says to try again in a few minutes"
+      $ withServerAnswering
         (healthAnswer (storeReport "btc" nodeWell blocksWell databaseWell (mempoolWith False False False 0 0 0 60) fleetWell))
-        $ \home url -> do
-          newTestPortfolio home
-          (errorOf <$> hwJson home ["sync", "--network", "btc"] [])
-            `shouldReturn` Right (Text.pack ("The store at " <> url <> "btc/ is still loading its unconfirmed transactions. Try again in a few minutes"))
+      $ \home url -> do
+        newTestPortfolio home
+        (errorOf <$> hwJson home ["sync", "--network", "btc"] [])
+          `shouldReturn` Right (Text.pack ("The store at " <> url <> "btc/ is still loading its unconfirmed transactions. Try again in a few minutes"))
 
     -- hw crashed with the exception of the system before, and wrote no JSON
     it "tells when a file it reads does not exist, naming it" $

@@ -212,8 +212,8 @@ import Data.Either (rights)
 import Data.List (elemIndex, genericLength, intercalate, nub, nubBy, partition, sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import qualified Data.Set as Set
 import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, listToMaybe, mapMaybe, maybeToList)
+import qualified Data.Set as Set
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -222,26 +222,26 @@ import Data.Traversable (mapAccumM)
 import qualified Database.Persist as P
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.WalletFile.Bip329
+import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.BestBlock (BestBlock (..), getBest, getConfirmations)
-import Haskoin.Wallet.Contacts (Contact (..))
-import Haskoin.Wallet.Database.Contact (addContactDated, contactAt, contactText, networkContacts, setContactLabel, tagContact)
 import Haskoin.Wallet.Database.Coin (coinOutpoint, coinRows, readBlock, setLockedByUser, userLockedCoins)
+import Haskoin.Wallet.Database.Contact (addContactDated, contactAt, contactText, networkContacts, setContactLabel, tagContact)
 import Haskoin.Wallet.Database.PendingTx (PendingTx (..), findPendingTx, intercalateAnd, pendingTxs, setPendingTxLabel, txInfoOf)
 import Haskoin.Wallet.Database.Portfolio
-import Haskoin.Wallet.Database.TxInfo (TxInfo (..), TxSummary (..), allPools, liveSummary, txInfoKey)
 import Haskoin.Wallet.Database.Tag (ChainAddress (..), TagSettings (..), accountAddressTags, chainAddressOf, ensureTag, heldTag, noTagFilter, poolTxTags, setTagColor, setTagLocksCoins, tagChainAddress, tagSettings, tagTx, txTags)
+import Haskoin.Wallet.Database.TxInfo (TxInfo (..), TxSummary (..), allPools, liveSummary, txInfoKey)
 import Haskoin.Wallet.Database.TxLabel (poolTxLabels, setTxLabel, txLabel)
-import Haskoin.Wallet.Keys.Descriptor
 import Haskoin.Wallet.Keys (AccountKind (..), accountDeriv, checkKindOnNetwork, kindName, kindOfPurpose, kindPurpose, portfolioAccounts, portfolioNetworks, sameKey, xPubIndex)
+import Haskoin.Wallet.Keys.Descriptor
 import Haskoin.Wallet.PayeeAddress (payeeAddress)
 import Haskoin.Wallet.Tags (ShownTag (..), Tag, TagColor, colorName, readTag, readTagColor, tagText)
 import Haskoin.Wallet.Ticks (confirmationsFor)
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), isSigned, nosigHash)
 import Haskoin.Wallet.Util (addrToTextE, visibleText)
+import Haskoin.Wallet.WalletFile.Bip329
 import Numeric.Natural (Natural)
 
 {- The file exportwallet writes -}
@@ -348,7 +348,7 @@ accountRecords portfolio withTransactions (accId, acc) = do
             { recordLabel = Map.lookup place labelAt,
               recordKeypath = Just (keypathText (chainPath internal index))
             }
-        | place@(internal, index, address) <- Set.toAscList (Map.keysSet labelAt <> Map.keysSet tagsAt)
+      | place@(internal, index, address) <- Set.toAscList (Map.keysSet labelAt <> Map.keysSet tagsAt)
       ]
       where
         labelAt = Map.fromList [((False, dBAddressIndex addr, dBAddressAddress addr), dBAddressLabel addr) | addr <- labelled]
@@ -377,7 +377,7 @@ contactRecords = do
               recordContact = Just True,
               recordAdded = Just (contactCreated contact)
             }
-        | contact <- contacts
+      | contact <- contacts
       ]
 
 -- | The records of the whole database: those of the portfolios given,
@@ -666,9 +666,9 @@ data AccountImport
 importCreated :: ImportReport -> [PortfolioRef]
 importCreated report =
   [ PortfolioRef (walletImportIndex wallet) (portfolioImportIndex portfolio)
-    | wallet <- reportWallets report,
-      portfolio <- walletImportPortfolios wallet,
-      portfolioImportCreated portfolio
+  | wallet <- reportWallets report,
+    portfolio <- walletImportPortfolios wallet,
+    portfolioImportCreated portfolio
   ]
 
 -- | The account an xpub record left in the wallet, added or found, if any
@@ -1252,7 +1252,12 @@ importPortfolio (walletId, wallet) newWallet index keys = do
         (_, acc) <- poolAccountOf (portfolioPool portfolio key.walletKeyNetwork) key.walletKeyKind
         unless (accountXPubKey acc == key.walletKeyXPub) $
           throwError $
-            "The " <> cs (kindName key.walletKeyKind) <> " account of " <> portfolioText portfolio <> " on " <> key.walletKeyNetwork.name
+            "The "
+              <> cs (kindName key.walletKeyKind)
+              <> " account of "
+              <> portfolioText portfolio
+              <> " on "
+              <> key.walletKeyNetwork.name
               <> " has another key than the file gives it: the file and the database are not of one mnemonic"
         return (key, AccountHeld (refOf portfolio key))
       label <- takeLabel (dBPortfolioDescription row) description (lift . setPortfolioDescription portfolioKey)

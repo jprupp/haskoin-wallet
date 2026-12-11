@@ -5,6 +5,7 @@ module Haskoin.Wallet.MainSpec where
 import Control.Exception (bracket)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
+import Data.Maybe (isJust, isNothing)
 import qualified Data.Text as Text
 import Data.Text.Encoding (encodeUtf8)
 import GHC.IO.Encoding
@@ -13,7 +14,6 @@ import GHC.IO.Encoding
     mkTextEncoding,
     setFileSystemEncoding,
   )
-import Data.Maybe (isJust, isNothing)
 import Haskoin.Wallet.Main (invalidArgumentsError, setUtf8Encoding)
 import System.Environment (getArgs, withArgs)
 import Test.Hspec

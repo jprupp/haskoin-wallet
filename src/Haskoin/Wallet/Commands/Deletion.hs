@@ -130,18 +130,18 @@ deleteTagNotice use =
     -- The coins the tag kept out of the payments are free once it is gone
     unlocked =
       [ "It locks its coins. Once it is deleted, any payment may spend the coins at its addresses."
-        | use.tagUseLocksCoins
+      | use.tagUseLocksCoins
       ]
     name = cs (tagText (shownTag use.tagUseTag)) :: String
     counts =
       [ count <> " " <> (if held == 1 then one else several)
-        | (held, one, several) <-
-            [ (use.tagUseAddresses, "address", "addresses"),
-              (use.tagUseTxs, "transaction", "transactions"),
-              (use.tagUseContacts, "contact", "contacts")
-            ],
-          held > 0,
-          let count = show held
+      | (held, one, several) <-
+          [ (use.tagUseAddresses, "address", "addresses"),
+            (use.tagUseTxs, "transaction", "transactions"),
+            (use.tagUseContacts, "contact", "contacts")
+          ],
+        held > 0,
+        let count = show held
       ]
     holders = case counts of
       [] -> ["No address, no transaction and no contact has it."]

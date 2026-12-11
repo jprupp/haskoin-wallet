@@ -406,8 +406,10 @@ listingOutputHolding :: String -> String -> String -> String -> Args ListingOutp
 listingOutputHolding csvHolds verboseHelp tabularHelp listed =
   fromMaybe (OnScreen Nothing)
     <$> optional
-      ( OnScreen . Just <$> viewFlags compactHelp verboseHelp tabularHelp
-          <|> CsvFile <$> strOption (long "csv" <> metavar "FILENAME" <> fileCompletion <> help csvHelp)
+      ( OnScreen . Just
+          <$> viewFlags compactHelp verboseHelp tabularHelp
+            <|> CsvFile
+          <$> strOption (long "csv" <> metavar "FILENAME" <> fileCompletion <> help csvHelp)
       )
   where
     compactHelp = "Show the " <> listed <> " in a few lines each. This view is the default, unless setconfig or the key listing-view of config.toml names another view."

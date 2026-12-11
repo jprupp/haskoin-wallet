@@ -74,13 +74,13 @@ import qualified Database.Persist as P
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Contacts (Contact (..))
-import Haskoin.Wallet.Database.Account
-import Haskoin.Wallet.Database.BestBlock
 import Haskoin.Wallet.Database
+import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address (addrPoolPath, chainIndex, heldRowsOnNetwork, isInternal, labelledAddresses, poolAddressRow)
+import Haskoin.Wallet.Database.BestBlock
 import Haskoin.Wallet.Database.Contact (contactsAmong, networkContacts)
 import Haskoin.Wallet.Database.Portfolio (Portfolio (..), PortfolioRef, getAllPortfolios, parsePortfolioRef, portfolioRef, portfolioRefPairs)
-import Haskoin.Wallet.Database.Tag (TxTagFilter (..), addressTagsAmong, noTagFilter, deleteTxAddresses, fewKeptTxids, isTxFiltered, poolTxTags, txKept, txTags, txsKeptAmong, writeTxAddresses, writeTxOtherAddresses)
+import Haskoin.Wallet.Database.Tag (TxTagFilter (..), addressTagsAmong, deleteTxAddresses, fewKeptTxids, isTxFiltered, noTagFilter, poolTxTags, txKept, txTags, txsKeptAmong, writeTxAddresses, writeTxOtherAddresses)
 import Haskoin.Wallet.Database.TxLabel (poolTxLabels, txLabel)
 import Haskoin.Wallet.Keys (AccountKind, PoolPath (..))
 import Haskoin.Wallet.ShortId (ShortId, shortIdRange)
@@ -470,8 +470,8 @@ noTxTags = TxTags [] Map.empty []
 keptTagsAt :: TxInfo -> Address -> [ShownTag]
 keptTagsAt info addr =
   [ shown
-    | shown <- Map.findWithDefault [] addr (txAddressTags tags),
-      shownTag shown `elem` txKeptAddressTags tags
+  | shown <- Map.findWithDefault [] addr (txAddressTags tags),
+    shownTag shown `elem` txKeptAddressTags tags
   ]
   where
     tags = txInfoTags info
@@ -1313,9 +1313,9 @@ summaryAddressRows pool summary = do
   return $
     nubOrd
       [ (accId, isInternal addrType, fromIntegral index)
-        | path <- paths,
-          Just accId <- [accountOf (pathKind path)],
-          Just (addrType, index) <- [chainIndex (pathInAccount path)]
+      | path <- paths,
+        Just accId <- [accountOf (pathKind path)],
+        Just (addrType, index) <- [chainIndex (pathInAccount path)]
       ]
 
 -- | Give the live transactions of the pool confirmed at a height their
@@ -1747,7 +1747,8 @@ amountsThroughEach order pool rows = do
       go _ [] = return []
       go previousM (row : others) = do
         through <- case previousM of
-          _ | isUnconfirmed row ->
+          _
+            | isUnconfirmed row ->
                 liftMaybe "An unconfirmed transaction of the listing is gone" (Map.lookup (dBTxInfoTxid row) amongUnconfirmed)
           Just (previous, previousThrough) | not (isUnconfirmed previous) ->
             case order of

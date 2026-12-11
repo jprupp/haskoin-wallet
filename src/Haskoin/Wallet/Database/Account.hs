@@ -56,10 +56,10 @@ import Haskoin
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.BestBlock (poolEverSynced)
-import Haskoin.Wallet.Database.Tag (deleteAccountTags, deletePortfolioTxAddresses, deletePortfolioTxTags)
 import Haskoin.Wallet.Database.Portfolio
-import Haskoin.Wallet.Keys.Descriptor (accountDescriptor, descriptorText, slip132Key)
+import Haskoin.Wallet.Database.Tag (deleteAccountTags, deletePortfolioTxAddresses, deletePortfolioTxTags)
 import Haskoin.Wallet.Keys
+import Haskoin.Wallet.Keys.Descriptor (accountDescriptor, descriptorText, slip132Key)
 import Haskoin.Wallet.Util (jsonTime, liftMaybe)
 import Numeric.Natural (Natural)
 
@@ -336,12 +336,12 @@ checkSharedPath portfolioKey kind net xpub = do
   held <- lift $ portfolioAccountRows portfolioKey
   let differing =
         [ other
-          | (_, acc) <- held,
-            let other = accountNetwork acc,
-            accountKind acc == kind,
-            other.bip44Coin == net.bip44Coin,
-            other /= net,
-            not (sameKey xpub (accountXPubKey acc))
+        | (_, acc) <- held,
+          let other = accountNetwork acc,
+          accountKind acc == kind,
+          other.bip44Coin == net.bip44Coin,
+          other /= net,
+          not (sameKey xpub (accountXPubKey acc))
         ]
   forM_ (take 1 differing) $ \other -> do
     portfolio <- getPortfolio portfolioKey
@@ -449,12 +449,12 @@ createPortfolioWith (walletId, wallet) index description keys = do
 sharedPathClashes :: [(Network, AccountKind, XPubKey)] -> [(AccountKind, Network, Network)]
 sharedPathClashes keys =
   [ (kind, one, other)
-    | ((one, kind, key), i) <- zip keys [0 :: Int ..],
-      ((other, otherKind, otherKey), j) <- zip keys [0 ..],
-      i < j,
-      otherKind == kind,
-      other.bip44Coin == one.bip44Coin,
-      not (sameKey key otherKey)
+  | ((one, kind, key), i) <- zip keys [0 :: Int ..],
+    ((other, otherKind, otherKey), j) <- zip keys [0 ..],
+    i < j,
+    otherKind == kind,
+    other.bip44Coin == one.bip44Coin,
+    not (sameKey key otherKey)
   ]
 
 -- | The lowest index at which the wallet has no portfolio and the seed
@@ -702,7 +702,7 @@ portfolioView portfolio totalsOf = do
           networkViewAddresses = fromIntegral (sum [dBAccountExternal acc + dBAccountInternal acc | acc <- onNet]),
           networkViewAccounts =
             [ AccountKeys (accountKind acc) (accountPath portfolio acc) (dBAccountXPubKey acc) (accountDescriptorText portfolio acc) (accountSlip132Key acc)
-              | acc <- onNet
+            | acc <- onNet
             ]
         }
   return

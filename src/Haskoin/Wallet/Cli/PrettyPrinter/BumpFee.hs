@@ -90,11 +90,11 @@ reducedDoc net unit feeByte held ways@(way : _) =
               [ indent 2 (cellsLine [rightCell width (show (i + 1)) (text (show (i + 1))), plainCell (text (addrToString net addr)), plainCell (amount before)]),
                 indent (4 + width) (commaList (aloneDoc i : shareDoc i))
               ]
-            | (i, (addr, before)) <- zip [0 :: Int ..] recipients
+          | (i, (addr, before)) <- zip [0 :: Int ..] recipients
           ]
       | otherwise =
           [ vcat [indent 2 (columns [text (addrToString net addr), amount before]), indent 4 (flow (amount after : wordsOf "paying it"))]
-            | (addr, before, after) <- way.reductionRecipients
+          | (addr, before, after) <- way.reductionRecipients
           ]
     aloneDoc i = maybe (prose "too little to pay it alone") (\after -> flow (amount after : wordsOf "paying it alone")) (Map.lookup i alone)
     shareDoc i = [flow (amount (afters !! i) : wordsOf "paying its share") | Just afters <- [shares]]
@@ -159,5 +159,5 @@ sharedDoc payer net unit feeByte held way =
     paying = if several then "paying its share" else "paying it"
     rows =
       [ vcat [indent 2 (columns [text (addrToString net addr), amount before]), indent 4 (flow (amount after : wordsOf paying))]
-        | (addr, before, after) <- way.reductionRecipients
+      | (addr, before, after) <- way.reductionRecipients
       ]

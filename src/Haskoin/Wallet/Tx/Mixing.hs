@@ -89,7 +89,7 @@ spentGroups info =
       Map.fromListWith
         (\(coins, value) (others, valueOfOthers) -> (coins <> others, value + valueOfOthers))
         [ (sort (tagsAt addr), (myInputsOutpoints spent, myInputsValue spent))
-          | (addr, spent) <- Map.assocs (summaryMyInputs (txInfoSummary info))
+        | (addr, spent) <- Map.assocs (summaryMyInputs (txInfoSummary info))
         ]
     tagsAt addr = Map.findWithDefault [] addr (txAddressTags (txInfoTags info))
 

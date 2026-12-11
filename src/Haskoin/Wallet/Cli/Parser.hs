@@ -1,8 +1,8 @@
 {-# LANGUAGE DuplicateRecordFields #-}
-{-# LANGUAGE NoFieldSelectors #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE QuasiQuotes #-}
+{-# LANGUAGE NoFieldSelectors #-}
 
 -- | The command line of hw: its commands, each with its options and its
 -- help, and the options that go with any command. A command is a
@@ -73,8 +73,8 @@ import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Backup (backupCommand, restoreDatabaseCommand, showBackupsCommand)
 import Haskoin.Wallet.Cli.Parser.BumpFee (bumpFeeCommand)
 import Haskoin.Wallet.Cli.Parser.Coin (coinsCommand, lockCoinCommand, unlockCoinCommand)
-import Haskoin.Wallet.Cli.Parser.Contact (contactsCommand, deleteContactCommand, newContactCommand)
 import Haskoin.Wallet.Cli.Parser.Config (setConfigCommand, showConfigCommand)
+import Haskoin.Wallet.Cli.Parser.Contact (contactsCommand, deleteContactCommand, newContactCommand)
 import Haskoin.Wallet.Cli.Parser.Export (exportSheetCommand)
 import Haskoin.Wallet.Cli.Parser.Journal (exportJournalCommand)
 import Haskoin.Wallet.Cli.Parser.Label (labelCommand)

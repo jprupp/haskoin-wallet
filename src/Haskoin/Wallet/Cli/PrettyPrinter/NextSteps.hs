@@ -67,10 +67,10 @@ nextStepsPrinter cmd res =
         -- The active portfolio is none of those found paid: an older
         -- one, or the portfolio0 that a new wallet always gets
         [ switchStep (PortfolioRef wallet (minimum created))
-          | Just wallet <- [walletM],
-            Just active <- [activeM],
-            not (null created),
-            active.activeAfterRef `notElem` (PortfolioRef wallet <$> created)
+        | Just wallet <- [walletM],
+          Just active <- [activeM],
+          not (null created),
+          active.activeAfterRef `notElem` (PortfolioRef wallet <$> created)
         ]
           -- Each network once, in the order of the networks of a portfolio
           <> [showNetworksStep nets | nets@(_ : _) <- [filter (`elem` concatMap snd usedOnHidden) portfolioNetworks]]
@@ -120,12 +120,12 @@ nextStepsPrinter cmd res =
             [ [ ("Next, sync the wallet, for the addresses, transactions and coins the file labels", hwLine "sync" []),
                 ("Then import the file again, for the labels it could not place", hwLine "importwallet" (fileWord file : fileScopeWords scope))
               ]
-              | reportNeedsSync report
+            | reportNeedsSync report
             ]
             <> [ switchStep first
-                 | Just active <- [activeM],
-                   not active.activeAfterActivated,
-                   first : _ <- [importCreated report]
+               | Just active <- [activeM],
+                 not active.activeAfterActivated,
+                 first : _ <- [importCreated report]
                ]
     -- A sync that synced nothing has nothing new to see
     (CommandSync {}, ResponseSync results _ _ _ activeM)
@@ -153,7 +153,8 @@ nextStepsPrinter cmd res =
     -- signed from a file by the file signed: the --output file, or the
     -- --input file it replaced
     afterSigning signing info
-      | Just shown <- shownOf info, isJust signing.nosigHash =
+      | Just shown <- shownOf info,
+        isJust signing.nosigHash =
           stepsPrinter [("Next, send it to the network", hwLine "broadcast" [pendingHashWord shown])]
       | Just file <- signing.output <|> signing.input =
           stepsPrinter [("Next, send its file from the online computer", hwLine "broadcast" [optionWord "--input", fileWord file])]

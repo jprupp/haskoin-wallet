@@ -46,10 +46,9 @@ import qualified Data.Aeson.Types as Json
 import Data.Char (isDigit)
 import Data.List (genericTake, intercalate, nub)
 import Data.List.Split (chunksOf)
-import Data.Maybe (isJust)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (catMaybes, fromMaybe, listToMaybe, mapMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust, listToMaybe, mapMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -59,9 +58,9 @@ import Database.Esqueleto.Legacy as E
 import qualified Database.Persist as P
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
+import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Portfolio (Portfolio (..), portfolioText)
 import Haskoin.Wallet.Database.Tag (TagFilter (..), addressKept, isTagFiltered, noTagFilter)
 import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), addressKind, checkKindOnNetwork, keyAddress, kindName, kindNamed, kindNames, pathStep, poolPathText, readingNetworks)
@@ -1228,6 +1227,6 @@ chainAddresses kind = chainAddressesBy (Just . keyAddress kind)
 chainAddressesBy :: (XPubKey -> Maybe Address) -> XPubKey -> SoftPath -> Natural -> Natural -> [(Address, KeyIndex)]
 chainAddressesBy addressOf pub chain firstIndex howMany =
   [ (addr, i)
-    | i <- genericTake howMany [fromIntegral firstIndex ..],
-      Just addr <- [deriveChainAddressBy addressOf pub chain i]
+  | i <- genericTake howMany [fromIntegral firstIndex ..],
+    Just addr <- [deriveChainAddressBy addressOf pub chain i]
   ]

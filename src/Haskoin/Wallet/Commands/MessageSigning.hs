@@ -1,7 +1,7 @@
-{-# LANGUAGE NoFieldSelectors #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE TupleSections #-}
+{-# LANGUAGE NoFieldSelectors #-}
 
 -- | signmsg and verifymsg: a message signed with the key of an address of
 -- the wallet, and the check of a signed message, whoever signed it

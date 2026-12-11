@@ -11,10 +11,10 @@ import Control.Monad.IO.Class (liftIO)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import Database.Persist.Sql (Single (..), rawExecute, rawSql)
-import Haskoin.Wallet.Commands (cmdLabel)
-import Haskoin.Wallet.Database
 import Haskoin.Wallet.Cli.Parser (Label (..), Target (..))
 import Haskoin.Wallet.Cli.Response (Response (..))
+import Haskoin.Wallet.Commands (cmdLabel)
+import Haskoin.Wallet.Database
 import Haskoin.Wallet.TestUtils (configIn, inScratchDirectory)
 import System.FilePath ((</>))
 import Test.Hspec

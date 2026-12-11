@@ -160,7 +160,9 @@ cellStylesXml =
 -- it
 columnStyleXml :: Int -> Text
 columnStyleXml millimetres =
-  "<style:style style:name=\"" <> columnStyleName millimetres <> "\" style:family=\"table-column\">"
+  "<style:style style:name=\""
+    <> columnStyleName millimetres
+    <> "\" style:family=\"table-column\">"
     <> "<style:table-column-properties style:column-width=\""
     <> showText millimetres
     <> "mm\"/></style:style>"

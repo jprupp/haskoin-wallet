@@ -29,9 +29,9 @@ import Haskoin.Wallet.Database.PendingTx (Retag (..))
 import Haskoin.Wallet.Database.Tag (TagUse (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.HwTestUtils
-import Haskoin.Wallet.WalletFile (ImportReport (..))
 import Haskoin.Wallet.Tags (ShownTag (..), colorName, tagText)
 import Haskoin.Wallet.TestUtils
+import Haskoin.Wallet.WalletFile (ImportReport (..))
 import Haskoin.Wallet.Workflow.TestUtils
 import Numeric.Natural (Natural)
 import System.Exit (ExitCode (..))
@@ -82,8 +82,8 @@ changeStopsOf :: Response -> Either String [(Text, [Text], String, Maybe Text)]
 changeStopsOf (ResponseAddress _ _ _ _ _ followedM _) =
   Right
     [ (dBAddressAddress addr, namesOf stop.changeStopTags, Text.unpack (txHashToHex stop.changeStopPayment), (\(source, _, _) -> dBAddressAddress source) <$> stop.changeStopSource)
-      | Just followed <- [followedM],
-        stop@ChangeStop {changeStopAt = (addr, _, _)} <- followed.followedStops
+    | Just followed <- [followedM],
+      stop@ChangeStop {changeStopAt = (addr, _, _)} <- followed.followedStops
     ]
 changeStopsOf other = Left (show other)
 

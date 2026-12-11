@@ -18,7 +18,6 @@ import qualified Data.Map.Strict as Map
 import Data.Word (Word32, Word64, Word8)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.Tx.Recipient (Share (..))
 import Haskoin.Wallet.Amounts (AmountUnit (..))
 import Haskoin.Wallet.Cli.PrettyPrinter (dustReportDoc)
 import Haskoin.Wallet.Database.Coin (JsonCoin, spendableCoins)
@@ -27,6 +26,7 @@ import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.Building (BuiltTx (..), WalletCoins (..), fetchWalletCoins)
 import Haskoin.Wallet.Tx.BuildingSpec (fundedBoth)
 import Haskoin.Wallet.Tx.Dust (DustReport (..), dustQuestion, inputFee, isDustCoin, worthSpendingUpTo)
+import Haskoin.Wallet.Tx.Recipient (Share (..))
 import Haskoin.Wallet.Tx.SendAll
 import Haskoin.Wallet.Tx.SignData
 import Numeric.Natural (Natural)

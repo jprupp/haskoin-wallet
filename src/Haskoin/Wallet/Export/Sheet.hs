@@ -535,7 +535,7 @@ addressColumns zoneAt =
       [ Column heading $ \(_, (addr, funds, _)) -> case funds of
           NotSynced -> EmptyCell
           Holds totals -> cell (addr, totals)
-        | Column heading cell <- columns
+      | Column heading cell <- columns
       ]
 
 -- | The columns of the addresses that hold coins, each with the balance

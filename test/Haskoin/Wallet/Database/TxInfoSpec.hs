@@ -16,12 +16,12 @@ import Control.Monad (forM, forM_, void)
 import Control.Monad.Except (ExceptT)
 import Control.Monad.Trans (lift)
 import Data.Aeson (Object, Value (Array, Null, Object), eitherDecode, encode, object, toJSON, (.=))
-import Data.Foldable (toList)
-import Data.List (sort)
 import qualified Data.Aeson.KeyMap as KeyMap
 import Data.Aeson.Types (parseEither)
 import qualified Data.ByteString as BS
 import Data.Default (def)
+import Data.Foldable (toList)
+import Data.List (sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (listToMaybe)
@@ -33,27 +33,27 @@ import Data.Word (Word64)
 import qualified Database.Persist as P
 import Haskoin
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), MarshalJsonBox (..), testIdentity)
+import Haskoin.Wallet.Arbitrary (arbitraryMyInputs, arbitraryMyOutputs, arbitraryTxInfo, arbitraryTxSummary, arbitraryTxType)
+import Haskoin.Wallet.Config
+import Haskoin.Wallet.Contacts (Contact (..))
+import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account (poolAccountOf)
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.BestBlock
-import Haskoin.Wallet.Config
-import Haskoin.Wallet.Database
-import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), portfolioPool)
-import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), legacyPath)
-import Haskoin.Wallet.TestUtils
-import Haskoin.Wallet.Database.TxInfo
-import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database.Contact (addContact)
+import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), portfolioPool)
 import Haskoin.Wallet.Database.Tag (tagTx)
+import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Database.TxLabel (setTxLabel)
+import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), legacyPath)
 import Haskoin.Wallet.Tags (ShownTag (..))
+import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
+import Haskoin.Wallet.Util (liftMaybe)
 import Numeric.Natural (Natural)
-import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), MarshalJsonBox (..), testIdentity)
-import Haskoin.Wallet.Arbitrary (arbitraryMyInputs, arbitraryMyOutputs, arbitraryTxInfo, arbitraryTxSummary, arbitraryTxType)
 import Test.Hspec
 import Text.RawString.QQ (r)
-import Haskoin.Wallet.Util (liftMaybe)
 
 spec :: Spec
 spec = do
@@ -165,8 +165,8 @@ listedLabels pool = do
   infos <- txsAfter pool Nothing Nothing
   return
     [ (myInputsLabel <$> Map.elems summary.summaryMyInputs, myOutputsLabel <$> Map.elems summary.summaryMyOutputs)
-      | info <- infos,
-        let summary = txInfoSummary info
+    | info <- infos,
+      let summary = txInfoSummary info
     ]
 
 -- | The balance after each listed transaction
@@ -1770,17 +1770,17 @@ historySpec =
         lift $ updateBest btc (fakeBlockHash 0) 800002 1700000000 Nothing
         txsAfter pool Nothing Nothing
           `dbShouldBeE` [ TxInfo spendFromRent (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty [],
-                        TxInfo paymentToRent (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
-                      ]
+                          TxInfo paymentToRent (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
+                        ]
         -- A reorganisation leaves the spending out: the payment stands
         lift $ markTxInfoDead pool 800002 (fakeTxHash 2)
         txsAfter pool Nothing Nothing
           `dbShouldBeE` [ TxInfo spendFromRent (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 0 True [])) "" Map.empty Map.empty noTxTags Map.empty [],
-                        TxInfo paymentToRent (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
-                      ]
+                          TxInfo paymentToRent (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
+                        ]
         -- The spending is mined again, in the next block
         record pool (spendAt (Store.BlockRef 800002 4)) `dbShouldBeE` True
         txsAfter pool Nothing Nothing
           `dbShouldBeE` [ TxInfo spendFromRent (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800002 4) (Just seenTime) 1 False [])) "" Map.empty Map.empty noTxTags Map.empty [],
-                        TxInfo paymentToRent (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
-                      ]
+                          TxInfo paymentToRent (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
+                        ]

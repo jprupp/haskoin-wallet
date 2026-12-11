@@ -24,6 +24,7 @@ import Control.Monad.Trans (lift, liftIO)
 import Data.Aeson (eitherDecode)
 import qualified Data.Aeson as Json
 import qualified Data.ByteString as BS
+import Data.Default (def)
 import Data.List (sort, sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -32,32 +33,31 @@ import qualified Data.Serialize as S
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import Data.Time (UTCTime (..), addUTCTime, fromGregorian)
+import Data.Word (Word32, Word64, Word8)
 import qualified Database.Persist as P
 import Haskoin
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), MarshalJsonBox (..), testIdentity)
+import Haskoin.Wallet.Arbitrary (arbitraryCoinLock, arbitraryJsonCoin)
 import Haskoin.Wallet.Config (Config (..))
+import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account (CoinTotals (..), accountPool, getAccountById)
 import Haskoin.Wallet.Database.Address (AddrType (..), CoinBalance (..), addrPath, extendChainTo, pathText)
 import Haskoin.Wallet.Database.BestBlock (updateBest)
 import Haskoin.Wallet.Database.Coin
-import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Portfolio (Place (..), portfolioPool)
 import Haskoin.Wallet.Database.RawTx (insertRawTx)
 import Haskoin.Wallet.Database.Tag (noTagFilter)
-import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), legacyPath)
-import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Database.TxInfo (repsertSummary, storeSummary, storeTime)
 import Haskoin.Wallet.Database.TxLabel (setTxLabel)
-import Data.Word (Word32, Word64, Word8)
+import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), legacyPath)
+import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
+import Haskoin.Wallet.Util (liftMaybe)
 import Numeric.Natural (Natural)
-import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), MarshalJsonBox (..), testIdentity)
-import Data.Default (def)
-import Haskoin.Wallet.Arbitrary (arbitraryCoinLock, arbitraryJsonCoin)
 import System.Timeout (timeout)
 import Test.Hspec
 import Text.RawString.QQ (r)
-import Haskoin.Wallet.Util (liftMaybe)
 
 spec :: Spec
 spec = do
@@ -480,7 +480,11 @@ listingSpec =
         accId <- account
         let seenWhen tid = if tid == fakeTxHash 2 then addUTCTime 600 seenTime else seenTime
         _ <-
-          refreshCoins btc accId seenWhen [externalAddr 0]
+          refreshCoins
+            btc
+            accId
+            seenWhen
+            [externalAddr 0]
             [storeCoin (fakeTxHash 1, 0) (Just 800001) (externalAddr 0) 10000, storeCoin (fakeTxHash 2, 0) (Just 800000) (externalAddr 0) 20000]
         (map fst3 <$> listed accId Nothing Nothing) `dbShouldBeE` [OutPoint (fakeTxHash 1) 0, OutPoint (fakeTxHash 2) 0]
 
@@ -492,7 +496,11 @@ listingSpec =
         accId <- account
         let seenWhen tid = if tid == fakeTxHash 1 then addUTCTime 3600 seenTime else seenTime
         _ <-
-          refreshCoins btc accId seenWhen [externalAddr 0]
+          refreshCoins
+            btc
+            accId
+            seenWhen
+            [externalAddr 0]
             [storeCoin (fakeTxHash 1, 0) (Just 800001) (externalAddr 0) 10000, storeCoin (fakeTxHash 2, 0) Nothing (externalAddr 0) 20000]
         (map fst3 <$> listed accId Nothing Nothing) `dbShouldBeE` [OutPoint (fakeTxHash 2) 0, OutPoint (fakeTxHash 1) 0]
 

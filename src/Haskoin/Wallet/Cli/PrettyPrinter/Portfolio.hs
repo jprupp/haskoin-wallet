@@ -42,7 +42,7 @@ import Haskoin
 import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.Command (WordsLayout (..))
 import Haskoin.Wallet.Cli.PrettyPrinter.Balance (heldAmountCell, notSyncedWords, shortBalanceFigures, waitingAmount, waitingAmountCell)
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (amountPrinter, andList, andListWords, block, cellsLine, columns, commaList, flow, goingOn, leftCell, proseIn, counted, countPrinter, dayText, field, labelWord, orList, prose, rblock, secondText, sentence, styled, text, withStyle, wordsOf)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (amountPrinter, andList, andListWords, block, cellsLine, columns, commaList, countPrinter, counted, dayText, field, flow, goingOn, labelWord, leftCell, orList, prose, proseIn, rblock, secondText, sentence, styled, text, withStyle, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (portfolioWords, refText)
 import Haskoin.Wallet.Cli.PrettyPrinter.Table (Column (..), Side (..), amountColumn, column, tableLine, widestCell)
 import Haskoin.Wallet.Cli.Response
@@ -381,7 +381,7 @@ portfolioRowDocs choice headed portfolio =
             <> [text (networkViewNetwork net).name]
             <> holdings net
             <> [text (show (networkViewAddresses net)), describedCell]
-        | net <- active
+      | net <- active
       ]
   where
     -- The three amounts, then the number of coins. A network that never
@@ -421,7 +421,7 @@ newPortfolioDoc portfolio active =
                   field 11 "Accounts" <> newAccountsDoc (viewNetworks portfolio)
                 ]
         )
-      <> [activeDoc active]
+        <> [activeDoc active]
   where
     ref = viewRef portfolio
 
@@ -481,7 +481,7 @@ usedOnHiddenDoc :: WalletNaming -> [(PortfolioRef, [Network])] -> Doc Style
 usedOnHiddenDoc naming used =
   vcat
     [ columns [text (portfolioWords naming ref) `withStyle` Account, prose ("used on " <> andList ((.name) <$> nets) <> hidden nets)]
-      | (ref, nets) <- used
+    | (ref, nets) <- used
     ]
   where
     hidden [_] = ", which is hidden"

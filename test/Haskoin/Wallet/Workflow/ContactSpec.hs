@@ -27,14 +27,14 @@ import Haskoin
 import Haskoin.Wallet.Cli.Response (Group (..), Response (..))
 import Haskoin.Wallet.Contacts (Contact (..), Holder (..))
 import Haskoin.Wallet.Database.Portfolio (Place (..), PortfolioRef (..))
-import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..))
 import Haskoin.Wallet.Database.Tag (TagUse (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.HwTestUtils
-import Haskoin.Wallet.WalletFile (ImportReport (..))
+import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..))
 import Haskoin.Wallet.Tags (ShownTag (..), colorName, tagText)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Util (addrToString)
+import Haskoin.Wallet.WalletFile (ImportReport (..))
 import Haskoin.Wallet.Workflow.TestUtils
 import System.Directory (listDirectory)
 import System.Exit (ExitCode (..))

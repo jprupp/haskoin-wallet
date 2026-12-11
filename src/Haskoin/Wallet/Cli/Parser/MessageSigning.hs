@@ -14,7 +14,7 @@ where
 import Control.Applicative (Alternative (..), optional)
 import Data.Text (Text)
 import Haskoin
-import Haskoin.Wallet.Cli.Command (Command (..), MessageSource (..), SignedMessageSource (..), SignMsg (..), VerifyMsg (..))
+import Haskoin.Wallet.Cli.Command (Command (..), MessageSource (..), SignMsg (..), SignedMessageSource (..), VerifyMsg (..))
 import Haskoin.Wallet.Cli.Completion (walletAddresses)
 import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Options (everyNetwork, fileCompletion, networkOptionSaying, networkOptionWith)

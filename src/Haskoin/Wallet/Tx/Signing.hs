@@ -1,9 +1,9 @@
 {-# LANGUAGE DuplicateRecordFields #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE NamedFieldPuns #-}
-{-# LANGUAGE NoFieldSelectors #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE NoFieldSelectors #-}
 
 -- | Analysis and signing of wallet transactions.
 --
@@ -75,6 +75,7 @@ import Data.String.Conversions (cs)
 import qualified Data.Text as Text
 import Data.Word (Word32, Word64)
 import Haskoin
+import Haskoin.Wallet.CashTokens (holdsTokens, tokensRefusal)
 import Haskoin.Wallet.Database.TxInfo
   ( MyInputs (..),
     MyOutputs (..),
@@ -89,7 +90,6 @@ import Haskoin.Wallet.Database.TxInfo
     spentTxids,
     txType,
   )
-import Haskoin.Wallet.CashTokens (holdsTokens, tokensRefusal)
 import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), isChainPath, keyAddress, kindCoinName, kindName, poolPathText, spendsScript)
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Size (accountOutputKind, accountOutputSize, inputKind, inputVirtualSize, outputDustLimit, scriptOutputKind, signedTxSize, txSize)
@@ -473,8 +473,8 @@ outsideInputs net summary tsd = do
   coins <- spentCoins net tsd
   return
     [ outside
-      | outside@(_, coin, _) <- zip3 [0 ..] coins (signedInputs tsd.txSignDataTx),
-        coin.address `Map.notMember` summary.summaryMyInputs
+    | outside@(_, coin, _) <- zip3 [0 ..] coins (signedInputs tsd.txSignDataTx),
+      coin.address `Map.notMember` summary.summaryMyInputs
     ]
 
 -- | The refusal of an input that spends no coin of the wallet and that
@@ -536,10 +536,12 @@ verifyInputs :: Network -> Tx -> [SpentCoin] -> Either String ()
 verifyInputs net tx coins = do
   forM_ (zip4 [0 ..] coins stacks tx.inputs) $ \(i, coin, stack, input) -> do
     unless (verifyStdInput net tx spent i) $
-      Left $ "Invalid signature for " <> describeInput net i coin
+      Left $
+        "Invalid signature for " <> describeInput net i coin
     forM_ (inputSigHashes net input stack) $ \sh ->
       unless (sh == walletSigHash net) $
-        Left $ "The signature of " <> describeInput net i coin <> " has the sighash " <> sigHashName sh <> ", not " <> sigHashName (walletSigHash net)
+        Left $
+          "The signature of " <> describeInput net i coin <> " has the sighash " <> sigHashName sh <> ", not " <> sigHashName (walletSigHash net)
   unless (verifyStdTx net tx spent) $
     Left "The transaction does not verify: it spends a coin twice, or pays more than its coins hold"
   where

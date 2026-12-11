@@ -40,7 +40,7 @@ import Data.Time (ZonedTime, utcToLocalZonedTime)
 import Haskoin
 import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.PrettyPrinter.AddressWords (bookAddressWord, contactNote, contactNoteBelow, heldPathText, heldPathWord, ownAddressNote, ownAddressNoteBelow, trailingPathWord, withNotesBelow, wrappingLabelWord)
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (Cell, aboutText, amountCell, amountPiece, andListWords, block, cappedConfirmations, cellsLine, changeSign, commaList, field, flow, leftCell, rightCell, fullConfirmations, labelWord, plainCell, minuteWidth, minuteWord, neutralAmount, secondText, sentence, shownWidth, spaced, styled, tagMarks, text, valueText, withStyle, wordsOf)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (Cell, aboutText, amountCell, amountPiece, andListWords, block, cappedConfirmations, cellsLine, changeSign, commaList, field, flow, fullConfirmations, labelWord, leftCell, minuteWidth, minuteWord, neutralAmount, plainCell, rightCell, secondText, sentence, shownWidth, spaced, styled, tagMarks, text, valueText, withStyle, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (commandWord)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (PathNaming (..), SeenFrom (..), activePaths, pathsSeenFrom, portfolioWords, refText, seenPortfolioDoc)
 import Haskoin.Wallet.Cli.PrettyPrinter.Table (Column (..), Side (..), amountColumn, column, confsCell, shortIdWidth, tableLine, tagsCell, tagsColumn, timeCell, widestCell)
@@ -627,19 +627,19 @@ data NamedBelow = NamedBelow
 addressesBelow :: PathNaming -> Network -> TxInfo -> [NamedBelow]
 addressesBelow paths net info =
   [ NamedBelow addr (not spent) (spaced (flow [if spent then "from" else text (cs (paidWord summary)), heldPathWord paths (HeldAddress path "" Nothing)] : tagMarks kept))
-    | (addr, path) <- ownAddresses,
-      Just addr /= named,
-      let kept = keptTagsAt info addr,
-      not (null kept),
-      let spent = Map.member addr (summaryMyInputs summary)
+  | (addr, path) <- ownAddresses,
+    Just addr /= named,
+    let kept = keptTagsAt info addr,
+    not (null kept),
+    let spent = Map.member addr (summaryMyInputs summary)
   ]
     -- The portfolio is never paid at the address of a contact
     <> [ NamedBelow addr (not payer) (spaced (flow [if payer then "from" else "to", bookAddressWord net addr] : contactNote contact <> tagMarks (keptContactTags info contact)))
-         | (addr, contact) <- sortOn (contactOrder . fst) (Map.toList (txInfoContacts info)),
-           Just addr /= namedContact,
-           -- An address another portfolio holds is of the wallet
-           not (Map.member addr (txInfoElsewhere info)),
-           let payer = paidFrom addr
+       | (addr, contact) <- sortOn (contactOrder . fst) (Map.toList (txInfoContacts info)),
+         Just addr /= namedContact,
+         -- An address another portfolio holds is of the wallet
+         not (Map.member addr (txInfoElsewhere info)),
+         let payer = paidFrom addr
        ]
   where
     -- The contact @purposeCell@ names by its address

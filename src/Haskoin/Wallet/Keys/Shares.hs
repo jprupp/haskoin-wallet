@@ -255,8 +255,8 @@ progress (ShareSet shares) = case shares of
     complete = [take m.memberThreshold members | (_, members@(m : _)) <- groups, length members >= m.memberThreshold]
     started =
       [ "group " <> show (index + 1) <> " has " <> show (length members) <> " of its " <> show m.memberThreshold <> " shares"
-        | (index, members@(m : _)) <- groups,
-          length members < m.memberThreshold
+      | (index, members@(m : _)) <- groups,
+        length members < m.memberThreshold
       ]
 
 -- | The backup that enough shares rebuild; or that they do not. The digest

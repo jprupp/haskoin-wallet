@@ -1,7 +1,7 @@
-{-# LANGUAGE TupleSections #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE TupleSections #-}
 
 -- | show: what a word names, as its shape tells. The word is an address of
 -- the wallet or of the address book, a path, a coin, a transaction,
@@ -13,7 +13,7 @@ module Haskoin.Wallet.Commands.Show
 where
 
 import Control.Monad (unless, when)
-import Control.Monad.Except (catchError, ExceptT (..), liftEither, throwError)
+import Control.Monad.Except (ExceptT (..), catchError, liftEither, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import qualified Data.ByteString as BS
@@ -275,8 +275,8 @@ shownTxs cfg target named = do
   kept <-
     sequence
       [ (place,) <$> fillPastGap (configGap cfg) pool info
-        | (pool, place, info) <- views,
-          maybe True (== pool.poolNetwork) target.network
+      | (pool, place, info) <- views,
+        maybe True (== pool.poolNetwork) target.network
       ]
   when (null kept) $
     throwError $

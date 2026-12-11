@@ -13,29 +13,18 @@ import Control.Concurrent (myThreadId, throwTo)
 import Control.Exception (Exception (..), IOException, asyncExceptionFromException, asyncExceptionToException, catch, finally, try)
 import Control.Monad (when)
 import Control.Monad.Except (ExceptT (..), runExceptT)
-import Data.String.Conversions (cs)
+import qualified Data.ByteString.Char8 as C8
 import Data.Foldable (forM_)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Maybe (isNothing, maybeToList)
-import qualified Data.ByteString.Char8 as C8
+import Data.String.Conversions (cs)
 import GHC.IO.Encoding (setFileSystemEncoding, setLocaleEncoding, utf8)
-import Haskoin.Wallet.Commands.MessageSigning (showCheckedMessage)
-import Haskoin.Wallet.Commands (answerWalletNaming, commandListing, commandResponse, journalBeforeCommand, keptTagsOfListing, listingTagWidths, listingWalletNaming, refusedNetwork, runsOnDamagedDatabase)
-import Haskoin.Wallet.Config (Config (..), commandUnit, databaseFile, initConfig)
 import Haskoin.Wallet.Amounts (UnitChoice)
-import Haskoin.Wallet.Database (DB, DatabaseFailure (..), runDB, tryDatabase)
-import Haskoin.Wallet.Database.Failure (databaseFailureExplained)
-import Haskoin.Wallet.Database.Portfolio (WalletNaming)
-import Haskoin.Wallet.Database.Tag (TagWidths)
-import Haskoin.Wallet.Memory (keepMemoryPrivate)
+import Haskoin.Wallet.Cli.Command (addressCodeOf, coinsListedOf, csvFileOf, namesFirstStep, txShownOf, viewOf, wordsLayoutOf, wrapsLines)
+import Haskoin.Wallet.Cli.HiddenInput (forgetTypedSecrets)
 import Haskoin.Wallet.Cli.Listing (ChunkAt (..), KeptTags, Sections, configListingOrder, streamListing)
 import Haskoin.Wallet.Cli.Pager (Paged (..), Shown (..), pagerCommand, tableShown, withPager)
-import Haskoin.Wallet.Database.Migration (Hooks (..), checkDatabaseFile, migrateDB)
-import Haskoin.Wallet.Database.Backup (backupDatabase, migrationBackupDirectory)
-import Haskoin.Wallet.Cli.Command (addressCodeOf, coinsListedOf, csvFileOf, namesFirstStep, txShownOf, viewOf, wordsLayoutOf, wrapsLines)
 import Haskoin.Wallet.Cli.Parser (GlobalOptions (..), generalOptionsAlone, parserMain)
-import Haskoin.Wallet.Config.View (View (..))
-import Haskoin.Wallet.Cli.HiddenInput (forgetTypedSecrets)
 import Haskoin.Wallet.Cli.PrettyPrinter (prettyPrinter)
 import Haskoin.Wallet.Cli.PrettyPrinter.Listing (chunkOfSections, firstStepDoc, keptTagsDoc, sectionsPrinter, tableHead)
 import Haskoin.Wallet.Cli.PrettyPrinter.NextSteps (printNextSteps)
@@ -43,11 +32,22 @@ import Haskoin.Wallet.Cli.Response (Response (..), responseFailed)
 import Haskoin.Wallet.Cli.Setup (needsSetup, setupMain)
 import Haskoin.Wallet.Cli.Style (Style, renderWithin)
 import Haskoin.Wallet.Cli.Wrap (dieWith, screenWidthOf, warn)
+import Haskoin.Wallet.Commands (answerWalletNaming, commandListing, commandResponse, journalBeforeCommand, keptTagsOfListing, listingTagWidths, listingWalletNaming, refusedNetwork, runsOnDamagedDatabase)
+import Haskoin.Wallet.Commands.MessageSigning (showCheckedMessage)
+import Haskoin.Wallet.Config (Config (..), commandUnit, databaseFile, initConfig)
+import Haskoin.Wallet.Config.View (View (..))
+import Haskoin.Wallet.Database (DB, DatabaseFailure (..), runDB, tryDatabase)
+import Haskoin.Wallet.Database.Backup (backupDatabase, migrationBackupDirectory)
+import Haskoin.Wallet.Database.Failure (databaseFailureExplained)
+import Haskoin.Wallet.Database.Migration (Hooks (..), checkDatabaseFile, migrateDB)
+import Haskoin.Wallet.Database.Portfolio (WalletNaming)
+import Haskoin.Wallet.Database.Tag (TagWidths)
+import Haskoin.Wallet.Memory (keepMemoryPrivate)
 import Haskoin.Wallet.Util (encodeJsonPretty)
+import Prettyprinter (Doc, vcat)
 import qualified System.Console.Terminal.Size as Terminal
 import System.Environment (getArgs)
 import System.Exit (exitFailure, exitSuccess)
-import Prettyprinter (Doc, vcat)
 import System.IO (stdout)
 import System.Posix.Signals (Handler (..), Signal, installHandler, raiseSignal, sigHUP, sigTERM)
 
@@ -164,19 +164,21 @@ runCommand = do
   -- whole: then it is an answer as any other. On the screen, a listing
   -- that asks for no order takes that of the configuration.
   case commandListing cfg (configListingOrder cfg) cmd of
-    Just listing | not json, Nothing <- csvFileOf cmd -> do
-      pager <- pagerCommand stdout noPager
-      naming <- listingWalletNaming cfg
-      tagsWide <- listingTagWidths cfg
-      -- The tags the listing keeps the rows of, which its first line
-      -- names. A word that is no tag is refused, as any answer is.
-      kept <- keptTagsOfListing cfg cmd
-      case kept of
-        Left refusal -> answer (ResponseError (cs refusal))
-        Right keptM -> do
-          let firstStep = if namesFirstStep cmd then firstStepDoc else const Nothing
-          failure <- printListing cfg pager choice view naming tagsWide (wrapsLines view) keptM firstStep listing
-          forM_ failure $ \refusal -> answer (ResponseError (cs refusal))
+    Just listing
+      | not json,
+        Nothing <- csvFileOf cmd -> do
+          pager <- pagerCommand stdout noPager
+          naming <- listingWalletNaming cfg
+          tagsWide <- listingTagWidths cfg
+          -- The tags the listing keeps the rows of, which its first line
+          -- names. A word that is no tag is refused, as any answer is.
+          kept <- keptTagsOfListing cfg cmd
+          case kept of
+            Left refusal -> answer (ResponseError (cs refusal))
+            Right keptM -> do
+              let firstStep = if namesFirstStep cmd then firstStepDoc else const Nothing
+              failure <- printListing cfg pager choice view naming tagsWide (wrapsLines view) keptM firstStep listing
+              forM_ failure $ \refusal -> answer (ResponseError (cs refusal))
     _ -> answer =<< commandResponse cfg choice cmd
 
 -- | Print a listing on the screen, chunk by chunk, through the pager when

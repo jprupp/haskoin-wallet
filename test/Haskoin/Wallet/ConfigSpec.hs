@@ -20,8 +20,8 @@ import qualified Data.Text as Text
 import qualified Data.Text.IO as Text.IO
 import Haskoin (bch, bchRegTest, bchTest3, bchTest4, btc, btcRegTest, btcTest4)
 import Haskoin.Wallet.Amounts (AmountUnit (..))
-import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Config
+import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.FileIO (checkDirectoryLink)
 import Haskoin.Wallet.Keys (AccountKind (..))
 import Haskoin.Wallet.TestUtils (configIn, configWith, inScratchDirectory, kycTag, rentTag)

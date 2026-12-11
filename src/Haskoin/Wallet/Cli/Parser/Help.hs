@@ -1,8 +1,8 @@
 {-# LANGUAGE DisambiguateRecordFields #-}
 {-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE NoFieldSelectors #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE NoFieldSelectors #-}
 
 -- | The help of the program and of its commands, and the report of a
 -- command line that cannot be parsed, laid out from the specifications of
@@ -41,8 +41,8 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (catMaybes, fromMaybe, isNothing, mapMaybe)
 import qualified Data.Set as Set
 import qualified Data.Text as Text
-import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Layout (prose, sentence)
+import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Refusal (Refusal, refusalSentence, refusalSuggestions)
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Logo (nameBits)

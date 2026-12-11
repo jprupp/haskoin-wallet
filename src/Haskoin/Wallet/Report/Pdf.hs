@@ -348,10 +348,10 @@ pdfDocument info paper pages =
     shownIn font =
       IntMap.fromList
         [ (glyph, char)
-          | page <- pages,
-            TextMark _ _ markFont _ _ _ text <- page,
-            markFont == font,
-            (glyph, char) <- zip (glyphsOf font text) (Text.unpack (shownText font text))
+        | page <- pages,
+          TextMark _ _ markFont _ _ _ text <- page,
+          markFont == font,
+          (glyph, char) <- zip (glyphsOf font text) (Text.unpack (shownText font text))
         ]
     pageObject index =
       dictionary
@@ -506,7 +506,7 @@ toUnicodeMap font shown =
         [ [BS8.pack (show (length block)) <> " beginbfchar"]
             <> ["<" <> hex16 glyph <> "> <" <> hex16 (ord char) <> ">" | (glyph, char) <- block]
             <> ["endbfchar"]
-          | block <- chunksOf 100 (IntMap.toAscList shown)
+        | block <- chunksOf 100 (IntMap.toAscList shown)
         ]
       <> [ "endcmap",
            "CMapName currentdict /CMap defineresource pop",

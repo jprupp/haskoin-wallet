@@ -265,10 +265,10 @@ paymentConfirmation asked zoneAt txid listed networks histories = do
     -- network
     everyView =
       [ (net, historyRef history, info)
-        | history <- histories,
-          (net, transactions) <- historyPools history,
-          info <- listedTxInfo <$> transactions,
-          namedBy info
+      | history <- histories,
+        (net, transactions) <- historyPools history,
+        info <- listedTxInfo <$> transactions,
+        namedBy info
       ]
     -- Whether the hash given names a transaction: its txid does, and
     -- while it is in preparation, so does the hash of the transaction
@@ -449,9 +449,9 @@ paymentReport prepared payment =
                -- the reader sees at once what the value rests on
                ( amount total
                    : [ value <> " " <> valuationCurrency prices <> ", at " <> priceText priced <> " " <> valuationCurrency prices <> " per " <> unit
-                       | Just prices <- [valuation],
-                         Just priced <- [price],
-                         Just value <- [valueOf total]
+                     | Just prices <- [valuation],
+                       Just priced <- [price],
+                       Just value <- [valueOf total]
                      ]
                ),
              Fact "Asset" [assetTitle net],
@@ -546,5 +546,5 @@ paymentReport prepared payment =
                <> preparer
                <> " gave the price."
                <> (if Text.null (valuationSource prices) then "" else " Its source: " <> valuationSource prices <> ".")
-             | Just prices <- [valuation]
+           | Just prices <- [valuation]
            ]

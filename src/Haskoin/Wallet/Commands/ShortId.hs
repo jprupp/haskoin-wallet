@@ -28,7 +28,7 @@ module Haskoin.Wallet.Commands.ShortId
 where
 
 import Control.Monad (forM, unless)
-import Control.Monad.Except (catchError, ExceptT (..), liftEither, runExceptT, throwError)
+import Control.Monad.Except (ExceptT (..), catchError, liftEither, runExceptT, throwError)
 import Control.Monad.Trans.Class (lift)
 import Data.List (nub)
 import Data.Maybe (catMaybes, fromMaybe)

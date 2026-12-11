@@ -5,16 +5,19 @@
 -- whole table
 module Haskoin.Wallet.DatabaseSpec (spec) where
 
+import Conduit (runConduit, sinkList, (.|))
 import Control.Monad.IO.Class (liftIO)
 import qualified Data.ByteString as BS
+import Data.Default (def)
 import qualified Data.Serialize as S
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Conduit (runConduit, sinkList, (.|))
 import Database.Esqueleto.Legacy (renderQuerySelect, val)
 import Database.Persist.Sql (PersistValue (..), rawQuery, toSqlKey)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), testIdentity)
+import Haskoin.Wallet.Arbitrary (arbitraryKeyBytes)
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Address (AddrType (..), chainAddressesQuery, taggedAddressesQuery)
 import Haskoin.Wallet.Database.ChangeChain (txidsAtQuery)
@@ -22,9 +25,6 @@ import Haskoin.Wallet.Database.Coin (accountCoinsQuery)
 import Haskoin.Wallet.Database.Tag (TagFilter (..), TxTagFilter (..), coinAtKept)
 import Haskoin.Wallet.Database.TxInfo (Standing (..), amountsThroughQuery, blockSummariesQuery, liveAmountsQuery, liveSummariesQuery, settledSummariesQuery, standingBytes, unconfirmedSummariesQuery)
 import Haskoin.Wallet.TestUtils
-import Data.Default (def)
-import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), testIdentity)
-import Haskoin.Wallet.Arbitrary (arbitraryKeyBytes)
 import Test.Hspec
 
 spec :: Spec
@@ -135,30 +135,33 @@ indexesSpec =
       inMemory $ do
         globalMigration
         plan <- queryPlanOf =<< renderQuerySelect (taggedAddressesQuery UsualOrder (toSqlKey 1) AddrExternal [kycTag] Nothing (Just 100))
-        liftIO $ take 2 plan
-          `shouldBe` [ "SEARCH d_b_address_tag USING COVERING INDEX sqlite_autoindex_d_b_address_tag_1 (account=? AND internal=?)",
-                       "SEARCH d_b_address USING INDEX sqlite_autoindex_d_b_address_1 (account=? AND internal=? AND index=?)"
-                     ]
+        liftIO $
+          take 2 plan
+            `shouldBe` [ "SEARCH d_b_address_tag USING COVERING INDEX sqlite_autoindex_d_b_address_tag_1 (account=? AND internal=?)",
+                         "SEARCH d_b_address USING INDEX sqlite_autoindex_d_b_address_1 (account=? AND internal=? AND index=?)"
+                       ]
 
     it "give the coins at tagged addresses in the order of coins, asking the index of the tags about each" $
       inMemory $ do
         globalMigration
         plan <- queryPlanOf =<< renderQuerySelect (accountCoinsQuery UsualOrder (toSqlKey 1) (coinAtKept (TagFilter [kycTag] False)) Nothing (Just 100))
-        liftIO $ plan
-          `shouldBe` [ "SEARCH d_b_coin USING INDEX d_b_coin_account_block_ref (account=?)",
-                       "CORRELATED SCALAR SUBQUERY 1",
-                       "SEARCH d_b_address_tag USING COVERING INDEX d_b_address_tag_address (account=? AND address=? AND tag=?)"
-                     ]
+        liftIO $
+          plan
+            `shouldBe` [ "SEARCH d_b_coin USING INDEX d_b_coin_account_block_ref (account=?)",
+                         "CORRELATED SCALAR SUBQUERY 1",
+                         "SEARCH d_b_address_tag USING COVERING INDEX d_b_address_tag_address (account=? AND address=? AND tag=?)"
+                       ]
 
     it "give the transactions that have a tag in the order of txs, asking the key of the tags about each" $
       inMemory $ do
         globalMigration
         plan <- queryPlanOf =<< renderQuerySelect (settledSummariesQuery UsualOrder pool (Just (TxTagFilter [kycTag] [] False)) Nothing (Just 100))
-        liftIO $ plan
-          `shouldBe` [ "SEARCH d_b_tx_info USING INDEX d_b_tx_info_pool_standing (portfolio=? AND network=? AND standing>?)",
-                       "CORRELATED SCALAR SUBQUERY 1",
-                       "SEARCH d_b_tx_tag USING COVERING INDEX sqlite_autoindex_d_b_tx_tag_1 (portfolio=? AND network=? AND txid=? AND tag=?)"
-                     ]
+        liftIO $
+          plan
+            `shouldBe` [ "SEARCH d_b_tx_info USING INDEX d_b_tx_info_pool_standing (portfolio=? AND network=? AND standing>?)",
+                         "CORRELATED SCALAR SUBQUERY 1",
+                         "SEARCH d_b_tx_tag USING COVERING INDEX sqlite_autoindex_d_b_tx_tag_1 (portfolio=? AND network=? AND txid=? AND tag=?)"
+                       ]
 
     -- The addresses of the portfolio are asked first, then the contacts
     -- of the address book, each by the primary keys of two tables
@@ -166,15 +169,16 @@ indexesSpec =
       inMemory $ do
         globalMigration
         plan <- queryPlanOf =<< renderQuerySelect (settledSummariesQuery UsualOrder pool (Just (TxTagFilter [] [kycTag] False)) Nothing (Just 100))
-        liftIO $ plan
-          `shouldBe` [ "SEARCH d_b_tx_info USING INDEX d_b_tx_info_pool_standing (portfolio=? AND network=? AND standing>?)",
-                       "CORRELATED SCALAR SUBQUERY 1",
-                       "SEARCH d_b_tx_address USING COVERING INDEX sqlite_autoindex_d_b_tx_address_1 (portfolio=? AND network=? AND txid=?)",
-                       "SEARCH d_b_address_tag USING COVERING INDEX sqlite_autoindex_d_b_address_tag_1 (account=? AND internal=? AND index=? AND tag=?)",
-                       "CORRELATED SCALAR SUBQUERY 2",
-                       "SEARCH d_b_tx_other_address USING COVERING INDEX sqlite_autoindex_d_b_tx_other_address_1 (portfolio=? AND network=? AND txid=?)",
-                       "SEARCH d_b_contact_tag USING COVERING INDEX sqlite_autoindex_d_b_contact_tag_1 (network=? AND address=? AND tag=?)"
-                     ]
+        liftIO $
+          plan
+            `shouldBe` [ "SEARCH d_b_tx_info USING INDEX d_b_tx_info_pool_standing (portfolio=? AND network=? AND standing>?)",
+                         "CORRELATED SCALAR SUBQUERY 1",
+                         "SEARCH d_b_tx_address USING COVERING INDEX sqlite_autoindex_d_b_tx_address_1 (portfolio=? AND network=? AND txid=?)",
+                         "SEARCH d_b_address_tag USING COVERING INDEX sqlite_autoindex_d_b_address_tag_1 (account=? AND internal=? AND index=? AND tag=?)",
+                         "CORRELATED SCALAR SUBQUERY 2",
+                         "SEARCH d_b_tx_other_address USING COVERING INDEX sqlite_autoindex_d_b_tx_other_address_1 (portfolio=? AND network=? AND txid=?)",
+                         "SEARCH d_b_contact_tag USING COVERING INDEX sqlite_autoindex_d_b_contact_tag_1 (network=? AND address=? AND tag=?)"
+                       ]
 
     -- A listing that keeps the rows without a tag has no row of a tag to
     -- start from: it walks its own index, and asks the key of the tags
@@ -183,21 +187,23 @@ indexesSpec =
       inMemory $ do
         globalMigration
         plan <- queryPlanOf =<< renderQuerySelect (chainAddressesQuery UsualOrder (toSqlKey 1) AddrExternal (TagFilter [] True) Nothing (Just 100))
-        liftIO $ plan
-          `shouldBe` [ "SEARCH d_b_address USING INDEX sqlite_autoindex_d_b_address_1 (account=? AND internal=?)",
-                       "CORRELATED SCALAR SUBQUERY 1",
-                       "SEARCH d_b_address_tag USING COVERING INDEX sqlite_autoindex_d_b_address_tag_1 (account=? AND internal=? AND index=?)"
-                     ]
+        liftIO $
+          plan
+            `shouldBe` [ "SEARCH d_b_address USING INDEX sqlite_autoindex_d_b_address_1 (account=? AND internal=?)",
+                         "CORRELATED SCALAR SUBQUERY 1",
+                         "SEARCH d_b_address_tag USING COVERING INDEX sqlite_autoindex_d_b_address_tag_1 (account=? AND internal=? AND index=?)"
+                       ]
 
     it "give the coins at addresses without a tag in the order of coins, asking the index of the tags about each" $
       inMemory $ do
         globalMigration
         plan <- queryPlanOf =<< renderQuerySelect (accountCoinsQuery UsualOrder (toSqlKey 1) (coinAtKept (TagFilter [] True)) Nothing (Just 100))
-        liftIO $ plan
-          `shouldBe` [ "SEARCH d_b_coin USING INDEX d_b_coin_account_block_ref (account=?)",
-                       "CORRELATED SCALAR SUBQUERY 1",
-                       "SEARCH d_b_address_tag USING COVERING INDEX d_b_address_tag_address (account=? AND address=?)"
-                     ]
+        liftIO $
+          plan
+            `shouldBe` [ "SEARCH d_b_coin USING INDEX d_b_coin_account_block_ref (account=?)",
+                         "CORRELATED SCALAR SUBQUERY 1",
+                         "SEARCH d_b_address_tag USING COVERING INDEX d_b_address_tag_address (account=? AND address=?)"
+                       ]
 
     -- The tags of the transaction are asked first. Then come the
     -- addresses of others it shows, and for each, inside that question,
@@ -206,15 +212,16 @@ indexesSpec =
       inMemory $ do
         globalMigration
         plan <- queryPlanOf =<< renderQuerySelect (settledSummariesQuery UsualOrder pool (Just (TxTagFilter [] [] True)) Nothing (Just 100))
-        liftIO $ plan
-          `shouldBe` [ "SEARCH d_b_tx_info USING INDEX d_b_tx_info_pool_standing (portfolio=? AND network=? AND standing>?)",
-                       "CORRELATED SCALAR SUBQUERY 1",
-                       "SEARCH d_b_tx_tag USING COVERING INDEX sqlite_autoindex_d_b_tx_tag_1 (portfolio=? AND network=? AND txid=?)",
-                       "CORRELATED SCALAR SUBQUERY 3",
-                       "SEARCH d_b_tx_other_address USING COVERING INDEX sqlite_autoindex_d_b_tx_other_address_1 (portfolio=? AND network=? AND txid=?)",
-                       "CORRELATED SCALAR SUBQUERY 2",
-                       "SEARCH d_b_contact_tag USING COVERING INDEX sqlite_autoindex_d_b_contact_tag_1 (network=? AND address=?)"
-                     ]
+        liftIO $
+          plan
+            `shouldBe` [ "SEARCH d_b_tx_info USING INDEX d_b_tx_info_pool_standing (portfolio=? AND network=? AND standing>?)",
+                         "CORRELATED SCALAR SUBQUERY 1",
+                         "SEARCH d_b_tx_tag USING COVERING INDEX sqlite_autoindex_d_b_tx_tag_1 (portfolio=? AND network=? AND txid=?)",
+                         "CORRELATED SCALAR SUBQUERY 3",
+                         "SEARCH d_b_tx_other_address USING COVERING INDEX sqlite_autoindex_d_b_tx_other_address_1 (portfolio=? AND network=? AND txid=?)",
+                         "CORRELATED SCALAR SUBQUERY 2",
+                         "SEARCH d_b_contact_tag USING COVERING INDEX sqlite_autoindex_d_b_contact_tag_1 (network=? AND address=?)"
+                       ]
 
     it "give the other transactions of a portfolio on a network in the order txs lists them, without sorting them" $
       inMemory $ do
@@ -297,8 +304,9 @@ indexesSpec =
           queryPlan
             "select txid from d_b_tx_other_address where portfolio = 1 and network = 'btc' \
             \and address in ('1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU', '1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ') limit 2001"
-        liftIO $ plan
-          `shouldBe` ["SEARCH d_b_tx_other_address USING COVERING INDEX d_b_tx_other_address_address (portfolio=? AND network=? AND address=?)"]
+        liftIO $
+          plan
+            `shouldBe` ["SEARCH d_b_tx_other_address USING COVERING INDEX d_b_tx_other_address_address (portfolio=? AND network=? AND address=?)"]
 
     -- The key of a pending transaction is its nosigHash alone
     it "find the pending transactions of a portfolio on a network" $

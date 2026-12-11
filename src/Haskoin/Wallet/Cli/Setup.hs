@@ -84,10 +84,10 @@ module Haskoin.Wallet.Cli.Setup
   )
 where
 
+import Control.Monad (zipWithM)
 import Control.Monad.Except (ExceptT, runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Data.Default (def)
-import Control.Monad (zipWithM)
 import Data.Maybe (maybeToList)
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -282,7 +282,7 @@ nextSteps withoutServer =
     <> [ ( name <> " has no server. To sync it, name its haskoin-store",
            hwLine "setconfig" [optionWord "--host", pretty name <> "=" <> metavarWord "URL"]
          )
-         | net <- withoutServer,
-           let name = Text.unpack (networkName net)
+       | net <- withoutServer,
+         let name = Text.unpack (networkName net)
        ]
     <> [("To see what else hw does", hsep ["hw", optionWord "--help"])]

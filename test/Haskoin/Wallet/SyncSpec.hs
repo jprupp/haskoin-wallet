@@ -33,27 +33,27 @@ import Data.Word (Word32, Word64, Word8)
 import qualified Database.Persist as P
 import Haskoin
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Wallet.Config (Config (..), networkHost, withNetworkHost)
+import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.BestBlock
 import Haskoin.Wallet.Database.Coin
-import Haskoin.Wallet.Config (Config (..), networkHost, withNetworkHost)
-import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.RawTx (hasRawTx, insertRawTx, lookupRawTx)
+import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), ListedTx (..), MyInputs (..), MyOutputs (..), TxInfo (..), TxSummary (..), TxType (..), listedTxsAfter, markTxInfoDead, repsertSummary, summaryKinds, txInfoHash, txInfoKey, txsAfter)
+import Haskoin.Wallet.Database.TxLabel (setTxLabel, txLabel)
+import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), legacyPath, portfolioNetworks)
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Sync
 import Haskoin.Wallet.Sync.Status
-import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), legacyPath, portfolioNetworks)
 import Haskoin.Wallet.TestUtils
-import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), ListedTx (..), MyInputs (..), MyOutputs (..), TxInfo (..), TxSummary (..), TxType (..), listedTxsAfter, markTxInfoDead, repsertSummary, summaryKinds, txInfoHash, txInfoKey, txsAfter)
-import Haskoin.Wallet.Database.TxLabel (setTxLabel, txLabel)
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Tx.SignData
+import Haskoin.Wallet.Util (liftMaybe)
 import Numeric.Natural (Natural)
 import Test.Hspec
-import Haskoin.Wallet.Util (liftMaybe)
 
 -- | The question of a scan answered yes the given number of times, then
 -- no, each time noted
@@ -160,9 +160,9 @@ spec = do
         _ <- syncWith oldPaymentStore pool
         summaries pool
           `dbShouldBeE` [ (Just (fakeTxHash 2), Store.BlockRef 800001 1, 30000),
-                        (Just (fakeTxHash 3), Store.BlockRef 800002 1, 20000),
-                        (Just (fakeTxHash 4), Store.BlockRef 700000 1, 10000)
-                      ]
+                          (Just (fakeTxHash 3), Store.BlockRef 800002 1, 20000),
+                          (Just (fakeTxHash 4), Store.BlockRef 700000 1, 10000)
+                        ]
         coins pool `dbShouldBeE` [OutPoint (fakeTxHash 2) 0, OutPoint (fakeTxHash 3) 0, OutPoint (fakeTxHash 4) 0]
 
     it "rebuilds a known payment when a new address of ours turns out to be in it" $
@@ -1052,13 +1052,13 @@ spec = do
     it "refuses a store whose chain ends below it, and tells how to follow that store" $
       inDatabaseE $ do
         pool <- syncedTo800002
-        lift $
-          dbShouldFailWith
+        lift
+          $ dbShouldFailWith
             ( "The store at https://api.haskoin.com/btc/ has reached block 799901 of btc only, and the wallet synced as far as block 800002. "
                 <> "A store that is new or still reads the chain is that far behind, and so is another server than the one of the last sync. "
                 <> "hw did not sync btc with it. If the chain of this store is the right one, as after a test network was reset, follow it with:\n  hw sync --network btc --new-chain"
             )
-            $ syncWith (emptyStore {fakeBest = blockAt 799901 1, fakeBlocks = [blockAt 799901 1]}) pool
+          $ syncWith (emptyStore {fakeBest = blockAt 799901 1, fakeBlocks = [blockAt 799901 1]}) pool
 
     -- The store lists no payment: a sync that followed it would mark the
     -- payment of the wallet dead
@@ -2159,10 +2159,12 @@ spec = do
         placeOf portfolio = Place (PortfolioRef 0 portfolio)
 
     it "finds the portfolios that were paid, looking past a run of unpaid ones shorter than the gap" $
-      inDatabaseE $ found [btc] paidAccounts testSeed 2 `dbShouldBeE` [0, 2]
+      inDatabaseE $
+        found [btc] paidAccounts testSeed 2 `dbShouldBeE` [0, 2]
 
     it "stops after as many unpaid portfolios in a row as the gap: with a gap of 1, portfolio 2 is not found" $
-      inDatabaseE $ found [btc] paidAccounts testSeed 1 `dbShouldBeE` [0]
+      inDatabaseE $
+        found [btc] paidAccounts testSeed 1 `dbShouldBeE` [0]
 
     -- Portfolios 0 and 10 were paid. The nine between them never were.
     it "finds, with the default gap of 10, a paid portfolio after nine that were never paid" $
@@ -2342,7 +2344,8 @@ spec = do
                        ]
 
     it "passes over an index whose child key is invalid, without counting it" $
-      inDatabaseE $ found [btc] paidAccounts seedWithoutIndex1 1 `dbShouldBeE` [0, 2]
+      inDatabaseE $
+        found [btc] paidAccounts seedWithoutIndex1 1 `dbShouldBeE` [0, 2]
 
     it "asks on the receiving chain of an account of the seed, named by its path and its network" $
       inDatabaseE $
@@ -3387,7 +3390,9 @@ changeSpendTx =
         [legacyPath (Deriv :/ idx 0 :/ idx 0)]
         [legacyPath (Deriv :/ idx 1 :/ idx 0)]
         Nothing
-        Nothing [] noLabel
+        Nothing
+        []
+        noLabel
 
 -- | The payment of 'realPaymentStore' spent by 'changeSpendTx', confirmed
 -- at height 800001: the coin is gone, the change is a coin at internalAddr 0
@@ -3558,7 +3563,9 @@ pendingTx =
         [legacyPath (Deriv :/ idx 0 :/ idx 0)]
         [legacyPath (Deriv :/ idx 0 :/ idx 0)]
         Nothing
-        Nothing [] noLabel
+        Nothing
+        []
+        noLabel
 
 -- | The coin of 'realPaymentStore' spent to otherAddr 0, with its signing
 -- data as the wallet keeps it, signed
@@ -3573,7 +3580,9 @@ unsignedSpend =
     [legacyPath (Deriv :/ idx 0 :/ idx 0)]
     []
     (Just 10)
-    Nothing [] noLabel
+    Nothing
+    []
+    noLabel
 
 -- | The payment of 'realPaymentStore' spent by somebody else's transaction
 -- 8, confirmed at height 800001: the coin is gone, and the store names
@@ -3832,7 +3841,7 @@ paidAddresses pool = do
   txInfos <- txsAfter pool Nothing Nothing
   return
     [ sort (mapMaybe (addrToText btc) (Map.keys (summaryMyOutputs (txInfoSummary t))))
-      | t <- sortOn (fmap txHashToHex . txInfoHash) txInfos
+    | t <- sortOn (fmap txHashToHex . txInfoHash) txInfos
     ]
 
 -- | The summary of a transaction of the pool

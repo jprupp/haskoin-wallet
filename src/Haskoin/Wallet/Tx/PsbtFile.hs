@@ -336,8 +336,8 @@ signedPsbt accounts source file = do
       spentPaths =
         Map.fromList
           [ (key.addressScript, key.addressPath)
-            | path <- tsd.txSignDataInputPaths,
-              Right key <- [poolAddressKey accounts path]
+          | path <- tsd.txSignDataInputPaths,
+            Right key <- [poolAddressKey accounts path]
           ]
       withPath :: Maybe InputCoin -> PsbtMap -> PsbtMap
       withPath coinM m = case (\found -> Map.lookup found.coin.script spentPaths) =<< coinM of

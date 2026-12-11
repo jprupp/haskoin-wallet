@@ -41,8 +41,8 @@ import Data.Containers.ListUtils (nubOrd, nubOrdOn)
 import Data.List (find, nub, sort)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (catMaybes, fromMaybe, isJust, listToMaybe, mapMaybe)
-import Data.Set (Set)
 import qualified Data.Serialize as S
+import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.String.Conversions (cs)
 import Data.Text (Text)
@@ -58,13 +58,13 @@ import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.RawTx
-import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Database.Tag (clearAddressTags, copyTxTags, deleteTxTags, lockingTags, moveTxTags, setAddressTags, sharedAddressTags, tagTx, untagTx)
+import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Database.TxLabel (setTxLabel)
-import Haskoin.Wallet.Tags (Tag, readTag, tagText, tagsText)
 import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), poolPathText)
 import Haskoin.Wallet.ShortId (ShortId, shortCoinText, shortHashText, startsWith)
 import Haskoin.Wallet.Store
+import Haskoin.Wallet.Tags (Tag, readTag, tagText, tagsText)
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Signing (SpentCoin (..), checkOutputReach, parseOutsideTxSignData, parseTxSignData, spentCoins, verifySignedTx)
 import Haskoin.Wallet.Util
@@ -1286,7 +1286,8 @@ inHistories named = do
     infoM <- storedTxInfo pool named
     forM infoM $ \info -> (\place -> (pool, place, info)) <$> poolPlace pool
   when (null found) $
-    throwError $ "The wallet has no transaction " <> cs (txHashToHex named)
+    throwError $
+      "The wallet has no transaction " <> cs (txHashToHex named)
   return found
 
 -- | Mark a pending transaction as sent to the network by the user. The

@@ -28,18 +28,18 @@ import Control.Monad (forM_, replicateM_)
 import qualified Data.Text as Text
 import qualified Data.Text.IO as TextIO
 import Haskoin
-import Haskoin.Wallet.WalletFile.Bip329 (Record (..))
 import Haskoin.Wallet.Cli.Response (Response (..))
+import Haskoin.Wallet.Database.File (DatabaseShown (..), PortfolioShown (..), WalletShown (..))
+import Haskoin.Wallet.Database.Migration.TestUtils (version4Database)
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo (TxInfo (..), TxSummary (..), TxType (..))
-import Haskoin.Wallet.Database.File (DatabaseShown (..), PortfolioShown (..), WalletShown (..))
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Keys (AccountKind (..))
-import Haskoin.Wallet.WalletFile (FileRecord (..), FileShown (..), ImportReport (..), RecordFate (..))
-import Haskoin.Wallet.Database.Migration.TestUtils (version4Database)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), noLabel)
+import Haskoin.Wallet.WalletFile (FileRecord (..), FileShown (..), ImportReport (..), RecordFate (..))
+import Haskoin.Wallet.WalletFile.Bip329 (Record (..))
 import Haskoin.Wallet.Workflow.TestUtils
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))

@@ -92,8 +92,8 @@ fillPastGap gap pool info = do
           used <- lift $ Set.fromList . catMaybes <$> mapM (highestUsedUpTo accId addrType) (indexes awaited)
           return
             [ PastGap (PoolPath kind (pathAt index)) (pathAt <$> after) gap
-              | (index, after) <- beyondGap gap used (Set.fromList (indexes awaited)),
-                index `elem` indexes paid
+            | (index, after) <- beyondGap gap used (Set.fromList (indexes awaited)),
+              index `elem` indexes paid
             ]
     indexesOn chain paths = [index | path <- paths, Just (found, index) <- [chainIndexOf path], found == chain]
     chainOf = fmap fst . chainIndexOf

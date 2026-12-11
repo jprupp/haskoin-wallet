@@ -281,7 +281,8 @@ activeSpec =
         activePortfolioRef `dbShouldBeE` Just (PortfolioRef 0 0)
 
     it "is none in a database without a portfolio" $
-      inDatabaseE $ activePortfolioRef `dbShouldBeE` Nothing
+      inDatabaseE $
+        activePortfolioRef `dbShouldBeE` Nothing
 
     it "is refused to a command in a database without a portfolio, which is told how to make one" $
       inDatabase $

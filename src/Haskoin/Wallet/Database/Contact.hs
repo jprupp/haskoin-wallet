@@ -276,8 +276,8 @@ contactsAmong net addrs
       return $
         Map.fromList
           [ (addr, shownContact (Map.findWithDefault [] (dBContactAddress row) tagsBy) row)
-            | row <- found,
-              Just addr <- [Map.lookup (dBContactAddress row) texts]
+          | row <- found,
+            Just addr <- [Map.lookup (dBContactAddress row) texts]
           ]
   where
     texts = Map.fromList [(address, addr) | addr <- addrs, Right address <- [contactText net addr]]
@@ -296,9 +296,9 @@ contactHolders net contacts = do
   return $
     Map.fromList
       [ (address, Holder (portfolioRef portfolio) path)
-        | (addr, (portfolio, row)) <- Map.toList held,
-          Just address <- [Map.lookup addr kept],
-          Just path <- [addrPoolPath net row]
+      | (addr, (portfolio, row)) <- Map.toList held,
+        Just address <- [Map.lookup addr kept],
+        Just path <- [addrPoolPath net row]
       ]
   where
     kept = Map.fromList [(addr, contactAddress contact) | contact <- contacts, Just addr <- [textToAddr net (contactAddress contact)]]

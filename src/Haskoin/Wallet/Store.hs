@@ -1,7 +1,7 @@
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE OverloadedStrings #-}
 
 -- | The store, as the wallet asks it: a record of questions that hw fills
 -- with the web client of a haskoin-store ('webStore') and that the tests
@@ -38,10 +38,10 @@ import Haskoin.Store.WebCommon (GetAddrTxs (..), GetAddrsBalance (..), GetAddrsU
 import Haskoin.Wallet.Config
 import Network.HTTP.Types.Status (statusCode)
 import Numeric.Natural (Natural)
+import UnliftIO.Async (pooledMapConcurrentlyN)
 import Warpy.Client (TransportSettings (..), defaultTransportSettings)
 import Warpy.Endpoint (Endpoint)
 import qualified Warpy.Error as Warpy
-import UnliftIO.Async (pooledMapConcurrentlyN)
 
 {- The questions -}
 

@@ -234,7 +234,7 @@ walletShown activeM (walletId, wallet) = do
                 portfolioShownDescription = dBPortfolioDescription row,
                 portfolioShownCreated = dBPortfolioCreated row
               }
-            | (key, row) <- portfolios
+          | (key, row) <- portfolios
           ]
       }
 

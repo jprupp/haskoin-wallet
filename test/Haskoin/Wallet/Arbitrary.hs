@@ -14,26 +14,26 @@ import Database.Persist.Sql (toSqlKey)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Util.Arbitrary
+import Haskoin.Wallet.Cli.Response
+import Haskoin.Wallet.Contacts (Contact (..), Holder (..))
+import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
-import Haskoin.Wallet.Database.Coin
-import Haskoin.Wallet.Cli.Response
-import Haskoin.Wallet.Database.PendingTx (Retag (..))
-import Haskoin.Wallet.Database
-import Haskoin.Wallet.WalletFile.Bip329 (Record (..))
-import Haskoin.Wallet.Database.Portfolio (AccountRef (..), ActiveAfter (..), Place (..), PortfolioRef (..))
 import Haskoin.Wallet.Database.Backup (BackupsShown (..), CopiesShown (..))
+import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.File (DatabaseShown (..), PortfolioShown (..), WalletShown (..))
-import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), accountDeriv, networkKinds)
-import Haskoin.Wallet.WalletFile (AccountImport (..), FileRecord (..), FileShown (..), FileTag (..), ImportReport (..), LabelImport (..), PortfolioImport (..), RecordFate (..), WalletImport (..))
-import Haskoin.Wallet.Tx.FeeRates (FeeRates (..))
-import Haskoin.Wallet.Sync
-import Haskoin.Wallet.Contacts (Contact (..), Holder (..))
+import Haskoin.Wallet.Database.PendingTx (Retag (..))
+import Haskoin.Wallet.Database.Portfolio (AccountRef (..), ActiveAfter (..), Place (..), PortfolioRef (..))
 import Haskoin.Wallet.Database.Tag (TagUse (..))
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), accountDeriv, networkKinds)
+import Haskoin.Wallet.Sync
 import Haskoin.Wallet.Tags (ShownTag (..), Tag, readTag, tagColors)
+import Haskoin.Wallet.Tx.FeeRates (FeeRates (..))
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Sweep (UnsweptCoin (..), UnsweptReason (..))
+import Haskoin.Wallet.WalletFile (AccountImport (..), FileRecord (..), FileShown (..), FileTag (..), ImportReport (..), LabelImport (..), PortfolioImport (..), RecordFate (..), WalletImport (..))
+import Haskoin.Wallet.WalletFile.Bip329 (Record (..))
 import Numeric.Natural
 import Test.QuickCheck
 import qualified Toml
@@ -676,7 +676,6 @@ arbitraryKeyBytes = KeyBytes <$> arbitraryBS
 -- | The fee rates recent blocks paid, as fees answers them
 arbitraryFeeRates :: Gen FeeRates
 arbitraryFeeRates = FeeRates <$> arbitraryNatural <*> arbitraryNatural <*> arbitraryNatural <*> arbitrary <*> arbitrary <*> arbitraryUTCTime
-
 
 -- | A key of the configuration file with a value in one of the types hw
 -- writes there: a text, a switch, a number or a list of names

@@ -23,8 +23,8 @@ import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.PrettyPrinter.AddressWords (fullAddressWords, ownAddressNote, ownAddressNoteBelow, ownAddressWord, trailingPathWord, withNotesBelow)
 import Haskoin.Wallet.Cli.PrettyPrinter.Balance (heldAmountCell)
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (Cell, amountPiece, cappedConfirmations, cellsLine, columns, commaList, field, leftCell, plainCell, flow, fullConfirmations, labelWord, minuteWidth, minuteWord, secondText, styled, tagMarks, text)
-import Haskoin.Wallet.Cli.PrettyPrinter.Place (PathNaming (..), SeenFrom (..), accountRefField, ownPathsAlone, ownPathText, pathsSeenFrom)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (Cell, amountPiece, cappedConfirmations, cellsLine, columns, commaList, field, flow, fullConfirmations, labelWord, leftCell, minuteWidth, minuteWord, plainCell, secondText, styled, tagMarks, text)
+import Haskoin.Wallet.Cli.PrettyPrinter.Place (PathNaming (..), SeenFrom (..), accountRefField, ownPathText, ownPathsAlone, pathsSeenFrom)
 import Haskoin.Wallet.Cli.PrettyPrinter.Table (Column (..), Side (..), addressWidth, amountColumn, column, confsCell, tableLine, tagsCell, tagsColumn, timeCell)
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Config.View (View (..))

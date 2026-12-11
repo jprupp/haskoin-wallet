@@ -8,9 +8,6 @@
 -- "Haskoin.Wallet.Arbitrary".
 module Haskoin.Wallet.TestUtils where
 
-import Haskoin.Wallet.Testnet3 (btcTestnet3)
-import System.Posix.Files (setFileCreationMask)
-import System.Posix.Types (FileMode)
 import Conduit (runConduit, sinkList, (.|))
 import Control.Exception (bracket)
 import Control.Monad (forM, unless, void)
@@ -18,11 +15,12 @@ import Control.Monad.Except (ExceptT, throwError)
 import Control.Monad.Trans (lift, liftIO)
 import Control.Monad.Trans.Except (runExceptT)
 import Data.Aeson (FromJSON (..), eitherDecodeFileStrict, encode, withObject, (.!=), (.:), (.:?))
-import Data.Default (def)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
+import Data.Default (def)
 import Data.Either (fromRight, isLeft)
 import Data.IORef (IORef, modifyIORef, newIORef, readIORef, writeIORef)
+import Data.Int (Int64)
 import Data.List (find, genericTake, isSuffixOf, sort, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -31,7 +29,6 @@ import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (LocalTime (..), TimeOfDay (..), TimeZone (..), UTCTime (UTCTime), ZonedTime, fromGregorian, utcToZonedTime)
-import Data.Int (Int64)
 import Data.Word (Word32, Word64, Word8)
 import qualified Database.Persist as P
 import Database.Persist.Sql (Migration, PersistValue, Single (..), rawQuery, rawSql, runMigrationQuiet, toSqlKey)
@@ -39,36 +36,39 @@ import Database.Persist.Sqlite (runSqlite)
 import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret (..))
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.Database.Account (AccountKeys (..), NetworkView (..), PortfolioView (..), createPortfolio, nextPortfolioIndex, poolAccountOf, seedWallet)
-import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Portfolio (..), PortfolioRef (..), getWallets, insertWallet, portfolioAt, portfolioPool, walletIndex)
-import Haskoin.Wallet.Config (Config (..), configOfText)
-import Haskoin.Wallet.Contacts (Contact (..))
-import Haskoin.Wallet.Database.Coin (JsonCoin (..))
-import Haskoin.Wallet.Database (DB, DBAccount (..), DBAccountId, DBAddress (..), DBPendingTx (..), DBVersion (..), DBWallet (..), DBWalletId, Pool (..), hashBytes, migrateAll, poolNetworkName)
-import Haskoin.Wallet.Keys.Entropy (Sources (..), systemEntropy)
-import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), MnemonicPass (..), PoolPath (..), PublicSeed (..), SeedSecret (..), foreignAddress, keyAddress, kindNamed, legacyPath, pathStep, portfolioNetworks, seedOf, signingKey)
-import Haskoin.Wallet.ShortId (ShortId, readShortId)
-import Haskoin.Wallet.Store
-import Haskoin.Wallet.Sync (ScanQuestion, SyncRes (..), Watcher (Watcher))
-import Haskoin.Wallet.Sync.Status (Status, Step, noStatus)
 import Haskoin.Wallet.Cli.Parser (Command, program)
 import Haskoin.Wallet.Cli.Parser.Refusal (refusalSentence)
 import Haskoin.Wallet.Cli.Parser.Run (Parsed (..), parseArguments, refusalOfArguments)
 import Haskoin.Wallet.Cli.Response (AccountCounts (..), BackupFiles (..), Group (..), Response (..))
-import Haskoin.Wallet.Export.Sheet (Cell (..), Sheet (..))
 import Haskoin.Wallet.Cli.Style (Style, renderPlain, renderWithin)
+import Haskoin.Wallet.Config (Config (..), configOfText)
+import Haskoin.Wallet.Contacts (Contact (..))
+import Haskoin.Wallet.Database (DB, DBAccount (..), DBAccountId, DBAddress (..), DBPendingTx (..), DBVersion (..), DBWallet (..), DBWalletId, Pool (..), hashBytes, migrateAll, poolNetworkName)
+import Haskoin.Wallet.Database.Account (AccountKeys (..), NetworkView (..), PortfolioView (..), createPortfolio, nextPortfolioIndex, poolAccountOf, seedWallet)
+import Haskoin.Wallet.Database.Coin (JsonCoin (..))
+import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Portfolio (..), PortfolioRef (..), getWallets, insertWallet, portfolioAt, portfolioPool, walletIndex)
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), HeldElsewhere (..), MyInputs (..), MyOutputs (..), PendingStatus (..), TxInfo (..), TxStatus (..), TxSummary (..), TxType (..), noTxTags, pendingSigned, summaryFeeRate)
+import Haskoin.Wallet.Export.Sheet (Cell (..), Sheet (..))
+import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), MnemonicPass (..), PoolPath (..), PublicSeed (..), SeedSecret (..), foreignAddress, keyAddress, kindNamed, legacyPath, pathStep, portfolioNetworks, seedOf, signingKey)
+import Haskoin.Wallet.Keys.Entropy (Sources (..), systemEntropy)
+import Haskoin.Wallet.ShortId (ShortId, readShortId)
+import Haskoin.Wallet.Store
+import Haskoin.Wallet.Sync (ScanQuestion, SyncRes (..), Watcher (Watcher))
+import Haskoin.Wallet.Sync.Status (Status, Step, noStatus)
+import Haskoin.Wallet.Tags (Tag, readTag)
+import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), noLabel, nosigHash)
 import Haskoin.Wallet.Tx.Signing (signWalletTx)
 import Haskoin.Wallet.Tx.Size (paidRateText)
-import Haskoin.Wallet.Tags (Tag, readTag)
 import Numeric (readHex)
 import Numeric.Natural (Natural)
 import Prettyprinter (Doc)
 import System.Directory (listDirectory)
 import System.FilePath ((</>))
-import UnliftIO.Temporary (withSystemTempDirectory)
+import System.Posix.Files (setFileCreationMask)
+import System.Posix.Types (FileMode)
 import Test.Hspec
+import UnliftIO.Temporary (withSystemTempDirectory)
 
 {- Either -}
 
@@ -218,11 +218,11 @@ seenTimeCells = [TimeCell seenTime, LocalTimeCell seenLocalInCet, TextCell "UTC+
 pdfTexts :: BS.ByteString -> [Text]
 pdfTexts file =
   [ Text.pack [Map.findWithDefault '?' (font, glyph) characters | glyph <- numbers glyphs]
-    | line <- fileLines,
-      " Tj ET" `BS.isSuffixOf` line,
-      "BT /F" `BS.isPrefixOf` line,
-      let font = BS.take 3 (BS.drop 3 line)
-          glyphs = BS.takeWhile (/= 0x3E) (BS.drop 1 (snd (BS.breakSubstring "<" line)))
+  | line <- fileLines,
+    " Tj ET" `BS.isSuffixOf` line,
+    "BT /F" `BS.isPrefixOf` line,
+    let font = BS.take 3 (BS.drop 3 line)
+        glyphs = BS.takeWhile (/= 0x3E) (BS.drop 1 (snd (BS.breakSubstring "<" line)))
   ]
   where
     fileLines = C8.lines file
@@ -455,8 +455,8 @@ masterOf = derived "masterOf" . makeXPrvKey
 firstAddrsBy :: (Natural -> Maybe XPubKey) -> (XPubKey -> Maybe Address) -> Natural -> [Address]
 firstAddrsBy keyOfAccount addressOf count =
   [ fromMaybe (error "firstAddrsBy: no address for the key") (addressOf =<< eitherToMaybe (derivePubPath (Deriv :/ idx 0 :/ idx 0 :: SoftPath) key))
-    | index <- genericTake count [0 ..],
-      let key = fromMaybe (error "firstAddrsBy: no key at the index") (keyOfAccount index)
+  | index <- genericTake count [0 ..],
+    let key = fromMaybe (error "firstAddrsBy: no key at the index") (keyOfAccount index)
   ]
 
 -- | Portfolio 0 of the test wallet in the database, whole, created when
@@ -878,7 +878,7 @@ type Problems = [String]
 check :: (Eq a, Show a) => String -> a -> a -> Problems
 check label expected actual =
   [ label <> ": expected " <> show expected <> ", got " <> show actual
-    | expected /= actual
+  | expected /= actual
   ]
 
 -- | A problem if the condition does not hold
@@ -1127,7 +1127,7 @@ coinsOf tx =
         Store.script = out.script,
         Store.address = either (const Nothing) Just (scriptToAddressBS btc out.script)
       }
-    | (i, out) <- zip [0 ..] tx.outputs
+  | (i, out) <- zip [0 ..] tx.outputs
   ]
 
 -- | The transaction funding coins worth the given amounts, on the external
@@ -2117,10 +2117,70 @@ testGroupSharesTestnetAddr = "mkKDUMRR1CcK8eLAzCZAjKnNbCquPoWPxN"
 goodSample :: BS.ByteString
 goodSample =
   BS.pack
-    [ 0x5d, 0x51, 0x10, 0x86, 0xbe, 0x8b, 0xbf, 0x2f, 0xa3, 0x2c, 0xdf, 0x3d, 0x16, 0x77, 0x94, 0x68,
-      0xa6, 0x1a, 0x1b, 0x48, 0x20, 0x21, 0x40, 0x18, 0xc8, 0x8f, 0x8e, 0xa3, 0x19, 0xd1, 0xe5, 0x5d,
-      0xda, 0x22, 0x2e, 0xd6, 0x6a, 0xd1, 0xe3, 0x98, 0xe3, 0x41, 0xef, 0xd1, 0x9b, 0x01, 0x6a, 0xbe,
-      0x6d, 0xc8, 0x9e, 0x49, 0x83, 0xf4, 0xe0, 0xec, 0xcc, 0xc9, 0x6a, 0x4d, 0x1c, 0xd6, 0x83, 0x4f
+    [ 0x5d,
+      0x51,
+      0x10,
+      0x86,
+      0xbe,
+      0x8b,
+      0xbf,
+      0x2f,
+      0xa3,
+      0x2c,
+      0xdf,
+      0x3d,
+      0x16,
+      0x77,
+      0x94,
+      0x68,
+      0xa6,
+      0x1a,
+      0x1b,
+      0x48,
+      0x20,
+      0x21,
+      0x40,
+      0x18,
+      0xc8,
+      0x8f,
+      0x8e,
+      0xa3,
+      0x19,
+      0xd1,
+      0xe5,
+      0x5d,
+      0xda,
+      0x22,
+      0x2e,
+      0xd6,
+      0x6a,
+      0xd1,
+      0xe3,
+      0x98,
+      0xe3,
+      0x41,
+      0xef,
+      0xd1,
+      0x9b,
+      0x01,
+      0x6a,
+      0xbe,
+      0x6d,
+      0xc8,
+      0x9e,
+      0x49,
+      0x83,
+      0xf4,
+      0xe0,
+      0xec,
+      0xcc,
+      0xc9,
+      0x6a,
+      0x4d,
+      0x1c,
+      0xd6,
+      0x83,
+      0x4f
     ]
 
 -- | What hw says before it reads the system

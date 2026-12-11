@@ -1,7 +1,7 @@
 {-# LANGUAGE DisambiguateRecordFields #-}
 {-# LANGUAGE NamedFieldPuns #-}
-{-# LANGUAGE NoFieldSelectors #-}
 {-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE NoFieldSelectors #-}
 
 -- | Sweeping the coins of private keys from outside the wallet, into the
 -- wallet or anywhere else.
@@ -83,15 +83,15 @@ import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts (AmountUnit)
 import Haskoin.Wallet.CashTokens (holdsTokens)
+import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Coin (checkCoinsPaid, coinText)
-import Haskoin.Wallet.Database
+import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Keys (AccountKind, PoolPath)
+import Haskoin.Wallet.Store
 import Haskoin.Wallet.Tx.Dust (DustPlace (..), DustReport, SizedCoin (..), dustReport)
 import Haskoin.Wallet.Tx.LockTime (inputSequence, txVersion)
 import Haskoin.Wallet.Tx.Recipient (Share (..), shareAmounts)
-import Haskoin.Wallet.Store
-import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Signing (SpentCoin (..), checkOutputReach, coinSigInput, parseTxSignData, spentCoins, verifySignedTx)
 import Haskoin.Wallet.Tx.Size (checkFeeRate, checkStandardSize, inputKind, outputDustLimit, recipientOutputKind, scriptOutputKind, txSize)
@@ -453,17 +453,17 @@ indexKeys secKeys =
       byWitnessScriptHash =
         Map.fromList
           [ (addressHash (encodeSerial witnessScript), (key, witnessScript))
-            | (key, pub) <- keys,
-              pub.compress,
-              let witnessScript = PayWitnessPKHash (keyHash pub)
+          | (key, pub) <- keys,
+            pub.compress,
+            let witnessScript = PayWitnessPKHash (keyHash pub)
           ]
     }
   where
     keys =
       [ (key, derivePublicKey key)
-        | sec <- secKeys,
-          compressed <- [True, False],
-          let key = wrapSecKey compressed sec
+      | sec <- secKeys,
+        compressed <- [True, False],
+        let key = wrapSecKey compressed sec
       ]
     keyHash :: PublicKey -> Hash160
     keyHash pub = addressHash (encodeSerial pub)

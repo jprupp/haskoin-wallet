@@ -31,6 +31,7 @@ module Haskoin.Wallet.Workflow.TestUtils
     sharesOnce,
     sharesForNew,
     sharesTestnetAddr,
+
     -- * Running a command
     answer,
     newTestPortfolio,
@@ -65,6 +66,7 @@ module Haskoin.Wallet.Workflow.TestUtils
     coinArg,
     shortOf,
     shortCoinArg,
+
     -- * Reading an answer
     errorOf,
     givenTwice,
@@ -149,6 +151,7 @@ module Haskoin.Wallet.Workflow.TestUtils
     writeTxFile,
     psbtOnBitcoin,
     writeOtherWalletTxFile,
+
     -- * Payments and chains
     payment,
     paymentSent,
@@ -206,13 +209,13 @@ import Haskoin.Wallet.Database.Tag (TagUse (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Keys (AccountKind (..), MnemonicPass (..), PoolPath, foreignKindName)
-import Haskoin.Wallet.WalletFile (AccountImport (..), ImportReport (..), PortfolioImport (..), WalletImport (..))
 import Haskoin.Wallet.Sync (ForeignFunds (..), SyncAfter (..), SyncRes (..), foreignPath)
 import Haskoin.Wallet.Tags (ShownTag (..), colorName, tagText)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Tx.PsbtFile (FileAccount (..), hwIdentifier, networkField, psbtTxFile, txFilePsbt)
 import Haskoin.Wallet.Tx.SignData (TxFile (..), TxSignData)
+import Haskoin.Wallet.WalletFile (AccountImport (..), ImportReport (..), PortfolioImport (..), WalletImport (..))
 import Numeric.Natural (Natural)
 import System.FilePath ((</>))
 
@@ -785,8 +788,8 @@ portfoliosImportedOf :: Response -> Either String [(Natural, Natural, Bool)]
 portfoliosImportedOf (ResponseImport report _) =
   Right
     [ (walletImportIndex w, portfolioImportIndex p, portfolioImportCreated p)
-      | w <- reportWallets report,
-        p <- walletImportPortfolios w
+    | w <- reportWallets report,
+      p <- walletImportPortfolios w
     ]
 portfoliosImportedOf other = Left (show other)
 

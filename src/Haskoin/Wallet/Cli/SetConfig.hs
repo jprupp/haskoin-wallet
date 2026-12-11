@@ -60,8 +60,8 @@ import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin.Wallet.Cli.Command (SetConfig (..))
-import Haskoin.Wallet.Cli.Listing (ListingOrder (..))
 import Haskoin.Wallet.Cli.Layout (sentence)
+import Haskoin.Wallet.Cli.Listing (ListingOrder (..))
 import Haskoin.Wallet.Cli.Question (Asking, askEntry, askOne, askOneIfSeveral, askSeveral, askingHere, checking, say, startingOn)
 import Haskoin.Wallet.Cli.Question.Settings
 import Haskoin.Wallet.Cli.Style (Style (..))

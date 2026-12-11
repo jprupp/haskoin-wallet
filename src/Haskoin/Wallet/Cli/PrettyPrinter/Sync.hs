@@ -60,7 +60,7 @@ syncResultsPrinter naming choice results =
     quiet = filter (not . syncWorthShowing) results
     quietLines =
       [ columns [text (portfolioWords naming ref) `withStyle` Account, proseIn Muted ("nothing on " <> andList [(placeNetwork (syncResPlace r)).name | r <- quiet, placePortfolio (syncResPlace r) == ref])]
-        | ref <- nub (placePortfolio . syncResPlace <$> quiet)
+      | ref <- nub (placePortfolio . syncResPlace <$> quiet)
       ]
 
 -- | A portfolio synced on a network: where it is, what it holds there,
@@ -125,7 +125,7 @@ syncNewsDocs unit result = locksMoved <> withTokens <> sentAgain <> notPublished
     -- takes the second
     locksMoved =
       [ prose ("lock moved from " <> shortCoinText old <> " to " <> shortCoinText heir <> ", the coin that replaced it")
-        | (old, heir) <- syncResLocksMoved result
+      | (old, heir) <- syncResLocksMoved result
       ]
     -- A coin that holds tokens of Bitcoin Cash arrived. hw locks it for
     -- good, so the lines say how many came, what they hold, and what
@@ -144,14 +144,14 @@ syncNewsDocs unit result = locksMoved <> withTokens <> sentAgain <> notPublished
     -- id, to name it in deletetx, then what the store said, whole
     notPublished =
       [ flow (endingWith ":" (styled Failure <$> words (shortHashText txid <> " not sent again")) <> wordsOf why)
-        | (txid, why) <- syncResNotPublished result
+      | (txid, why) <- syncResNotPublished result
       ]
     -- A transaction the store took again and does not list stays pending
     -- too. The network may have it, so the line does not say that it was
     -- not sent.
     notListed =
       [ flow (endingWith ":" (styled Failure <$> words (shortHashText txid <> " sent again, not listed")) <> wordsOf why)
-        | (txid, why) <- syncResNotListed result
+      | (txid, why) <- syncResNotListed result
       ]
     -- A conflicted transaction can no longer be sent
     conflicted = [proseIn Failure (counted k "pending transaction" "pending transactions" <> " conflicted") | let k = syncResConflicted result, k > 0]
@@ -190,7 +190,7 @@ foreignFundsDoc choice elsewhere =
   vcat $
     prose "The seed was paid at paths hw cannot spend from:"
       : (indent 2 . fundsLine <$> elsewhere)
-      <> [indent 2 (prose "A wallet that holds such accounts can move the funds to an address of this wallet.")]
+        <> [indent 2 (prose "A wallet that holds such accounts can move the funds to an address of this wallet.")]
   where
     netOf (net, _) = net.name
     pathOf (net, funds) = pathToStr (foreignPath net funds)

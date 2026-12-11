@@ -7,8 +7,8 @@ module Haskoin.Wallet.Report.LayoutSpec (spec) where
 
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Haskoin.Wallet.Report.Pdf (Colour (..), Font (..), Mark (..), textWidth)
 import Haskoin.Wallet.Report.Layout
+import Haskoin.Wallet.Report.Pdf (Colour (..), Font (..), Mark (..), textWidth)
 import Haskoin.Wallet.Report.TestUtils (marksOf, textsOf)
 import Test.Hspec
 
@@ -87,7 +87,7 @@ spec = do
           Colour 0.09 0.16 0.30 -> '1'
           Colour 0.83 0.85 0.88 -> '0'
           _ -> '?'
-        | BoxMark _ _ 4.4 4.4 colour <- firstPage []
+      | BoxMark _ _ 4.4 4.4 colour <- firstPage []
       ]
         `shouldBe` "0110100001110111"
 

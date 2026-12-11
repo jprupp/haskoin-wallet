@@ -56,7 +56,7 @@ importDoc report activeM =
 keptDoc :: ImportReport -> [Doc Style]
 keptDoc report =
   [ vcat ("Kept in place of the file" : (indent 2 <$> descriptions <> recordsDocs Nothing others <> contactsPart))
-    | not (null descriptions && null kept)
+  | not (null descriptions && null kept)
   ]
   where
     kept = reportKeptRecords report
@@ -64,13 +64,13 @@ keptDoc report =
     contactsPart = [vcat (styled Field "Address book" : (indent 2 . fileContactRow <$> contacts)) | not (null contacts)]
     descriptions =
       [ columns (pretty (walletName (walletImportIndex wallet)) `withStyle` Account : fileDescriptionDocs (Just label))
-        | wallet <- reportWallets report,
-          Just label@(LabelImport _ (Just _)) <- [walletImportLabel wallet]
+      | wallet <- reportWallets report,
+        Just label@(LabelImport _ (Just _)) <- [walletImportLabel wallet]
       ]
         <> [ columns (text (refText (PortfolioRef (walletImportIndex wallet) (portfolioImportIndex portfolio))) `withStyle` Account : fileDescriptionDocs (Just label))
-             | wallet <- reportWallets report,
-               portfolio <- walletImportPortfolios wallet,
-               Just label@(LabelImport _ (Just _)) <- [portfolioImportLabel portfolio]
+           | wallet <- reportWallets report,
+             portfolio <- walletImportPortfolios wallet,
+             Just label@(LabelImport _ (Just _)) <- [portfolioImportLabel portfolio]
            ]
 
 -- | The counts of an import, a line for each kind: the labels and locks

@@ -13,7 +13,6 @@ import Data.Time (LocalTime (..), TimeOfDay (..), TimeZone (..), UTCTime (..), f
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Cli.Response (AccountCounts (..), Group (..), Response (..))
-import Haskoin.Wallet.Export.Sheet (Cell (..), PortfolioSheets (..), Sheet (..), TxSheets (..), listingSheet, sheetTimes, stacked, txAddressSheet, walletSheets)
 import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database (DBAddress (..))
 import Haskoin.Wallet.Database.Account (CoinTotals (..), NetworkView (..), PortfolioView (..))
@@ -21,6 +20,7 @@ import Haskoin.Wallet.Database.Address (AddressFunds (..), CoinBalance (..))
 import Haskoin.Wallet.Database.Coin (CoinLock (..), JsonCoin (..))
 import Haskoin.Wallet.Database.Portfolio (Place (..), PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Export.Sheet (Cell (..), PortfolioSheets (..), Sheet (..), TxSheets (..), listingSheet, sheetTimes, stacked, txAddressSheet, walletSheets)
 import Haskoin.Wallet.Keys (AccountKind (..), legacyPath)
 import Haskoin.Wallet.Tags (ShownTag (..), TagColor (..), plainTag)
 import Haskoin.Wallet.TestUtils
@@ -345,15 +345,45 @@ txSheetSpec =
     it "names its columns: the accounts of the transaction, its txid, its time, what it does to the portfolio, where it stands, its label and tags, then the address it spends the most from, the one it pays the most, its change and the count of the others" $
       sheetHeadings <$> cetSheet (ResponseTxs [])
         `shouldBe` Just
-          [ "Wallet", "Portfolio", "Network", "Type",
-            "Txid", "Short txid",
-            "Time (UTC)", "Time (local)", "Time (offset)",
-            "Direction", "Amount (sats)", "Fee (sats)", "Fee rate (sat/vB)", "Size (vB)", "Balance (sats)",
-            "Status", "Confirmations", "Block", "Replaced by",
-            "Transaction label", "Transaction tags",
-            "From address", "From path", "From label", "From tags", "From contact label", "From contact tags", "From value (sats)",
-            "To address", "To path", "To label", "To tags", "To contact label", "To contact tags", "To value (sats)",
-            "Change address", "Change path", "Change tags", "Change value (sats)",
+          [ "Wallet",
+            "Portfolio",
+            "Network",
+            "Type",
+            "Txid",
+            "Short txid",
+            "Time (UTC)",
+            "Time (local)",
+            "Time (offset)",
+            "Direction",
+            "Amount (sats)",
+            "Fee (sats)",
+            "Fee rate (sat/vB)",
+            "Size (vB)",
+            "Balance (sats)",
+            "Status",
+            "Confirmations",
+            "Block",
+            "Replaced by",
+            "Transaction label",
+            "Transaction tags",
+            "From address",
+            "From path",
+            "From label",
+            "From tags",
+            "From contact label",
+            "From contact tags",
+            "From value (sats)",
+            "To address",
+            "To path",
+            "To label",
+            "To tags",
+            "To contact label",
+            "To contact tags",
+            "To value (sats)",
+            "Change address",
+            "Change path",
+            "Change tags",
+            "Change value (sats)",
             "Other addresses",
             "Lock time"
           ]
@@ -583,17 +613,47 @@ pendingSheetSpec =
     it "names its columns: those of txs in the same order, with both hashes first, without what the chain alone tells, and when the wallet started holding it last" $
       sheetHeadings <$> cetSheet (ResponsePendingTxs Nothing [])
         `shouldBe` Just
-          [ "Wallet", "Portfolio", "Network", "Type",
-            "Nosighash", "Short nosighash", "Txid", "Short txid",
-            "Direction", "Amount (sats)", "Fee (sats)", "Fee rate (sat/vB)", "Size (vB)", "Change in fee (sats)",
-            "Status", "Replaces",
-            "Transaction label", "Transaction tags",
-            "From address", "From path", "From label", "From tags", "From contact label", "From contact tags", "From value (sats)",
-            "To address", "To path", "To label", "To tags", "To contact label", "To contact tags", "To value (sats)",
-            "Change address", "Change path", "Change tags", "Change value (sats)",
+          [ "Wallet",
+            "Portfolio",
+            "Network",
+            "Type",
+            "Nosighash",
+            "Short nosighash",
+            "Txid",
+            "Short txid",
+            "Direction",
+            "Amount (sats)",
+            "Fee (sats)",
+            "Fee rate (sat/vB)",
+            "Size (vB)",
+            "Change in fee (sats)",
+            "Status",
+            "Replaces",
+            "Transaction label",
+            "Transaction tags",
+            "From address",
+            "From path",
+            "From label",
+            "From tags",
+            "From contact label",
+            "From contact tags",
+            "From value (sats)",
+            "To address",
+            "To path",
+            "To label",
+            "To tags",
+            "To contact label",
+            "To contact tags",
+            "To value (sats)",
+            "Change address",
+            "Change path",
+            "Change tags",
+            "Change value (sats)",
             "Other addresses",
             "Lock time",
-            "Created (UTC)", "Created (local)", "Created (offset)"
+            "Created (UTC)",
+            "Created (local)",
+            "Created (offset)"
           ]
 
     -- The coin of 50000 at /0/0 pays 40000 to
@@ -658,15 +718,30 @@ txAddressSheetSpec =
     it "names its columns: the account of the address, the transaction as its own row starts, with its time, direction and status, then what it does with the address, the address, its tags and who holds it, and the label and tags of the transaction" $
       sheetHeadings <$> txAddressSheet (const cet) (ResponseTxs [])
         `shouldBe` Just
-          [ "Wallet", "Portfolio", "Network", "Type",
-            "Txid", "Short txid",
-            "Time (UTC)", "Time (local)", "Time (offset)",
-            "Direction", "Status",
-            "Role", "Value (sats)",
-            "Address", "Path", "Chain", "Address label", "Address tags",
-            "Held by wallet", "Held by portfolio",
-            "Contact label", "Contact tags",
-            "Transaction label", "Transaction tags"
+          [ "Wallet",
+            "Portfolio",
+            "Network",
+            "Type",
+            "Txid",
+            "Short txid",
+            "Time (UTC)",
+            "Time (local)",
+            "Time (offset)",
+            "Direction",
+            "Status",
+            "Role",
+            "Value (sats)",
+            "Address",
+            "Path",
+            "Chain",
+            "Address label",
+            "Address tags",
+            "Held by wallet",
+            "Held by portfolio",
+            "Contact label",
+            "Contact tags",
+            "Transaction label",
+            "Transaction tags"
           ]
 
     -- The coin of 50000 at /0/0 pays 40000 to
@@ -870,15 +945,32 @@ pendingAddressSheetSpec =
     it "names its columns: those of the addresses of transactions in the same order, with both hashes first, no time on the chain, and when the wallet started holding the transaction last" $
       sheetHeadings <$> txAddressSheet (const cet) (ResponsePendingTxs Nothing [])
         `shouldBe` Just
-          [ "Wallet", "Portfolio", "Network", "Type",
-            "Nosighash", "Short nosighash", "Txid", "Short txid",
-            "Direction", "Status",
-            "Role", "Value (sats)",
-            "Address", "Path", "Chain", "Address label", "Address tags",
-            "Held by wallet", "Held by portfolio",
-            "Contact label", "Contact tags",
-            "Transaction label", "Transaction tags",
-            "Created (UTC)", "Created (local)", "Created (offset)"
+          [ "Wallet",
+            "Portfolio",
+            "Network",
+            "Type",
+            "Nosighash",
+            "Short nosighash",
+            "Txid",
+            "Short txid",
+            "Direction",
+            "Status",
+            "Role",
+            "Value (sats)",
+            "Address",
+            "Path",
+            "Chain",
+            "Address label",
+            "Address tags",
+            "Held by wallet",
+            "Held by portfolio",
+            "Contact label",
+            "Contact tags",
+            "Transaction label",
+            "Transaction tags",
+            "Created (UTC)",
+            "Created (local)",
+            "Created (offset)"
           ]
 
     -- The coin of 50000 at /0/0 pays 40000 to

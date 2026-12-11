@@ -28,10 +28,10 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
 import Data.Char (isHexDigit)
 import Data.IORef (modifyIORef)
+import Data.List (isInfixOf)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8, encodeUtf8)
-import Data.List (isInfixOf)
 import Data.Time (UTCTime (..), addDays, addUTCTime, getCurrentTime, showGregorian)
 import Data.Word (Word64)
 import Database.Persist.Sql (rawExecute)
@@ -1255,6 +1255,7 @@ addressesHoldSpec =
 -- server about its addresses. The chain of these tests pays 50000 to the
 -- first receiving address, 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj, and the
 -- wallet does not know: as on a computer that signs offline.
+
 -- | Whether the portfolios of a listing ever synced on the network: one
 -- answer for each portfolio that has the network
 syncedOn :: Network -> Response -> Either String [Bool]

@@ -140,8 +140,8 @@ paidTo info =
     -- address book says of it
     toOthers =
       [ TxAddress a (Just v) held [] [] (if isJust held then Nothing else contactAt info a)
-        | (a, v) <- Map.assocs (summaryOtherOutputs summary),
-          let held = heldElsewhereAddress <$> Map.lookup a (txInfoElsewhere info)
+      | (a, v) <- Map.assocs (summaryOtherOutputs summary),
+        let held = heldElsewhereAddress <$> Map.lookup a (txInfoElsewhere info)
       ]
 
 -- | The outputs of a transaction to the addresses it pays, and those of

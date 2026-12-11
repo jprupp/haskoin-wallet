@@ -183,8 +183,8 @@ import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
 import Data.Default
 import Data.List (intercalate, nub, sortOn)
-import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
@@ -1108,7 +1108,7 @@ unknownKeysWarning file text unknown =
       <> ". Remove the # before ["
       <> cs journalAccountsKey
       <> "] to give each tag its account."
-    | not (null underHeader)
+  | not (null underHeader)
   ]
     <> ["The configuration file " <> file <> " has keys hw does not know, left aside: " <> named others | not (null others)]
   where

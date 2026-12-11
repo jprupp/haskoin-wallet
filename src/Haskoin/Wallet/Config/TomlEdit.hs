@@ -115,7 +115,6 @@ readToml text = do
       ArrayTableExpr ((place, _) :| _) -> Just place
       KeyValExpr _ _ -> Nothing
 
-
 -- | Whether a line of TOML ends inside a text: a quote opened it, double
 -- or single, and none closed it. A quote in a comment opens nothing, and
 -- neither does one after a backslash in a text in double quotes, which

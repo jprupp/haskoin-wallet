@@ -143,7 +143,8 @@ entropyAt path bytes = do
       unless device $ throwError $ path <> " is not a device, so hw does not read it: " <> checkMachine
       (,) (Text.pack path) <$> systemIO (withBinaryFile path ReadMode (`BS.hGet` fromIntegral bytes))
   unless (BS.length entropy == fromIntegral bytes) $
-    throwError $ "The operating system gave " <> show (BS.length entropy) <> " bytes of entropy, not " <> show bytes
+    throwError $
+      "The operating system gave " <> show (BS.length entropy) <> " bytes of entropy, not " <> show bytes
   return (source, entropy)
   where
     checkMachine = "check this machine before you make a mnemonic on it"

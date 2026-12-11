@@ -232,9 +232,9 @@ data Line
 readLines :: Text -> [(Natural, Text)]
 readLines content =
   [ (number, line)
-    | (number, raw) <- zip [1 ..] (Text.splitOn "\n" content),
-      let line = Text.strip raw,
-      not (Text.null line)
+  | (number, raw) <- zip [1 ..] (Text.splitOn "\n" content),
+    let line = Text.strip raw,
+    not (Text.null line)
   ]
 
 -- | A line of a file as a record: a JSON object with a type and a

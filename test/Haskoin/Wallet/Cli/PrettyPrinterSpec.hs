@@ -15,9 +15,9 @@ module Haskoin.Wallet.Cli.PrettyPrinterSpec (spec) where
 import Control.Exception (finally)
 import Control.Monad (forM_)
 import Data.List (isInfixOf, isPrefixOf)
-import Data.Maybe (fromMaybe)
 import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Map.Strict as Map
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (addUTCTime)
@@ -25,35 +25,35 @@ import GHC.IO.Handle (hDuplicate, hDuplicateTo)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts (AmountUnit (..), UnitChoice (..))
-import Haskoin.Wallet.WalletFile.Bip329 (Record (..), RecordType (..), record)
 import Haskoin.Wallet.Cli.Listing (ChunkAt (..))
 import Haskoin.Wallet.Cli.Parser (AddressCode (..), CoinsListed (..), Command (..), NewPortfolio (..), Recover (..), TxShown (..), WordsLayout (..))
 import Haskoin.Wallet.Cli.PrettyPrinter
-import Haskoin.Wallet.Database.Backup (BackupsShown (..), CopiesShown (..))
-import Haskoin.Wallet.Cli.Response (AccountCounts (..), BackupFiles (..), ChangeFollowed (..), ChangeStop (..), Group (..), NewSecret (..), Response (..), TxEdit (..), JournalSwitch (..))
+import Haskoin.Wallet.Cli.Response (AccountCounts (..), BackupFiles (..), ChangeFollowed (..), ChangeStop (..), Group (..), JournalSwitch (..), NewSecret (..), Response (..), TxEdit (..))
 import Haskoin.Wallet.Cli.Style (Style, errorDoc, renderPlain)
 import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Contacts (Contact (..), Holder (..))
 import Haskoin.Wallet.Database (DBAddress (..))
 import Haskoin.Wallet.Database.Account (CoinTotals (..), NetworkView (..), PortfolioView (..))
 import Haskoin.Wallet.Database.Address (AddressFunds (..), CoinBalance (..))
+import Haskoin.Wallet.Database.Backup (BackupsShown (..), CopiesShown (..))
 import Haskoin.Wallet.Database.Coin (CoinLock (..), HeldBack (..), JsonCoin (..), LeftCoin (..), LeftReason (..))
+import Haskoin.Wallet.Database.File (DatabaseShown (..), PortfolioShown (..), WalletShown (..))
 import Haskoin.Wallet.Database.PendingTx (Retag (..))
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), ActiveAfter (..), Place (..), PortfolioRef (..), WalletNaming (..))
-import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Database.Tag (TagUse (..), TagWidths (..))
-import Haskoin.Wallet.Tags (ShownTag (..), TagColor (..), plainTag)
+import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), MnemonicPass (..), PoolPath (..), legacyPath)
-import Haskoin.Wallet.Database.File (DatabaseShown (..), PortfolioShown (..), WalletShown (..))
-import Haskoin.Wallet.WalletFile (AccountImport (..), FileRecord (..), FileShown (..), FileTag (..), ImportReport (..), ImportScope (..), LabelImport (..), PortfolioImport (..), RecordFate (..), WalletImport (..), wholeFile)
 import Haskoin.Wallet.Sync (ForeignFunds (..), SyncAfter (..), SyncMode (..), SyncRes (..), nothingToSyncAfter)
-import Haskoin.Wallet.Tx.BumpFee (PaidBy (..), Reduction (..))
-import Haskoin.Wallet.Tx.FeeRates (FeeRates (..))
-import Haskoin.Wallet.Tx.Mixing (SpentGroup (..))
-import Haskoin.Wallet.Tx.CoinSelection (FeePayer (..))
-import Haskoin.Wallet.Tx.Sweep (UnsweptCoin (..), UnsweptReason (..))
+import Haskoin.Wallet.Tags (ShownTag (..), TagColor (..), plainTag)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
+import Haskoin.Wallet.Tx.BumpFee (PaidBy (..), Reduction (..))
+import Haskoin.Wallet.Tx.CoinSelection (FeePayer (..))
+import Haskoin.Wallet.Tx.FeeRates (FeeRates (..))
+import Haskoin.Wallet.Tx.Mixing (SpentGroup (..))
+import Haskoin.Wallet.Tx.Sweep (UnsweptCoin (..), UnsweptReason (..))
+import Haskoin.Wallet.WalletFile (AccountImport (..), FileRecord (..), FileShown (..), FileTag (..), ImportReport (..), ImportScope (..), LabelImport (..), PortfolioImport (..), RecordFate (..), WalletImport (..), wholeFile)
+import Haskoin.Wallet.WalletFile.Bip329 (Record (..), RecordType (..), record)
 import qualified Prettyprinter as PP
 import System.FilePath ((</>))
 import qualified System.IO as IO
@@ -153,7 +153,7 @@ wholePortfolioView =
   mainPortfolioView
     { viewNetworks =
         [ (emptyOn net) {networkViewAccounts = keys}
-          | (net, keys) <- [(btc, both), (bch, [legacyKeys]), (btcTestnet3, both), (btcTest4, both), (btcRegTest, both), (bchTest3, [legacyKeys]), (bchTest4, [legacyKeys]), (bchRegTest, [legacyKeys])]
+        | (net, keys) <- [(btc, both), (bch, [legacyKeys]), (btcTestnet3, both), (btcTest4, both), (btcRegTest, both), (bchTest3, [legacyKeys]), (bchTest4, [legacyKeys]), (bchRegTest, [legacyKeys])]
         ]
     }
   where

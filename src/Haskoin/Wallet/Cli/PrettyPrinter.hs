@@ -103,8 +103,8 @@ import Haskoin.Wallet.Cli.PrettyPrinter.Base
 import Haskoin.Wallet.Cli.PrettyPrinter.BumpFee
 import Haskoin.Wallet.Cli.PrettyPrinter.Coin
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine
-import Haskoin.Wallet.Cli.PrettyPrinter.Contact
 import Haskoin.Wallet.Cli.PrettyPrinter.Config
+import Haskoin.Wallet.Cli.PrettyPrinter.Contact
 import Haskoin.Wallet.Cli.PrettyPrinter.Listing
 import Haskoin.Wallet.Cli.PrettyPrinter.NextSteps
 import Haskoin.Wallet.Cli.PrettyPrinter.Payment
@@ -124,8 +124,8 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag (TagWidths (..))
 import Haskoin.Wallet.Keys.MessageSigning (signedMessageText)
 import Haskoin.Wallet.ShortId (shortHashText)
-import Prettyprinter (indent, vcat)
 import Haskoin.Wallet.Util (visibleLines)
+import Prettyprinter (indent, vcat)
 import System.Exit
 import System.IO (hIsTerminalDevice, stdout)
 

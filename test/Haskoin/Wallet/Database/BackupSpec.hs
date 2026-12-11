@@ -24,11 +24,11 @@ import Data.Text (Text)
 import Data.Time (UTCTime (..), defaultTimeLocale, fromGregorian, parseTimeOrError)
 import qualified Database.Persist as P
 import Database.Persist.Sql (PersistValue (..), transactionSave)
-import Haskoin.Wallet.Database.Backup (BackupsShown (..), CopiesShown (..), CopyStamp (..), Retention (..), autoBackupDirectory, autoBackupRetention, backupDatabase, backupsShown, backupsShownPairs, databaseCopyName, databaseCopyStamp, labelCopyName, labelCopyStamp, migrationBackupDirectory, retained, rollBackup, rollDatabaseCopy, rollLabelCopy, userBackup, userBackupDirectory)
+import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Commands (cmdBackup, cmdExportWallet)
 import Haskoin.Wallet.Database
+import Haskoin.Wallet.Database.Backup (BackupsShown (..), CopiesShown (..), CopyStamp (..), Retention (..), autoBackupDirectory, autoBackupRetention, backupDatabase, backupsShown, backupsShownPairs, databaseCopyName, databaseCopyStamp, labelCopyName, labelCopyStamp, migrationBackupDirectory, retained, rollBackup, rollDatabaseCopy, rollLabelCopy, userBackup, userBackupDirectory)
 import Haskoin.Wallet.FileIO (newFileNextTo)
-import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.TestUtils
 import System.Directory (createDirectory, createDirectoryLink, createFileLink, doesDirectoryExist, getPermissions, listDirectory, setOwnerReadable, setPermissions)
 import System.FilePath (takeDirectory, takeFileName, (</>))
@@ -239,8 +239,8 @@ copyNamesSpec =
     -- Each differs from the name hw writes in one place: the name of the
     -- database, the kind, a part left out, a time written otherwise, a
     -- number hw writes otherwise, something added, or the extension
-    it "is not the name of a file that differs from it anywhere, for a copy of the database" $
-      forM_
+    it "is not the name of a file that differs from it anywhere, for a copy of the database"
+      $ forM_
         [ "savings-version-5-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3.sqlite",
           "my-portfolios-version-5-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3.sqlite",
           "portfolios-labels-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3.sqlite",
@@ -259,10 +259,10 @@ copyNamesSpec =
           "portfolios-version-5-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3.jsonl",
           "portfolios-version-5-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3"
         ]
-        $ \name -> (name, databaseCopyStamp "/home/someone/.hw/portfolios.sqlite" name) `shouldBe` (name, Nothing)
+      $ \name -> (name, databaseCopyStamp "/home/someone/.hw/portfolios.sqlite" name) `shouldBe` (name, Nothing)
 
-    it "is not the name of a file that differs from it anywhere, for a copy of the labels" $
-      forM_
+    it "is not the name of a file that differs from it anywhere, for a copy of the labels"
+      $ forM_
         [ "savings-labels-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3.jsonl",
           "portfolios-version-5-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3.jsonl",
           "portfolios-labels-2026-11-14T10-05-33.123Z.jsonl",
@@ -272,7 +272,7 @@ copyNamesSpec =
           "portfolios-labels-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3.json",
           "labels.jsonl"
         ]
-        $ \name -> (name, labelCopyStamp "/home/someone/.hw/portfolios.sqlite" name) `shouldBe` (name, Nothing)
+      $ \name -> (name, labelCopyStamp "/home/someone/.hw/portfolios.sqlite" name) `shouldBe` (name, Nothing)
 
     -- hw fills a new file next to the copy before it gives it the name of
     -- the copy. A crash leaves that file behind, perhaps half written.
@@ -947,4 +947,3 @@ copyTime4 = UTCTime (fromGregorian 2026 11 15) 28800
 -- | The hash of the best block the databases of the tests hold
 bestBlockHash :: Text
 bestBlockHash = "00000000000000000002a7c4c1e48d76c5a37902165a270156b7a8d72728a054"
-

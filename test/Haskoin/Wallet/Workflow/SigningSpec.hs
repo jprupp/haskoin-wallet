@@ -11,12 +11,12 @@ module Haskoin.Wallet.Workflow.SigningSpec (spec) where
 import Control.Monad (forM_)
 import qualified Data.Aeson as Json
 import qualified Data.Aeson.Types as Json (parseEither)
-import Data.Char (isHexDigit)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Base64 as Base64
-import qualified Data.Serialize as S
+import Data.Char (isHexDigit)
 import Data.IORef (modifyIORef, readIORef)
 import qualified Data.Map.Strict as Map
+import qualified Data.Serialize as S
 import qualified Data.Text as Text
 import Data.Word (Word32)
 import Haskoin

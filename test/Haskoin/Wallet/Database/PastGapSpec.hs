@@ -8,9 +8,9 @@ module Haskoin.Wallet.Database.PastGapSpec (spec) where
 
 import Control.Monad.Except (ExceptT)
 import Control.Monad.Trans (lift)
+import qualified Data.Aeson as Json
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
-import qualified Data.Aeson as Json
 import qualified Data.Set as Set
 import qualified Database.Persist as P
 import Haskoin

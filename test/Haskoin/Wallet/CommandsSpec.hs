@@ -24,7 +24,6 @@ import Data.String.Conversions (cs)
 import Data.Text (Text)
 import Database.Persist.Sql (PersistValue (..), rawExecute)
 import Haskoin
-import Haskoin.Wallet.Database.Backup (BackupsShown (..), CopiesShown (..))
 import Haskoin.Wallet.Amounts (AmountUnit (..), UnitChoice (..))
 import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Commands (commandResponse)
@@ -32,15 +31,16 @@ import Haskoin.Wallet.Config (Config (..))
 import Haskoin.Wallet.Database (DB, DBAddress (..))
 import Haskoin.Wallet.Database.Account (PortfolioView (..))
 import Haskoin.Wallet.Database.Address (genExtAddress)
+import Haskoin.Wallet.Database.Backup (BackupsShown (..), CopiesShown (..))
 import Haskoin.Wallet.Database.Coin (refreshCoins)
 import Haskoin.Wallet.Database.Contact (addContactDated)
-import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.File (DatabaseShown (..), WalletShown (..))
-import Haskoin.Wallet.Keys (AccountKind (..))
 import Haskoin.Wallet.Database.Migration.TestUtils (version6Database)
+import Haskoin.Wallet.Database.Portfolio
+import Haskoin.Wallet.Keys (AccountKind (..))
 import Haskoin.Wallet.TestUtils
-import System.Directory (createDirectory, doesDirectoryExist, listDirectory)
 import Numeric.Natural (Natural)
+import System.Directory (createDirectory, doesDirectoryExist, listDirectory)
 import System.FilePath (takeDirectory, takeExtension, takeFileName, (</>))
 import Test.Hspec
 

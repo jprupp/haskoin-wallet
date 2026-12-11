@@ -165,11 +165,11 @@ recipientByLabel :: [Text] -> [Text] -> Maybe Text
 recipientByLabel labels typed =
   listToMaybe
     [ word
-      | recipient <- typed,
-        not (any (\net -> isJust (recipientAddress net recipient)) allNets),
-        -- A label alone, or a label before its amount
-        word <- recipient : [beforeAmount | Just (beforeAmount, _) <- [splitAtLastColon recipient]],
-        Text.toCaseFold word `Set.member` known
+    | recipient <- typed,
+      not (any (\net -> isJust (recipientAddress net recipient)) allNets),
+      -- A label alone, or a label before its amount
+      word <- recipient : [beforeAmount | Just (beforeAmount, _) <- [splitAtLastColon recipient]],
+      Text.toCaseFold word `Set.member` known
     ]
   where
     known = Set.fromList (Text.toCaseFold <$> labels)
@@ -273,7 +273,8 @@ shareAmounts unit total fee dustOf recipients = do
   checkSharing recipients
   forM_ [(addr, amount) | (addr, Fixed amount) <- recipients] $ \(addr, amount) ->
     when (amount < dustOf addr) $
-      Left $ "A fixed amount is below the dust limit of " <> show (dustOf addr) <> " satoshis"
+      Left $
+        "A fixed amount is below the dust limit of " <> show (dustOf addr) <> " satoshis"
   when (total < fixedTotal + fee) $
     Left $ case fixedAmounts of
       [] -> notCoveredStart <> worth total <> ", do not cover the fee, " <> worth fee
@@ -281,7 +282,8 @@ shareAmounts unit total fee dustOf recipients = do
   forM_ [addr | (addr, Remainder) <- recipients] $ \addr ->
     when (each < dustOf addr) $
       Left $
-        "What remains for each address without an amount, " <> show each
+        "What remains for each address without an amount, "
+          <> show each
           <> " satoshis, is below the dust limit of "
           <> show (dustOf addr)
   -- What does not divide goes to the first address without an amount

@@ -208,10 +208,10 @@ tagChain pool chain tags = lift $ do
 stopsOf :: Map Address DBAddress -> Map Address Link -> Tag -> Set Address -> [ChainStop]
 stopsOf known chain tag group =
   [ ChainStop link.linkRow [tag] payer.payerHash outsider
-    | (addr, link) <- Map.toList chain,
-      addr `Set.notMember` group,
-      any (any (`Set.member` group) . (.payerSources)) link.linkPayers,
-      (payer, outsider) <- take 1 (mapMaybe fromOutside link.linkPayers)
+  | (addr, link) <- Map.toList chain,
+    addr `Set.notMember` group,
+    any (any (`Set.member` group) . (.payerSources)) link.linkPayers,
+    (payer, outsider) <- take 1 (mapMaybe fromOutside link.linkPayers)
   ]
   where
     -- A payment with a coin from outside the group, and the address of
@@ -229,7 +229,7 @@ stopsOf known chain tag group =
 mergedStops :: [ChainStop] -> [ChainStop]
 mergedStops stops =
   [ first {stopTags = nubOrd (concatMap (.stopTags) same)}
-    | same@(first : _) <- groupBy ((==) `on` place) (sortOn place stops)
+  | same@(first : _) <- groupBy ((==) `on` place) (sortOn place stops)
   ]
   where
     place :: ChainStop -> ((DBAccountId, Bool, Int), TxHash, Maybe (DBAccountId, Bool, Int))

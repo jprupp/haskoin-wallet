@@ -15,8 +15,8 @@ import qualified Database.Persist as P
 import Database.Persist.Sql (PersistValue (..))
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.Database.BestBlock
 import Haskoin.Wallet.Database
+import Haskoin.Wallet.Database.BestBlock
 import Haskoin.Wallet.Database.Portfolio (portfolioPool)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)

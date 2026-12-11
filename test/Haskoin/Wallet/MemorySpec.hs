@@ -23,15 +23,18 @@ spec =
     -- The two zeros are the soft limit and the hard limit. A process can
     -- raise its soft limit up to the hard one, and never the hard one.
     it "leaves no core file: the limit on its size is zero, for good" $
-      onLinux $ whileHwAsksForMnemonic $ \pid -> do
-        limits <- readFile ("/proc/" <> show pid <> "/limits")
-        [words line | line <- lines limits, "Max core file size" `isPrefixOf` line]
-          `shouldBe` [["Max", "core", "file", "size", "0", "0", "bytes"]]
+      onLinux $
+        whileHwAsksForMnemonic $ \pid -> do
+          limits <- readFile ("/proc/" <> show pid <> "/limits")
+          [words line | line <- lines limits, "Max core file size" `isPrefixOf` line]
+            `shouldBe` [["Max", "core", "file", "size", "0", "0", "bytes"]]
 
     it "cannot be opened by another program of the user" $
-      onLinux $ notAsRoot $ whileHwAsksForMnemonic $ \pid ->
-        withFile ("/proc/" <> show pid <> "/mem") ReadMode (\_ -> return ())
-          `shouldThrow` isPermissionError
+      onLinux $
+        notAsRoot $
+          whileHwAsksForMnemonic $ \pid ->
+            withFile ("/proc/" <> show pid <> "/mem") ReadMode (\_ -> return ())
+              `shouldThrow` isPermissionError
 
 -- | Look at the process of hw while it asks for the mnemonic of a wallet
 -- the user has already, the first thing newportfolio --existing does

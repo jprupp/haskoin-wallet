@@ -12,10 +12,10 @@ import Data.Aeson.Types (parseEither)
 import Data.Int (Int64)
 import Data.List (sort)
 import qualified Data.Map.Strict as Map
-import Data.Time (addUTCTime)
 import Data.String.Conversions (cs)
-import Haskoin
 import qualified Data.Text as Text
+import Data.Time (addUTCTime)
+import Haskoin
 import Haskoin.Wallet.Keys (MnemonicPass (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Util
@@ -60,13 +60,15 @@ jsonSpec =
   describe "A JSON document as hw writes it" $ do
     it "is indented by two spaces, nested objects further, and ends with a newline" $
       cs (encodeJsonPretty (object ["gap" .= (20 :: Int), "pending" .= object ["online" .= True]]))
-        `shouldBe` ([r|{
+        `shouldBe` ( [r|{
   "gap": 20,
   "pending": {
     "online": true
   }
 }
-|] :: String)
+|] ::
+                       String
+                   )
 
     -- DEL, the C1 character U+009B (ESC [ in 8 bits) and U+202E, which
     -- turns the text after it around, as the screen views write them out

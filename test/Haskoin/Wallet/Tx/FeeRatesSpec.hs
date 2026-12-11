@@ -12,10 +12,10 @@ import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Data.Word (Word32, Word64, Word8)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.Tx.FeeRates
 import Haskoin.Wallet.Cli.PrettyPrinter (agoText)
 import Haskoin.Wallet.Store (Store (..))
 import Haskoin.Wallet.TestUtils
+import Haskoin.Wallet.Tx.FeeRates
 import Test.Hspec
 
 spec :: Spec

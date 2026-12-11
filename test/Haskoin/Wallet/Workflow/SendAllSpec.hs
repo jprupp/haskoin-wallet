@@ -156,7 +156,9 @@ sendAllSpec =
         transaction `shouldSatisfy` Text.isInfixOf "NoSigHash"
         staying
           `shouldSatisfy` Text.isInfixOf
-            ( "\n" <> Text.pack (shortCoinArg twoCoinsTx 1) <> "  14 Nov 2023 23:13      0.00030000 btc  locked by you, 3 confirmations\n"
+            ( "\n"
+                <> Text.pack (shortCoinArg twoCoinsTx 1)
+                <> "  14 Nov 2023 23:13      0.00030000 btc  locked by you, 3 confirmations\n"
                 <> "  at 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  bip44/0/0\n"
                 <> "  you locked it\n"
             )

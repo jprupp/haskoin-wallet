@@ -13,9 +13,9 @@ import Control.Monad.State (MonadState (..))
 import qualified Data.Aeson as JSON
 import qualified Data.Aeson.Encode.Pretty as Pretty
 import Data.Aeson.Types (Parser)
+import Data.Bits (shiftR, (.&.))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
-import Data.Bits (shiftR, (.&.))
 import Data.Char (GeneralCategory (..), generalCategory, isAlpha, isAlphaNum, isAscii, isSpace)
 import Data.Int (Int64)
 import Data.Map.Strict (Map)

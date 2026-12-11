@@ -18,9 +18,9 @@ import qualified Data.Serialize as S
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin
+import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Keys (AccountKind)
 import Haskoin.Wallet.TestUtils
-import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Tx.SignData
 import Numeric.Natural (Natural)
 import Test.Hspec

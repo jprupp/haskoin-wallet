@@ -19,19 +19,19 @@ import Data.Maybe (fromJust)
 import Data.Word (Word32, Word64)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Wallet.Config (Config)
+import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account (getAccountById)
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.BestBlock
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.Portfolio (portfolioPool)
-import Haskoin.Wallet.Tx.CoinSelection
-import Haskoin.Wallet.Config (Config)
-import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.RawTx
+import Haskoin.Wallet.Database.TxInfo (TxInfo (..), TxSummary (..))
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath, legacyPath, pathStep)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.Building
-import Haskoin.Wallet.Database.TxInfo (TxInfo (..), TxSummary (..))
+import Haskoin.Wallet.Tx.CoinSelection
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Signing (parseTxSignData, signWalletTx, verifySignedTx)
 import Numeric.Natural (Natural)
@@ -598,7 +598,6 @@ errorSpec =
                 Store.address = Nothing
               }
       build LargestFirst (wallet [coin] []) [(otherAddr 0, 350000)] SenderPays `shouldBe` Left "A chosen coin has no address"
-
 
 {- Coins of both types -}
 

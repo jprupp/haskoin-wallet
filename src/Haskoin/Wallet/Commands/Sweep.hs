@@ -50,8 +50,8 @@ import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Ticks (lockTimeValue, switchHeight)
-import Haskoin.Wallet.Tx.FeeRates (chosenRate)
 import Haskoin.Wallet.Tx.Dust (SizedCoin (coin), dustQuestion)
+import Haskoin.Wallet.Tx.FeeRates (chosenRate)
 import Haskoin.Wallet.Tx.LockTime (isStale, lockTimeFor)
 import Haskoin.Wallet.Tx.Recipient (Share, checkAddressReads, checkPaidOnce, checkSharing, readRecipients, recipientAddress)
 import Haskoin.Wallet.Tx.SignData

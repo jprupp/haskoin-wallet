@@ -276,22 +276,23 @@ coverageSpec files = do
   it "contains exact signatures with recovery ids 0 and 1" $ do
     let sigs =
           [ v.vecSignature
-            | (_, Right doc) <- files,
-              v <- doc.fileVectors,
-              v.vecExpect == ExpectMatch
+          | (_, Right doc) <- files,
+            v <- doc.fileVectors,
+            v.vecExpect == ExpectMatch
           ]
     unless (all (`elem` headersOf sigs) [31, 32]) $
       expectationFailure "Missing signatures with header bytes 31 and 32"
   it "contains valid signatures of uncompressed and compressed keys, with recovery ids 0 and 1" $ do
     let sigs =
           [ v.verSignature
-            | (_, Right doc) <- files,
-              v <- doc.fileVerification,
-              v.verResult == Valid
+          | (_, Right doc) <- files,
+            v <- doc.fileVerification,
+            v.verResult == Valid
           ]
     forM_ [27, 28, 31, 32] $ \header ->
       unless (header `elem` headersOf sigs) $
-        expectationFailure $ "Missing a valid signature with the header byte " <> show header
+        expectationFailure $
+          "Missing a valid signature with the header byte " <> show header
   where
     headersOf sigs = [header | Right (header, _, _) <- decodeSignature <$> sigs]
 

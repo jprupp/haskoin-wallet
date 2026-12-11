@@ -96,15 +96,15 @@ import Haskoin.Wallet.Config (Config (..), configAsItIs, databaseFile, isShown)
 import Haskoin.Wallet.Database (DB, DBAccount, DBAccountId, Pool (..), runDBReadOnly)
 import Haskoin.Wallet.Database.Account (CoinTotals (..), accountKind, accountNetwork, accountPool, getAccounts)
 import Haskoin.Wallet.Database.Address (AddrType (..), addressesStarting)
-import Haskoin.Wallet.Database.Contact (contactsLabelled, contactsStarting)
 import Haskoin.Wallet.Database.Coin (CoinLock (..), JsonCoin (..), coinAddressesStarting, coinText, coinTotalsAtAddresses, coinsStarting, coinsWith, spendingOf, toJsonCoin)
+import Haskoin.Wallet.Database.Contact (contactsLabelled, contactsStarting)
+import Haskoin.Wallet.Database.Migration (StoredVersion (..), latestDatabaseVersion, storedVersion)
 import Haskoin.Wallet.Database.PendingTx (PendingTx (..), fromRow, pendingHashesWith, pendingRows, pendingTxs, walletHashesWith)
 import Haskoin.Wallet.Database.Portfolio (Portfolio (..), activePortfolioId, getAllPortfolios, portfolioIndex, walletIndex)
 import Haskoin.Wallet.Database.RawTx (lookupRawTx)
 import Haskoin.Wallet.Database.Tag (tagsStarting)
 import Haskoin.Wallet.Database.TxInfo (mempoolSummaries, ownTransaction, txidsStarting)
 import Haskoin.Wallet.Keys (AccountKind, indexFits, kindNamed, portfolioNetworks)
-import Haskoin.Wallet.Database.Migration (StoredVersion (..), latestDatabaseVersion, storedVersion)
 import Haskoin.Wallet.ShortId (ShortId, pickCoin, pickHash, shortCoinText, shortHashText, shortIdDigits, shortIdOf, walletTxsNamed)
 import Haskoin.Wallet.Tx.BumpFee (marksReplaceable)
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), isSigned, shownHash)
@@ -235,11 +235,11 @@ accountsTyped cfg looked typed = do
   activeM <- activePortfolioId
   return
     [ (accId, acc)
-      | (p, accId, acc) <- accounts,
-        isShown cfg (accountNetwork acc),
-        looked == EveryPortfolio || Just p.portfolioId == activeM,
-        maybe True (== accountNetwork acc) typed.typedNetwork,
-        maybe True (== accountKind acc) typed.typedKind
+    | (p, accId, acc) <- accounts,
+      isShown cfg (accountNetwork acc),
+      looked == EveryPortfolio || Just p.portfolioId == activeM,
+      maybe True (== accountNetwork acc) typed.typedNetwork,
+      maybe True (== accountKind acc) typed.typedKind
     ]
 
 {- The networks -}
@@ -523,10 +523,10 @@ addressAndTxTargets cfg options chains typed = do
   held <- shownPending cfg
   let pending =
         [ hash
-          | p <- held,
-            maybe True (== p.pendingTxPool.poolNetwork) options.typedNetwork,
-            let hash = shownHash (txOf p),
-            typed `isPrefixOf` hexOf hash
+        | p <- held,
+          maybe True (== p.pendingTxPool.poolNetwork) options.typedNetwork,
+          let hash = shownHash (txOf p),
+          typed `isPrefixOf` hexOf hash
         ]
   -- A word that is no hexadecimal number starts no txid
   history <-

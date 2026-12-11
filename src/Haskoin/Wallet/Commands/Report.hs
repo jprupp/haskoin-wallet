@@ -328,7 +328,7 @@ paymentHistories cfg portfolios named txid = do
   views <- shownViews cfg named =<< transactionViews txid
   return
     [ historyOf portfolio [(pool.poolNetwork, [ListedTx info Nothing]) | (pool, place, info) <- views, placePortfolio place == portfolioRef portfolio]
-      | portfolio <- portfolios
+    | portfolio <- portfolios
     ]
 
 -- | The hashes of the blocks given, each on its network at its height,

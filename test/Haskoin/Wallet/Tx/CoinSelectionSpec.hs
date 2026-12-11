@@ -8,16 +8,16 @@ import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.Tx.CoinSelection
 import Haskoin.Wallet.Keys (AccountKind (..))
 import Haskoin.Wallet.TestUtils
+import Haskoin.Wallet.Tx.CoinSelection
 import Haskoin.Wallet.Tx.Size (accountInput, accountOutputKind, outputDustLimit, txSize)
-import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
-import Test.QuickCheck (choose, elements, forAll, label, listOf1)
 import Numeric.Natural (Natural)
 import System.Random (mkStdGen)
 import System.Timeout (timeout)
 import Test.Hspec
+import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
+import Test.QuickCheck (choose, elements, forAll, label, listOf1)
 
 spec :: Spec
 spec = do
@@ -321,19 +321,19 @@ selectionPropertySpec =
   describe "Any selection" $
     modifyMaxSuccess (const 2000) $
       prop "pays at least the rate on the whole transaction, and splits the value of its coins exactly" $
-      forAll draw $ \(changeType, rate, drawn, amount) ->
-        let output = accountOutputKind changeType
-            payment = Payment changeType (FeeRates rate 10) SenderPays (fromIntegral (outputDustLimit output)) [output] amount
-            coins = [storeCoin (fakeTxHash 1, i) (Just 1) (addressOf kind) (fromIntegral v) | (i, (kind, v)) <- zip [0 ..] drawn]
-            -- The type each coin was drawn with, by its outpoint
-            drawnKinds = Map.fromList [(OutPoint (fakeTxHash 1) i, kind) | (i, (kind, _)) <- zip [0 ..] drawn]
-         in case selectCoins LeastWaste (mkStdGen 0) payment coins of
-              Left _ -> label "no selection" True
-              Right s ->
-                let size = txSize [accountInput (drawnKinds Map.! coin.outpoint) | coin <- s.selected] (output : [output | s.changeAmount > 0])
-                 in label "selected" $
-                      sum ((.value) <$> s.selected) == s.paid + s.changeAmount + s.feeAmount
-                        && s.feeAmount >= rate * size
+        forAll draw $ \(changeType, rate, drawn, amount) ->
+          let output = accountOutputKind changeType
+              payment = Payment changeType (FeeRates rate 10) SenderPays (fromIntegral (outputDustLimit output)) [output] amount
+              coins = [storeCoin (fakeTxHash 1, i) (Just 1) (addressOf kind) (fromIntegral v) | (i, (kind, v)) <- zip [0 ..] drawn]
+              -- The type each coin was drawn with, by its outpoint
+              drawnKinds = Map.fromList [(OutPoint (fakeTxHash 1) i, kind) | (i, (kind, _)) <- zip [0 ..] drawn]
+           in case selectCoins LeastWaste (mkStdGen 0) payment coins of
+                Left _ -> label "no selection" True
+                Right s ->
+                  let size = txSize [accountInput (drawnKinds Map.! coin.outpoint) | coin <- s.selected] (output : [output | s.changeAmount > 0])
+                   in label "selected" $
+                        sum ((.value) <$> s.selected) == s.paid + s.changeAmount + s.feeAmount
+                          && s.feeAmount >= rate * size
   where
     -- An address of the test wallet of the type: P2PKH or P2WPKH
     addressOf Bip44 = externalAddr 0

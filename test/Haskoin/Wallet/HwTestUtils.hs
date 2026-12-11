@@ -48,6 +48,7 @@ module Haskoin.Wallet.HwTestUtils
     tabAfter,
     bashCompletion,
     bashCompletionIn,
+
     -- * The chain of the fake store
     Chain (..),
     mine,

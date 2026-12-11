@@ -15,16 +15,17 @@ import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
+-- The rows of a table are those of a report here, not those of a
+-- table of the database
+
+import Haskoin.Wallet.Export.TxSelection (TxSelection (..))
 import Haskoin.Wallet.Report.AccountStatement
 import Haskoin.Wallet.Report.Layout
 import Haskoin.Wallet.Report.Pdf (Font (..), Mark (..), textWidth)
 import Haskoin.Wallet.Report.Price (Price (..))
 import Haskoin.Wallet.Report.Statement
 import Haskoin.Wallet.Report.TestUtils
--- The rows of a table are those of a report here, not those of a
--- table of the database
 import Haskoin.Wallet.TestUtils hiding (tableRows)
-import Haskoin.Wallet.Export.TxSelection (TxSelection (..))
 import Test.Hspec
 
 -- The payment of 50000 is received on 14 Nov 2023, and 41000 of it are

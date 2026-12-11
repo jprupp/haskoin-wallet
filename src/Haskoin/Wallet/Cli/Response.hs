@@ -61,25 +61,25 @@ import Data.Foldable (toList)
 import Data.Maybe (isJust, mapMaybe)
 import Data.Text (Text)
 import Haskoin
-import Haskoin.Wallet.Database.Backup (BackupsShown, backupsShownPairs, parseBackupsShown)
-import Haskoin.Wallet.Database (DBAddress)
-import Haskoin.Wallet.Database.Account (PortfolioView)
-import Haskoin.Wallet.Database.Address (AddressFunds, CoinBalance (..), addressWithCoinBalance, coinBalancePairs, addressWithFunds, parseAddressWithCoinBalance, parseAddressWithFunds)
-import Haskoin.Wallet.Database.Coin (JsonCoin, LeftCoin)
-import Haskoin.Wallet.Database.File (DatabaseShown, databaseShownPairs, parseDatabaseShown)
 import Haskoin.Wallet.Config.TomlEdit (tomlValue)
 import Haskoin.Wallet.Contacts (Contact, Holder)
-import Haskoin.Wallet.Database.Tag (TagUse)
+import Haskoin.Wallet.Database (DBAddress)
+import Haskoin.Wallet.Database.Account (PortfolioView)
+import Haskoin.Wallet.Database.Address (AddressFunds, CoinBalance (..), addressWithCoinBalance, addressWithFunds, coinBalancePairs, parseAddressWithCoinBalance, parseAddressWithFunds)
+import Haskoin.Wallet.Database.Backup (BackupsShown, backupsShownPairs, parseBackupsShown)
+import Haskoin.Wallet.Database.Coin (JsonCoin, LeftCoin)
+import Haskoin.Wallet.Database.File (DatabaseShown, databaseShownPairs, parseDatabaseShown)
 import Haskoin.Wallet.Database.PendingTx (Retag (..))
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), ActiveAfter, Place (..), PortfolioRef (..), accountRefNetwork, parsePlace, parsePortfolioRef, placePairs, portfolioRefPairs)
+import Haskoin.Wallet.Database.Tag (TagUse)
 import Haskoin.Wallet.Database.TxInfo (ListedTx, TxInfo)
 import Haskoin.Wallet.Keys (AccountKind, foreignKindName, foreignKindNamed)
-import Haskoin.Wallet.WalletFile (FileShown, ImportReport, fileShownPairs, parseFileShown, parseReport, reportPairs)
 import Haskoin.Wallet.Sync (ForeignFunds (..), SyncAfter (..), SyncRes (..), foreignPath)
 import Haskoin.Wallet.Tags (ShownTag, Tag)
 import Haskoin.Wallet.Tx.FeeRates (FeeRates)
 import Haskoin.Wallet.Tx.Sweep (UnsweptCoin (..), UnsweptReason (..))
 import Haskoin.Wallet.Util (addressJson, hidingSecrets)
+import Haskoin.Wallet.WalletFile (FileShown, ImportReport, fileShownPairs, parseFileShown, parseReport, reportPairs)
 import Numeric.Natural (Natural)
 import qualified Toml
 
@@ -684,7 +684,7 @@ instance ToJSON Response where
         "addresses"
         [ "groups"
             .= [ object (groupPairs g <> ["addresses" .= [addressWithFunds (groupNetwork g) addr funds tags | (addr, funds, tags) <- groupRows g]])
-                 | g <- groups
+               | g <- groups
                ]
         ]
     ResponseBalances groups ->
@@ -692,7 +692,7 @@ instance ToJSON Response where
         "balances"
         [ "groups"
             .= [ object (groupPairs g <> ["total" .= object (coinBalancePairs total), "addresses" .= [addressWithCoinBalance (groupNetwork g) addr balance tags | (addr, balance, tags) <- groupRows g]])
-                 | (g, total) <- groups
+               | (g, total) <- groups
                ]
         ]
     ResponseDerivedAddr ref path cut ->

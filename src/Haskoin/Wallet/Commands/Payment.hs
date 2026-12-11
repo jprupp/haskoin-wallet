@@ -38,7 +38,7 @@ module Haskoin.Wallet.Commands.Payment
 where
 
 import Control.Monad (filterM, forM, unless, void, when, (<=<))
-import Control.Monad.Except (catchError, ExceptT (..), liftEither, throwError, withExceptT)
+import Control.Monad.Except (ExceptT (..), catchError, liftEither, throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Either (isLeft)
@@ -144,7 +144,10 @@ confirmFeeRate yes chosen = do
     _ -> unless yes $ do
       accepted <-
         askYes terminal (ScriptOption "--yes") $
-          "The fee rate of " <> perByte feeByte <> " is above " <> show highFeeRate
+          "The fee rate of "
+            <> perByte feeByte
+            <> " is above "
+            <> show highFeeRate
             <> ", the most hw takes without asking. Prepare the transaction anyway?"
       unless accepted $ throwError "The transaction was not prepared: give a lower --fee-rate"
   where
@@ -154,7 +157,11 @@ confirmFeeRate yes chosen = do
 -- with the option that pays it
 levelAboveYes :: FeeLevel -> Natural -> String
 levelAboveYes level rate =
-  "The " <> cs (levelName level) <> " rate recent blocks paid, " <> perByte rate <> ", is above "
+  "The "
+    <> cs (levelName level)
+    <> " rate recent blocks paid, "
+    <> perByte rate
+    <> ", is above "
     <> show highFeeRate
     <> ", the most that --yes takes from the server. To pay it, give the number: --fee-rate "
     <> show rate
@@ -287,8 +294,14 @@ chooseFeeRate cfg net store lowest choice = do
       askAnswer terminal (ScriptOption "--fee-rate") (feeRateQuestion lowest rates) (feeRateAnswer lowest rates)
   where
     levelTooLow level rate =
-      "The " <> cs (levelName level) <> " rate recent blocks paid, " <> perByte rate
-        <> ", is below " <> show lowest <> ": give a --fee-rate of at least " <> show lowest
+      "The "
+        <> cs (levelName level)
+        <> " rate recent blocks paid, "
+        <> perByte rate
+        <> ", is below "
+        <> show lowest
+        <> ": give a --fee-rate of at least "
+        <> show lowest
 
 -- | Show the fee rates recent blocks paid on the network, read from the
 -- store. No wallet is needed.
@@ -551,11 +564,12 @@ refuseEmptiedByType ::
 refuseEmptiedByType kindM tags chosen tagged coins =
   for_ kindM $ \kind ->
     case filter (heldBy tagged) coins of
-      left@(coin : _) | not (any (heldBy chosen) coins) ->
-        Left $
-          (theTags <> " no " <> cs (kindName kind) <> " coin: --coin-type " <> cs (kindName kind))
-            <> (" left out " <> show (length left) <> " " <> cs (kindName (coinKind coin)) <> (if length left == 1 then " coin" else " coins"))
-            <> (" of the " <> if single then "tag" else "tags")
+      left@(coin : _)
+        | not (any (heldBy chosen) coins) ->
+            Left $
+              (theTags <> " no " <> cs (kindName kind) <> " coin: --coin-type " <> cs (kindName kind))
+                <> (" left out " <> show (length left) <> " " <> cs (kindName (coinKind coin)) <> (if length left == 1 then " coin" else " coins"))
+                <> (" of the " <> if single then "tag" else "tags")
       _ -> Right ()
   where
     heldBy :: [Address] -> Store.Unspent -> Bool

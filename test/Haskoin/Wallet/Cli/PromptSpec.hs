@@ -23,8 +23,8 @@ import qualified Data.Text as Text
 import Data.Text.Encoding (encodeUtf8)
 import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret (..))
-import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Cli.Prompt
+import Haskoin.Wallet.Keys
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import System.FilePath ((</>))

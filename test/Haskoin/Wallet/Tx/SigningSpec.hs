@@ -4,27 +4,27 @@
 module Haskoin.Wallet.Tx.SigningSpec where
 
 import Control.Monad (void, when)
-import qualified Data.ByteString as BS
 import Data.Aeson ((.:), (.=))
 import qualified Data.Aeson as Json
 import Data.Aeson.Types (parseMaybe)
+import qualified Data.ByteString as BS
+import Data.Default (def)
 import Data.List (nub)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust, mapMaybe)
+import Data.Text (Text)
+import Data.Word (Word64)
 import Haskoin
+import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), testIdentity)
+import Haskoin.Wallet.Arbitrary (arbitraryTxSignData)
+import Haskoin.Wallet.Database.TxInfo (MyInputs (..), MyOutputs (..), TxInfo (..), TxSummary (..), TxType (..), txInfoHash)
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), keyAddress, legacyPath, pathStep)
 import Haskoin.Wallet.TestUtils
-import Haskoin.Wallet.Database.TxInfo (MyInputs (..), MyOutputs (..), TxInfo (..), TxSummary (..), TxType (..), txInfoHash)
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Signing
 import Haskoin.Wallet.Tx.Size (accountInput, accountOutputKind, txSize)
 import Haskoin.Wallet.TxVectors
 import Numeric.Natural (Natural)
-import Data.Text (Text)
-import Data.Word (Word64)
-import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), testIdentity)
-import Data.Default (def)
-import Haskoin.Wallet.Arbitrary (arbitraryTxSignData)
 import Test.Hspec
 import Test.Hspec.QuickCheck (prop)
 import Test.QuickCheck
@@ -709,7 +709,8 @@ propertiesSpec =
                   .&&. info.txInfoSummary.summaryType === expected.expectedType
                   -- The real size: at most the estimate, and at most a few
                   -- bytes per signature below it
-                  .&&. counterexample ("size " <> show info.txInfoSummary.summarySize <> " for an estimate of " <> show estimated)
+                  .&&. counterexample
+                    ("size " <> show info.txInfoSummary.summarySize <> " for an estimate of " <> show estimated)
                     (info.txInfoSummary.summarySize <= estimated && info.txInfoSummary.summarySize + 3 * fromIntegral inputs >= estimated)
 
 -- | What the analysis must report for a generated transaction, computed from

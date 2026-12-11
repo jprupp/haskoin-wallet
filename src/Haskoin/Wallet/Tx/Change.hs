@@ -59,7 +59,6 @@ import Haskoin.Wallet.Keys (PoolPath (..))
 -- addresses of the portfolio have change here. A payment the portfolio
 -- receives has the change of its payer, which is nothing to the
 -- portfolio.
---
 changeOf :: TxSummary -> Maybe (Address, PoolPath)
 changeOf summary
   | summaryType summary `elem` [TxOutgoing, TxInternal] =

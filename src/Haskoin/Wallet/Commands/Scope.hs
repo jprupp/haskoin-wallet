@@ -61,9 +61,9 @@ listedAccounts cfg portfolio netM kindM = do
   accounts <- lift $ portfolioAccountRows portfolio.portfolioId
   return
     [ held
-      | held@(_, acc) <- onShownNetworks cfg (accountNetwork . snd) accounts,
-        maybe True (== accountNetwork acc) netM,
-        maybe True (== accountKind acc) kindM
+    | held@(_, acc) <- onShownNetworks cfg (accountNetwork . snd) accounts,
+      maybe True (== accountNetwork acc) netM,
+      maybe True (== accountKind acc) kindM
     ]
 
 -- | What the user named, among where the wallet has it: the elements on
@@ -84,7 +84,7 @@ shownAmong cfg what networkOf found =
 byNetwork :: [(DBAccountId, DBAccount)] -> [(Network, [(DBAccountId, DBAccount)])]
 byNetwork accounts =
   [ (net, [held | held@(_, acc) <- accounts, accountNetwork acc == net])
-    | net <- nub (accountNetwork . snd <$> accounts)
+  | net <- nub (accountNetwork . snd <$> accounts)
   ]
 
 -- | The one pool a command works on among those that hold what it names:

@@ -88,7 +88,7 @@ sweepDustReportDoc net unit report =
     unit
     report
     [ vcat (sweptCoinDoc net unit left : (indent 2 <$> said))
-      | (sized, said) <- dustCoinsSaid unit report,
-        Just addr <- [sized.coin.address],
-        let left = UnsweptCoin sized.coin.outpoint addr (fromIntegral sized.coin.value) WorthLessThanItsFee
+    | (sized, said) <- dustCoinsSaid unit report,
+      Just addr <- [sized.coin.address],
+      let left = UnsweptCoin sized.coin.outpoint addr (fromIntegral sized.coin.value) WorthLessThanItsFee
     ]

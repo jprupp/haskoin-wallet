@@ -4,13 +4,13 @@
 
 module Haskoin.Wallet.Tx.SweepSpec where
 
+import Control.Monad.Except (liftEither)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans (lift)
-import Control.Monad.Except (liftEither)
 import Control.Monad.Trans.Except (ExceptT)
 import qualified Data.ByteString as BS
-import Data.IORef (newIORef, readIORef)
 import Data.Default (def)
+import Data.IORef (newIORef, readIORef)
 import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromJust)
@@ -26,12 +26,12 @@ import Haskoin.Wallet.Database (DB, Pool)
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.PendingTx
+import Haskoin.Wallet.Database.TxInfo (MyOutputs (..), TxInfo (..), TxSummary (..), TxType (..))
+import Haskoin.Wallet.Keys (AccountKind (..), PoolPath, keyAddress, legacyPath)
+import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Tx.Dust (DustReport (..), dustQuestion, isDustCoin)
 import Haskoin.Wallet.Tx.Recipient (Share (..))
-import Haskoin.Wallet.Keys (AccountKind (..), PoolPath, keyAddress, legacyPath)
-import Haskoin.Wallet.TestUtils
-import Haskoin.Wallet.Database.TxInfo (MyOutputs (..), TxInfo (..), TxSummary (..), TxType (..))
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Signing (parseTxSignData)
 import Haskoin.Wallet.Tx.Sweep

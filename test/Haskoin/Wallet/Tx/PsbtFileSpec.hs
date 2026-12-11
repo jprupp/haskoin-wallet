@@ -8,13 +8,13 @@ module Haskoin.Wallet.Tx.PsbtFileSpec (spec) where
 import Control.Monad (forM_)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
-import qualified Data.Map.Strict as Map
 import Data.List (stripPrefix)
+import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
 import qualified Data.Serialize as S
-import Data.Text.Encoding (decodeUtf8)
 import Data.Text (Text)
 import qualified Data.Text as Text
+import Data.Text.Encoding (decodeUtf8)
 import Haskoin
 import Haskoin.Wallet.Database.TxInfo (MyOutputs (..), TxInfo (..), TxSummary (..))
 import Haskoin.Wallet.Keys (AccountKind (..), legacyPath)
@@ -165,7 +165,7 @@ shownDerivations derivations m = do
   return [(encodeHex (encodeSerial key), derivation) | (key, derivation) <- records]
 
 -- | The field of hw with the subtype in a map
-hwField :: Integral a => a -> PsbtMap -> Maybe BS.ByteString
+hwField :: (Integral a) => a -> PsbtMap -> Maybe BS.ByteString
 hwField subtype = lookupProprietary hwIdentifier (fromIntegral subtype)
 
 spec :: Spec

@@ -11,9 +11,9 @@ import Data.Either (isLeft)
 import Data.List (isInfixOf)
 import qualified Data.Text.IO as Text
 import Haskoin
-import Haskoin.Wallet.WalletFile.Bip329
 import Haskoin.Wallet.Keys.Descriptor (Origin (..), parseOrigin)
 import Haskoin.Wallet.TestUtils (fixtureTime)
+import Haskoin.Wallet.WalletFile.Bip329
 import Test.Hspec
 
 spec :: Spec

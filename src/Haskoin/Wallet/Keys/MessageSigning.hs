@@ -453,11 +453,11 @@ messageWarnings :: Text -> [String]
 messageWarnings message =
   [ "Warning: The message has leading or trailing whitespace. It is part of\
     \ the signed message and is easily lost when copying it."
-    | edgeSpace
+  | edgeSpace
   ]
     <> [ "Warning: The message contains line breaks. Line endings are easily\
          \ altered when copying the message (for example LF to CRLF)."
-         | lineBreaks
+       | lineBreaks
        ]
   where
     edgeSpace =
@@ -494,7 +494,7 @@ signingWarnings message =
   warnings
     <> [ "A verifier must use the exact same message or the signature will\
          \ be invalid. Consider using the --json output to copy the message."
-         | not (null warnings)
+       | not (null warnings)
        ]
   where
     warnings = hiddenWarning message <> messageWarnings message
@@ -519,5 +519,5 @@ hiddenWarning message =
   [ "Warning: The message holds characters that a screen does not show as text. Here it is with each of them written out, such as \\x1b for an escape:\n\n"
       <> Text.unpack (Text.unlines (("  " <>) <$> Text.splitOn "\n" (visibleLines message)))
       <> "\nOn a terminal, the signed message shows them written out too. The file of --output and the --json output hold the message as it is."
-    | Text.any (\c -> isHidden c && c /= '\n') message
+  | Text.any (\c -> isHidden c && c /= '\n') message
   ]

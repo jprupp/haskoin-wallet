@@ -14,14 +14,14 @@ import qualified Data.Text as Text
 import Data.Time (LocalTime (..), TimeOfDay (..), TimeZone (..), UTCTime (..), ZonedTime (..), fromGregorian)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.Export.AddressSelection (AddressSelection (..))
-import Haskoin.Wallet.Database.Tag (TagFilter (..))
-import Haskoin.Wallet.Report.BalanceStatement
-import Haskoin.Wallet.Report.Pdf (Font (..), Mark (..), textWidth)
-import Haskoin.Wallet.Report.Layout
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), WalletNaming (..))
+import Haskoin.Wallet.Database.Tag (TagFilter (..))
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Export.AddressSelection (AddressSelection (..))
 import Haskoin.Wallet.Keys (legacyPath)
+import Haskoin.Wallet.Report.BalanceStatement
+import Haskoin.Wallet.Report.Layout
+import Haskoin.Wallet.Report.Pdf (Font (..), Mark (..), textWidth)
 import Haskoin.Wallet.Report.Price (Price (..))
 import Haskoin.Wallet.Report.Statement
 import Haskoin.Wallet.Report.TestUtils

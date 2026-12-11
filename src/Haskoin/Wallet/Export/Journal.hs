@@ -357,7 +357,7 @@ txEntry accounts zoneAt net status views =
           <> [ (posting net (filedAccount unknownIncome [filedByTransaction, filedByPayers]) rest)
                  { postingNotes = maybe [] addressNotes payingContact
                  }
-               | rest < 0
+             | rest < 0
              ]
     }
   where
@@ -403,15 +403,15 @@ txEntry accounts zoneAt net status views =
       sortOn
         (Down . snd)
         [ (address, toInteger value)
-          | madeByWallet,
-            (address, value) <- Map.assocs (summaryOtherOutputs firstSummary),
-            address `Set.notMember` ownAddresses
+        | madeByWallet,
+          (address, value) <- Map.assocs (summaryOtherOutputs firstSummary),
+          address `Set.notMember` ownAddresses
         ]
     paidToOthers =
       [ (posting net (filedAccount unknownExpenses [filedByTransaction, filedByContactAt address]) value)
           { postingNotes = addressNotes address
           }
-        | (address, value) <- outside
+      | (address, value) <- outside
       ]
     -- What a posting says of an address of others: the address, and the
     -- label of its contact
@@ -437,9 +437,9 @@ txEntry accounts zoneAt net status views =
     labelsOfPayers = [label | rest < 0, Just label <- [contactLabelAt =<< payingContact]]
     labelsOfOwnAddresses =
       [ label
-        | not paysOthers,
-          (_, written) <- sortOn (Down . fst) [(myOutputsValue paid, myOutputsLabel paid) | summary <- summaries, paid <- Map.elems (summaryMyOutputs summary)],
-          Just label <- [nonEmpty (journalSafe written)]
+      | not paysOthers,
+        (_, written) <- sortOn (Down . fst) [(myOutputsValue paid, myOutputsLabel paid) | summary <- summaries, paid <- Map.elems (summaryMyOutputs summary)],
+        Just label <- [nonEmpty (journalSafe written)]
       ]
     -- What an entry is called when nothing has a label. hw calls a
     -- transaction internal when it stays inside one portfolio, so one
@@ -526,8 +526,8 @@ utcText = cs . formatTime defaultTimeLocale "%Y-%m-%d %H:%M:%S UTC"
 liveTransactions :: [(Place, ListedTx)] -> [(Network, [(ChainStatus, NonEmpty View)])]
 liveTransactions rows =
   [ (net, sortOn (blockOrder . fst) (withViews (reverse ofNetwork)))
-    | net <- firstOfEach (.name) [placeNetwork place | (place, _, _) <- live],
-      let ofNetwork = [(placePortfolio place, info, status) | (place, info, status) <- live, (placeNetwork place).name == net.name]
+  | net <- firstOfEach (.name) [placeNetwork place | (place, _, _) <- live],
+    let ofNetwork = [(placePortfolio place, info, status) | (place, info, status) <- live, (placeNetwork place).name == net.name]
   ]
   where
     live = [(place, info, status) | (place, ListedTx info _) <- rows, OnChain status <- [txInfoStatus info], not (chainDead status)]
@@ -537,8 +537,8 @@ liveTransactions rows =
     -- for each of its transactions.
     withViews ofNetwork =
       [ (status, views)
-        | (_, _, status) <- firstOfEach rowTxid ofNetwork,
-          Just views <- [NonEmpty.nonEmpty (Map.findWithDefault [] (chainTxid status) viewsByTxid)]
+      | (_, _, status) <- firstOfEach rowTxid ofNetwork,
+        Just views <- [NonEmpty.nonEmpty (Map.findWithDefault [] (chainTxid status) viewsByTxid)]
       ]
       where
         viewsByTxid = Map.fromListWith (flip (<>)) [(chainTxid status, [(ref, info)]) | (ref, info, status) <- ofNetwork]
@@ -568,7 +568,7 @@ balancesEntry dates rows
     -- a place is the one it has now
     stated =
       [ (posting net (portfolioAccount ref) 0) {postingBalance = Just balance}
-        | (Place ref net, balance) <- firstOfEach (\(Place ref net, _) -> (ref, net.name)) [(place, balance) | (place, ListedTx _ (Just balance)) <- rows]
+      | (Place ref net, balance) <- firstOfEach (\(Place ref net, _) -> (ref, net.name)) [(place, balance) | (place, ListedTx _ (Just balance)) <- rows]
       ]
 
 -- | The first comment of the journal: what the file is, that hw writes
@@ -590,7 +590,7 @@ journalHeader accounts =
     <> concat
       [ [";", "; Tags that stand for an account, from the configuration of hw:"]
           <> [";   " <> Text.justifyLeft tagWidth ' ' (tagText tag) <> "  " <> account | (tag, account) <- filed]
-        | not (null filed)
+      | not (null filed)
       ]
   where
     filed = Map.toAscList accounts
@@ -644,9 +644,9 @@ journalText tagAccounts selected zoneAt rows =
   where
     entries =
       [ txEntry tagAccounts zoneAt net status views
-        | (net, transactions) <- liveTransactions rows,
-          (status, views) <- transactions,
-          kept net status views
+      | (net, transactions) <- liveTransactions rows,
+        (status, views) <- transactions,
+        kept net status views
       ]
     kept net status views = case selected of
       Nothing -> True

@@ -191,7 +191,10 @@ paymentUnit net choice = case choice of
   AskedUnit unit
     | coinOfAnotherChain net unit ->
         Left $
-          "The unit " <> name unit <> ", given with --unit, is the unit of " <> chainOf unit
+          "The unit "
+            <> name unit
+            <> ", given with --unit, is the unit of "
+            <> chainOf unit
             <> (", and the network is " <> net.name <> ": give --unit " <> unitsToGive net)
   _ -> Right (unitOn net choice)
   where
@@ -257,7 +260,11 @@ readAmount net defaultUnit typed = do
     notNumber = amount <> " is not a number: write digits, with a point before the decimals"
     unknownUnit = amount <> " has a unit hw does not know: " <> coin <> ", bit, bits, sat or sats"
     anotherChain unit =
-      amount <> " is in " <> Text.unpack (unitName unit) <> ", the unit of " <> chainOf unit
+      amount
+        <> " is in "
+        <> Text.unpack (unitName unit)
+        <> ", the unit of "
+        <> chainOf unit
         <> (", and the network is " <> net.name <> ": give it in " <> unitsToGive net)
     tooManyDecimals unit
       | places unit == 0 = amount <> " has decimals, but an amount in " <> units unit <> " is whole"

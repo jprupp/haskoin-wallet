@@ -33,7 +33,7 @@ import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.Command (AddressCode (..))
 import Haskoin.Wallet.Cli.PrettyPrinter.AddressWords (changeWord)
 import Haskoin.Wallet.Cli.PrettyPrinter.Balance (balanceFigures, heldAmountCell, notSyncedWords, totalFigure, unspendableFigure, waitingAmount, waitingAmountCell)
-import Haskoin.Wallet.Cli.PrettyPrinter.Base (amountPrinter, cellsLine, columns, commaList, counted, countPrinter, field, flow, labelWord, leftCell, plainCell, prose, proseIn, secondText, sentence, shownWidth, styled, tagMarks, text, wordsOf)
+import Haskoin.Wallet.Cli.PrettyPrinter.Base (amountPrinter, cellsLine, columns, commaList, countPrinter, counted, field, flow, labelWord, leftCell, plainCell, prose, proseIn, secondText, sentence, shownWidth, styled, tagMarks, text, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (commandWord)
 import Haskoin.Wallet.Cli.PrettyPrinter.Contact (alsoContactField)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (PathNaming (..), SeenFrom (..), accountRefField, ownPathsAlone, ownSuffix, pathsSeenFrom)

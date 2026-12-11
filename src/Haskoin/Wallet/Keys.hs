@@ -13,13 +13,13 @@ module Haskoin.Wallet.Keys where
 
 import Control.Applicative ((<|>))
 import Control.Monad (forM, forM_, zipWithM)
-import Data.Bifunctor (first)
-import Data.ByteString (ByteString)
-import Data.Char (isAlphaNum, isAscii, isHexDigit)
-import Data.Maybe (isJust, mapMaybe)
 import Data.Aeson (FromJSON (..), ToJSON (..), object, withObject, withText, (.:), (.=))
 import qualified Data.Aeson as Json
+import Data.Bifunctor (first)
+import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
+import Data.Char (isAlphaNum, isAscii, isHexDigit)
+import Data.Maybe (isJust, mapMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text

@@ -110,8 +110,8 @@ readTypeface file = do
       tables =
         Map.fromList
           [ (BS.take 4 (BS.drop record file), BS.take (word32 file (record + 12)) (BS.drop (word32 file (record + 8)) file))
-            | index <- [0 .. tableCount - 1],
-              let record = 12 + 16 * index
+          | index <- [0 .. tableCount - 1],
+            let record = 12 + 16 * index
           ]
       table tag = maybe (Left ("no table " <> show tag)) Right (Map.lookup tag tables)
   head' <- table "head"
@@ -320,7 +320,7 @@ fontFile tables = patched32 adjustmentPlace adjustment file
           <> foldMap (Builder.word16BE . fromIntegral) [tableCount, 16 * 2 ^ power, power, 16 * tableCount - 16 * 2 ^ power]
           <> mconcat
             [ Builder.byteString tag <> foldMap Builder.word32BE [checksum table, fromIntegral start, fromIntegral (BS.length table)]
-              | ((tag, table), start) <- zip tables starts
+            | ((tag, table), start) <- zip tables starts
             ]
           <> foldMap (Builder.byteString . padded . snd) tables
     -- The checksum of the file is kept in the header of the font, 8

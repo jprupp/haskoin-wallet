@@ -1,7 +1,7 @@
 {-# LANGUAGE DuplicateRecordFields #-}
 {-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE NoFieldSelectors #-}
 {-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE NoFieldSelectors #-}
 
 -- | Why a command line cannot be parsed, in the words of hw.
 --
@@ -259,11 +259,11 @@ refusalOf program command args said
     optionOfValueBefore word =
       listToMaybe
         [ nameText name
-          | (typedOption, _, next) <- zip3 beforeDashes (drop 1 beforeDashes) (drop 2 beforeDashes),
-            next == word,
-            Just name <- [optionName typedOption],
-            typedOption == nameText name,
-            any (isJust . (.valueName)) (find (named name) scopeItems)
+        | (typedOption, _, next) <- zip3 beforeDashes (drop 1 beforeDashes) (drop 2 beforeDashes),
+          next == word,
+          Just name <- [optionName typedOption],
+          typedOption == nameText name,
+          any (isJust . (.valueName)) (find (named name) scopeItems)
         ]
     beforeDashes = takeWhile (/= "--") args
 

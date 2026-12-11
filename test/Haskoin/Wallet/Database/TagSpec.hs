@@ -21,11 +21,11 @@ import qualified Database.Persist as P
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Config (Config (..))
+import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account (deletePortfolio)
 import Haskoin.Wallet.Database.Address (AddrType (..), CoinBalance (..), genExtAddress, keptAddressesAfter, nextChangeAddress, taggedAddressesAfter)
 import Haskoin.Wallet.Database.Coin (CoinFilter (..), CoinLock (..), JsonCoin (..), LeftReason (..), coinBalancesAfter, listedCoinsAfter, lockCoin, refreshCoins, spendableCoins, spendableCoinsOpening, unlockCoin, unspendableCoins, walletCoin)
-import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database.Contact (addContact, contactAt, tagContact)
 import Haskoin.Wallet.Database.Portfolio (Portfolio (..), portfolioPool)
 import Haskoin.Wallet.Database.Tag
@@ -201,7 +201,8 @@ tagsSpec =
         lift $ tagWidths `dbShouldBe` TagWidths 15 11 3
 
     it "has a widest set of no width in a database without a tag" $
-      inDatabase $ tagWidths `dbShouldBe` TagWidths 0 0 0
+      inDatabase $
+        tagWidths `dbShouldBe` TagWidths 0 0 0
 
     -- Each portfolio has rent on the payment between them: the tags of
     -- one transaction are "rent", of 4 characters, and not "rent rent"

@@ -127,11 +127,11 @@ import Database.Persist.Sqlite (SqliteConnectionInfo, extraPragmas, fkEnabled, m
 import Database.Sqlite (Error (..), SqliteException (..))
 import Haskoin
 import Haskoin.Wallet.Config
-import Haskoin.Wallet.FileIO (privateFile)
 import Haskoin.Wallet.Database.Schema.KeyBytes
 import Haskoin.Wallet.Database.Schema.V5
-import System.Directory (makeAbsolute)
+import Haskoin.Wallet.FileIO (privateFile)
 import Numeric.Natural (Natural)
+import System.Directory (makeAbsolute)
 import UnliftIO.Exception (Handler (..), catches, throwIO)
 
 {- The connection and its lock -}
@@ -165,7 +165,8 @@ busyTimeout = 3000
 runDBWith :: (MonadUnliftIO m) => Int -> FilePath -> DB m a -> m a
 runDBWith timeout dbFile action =
   runResourceT . runNoLoggingT $
-    withSqliteConnInfo connection $ \backend -> runSqlConn action (lockingAtOnce backend)
+    withSqliteConnInfo connection $
+      \backend -> runSqlConn action (lockingAtOnce backend)
   where
     connection =
       mkSqliteConnectionInfo (cs dbFile)

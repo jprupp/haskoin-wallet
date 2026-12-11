@@ -12,8 +12,8 @@ import qualified Data.Aeson as Json
 import Data.Text (Text)
 import Haskoin
 import Haskoin.Wallet.Database.Account (accountDescriptorText)
-import Haskoin.Wallet.Keys.Descriptor
 import Haskoin.Wallet.Keys (AccountKind (..))
+import Haskoin.Wallet.Keys.Descriptor
 import Haskoin.Wallet.TestUtils
 import Test.Hspec
 

@@ -51,7 +51,7 @@ tagUsesDoc [] =
 tagUsesDoc uses =
   vcat . tagLines $
     [ (use.tagUseTag, usesItems use.tagUseAddresses use.tagUseTxs use.tagUseContacts <> [locksCoinsWords | use.tagUseLocksCoins])
-      | use <- uses
+    | use <- uses
     ]
 
 -- | That a tag locks its coins, in the colour of what waits
