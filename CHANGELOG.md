@@ -353,6 +353,10 @@ Using `hw`:
 - **`hw` never overwrites a file**, and a crash leaves no half-written file.
 - **New mnemonics take their entropy from `/dev/random`** where the system has
   one. `hw` refuses entropy with a visible pattern.
+- **The tests on regtest chains run published images.** They run Bitcoin
+  Core, Bitcoin Cash Node, Valkey and Haskoin Store 3 in a Podman pod, from
+  the images that haskoin-store publishes, pinned by digest in
+  `regtest/images`. No image is built for them any more.
 - **On Bitcoin Cash, `hw` pays a CashAddr address only.** A legacy address is
   valid on Bitcoin too, and does not say which chain the payee uses. `hw`
   refuses it as a recipient of a payment, as a destination of a sweep and as

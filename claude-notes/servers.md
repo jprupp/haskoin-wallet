@@ -36,8 +36,8 @@ tests of all this. The memory `host-per-network` has the decisions.
 - A configuration of `def`, or a file a test writes by hand, has no server.
   A message that names the store then reads "The store at none": give the
   network a server with `withNetworkHost`, or take `storesAt` (`TestUtils.hs`).
-- Regtest: `withHomeOn` names the proxy of the container for btcreg and
-  bchreg, and `none` for the six others. `storeOf chains chain` is the address
+- Regtest: `withHomeOn` names the store of the pod for btcreg and bchreg,
+  each its own URL, and `none` for the six others. `storeOf chains chain` is the address
   that a message names.
 - A test of one question against `withServerAnswering` takes
   `uncheckedWebStores`: with `webStores`, the one text is read as a health
@@ -48,6 +48,4 @@ tests of all this. The memory `host-per-network` has the decisions.
 - A health answer of your own: `withServerAnswering` with its JSON, which
   answers every question (`StoreSpec`, `Workflow/CommandLineSpec`). The fake
   store reports no mempool, which is taken. `waitSynced` of `RegtestUtils.hs`
-  waits for a loading mempool too: ~1 s with `STORE_MEMPOOL_WAIT` of the image.
-- `regtest/rootfs/usr/local/bin/hw-home` writes the two regtest keys for the
-  hw inside the image. It is part of the recipe: `regtest/build.sh services`.
+  waits for a loading mempool too.

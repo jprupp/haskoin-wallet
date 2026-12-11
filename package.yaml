@@ -27,6 +27,7 @@ extra-source-files:
   - test/data/bip329/README.md
   - test/data/descriptors/*.json
   - test/data/descriptors/README.md
+  - regtest/images
   - test/data/message-signing/*.json
   - test/data/message-signing/README.md
   - test/data/psbt/README.md
@@ -160,6 +161,7 @@ tests:
       - QuickCheck >= 2.13.2
       - HUnit >= 1.6.0.0
       - crypton >= 1.1
+      - file-embed ^>= 0.0.16.0
       - podman-test >= 0.1.0
       - typed-process >= 0.2.6
       - wai >= 3.2

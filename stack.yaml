@@ -21,6 +21,8 @@ extra-deps:
   # on Hackage yet
   - git: https://github.com/jprupp/warpy.git
     commit: 0f650e0a008cc2d5a72ebe97a409ede71f9e6594
-  # For the tests only: it runs the containers of the regtest chains
+  # For the tests only: it runs the containers of the regtest chains. Its
+  # master, which allows containers 0.8, is not on Hackage yet: its release
+  # after 0.1.0 must replace this commit
   - git: https://github.com/jprupp/podman-test.git
-    commit: 8820601a83566e18ae9dd5432a4af88a0b068a2d
+    commit: fb2e08a993a87b3949bdbdbe780bb10b69246984

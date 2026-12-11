@@ -151,7 +151,6 @@ spec = aroundAll withRegtest $
             _ <- takeOff chains chain 1
             forgetMempool chains chain
             mine chains chain 2
-            forgetStoreMempool chains chain
             _ <- syncNow home
             txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Nothing), (TxIncoming, 100000, Just 3)]
 
@@ -162,7 +161,6 @@ spec = aroundAll withRegtest $
             _ <- takeOff chains chain 1
             forgetMempool chains chain
             mine chains chain 2
-            forgetStoreMempool chains chain
             _ <- syncNow home
             coinsOn home chain `shouldReturn` [(100000, 3, True)]
 
@@ -174,7 +172,6 @@ spec = aroundAll withRegtest $
             _ <- takeOff chains chain 1
             forgetMempool chains chain
             mine chains chain 2
-            forgetStoreMempool chains chain
             _ <- syncNow home
             deadOn home chain `shouldReturn` [(txid, [])]
 

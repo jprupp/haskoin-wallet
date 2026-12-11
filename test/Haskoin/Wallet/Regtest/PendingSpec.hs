@@ -11,7 +11,7 @@
 -- passed them all. These tests ask the store itself.
 module Haskoin.Wallet.Regtest.PendingSpec (spec) where
 
-import Control.Monad (forM_, void, when)
+import Control.Monad (forM_, void)
 import qualified Data.Text as Text
 import Haskoin.Wallet.Database.TxInfo (TxType (..))
 import Haskoin.Wallet.HwTestUtils (hwJson)
@@ -141,7 +141,6 @@ spec = aroundAll withRegtest $
           withPaidWallet chains chain $ \home -> do
             txid <- sentPayment chains home
             forgetMempool chains chain
-            forgetStoreMempool chains chain
             synced <- syncNow home
             sentAgainOn chain synced `shouldReturn` 1
             waitSynced chains chain
@@ -152,7 +151,6 @@ spec = aroundAll withRegtest $
           withPaidWallet chains chain $ \home -> do
             txid <- sentPayment chains home
             forgetMempool chains chain
-            forgetStoreMempool chains chain
             _ <- syncNow home
             pendingOf home `shouldReturn` [(txid, True, True, False)]
 
@@ -162,7 +160,6 @@ spec = aroundAll withRegtest $
           withPaidWallet chains chain $ \home -> do
             _ <- sentPayment chains home
             forgetMempool chains chain
-            forgetStoreMempool chains chain
             _ <- syncNow home
             waitSynced chains chain
             _ <- syncNow home
@@ -174,7 +171,6 @@ spec = aroundAll withRegtest $
       let feesRise chains = do
             forgetMempool chains chain
             restartNode chains chain "-minrelaytxfee=0.0002"
-            forgetStoreMempool chains chain
 
       it "does not stop the sync of its network" $
         onChains $ \chains ->
@@ -231,52 +227,6 @@ spec = aroundAll withRegtest $
             _ <- hwJson home ["broadcast", txid, "--yes"] []
             pendingOf home `shouldReturn` [(txid, True, False, False)]
 
-    -- Bitcoin Core says nothing to a peer of a transaction it refuses,
-    -- and this store has no RPC to ask it. So the store answers that it
-    -- took the payment, and never lists it. Bitcoin Cash Node tells a
-    -- peer why, so only btcreg has the case.
-    when (chain == Btc) $
-      describe "A payment on btcreg that the network no longer takes for its fee, sent again through a store without the RPC of its node" $ do
-        let refusedInSilence chains home = do
-              txid <- sentPayment chains home
-              startStoreWithoutNodeRpc chains chain
-              forgetMempool chains chain
-              restartNode chains chain "-minrelaytxfee=0.0002"
-              forgetStoreMempool chains chain
-              return txid
-
-        it "is not counted as sent again" $
-          onChains $ \chains ->
-            withPaidWallet chains chain $ \home -> do
-              _ <- refusedInSilence chains home
-              (sentAgainOn chain =<< syncNow home) `shouldReturn` 0
-
-        it "is told by the sync as sent again and not listed, since the store took it" $
-          onChains $ \chains ->
-            withPaidWallet chains chain $ \home -> do
-              txid <- refusedInSilence chains home
-              (notListedOn chain =<< syncNow home)
-                `shouldReturn` [(txid, "The transaction was handed to the network but the store has not seen it after 10 seconds. A node says nothing of a transaction it refuses, so its fee may be too low for the network")]
-
-        it "stays pending and sent, for the user to delete" $
-          onChains $ \chains ->
-            withPaidWallet chains chain $ \home -> do
-              txid <- refusedInSilence chains home
-              _ <- syncNow home
-              pendingOf home `shouldReturn` [(txid, True, True, False)]
-
-        -- The first sending of the payment, which pays 10 satoshis per
-        -- byte to a node that relays nothing under 20. The store took
-        -- it, so hw cannot say that the network lacks it.
-        it "stays pending and sent after a first broadcast that the store took and does not list" $
-          onChains $ \chains ->
-            withPaidWallet chains chain $ \home -> do
-              txid <- signedPayment home
-              startStoreWithoutNodeRpc chains chain
-              restartNode chains chain "-minrelaytxfee=0.0002"
-              _ <- hwJson home ["broadcast", txid, "--yes"] []
-              pendingOf home `shouldReturn` [(txid, True, True, False)]
-
     describe ("A payment on " <> networkOf chain <> " that a sync saw, and that its node then forgot") $ do
       let forgotten chains home = do
             txid <- sentPayment chains home
@@ -284,14 +234,16 @@ spec = aroundAll withRegtest $
             forgetMempool chains chain
             return txid
 
-      -- The store still lists it. hw does not send it again, since the
-      -- sync that saw it retired it
-      it "stays unconfirmed in the history" $
+      -- The store mirrors the mempool of its node, so it forgets the
+      -- payment too, and the next sync finds it gone. hw does not send it
+      -- again, since the sync that saw it retired it
+      it "is dead in the history after the next sync, and its coin is back" $
         onChains $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- forgotten chains home
             _ <- syncNow home
-            txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Just 0), (TxIncoming, 100000, Just 1)]
+            txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Nothing), (TxIncoming, 100000, Just 1)]
+            spendableOf home chain `shouldReturn` 100000
 
       it "is refused by broadcast, which says that it was sent already" $
         onChains $ \chains ->
@@ -301,14 +253,17 @@ spec = aroundAll withRegtest $
               `shouldReturn` Text.pack ("The transaction " <> txid <> " is not pending: it was sent, and a sync has seen it on the network, so there is nothing to send. txs shows where it stands. A payment of Bitcoin that stays unconfirmed is replaced with bumpfee")
 
     describe ("A transaction sent on " <> networkOf chain <> " while the node of the store is down") $ do
-      it "is refused by broadcast, which says that the store has no peer, and that the transaction stays signed and pending" $
+      -- The store also says that the ZeroMQ messages of its node stopped,
+      -- once it notices, so the test reads the first sentence and the end
+      it "is refused by broadcast, which says that the store is not healthy, and that the transaction stays signed and pending" $
         onChains $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- signedPayment home
             stopService chains ("node-" <> (if chain == Btc then "btc" else "bch"))
-            waitForPeers chains chain 0
-            (errorOf =<< hwJson home ["broadcast", txid, "--yes"] [])
-              `shouldReturn` Text.pack (store chains <> " says it is not healthy: it has no peer. The transaction is signed and stays pending: broadcast " <> take 8 txid <> " sends it again, and deletetx " <> take 8 txid <> " deletes it and frees its coins")
+            waitForNodeLost chains chain
+            failure <- errorOf =<< hwJson home ["broadcast", txid, "--yes"] []
+            failure `shouldSatisfy` Text.isPrefixOf (Text.pack (store chains <> " says it is not healthy. The node does not answer its RPC: the store can read nothing more from it until it does"))
+            failure `shouldSatisfy` Text.isSuffixOf (Text.pack (" The transaction is signed and stays pending: broadcast " <> take 8 txid <> " sends it again, and deletetx " <> take 8 txid <> " deletes it and frees its coins"))
   where
     -- What a store answers of a payment at 10 satoshis per byte once its
     -- node relays nothing under 20. The store hands the payment to its

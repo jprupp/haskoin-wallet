@@ -1,0 +1,15 @@
+# The images of the containers of the regtests (regtest/README.md): name,
+# tag, the reference that the tests pull (by digest alone, so the same
+# image on every machine) and the content ID of the image (the SHA-256 of
+# its configuration as skopeo inspect --config gives it, keys sorted).
+#
+# The nodes and Valkey are the test images of haskoin-store, as its
+# containers/test-images lists them. The stores are the regtest pod images
+# of haskoin-store 3, which hold its haskoin-store program; the tag is that
+# of the rehearsal of their release, until haskoin-store lists the released
+# ones in containers/pod/images.
+bitcoin-core       32.1                 ghcr.io/jprupp/haskoin-test-bitcoin-core@sha256:1b86a08a10af21308d2fba3a2493d63945c45ee93ba569f38feb8397b90e4f30 sha256:2374493ebc84ff4c08f5da4f6901008499ad05d232913e996f50845e07b5b0e8
+bitcoin-cash-node  29.2.0               ghcr.io/jprupp/haskoin-test-bitcoin-cash-node@sha256:5c7afd5425b3788952f49fafced0c8047fdd62770f408bd0f4c1d55d53b6c553 sha256:12140cad361e1997aae4a9bb5d4bb6e77fa95cb73303d43513f40e60d434c049
+valkey             9.2.0                ghcr.io/jprupp/haskoin-test-valkey@sha256:f6f7ec1c51f81bbf0d849d797e36bf8b3e2317a20e16a5d36c397048f0329231 sha256:29457b5a954252ae1980d73595921432e60587eafe545f5fd00f5b469ad7d866
+store-btcreg       rehearsal-20261211c  ghcr.io/jprupp/haskoin-pod-btcreg@sha256:0de23cebf67c5c2d240156c727fac2ac1d395339fa8275f0fd1a10cc47227209 sha256:0eaa69b3c33531e413a9777109dea297cff71ddd4f157fce11d47ac038a29514
+store-bchreg       rehearsal-20261211c  ghcr.io/jprupp/haskoin-pod-bchreg@sha256:b2c8b827ee22956f269fa2f7bcaaa67799cd68dbcd7ae80a40c429e352bae841 sha256:cc154fdd33fa44185489f6ebd06aca0301f55869e916428bfa596270a9228c84

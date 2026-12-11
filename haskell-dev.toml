@@ -4,7 +4,7 @@
 # The spec modules that take most of the time of the tests: they run the hw
 # binary, or live regtest chains. Each of their groups is run apart, so that
 # the test processes share them evenly. A group of the regtest specs starts
-# a container of its own, so several of them run at once too.
+# a pod of its own, so several of them run at once too.
 slow-specs = ["*.Workflow.*", "*.Regtest.*"]
 
 # The modules persistent generates the declarations of. Haddock has no place

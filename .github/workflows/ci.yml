@@ -6,9 +6,9 @@ name: CI
 # fails on any problem that the documentation check of haskell-dev docs
 # finds: hw has no file of known problems, since it has none.
 #
-# The regtests need an image of nodes and stores that regtest/build.sh
-# builds with Podman, in most of an hour. CI does not build it, so they are
-# pending there: run them before a change goes in (regtest/README.md).
+# The regtests run in Podman pods of the published images that
+# regtest/images pins. Where Podman cannot run a pod, they are pending: run
+# them before a change goes in (regtest/README.md).
 
 on:
   push:

@@ -16,6 +16,22 @@ spec :: Spec
 spec = aroundAll withRegtest $ do
   let -- The store, as the messages of hw name it
       store chains = Text.pack ("The store at " <> storeOf chains Btc)
+      -- What hw says of the store of btcreg while it is stopped. Podman
+      -- still holds the port it published for it: it takes the
+      -- connection, finds nothing behind it in the pod, and drops it. hw
+      -- is told of a reset when its request left before that, and reads a
+      -- plain end of the connection when it left after: less than a
+      -- millisecond decides, so the tests take both sentences. Rarely the
+      -- port refuses the connection instead (once in a full run, on 11
+      -- December 2026, where a hundred tries by hand were all taken and
+      -- dropped), and hw says that the connection failed: the tests take
+      -- that too, since each says the store could not be reached.
+      -- "Haskoin.Wallet.StoreSpec" pins each of them.
+      dropped chains =
+        [ store chains <> " could not be reached: the connection was lost (Connection reset by peer)",
+          store chains <> " could not be reached: it closed the connection without an answer",
+          store chains <> " could not be reached: the connection failed"
+        ]
       -- A wallet paid 100000 satoshis on each chain, in a block, and not
       -- synced since
       paidOnBoth chains test = do
@@ -30,12 +46,13 @@ spec = aroundAll withRegtest $ do
           mine chains Bch 1
           test home
 
-  describe "sync, while the store of btcreg is down behind its proxy" $ do
-    it "names btcreg as not synced, with the status of the proxy" $
+  describe "sync, while the store of btcreg is down" $ do
+    it "names btcreg as not synced, as a store that could not be reached" $
       onChains $ \chains ->
         paidOnBoth chains $ \home -> do
           stopService chains "store-btc"
-          (notSyncedOn Btc =<< syncNow home) `shouldReturn` Just (store chains <> " answered with an error hw could not read: HTTP 502. The server behind this address is down or too busy: try again later.")
+          said <- notSyncedOn Btc =<< syncNow home
+          map Just (dropped chains) `shouldContain` [said]
 
     it "still syncs bchreg" $
       onChains $ \chains ->
@@ -56,41 +73,26 @@ spec = aroundAll withRegtest $ do
         paidOnBoth chains $ \home -> do
           stopService chains "store-btc"
           _ <- syncNow home
-          startService chains "store-btc"
-          waitSynced chains Btc
+          startService chains Btc
           _ <- syncNow home
           spendableOf home Btc `shouldReturn` 100000
 
-  describe "sync, while the proxy is down" $ do
-    -- Podman still holds the port it published. It takes the connection,
-    -- finds nothing behind it in the container, and drops it. hw is told
-    -- of a reset when its request left before that, and reads a plain end
-    -- of the connection when it left after: less than a millisecond
-    -- decides, so the test takes both sentences. "Haskoin.Wallet.StoreSpec"
-    -- pins each of them.
-    it "says that the store could not be reached, in one of the two sentences for a connection made and then dropped" $
-      onChains $ \chains ->
-        paidOnBoth chains $ \home -> do
-          stopService chains "proxy"
-          said <- errorOf =<< syncNow home
-          [ store chains <> " could not be reached: the connection was lost (Connection reset by peer)",
-            store chains <> " could not be reached: it closed the connection without an answer"
-            ]
-            `shouldContain` [said]
-
   describe "sync, while the node of btcreg is down" $ do
-    it "says that the store of btcreg has no peer" $
+    -- The store also says that the ZeroMQ messages of its node stopped,
+    -- once it notices, so the test reads the first sentence alone
+    it "says that the store of btcreg is not healthy, since its node does not answer" $
       onChains $ \chains ->
         paidOnBoth chains $ \home -> do
           stopService chains "node-btc"
-          waitForPeers chains Btc 0
-          (notSyncedOn Btc =<< syncNow home) `shouldReturn` Just (store chains <> " says it is not healthy: it has no peer")
+          waitForNodeLost chains Btc
+          failure <- notSyncedOn Btc =<< syncNow home
+          failure `shouldSatisfy` maybe False (Text.isPrefixOf (store chains <> " says it is not healthy. The node does not answer its RPC: the store can read nothing more from it until it does"))
 
     it "still syncs bchreg" $
       onChains $ \chains ->
         paidOnBoth chains $ \home -> do
           stopService chains "node-btc"
-          waitForPeers chains Btc 0
+          waitForNodeLost chains Btc
           _ <- syncNow home
           spendableOf home Bch `shouldReturn` 100000
 
@@ -104,8 +106,9 @@ spec = aroundAll withRegtest $ do
         paidOnBoth chains $ \home -> do
           startStoreWith chains Btc 1 4000000000
           failure <- notSyncedOn Btc =<< syncNow home
-          failure `shouldSatisfy` maybe False (Text.isPrefixOf (store chains <> " says it is not healthy: its last block is "))
-          failure `shouldSatisfy` maybe False (Text.isSuffixOf " old, and it allows 1 second")
+          failure `shouldSatisfy` maybe False (Text.isPrefixOf (store chains <> " says it is not healthy. "))
+          failure `shouldSatisfy` maybe False (Text.isInfixOf "The best header is ")
+          failure `shouldSatisfy` maybe False (Text.isInfixOf " old, more than the 1 second allowed: the node may be stuck or behind, or the network has found no block for that long")
 
     -- A store that has every block answers rightly, whatever the age of
     -- its last transaction
@@ -117,14 +120,14 @@ spec = aroundAll withRegtest $ do
           _ <- syncNow home
           spendableOf home Btc `shouldReturn` 100000
 
-  describe "recover, while the store of btcreg is down behind its proxy" $ do
-    it "leaves btcreg out, with the status of the proxy" $
+  describe "recover, while the store of btcreg is down" $ do
+    it "leaves btcreg out, as a store that could not be reached" $
       onChains $ \chains ->
         paidOnBoth chains $ \_ -> do
           stopService chains "store-btc"
-          withHomeOn chains $ \home ->
-            (leftOutOf <$> recoverWith home testMnemonic [])
-              `shouldReturn` Right [("btcreg", store chains <> " answered with an error hw could not read: HTTP 502. The server behind this address is down or too busy: try again later.")]
+          withHomeOn chains $ \home -> do
+            left <- leftOutOf <$> recoverWith home testMnemonic []
+            [Right [("btcreg", said)] | said <- dropped chains] `shouldContain` [left]
 
     it "finds the portfolio paid on bchreg" $
       onChains $ \chains ->

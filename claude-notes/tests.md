@@ -36,8 +36,8 @@ are in the working notes of `CLAUDE.md`.
 
 - `haskell-dev test` hides what a test prints. To read it, run the test binary from
   the root of the repository, with `HOME` and `TMPDIR` in the scratchpad:
-  `.stack-work/dist/*/*/build/spec/spec --match "/Module/"`. A regtest spec is then all
-  pending, "not built" (podman's images are under the real `HOME`): `haskell-dev test --match`.
+  `.stack-work/dist/*/*/build/spec/spec --match "/Module/"`. Not for a regtest spec:
+  podman keeps the pulled images under the real `HOME`. Take `haskell-dev test --match`.
 - A test fails on CI alone: the temporary directory has a longer name there,
   so a path may be wider than 80 columns. Run it that way with a long `TMPDIR`.
 
@@ -49,7 +49,12 @@ are in the working notes of `CLAUDE.md`.
   store did not start, as with an option its version dropped (`regtest/README.md`).
 - A whole run ends with code 1, no failure and 7, 8 or 110 pending: regtest
   pods did not start. Run the named group with `--match`, or `Regtest --jobs 4`.
-- All 295 regtests pending: podman has no image. `regtest/build.sh services`.
+- The images are pinned by digest in `regtest/images`, read by `RegtestImages.hs`.
+  Why a run left the regtests pending: `regtest/README.md` › Run the tests.
+- A store that starts answers `/health` with a check of type `preparation`
+  until it follows its node: wait for it to go, as `startStoreWith` does.
+- Each regtest store has its own URL, with no `/NET/` path. A test server in
+  front of one gives its address a `/NET/` part: `awayOnce` drops one segment.
 - A port podman published, with nothing behind it in the container: a request
   sent under 1 ms after the connection gets a reset, and a later one a plain
   close. A regtest of it takes both sentences of `unreachableStore`.
