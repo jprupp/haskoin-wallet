@@ -141,7 +141,7 @@ spec = aroundAll withRegtest $
           withPaidWallet chains chain $ \home -> do
             txid <- sentPayment chains home
             forgetMempool chains chain
-            synced <- syncNow home
+            synced <- syncedOn chain home
             sentAgainOn chain synced `shouldReturn` 1
             waitSynced chains chain
             mempoolOf chains chain `shouldReturn` [Text.pack txid]
@@ -151,7 +151,7 @@ spec = aroundAll withRegtest $
           withPaidWallet chains chain $ \home -> do
             txid <- sentPayment chains home
             forgetMempool chains chain
-            _ <- syncNow home
+            _ <- syncedOn chain home
             pendingOf home `shouldReturn` [(txid, True, True, False)]
 
       -- 226 bytes × 10 = 2260 of fee: the payment takes 32260
@@ -160,7 +160,7 @@ spec = aroundAll withRegtest $
           withPaidWallet chains chain $ \home -> do
             _ <- sentPayment chains home
             forgetMempool chains chain
-            _ <- syncNow home
+            _ <- syncedOn chain home
             waitSynced chains chain
             _ <- syncNow home
             txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Just 0), (TxIncoming, 100000, Just 1)]
@@ -184,7 +184,7 @@ spec = aroundAll withRegtest $
           withPaidWallet chains chain $ \home -> do
             txid <- sentPayment chains home
             feesRise chains
-            refused <- notPublishedOn chain =<< syncNow home
+            refused <- notPublishedOn chain =<< syncedOn chain home
             [(sent', upTo (store chains <> notTaken chain) why) | (sent', why) <- refused] `shouldBe` [(txid, store chains <> notTaken chain)]
 
       it "is not counted as sent again" $
@@ -192,14 +192,14 @@ spec = aroundAll withRegtest $
           withPaidWallet chains chain $ \home -> do
             _ <- sentPayment chains home
             feesRise chains
-            (sentAgainOn chain =<< syncNow home) `shouldReturn` 0
+            (sentAgainOn chain =<< syncedOn chain home) `shouldReturn` 0
 
       it "stays pending and sent, for the user to delete" $
         onChains $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- sentPayment chains home
             feesRise chains
-            _ <- syncNow home
+            _ <- syncedOn chain home
             pendingOf home `shouldReturn` [(txid, True, True, False)]
 
       it "gives its coin back once deleted" $
@@ -207,7 +207,7 @@ spec = aroundAll withRegtest $
           withPaidWallet chains chain $ \home -> do
             txid <- sentPayment chains home
             feesRise chains
-            _ <- syncNow home
+            _ <- syncedOn chain home
             _ <- answer home ["deletetx", txid, "--yes"] []
             spendableOf home chain `shouldReturn` 100000
 
@@ -241,7 +241,7 @@ spec = aroundAll withRegtest $
         onChains $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- forgotten chains home
-            _ <- syncNow home
+            _ <- syncedOn chain home
             txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Nothing), (TxIncoming, 100000, Just 1)]
             spendableOf home chain `shouldReturn` 100000
 

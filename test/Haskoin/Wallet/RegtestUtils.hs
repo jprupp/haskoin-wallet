@@ -105,6 +105,7 @@ module Haskoin.Wallet.RegtestUtils
     sentAgainOn,
     tokenCoinsOn,
     notSyncedOn,
+    syncedOn,
     errorOf,
 
     -- * The nodes
@@ -186,7 +187,7 @@ import System.Directory (removePathForcibly)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
 import System.FilePath (takeDirectory, (</>))
-import Test.Hspec (Expectation, pendingWith)
+import Test.Hspec (Expectation, pendingWith, shouldReturn)
 import Test.Podman (Address (..), ContainerSpec (..), Endpoint (..), Pod, PodError, PodSpec (..), Readiness (..), container, containerName, pod, podName, socketFolder, socketInside, withPod)
 import qualified Test.Podman as Podman
 import Test.Podman.Command (PodmanError, podmanStatus, podmanUsable)
@@ -1084,6 +1085,20 @@ receiveOn home chain kind = Text.pack <$> receiveWith home (["--network", networ
 -- | Sync a wallet, and its answer
 syncNow :: FilePath -> IO Response
 syncNow home = hwJson home ["sync"] []
+
+-- | 'syncNow', which the store of a chain must not have refused: after
+-- 'waitSynced', a store is healthy and in step, and stays so until
+-- something changes. A sync whose answer a test reads only for the
+-- wallet's state afterwards uses it, so that a refusal says so, rather
+-- than a pending payment missing from the history. (A store before
+-- haskoin-store 25100169 said it followed its node, after the node
+-- started again, a moment before it began the check that it owed, and
+-- 'waitSynced' could pass in that moment.)
+syncedOn :: Chain -> FilePath -> IO Response
+syncedOn chain home = do
+  answered <- syncNow home
+  notSyncedOn chain answered `shouldReturn` Nothing
+  return answered
 
 -- | Prepare a payment of a wallet on a chain, with the options of
 -- preparetx after the recipients, and its nosigHash. The chains are old

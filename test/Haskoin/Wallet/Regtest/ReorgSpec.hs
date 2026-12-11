@@ -151,7 +151,7 @@ spec = aroundAll withRegtest $
             _ <- takeOff chains chain 1
             forgetMempool chains chain
             mine chains chain 2
-            _ <- syncNow home
+            _ <- syncedOn chain home
             txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Nothing), (TxIncoming, 100000, Just 3)]
 
       it "gives its coin back when the node and the store both forgot it after its block was replaced" $
@@ -161,7 +161,7 @@ spec = aroundAll withRegtest $
             _ <- takeOff chains chain 1
             forgetMempool chains chain
             mine chains chain 2
-            _ <- syncNow home
+            _ <- syncedOn chain home
             coinsOn home chain `shouldReturn` [(100000, 3, True)]
 
       -- Nothing took its place: it was dropped
@@ -172,7 +172,7 @@ spec = aroundAll withRegtest $
             _ <- takeOff chains chain 1
             forgetMempool chains chain
             mine chains chain 2
-            _ <- syncNow home
+            _ <- syncedOn chain home
             deadOn home chain `shouldReturn` [(txid, [])]
 
       -- The rival is in block 105 of the new chain, the best one: 1
@@ -359,7 +359,7 @@ spec = aroundAll withRegtest $
             forgetMempool chains Btc
             sendRawTx chains Btc first
             mine chains Btc 2
-            _ <- syncNow home
+            _ <- syncedOn Btc home
             return (stuck, replacement)
 
       it "leaves the first payment confirmed, and its replacement dead" $

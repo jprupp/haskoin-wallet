@@ -74,7 +74,7 @@ spec = aroundAll withRegtest $ do
           stopService chains "store-btc"
           _ <- syncNow home
           startService chains Btc
-          _ <- syncNow home
+          _ <- syncedOn Btc home
           spendableOf home Btc `shouldReturn` 100000
 
   describe "sync, while the node of btcreg is down" $ do
