@@ -9,6 +9,8 @@ being on another chain, and `sync --new-chain`.
   sync reached, and its settled block, 100 below (`settledHeightBelow`).
   `chainSeen` of `Sync.hs` is the pure check, and `seenChain` asks the store
   about every height in one question (`storeBlocksAtHeights`).
+- The best block row also holds where the chain switched to one-minute
+  blocks (`chainSwitch` in `Sync.hs`): see `ticks.md`.
 - `SyncMode` replaces the flag of a full sync. `NewChain` is a full sync that
   skips the refusal. `Full` refuses as `Incremental` does.
 - A chain of 100 blocks or fewer has its first block as settled block, which

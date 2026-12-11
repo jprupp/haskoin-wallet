@@ -1032,13 +1032,13 @@ listingSpec =
         _ <- record pool (incomingTx (fakeTxHash 2) (Store.BlockRef 800002 1) (externalAddr 0) 50000)
         _ <- record pool (incomingTx (fakeTxHash 3) (Store.MemRef 1700000000) (externalAddr 0) 50000)
         listedBlocks pool `dbShouldBeE` [(Store.MemRef 1700000000, 0), (Store.BlockRef 800002 1, 1), (Store.BlockRef 800000 1, 1)]
-        lift $ updateBest btc (fakeBlockHash 0) 800002 1700000000
+        lift $ updateBest btc (fakeBlockHash 0) 800002 1700000000 Nothing
         listedBlocks pool `dbShouldBeE` [(Store.MemRef 1700000000, 0), (Store.BlockRef 800002 1, 1), (Store.BlockRef 800000 1, 3)]
         -- The best block of another network does not count
-        lift $ updateBest btcTestnet3 (fakeBlockHash 0) 900000 1700000000
+        lift $ updateBest btcTestnet3 (fakeBlockHash 0) 900000 1700000000 Nothing
         listedBlocks pool `dbShouldBeE` [(Store.MemRef 1700000000, 0), (Store.BlockRef 800002 1, 1), (Store.BlockRef 800000 1, 3)]
         -- A best block behind a transaction's block still confirms it once
-        lift $ updateBest btc (fakeBlockHash 0) 800001 1700000000
+        lift $ updateBest btc (fakeBlockHash 0) 800001 1700000000 Nothing
         listedBlocks pool `dbShouldBeE` [(Store.MemRef 1700000000, 0), (Store.BlockRef 800002 1, 1), (Store.BlockRef 800000 1, 2)]
 
     it "lists each transaction with the time the store gives it" $
@@ -1051,7 +1051,7 @@ listingSpec =
       inDatabaseE $ do
         pool <- testPool
         _ <- record pool payment
-        lift $ updateBest btc (fakeBlockHash 0) 800002 1700000000
+        lift $ updateBest btc (fakeBlockHash 0) 800002 1700000000 Nothing
         lift $ markTxInfoDead pool 800002 (fakeTxHash 1)
         (map chainOf <$> txsAfter pool Nothing Nothing) `dbShouldBeE` [ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 0 True []]
 
@@ -1713,7 +1713,7 @@ wholeHistorySpec =
           _ <- record pool payment
           _ <- record pool spend
           holding pool 9000 0
-          lift $ updateBest btc (fakeBlockHash 0) 800002 1700000000
+          lift $ updateBest btc (fakeBlockHash 0) 800002 1700000000 Nothing
           return pool
 
     it "is the transactions of the pool as txs lists them, the newest first, each with the labels of its addresses and the balance after it" $
@@ -1767,7 +1767,7 @@ historySpec =
         -- The sync records both transactions and the best block
         record pool payment `dbShouldBeE` True
         record pool spend `dbShouldBeE` True
-        lift $ updateBest btc (fakeBlockHash 0) 800002 1700000000
+        lift $ updateBest btc (fakeBlockHash 0) 800002 1700000000 Nothing
         txsAfter pool Nothing Nothing
           `dbShouldBeE` [ TxInfo spendFromRent (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty [],
                         TxInfo paymentToRent (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []

@@ -4,7 +4,10 @@ This page is part of the [manual of `hw`](README.md), under [Commands](commands.
 
 ## `hw fees`
 
-Shows the low, median and high fee rates of the latest six blocks, in satoshis
+Shows the low, median and high fee rates of about the latest hour of blocks:
+the newest blocks that hold a transaction paying a fee, six of them, or sixty
+on Bitcoin Cash once its blocks are one minute apart. Empty blocks are passed
+over, so on a quiet chain the blocks read reach further back. The rates are in satoshis
 per virtual byte. That is the unit in which the network charges fees, and the
 unit every wallet shows. In it, a byte of a signature in a witness counts as
 a quarter of a byte. The sizes that `hw` shows are in virtual bytes as well.
@@ -960,7 +963,8 @@ ones.
 The answer lists every coin that the transaction leaves in the portfolio for
 a reason that you did not choose, as `coins` shows it, then the reason: dust,
 locked by you, by a tag or by a pending transaction, not spendable yet, or
-mined with fewer than 100 confirmations. A coin with fewer confirmations than
+mined and not matured (fewer than 100 confirmations, more on Bitcoin Cash from
+May 2027). A coin with fewer confirmations than
 `--min-conf` asks for is listed too.
 
 The coins that you chose to leave are counted, not listed. A `sendall` that

@@ -654,7 +654,7 @@ fundedAt :: Config -> [Natural] -> ExceptT String (DB IO) (Pool, Tx)
 fundedAt cfg values = do
   pool <- testPool
   (accId, _) <- testNewAcc
-  lift $ updateBest btc (fakeBlockHash 0) 0 1700000000
+  lift $ updateBest btc (fakeBlockHash 0) 0 1700000000 Nothing
   mapM_ (const $ genExtAddress cfg accId "") values
   let fund = fundingWorth values
       addrs = externalAddr <$> [0 .. length values - 1]
@@ -733,7 +733,7 @@ databaseSpec =
       inDatabaseE $ do
         pool <- testPool
         (accId, _) <- testNewAcc
-        lift $ updateBest btc (fakeBlockHash 0) 0 1700000000
+        lift $ updateBest btc (fakeBlockHash 0) 0 1700000000 Nothing
         _ <- genExtAddress cfg accId ""
         _ <- refreshCoins btc accId (const seenTime) [externalAddr 0] [storeCoin (fakeTxHash 9, 0) (Just 0) (externalAddr 0) 400000]
         result <- lift $ runExceptT $ paying cfg pool Nothing 350000 NoCoinControl (NewChangeAddress Nothing)
@@ -747,7 +747,7 @@ databaseSpec =
       inDatabaseE $ do
         pool <- testPool
         (accId, _) <- testNewAcc
-        lift $ updateBest btc (fakeBlockHash 0) 0 1700000000
+        lift $ updateBest btc (fakeBlockHash 0) 0 1700000000 Nothing
         _ <- genExtAddress cfg accId ""
         let fund = fundingWorth [100000000]
         lift $ insertRawTx fund
@@ -1177,7 +1177,7 @@ fundedCash :: Config -> ExceptT String (DB IO) Pool
 fundedCash cfg = do
   portfolio <- testPortfolio
   (accId, _) <- testNewAccBch
-  lift $ updateBest bch (fakeBlockHash 0) 0 1700000000
+  lift $ updateBest bch (fakeBlockHash 0) 0 1700000000 Nothing
   _ <- genExtAddress cfg accId ""
   let fund = fundingTx 1 [(bchExternalAddr, 400000)]
   lift $ insertRawTx fund

@@ -561,7 +561,8 @@ switch makes another one active.
 
 The spendable balance is what the portfolio can spend now on that network. It
 leaves out the coins that a pending transaction, lockcoin or a tag locks, the
-coinbase coins with fewer than 100 confirmations, and the unconfirmed payments
+coinbase coins that have not matured (100 confirmations, more on Bitcoin Cash
+from May 2027, when its blocks come a minute apart), and the unconfirmed payments
 from other wallets. It counts the unconfirmed coins of the wallet's own
 transactions: its change, and what one of its portfolios pays another.
 preparetx can spend all of it, unless --min-conf asks for confirmations.

@@ -87,7 +87,7 @@ coinLineCells wording countText unit time coin =
   where
     confirmations = jsonCoinConfirmations coin
     stateAndConfirmations
-      | coinMaturing coin = styled Waiting <$> ["mined", show confirmations <> " of " <> countText coinbaseMaturity]
+      | coinMaturing coin = styled Waiting <$> ["mined", show confirmations <> " of " <> fullConfirmations (jsonCoinMaturity coin)]
       | confirmations == 0 = [coinState wording coin, styled Waiting "unconfirmed"]
       | otherwise = [coinState wording coin, text (countText confirmations)]
 

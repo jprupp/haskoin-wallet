@@ -61,6 +61,7 @@ import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind, PublicSeed (..), accountDeriv, foreignAddress, foreignDeriv, keyAddress, kindName, networkForeignKinds, seedPortfolioKeys)
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Sync.Status
+import Haskoin.Wallet.Ticks (switchHeight)
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Util
 import Numeric.Natural (Natural)
@@ -725,10 +726,12 @@ sync cfg plainStore pool mode watch = do
   refreshed <- syncCoins store pool full lookedAt
   resending <- syncPending store plainStore pool (Set.fromList $ (.txid) <$> listed)
   pruneRawTxs full refreshed resending.nowRetired
+  switch <- chainSwitch store net mode seen best
   lift $ do
-    updateBest net (headerHash best.header) best.height best.header.timestamp
+    updateBest net (headerHash best.header) best.height best.header.timestamp switch
     updateSyncedBlock pool (SyncedBlock (headerHash best.header) best.height) seen.settledNow
-  -- After the best block, which matures the coins of a coinbase
+  -- After the best block, which matures the coins of a coinbase (the
+  -- switch to one-minute blocks, stored with it, tells how many blocks)
   totals <- coinTotals pool
   return
     SyncRes
@@ -816,7 +819,8 @@ data ChainRefusal
 -- The chain is refused when its main chain does not hold the settled
 -- block of the pool. A reorganisation replaces the last few blocks of a
 -- chain, and the sync follows one. It does not reach a hundred blocks
--- down. A store without that block is far behind the wallet, as a new
+-- down, on Bitcoin Cash even when its blocks are a minute apart: the
+-- chain finalizes a block 6,000 ticks deep, a hundred of them. A store without that block is far behind the wallet, as a new
 -- store that still reads the chain, or it is on another chain, as when
 -- the configuration names another server. Following it would mark dead every
 -- payment of the wallet that it does not list, with nothing lost on the
@@ -911,6 +915,19 @@ seenChain cfg store pool mode best = do
     kept block
       | mode == Incremental = block
       | otherwise = either (const Nothing) id <$> lift (runExceptT block)
+
+-- | The height where the chain of the store switched to one-minute blocks
+-- ("Haskoin.Wallet.Ticks"), as of its best block, which the sync stores
+-- with it. The one the last sync stored stands as long as that height is
+-- at or below the settled block of this sync: no reorganisation reaches
+-- it, and the blocks that fix the height lie below it. A full sync, a sync
+-- of a new chain and a wallet that never found the switch ask the store.
+chainSwitch :: (MonadUnliftIO m) => Store -> Network -> SyncMode -> ChainSeen -> Store.BlockData -> ExceptT String (DB m) (Maybe BlockHeight)
+chainSwitch store net mode seen best = do
+  kept <- if mode == Incremental then lift (keptSwitch net) else return Nothing
+  case kept of
+    Just height | height <= seen.settledNow.syncedHeight -> return (Just height)
+    _ -> fromStore $ switchHeight net store best
 
 {- The balances -}
 

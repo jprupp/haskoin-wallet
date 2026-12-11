@@ -33,7 +33,13 @@ the time of the block before it. Each coin takes two lines:
    is a coin that the first transaction of a block pays, as the reward of
    the miner of that block. The network lets nobody spend it before it has
    100 confirmations. Until then, the line says that the coin is mined and
-   counts its confirmations, as in `mined, 99 of 100 confirmations`.
+   counts its confirmations, as in `mined, 99 of 100 confirmations`. On
+   Bitcoin Cash, the wait is 60,000 seconds of block time, which is 100
+   blocks while they are ten minutes apart and 1,000 blocks when they are
+   one minute apart, as they are from May 2027 (see
+   [one-minute blocks](#bitcoin-cash-and-its-one-minute-blocks)). A coin
+   mined just before then waits for a number of confirmations between the
+   two, and the line says which.
 2. The address that holds it, in full, with its type and its derivation path,
    such as `bip44/0/0`, then the label of the address, or `change address` when
    it is one, and the [tags](tags.md) of the
@@ -86,9 +92,9 @@ change is.
 `--tabular` shows each coin on one row of a table: the short id of the coin,
 the time of its transaction, its value with its unit, its state, its
 confirmations up to `999+`, the address that holds it with its path, the tags
-of the address, and its label. The state of a coinbase coin with fewer than
-100 confirmations is `mined, needs 100` there, beside the confirmations that
-it has.
+of the address, and its label. The state of a coinbase coin that has not
+matured is `mined, needs 100` there (or the number it needs), beside the
+confirmations that it has.
 
 `--tag TAG` lists only the coins at the addresses that have the tag. Repeat
 it for several tags: the listing then shows the coins at the addresses that
@@ -110,8 +116,8 @@ block, the address that holds it with its path and chain, the label and the
 tags of the address, and the label of the transaction. The txid has columns of
 its own, so that you can match a coin with its transaction in the file of
 [`txs`](transactions.md#hw-txs). The state is worded as `--verbose` words it, but for a
-coinbase coin with fewer than 100 confirmations, which is `mined, needs 100`
-as in the table.
+coinbase coin that has not matured, which is `mined, needs 100` (or the
+number it needs) as in the table.
 
 [`show TXID:INDEX`](addresses.md#hw-show) shows one coin, with every detail, and the
 account that holds it.
@@ -169,10 +175,13 @@ hw coins --reverse                          # the oldest coins first
 > - **A mined coin waits for 100 confirmations.** A block can still be
 >   replaced by another one, and its reward then no longer exists. The
 >   network therefore refuses every payment that spends a coinbase coin with
->   fewer than 100 confirmations, and so does `hw`. Until then, the value of
+>   fewer confirmations than that, and so does `hw`. On Bitcoin Cash it
+>   waits for more than 100 once its blocks are one minute apart
+>   ([below](#bitcoin-cash-and-its-one-minute-blocks)). Until then, the value of
 >   the coin is in the unspendable amount of [`balances`](addresses.md#hw-balances), and
->   `--json` gives the coin `"immature": true`. A payment that names it with
->   `--coin` is refused with `a mined coin needs 100 confirmations`.
+>   `--json` gives the coin `"immature": true`, and its `"maturity"` is the
+>   confirmations it needs. A payment that names it with
+>   `--coin` is refused with `a mined coin has not matured: coins shows the confirmations it needs`.
 
 ## `hw lockcoin`
 
@@ -334,3 +343,28 @@ address of the `bip44` account of Bitcoin Cash, `m/44'/145'/N'` for portfolio
 >   take tokens. `hw` shows the plain form alone, which starts with `q`. Both
 >   forms name the same script, so tokens sent to an address of `hw` arrive
 >   all the same.
+
+## Bitcoin Cash and its one-minute blocks
+
+Bitcoin Cash changes the time between its blocks from ten minutes to one
+minute, as of the first block whose median time past is 12:00 UTC on 15 May
+2027 or later ([CHIP-2025-03](https://gitlab.com/0353F40E/ebaa/-/blob/main/CHIP-2025-03.md)). From then on the chain counts what
+it counted in blocks in _ticks_, the seconds of block time between blocks:
+600 for each block of ten minutes, and 60 for each block of one minute.
+`hw` follows the rules:
+
+- A mined coin waits 60,000 ticks, which is 100 blocks of ten minutes and
+  1,000 blocks of one minute. `coins` tells how many confirmations each
+  coin needs, so a coin mined in the last blocks before the change shows a
+  number in between.
+- The lock time of a transaction that `hw` prepares counts blocks of ten
+  minutes still: it is the ticks of the best block over 600, which is the
+  height of the best block before the change.
+- `fees` reads an hour of blocks that paid fees, counted in ticks: six
+  blocks, then sixty, and a mix of the two right after the change.
+- A relative lock of a transaction in a file is shown in time, as in
+  `has been confirmed for about 7 days`: it is 600 ticks to the block,
+  before and after the change.
+
+Bitcoin and the other chains are not changed. `hw` learns where the chain changed when it syncs, and keeps it with the best
+block, so that a computer that is offline counts the same.

@@ -194,6 +194,7 @@ arbitraryJsonCoin net =
     <*> arbitraryMaybe arbitraryTxHash
     <*> arbitrary
     <*> arbitrary
+    <*> arbitraryNatural
     <*> arbitraryText
     <*> arbitraryText
     <*> arbitraryShownTags

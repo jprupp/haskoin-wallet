@@ -95,7 +95,7 @@ spec = do
         res <- syncWith paymentStore pool
         summaries pool `dbShouldBeE` [(Just (fakeTxHash 1), Store.BlockRef 800000 1, 50000)]
         coins pool `dbShouldBeE` [OutPoint (fakeTxHash 1) 0]
-        getBest btc `dbShouldBeE` Just (BestBlock (headerHash (blockAt 800002 1).header) 800002 (Just 1700000000))
+        getBest btc `dbShouldBeE` Just (BestBlock (headerHash (blockAt 800002 1).header) 800002 (Just 1700000000) Nothing)
         balances pool `dbShouldBeE` (50000, 0, 1)
         rawTransactionCount `dbShouldBeE` 1
         liftIO $ (syncResTxUpdates res, syncResCoinUpdates res) `shouldBe` (1, 1)
@@ -106,7 +106,7 @@ spec = do
         _ <- syncWith paymentStore pool
         lift $ P.update (DBBestKey "btc") [DBBestBestBlock P.=. "nonsense"]
         _ <- syncWith paymentStore pool
-        getBest btc `dbShouldBeE` Just (BestBlock (headerHash (blockAt 800002 1).header) 800002 (Just 1700000000))
+        getBest btc `dbShouldBeE` Just (BestBlock (headerHash (blockAt 800002 1).header) 800002 (Just 1700000000) Nothing)
 
     it "does nothing when nothing changed" $
       inDatabaseE $ do
@@ -269,7 +269,7 @@ spec = do
         res <- syncWith movedStore pool
         liftIO $ syncResTxUpdates res `shouldBe` 1
         summaries pool `dbShouldBeE` [(Just (fakeTxHash 1), Store.BlockRef 800001 3, 50000)]
-        getBest btc `dbShouldBeE` Just (BestBlock (headerHash (blockAt 800003 7).header) 800003 (Just 1700000000))
+        getBest btc `dbShouldBeE` Just (BestBlock (headerHash (blockAt 800003 7).header) 800003 (Just 1700000000) Nothing)
 
     it "marks a payment a reorganisation left out as dead" $
       inDatabaseE $ do
@@ -832,8 +832,27 @@ spec = do
         summaries pool `dbShouldBeE` [(Just (fakeTxHash 1), Store.BlockRef 800000 1, 50000)]
         (map jsonCoinOutpoint <$> coinsAfter pool [accId] AllCoins Nothing Nothing) `dbShouldBeE` [OutPoint (fakeTxHash 1) 0]
         balances pool `dbShouldBeE` (50000, 0, 1)
-        getBest bch `dbShouldBeE` Just (BestBlock (headerHash (blockAt 800002 1).header) 800002 (Just 1700000000))
+        getBest bch `dbShouldBeE` Just (BestBlock (headerHash (blockAt 800002 1).header) 800002 (Just 1700000000) Nothing)
         getBest btc `dbShouldBeE` Nothing
+
+    -- The blocks from 799980 on were mined after the time of the upgrade of
+    -- Bitcoin Cash, every ten minutes, those below it long before: the median
+    -- time past of block 799985 is the first to reach the time
+    it "stores with the best block of Bitcoin Cash the height where its chain switched to one-minute blocks" $
+      inDatabaseE $ do
+        (_, acc) <- testNewAccBch
+        let pool = accountPool acc
+            timeOf height = if height >= 799980 then 1810382400 + 600 * (height - 799980) else 1700000000
+            block height = blockMinedAt height 1 timeOf' 0 where timeOf' = timeOf height
+            store =
+              (toStore cashPaymentStore)
+                { storeBestBlock = return (block 800002),
+                  storeLatestBlocks = return [block height | height <- [800002, 800001 .. 799903]],
+                  storeBlocksAtHeights = \heights -> return [block height | height <- heights]
+                }
+        _ <- sync cfg store pool Incremental noQuestion
+        (fmap (.blockSwitch) <$> getBest bch) `dbShouldBeE` Just (Just 799985)
+        (fmap (.blockSwitch) <$> getBest btc) `dbShouldBeE` Nothing
 
   describe "The balances of txs when the history changes in the middle" $ do
     -- The payment of 10000 lands between the 30000 and the 20000:
@@ -1196,7 +1215,7 @@ spec = do
         _ <- syncWith (leftOutStore {fakeBest = blockAt 800001 9, fakeBlocks = [blockAt 800001 9]}) pool
         deadSummaries pool `dbShouldBeE` [Just (fakeTxHash 3)]
         syncedBlock pool `dbShouldBeE` Just (SyncedBlock (headerHash (blockAt 800001 9).header) 800001)
-        getBest btc `dbShouldBeE` Just (BestBlock (headerHash (blockAt 800001 9).header) 800001 (Just 1700000000))
+        getBest btc `dbShouldBeE` Just (BestBlock (headerHash (blockAt 800001 9).header) 800001 (Just 1700000000) Nothing)
 
     it "fetches only the transactions that moved: it cannot change what a transaction holds" $
       inDatabaseE $ do
@@ -1701,8 +1720,8 @@ spec = do
     it "keep the best block of each network, and the block the sync of each reached" $
       inDatabaseE $ do
         (test, test4) <- syncBoth
-        getBest btcTestnet3 `dbShouldBeE` Just (BestBlock (headerHash (blockAt 800002 1).header) 800002 (Just 1700000000))
-        getBest btcTest4 `dbShouldBeE` Just (BestBlock (headerHash (blockAt 800003 7).header) 800003 (Just 1700000000))
+        getBest btcTestnet3 `dbShouldBeE` Just (BestBlock (headerHash (blockAt 800002 1).header) 800002 (Just 1700000000) Nothing)
+        getBest btcTest4 `dbShouldBeE` Just (BestBlock (headerHash (blockAt 800003 7).header) 800003 (Just 1700000000) Nothing)
         syncedBlock test `dbShouldBeE` Just (SyncedBlock (headerHash (blockAt 800002 1).header) 800002)
         syncedBlock test4 `dbShouldBeE` Just (SyncedBlock (headerHash (blockAt 800003 7).header) 800003)
 

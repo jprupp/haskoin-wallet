@@ -99,6 +99,7 @@ Read a file before any work on what its line names.
 - `claude-notes/hidden-networks.md`: what a network left out of `shown-networks` does.
 - `claude-notes/mnemonic-sheets.md`: `mnemonicsheet`, PDF pages laid out by hand.
 - `claude-notes/amounts.md`: units, `--unit`, btc and bch.
+- `claude-notes/ticks.md`: Bitcoin Cash one-minute blocks, ticks, coinbase maturity, lock time.
 - `claude-notes/settings-questions.md`: first-run setup, `setconfig` questions, new config keys.
 - `claude-notes/servers.md`: the server of a network, `--host`, the health check.
 - `claude-notes/restructuring.md`: splitting or moving modules.

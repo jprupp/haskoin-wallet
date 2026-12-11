@@ -148,7 +148,7 @@ data Record = Record
     -- | The path from the origin to the key of an address or a coin, such
     -- as \/0\/5, or a whole descriptor when it does not start with a slash
     recordKeypath :: !(Maybe Text),
-    -- | The block of a transaction or a coin, once confirmed by six blocks
+    -- | The block of a transaction or a coin, once an hour deep (six blocks of ten minutes)
     recordHeight :: !(Maybe Natural),
     -- | The fee of a transaction, in satoshis
     recordFee :: !(Maybe Natural),

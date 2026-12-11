@@ -247,7 +247,7 @@ labelTx accId tid label = do
 
 -- | The best block of Bitcoin at a height
 bestAt :: BlockHeight -> ExceptT String (DB IO) ()
-bestAt height = lift $ updateBest btc (fakeBlockHash 1) height 1700000000
+bestAt height = lift $ updateBest btc (fakeBlockHash 1) height 1700000000 Nothing
 
 -- | A pending transaction of the pool of an account spending the first
 -- payment
@@ -567,7 +567,7 @@ listingSpec =
       inDatabaseE $ do
         accId <- account
         _ <- refresh accId [confirmedPayment]
-        lift $ updateBest bch (fakeBlockHash 2) 900000 1700000000
+        lift $ updateBest bch (fakeBlockHash 2) 900000 1700000000 Nothing
         listed accId Nothing Nothing `dbShouldBeE` [(firstCoin, 1, Nothing)]
 
     it "shows a coin a pending transaction spends as locked, and the others as free" $
@@ -639,6 +639,24 @@ listingSpec =
         confirmedAndImmature accId `dbShouldBeE` [(99, True)]
         bestAt 800099
         confirmedAndImmature accId `dbShouldBeE` [(100, False)]
+
+    -- The chain switched to one-minute blocks at block 800050, which the
+    -- stored best block tells: a coinbase of block 800000 waits 50 blocks
+    -- of ten minutes, 30,000 ticks, and 500 of one minute, the other
+    -- 30,000. A coinbase of block 800050 or later waits 1,000 blocks.
+    it "says a coinbase coin needs the confirmations that 60,000 ticks make when the chain switched to one-minute blocks" $
+      inDatabaseE $ do
+        accId <- account
+        lift $ insertRawTx coinbase
+        _ <- refresh accId [storeCoin (txHash coinbase, 0) (Just 800000) (externalAddr 0) 312500000]
+        let maturityAt height = do
+              lift $ updateBest btc (fakeBlockHash 1) height 1700000000 (Just 800050)
+              map (\c -> (jsonCoinConfirmations c, jsonCoinMaturity c, jsonCoinImmature c)) <$> accountCoins accId AllCoins Nothing Nothing
+        maturityAt 800548 `dbShouldBeE` [(549, 550, True)]
+        maturityAt 800549 `dbShouldBeE` [(550, 550, False)]
+        lift (updateBest btc (fakeBlockHash 1) 800549 1700000000 Nothing)
+        (map (\c -> (jsonCoinConfirmations c, jsonCoinMaturity c, jsonCoinImmature c)) <$> accountCoins accId AllCoins Nothing Nothing)
+          `dbShouldBeE` [(550, 100, False)]
 
     -- The lock is the state the coin shows, and the coin is still one
     -- that has not matured
@@ -1733,8 +1751,8 @@ rowSpec =
         refreshed <- refresh accId [confirmedPayment]
         row <- liftMaybe "The coin is not stored" $ listToMaybe (insertedCoins refreshed)
         pool <- poolOf accId
-        let rules = Spending btc (Just 800002) Map.empty Map.empty
-            shown = JsonCoin firstCoin (externalAddr 0) 50000 (Store.BlockRef 800000 0) 3 Nothing Nothing True False "" "" [] False (Just (legacyPath (Deriv :/ idx 0 :/ idx 0))) (Just seenTime)
+        let rules = Spending btc (Just 800002) Nothing Map.empty Map.empty
+            shown = JsonCoin firstCoin (externalAddr 0) 50000 (Store.BlockRef 800000 0) 3 Nothing Nothing True False 100 "" "" [] False (Just (legacyPath (Deriv :/ idx 0 :/ idx 0))) (Just seenTime)
         toJsonCoin rules pool row `dbShouldBeE` shown
         toJsonCoin rules {spendingLocks = Map.fromList [(firstCoin, LockedByTransaction)]} pool row
           `dbShouldBeE` shown {jsonCoinLock = Just LockedByTransaction, jsonCoinSpendable = False}
@@ -1778,7 +1796,7 @@ jsonSpec :: Spec
 jsonSpec =
   describe "Coins in JSON" $ do
     it "writes a confirmed and spendable coin as coins prints it, and reads it back" $ do
-      let coin = JsonCoin firstCoin (externalAddr 0) 50000 (Store.BlockRef 800000 0) 3 Nothing Nothing True False "" "" [] False (Just (legacyPath (Deriv :/ idx 0 :/ idx 0))) (Just seenTime)
+      let coin = JsonCoin firstCoin (externalAddr 0) 50000 (Store.BlockRef 800000 0) 3 Nothing Nothing True False 100 "" "" [] False (Just (legacyPath (Deriv :/ idx 0 :/ idx 0))) (Just seenTime)
           json :: String
           json =
             [r|{
@@ -1791,6 +1809,7 @@ jsonSpec =
               "lockedby": null,
               "spendable": true,
               "immature": false,
+              "maturity": 100,
               "txlabel": "",
               "addresslabel": "",
               "addresstags": [],
@@ -1803,7 +1822,7 @@ jsonSpec =
       unmarshalJSON btc (cs json) `shouldBe` Just coin
 
     it "writes a coinbase coin with 99 confirmations as immature and not spendable, and reads it back" $ do
-      let coin = JsonCoin firstCoin (externalAddr 0) 312500000 (Store.BlockRef 800000 0) 99 Nothing Nothing False True "" "" [] False (Just (legacyPath (Deriv :/ idx 0 :/ idx 0))) (Just seenTime)
+      let coin = JsonCoin firstCoin (externalAddr 0) 312500000 (Store.BlockRef 800000 0) 99 Nothing Nothing False True 100 "" "" [] False (Just (legacyPath (Deriv :/ idx 0 :/ idx 0))) (Just seenTime)
           json :: String
           json =
             [r|{
@@ -1816,6 +1835,7 @@ jsonSpec =
               "lockedby": null,
               "spendable": false,
               "immature": true,
+              "maturity": 100,
               "txlabel": "",
               "addresslabel": "",
               "addresstags": [],
@@ -1829,7 +1849,7 @@ jsonSpec =
 
     -- The pending transaction a1075db5 spends the coin
     it "writes an unconfirmed and locked coin of Bitcoin Cash with its cash address, and the pending transaction that locks it" $ do
-      let coin = JsonCoin (OutPoint (fakeTxHash 5) 1) bchExternalAddr 10000 (Store.MemRef 0) 0 (Just LockedByTransaction) (Just a1075db5First) False False "" "" [] False (Just (legacyPath (Deriv :/ idx 0 :/ idx 0))) Nothing
+      let coin = JsonCoin (OutPoint (fakeTxHash 5) 1) bchExternalAddr 10000 (Store.MemRef 0) 0 (Just LockedByTransaction) (Just a1075db5First) False False 100 "" "" [] False (Just (legacyPath (Deriv :/ idx 0 :/ idx 0))) Nothing
           json :: String
           json =
             [r|{
@@ -1842,6 +1862,7 @@ jsonSpec =
               "lockedby": "a1075db5c0ffee00000000000000000000000000000000000000000000000001",
               "spendable": false,
               "immature": false,
+              "maturity": 100,
               "txlabel": "",
               "addresslabel": "",
               "addresstags": [],
@@ -1940,8 +1961,8 @@ leftSpec =
       Json.toJSON OtherType `shouldBe` Json.String "othertype"
       Json.fromJSON (Json.String "othertype") `shouldBe` Json.Success OtherType
 
-    it "tell the user that a mined coin needs 100 confirmations, and name that reason immature in JSON" $ do
-      leftReasonText [] Nothing Immature `shouldBe` "a mined coin needs 100 confirmations"
+    it "tell the user that a mined coin has not matured, and where to see the confirmations it needs, and name that reason immature in JSON" $ do
+      leftReasonText [] Nothing Immature `shouldBe` "a mined coin has not matured: coins shows the confirmations it needs"
       Json.toJSON Immature `shouldBe` Json.String "immature"
       Json.fromJSON (Json.String "immature") `shouldBe` Json.Success Immature
 
@@ -1949,7 +1970,7 @@ leftSpec =
       leftReasons `shouldBe` [WorthLessThanFee, Locked LockedByTokens, Locked LockedByUser, Locked LockedByTag, Locked LockedByTransaction, Locked LockedByReplacement, NotSpendableYet, Immature, BelowMinConf, NotGiven, OtherType]
 
     it "are written in JSON as coins writes the coin, with why they stay, and read back" $ do
-      let left = LeftCoin (JsonCoin firstCoin (externalAddr 0) 50000 (Store.BlockRef 800000 0) 3 Nothing Nothing True False "" "" [] False (Just (legacyPath (Deriv :/ idx 0 :/ idx 0))) (Just seenTime)) WorthLessThanFee []
+      let left = LeftCoin (JsonCoin firstCoin (externalAddr 0) 50000 (Store.BlockRef 800000 0) 3 Nothing Nothing True False 100 "" "" [] False (Just (legacyPath (Deriv :/ idx 0 :/ idx 0))) (Just seenTime)) WorthLessThanFee []
           json :: String
           json =
             [r|{
@@ -1962,6 +1983,7 @@ leftSpec =
               "lockedby": null,
               "spendable": true,
               "immature": false,
+              "maturity": 100,
               "txlabel": "",
               "addresslabel": "",
               "addresstags": [],
@@ -2027,7 +2049,7 @@ chosenSpec =
     -- confirmations
     it "are refused a mined coin that has not matured, with the confirmations it needs" $
       chosenCoins [OutPoint (fakeTxHash 2) 0] [] (LockNames Map.empty Map.empty) [fifty] [(twentyLocked, Immature)]
-        `shouldBe` Left "None of the coins chosen can be spent now: 0000000000000000000000000000000000000000000000000000000000000002:0, a mined coin needs 100 confirmations"
+        `shouldBe` Left "None of the coins chosen can be spent now: 0000000000000000000000000000000000000000000000000000000000000002:0, a mined coin has not matured: coins shows the confirmations it needs"
 
     it "are refused when the addresses given hold no coins" $
       choose [] [externalAddr 5] `shouldBe` Left "The addresses chosen with --spend-from or --spend-from-tag hold no coins"

@@ -73,7 +73,7 @@ module Haskoin.Wallet.Database.Coin
     LockWords (..),
     coinStateText,
     coinMaturing,
-    coinbaseMaturity,
+    coinMaturity,
     coinOutpoint,
     coinText,
     readBlock,
@@ -188,6 +188,7 @@ import Haskoin.Wallet.Database.PendingTx (CoinHold (..), PendingTx, intercalateA
 import Haskoin.Wallet.Database.RawTx (getRawTx, lookupRawTx)
 import Haskoin.Wallet.ShortId (ShortId, shortHashText, shortIdKey)
 import Haskoin.Wallet.Database.TxInfo (coinLabel, liveSummaries, spentTxids, walletTransaction)
+import Haskoin.Wallet.Ticks (maturityConfirmations, nextMaturityConfirmations)
 import Haskoin.Wallet.Util (addressJson, jsonTime, liftMaybe, rowLimit)
 import Numeric.Natural (Natural)
 
@@ -218,6 +219,12 @@ data JsonCoin = JsonCoin
     -- confirmations is as free as a payment received with 99, and only
     -- this tells why the first one cannot be spent.
     jsonCoinImmature :: !Bool,
+    -- | The confirmations a coinbase in its block needs before it can be
+    -- spent, whether this coin comes from one or not: 100 on Bitcoin, and
+    -- on Bitcoin Cash up to one minute between blocks, which is 60,000
+    -- ticks ('Haskoin.Wallet.Ticks.maturityConfirmations'). A coin in the
+    -- mempool has the count of a coinbase in the next block.
+    jsonCoinMaturity :: !Natural,
     -- | The label of the transaction that paid it, when the coin shows it
     -- ('coinLabel'), or none
     jsonCoinTxLabel :: !Text,
@@ -290,7 +297,7 @@ coinStateText wording coin = case jsonCoinLock coin of
   Just LockedByUser -> "locked by you"
   Just LockedByTag -> "locked by tag"
   Nothing
-    | coinMaturing coin -> "mined, needs " <> show coinbaseMaturity
+    | coinMaturing coin -> "mined, needs " <> show (jsonCoinMaturity coin)
     | jsonCoinSpendable coin -> "spendable"
     | otherwise -> "not spendable yet"
   where
@@ -301,7 +308,7 @@ coinStateText wording coin = case jsonCoinLock coin of
 -- | Whether the one thing a coin waits for is its maturity: it is a
 -- coinbase coin that has not matured, and nothing locks it. Its views
 -- then say that it is mined and count its confirmations against the
--- 'coinbaseMaturity' it needs, in place of "not spendable yet", which
+-- 'jsonCoinMaturity' it needs, in place of "not spendable yet", which
 -- gave no reason for a coin that has confirmations. A coin with a lock
 -- shows its lock, as every coin shows one state.
 coinMaturing :: JsonCoin -> Bool
@@ -330,6 +337,7 @@ instance MarshalJSON Network JsonCoin where
         <*> o .:? "lockedby"
         <*> o .: "spendable"
         <*> o .: "immature"
+        <*> o .: "maturity"
         <*> o .:? "txlabel" .!= ""
         <*> o .:? "addresslabel" .!= ""
         <*> o .:? "addresstags" .!= []
@@ -350,6 +358,7 @@ jsonCoinPairs net c =
     "lockedby" .= jsonCoinLockedBy c,
     "spendable" .= jsonCoinSpendable c,
     "immature" .= jsonCoinImmature c,
+    "maturity" .= jsonCoinMaturity c,
     "txlabel" .= jsonCoinTxLabel c,
     "addresslabel" .= jsonCoinAddressLabel c,
     "addresstags" .= jsonCoinAddressTags c,
@@ -386,6 +395,7 @@ toJsonCoin rules pool row = do
         jsonCoinLockedBy = pendingTxShownHash . snd <$> holderOf rules outpoint,
         jsonCoinSpendable = spendable,
         jsonCoinImmature = immature,
+        jsonCoinMaturity = coinMaturity rules block,
         jsonCoinTxLabel = label,
         jsonCoinAddressLabel = maybe "" dBAddressLabel addrRowM,
         jsonCoinAddressTags = tags,
@@ -645,6 +655,9 @@ coinBlock accIds outpoint = do
 data Spending = Spending
   { spendingNetwork :: !Network,
     spendingBest :: !(Maybe BlockHeight),
+    -- | The height where the chain switched to one-minute blocks, as of
+    -- the best block ("Haskoin.Wallet.Ticks"): coinbases mature in ticks
+    spendingSwitch :: !(Maybe BlockHeight),
     spendingLocks :: !(Map OutPoint CoinLock),
     spendingHolds :: !(Map OutPoint (CoinHold, PendingTx))
   }
@@ -669,10 +682,17 @@ spendingOf = spendingOpening []
 -- ('tagLockedOutpoints')
 spendingOpening :: (MonadUnliftIO m) => [Tag] -> Network -> ExceptT String (DB m) Spending
 spendingOpening opened net = do
-  heightM <- bestHeight net
+  bestM <- getBest net
   holds <- pendingHolds net
   locks <- coinLocks opened net holds
-  return Spending {spendingNetwork = net, spendingBest = heightM, spendingLocks = locks, spendingHolds = holds}
+  return
+    Spending
+      { spendingNetwork = net,
+        spendingBest = (.blockHeight) <$> bestM,
+        spendingSwitch = bestM >>= (.blockSwitch),
+        spendingLocks = locks,
+        spendingHolds = holds
+      }
 
 -- | The locks of the coins of a network: the coins that hold tokens,
 -- those the pending transactions spend, those of the transactions they
@@ -723,12 +743,12 @@ canSpend rules minConf outpoint block
     confirmations = getConfirmations rules.spendingBest block
 
 -- | Whether a coin is a coinbase coin that has not matured: it has fewer
--- confirmations than 'coinbaseMaturity', and its transaction is a
+-- confirmations than 'coinMaturity', and its transaction is a
 -- coinbase. Only a coin in a block young enough is looked up: a coinbase
 -- is never unconfirmed, and most coins of a wallet are older.
 isImmature :: (MonadUnliftIO m) => Spending -> OutPoint -> Store.BlockRef -> ExceptT String (DB m) Bool
 isImmature rules outpoint block
-  | 0 < confirmations && confirmations < coinbaseMaturity = isCoinbaseTx outpoint.hash
+  | 0 < confirmations && confirmations < coinMaturity rules block = isCoinbaseTx outpoint.hash
   | otherwise = return False
   where
     confirmations = getConfirmations rules.spendingBest block
@@ -1011,11 +1031,19 @@ spendableValues rules coins = do
   spendable <- filterM (\(outpoint, _, _, block) -> canSpend rules 0 outpoint block) coins
   return [(addr, value) | (_, addr, value, _) <- spendable]
 
--- | The confirmations a coinbase needs before it can be spent: consensus
--- lets a transaction spend it in the 100th block after its own, so from
--- the mempool once it has 100
-coinbaseMaturity :: Natural
-coinbaseMaturity = 100
+-- | The confirmations a coinbase in the block of a coin needs before it can
+-- be spent: consensus lets a transaction spend it in the 100th block
+-- after its own, so from the mempool once it has 100. Bitcoin Cash counts
+-- the maturity in ticks, 60,000 of them, after its blocks become one
+-- minute apart, so a coinbase near the switch needs a count between 100
+-- and 1,000 ('Haskoin.Wallet.Ticks.maturityConfirmations'). A coin in the
+-- mempool needs what a coinbase in the next block does, which depends on
+-- the switch alone, not on a height
+-- ('Haskoin.Wallet.Ticks.nextMaturityConfirmations').
+coinMaturity :: Spending -> Store.BlockRef -> Natural
+coinMaturity rules block = case block of
+  Store.BlockRef height _ -> maturityConfirmations rules.spendingSwitch height
+  Store.MemRef _ -> nextMaturityConfirmations rules.spendingSwitch
 
 -- | Whether the transaction is a coinbase, as the raw transaction stored for
 -- its coins shows. One whose raw transaction is missing counts as an
@@ -1564,7 +1592,7 @@ leftReasonText lockingTags holderM = \case
   Locked LockedByTransaction -> holder <> " spends it"
   Locked LockedByReplacement -> holder <> " replaces the payment it comes from"
   NotSpendableYet -> "not spendable yet"
-  Immature -> "a mined coin needs " <> show coinbaseMaturity <> " confirmations"
+  Immature -> "a mined coin has not matured: coins shows the confirmations it needs"
   BelowMinConf -> "fewer confirmations than --min-conf asks for"
   NotGiven -> "not chosen with --coin, --spend-from or --spend-from-tag"
   OtherType -> "not of the type --coin-type sends"

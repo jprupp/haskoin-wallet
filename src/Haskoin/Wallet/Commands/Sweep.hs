@@ -42,12 +42,14 @@ import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
+import Haskoin.Wallet.Database.BestBlock (keptSwitch, settledDepth)
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Store
+import Haskoin.Wallet.Ticks (lockTimeValue, switchHeight)
 import Haskoin.Wallet.Tx.FeeRates (chosenRate)
 import Haskoin.Wallet.Tx.Dust (SizedCoin (coin), dustQuestion)
 import Haskoin.Wallet.Tx.LockTime (isStale, lockTimeFor)
@@ -271,9 +273,18 @@ buildSweep cfg store choice opts keySource net poolM = do
   -- coins come from: a sweep is prepared online, whatever the wallet
   -- knows of the chain. A store behind the chain gives none.
   best <- fromStore $ storeBestBlock store
+  -- The switch to one-minute blocks counts the lock time in ticks. The one
+  -- the last sync kept stands once it is settled below the best block of
+  -- the store, as in the sync (@chainSwitch@ of "Haskoin.Wallet.Sync"):
+  -- no reorganisation moves it then. Otherwise the store is asked, which
+  -- costs a search only on a chain that switched since the last sync.
+  kept <- lift (keptSwitch net)
+  switch <- case kept of
+    Just height | height + settledDepth <= best.height -> return (Just height)
+    _ -> fromStore $ switchHeight net store best
   now <- liftIO getCurrentTime
   gen <- liftIO initStdGen
-  let heightM = if isStale now (Just best.header.timestamp) then Nothing else Just best.height
+  let heightM = if isStale now (Just best.header.timestamp) then Nothing else Just (lockTimeValue switch best.height)
       (lockTime, buildGen) = lockTimeFor heightM gen
   tsd <- withLabel opts.label <$> liftEither (buildSweepSignData net unit buildGen swept sweepTo feeByte lockTime)
   return

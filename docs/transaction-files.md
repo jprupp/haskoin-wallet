@@ -188,7 +188,9 @@ with `show` on a computer that syncs the portfolio.
 
 A transaction can tell the network to wait. `hw` writes one such lock, the
 lock time: the block that the transaction waits for, which `hw` sets near the
-best block. A file that `hw` did not write, or that was changed after `hw`
+best block. On Bitcoin Cash the view calls it a `ten-minute block`, since
+from May 2027 the lock time still counts blocks of ten minutes, though the
+blocks of the chain are one minute apart. A file that `hw` did not write, or that was changed after `hw`
 wrote it, can hold two more things. The full view says both before you sign
 or send.
 
@@ -230,6 +232,12 @@ from a file        Outgoing     -0.00022260 btc  not signed, 10 sat/vB
   To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00020000 btc
   Change   : 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn  0.00027740 btc  bip44/1/0
 ```
+
+On Bitcoin Cash the line gives the time and not the count of confirmations,
+as in `has been confirmed for about 7 days`. A relative lock counts 600
+seconds of block time to the block, before and after the change to
+one-minute blocks in May 2027, so the time stays right when the count of
+blocks would not.
 
 When several inputs have a relative lock, the line gives the longest one of
 each sort. Every command that shows a transaction in full before it is sent

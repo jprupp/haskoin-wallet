@@ -4,6 +4,7 @@
 
 module Haskoin.Wallet.Tx.FeeRatesSpec where
 
+import Control.Monad (forM)
 import Control.Monad.Except (runExceptT, throwError)
 import Data.Aeson (object, toJSON, (.=))
 import Data.Time (addUTCTime)
@@ -88,20 +89,40 @@ storeSpec =
     it "come from the newest six blocks holding fees, however many empty blocks are among them" $ do
       let blocks = [withFees 800010 0] <> [withFees height (fromIntegral height - 800000) | height <- [800009, 800008 .. 800002]]
           txs = [(hashOf block, [txPaying (fromIntegral block.height) (100 * block.fee) 400]) | block <- blocks, block.fee > 0]
-      rates <- runExceptT $ recentFeeRates 2 (toStore emptyStore {fakeLatestBlocks = blocks, fakeBlockTxs = txs})
+      rates <- runExceptT $ recentFeeRates btc 2 (toStore emptyStore {fakeLatestBlocks = blocks, fakeBlockTxs = txs})
       rates `shouldBe` Right (FeeRates 5 6 9 800004 800009 seenTime)
 
+    -- An hour is 3,600 ticks: six blocks of ten minutes, sixty of one
+    -- minute. On this chain of Bitcoin Cash the switch is block 1005
+    -- (bchTimeOf), so 1006 is the first block of one minute: at it, the
+    -- hour is that block and six of ten minutes, and at 1007 two and six.
+    -- Every block pays a fee.
+    it "come from an hour of blocks counted in ticks: six, sixty once the chain switched to one-minute blocks, and seven at the first of them" $ do
+      spans <- forM [1004, 1005, 1006, 1007, 1100] $ \tip -> do
+        let blocks = [withFeesAt height (bchTimeOf height) 1 | height <- [tip, tip - 1 .. tip - 99]]
+            txs = [(hashOf block, [txPaying (fromIntegral block.height) 100 400]) | block <- blocks]
+        rates <- runExceptT $ recentFeeRates bch 2 (toStore emptyStore {fakeLatestBlocks = blocks, fakeBlockTxs = txs})
+        return ((\r -> (r.ratesFromHeight, r.ratesToHeight)) <$> rates)
+      spans `shouldBe` [Right (999, 1004), Right (1000, 1005), Right (1000, 1006), Right (1000, 1007), Right (1041, 1100)]
+
     it "fail when no recent block holds a fee" $ do
-      rates <- runExceptT $ recentFeeRates 2 (toStore emptyStore {fakeLatestBlocks = [withFees 800010 0, withFees 800009 0]})
+      rates <- runExceptT $ recentFeeRates btc 2 (toStore emptyStore {fakeLatestBlocks = [withFees 800010 0, withFees 800009 0]})
       rates `shouldBe` Left "No recent block of the store holds a transaction paying a fee: the chain is quiet, or the store is behind"
 
     it "fail as the store does when it cannot be reached" $ do
-      rates <- runExceptT $ recentFeeRates 2 (toStore emptyStore) {storeLatestBlocks = throwError "The store could not be reached"}
+      rates <- runExceptT $ recentFeeRates btc 2 (toStore emptyStore) {storeLatestBlocks = throwError "The store could not be reached"}
       rates `shouldBe` Left "The store could not be reached"
   where
     -- A block whose fees, as the store sums them, are the given satoshis
     withFees :: BlockHeight -> Word64 -> Store.BlockData
-    withFees height fees = blockMinedAt height (fromIntegral height) 1700000000 fees
+    withFees height = withFeesAt height 1700000000
+    withFeesAt :: BlockHeight -> Word32 -> Word64 -> Store.BlockData
+    withFeesAt height = blockMinedAt height (fromIntegral height)
+    -- The time of a block of a chain whose blocks come ten minutes apart
+    -- and whose block 1000 was mined at the time of the upgrade: the
+    -- median time past of block 1005 is the first to reach it
+    bchTimeOf :: BlockHeight -> Word32
+    bchTimeOf height = fromIntegral (1810382400 + 600 * (fromIntegral height - 1000 :: Integer))
     hashOf :: Store.BlockData -> BlockHash
     hashOf block = headerHash block.header
 

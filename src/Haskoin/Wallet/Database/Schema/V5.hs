@@ -407,6 +407,7 @@ DBBest
   bestBlock Text
   bestHeight Int
   bestTime Int Maybe
+  bestSwitch Int Maybe
   Primary network
   deriving Show
 

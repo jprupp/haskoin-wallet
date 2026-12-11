@@ -22,9 +22,11 @@ import qualified Data.Text as Text
 import Data.Time (UTCTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Data.List (maximumBy)
+import Data.Word (Word32)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Store
+import Haskoin.Wallet.Ticks (latestIntervals)
 import Haskoin.Wallet.Tx.Size (checkFeeRate, storeTxSize)
 import Haskoin.Wallet.Util (jsonTime, readNatural)
 import Numeric.Natural (Natural)
@@ -248,19 +250,39 @@ txRate tx = fromIntegral tx.fee % fromIntegral (max 1 (storeTxSize tx))
 
 {- Reading them from the store -}
 
--- | How many blocks the rates are read from: enough to even out the luck
--- of one block, few enough to stay recent
-blocksRead :: Int
-blocksRead = 6
+-- | How much of the chain the rates are read from, in ticks, the seconds
+-- of target time between blocks: an hour. It is enough to even out the
+-- luck of one block, and little enough to stay recent. It is six blocks
+-- while the blocks are ten minutes apart, and sixty on Bitcoin Cash after
+-- it switches to one minute ('hourOfBlocks').
+ticksRead :: Word32
+ticksRead = 3600
 
--- | The fee rates of the latest blocks of the store: the newest
--- 'blocksRead' that hold a transaction paying a fee, since an empty block
--- says nothing of the rates. Their transactions are asked the given number
--- at a time.
-recentFeeRates :: Natural -> Store -> ExceptT String IO FeeRates
-recentFeeRates atATime store = do
+-- | The newest of the blocks given, each with its target time, newest
+-- first, until those taken reach 'ticksRead': a block is taken while the
+-- target times of the newer ones taken add up to less. That is six blocks
+-- of ten minutes, sixty of one minute, and a mix of the two right after
+-- the switch (the first block of one minute and six of ten minutes), so
+-- the sample stays an hour of target time across the switch.
+hourOfBlocks :: [(Store.BlockData, Word32)] -> [Store.BlockData]
+hourOfBlocks = go 0
+  where
+    go seen ((b, interval) : rest)
+      | seen < ticksRead = b : go (seen + interval) rest
+    go _ _ = []
+
+-- | The fee rates of the latest blocks of the store: the newest blocks
+-- that hold a transaction paying a fee, an hour of them in ticks
+-- ('hourOfBlocks'), since an empty block says nothing of the rates. With
+-- empty blocks among them they reach back further than an hour, as far
+-- as the latest blocks the store gives. The target time of each block is
+-- told by the times of the same latest blocks ('latestIntervals'), so the
+-- rates cost no request but the transactions of those blocks, which are
+-- asked the given number at a time.
+recentFeeRates :: Network -> Natural -> Store -> ExceptT String IO FeeRates
+recentFeeRates net atATime store = do
   latest <- storeLatestBlocks store
-  let blocks = take blocksRead [b | b <- latest, b.fee > 0]
+  let blocks = hourOfBlocks [(b, interval) | (b, interval) <- latestIntervals net latest, b.fee > 0]
   when (null blocks) $ throwError noFeesPaid
   txs <- inParallel atATime [storeBlockTransactions store (headerHash b.header) | b <- blocks]
   maybe (throwError noFeesPaid) return (feeRatesOf (zip blocks txs))

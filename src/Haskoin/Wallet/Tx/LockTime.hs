@@ -9,7 +9,12 @@
 -- The lock time is the height of the best block the wallet knows. It keeps
 -- the transaction out of every block below that height, so a miner cannot
 -- take its fee by mining it into a fork of the chain ("fee sniping"). One
--- time in ten, the lock time is up to 99 blocks lower. The time between
+-- time in ten, the lock time is up to 99 blocks lower. After Bitcoin Cash
+-- switches to one-minute blocks (CHIP-2025-03), a lock time still counts
+-- blocks of ten minutes: it is compared with the ticks of the chain, 600 to
+-- each such block, so it is the ticks of the best block over 600
+-- ('Haskoin.Wallet.Ticks.lockTimeValue'), not its height, which would
+-- lock the transaction until long after. The time between
 -- preparing a transaction and sending it, long when it is signed offline,
 -- then does not show in the gap between its lock time and its block. A
 -- wallet behind the chain, whose best block was mined more than eight

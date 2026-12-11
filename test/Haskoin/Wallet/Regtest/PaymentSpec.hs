@@ -273,7 +273,7 @@ spec = aroundAll withRegtest $ do
             _ <- syncNow home
             [(mined, _)] <- locksOn home chain
             (errorOf =<< hwJson home ["preparetx", "--network", net, "--yes", outsideAddress chain <> ":0.0003", "--coin", mined, "--fee-rate", "10"] [])
-              `shouldReturn` Text.pack ("None of the coins chosen can be spent now: " <> mined <> ", a mined coin needs 100 confirmations")
+              `shouldReturn` Text.pack ("None of the coins chosen can be spent now: " <> mined <> ", a mined coin has not matured: coins shows the confirmations it needs")
 
       it "can be spent with 100 confirmations, and the node takes the payment" $
         onChains $ \chains ->

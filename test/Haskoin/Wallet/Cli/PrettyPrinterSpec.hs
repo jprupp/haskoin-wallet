@@ -3473,6 +3473,19 @@ verboseSpec =
       renderedLines (verboseTxDoc (activePaths WithoutWallets) btc UnitBitcoin [] Nothing Nothing waiting) !! 3
         `shouldBe` "  Warning  : The network takes this transaction only when a coin that it spends has 1000 confirmations (about 7 days). This is a relative lock, which hw never writes: the transaction was made or changed outside hw."
 
+    -- A lock of blocks is 600 seconds of block time to the block on Bitcoin
+    -- Cash, before and after its blocks are one minute apart: its line gives
+    -- the time, never a count of blocks
+    it "gives the wait for the confirmations of a coin as a time on Bitcoin Cash, whatever its blocks" $ do
+      let waiting = txOfFile spendSummary {summaryVersion = 2, summarySequences = [1000]}
+      renderedLines (verboseTxDoc (activePaths WithoutWallets) bch UnitBitcoin [] Nothing Nothing waiting) !! 3
+        `shouldBe` "  Warning  : The network takes this transaction only when a coin that it spends has been confirmed for about 7 days. This is a relative lock, which hw never writes: the transaction was made or changed outside hw."
+
+    it "calls the lock time of a transaction on Bitcoin Cash a block of ten minutes" $ do
+      let locked = txOfFile spendSummary {summaryLockTime = 800000, summarySequences = [0xfffffffe]}
+      renderedLines (verboseTxDoc (activePaths WithoutWallets) bch UnitBitcoin [] Nothing Nothing locked) !! 4
+        `shouldBe` "  Lock time: ten-minute block 800000"
+
     -- 0x0040ffff is 65535 units of 512 seconds: 33553920 seconds, 388.4 days
     it "warns of a transaction that waits for a time after a coin was confirmed" $ do
       let waiting = txOfFile spendSummary {summaryVersion = 2, summarySequences = [0x0040ffff]}
@@ -4406,7 +4419,7 @@ otherPortfolioSpec = do
 
     -- A send-all of portfolio0, the active portfolio, leaves a coinbase
     -- coin that has 99 of the 100 confirmations it needs
-    it "says under a mined coin that a transaction just prepared leaves that a mined coin needs 100 confirmations" $ do
+    it "says under a mined coin that a transaction just prepared leaves that it has not matured" $ do
       let prepared = TxInfo spendSummary (Pending (PendingStatus (fakeTxHash 7) Nothing False False Nothing [])) "" Map.empty Map.empty noTxTags Map.empty []
           left = LeftCoin coin {jsonCoinConfirmations = 99, jsonCoinSpendable = False, jsonCoinImmature = True} Immature []
       printed <- printedLines (ResponsePrepared mainPlace prepared [left] (Just mainPortfolioRef))
@@ -4415,7 +4428,7 @@ otherPortfolioSpec = do
                      "",
                      "00000000:0  time unknown           0.00050000 btc  mined, 99 of 100 confirmations",
                      "  at 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  bip44/0/0",
-                     "  a mined coin needs 100 confirmations"
+                     "  a mined coin has not matured: coins shows the confirmations it needs"
                    ]
 
   -- segwitAddressRow is bip84/0/1 of portfolio0

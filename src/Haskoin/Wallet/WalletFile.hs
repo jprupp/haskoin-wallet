@@ -226,7 +226,7 @@ import Haskoin.Wallet.WalletFile.Bip329
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
-import Haskoin.Wallet.Database.BestBlock (bestHeight, getConfirmations)
+import Haskoin.Wallet.Database.BestBlock (BestBlock (..), getBest, getConfirmations)
 import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database.Contact (addContactDated, contactAt, contactText, networkContacts, setContactLabel, tagContact)
 import Haskoin.Wallet.Database.Coin (coinOutpoint, coinRows, readBlock, setLockedByUser, userLockedCoins)
@@ -239,6 +239,7 @@ import Haskoin.Wallet.Keys.Descriptor
 import Haskoin.Wallet.Keys (AccountKind (..), accountDeriv, checkKindOnNetwork, kindName, kindOfPurpose, kindPurpose, portfolioAccounts, portfolioNetworks, sameKey, xPubIndex)
 import Haskoin.Wallet.PayeeAddress (payeeAddress)
 import Haskoin.Wallet.Tags (ShownTag (..), Tag, TagColor, colorName, readTag, readTagColor, tagText)
+import Haskoin.Wallet.Ticks (confirmationsFor)
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), isSigned, nosigHash)
 import Haskoin.Wallet.Util (addrToTextE, visibleText)
 import Numeric.Natural (Natural)
@@ -272,7 +273,9 @@ walletRecords portfolios =
 -- another.
 accountRecords :: (MonadUnliftIO m) => Portfolio -> Bool -> (DBAccountId, DBAccount) -> ExceptT String (DB m) [Record]
 accountRecords portfolio withTransactions (accId, acc) = do
-  heightM <- bestHeight net
+  bestM <- getBest net
+  let heightM = (.blockHeight) <$> bestM
+      switch = bestM >>= (.blockSwitch)
   settings <- lift tagSettings
   labelled <- lift $ labelledAddresses accId
   tagged <- lift $ accountAddressTags accId
@@ -289,7 +292,7 @@ accountRecords portfolio withTransactions (accId, acc) = do
     return . withTags settings (Map.findWithDefault [] tid tagsOf) $
       (ofAccount (record TxRecord (txHashToHex tid)))
         { recordLabel = Map.lookup tid labelOf,
-          recordHeight = settledHeight heightM . fst =<< liveM,
+          recordHeight = settledHeight heightM switch . fst =<< liveM,
           recordFee = summaryFee . snd <$> liveM,
           recordValue = summaryAmount . snd <$> liveM
         }
@@ -318,7 +321,7 @@ accountRecords portfolio withTransactions (accId, acc) = do
       (ofAccount (record OutputRecord (outpointText outpoint)))
         { recordSpendable = Just False,
           recordKeypath = keypathText . addrPath . P.entityVal <$> rowM,
-          recordHeight = settledHeight heightM block,
+          recordHeight = settledHeight heightM switch block,
           recordValue = Just (fromIntegral (dBCoinValue coin))
         }
   return $ keyRecord : addressRecords settings labelled tagged <> chainRecords <> pendingRecords <> coinRecords
@@ -489,11 +492,14 @@ recordTagSettings r = [(tag, Map.lookup tag colours, tag `elem` locks) | tag <- 
     colours = Map.fromList [(tag, color) | (word, name) <- Map.toList (fromMaybe Map.empty (recordTagColors r)), Right tag <- [readTag word], Just color <- [readTagColor (Text.toLower name)]]
     locks = rights (readTag <$> fromMaybe [] (recordTagLocks r))
 
--- | The height of a block a transaction or a coin is in, once six blocks
--- confirm it, as the BIP asks: before that, the height may still change
-settledHeight :: Maybe BlockHeight -> Store.BlockRef -> Maybe Natural
-settledHeight heightM block = case block of
-  Store.BlockRef height _ | getConfirmations heightM block >= 6 -> Just (fromIntegral height)
+-- | The height of a block a transaction or a coin is in, once it is an
+-- hour deep, as the BIP asks (six blocks of ten minutes): before that, the
+-- height may still change. On Bitcoin Cash it is 3,600 ticks, which is
+-- sixty blocks after the chain switches to one-minute blocks
+-- ('Haskoin.Wallet.Ticks.confirmationsFor'; the switch is given).
+settledHeight :: Maybe BlockHeight -> Maybe BlockHeight -> Store.BlockRef -> Maybe Natural
+settledHeight heightM switch block = case block of
+  Store.BlockRef height _ | getConfirmations heightM block >= confirmationsFor 3600 switch height -> Just (fromIntegral height)
   _ -> Nothing
 
 {- The file importwallet reads -}

@@ -237,6 +237,7 @@ library
       Haskoin.Wallet.Sync.Status
       Haskoin.Wallet.Tags
       Haskoin.Wallet.Testnet3
+      Haskoin.Wallet.Ticks
       Haskoin.Wallet.Tx.Addresses
       Haskoin.Wallet.Tx.Building
       Haskoin.Wallet.Tx.BumpFee
@@ -470,6 +471,7 @@ test-suite spec
       Haskoin.Wallet.SyncSpec
       Haskoin.Wallet.TagsSpec
       Haskoin.Wallet.TestUtils
+      Haskoin.Wallet.TicksSpec
       Haskoin.Wallet.Tx.BuildingSpec
       Haskoin.Wallet.Tx.BumpFeeSpec
       Haskoin.Wallet.Tx.ChangeSpec

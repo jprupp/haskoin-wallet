@@ -214,7 +214,9 @@ gives three amounts:
 
 The unspendable amount counts the coins locked by a pending transaction, by
 lockcoin or by a tag that locks its coins, the unconfirmed payments from
-other wallets, and the coinbase coins with fewer than 100 confirmations.
+other wallets, and the coinbase coins that have not matured: fewer than 100 confirmations,
+or on Bitcoin Cash, once its blocks are a minute apart (from May 2027), up to
+1,000.
 `coins` tells which of these applies to each coin.
 
 Until the portfolio has synced on a network, hw has asked no server what its
@@ -229,7 +231,8 @@ read what the addresses hold on the online computer.
 coins, the spendable amount, then the unspendable amount in four parts. The
 parts are the value locked by pending transactions, the value locked with
 lockcoin, the value locked by a tag, and the value not spendable yet, which
-waits for a confirmation, or for 100 of them when it is a coinbase coin.
+waits for a confirmation, or for 100 of them when it is a coinbase coin (up
+to 1,000 on Bitcoin Cash, from May 2027).
 
 --tabular shows each address on one row of a table, under a header that
 names the columns: the path, the address, the three amounts, its tags, and

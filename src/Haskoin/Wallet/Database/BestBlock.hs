@@ -10,6 +10,8 @@ module Haskoin.Wallet.Database.BestBlock
   ( BestBlock (..),
     getBest,
     bestHeight,
+    bestSwitch,
+    keptSwitch,
     updateBest,
     SyncedBlock (..),
     syncedBlock,
@@ -45,7 +47,12 @@ data BestBlock = BestBlock
     blockHeight :: !BlockHeight,
     -- | When it was mined, by its header, in seconds of Unix time. None for
     -- a block stored by an hw that kept no time, until the next sync.
-    blockTime :: !(Maybe Word32)
+    blockTime :: !(Maybe Word32),
+    -- | The height where the chain switched to one-minute blocks as of
+    -- this block, which counts the ticks of its confirmations and
+    -- lock times ("Haskoin.Wallet.Ticks"). None when the chain has not
+    -- switched, and always on a network without the upgrade.
+    blockSwitch :: !(Maybe BlockHeight)
   }
   deriving (Eq, Show)
 
@@ -60,7 +67,8 @@ getBest net = do
       hash <- hexToBlockHash (dBBestBestBlock row)
       height <- word32 (dBBestBestHeight row)
       time <- traverse word32 (dBBestBestTime row)
-      return $ BestBlock hash height time
+      switch <- traverse word32 (dBBestBestSwitch row)
+      return $ BestBlock hash height time switch
 
 -- | A height or a time, which a column holds as an integer
 word32 :: Int -> Maybe Word32
@@ -73,16 +81,33 @@ word32 stored
 bestHeight :: (MonadUnliftIO m) => Network -> ExceptT String (DB m) (Maybe BlockHeight)
 bestHeight net = fmap (.blockHeight) <$> getBest net
 
--- | Store the best block of a network, with the time its header gives, in
--- place of the one before: the sync does so once it is done
-updateBest :: (MonadUnliftIO m) => Network -> BlockHash -> BlockHeight -> Word32 -> DB m ()
-updateBest net hash height time =
+-- | Where the chain of a network switched to one-minute blocks, as of
+-- its best block: none before the first sync, and none when the chain
+-- had not switched at the last sync ('blockSwitch')
+bestSwitch :: (MonadUnliftIO m) => Network -> ExceptT String (DB m) (Maybe BlockHeight)
+bestSwitch net = (>>= (.blockSwitch)) <$> getBest net
+
+-- | The height where the chain switched, as the last sync stored it, for
+-- the sync that is about to store the best block again. A row that does
+-- not read tells nothing: the sync then asks the store, and stores the
+-- block again over it, which 'getBest' says it does.
+keptSwitch :: (MonadUnliftIO m) => Network -> DB m (Maybe BlockHeight)
+keptSwitch net = do
+  rowM <- P.get (bestKey net)
+  return $ rowM >>= dBBestBestSwitch >>= word32
+
+-- | Store the best block of a network, with the time its header gives and
+-- the height where the chain switched to one-minute blocks, in place of
+-- the one before: the sync does so once it is done
+updateBest :: (MonadUnliftIO m) => Network -> BlockHash -> BlockHeight -> Word32 -> Maybe BlockHeight -> DB m ()
+updateBest net hash height time switch =
   P.repsert (bestKey net) $
     DBBest
       { dBBestNetwork = cs net.name,
         dBBestBestBlock = blockHashToHex hash,
         dBBestBestHeight = fromIntegral height,
-        dBBestBestTime = Just (fromIntegral time)
+        dBBestBestTime = Just (fromIntegral time),
+        dBBestBestSwitch = fromIntegral <$> switch
       }
 
 -- | The row of the best block of a network, keyed by the network's name
@@ -126,9 +151,13 @@ settledBlock :: (MonadUnliftIO m) => Pool -> ExceptT String (DB m) (Maybe Synced
 settledBlock = storedBlock dBSyncedBlockSettledBlock dBSyncedBlockSettledHeight
 
 -- | How far below the block a sync reached the settled block of a pool
--- stands: a hundred blocks, the depth at which the rules of the chain
--- themselves take a block for settled, since a coinbase can be spent from
--- there.
+-- stands: a hundred blocks, deeper than a reorganisation goes on either
+-- chain. Bitcoin Cash finalizes a block that is 6,000 ticks deep
+-- (CHIP-2025-03): ten blocks of ten minutes, and a hundred of one
+-- minute, so that this depth is enough after the switch to one-minute
+-- blocks too, and no deeper than before. It counts blocks, not ticks, for
+-- that reason, and ('Haskoin.Wallet.Ticks.maturityTicks') the maturity of a coinbase is
+-- not the measure: it is ten times deeper then.
 settledDepth :: BlockHeight
 settledDepth = 100
 

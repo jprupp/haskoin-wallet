@@ -782,7 +782,7 @@ verboseTxDoc paths net unit named balanceM time info@(TxInfo summary status labe
               <> spendsField unit info
               <> [feeField unit summary]
               <> [field 9 "Balance" <> neutralAmount unit balance | Just balance <- [balanceM]]
-              <> lockTimeField summary
+              <> lockTimeField net summary
               <> section "From" Nothing True from
               <> section "To" (Just Incoming) True to
               <> section "Change" (Just Incoming) False change
@@ -839,9 +839,12 @@ warningField net info =
 -- ('longestLocks'): the network takes it only when the coins it spends
 -- are old enough, up to 65535 blocks, which is 455 days. The sentence
 -- gives the longest lock of each sort, the blocks also as a time, at the
--- ten minutes that both chains aim at, which the network does not change
--- (haskoin-core has no such field now; the network is kept for when hw reads
--- the switch of Bitcoin Cash to one-minute blocks).
+-- ten minutes that Bitcoin aims at. On Bitcoin Cash a lock counts ticks,
+-- the seconds of target time between blocks, 600 for each block it names
+-- ("Haskoin.Wallet.Ticks"): it holds before and after the chain's switch
+-- to one-minute blocks (May 2027), when a block is only 60 ticks. The
+-- sentence then gives the time, "has been confirmed for about 3 days",
+-- and no count of blocks, which the same lock would tell wrongly.
 --
 -- hw writes no such lock, so the transaction is of a file that somebody
 -- else wrote or changed, and the second sentence says so: the user who
@@ -852,7 +855,7 @@ warningField net info =
 -- A transaction that was sent has none: the server took it, so its coins
 -- were old enough. Nor has one on the chain.
 relativeLockWarning :: Network -> TxInfo -> [Doc Style]
-relativeLockWarning _net info =
+relativeLockWarning net info =
   [ flow $
       (styled Waiting <$> words ("The network takes this transaction only when a coin that it spends " <> intercalate ", and another " (ageWords <$> locks) <> "."))
         <> wordsOf "This is a relative lock, which hw never writes: the transaction was made or changed outside hw."
@@ -865,14 +868,13 @@ relativeLockWarning _net info =
     notSent = case txInfoStatus info of
       Pending status -> not (pendingOnline status)
       OnChain _ -> False
-    -- The time between blocks that a chain aims at: ten minutes on both,
-    -- as haskoin-core's target spacing was before it dropped the field.
-    -- The estimate is about, and Bitcoin Cash's one-minute blocks from May
-    -- 2027 make it ten times too long there until hw reads the height of
-    -- the switch.
-    targetSpacing = 600
+    -- A lock of blocks is 600 seconds of target time to the block
+    -- everywhere, and Bitcoin Cash keeps that count in ticks
+    inTicks = isJust net.fasterBlocksTime
     ageWords = \case
-      Confirmations count -> "has " <> fullConfirmations count <> " (" <> aboutText (count * targetSpacing) <> ")"
+      Confirmations count
+        | inTicks -> "has been confirmed for " <> aboutText (count * 600)
+        | otherwise -> "has " <> fullConfirmations count <> " (" <> aboutText (count * 600) <> ")"
       ConfirmedFor seconds -> "has been confirmed for " <> aboutText seconds
 
 -- | The warnings of a transaction in preparation that pays an address of
@@ -972,7 +974,10 @@ feeField unit summary =
       )
 
 -- | The lock time of a transaction that has one: the block it waits for,
--- which hw sets near the best block (see "Haskoin.Wallet.Tx.LockTime"). A
+-- which hw sets near the best block (see "Haskoin.Wallet.Tx.LockTime").
+-- On Bitcoin Cash, it is a block of ten minutes ("Haskoin.Wallet.Ticks"):
+-- after the chain switches to one-minute blocks, the height of the lock
+-- time is no longer the height of a block. A
 -- lock time of 500,000,000 or more is a Unix time instead, which hw never
 -- writes.
 --
@@ -980,12 +985,15 @@ feeField unit summary =
 -- ('lockTimeApplies'), and the line says so: a file to sign can name a
 -- far block and be valid at once, and the line alone would promise a
 -- wait. hw writes no such transaction.
-lockTimeField :: TxSummary -> [Doc Style]
-lockTimeField summary =
+lockTimeField :: Network -> TxSummary -> [Doc Style]
+lockTimeField net summary =
   [field 9 "Lock time" <> flow (wordsOf (kind <> show lockTime <> effect)) | lockTime /= 0]
   where
     lockTime = summaryLockTime summary
-    kind = if lockTime < 500000000 then "block " else "Unix time "
+    kind
+      | 500000000 <= lockTime = "Unix time "
+      | isJust net.fasterBlocksTime = "ten-minute block "
+      | otherwise = "block "
     effect
       | lockTimeApplies (summarySequences summary) = ""
       | otherwise = ", with no effect: every input is final"

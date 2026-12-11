@@ -57,11 +57,11 @@ spec = do
         inDatabaseFile database $ do
           createTables migrateAll
           P.insert_ $ DBVersion 5
-          P.insert_ $ DBBest "btc" bestBlockHash 800105 Nothing
+          P.insert_ $ DBBest "btc" bestBlockHash 800105 Nothing Nothing
         copy <- either fail return =<< backupDatabase database backups 5 (CopyStamp copyTime1 0 0)
         takeDirectory copy `shouldBe` backups
         inDatabaseFile copy storedVersions `shouldReturn` [(PersistInt64 5, "integer")]
-        inDatabaseFile copy (tableRows "d_b_best") `shouldReturn` [[PersistText "btc", PersistText bestBlockHash, PersistInt64 800105, PersistNull]]
+        inDatabaseFile copy (tableRows "d_b_best") `shouldReturn` [[PersistText "btc", PersistText bestBlockHash, PersistInt64 800105, PersistNull, PersistNull]]
 
     -- SQLite writes the copy next to its path, and it then takes the path
     it "leaves no other file next to it" $
@@ -102,11 +102,11 @@ spec = do
         inDatabaseFile database $ do
           createTables migrateAll
           P.insert_ $ DBVersion 5
-          P.insert_ $ DBBest "btc" bestBlockHash 800105 Nothing
+          P.insert_ $ DBBest "btc" bestBlockHash 800105 Nothing Nothing
         cmdBackup (configIn dir) (Just copy) `shouldReturn` ResponseFile copy
         inDatabaseFile copy storedVersions `shouldReturn` [(PersistInt64 5, "integer")]
         inDatabaseFile copy (tableRows "d_b_best")
-          `shouldReturn` [[PersistText "btc", PersistText bestBlockHash, PersistInt64 800105, PersistNull]]
+          `shouldReturn` [[PersistText "btc", PersistText bestBlockHash, PersistInt64 800105, PersistNull, PersistNull]]
 
     it "refuses to overwrite a file" $
       inScratchDirectory $ \dir -> do

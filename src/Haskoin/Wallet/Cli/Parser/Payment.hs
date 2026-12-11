@@ -213,6 +213,9 @@ Every view of the transaction then shows a line for each output.
 
 preparetx gives the transaction a lock time: the height of the best block the
 wallet knows. The transaction cannot be mined into a block below that height.
+On Bitcoin Cash, from May 2027, when its blocks come a minute apart, the lock
+time counts blocks of ten minutes still: it is the time of the best block over
+600 seconds, which is its height before then.
 Most wallets set the lock time this way, so the transaction looks like
 theirs. One time in ten, the lock time is up to 99 blocks lower, so that it
 does not show how long the signing took. When the best block was mined more
@@ -536,7 +539,8 @@ in the portfolio, unless --spend-from-tag names that tag.
 
 The answer lists every coin that the transaction leaves in the portfolio,
 with the reason: dust, locked by you, by a tag or by a pending transaction,
-not spendable yet, mined with fewer than 100 confirmations, not chosen with
+not spendable yet, mined and not matured (fewer than 100 confirmations, more
+on Bitcoin Cash from May 2027), not chosen with
 --coin, --spend-from or --spend-from-tag, or not of the type --coin-type
 sends.
 
@@ -618,8 +622,9 @@ feesCommand =
       summary = "Show the fee rates of recent blocks",
       details =
         [r|
-fees shows three fee rates, which it reads from the latest six blocks that
-hold fee-paying transactions:
+fees shows three fee rates, which it reads from about the latest hour of blocks
+that hold fee-paying transactions, passing over empty blocks: six blocks, and
+sixty on Bitcoin Cash once its blocks come a minute apart (from May 2027):
 
   low      a quarter of the virtual bytes in those blocks paid less
   median   half of the virtual bytes paid less

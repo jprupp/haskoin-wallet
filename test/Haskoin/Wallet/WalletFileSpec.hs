@@ -212,7 +212,7 @@ twelveStored wallet portfolio =
 paymentStored :: Pool -> BlockHeight -> DB IO ()
 paymentStored pool best = do
   _ <- repsertSummary pool (fakeTxHash 1) (Store.BlockRef 800000 1) seenTime paymentSummary
-  updateBest btc (fakeBlockHash 2) best 1700000000
+  updateBest btc (fakeBlockHash 2) best 1700000000 Nothing
 
 -- | The outpoint of the coin of the payment
 paymentCoin :: OutPoint

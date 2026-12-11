@@ -766,7 +766,9 @@ tells apart the two addresses at `/0/0`, one in each account. The second line
 gives the three amounts of the address. The unspendable amount counts the
 coins that a pending transaction, `lockcoin` or a [tag](tags.md#hw-tag) locks, the
 coins that [hold tokens](coins.md#coins-that-hold-tokens), the unconfirmed payments
-from other wallets, and the coinbase coins with fewer than 100 confirmations.
+from other wallets, and the coinbase coins that have not matured (fewer than 100 confirmations;
+more on Bitcoin Cash from May 2027, see
+[one-minute blocks](coins.md#bitcoin-cash-and-its-one-minute-blocks)).
 
 The totals repeat those of [`portfolios`](wallets-and-portfolios.md#hw-portfolios), on purpose. They
 are the same figures, beside the addresses that add up to them. Each total is

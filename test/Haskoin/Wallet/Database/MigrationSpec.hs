@@ -244,5 +244,5 @@ version5Database :: DB IO ()
 version5Database = do
   createTables migrateAll
   P.insert_ $ DBVersion 5
-  P.insert_ $ DBBest "btc" "00000000000000000002a7c4c1e48d76c5a37902165a270156b7a8d72728a054" 800105 Nothing
+  P.insert_ $ DBBest "btc" "00000000000000000002a7c4c1e48d76c5a37902165a270156b7a8d72728a054" 800105 Nothing Nothing
   commitFixture

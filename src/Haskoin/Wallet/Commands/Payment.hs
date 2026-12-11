@@ -80,6 +80,7 @@ import Haskoin.Wallet.Keys
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Tags (Tag, tagText)
+import Haskoin.Wallet.Ticks (lockTimeValue)
 import Haskoin.Wallet.Tx.Building (ChangeTo (..), CoinControl (..), PreparedPayment (..), buildTxSignData, candidateCoins)
 import Haskoin.Wallet.Tx.CoinSelection (FeePayer (..), chosenDoNotCover, coinKind, coinsDoNotCover)
 import Haskoin.Wallet.Tx.Dust (DustReport (dustCoins), SizedCoin (coin), dustQuestion, isDustCoin, spendingAmounts)
@@ -165,10 +166,11 @@ levelAboveYes level rate =
 -- It is a sentence for each line of the screen: the fact, the block that
 -- shows it, and what a sync may change. On one line they ran past the
 -- width of a terminal, with the question after them.
--- Right the height of the best block otherwise, which the lock time of a
--- new transaction is drawn from ('lockTimeFor'), or none before the first
--- sync: a wallet that never synced has no coins to spend, and no height to
--- be behind.
+-- Right the lock time of the best block otherwise, which the lock time of
+-- a new transaction is drawn from ('lockTimeFor'; 'lockTimeValue' counts
+-- it in ten-minute blocks on Bitcoin Cash after the switch to one-minute
+-- blocks), or none before the first sync: a wallet that never synced has
+-- no coins to spend, and no height to be behind.
 behindTheChain :: Network -> ExceptT String (DB IO) (Either [String] (Maybe BlockHeight))
 behindTheChain net = do
   bestM <- getBest net
@@ -178,7 +180,7 @@ behindTheChain net = do
     Just best
       | Just time <- best.blockTime,
         not (isStale now (Just time)) ->
-          Right (Just best.blockHeight)
+          Right (Just (lockTimeValue best.blockSwitch best.blockHeight))
       | Just time <- best.blockTime ->
           Left
             [ "The wallet is behind the chain.",
@@ -272,7 +274,7 @@ lockTimeHeight yes net = do
 chooseFeeRate :: Config -> Network -> Store -> Natural -> Maybe FeeRateChoice -> ExceptT String (DB IO) ChosenRate
 chooseFeeRate _ _ _ _ (Just (FeeRateOf rate)) = return (TypedRate rate)
 chooseFeeRate cfg net store lowest choice = do
-  rates <- fromStore $ withExceptT (<> ". Give a --fee-rate to go on without the rates recent blocks paid") $ recentFeeRates (configParallelRequests cfg) store
+  rates <- fromStore $ withExceptT (<> ". Give a --fee-rate to go on without the rates recent blocks paid") $ recentFeeRates net (configParallelRequests cfg) store
   case choice of
     Just (FeeLevelOf level) -> do
       let rate = rateAt level rates
@@ -295,7 +297,7 @@ cmdFees cfg netM =
   runResponse $ do
     let net = commandNetwork cfg netM
     storeOn <- liftIO $ webStores cfg
-    rates <- withExceptT goingOn $ recentFeeRates (configParallelRequests cfg) (storeOn net)
+    rates <- withExceptT goingOn $ recentFeeRates net (configParallelRequests cfg) (storeOn net)
     return $ ResponseFees net rates
   where
     -- A payment needs no rates of the store: it takes a --fee-rate
@@ -748,7 +750,7 @@ notCoveredRefusal failure coinsNamed unit payer sent held =
 --
 -- "The coins do not cover the amount and the fee" was all the user read
 -- when the portfolio held enough: a payment of somebody else that waits
--- for its block, a coinbase under a hundred blocks, coins locked by a
+-- for its block, a coinbase that has not matured, coins locked by a
 -- pending transaction, by the user or by a tag the payment did not name
 -- (the tags given are those it named). The balance said one thing and the refusal
 -- another. The sentence added gives the amount and points to coins, which

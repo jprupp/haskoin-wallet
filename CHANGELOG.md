@@ -278,6 +278,16 @@ Using `hw`:
 - **An `hw` for another computer.** `scripts/static-build.sh` builds an `hw`
   with the secp256k1, zlib and GMP libraries inside. One file is then enough
   on a computer that lacks them, such as the offline one.
+- **Bitcoin Cash with one-minute blocks.** From the first block whose median
+  time past is 12:00 UTC on 15 May 2027 or later (CHIP-2025-03), the chain
+  counts in ticks, seconds of block time, what it counted in blocks. `hw`
+  finds where the chain changed when it syncs, and keeps it with the best
+  block. A mined coin waits 60,000 ticks, 100 blocks of ten minutes or 1,000
+  blocks of one minute, and `coins` and `--json` (`"maturity"`) tell how many
+  confirmations each coin needs. The lock time of a new transaction still
+  counts blocks of ten minutes. `fees` reads about the last hour of blocks,
+  six or sixty. A relative lock in a file is shown in time. The change cannot be
+  tried on a regtest chain: Bitcoin Cash Node 29.2.0 has no setting for it.
 
 ### Changed
 
