@@ -168,6 +168,7 @@ import Data.Text.Encoding (decodeUtf8)
 import qualified Data.Text.IO as Text
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Word (Word64)
+import GHC.Clock (getMonotonicTime)
 import Haskoin (Network (..), OutPoint (..), txHashToHex)
 import Haskoin.Wallet.Cli.Response (Group (..), Response (..))
 import Haskoin.Wallet.Database.Coin (CoinLock)
@@ -643,14 +644,16 @@ podmanChecked arguments = do
 inContainer :: Regtest -> String -> [String] -> IO String
 inContainer chains name command = podmanChecked (["exec", containerName (regtestPod chains) name] <> command)
 
--- | Try the check every tenth of a second, the given number of times at
--- most, until it holds
-waitFor :: Int -> IO Bool -> IO Bool
-waitFor tries check
-  | tries <= 0 = return False
-  | otherwise = do
-      holds <- check
-      if holds then return True else threadDelay 100000 >> waitFor (tries - 1) check
+-- | Try the check until it holds, with a pause of the given microseconds
+-- after each try, for the given seconds at most: whether it held
+waitFor :: Int -> Int -> IO Bool -> IO Bool
+waitFor pause seconds check = do
+  started <- getMonotonicTime
+  let trying = do
+        holds <- check
+        late <- (> started + fromIntegral seconds) <$> getMonotonicTime
+        if holds || late then return holds else threadDelay pause >> trying
+  trying
 
 trim :: String -> String
 trim = dropWhileEnd isSpace . dropWhile isSpace
@@ -1016,7 +1019,7 @@ startNode chains chain more = do
 -- chain as one that it may hold coins of.
 nodeStarted :: Regtest -> Chain -> IO ()
 nodeStarted chains chain = do
-  up <- waitFor 900 (either (const False) (const True) <$> attempt (rpc chains chain "getblockchaininfo" []))
+  up <- waitFor 10000 90 (either (const False) (const True) <$> attempt (rpc chains chain "getblockchaininfo" []))
   unless up $ do
     said <- Podman.logs (regtestPod chains) (nodeName chain)
     ioError (userError ("The node of " <> chainName chain <> " did not start: " <> unlines (lastLines 20 said)))
@@ -1033,7 +1036,7 @@ nodeStarted chains chain = do
 -- mempool is not yet primed ('Haskoin.Wallet.Store.mempoolLoading').
 waitSynced :: Regtest -> Chain -> IO ()
 waitSynced chains chain = do
-  inStep <- waitFor 600 (null <$> behind)
+  inStep <- waitFor 10000 60 (null <$> behind)
   unless inStep $ do
     why <- behind
     ioError (userError ("The store of " <> chainName chain <> " is not in step with its node after a minute: " <> unwords why))
@@ -1106,7 +1109,7 @@ startStoreWith :: Regtest -> Chain -> Int -> Int -> IO ()
 startStoreWith chains chain blockAge txAge = do
   stopContainer chains (storeName chain)
   replace chains (storeContainer chain blockAge txAge)
-  up <- waitFor 600 (ready <$> storeJson chains chain "health")
+  up <- waitFor 100000 60 (ready <$> storeJson chains chain "health")
   unless up $ ioError (userError ("The store of " <> chainName chain <> " was not ready again within a minute"))
   where
     ready health = case field "checks" =<< health of
@@ -1117,7 +1120,7 @@ startStoreWith chains chain blockAge txAge = do
 -- of the node fails. A minute at most.
 waitForNodeLost :: Regtest -> Chain -> IO ()
 waitForNodeLost chains chain = do
-  told <- waitFor 600 $ do
+  told <- waitFor 100000 60 $ do
     health <- storeJson chains chain "health"
     return $ or [field "ok" check == Just (Json.Bool False) | Just (Json.Array checks) <- [field "checks" =<< health], check <- toList checks, field "type" check == Just (Json.String "node")]
   unless told $ ioError (userError ("The store of " <> chainName chain <> " did not say within a minute that it lost its node"))
