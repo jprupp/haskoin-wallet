@@ -86,11 +86,11 @@ data Store = Store
     -- The store lists the transaction a moment later; hw waits for that
     -- before it tells the user that the network has it ('listedSoon').
     storePublish :: Tx -> ExceptT PublishFailure IO (),
-    -- | The pause between two asks whether the store lists a transaction
-    -- it was handed, in microseconds ('listedSoon'): a second for a
-    -- haskoin-store, whose node announces a transaction it took within
-    -- about that time, and nothing for a store of the tests, which lists
-    -- a transaction at once or never.
+    -- | The longest pause between two asks whether the store lists a
+    -- transaction it was handed, in microseconds ('listedSoon'): a second
+    -- for a haskoin-store, whose node announces a transaction it took
+    -- within about that time, and nothing for a store of the tests, which
+    -- lists a transaction at once or never, and is asked once.
     storeListingPause :: Int,
     -- | Told of each failure of the store: a question it did not answer,
     -- and an answer hw refused ('refusedAnswer'). It does nothing, unless
@@ -918,45 +918,60 @@ data Listing
 -- refused, for a fee below what the nodes relay for instance, or may just
 -- be slow to come back.
 broadcast :: Store -> Tx -> ExceptT String IO Listing
-broadcast store = broadcastWith (storeListingPause store) (acceptanceWait + 1) store
+broadcast store = broadcastWith (storeListingPause store) (acceptanceWait * 1000000) store
 
--- | 'broadcast' asking the store the given number of times at most, with
--- a pause of the given microseconds between two asks ('listedWithin')
+-- | 'broadcast' with the longest pause between two asks and the whole
+-- wait, both in microseconds ('listedWithin')
 broadcastWith :: Int -> Int -> Store -> Tx -> ExceptT String IO Listing
-broadcastWith pause asks store tx = do
+broadcastWith longest wait store tx = do
   withExceptT publishFailureMessage (storePublish store tx)
-  listing <$> liftIO (runExceptT (listedWithin pause asks store [txHash tx]))
+  listing <$> liftIO (runExceptT (listedWithin longest wait store [txHash tx]))
   where
     listing (Right (_ : _)) = Listed
     listing (Right []) = NotListed notAccepted
     listing (Left failure) = NotListed (listingUnknown failure)
 
 -- | Which of the transactions handed to the store it lists, in a block or
--- in its mempool, within the time hw waits: asked at once, then at each
--- pause of the store, for 'acceptanceWait' seconds with a haskoin-store.
--- That is one ask more than the seconds it waits.
+-- in its mempool, within the time hw waits: asked at once, then again
+-- after pauses that grow to the one of the store ('listingPauses'), for
+-- 'acceptanceWait' seconds with a haskoin-store.
 --
 -- A store that took a transaction has not said that the network keeps it
 -- ('storePublish'). broadcast asks this of the transaction it sent, and
 -- sync of those it sent again.
 listedSoon :: Store -> [TxHash] -> ExceptT String IO [TxHash]
-listedSoon store = listedWithin (storeListingPause store) (acceptanceWait + 1) store
+listedSoon store = listedWithin (storeListingPause store) (acceptanceWait * 1000000) store
 
--- | Which of the transactions the store lists, asked the given number of
--- times at most. The first ask comes at once: a store that has them all
--- answers without a wait. Each later ask comes after a pause of the given
--- microseconds, and is about those still missing. Nothing pauses after
--- the last ask, and no transaction asks nothing.
+-- | Which of the transactions the store lists, asked at once and then
+-- after each pause of 'listingPauses' for the longest pause and the wait
+-- given, in microseconds. A store that has them all answers without a
+-- wait, and one that lists them a moment after it took them, as a
+-- haskoin-store does, is not kept waiting a whole second. Each later ask
+-- is about those still missing. Nothing pauses after the last ask, and no
+-- transaction asks nothing.
 listedWithin :: Int -> Int -> Store -> [TxHash] -> ExceptT String IO [TxHash]
-listedWithin pause asks store txids
-  | asks <= 0 || null txids = return []
-  | otherwise = do
-      known <- storeTransactions store txids
-      let listed = [t.txid | t <- known, t.txid `elem` txids, not t.deleted]
-          missing = filter (`notElem` listed) txids
-      if null missing || asks <= 1
-        then return listed
-        else liftIO (threadDelay pause) >> (listed <>) <$> listedWithin pause (asks - 1) store missing
+listedWithin longest wait store = asking (listingPauses longest wait)
+  where
+    asking pauses txids
+      | null txids = return []
+      | otherwise = do
+          known <- storeTransactions store txids
+          let listed = [t.txid | t <- known, t.txid `elem` txids, not t.deleted]
+              missing = filter (`notElem` listed) txids
+          case pauses of
+            pause : later | not (null missing) -> liftIO (threadDelay pause) >> (listed <>) <$> asking later missing
+            _ -> return listed
+
+-- | The pauses between the asks of 'listedWithin', in microseconds: 50 ms
+-- first, then each twice the one before, up to the longest pause given,
+-- until they add up to the wait given, which the last one ends on. None
+-- when the longest pause or the wait is nothing.
+listingPauses :: Int -> Int -> [Int]
+listingPauses longest wait = pausing (min longest 50000) 0
+  where
+    pausing next waited
+      | longest <= 0 || waited >= wait = []
+      | otherwise = let pause = min next (wait - waited) in pause : pausing (min longest (2 * next)) (waited + pause)
 
 -- | What a sending answers when the store has not listed the
 -- transaction. What the wallet keeps of the transaction is not said

@@ -1128,13 +1128,13 @@ sendingSpec =
     it "gives up after the asks it is allowed" $ do
       asks <- newIORef 0
       let tx = spendingTx [(fakeTxHash 1, 0)] [(otherAddr 0, 8000)]
-      runExceptT (broadcastWith 1000 3 (countingAsks asks (toStore emptyStore)) tx)
+      runExceptT (broadcastWith 1000 2000 (countingAsks asks (toStore emptyStore)) tx)
         `shouldReturn` Right (NotListed "The transaction was handed to the network but the store has not seen it after 10 seconds")
       readIORef asks `shouldReturn` 3
     it "sees the transaction on the first ask" $ do
       asks <- newIORef 0
       let tsd = TxSignData (spendingTx [(fakeTxHash 1, 0)] [(otherAddr 0, 8000)]) [] [] [] Nothing Nothing [] noLabel
-      runExceptT (broadcastWith 1000 3 (countingAsks asks (toStore (storeKnowing tsd))) (txSignDataTx tsd))
+      runExceptT (broadcastWith 1000 2000 (countingAsks asks (toStore (storeKnowing tsd))) (txSignDataTx tsd))
         `shouldReturn` Right Listed
       readIORef asks `shouldReturn` 1
 

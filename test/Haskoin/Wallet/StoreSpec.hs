@@ -708,36 +708,44 @@ broadcastSpec = do
         -- A store that lists the transactions given, whatever it is asked
         listing listed = (toStore emptyStore) {storeTransactions = \_ -> return listed}
     it "is listed once the store lists it" $
-      runExceptT (broadcastWith 0 1 (listing [storeTx (txHash tx) (Store.MemRef 0) [] [] 0]) tx) `shouldReturn` Right Listed
+      runExceptT (broadcastWith 0 0 (listing [storeTx (txHash tx) (Store.MemRef 0) [] [] 0]) tx) `shouldReturn` Right Listed
     -- A transaction replaced or dropped stays in the store, marked deleted
     it "is not listed while the store lists it as deleted, which is an answer and no failure" $
-      runExceptT (broadcastWith 0 1 (listing [replaced (storeTx (txHash tx) (Store.MemRef 0) [] [] 0)]) tx)
+      runExceptT (broadcastWith 0 0 (listing [replaced (storeTx (txHash tx) (Store.MemRef 0) [] [] 0)]) tx)
         `shouldReturn` Right (NotListed "The transaction was handed to the network but the store has not seen it after 10 seconds")
-    -- The pause is an hour, and the test allows a second: a pause
+    -- The pauses grow to an hour, and the test allows a second: a pause
     -- before the first ask would outlast it
     it "is listed at once when the store lists it at once, before any pause" $
-      timeout 1000000 (runExceptT (broadcastWith 3600000000 3 (listing [storeTx (txHash tx) (Store.MemRef 0) [] [] 0]) tx))
+      timeout 1000000 (runExceptT (broadcastWith 3600000000 7200000000 (listing [storeTx (txHash tx) (Store.MemRef 0) [] [] 0]) tx))
         `shouldReturn` Just (Right Listed)
-    -- The store never lists it. Three asks have two pauses between
-    -- them: 2 x 20 ms = 40 ms.
-    it "is asked for again only after a pause: three asks 20 ms apart take 40 ms at least" $ do
+    -- The store never lists it. Pauses of 20 ms at most, for 40 ms in
+    -- all, are two pauses of 20 ms.
+    it "is asked for again only after a pause: a wait of 40 ms takes 40 ms at least" $ do
       started <- getCurrentTime
-      runExceptT (broadcastWith 20000 3 (listing []) tx)
+      runExceptT (broadcastWith 20000 40000 (listing []) tx)
         `shouldReturn` Right (NotListed "The transaction was handed to the network but the store has not seen it after 10 seconds")
       ended <- getCurrentTime
       (diffUTCTime ended started >= 0.04) `shouldBe` True
     -- The store took the transaction, so the network may have it: a
     -- store that fails afterwards does not make the sending a failure
     it "is not listed, with the failure of the store, when the store fails after it took the transaction" $
-      runExceptT (broadcastWith 0 1 ((toStore emptyStore) {storeTransactions = \_ -> throwError "The store at http://store.test/ could not be reached: the connection failed"}) tx)
+      runExceptT (broadcastWith 0 0 ((toStore emptyStore) {storeTransactions = \_ -> throwError "The store at http://store.test/ could not be reached: the connection failed"}) tx)
         `shouldReturn` Right (NotListed "The transaction was handed to the network, and the store then failed before it said whether it has seen it. The store at http://store.test/ could not be reached: the connection failed")
     it "fails when the store did not take the transaction" $
-      runExceptT (broadcastWith 0 1 ((toStore emptyStore) {storePublish = \_ -> throwError (NotPublished "The store at http://store.test/ refused the transaction: The fee is too low")}) tx)
+      runExceptT (broadcastWith 0 0 ((toStore emptyStore) {storePublish = \_ -> throwError (NotPublished "The store at http://store.test/ refused the transaction: The fee is too low")}) tx)
         `shouldReturn` Left "The store at http://store.test/ refused the transaction: The fee is too low"
+
+  describe "The pauses between the asks whether the store lists a transaction" $ do
+    it "start at 50 ms and double up to a second, and add up to the ten seconds hw waits" $
+      listingPauses 1000000 10000000 `shouldBe` [50000, 100000, 200000, 400000, 800000] <> replicate 8 1000000 <> [450000]
+    it "are as long as the longest pause when that is under 50 ms" $
+      listingPauses 1000 2000 `shouldBe` [1000, 1000]
+    it "are none for a store of the tests, which has no pause" $
+      listingPauses 0 10000000 `shouldBe` []
 
   describe "Two transactions handed to a store that lists the first one alone" $ do
     let first = spendingTx [(fakeTxHash 1, 0)] [(otherAddr 0, 20000)]
         second = spendingTx [(fakeTxHash 2, 0)] [(otherAddr 0, 30000)]
         store = (toStore emptyStore) {storeTransactions = \_ -> return [storeTx (txHash first) (Store.MemRef 0) [] [] 0]}
     it "are told apart: the first is listed, and the second is not" $
-      runExceptT (listedWithin 0 2 store [txHash first, txHash second]) `shouldReturn` Right [txHash first]
+      runExceptT (listedWithin 0 0 store [txHash first, txHash second]) `shouldReturn` Right [txHash first]
