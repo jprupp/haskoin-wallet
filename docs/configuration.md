@@ -495,8 +495,8 @@ exits with an error. A command on that one network, such as `fees` or a
 payment that reads a fee rate, stops with the same sentence. For a [hidden network](wallets-and-portfolios.md#shown-and-hidden-networks),
 `sync` says nothing of them, as of any failure of its server.
 
-**What a server answers.** `hw` talks to a server in JSON. It needs a
-haskoin-store of version 2.0.0, and supports no older server.
+**What a server answers.** `hw` talks to a server in JSON. It needs
+Haskoin Store 3, and supports no older server.
 
 When the server answers with an error, `hw` shows the error and names the
 server. `hw` shows an error that it does not know with its name and its

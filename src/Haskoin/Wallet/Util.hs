@@ -32,6 +32,14 @@ import Numeric (showHex)
 import Numeric.Natural (Natural)
 import System.Random (StdGen, uniformShuffleList)
 
+{- Errors -}
+
+-- | A value that may be missing, or the error to raise in its place, in
+-- any monad that has errors. haskoin-core no longer has it, since it has
+-- no monad transformer.
+liftMaybe :: (MonadError e m) => e -> Maybe a -> m a
+liftMaybe e = maybe (throwError e) return
+
 {- JSON -}
 
 -- | A JSON document as hw writes it, to a file or to the screen: indented
@@ -178,6 +186,15 @@ liftEitherIO = liftEither <=< liftIO
 addrToTextE :: Network -> Address -> Either String Text
 addrToTextE net a =
   maybeToEither "Invalid Address in addrToTextE" (addrToText net a)
+
+-- | An address as JSON, in the text of the network. The address is one of
+-- the network, as every address hw holds is, so it has that text: one
+-- that has none is a bug, which fails here by name, where a null would
+-- put a hole in the output.
+addressJson :: Network -> Address -> JSON.Value
+addressJson net addr = case addrToJSON net addr of
+  Just value -> value
+  Nothing -> error ("addressJson: an address has no text form on " <> net.name)
 
 -- | An address as the user types it, which must be one of the network
 textToAddrE :: Network -> Text -> Either String Address

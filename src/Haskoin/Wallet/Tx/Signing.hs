@@ -229,10 +229,13 @@ spentCoins net tsd = mapM spentCoin tsd.txSignDataTx.inputs
     nth i xs = listToMaybe $ drop (fromIntegral i) xs
 
 -- | The signing parameters of a coin: its output script and value, signed
--- with SIGHASH_ALL (with the FORKID flag on Bitcoin Cash networks)
+-- with SIGHASH_ALL (with the FORKID flag on Bitcoin Cash networks). The
+-- coin holds no tokens: hw never spends one that does
+-- ('Haskoin.Wallet.CashTokens.tokensRefusal'), so the signature commits to
+-- none.
 coinSigInput :: Network -> SpentCoin -> SigInput
 coinSigInput net coin =
-  SigInput coin.script coin.value coin.outpoint (walletSigHash net) Nothing
+  SigInput coin.script coin.value Nothing coin.outpoint (walletSigHash net) Nothing
 
 -- | SIGHASH_ALL, with the FORKID flag on Bitcoin Cash networks
 walletSigHash :: Network -> SigHash
@@ -368,7 +371,9 @@ summarize net accounts tsd coins = do
           return addresses
     addressAt :: PoolPath -> Either String (Address, PoolPath)
     addressAt path = case lookup path.pathKind accounts of
-      Just accountPub -> Right (keyAddress path.pathKind (derivePubPath path.pathInAccount accountPub), path)
+      Just accountPub -> do
+        key <- derivePubPath path.pathInAccount accountPub
+        Right (keyAddress path.pathKind key, path)
       Nothing -> Left ("The path " <> cs (poolPathText path) <> " is of a " <> cs (kindName path.pathKind) <> " account, which the portfolio does not have on " <> net.name)
 
 -- | The furthest index of a chain of an account that hw pays: an output
@@ -506,7 +511,8 @@ signInputs net accountKeys myInputs tx coins =
               accountKey <-
                 maybe (Left (describeInput net i coin <> " is of a " <> cs (kindName kind) <> " account, and no key of one was given")) Right $
                   lookup kind accountKeys
-              signInput net partial i (coinSigInput net coin) (inputKey accountKey mine.myInputsPath.pathInAccount)
+              key <- inputKey accountKey mine.myInputsPath.pathInAccount
+              signInput net partial i (coinSigInput net coin) key
           | otherwise ->
               Left $ describeInput net i coin <> " is not a " <> kindCoinName kind <> " coin"
           where
@@ -514,7 +520,7 @@ signInputs net accountKeys myInputs tx coins =
         Nothing
           | not signedAlready -> Left (outsideUnsigned net i coin)
           | otherwise -> return partial
-    inputKey accountKey path = wrapSecKey True (derivePath path accountKey).key
+    inputKey accountKey path = (\derived -> wrapSecKey True derived.key) <$> derivePath path accountKey
 
 -- | Check every input of the signed transaction against the output script
 -- of its coin, and that every signature in it has the sighash the wallet
@@ -539,8 +545,8 @@ verifyInputs net tx coins = do
   where
     stacks = tx.witness <> repeat []
     -- The coins as the verifier takes them: it finds the coin of an input
-    -- by its outpoint
-    spent = [(coin.script, coin.value, coin.outpoint) | coin <- coins]
+    -- by its outpoint, and none holds tokens ('coinSigInput')
+    spent = [(coin.script, coin.value, Nothing, coin.outpoint) | coin <- coins]
 
 -- | The sighash of every signature of an input: those of its script when
 -- it is a standard one, and those of the items of its witness that are

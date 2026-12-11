@@ -106,8 +106,8 @@ import Haskoin.Store.WebCommon (HeightsParam (..), LimitParam (..), Param (..))
 import Haskoin.Wallet.Cli.Response (Response)
 import Haskoin.Wallet.Keys (portfolioNetworks)
 import Haskoin.Wallet.Store (PublishFailure (..), Store (..), checkHealth)
-import Haskoin.Wallet.TestUtils (addressScript, blockMinedAt, otherAddr)
-import Network.HTTP.Types (hContentType, status200, status400, status404, status500, status502)
+import Haskoin.Wallet.TestUtils (addressScript, blockMinedAt, otherAddr, wellReport)
+import Network.HTTP.Types (Status, hContentType, status200, status202, status400, status404, status500, status502)
 import Network.Wai (Application, pathInfo, queryString, rawPathInfo, rawQueryString, requestMethod, responseLBS, strictRequestBody)
 import Network.Wai.Handler.Warp (defaultSettings, setOnOpen, testWithApplication, testWithApplicationSettings)
 import System.Directory (createDirectoryIfMissing, doesFileExist)
@@ -1199,33 +1199,33 @@ data Refusal
 
 -- | The web API of haskoin-store, as its web client asks it, answering
 -- from a store: the paths, the parameters and the JSON of
--- haskoin-store-data. A transaction is posted in hex, as the store reads
+-- Haskoin.Store.Data of haskoin-core. A transaction is posted in hex, as the store reads
 -- it. A question it does not know is a 404. The store is the same on every
 -- network, as the coins of a key from before the fork of Bitcoin Cash are
 -- on both chains.
 --
--- A transaction that the store does not publish is answered as
--- haskoin-store answers it. One it refuses with a reason ('NotPublished')
--- is a 400 with that reason. Any other ('PublishFailed') is the 500 of a
--- store that has no node to hand the transaction to.
+-- A transaction is answered as haskoin-store 3 answers it: 202 with its
+-- id when it was published, 400 with the reason when it was refused
+-- ('NotPublished'), and the 500 of a store whose node gave no answer for
+-- any other failure ('PublishFailed').
 storeApp :: Store -> Application
 storeApp store req respond = do
   answer <- runExceptT route
   respond $ case answer of
-    Right body -> responseLBS status200 [(hContentType, "application/json")] body
+    Right (status, body) -> responseLBS status [(hContentType, "application/json")] body
     Left (Unanswered err) -> responseLBS status404 [] (BL.fromStrict (encodeUtf8 (Text.pack err)))
     Left (Unpublished (NotPublished why)) -> responseLBS status400 [(hContentType, "application/json")] (Json.encode (Store.UserError why))
     Left (Unpublished (PublishFailed _)) -> responseLBS status500 [(hContentType, "application/json")] (Json.encode Store.ServerError)
   where
-    route :: ExceptT Refusal IO BL.ByteString
-    route = withExceptT Unanswered answered `orPublished` published
+    route :: ExceptT Refusal IO (Status, BL.ByteString)
+    route = withExceptT Unanswered ((,) status200 <$> answered) `orPublished` published
     -- The transaction posted, when the request posts one
-    published :: Maybe (ExceptT Refusal IO BL.ByteString)
+    published :: Maybe (ExceptT Refusal IO (Status, BL.ByteString))
     published = case (requestMethod req, drop 1 (pathInfo req)) of
       ("POST", ["transactions"]) -> Just $ do
         tx <- withExceptT Unanswered $ postedTx . BL.toStrict =<< liftIO (strictRequestBody req)
         withExceptT Unpublished (storePublish store tx)
-        return $ Json.encode (Store.TxId (txHash tx))
+        return (status202, Json.encode (Json.object ["txid" Json..= txHash tx]))
       _ -> Nothing
     orPublished other = fromMaybe other
     answered :: ExceptT String IO BL.ByteString
@@ -1272,7 +1272,5 @@ storeApp store req respond = do
     query name = do
       found <- optionalQuery name
       maybe (throwError $ "Missing parameter " <> show name) return found
-    -- A store whose blocks, transactions and peers are all as they should
-    -- be, without a Redis cache, that reports neither its database nor
-    -- how it stands with the mempool of its nodes, and has no warning
-    healthy = Store.HealthCheck (Store.BlockHealth 0 0 7) (Store.TimeHealth 0 3600) (Store.TimeHealth 0 3600) (Store.MaxHealth 0 10000) (Store.CountHealth 8 1) net.name "fake" 1700000000 Nothing Nothing Nothing []
+    -- A store that is well, as a keeper of its fleet
+    healthy = wellReport (Text.pack net.name)

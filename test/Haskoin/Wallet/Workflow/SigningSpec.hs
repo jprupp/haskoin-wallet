@@ -782,7 +782,7 @@ foreignFileSpec =
 -- | A payment of the test wallet to another wallet, unsigned
 unsignedPayment :: TxSignData
 unsignedPayment =
-  TxSignData (spendingTx [(txHash funding, 0)] [(otherAddr 0, 40000)]) [funding] [legacyPath (Deriv :/ 0 :/ 0)] [] Nothing Nothing [] noLabel
+  TxSignData (spendingTx [(txHash funding, 0)] [(otherAddr 0, 40000)]) [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] Nothing Nothing [] noLabel
   where
     funding = fundingTx 1 [(externalAddr 0, 50000)]
 
@@ -809,10 +809,10 @@ waitsFor1000 = "Warning : The network takes this transaction only when a coin th
 -- gap of 20 looks while no change address is in use: 2260 of fee
 changeAt30 :: TxSignData
 changeAt30 =
-  TxSignData tx [payment] [legacyPath (Deriv :/ 0 :/ 0)] [legacyPath farPath] (Just 10) Nothing [] noLabel
+  TxSignData tx [payment] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath farPath] (Just 10) Nothing [] noLabel
   where
-    farPath = Deriv :/ 1 :/ 30 :: SoftPath
-    tx = spendingTx [(txHash payment, 0)] [(otherAddr 0, 20000), (keyAddress Bip44 (derivePubPath farPath testAccountPub), 27740)]
+    farPath = Deriv :/ idx 1 :/ idx 30 :: SoftPath
+    tx = spendingTx [(txHash payment, 0)] [(otherAddr 0, 20000), (keyAddress Bip44 (pubAt farPath testAccountPub), 27740)]
 
 -- | The warning of the full view of 'changeAt30' on a computer that
 -- synced the portfolio, its words on one line
@@ -1080,7 +1080,7 @@ inputFileSpec = do
         newTestPortfolio home
         let hidden = spendingTx [(txHash payment, 0)] [(addrAt27, 40000)]
             refusal = "Output 0 names a key of the account at /2/7, where it has no address: its addresses are at /0/n and /1/n"
-        psbt <- psbtOnBitcoin (TxSignData hidden [payment] [legacyPath (Deriv :/ 0 :/ 0)] [] (Just 10) Nothing [] noLabel)
+        psbt <- psbtOnBitcoin (TxSignData hidden [payment] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] (Just 10) Nothing [] noLabel)
         let naming = insertOutputDerivation keyAt27 (Derivation testFingerprint "m/44'/0'/0'/2/7")
         BS.writeFile (home </> "hidden.psbt") (encodePsbt (Psbt psbt.version psbt.unsignedTx psbt.globals psbt.inputs (naming <$> psbt.outputs)))
         review <- hw home ["show", home </> "hidden.psbt"] []
@@ -1094,11 +1094,11 @@ inputFileSpec = do
     it "refuses a file whose change lies beyond the index 1000000 of its chain, as show does, and writes no signed file" $
       withHome $ \home -> do
         newTestPortfolio home
-        let farPath = Deriv :/ 1 :/ 2000000000 :: SoftPath
-            farChange = keyAddress Bip44 (derivePubPath farPath testAccountPub)
+        let farPath = Deriv :/ idx 1 :/ idx 2000000000 :: SoftPath
+            farChange = keyAddress Bip44 (pubAt farPath testAccountPub)
             tx = spendingTx [(txHash payment, 0)] [(otherAddr 0, 20000), (farChange, 27740)]
             refusal = "The path bip44/1/2000000000 of an output is beyond the index 1000000, the furthest that hw pays along a chain of an account"
-        writeTxFile (home </> "far.psbt") (TxSignData tx [payment] [legacyPath (Deriv :/ 0 :/ 0)] [legacyPath farPath] (Just 10) Nothing [] noLabel)
+        writeTxFile (home </> "far.psbt") (TxSignData tx [payment] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath farPath] (Just 10) Nothing [] noLabel)
         review <- hw home ["show", home </> "far.psbt"] []
         review `shouldSatisfy` printed refusal
         run <- hw home ["signtx", "--input", home </> "far.psbt", "--output", home </> "signed.psbt"] seedOnce
@@ -1188,14 +1188,14 @@ inputFileSpec = do
         review <- hw home ["show", home </> "far.psbt"] []
         Text.unwords (Text.words (runOut review)) `shouldSatisfy` Text.isInfixOf recoveryMisses30
         shown <- txOf =<< answer home ["show", home </> "far.psbt"] []
-        txInfoPastGap shown `shouldBe` [PastGap (legacyPath (Deriv :/ 1 :/ 30)) Nothing 20]
+        txInfoPastGap shown `shouldBe` [PastGap (legacyPath (Deriv :/ idx 1 :/ idx 30)) Nothing 20]
 
     it "show names it for the pending transaction that importtx kept, by its id" $
       withChain paidChain $ \home _ -> do
         synced home
         writeTxFile (home </> "far.psbt") changeAt30
         imported <- txOf =<< answer home ["importtx", home </> "far.psbt"] []
-        txInfoPastGap imported `shouldBe` [PastGap (legacyPath (Deriv :/ 1 :/ 30)) Nothing 20]
+        txInfoPastGap imported `shouldBe` [PastGap (legacyPath (Deriv :/ idx 1 :/ idx 30)) Nothing 20]
         nosig <- nosigOf imported
         review <- hw home ["show", nosig] []
         Text.unwords (Text.words (runOut review)) `shouldSatisfy` Text.isInfixOf recoveryMisses30
@@ -1210,7 +1210,7 @@ inputFileSpec = do
         forM_ [1 .. 4 :: Int] $ \_ -> receiveWith home []
         setConfigKey home "gap" (Toml.Integer 3)
         prepared <- txOf =<< answer home ["preparetx", fixedTo (externalAddr 4) "0.0002", "--fee-rate", "10"] []
-        txInfoPastGap prepared `shouldBe` [PastGap (legacyPath (Deriv :/ 0 :/ 4)) (Just (Deriv :/ 0 :/ 0)) 3]
+        txInfoPastGap prepared `shouldBe` [PastGap (legacyPath (Deriv :/ idx 0 :/ idx 4)) (Just (Deriv :/ idx 0 :/ idx 0)) 3]
 
     -- The input asks for the sighash ALL, 1. Another signer left it a
     -- signature that ends with 2, NONE, under the key of another wallet.

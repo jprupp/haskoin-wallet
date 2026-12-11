@@ -31,6 +31,7 @@ import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (LocalTime (..), TimeOfDay (..), TimeZone (..), UTCTime (UTCTime), ZonedTime, fromGregorian, utcToZonedTime)
+import Data.Int (Int64)
 import Data.Word (Word32, Word64, Word8)
 import qualified Database.Persist as P
 import Database.Persist.Sql (Migration, PersistValue, Single (..), rawQuery, rawSql, runMigrationQuiet, toSqlKey)
@@ -45,7 +46,7 @@ import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database.Coin (JsonCoin (..))
 import Haskoin.Wallet.Database (DB, DBAccount (..), DBAccountId, DBAddress (..), DBPendingTx (..), DBVersion (..), DBWallet (..), DBWalletId, Pool (..), hashBytes, migrateAll, poolNetworkName)
 import Haskoin.Wallet.Keys.Entropy (Sources (..), systemEntropy)
-import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), MnemonicPass (..), PoolPath (..), PublicSeed (..), SeedSecret (..), foreignAddress, keyAddress, kindNamed, legacyPath, portfolioNetworks, seedOf, signingKey)
+import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), MnemonicPass (..), PoolPath (..), PublicSeed (..), SeedSecret (..), foreignAddress, keyAddress, kindNamed, legacyPath, pathStep, portfolioNetworks, seedOf, signingKey)
 import Haskoin.Wallet.ShortId (ShortId, readShortId)
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Sync (ScanQuestion, SyncRes (..), Watcher (Watcher))
@@ -432,11 +433,28 @@ firstAddrsOfAccounts = firstAddrsBy (seedAccountKey testSeed Bip44 btc) (Just . 
 firstAddrsOfWrappedAccounts :: Natural -> [Address]
 firstAddrsOfWrappedAccounts = firstAddrsBy (seedForeignKey testSeed Bip49 btc) (foreignAddress Bip49 btc)
 
+-- | The key a derivation gives: these tests derive from keys and paths that
+-- are valid, so a refusal is a bug of the test, and fails by its reason
+derived :: String -> Either String a -> a
+derived what = either (\reason -> error (what <> ": " <> reason)) id
+
+-- | The public key at a soft path below a public key
+pubAt :: SoftPath -> XPubKey -> XPubKey
+pubAt path = derived "pubAt" . derivePubPath path
+
+-- | The private key at a path below a private key
+prvAt :: DerivPathI t -> XPrvKey -> XPrvKey
+prvAt path = derived "prvAt" . derivePath path
+
+-- | The master key of a seed of valid length
+masterOf :: BS.ByteString -> XPrvKey
+masterOf = derived "masterOf" . makeXPrvKey
+
 -- | The address at /0/0 of each of the first accounts, as many as asked,
 -- the key of an account and the address of a key given by the functions
 firstAddrsBy :: (Natural -> Maybe XPubKey) -> (XPubKey -> Maybe Address) -> Natural -> [Address]
 firstAddrsBy keyOfAccount addressOf count =
-  [ fromMaybe (error "firstAddrsBy: no address for the key") (addressOf (derivePubPath (Deriv :/ 0 :/ 0 :: SoftPath) key))
+  [ fromMaybe (error "firstAddrsBy: no address for the key") (addressOf =<< eitherToMaybe (derivePubPath (Deriv :/ idx 0 :/ idx 0 :: SoftPath) key))
     | index <- genericTake count [0 ..],
       let key = fromMaybe (error "firstAddrsBy: no key at the index") (keyOfAccount index)
   ]
@@ -550,8 +568,8 @@ mainPortfolioView =
 -- (test/data/descriptors). The SLIP-132 key of a bip44 account is its
 -- xpub, and that of a bip84 account its zpub.
 legacyKeys, segwitKeys :: AccountKeys
-legacyKeys = AccountKeys Bip44 (Deriv :| 44 :| 0 :| 0) testAccountXPub ("pkh([bc560f95/44h/0h/0h]" <> testAccountXPub <> "/<0;1>/*)#vq597j87") (Just testAccountXPub)
-segwitKeys = AccountKeys Bip84 (Deriv :| 84 :| 0 :| 0) testSegwitAccountXPub ("wpkh([bc560f95/84h/0h/0h]" <> testSegwitAccountXPub <> "/<0;1>/*)#5nktextl") (Just testSegwitAccountZPub)
+legacyKeys = AccountKeys Bip44 (Deriv :| idx 44 :| idx 0 :| idx 0) testAccountXPub ("pkh([bc560f95/44h/0h/0h]" <> testAccountXPub <> "/<0;1>/*)#vq597j87") (Just testAccountXPub)
+segwitKeys = AccountKeys Bip84 (Deriv :| idx 84 :| idx 0 :| idx 0) testSegwitAccountXPub ("wpkh([bc560f95/84h/0h/0h]" <> testSegwitAccountXPub <> "/<0;1>/*)#5nktextl") (Just testSegwitAccountZPub)
 
 -- | The first receiving address of that account as its row holds it,
 -- labelled "Invoice 42": paid 50000 in one transaction, which it still
@@ -567,7 +585,7 @@ unusedAddressRow = DBAddress (toSqlKey 1) False 1 (externalAddrsText !! 1) "" 0 
 -- lists it: in block 800000, 3 confirmations deep, free and spendable,
 -- paid by a transaction the store saw at 'seenTime'
 spendableCoinRow :: JsonCoin
-spendableCoinRow = JsonCoin (OutPoint (fakeTxHash 1) 0) (externalAddr 0) 50000 (Store.BlockRef 800000 1) 3 Nothing Nothing True False "" "" [] False (Just (legacyPath (Deriv :/ 0 :/ 0))) (Just seenTime)
+spendableCoinRow = JsonCoin (OutPoint (fakeTxHash 1) 0) (externalAddr 0) 50000 (Store.BlockRef 800000 1) 3 Nothing Nothing True False "" "" [] False (Just (legacyPath (Deriv :/ idx 0 :/ idx 0))) (Just seenTime)
 
 -- | A coin of the store as coins lists it, at the path given: 3
 -- confirmations deep, free and spendable, without labels. Its time is
@@ -608,7 +626,7 @@ paymentSummary =
       summaryLockTime = 0,
       summaryVersion = 1,
       summarySequences = [0xffffffff],
-      summaryMyOutputs = Map.fromList [(externalAddr 0, MyOutputs 50000 (legacyPath (Deriv :/ 0 :/ 0)) "")],
+      summaryMyOutputs = Map.fromList [(externalAddr 0, MyOutputs 50000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "")],
       summaryOtherOutputs = Map.empty,
       summaryRepeatedOutputs = Map.empty,
       summaryNonStdOutputs = [],
@@ -629,11 +647,11 @@ spendSummary =
       summaryLockTime = 0,
       summaryVersion = 1,
       summarySequences = [0xffffffff],
-      summaryMyOutputs = Map.fromList [(internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ 1 :/ 0)) "")],
+      summaryMyOutputs = Map.fromList [(internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ idx 1 :/ idx 0)) "")],
       summaryOtherOutputs = Map.fromList [(otherAddr 0, 40000)],
       summaryRepeatedOutputs = Map.empty,
       summaryNonStdOutputs = [],
-      summaryMyInputs = Map.fromList [(externalAddr 0, MyInputs 50000 (legacyPath (Deriv :/ 0 :/ 0)) "" [OutPoint (fakeTxHash 1) 0])],
+      summaryMyInputs = Map.fromList [(externalAddr 0, MyInputs 50000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "" [OutPoint (fakeTxHash 1) 0])],
       summaryOtherInputs = Map.empty,
       summaryNonStdInputs = []
     }
@@ -652,7 +670,7 @@ splitSummary :: TxSummary
 splitSummary =
   paymentSummary
     { summaryAmount = 20000,
-      summaryMyOutputs = Map.fromList [(externalAddr 0, MyOutputs 20000 (legacyPath (Deriv :/ 0 :/ 0)) "")],
+      summaryMyOutputs = Map.fromList [(externalAddr 0, MyOutputs 20000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "")],
       summaryOtherOutputs = Map.fromList [(otherAddr 1, 30000)]
     }
 
@@ -685,8 +703,8 @@ salaryTag = forceRight (readTag "salary")
 
 -- | The summaries once the receiving address is labelled "Rent"
 paymentToRent, spendFromRent :: TxSummary
-paymentToRent = paymentSummary {summaryMyOutputs = Map.fromList [(externalAddr 0, MyOutputs 50000 (legacyPath (Deriv :/ 0 :/ 0)) "Rent")]}
-spendFromRent = spendSummary {summaryMyInputs = Map.fromList [(externalAddr 0, MyInputs 50000 (legacyPath (Deriv :/ 0 :/ 0)) "Rent" [OutPoint (fakeTxHash 1) 0])]}
+paymentToRent = paymentSummary {summaryMyOutputs = Map.fromList [(externalAddr 0, MyOutputs 50000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "Rent")]}
+spendFromRent = spendSummary {summaryMyInputs = Map.fromList [(externalAddr 0, MyInputs 50000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "Rent" [OutPoint (fakeTxHash 1) 0])]}
 
 -- | A transaction on the chain: its summary, the last byte of its txid,
 -- its block, its confirmations, whether it is dead, and its label
@@ -705,9 +723,9 @@ batchSummary =
     { summaryAmount = -91000,
       summaryMyInputs =
         Map.fromList
-          [ (externalAddr 0, MyInputs 50000 (legacyPath (Deriv :/ 0 :/ 0)) "" [OutPoint (fakeTxHash 1) 0]),
-            (externalAddr 1, MyInputs 30000 (legacyPath (Deriv :/ 0 :/ 1)) "" [OutPoint (fakeTxHash 3) 0]),
-            (externalAddr 2, MyInputs 20000 (legacyPath (Deriv :/ 0 :/ 2)) "" [OutPoint (fakeTxHash 4) 0])
+          [ (externalAddr 0, MyInputs 50000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "" [OutPoint (fakeTxHash 1) 0]),
+            (externalAddr 1, MyInputs 30000 (legacyPath (Deriv :/ idx 0 :/ idx 1)) "" [OutPoint (fakeTxHash 3) 0]),
+            (externalAddr 2, MyInputs 20000 (legacyPath (Deriv :/ idx 0 :/ idx 2)) "" [OutPoint (fakeTxHash 4) 0])
           ],
       summaryOtherOutputs = Map.fromList [(otherAddr 0, 60000), (otherAddr 1, 30000)]
     }
@@ -721,7 +739,7 @@ selfPaidSummary :: TxSummary
 selfPaidSummary =
   spendSummary
     { summaryAmount = -11000,
-      summaryMyOutputs = Map.fromList [(externalAddr 1, MyOutputs 30000 (legacyPath (Deriv :/ 0 :/ 1)) ""), (internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ 1 :/ 0)) "")],
+      summaryMyOutputs = Map.fromList [(externalAddr 1, MyOutputs 30000 (legacyPath (Deriv :/ idx 0 :/ idx 1)) ""), (internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ idx 1 :/ idx 0)) "")],
       summaryOtherOutputs = Map.fromList [(otherAddr 0, 10000)]
     }
 
@@ -733,7 +751,7 @@ internalSummary =
     { summaryType = TxInternal,
       summaryAmount = -1000,
       summaryOtherOutputs = Map.empty,
-      summaryMyOutputs = Map.fromList [(externalAddr 1, MyOutputs 40000 (legacyPath (Deriv :/ 0 :/ 1)) ""), (internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ 1 :/ 0)) "")]
+      summaryMyOutputs = Map.fromList [(externalAddr 1, MyOutputs 40000 (legacyPath (Deriv :/ idx 0 :/ idx 1)) ""), (internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ idx 1 :/ idx 0)) "")]
     }
 
 -- | The payment of 'spendSummary', confirmed, whose 40000 go to an address
@@ -741,7 +759,7 @@ internalSummary =
 -- "Holidays" there
 paidToPortfolio1 :: TxInfo
 paidToPortfolio1 =
-  TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty (Map.fromList [(otherAddr 0, HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ 0 :/ 4)) "Holidays")]) noTxTags Map.empty []
+  TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty (Map.fromList [(otherAddr 0, HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ idx 0 :/ idx 4)) "Holidays")]) noTxTags Map.empty []
 
 -- | The contact of the landlord: 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU, the
 -- address of another wallet that the spending of the shared story pays
@@ -776,7 +794,7 @@ spendSeenByPortfolio1 :: TxSummary
 spendSeenByPortfolio1 =
   paymentSummary
     { summaryAmount = 40000,
-      summaryMyOutputs = Map.fromList [(otherAddr 0, MyOutputs 40000 (legacyPath (Deriv :/ 0 :/ 4)) "")],
+      summaryMyOutputs = Map.fromList [(otherAddr 0, MyOutputs 40000 (legacyPath (Deriv :/ idx 0 :/ idx 4)) "")],
       summaryOtherOutputs = Map.fromList [(internalAddr 0, 9000)],
       summaryOtherInputs = Map.fromList [(externalAddr 0, 50000)]
     }
@@ -789,7 +807,7 @@ batchSeenByPortfolio1 :: TxSummary
 batchSeenByPortfolio1 =
   spendSeenByPortfolio1
     { summaryAmount = 60000,
-      summaryMyOutputs = Map.fromList [(otherAddr 0, MyOutputs 60000 (legacyPath (Deriv :/ 0 :/ 4)) "")],
+      summaryMyOutputs = Map.fromList [(otherAddr 0, MyOutputs 60000 (legacyPath (Deriv :/ idx 0 :/ idx 4)) "")],
       summaryOtherOutputs = Map.fromList [(otherAddr 1, 30000), (internalAddr 0, 9000)],
       summaryOtherInputs = Map.fromList [(externalAddr 0, 50000), (externalAddr 1, 30000), (externalAddr 2, 20000)]
     }
@@ -933,11 +951,11 @@ vectorKey net =
     KeyPath mnem pass path -> do
       seed <- mnemonicToSeed pass mnem
       parsed <- maybeToEither "Invalid path" $ parsePath (Text.unpack path)
-      return (derivePath parsed.get (makeXPrvKey seed)).key
-    KeyAccount mnem pass acc chain idx -> do
+      (.key) <$> (derivePath parsed.get =<< makeXPrvKey seed)
+    KeyAccount mnem pass acc chain index -> do
       accKey <- accountSigningKey net (AccountSpec Bip44 mnem pass acc)
-      let path = Deriv :/ fromIntegral chain :/ fromIntegral idx :: SoftPath
-      return (derivePath path accKey).key
+      let path = Deriv :/ pathStep chain :/ pathStep index :: SoftPath
+      (.key) <$> derivePath path accKey
 
 -- | An account of a BIP-39 mnemonic, derived like hw does: the account key is
 -- m/44'/coin'/account', or m/84'/coin'/account' for a bip84 account. In
@@ -1689,6 +1707,82 @@ emptyStore =
       fakeRawTransactions = []
     }
 
+{- Health reports of Haskoin Store 3 -}
+
+-- | The health report of a store that is well, on a network named by its
+-- code: the checks that a store of a fleet's keeper makes, each passing.
+-- Its node answers and sends its messages, its index is at the best header
+-- of the node, which came a minute ago, its database takes writes at full
+-- speed, and its mempool holds its node's.
+wellReport :: Text -> Store.Health
+wellReport net = storeReport net nodeWell blocksWell databaseWell mempoolWell fleetWell
+
+-- | The health report of a store whose five checks are as given, with the
+-- check of its service in front, in the order a store makes them
+storeReport :: Text -> Store.NodeHealth -> Store.BlocksHealth -> Store.DatabaseHealth -> Store.MempoolHealth -> Store.FleetHealth -> Store.Health
+storeReport net node blocks database mempool fleet =
+  Store.healthOf
+    [ Store.serviceCheck (Store.ServiceHealth "3.0.0" net 1700000000),
+      Store.nodeCheck node,
+      Store.blocksCheck blocks,
+      Store.databaseCheck database,
+      Store.mempoolCheck mempool,
+      Store.fleetCheck fleet
+    ]
+
+-- | The node answers its RPC, its messages arrive, it has the chain of the
+-- network, and the store follows it
+nodeWell :: Store.NodeHealth
+nodeWell = Store.NodeHealth True True True Nothing Nothing False
+
+-- | The index at the best header, at height 800000, which is a minute old,
+-- where 3 blocks of lag and 4 hours are allowed
+blocksWell :: Store.BlocksHealth
+blocksWell = Store.BlocksHealth (Just 800000) 800000 3 60 14400
+
+-- | Writes at full speed, with 11.8 GB of files and nothing else in hand
+databaseWell :: Store.DatabaseHealth
+databaseWell =
+  Store.DatabaseHealth (Just Store.WritesFlowing) (Just 0) (Just 0) (Just 0) (Just 0) (Just 0) (Just 11840220544) (Just 11208732114) (Just 0)
+
+-- | The shared mempool holds the node's, has held it once, and nothing is
+-- on its way
+mempoolWell :: Store.MempoolHealth
+mempoolWell = Store.MempoolHealth True True False 0 0 0 10000 60 1800
+
+-- | The keeper of its fleet, with a mempool that is not filling again, and
+-- a node that agrees with the fleet
+fleetWell :: Store.FleetHealth
+fleetWell = Store.FleetHealth False True False False
+
+-- | The check of the node of a store, with its RPC and its messages as
+-- given, which a test makes fail
+nodeWith :: Bool -> Bool -> Store.NodeHealth
+nodeWith rpc zmq = Store.NodeHealth rpc zmq True Nothing Nothing False
+
+-- | The blocks of a store whose best header is at the given height and
+-- the given seconds old, with its index at 800000
+blocksWith :: BlockHeight -> Int64 -> Store.BlocksHealth
+blocksWith headers age = Store.BlocksHealth (Just headers) 800000 3 age 14400
+
+-- | The database of a store in the given state of its writes
+databaseWith :: Store.DatabaseWrites -> Store.DatabaseHealth
+databaseWith writes = Store.DatabaseHealth (Just writes) (Just 0) (Just 0) (Just 0) (Just 0) (Just 0) (Just 11840220544) (Just 11208732114) (Just 0)
+
+-- | The mempool of a store: synced, primed, dirty, the transactions known,
+-- held and waiting, and the seconds since the latest news
+mempoolWith :: Bool -> Bool -> Bool -> Word32 -> Word32 -> Word32 -> Int64 -> Store.MempoolHealth
+mempoolWith synced primed dirty known held waiting age = Store.MempoolHealth synced primed dirty known held waiting 10000 age 1800
+
+-- | The fleet of a store that keeps it: its mempool filling again, and its
+-- node in conflict with the fleet's
+fleetWith :: Bool -> Bool -> Store.FleetHealth
+fleetWith rebuilding conflict = Store.FleetHealth rebuilding True conflict False
+
+-- | The answer of a store to its health check, as it goes over the wire
+healthAnswer :: Store.Health -> Text
+healthAnswer = cs . encode
+
 -- | The store, failing its health check: it is there, and down
 unhealthy :: Store -> Store
 unhealthy store = store {storeHealth = throwError (Unhealthy "The store is down")}
@@ -1944,7 +2038,7 @@ secp256k1Order = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364
 toBytes32 :: Integer -> BS.ByteString
 toBytes32 i = BS.replicate (32 - BS.length bs) 0 <> bs
   where
-    bs = integerToBS i
+    bs = integerToBS (fromInteger i)
 
 {- A backup in shares -}
 

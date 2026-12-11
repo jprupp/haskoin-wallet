@@ -14,37 +14,41 @@
 module Haskoin.Wallet.StoreSpec (spec) where
 
 import Control.Monad (forM_)
-import Control.Exception (ErrorCall (..), throwIO, toException)
 import Control.Monad.Except (ExceptT, catchError, runExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
-import qualified Data.ByteString as BS
 import Data.Default (def)
 import Data.Either (isLeft)
-import Data.IORef (atomicModifyIORef', modifyIORef, newIORef, readIORef)
+import Data.IORef (modifyIORef, newIORef, readIORef)
 import Data.List (isPrefixOf)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
+import qualified Data.Text as Text
 import Data.Time (diffUTCTime, getCurrentTime)
-import Data.Word (Word64)
-import GHC.IO.Exception (IOErrorType (ResourceVanished), IOException (IOError))
+import Haskoin.Store.Api.Client (StoreFailure)
+import Haskoin.Store.Api.Errors (ApiError (..))
 import qualified Haskoin.Store.Data as Store
 import Haskoin (Network, bch, bchRegTest, btc, btcRegTest, btcTest4, txHash, txHashToHex)
 import Haskoin.Wallet.HwTestUtils (withServerAnswering, withServerCountingConnections, withServerNotingRequests, withServerRefusing)
 import Haskoin.Wallet.Store
-import Haskoin.Wallet.TestUtils (emptyStore, fakeTxHash, otherAddr, replaced, segwitAddr, spendingTx, storeTx, storesAt, toStore, typedTxid, unhealthy, unreachableHost, withoutServer)
+import Haskoin.Wallet.TestUtils (blocksWell, blocksWith, databaseWell, databaseWith, emptyStore, fakeTxHash, fleetWell, fleetWith, healthAnswer, mempoolWell, mempoolWith, nodeWell, nodeWith, otherAddr, storeReport, replaced, segwitAddr, spendingTx, storeTx, storesAt, toStore, typedTxid, unhealthy, unreachableHost, wellReport, withoutServer)
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
-import Network.HTTP.Client (HttpException (..), HttpExceptionContent (..), defaultRequest)
-import Network.TLS (AlertDescription (..), TLSError (..), TLSException (..))
+import Network.HTTP.Types.Status (status200, status500)
 import System.Timeout (timeout)
+import qualified Warpy.Error as Warpy
 import Test.Hspec
 import Text.RawString.QQ (r)
 
--- | A call of the web client to the store at http://store.test/
-called :: ExceptT Store.Except IO [Word64] -> IO (Either String [Word64])
-called = runExceptT . webCall "http://store.test/"
+-- | A failure of the client of Haskoin Store, at http://store.test/, as
+-- the message of hw
+called :: StoreFailure -> String
+called = callFailureMessage "http://store.test/" . callFailure "http://store.test/"
 
--- | A call that fails as the web client fails on a request it could not
--- complete
+-- | The text warpy gives for a failure of a call, after the system or
+-- the HTTP library
+resetByPeer, refusedByHost :: Text
+resetByPeer = "InternalException Network.Socket.recvBuf: resource vanished (Connection reset by peer)"
+refusedByHost = "Network.Socket.connect: <socket: 12>: does not exist (Connection refused)"
+
 -- | The store of a run of hw: 'checkedOnce', over stores that count the
 -- times their health is asked
 checkedOnceSpec :: Spec
@@ -101,15 +105,10 @@ checkedOnceSpec =
   where
     up = toStore emptyStore
 
-failingWith :: HttpExceptionContent -> ExceptT Store.Except IO [Word64]
-failingWith content = liftIO $ throwIO (HttpExceptionRequest defaultRequest content)
-
 spec :: Spec
 spec = do
   callSpec
   urlSpec
-  answeredErrorSpec
-  errorBodySpec
   reachedSpec
   answerSpec
   unwritableSpec
@@ -123,132 +122,96 @@ spec = do
 
 callSpec :: Spec
 callSpec =
-  describe "A call of the web client" $ do
-    it "gives the answer of the store" $
-      called (return [5, 7]) `shouldReturn` Right [5, 7]
-
-    it "fails with the error the store answered, naming the store" $
-      called (throwError Store.ServerError)
-        `shouldReturn` Left "The store at http://store.test/ answered with an error: ServerError"
+  describe "A failure of a call to the store" $ do
+    it "is the error the store answered, naming the store" $
+      called (Warpy.Refused status500 (ApiExcept Store.ServerError))
+        `shouldBe` "The store at http://store.test/ answered with an error: ServerError"
 
     -- The error page of a proxy in front of a store that is down: it is
-    -- not the JSON of an error of haskoin-store, and it came with the
-    -- status 502, Bad Gateway
-    it "fails with the HTTP status of an error it could not read" $
-      called (liftIO (throwIO (ErrorUnreadable 500)))
-        `shouldReturn` Left "The store at http://store.test/ answered with an error hw could not read: HTTP 500"
+    -- not the JSON of an error of haskoin-store
+    it "gives the HTTP status of an error it could not read" $
+      called (Warpy.Unexpected status500 "<html>")
+        `shouldBe` "The store at http://store.test/ answered with an error hw could not read: HTTP 500"
 
     -- 502, 503 and 504 are what a proxy answers for a server that is
     -- down, overloaded or too slow. The user is not at fault, and can
     -- only wait.
     it "says that the server is down or too busy, and to try again later, for the statuses 502, 503 and 504" $
       forM_ [502, 503, 504] $ \status ->
-        called (liftIO (throwIO (ErrorUnreadable status)))
-          `shouldReturn` Left ("The store at http://store.test/ answered with an error hw could not read: HTTP " <> show status <> ". The server behind this address is down or too busy: try again later.")
+        called (Warpy.Unexpected (toEnum status) "<html>")
+          `shouldBe` ("The store at http://store.test/ answered with an error hw could not read: HTTP " <> show status <> ". The server behind this address is down or too busy: try again later.")
 
     it "says that the server limits the requests, and to wait, for the status 429" $
-      called (liftIO (throwIO (ErrorUnreadable 429)))
-        `shouldReturn` Left "The store at http://store.test/ answered with an error hw could not read: HTTP 429. The server limits the number of requests: wait, then try again."
+      called (Warpy.Unexpected (toEnum 429) "")
+        `shouldBe` "The store at http://store.test/ answered with an error hw could not read: HTTP 429. The server limits the number of requests: wait, then try again."
 
-    it "fails when the connection to the store fails" $
-      called (failingWith (ConnectionFailure (toException (userError "Connection refused"))))
-        `shouldReturn` Left "The store at http://store.test/ could not be reached: the connection failed"
+    it "is an answer hw could not read when it is not the JSON of what was asked" $
+      called (Warpy.Undecodable status200 "expected an object")
+        `shouldBe` "The store at http://store.test/ gave an answer hw could not read: expected an object"
 
-    it "fails when the connection to the store times out" $
-      called (failingWith ConnectionTimeout)
-        `shouldReturn` Left "The store at http://store.test/ could not be reached: the connection timed out"
+    it "says that the connection to the store failed" $
+      called (Warpy.Unreachable refusedByHost)
+        `shouldBe` "The store at http://store.test/ could not be reached: the connection failed"
 
-    it "fails when the store does not answer in time" $
-      called (failingWith ResponseTimeout)
-        `shouldReturn` Left "The store at http://store.test/ could not be reached: it did not answer in time"
+    it "says when the connection to the store took too long" $
+      called (Warpy.Unreachable "the connection took longer than the bound on the call")
+        `shouldBe` "The store at http://store.test/ could not be reached: the connection timed out"
 
-    -- What the system says of a connection that the other side reset
-    it "fails when the connection to the store is lost, with what the system says of it" $
-      called (failingWith (InternalException (toException (IOError Nothing ResourceVanished "Network.Socket.recvBuf" "Connection reset by peer" Nothing Nothing))))
-        `shouldReturn` Left "The store at http://store.test/ could not be reached: the connection was lost (Connection reset by peer)"
+    it "says when the store does not answer in time" $
+      called (Warpy.Unanswered "ResponseTimeout")
+        `shouldBe` "The store at http://store.test/ could not be reached: it did not answer in time"
 
-    it "fails when the store closes the connection without an answer" $
-      called (failingWith NoResponseDataReceived)
-        `shouldReturn` Left "The store at http://store.test/ could not be reached: it closed the connection without an answer"
+    it "says when the connection to the store is lost, with what the system says of it" $
+      called (Warpy.Unanswered resetByPeer)
+        `shouldBe` "The store at http://store.test/ could not be reached: the connection was lost (Connection reset by peer)"
 
-    it "fails when the address of the store is not valid" $
-      called (liftIO (throwIO (InvalidUrlException "store.test/btc/health" "Invalid URL")))
-        `shouldReturn` Left "The store at http://store.test/ could not be reached: the address store.test/btc/health is not valid: Invalid URL"
+    it "says when the store closes the connection without an answer" $
+      called (Warpy.Unanswered "NoResponseDataReceived")
+        `shouldBe` "The store at http://store.test/ could not be reached: it closed the connection without an answer"
 
--- | The error in an answer of the store, which is JSON
-answeredErrorSpec :: Spec
-answeredErrorSpec =
-  describe "The error in an answer of the store" $ do
-    it "is read from the JSON of its body" $
-      answeredError [r|{"error":"not-found-or-invalid-arg","message":"Item not found"}|]
-        `shouldBe` Just Store.ThingNotFound
+    it "names where a store sent hw, which follows no redirect" $
+      called (Warpy.Redirected (toEnum 301) "https://store.test/")
+        `shouldBe` "The store at http://store.test/ sent hw to https://store.test/ (HTTP 301). hw follows no redirect: if the store is there, give that address in the configuration"
 
-    it "keeps the reason the store gives" $
-      answeredError [r|{"error":"user-error","message":"Failed to parse request body"}|]
-        `shouldBe` Just (Store.UserError "Failed to parse request body")
+    it "says when the address of the store is not valid" $
+      callFailureMessage "store.test" (askFailure "store.test" (Left "no scheme"))
+        `shouldBe` "The store at store.test could not be reached: the address store.test is not valid: no scheme"
 
-    it "is none for the error page of a proxy in front of a store that is down" $
-      answeredError "<html><body><h1>502 Bad Gateway</h1></body></html>"
-        `shouldBe` Nothing
-
-    -- What the public server answered for a network whose store was down.
-    -- A newer haskoin-store can name an error hw does not know, too.
-    it "keeps the name of an error that haskoin-store does not have" $
-      answeredError [r|{"error":"Bad Gateway"}|]
-        `shouldBe` Just (Store.StringError "Bad Gateway")
-
--- | The body of an answer that is an error. It comes in pieces, as the
--- connection delivers them, and the error can be cut between two of them.
-errorBodySpec :: Spec
-errorBodySpec =
-  describe "The body of an error of the store" $ do
-    -- The pieces are given one at a time, then no bytes, as the HTTP
-    -- library gives the body of an answer
-    it "is read whole when it comes in two pieces" $ do
-      left <- newIORef ["{\"error\":\"server-", "error\",\"message\":\"Server error\"}"]
-      let nextPiece = atomicModifyIORef' left (\pieces -> (drop 1 pieces, mconcat (take 1 pieces)))
-      (answeredError <$> errorBody nextPiece) `shouldReturn` Just Store.ServerError
-
-    -- Every piece is 1024 bytes of the letter x, and 64 of them make
-    -- 64 KiB: 64 × 1024 = 65536
-    it "is read no further than 64 KiB when it has no end" $ do
-      body <- errorBody (return (BS.replicate 1024 120))
-      BS.length body `shouldBe` 65536
+    it "is a store hw could not reach for an address that names no server" $
+      withServerAnswering "[]" $ \_ _ -> do
+        storeOn <- uncheckedWebStores (storesAt "store.test")
+        failed <- runExceptT (storeBestBlock (storeOn btc))
+        failed `shouldSatisfy` either (isPrefixOf "The store at store.test could not be reached: the address store.test is not valid: ") (const False)
 
 -- | The failures of a call, told apart by whether the host was reached.
 -- The health check needs to know: a host that could not be reached would
 -- fail the same way for every network.
 reachedSpec :: Spec
 reachedSpec =
-  describe "A call of the web client, for a health check" $ do
+  describe "A failure of a call to the store, for a health check" $ do
     it "tells that the host could not be reached when the connection fails" $
-      runExceptT (webCallApart "http://store.test/" (failingWith (ConnectionFailure (toException (userError "Connection refused")))))
-        `shouldReturn` Left (HostUnreached "the connection failed")
-
-    it "tells that the host could not be reached when the connection times out" $
-      runExceptT (webCallApart "http://store.test/" (failingWith ConnectionTimeout))
-        `shouldReturn` Left (HostUnreached "the connection timed out")
+      callFailure "http://store.test/" (Warpy.Unreachable refusedByHost)
+        `shouldBe` HostUnreached "the connection failed"
 
     -- What hw gets from a store that speaks plain HTTP, at a host given
     -- as https://
     it "tells that the host could not be reached when the TLS handshake fails, and that an address in https:// of a server in plain HTTP fails so" $
-      runExceptT (webCallApart "https://store.test/" (failingWith (InternalException (toException (HandshakeFailed (Error_Protocol "record exceeding maximum size" RecordOverflow))))))
-        `shouldReturn` Left (HostUnreached "its TLS handshake failed (record exceeding maximum size). A server that takes plain HTTP fails this way when its address starts with https://")
+      callFailure "https://store.test/" (Warpy.Unreachable "HandshakeFailed (Error_Protocol \"record exceeding maximum size\" RecordOverflow)")
+        `shouldBe` HostUnreached "its TLS handshake failed (HandshakeFailed (Error_Protocol \"record exceeding maximum size\" RecordOverflow)). A server that takes plain HTTP fails this way when its address starts with https://"
 
     it "names the store and its address in the message of a host it could not reach" $
-      callFailureMessage "https://store.test/" (HostUnreached "the connection timed out")
-        `shouldBe` "The store at https://store.test/ could not be reached: the connection timed out"
+      callFailureMessage "https://store.test/" (HostUnreached "the connection failed")
+        `shouldBe` "The store at https://store.test/ could not be reached: the connection failed"
 
     -- The request was sent, and a proxy can send the path of each network
     -- to a store of its own
     it "tells that the host was reached when the store does not answer in time" $
-      runExceptT (webCallApart "http://store.test/" (failingWith ResponseTimeout))
-        `shouldReturn` Left (CallFailed "The store at http://store.test/ could not be reached: it did not answer in time")
+      callFailure "http://store.test/" (Warpy.Unanswered "ResponseTimeout")
+        `shouldBe` CallFailed "The store at http://store.test/ could not be reached: it did not answer in time"
 
-    -- http-client wraps more than the failures of TLS this way
-    it "does not take any other failure inside the web client for a host it could not reach" $
-      runExceptT (webCallApart "http://store.test/" (failingWith (InternalException (toException (ErrorCall "boom")))))
-        `shouldReturn` Left (CallFailed "The store at http://store.test/ could not be reached: InternalException boom")
+    it "tells that the host was reached when the store answered an error" $
+      callFailure "http://store.test/" (Warpy.Refused status500 (ApiExcept Store.ServerError))
+        `shouldBe` CallFailed "The store at http://store.test/ answered with an error: ServerError"
 
 -- | The answers of the store, which hw reads from JSON: haskoin-store
 -- answers in JSON alone.
@@ -319,14 +282,15 @@ connectionsSpec =
   describe "The connections of a run of hw to the web store" $
     -- The server answers that it knows none of the transactions asked.
     -- Two questions go to the store of Bitcoin, and one to that of
-    -- Bitcoin Cash, at the same host.
-    it "carry every request of the run over the one connection the first request opened" $
+    -- Bitcoin Cash, at the same host. Each network has a client of its
+    -- own, with its own connections.
+    it "carry every request of the run to a network over the one connection its first request opened" $
       withServerCountingConnections "[]" $ \url opened -> do
         storeOn <- uncheckedWebStores (storesAt (cs url))
         _ <- runExceptT (storeRawTransactions (storeOn btc) [fakeTxHash 1])
         _ <- runExceptT (storeRawTransactions (storeOn btc) [fakeTxHash 2])
         _ <- runExceptT (storeRawTransactions (storeOn bch) [fakeTxHash 3])
-        opened `shouldReturn` 1
+        opened `shouldReturn` 2
 
 -- | A worker is a thread that asks the store one question at a time. With
 -- a worker for each request allowed, and not for each question, a large
@@ -352,18 +316,24 @@ urlSpec =
   describe "The web address of the store" $ do
     -- A haskoin-store serves its network at the root of its address
     it "puts the question right after the address of the store, with no name of a network" $
-      resourceUrl "http://localhost:3000" "/block/best"
-        `shouldBe` "http://localhost:3000/block/best"
-
-    it "adds no second slash after an address that ends with one" $
-      resourceUrl "http://localhost:3000/" "/block/best"
-        `shouldBe` "http://localhost:3000/block/best"
+      withServerNotingRequests "[]" $ \url asked -> do
+        storeOn <- uncheckedWebStores (storesAt (cs url))
+        _ <- runExceptT (storeRawTransactions (storeOn btc) [fakeTxHash 1])
+        asked `shouldReturn` ["/transactions/raw?txids=" <> txHashToHex (fakeTxHash 1)]
 
     -- The public server has each store under the name of its network,
     -- which is then a part of the address of the store
     it "keeps the path of the address in front of the question" $
-      resourceUrl "https://api.haskoin.com/btc/" "/block/best"
-        `shouldBe` "https://api.haskoin.com/btc/block/best"
+      withServerNotingRequests "[]" $ \url asked -> do
+        storeOn <- uncheckedWebStores (storesAt (cs url <> "btc/"))
+        _ <- runExceptT (storeBestBlock (storeOn btc))
+        asked `shouldReturn` ["/btc/block/best?notx=true"]
+
+    it "adds a slash after a path typed without one" $
+      withServerNotingRequests "[]" $ \url asked -> do
+        storeOn <- uncheckedWebStores (storesAt (cs url <> "btc"))
+        _ <- runExceptT (storeBestBlock (storeOn btc))
+        asked `shouldReturn` ["/btc/block/best?notx=true"]
 
     -- The server answers that it knows none of the transactions asked. The
     -- host is its address with the slash at the end taken off.
@@ -405,34 +375,28 @@ healthSpec = do
       healthMessage (Unreachable "http://127.0.0.1:1/" "the connection failed")
         `shouldBe` "The store at http://127.0.0.1:1/ could not be reached: the connection failed"
 
-    -- The answer of a haskoin-store of version 2.0.0, with the figures of
-    -- a store of the fourth test network of Bitcoin
+    -- The answer of a haskoin-store of version 3, with the figures of a
+    -- store of the fourth test network of Bitcoin
     it "of the web store passes for the JSON of a store that is up" $
-      withServerAnswering
-        [r|{"blocks":{"blocks":160880,"diff":0,"headers":160880,"max":3,"ok":true},"last-block":{"age":335,"max":14400,"ok":true},"last-tx":{"age":1,"max":1800,"ok":true},"net":"btctest4","ok":true,"peers":{"count":5,"min":1,"ok":true},"pending-txs":{"count":0,"max":10000,"ok":true},"database":{"background-errors":0,"delayed-write-rate":0,"immutable-memtables":0,"live-data-bytes":11208732114,"ok":true,"pending-compaction-bytes":0,"running-compactions":0,"running-flushes":0,"size-bytes":11840220544,"text":"RocksDB writes at full speed. Its files hold 11.8 GB, 11.2 GB of them live data. Nothing waits to be compacted or flushed.","writes":"flowing"},"redis":{"ok":true,"text":"Redis answers."},"time":"2026-11-12 16:54:00 UTC","version":"2.0.0"}|]
-        $ \_ url -> do
-          storeOn <- uncheckedWebStores (storesAt (cs url))
-          runExceptT (storeHealth (storeOn btcTest4)) `shouldReturn` Right ()
+      withServerAnswering (healthAnswer (wellReport "btctest4")) $ \_ url -> do
+        storeOn <- uncheckedWebStores (storesAt (cs url))
+        runExceptT (storeHealth (storeOn btcTest4)) `shouldReturn` Right ()
 
     -- The same store, just started: it has not yet read the mempool of
     -- its node, its one source
     it "of the web store refuses a store whose JSON says that it is still loading its mempool, with when to try again" $
-      withServerAnswering
-        [r|{"blocks":{"blocks":160880,"diff":0,"headers":160880,"max":3,"ok":true},"last-block":{"age":335,"max":14400,"ok":true},"last-tx":{"age":1,"max":1800,"ok":true},"net":"btctest4","ok":true,"peers":{"count":5,"min":1,"ok":true},"pending-txs":{"count":0,"max":10000,"ok":true},"database":{"background-errors":0,"delayed-write-rate":0,"immutable-memtables":0,"live-data-bytes":11208732114,"ok":true,"pending-compaction-bytes":0,"running-compactions":0,"running-flushes":0,"size-bytes":11840220544,"text":"RocksDB writes at full speed. Its files hold 11.8 GB, 11.2 GB of them live data. Nothing waits to be compacted or flushed.","writes":"flowing"},"redis":{"ok":true,"text":"Redis answers."},"mempool":{"sources":1,"dirty":false,"known":0,"held":0,"sync":"syncing","text":"The store has 1 source to read a whole mempool from again, which it does when it may have missed a transaction. Its mempool is still syncing: it has not yet taken in all that its nodes have, and shows fewer unconfirmed transactions than its node until it has."},"time":"2026-11-12 16:54:00 UTC","version":"2.0.0"}|]
-        $ \_ url -> do
-          storeOn <- uncheckedWebStores (storesAt (cs url))
-          runExceptT (storeHealth (storeOn btcTest4))
-            `shouldReturn` Left (Unhealthy ("The store at " <> url <> " is still loading its unconfirmed transactions. Try again in a few minutes"))
+      withServerAnswering (healthAnswer (storeReport "btctest4" nodeWell blocksWell databaseWell (mempoolWith False False False 0 0 0 60) fleetWell)) $ \_ url -> do
+        storeOn <- uncheckedWebStores (storesAt (cs url))
+        runExceptT (storeHealth (storeOn btcTest4))
+          `shouldReturn` Left (Unhealthy ("The store at " <> url <> " is still loading its unconfirmed transactions. Try again in a few minutes"))
 
     -- The addresses of btctest and of btctest4 are the same, so this
     -- store would answer about the addresses of a wallet on btctest
     it "of the web store refuses a store that says it serves another network than the one asked" $
-      withServerAnswering
-        [r|{"blocks":{"blocks":160880,"diff":0,"headers":160880,"max":3,"ok":true},"last-block":{"age":335,"max":14400,"ok":true},"last-tx":{"age":1,"max":1800,"ok":true},"net":"btctest4","ok":true,"peers":{"count":5,"min":1,"ok":true},"pending-txs":{"count":0,"max":10000,"ok":true},"time":"2026-11-12 16:54:00 UTC","version":"2.0.0"}|]
-        $ \_ url -> do
-          storeOn <- uncheckedWebStores (storesAt (cs url))
-          runExceptT (storeHealth (storeOn btcTestnet3))
-            `shouldReturn` Left (Unhealthy ("The store at " <> url <> " serves btctest4, not btctest. Check the key host-btctest of the configuration file"))
+      withServerAnswering (healthAnswer (wellReport "btctest4")) $ \_ url -> do
+        storeOn <- uncheckedWebStores (storesAt (cs url))
+        runExceptT (storeHealth (storeOn btcTestnet3))
+          `shouldReturn` Left (Unhealthy ("The store at " <> url <> " serves btctest4, not btctest. Check the key host-btctest of the configuration file"))
 
     -- What the public server answers for a network it does not have, and
     -- what an address with a wrong path gets
@@ -442,25 +406,21 @@ healthSpec = do
         runExceptT (storeHealth (storeOn btc))
           `shouldReturn` Left (Unhealthy ("There is no haskoin-store at " <> url <> ": the server answered its health check with 404 Not Found. Check the key host-btc of the configuration file. To leave btc without a server:\n  hw setconfig --host btc=none"))
 
-    -- The same store without a peer, where it needs one
+    -- The same store, whose node does not answer its RPC
     it "of the web store tells a store whose JSON reports that it is not well" $
-      withServerAnswering
-        [r|{"blocks":{"blocks":160880,"diff":0,"headers":160880,"max":3,"ok":true},"last-block":{"age":335,"max":14400,"ok":true},"last-tx":{"age":1,"max":1800,"ok":true},"net":"btctest4","ok":false,"peers":{"count":0,"min":1,"ok":false},"pending-txs":{"count":0,"max":10000,"ok":true},"database":{"background-errors":0,"delayed-write-rate":0,"immutable-memtables":0,"live-data-bytes":11208732114,"ok":true,"pending-compaction-bytes":0,"running-compactions":0,"running-flushes":0,"size-bytes":11840220544,"text":"RocksDB writes at full speed. Its files hold 11.8 GB, 11.2 GB of them live data. Nothing waits to be compacted or flushed.","writes":"flowing"},"redis":{"ok":true,"text":"Redis answers."},"time":"2026-11-12 16:54:00 UTC","version":"2.0.0"}|]
-        $ \_ url -> do
-          storeOn <- uncheckedWebStores (storesAt (cs url))
-          runExceptT (storeHealth (storeOn btcTest4)) `shouldReturn` Left (Unhealthy ("The store at " <> url <> " says it is not healthy: it has no peer"))
+      withServerAnswering (healthAnswer (storeReport "btctest4" (nodeWith False True) blocksWell databaseWell mempoolWell fleetWell)) $ \_ url -> do
+        storeOn <- uncheckedWebStores (storesAt (cs url))
+        runExceptT (storeHealth (storeOn btcTest4))
+          `shouldReturn` Left (Unhealthy ("The store at " <> url <> " says it is not healthy. The node does not answer its RPC: the store can read nothing more from it until it does."))
 
-    -- The same store, with a time that is none. haskoin-store-data
-    -- refuses the answer when it reads it.
-    it "of the web store tells a store whose health check has a time it cannot read as down, without a crash" $
-      withServerAnswering
-        [r|{"blocks":{"blocks":160880,"diff":0,"headers":160880,"max":3,"ok":true},"last-block":{"age":335,"max":14400,"ok":true},"last-tx":{"age":1,"max":1800,"ok":true},"net":"btctest4","ok":true,"peers":{"count":5,"min":1,"ok":true},"pending-txs":{"count":0,"max":10000,"ok":true},"database":{"background-errors":0,"delayed-write-rate":0,"immutable-memtables":0,"live-data-bytes":11208732114,"ok":true,"pending-compaction-bytes":0,"running-compactions":0,"running-flushes":0,"size-bytes":11840220544,"text":"RocksDB writes at full speed. Its files hold 11.8 GB, 11.2 GB of them live data. Nothing waits to be compacted or flushed.","writes":"flowing"},"redis":{"ok":true,"text":"Redis answers."},"time":"soon","version":"2.0.0"}|]
-        $ \_ url -> do
-          storeOn <- uncheckedWebStores (storesAt (cs url))
-          failed <- runExceptT (storeHealth (storeOn btcTest4))
-          failed `shouldSatisfy` \answer -> case answer of
-            Left (Unhealthy message) -> ("The store at " <> url <> " gave an answer hw could not read: ") `isPrefixOf` message
-            _ -> False
+    -- The same store, with a time that is none. haskoin-core reads the
+    -- check of its service as one of a kind it does not know, so the store
+    -- names no network, and hw refuses it, without a crash.
+    it "of the web store tells a store whose service check has a time it cannot read as one that names no network, without a crash" $
+      withServerAnswering (Text.replace "2023-11-14T22:13:20Z" "none" (healthAnswer (wellReport "btctest4"))) $ \_ url -> do
+        storeOn <- uncheckedWebStores (storesAt (cs url))
+        runExceptT (storeHealth (storeOn btcTest4))
+          `shouldReturn` Left (Unhealthy (noNetworkStore (cs url)))
 
     -- A command on one network stops there, whichever way its store fails
     it "fails a command on one network with the message of either failure" $ do
@@ -474,122 +434,104 @@ healthSpec = do
         `shouldReturn` Left "The network btcreg has no server to ask about its chain. To set one, give the address of a haskoin-store of btcreg:\n  hw setconfig --host btcreg=URL"
 
   describe "The message of a store that says it is not well" $ do
-    -- What a store reports of its checks: its index against its
-    -- headers, the age of its last block and of its last transaction,
-    -- the transactions waiting, its peers, its Redis server, which
-    -- answers here, and its database, which takes writes here. And what
-    -- is no check: how it stands with the mempool of its nodes. Here it
-    -- has one source to read a whole mempool from, has read it whole and
-    -- has missed nothing. It has no warning for its operator.
-    let report index block tx waiting peers =
-          Store.HealthCheck index block tx waiting peers "btc" "2.0.0" 1700000000 (Just True) (Just (database Store.WritesFlowing)) (Just (Store.MempoolHealth 1 False 0 0 Store.MempoolSynced)) []
-        -- The database of a store whose writes are in this state, with
-        -- 11.8 GB of files and nothing else in hand
-        database writes = Store.DatabaseHealth writes 0 0 0 0 0 11840220544 11208732114 0
-        -- Each check as a store that is well reports it: its index at its
-        -- headers, a block and a transaction a minute ago, nothing
-        -- waiting, and eight peers
-        atHeaders = Store.BlockHealth 800000 800000 3
-        blockNow = Store.TimeHealth 60 14400
-        txNow = Store.TimeHealth 60 1800
-        noneWaiting = Store.MaxHealth 0 10000
-        eightPeers = Store.CountHealth 8 1
+    -- What a store of Haskoin Store 3 reports of its checks: its node, its
+    -- blocks, its database, its mempool and its fleet, each as it is for a
+    -- store that is well ('wellReport'); the check of a service passes
+    -- always. The test changes the one it is about.
+    let report = storeReport "btc"
         said = unhealthyStore "https://api.haskoin.com/"
+        notWell = "The store at https://api.haskoin.com/ says it is not healthy. "
+        noRpc = "The node does not answer its RPC: the store can read nothing more from it until it does."
 
-    it "says that the store has no peer" $
-      said (report atHeaders blockNow txNow noneWaiting (Store.CountHealth 0 1))
-        `shouldBe` "The store at https://api.haskoin.com/ says it is not healthy: it has no peer"
+    it "says that the node of the store does not answer its RPC" $
+      said (report (nodeWith False True) blocksWell databaseWell mempoolWell fleetWell)
+        `shouldBe` notWell <> noRpc
 
-    it "says how many peers the store has when it needs more" $
-      said (report atHeaders blockNow txNow noneWaiting (Store.CountHealth 1 2))
-        `shouldBe` "The store at https://api.haskoin.com/ says it is not healthy: it has 1 peer and needs 2"
+    it "says that the messages of the node of the store do not arrive" $
+      said (report (nodeWith True False) blocksWell databaseWell mempoolWell fleetWell)
+        `shouldBe` notWell <> "The ZeroMQ messages of the node do not arrive: the store does not hear of new blocks and transactions until they do."
 
     -- 800006 headers - 800000 blocks = 6
     it "says how far the index of the store is behind its headers" $
-      said (report (Store.BlockHealth 800006 800000 3) blockNow txNow noneWaiting eightPeers)
-        `shouldBe` "The store at https://api.haskoin.com/ says it is not healthy: its index is 6 blocks behind the chain it knows"
+      said (report nodeWell (blocksWith 800006 60) databaseWell mempoolWell fleetWell)
+        `shouldBe` notWell <> "The database is 6 blocks behind the best header, at height 800,006, more than the 3 allowed: the store is syncing, or cannot import blocks fast enough. The best header is 1 minute old, within the 4 hours allowed."
 
     -- 18000 seconds are 5 hours, and 14400 are 4
-    it "says how old the last block is, and what the store allows" $
-      said (report atHeaders (Store.TimeHealth 18000 14400) txNow noneWaiting eightPeers)
-        `shouldBe` "The store at https://api.haskoin.com/ says it is not healthy: its last block is 5 hours old, and it allows 4 hours"
-
-    it "says that the Redis server of the store does not answer" $
-      said (report atHeaders blockNow txNow noneWaiting eightPeers) {Store.redis = Just False}
-        `shouldBe` "The store at https://api.haskoin.com/ says it is not healthy: its Redis server does not answer"
+    it "says how old the best block is, and what the store allows" $
+      said (report nodeWell (blocksWith 800000 18000) databaseWell mempoolWell fleetWell)
+        `shouldBe` notWell <> "The best header is 5 hours old, more than the 4 hours allowed: the node may be stuck or behind, or the network has found no block for that long. The database has every block up to the best header, at height 800,000."
 
     it "says that the database of the store takes no writes" $
-      said (report atHeaders blockNow txNow noneWaiting eightPeers) {Store.database = Just (database Store.WritesStopped)}
-        `shouldBe` "The store at https://api.haskoin.com/ says it is not healthy: its database takes no writes, so it imports nothing"
-
-    it "counts a store whose Redis server does not answer as not well, since it answers no other request" $
-      storeIsWell (report atHeaders blockNow txNow noneWaiting eightPeers) {Store.redis = Just False} `shouldBe` False
+      said (report nodeWell blocksWell (databaseWith Store.WritesStopped) mempoolWell fleetWell)
+        `shouldSatisfy` isPrefixOf (notWell <> "RocksDB stopped writes until compactions or flushes catch up: the store imports nothing.")
 
     it "counts a store whose database writes slowly as well" $
-      storeIsWell (report atHeaders blockNow txNow noneWaiting eightPeers) {Store.database = Just (database Store.WritesDelayed)} `shouldBe` True
+      storeIsWell (report nodeWell blocksWell (databaseWith Store.WritesDelayed) mempoolWell fleetWell) `shouldBe` True
 
     -- The store has nothing to read a whole mempool from again, may have
     -- missed transactions, and has 3 on their way, 1 of them held. It
     -- still answers every request.
-    it "counts as well a store that has no source for the mempool of its nodes and may have missed transactions" $
-      storeIsWell (report atHeaders blockNow txNow noneWaiting eightPeers) {Store.mempool = Just (Store.MempoolHealth 0 True 3 1 Store.MempoolUnknown)} `shouldBe` True
+    it "counts as well a store whose mempool may have missed transactions" $
+      storeIsWell (report nodeWell blocksWell databaseWell (mempoolWith False True True 3 1 0 60) fleetWell) `shouldBe` True
 
-    -- The one reason is the peer: the mempool is no check
+    -- The one reason is the node: the mempool is no reason
     it "gives no reason about the mempool of a store that is not well" $
-      said (report atHeaders blockNow txNow noneWaiting (Store.CountHealth 0 1)) {Store.mempool = Just (Store.MempoolHealth 0 True 3 1 Store.MempoolUnknown)}
-        `shouldBe` "The store at https://api.haskoin.com/ says it is not healthy: it has no peer"
+      said (report (nodeWith False True) blocksWell databaseWell (mempoolWith True True True 3 1 0 60) fleetWell)
+        `shouldBe` notWell <> noRpc
 
-    -- 2400 seconds are 40 minutes, and the store allows 1800, 30 minutes.
-    -- A store that has every block answers every request rightly.
-    it "counts as well a store whose last transaction is older than it allows" $
-      storeIsWell (report atHeaders blockNow (Store.TimeHealth 2400 1800) noneWaiting eightPeers) `shouldBe` True
+    -- 2400 seconds are 40 minutes, and the store allows 1800, 30 minutes,
+    -- without a transaction or a block. A store that has every block
+    -- answers every request rightly.
+    it "counts as well a store whose mempool has seen nothing for longer than it allows" $
+      storeIsWell (report nodeWell blocksWell databaseWell (mempoolWith True True False 0 0 0 2400) fleetWell) `shouldBe` True
 
     -- 12000 transactions wait, and the store allows 10000
-    it "counts as well a store with more transactions waiting to be indexed than it allows" $
-      storeIsWell (report atHeaders blockNow txNow (Store.MaxHealth 12000 10000) eightPeers) `shouldBe` True
+    it "counts as well a store with more transactions waiting to be imported than it allows" $
+      storeIsWell (report nodeWell blocksWell databaseWell (mempoolWith True True False 0 0 12000 60) fleetWell) `shouldBe` True
 
-    -- The one reason is the peer: the checks of transactions decide nothing
-    it "gives no reason about the transactions of a store that is not well" $
-      said (report atHeaders blockNow (Store.TimeHealth 2400 1800) (Store.MaxHealth 12000 10000) (Store.CountHealth 0 1))
-        `shouldBe` "The store at https://api.haskoin.com/ says it is not healthy: it has no peer"
-
-    -- A warning is for the operator, and decides nothing
-    it "counts as well a store that has a warning for its operator" $
-      storeIsWell (report atHeaders blockNow txNow noneWaiting eightPeers) {Store.warnings = ["It has the RPC of its node and not its ZeroMQ socket"]} `shouldBe` True
+    -- The node of the store follows a chain that the keeper does not hold
+    it "says that the node of the store follows another chain than the fleet" $
+      said (report nodeWell blocksWell databaseWell mempoolWell (fleetWith False True))
+        `shouldSatisfy` isPrefixOf (notWell <> "Its node follows another chain than the block that the keeper of its fleet holds next")
 
     it "gives every reason when the store fails several checks" $
-      said (report (Store.BlockHealth 800006 800000 3) blockNow txNow noneWaiting (Store.CountHealth 0 1))
-        `shouldBe` "The store at https://api.haskoin.com/ says it is not healthy: its index is 6 blocks behind the chain it knows, and it has no peer"
+      said (report (nodeWith False True) (blocksWith 800006 60) databaseWell mempoolWell fleetWell)
+        `shouldBe` notWell <> noRpc <> " The database is 6 blocks behind the best header, at height 800,006, more than the 3 allowed: the store is syncing, or cannot import blocks fast enough. The best header is 1 minute old, within the 4 hours allowed."
 
     -- A store returns fewer unconfirmed transactions than its nodes have
     -- until it has read the mempool of each of them. hw waits for it.
     describe "and a store that is still loading the mempool of its nodes" $ do
-      -- One source, nothing missed, nothing on its way, and not read yet
-      let mempoolIn state = Just (Store.MempoolHealth 1 False 0 0 state)
-          refusal = storeRefusal "https://api.haskoin.com/"
+      let refusal = storeRefusal "https://api.haskoin.com/"
+          loading = "The store at https://api.haskoin.com/ is still loading its unconfirmed transactions. Try again in a few minutes"
+          notRead = (mempoolWith False False False 0 0 0 60)
 
       it "refuses a healthy store whose mempool is still loading, and says to try again in a few minutes" $
-        refusal (report atHeaders blockNow txNow noneWaiting eightPeers) {Store.mempool = mempoolIn Store.MempoolSyncing}
-          `shouldBe` Just "The store at https://api.haskoin.com/ is still loading its unconfirmed transactions. Try again in a few minutes"
+        refusal (report nodeWell blocksWell databaseWell notRead fleetWell)
+          `shouldBe` Just loading
 
       it "takes a healthy store that has the mempool of its nodes" $
-        refusal (report atHeaders blockNow txNow noneWaiting eightPeers) {Store.mempool = mempoolIn Store.MempoolSynced}
+        refusal (report nodeWell blocksWell databaseWell mempoolWell fleetWell)
           `shouldBe` Nothing
 
-      -- Such a store has no node of its operator to read a whole mempool
-      -- from, and stays so for as long as it runs
-      it "takes a healthy store that cannot tell how its mempool stands" $
-        refusal (report atHeaders blockNow txNow noneWaiting eightPeers) {Store.mempool = Just (Store.MempoolHealth 0 False 0 0 Store.MempoolUnknown)}
+      -- It had the mempool once, and reads it again after a gap in the
+      -- messages of its node: it still has what it had
+      it "takes a healthy store whose mempool is not synced for a moment after it was full" $
+        refusal (report nodeWell blocksWell databaseWell (mempoolWith False True True 0 0 0 60) fleetWell)
           `shouldBe` Nothing
 
-      it "takes a healthy store whose report says nothing of its mempool" $
-        refusal (report atHeaders blockNow txNow noneWaiting eightPeers) {Store.mempool = Nothing}
+      -- The pool of its fleet lost what it had, and fills again from the node
+      it "refuses a healthy store whose fleet is filling its shared mempool again" $
+        refusal (report nodeWell blocksWell databaseWell mempoolWell (fleetWith True False))
+          `shouldBe` Just loading
+
+      it "takes a healthy store whose report says nothing of its mempool or its fleet" $
+        refusal (Store.healthOf [Store.serviceCheck (Store.ServiceHealth "3.0.0" "btc" 1700000000), Store.nodeCheck nodeWell, Store.blocksCheck blocksWell, Store.databaseCheck databaseWell])
           `shouldBe` Nothing
 
-      -- What to wait for is the peer: the mempool comes after it
+      -- What to wait for is the node: the mempool comes after it
       it "gives only the reasons of a store that is not well and is still loading its mempool" $
-        refusal (report atHeaders blockNow txNow noneWaiting (Store.CountHealth 0 1)) {Store.mempool = mempoolIn Store.MempoolSyncing}
-          `shouldBe` Just "The store at https://api.haskoin.com/ says it is not healthy: it has no peer"
+        refusal (report (nodeWith False True) blocksWell databaseWell notRead fleetWell)
+          `shouldBe` Just (notWell <> noRpc)
 
   describe "The health checks of the stores of several networks" $ do
     -- btc is up, btctest has no server, and the store of bch is down

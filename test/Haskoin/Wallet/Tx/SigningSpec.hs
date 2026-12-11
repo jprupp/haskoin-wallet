@@ -12,7 +12,7 @@ import Data.List (nub)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust, mapMaybe)
 import Haskoin
-import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), keyAddress, legacyPath)
+import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), keyAddress, legacyPath, pathStep)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Database.TxInfo (MyInputs (..), MyOutputs (..), TxInfo (..), TxSummary (..), TxType (..), txInfoHash)
 import Haskoin.Wallet.Tx.SignData
@@ -148,7 +148,7 @@ fileSpec = do
 -- the hw/btc/outgoing vector of test/data/tx-signing.
 simpleTransaction :: TxSignData
 simpleTransaction =
-  TxSignData tx [simpleFunding] [legacyPath (Deriv :/ 0 :/ 0)] [legacyPath (Deriv :/ 1 :/ 0)] Nothing Nothing [] noLabel
+  TxSignData tx [simpleFunding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath (Deriv :/ idx 1 :/ idx 0)] Nothing Nothing [] noLabel
   where
     tx = spendingTx [(txHash simpleFunding, 0)] [(otherAddr 0, 50000000), (internalAddr 0, 40000000)]
 
@@ -160,7 +160,7 @@ simpleFunding = fundingTx 1 [(externalAddr 0, 100000000)]
 -- 100000 at /0/0, spent to another wallet (60000) and to its change
 -- address /1/0 (30000), built at 10 satoshis per virtual byte
 segwitUnsigned :: TxSignData
-segwitUnsigned = TxSignData tx [segwitFunding] [segwitPath (Deriv :/ 0 :/ 0)] [segwitPath (Deriv :/ 1 :/ 0)] (Just 10) Nothing [] noLabel
+segwitUnsigned = TxSignData tx [segwitFunding] [segwitPath (Deriv :/ idx 0 :/ idx 0)] [segwitPath (Deriv :/ idx 1 :/ idx 0)] (Just 10) Nothing [] noLabel
   where
     segwitFunding = fundingTx 2 [(segwitExternalAddr 0, 100000)]
     tx = spendingTx [(txHash segwitFunding, 0)] [(otherAddr 0, 60000), (segwitInternalAddr 0, 30000)]
@@ -172,7 +172,7 @@ segwitUnsigned = TxSignData tx [segwitFunding] [segwitPath (Deriv :/ 0 :/ 0)] [s
 -- per virtual byte
 bothTypesUnsigned :: TxSignData
 bothTypesUnsigned =
-  TxSignData tx [legacyFunding, segwitFunding] [legacyPath (Deriv :/ 0 :/ 0), segwitPath (Deriv :/ 0 :/ 0)] [legacyPath (Deriv :/ 1 :/ 0)] (Just 10) Nothing [] noLabel
+  TxSignData tx [legacyFunding, segwitFunding] [legacyPath (Deriv :/ idx 0 :/ idx 0), segwitPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath (Deriv :/ idx 1 :/ idx 0)] (Just 10) Nothing [] noLabel
   where
     legacyFunding = fundingTx 1 [(externalAddr 0, 30000)]
     segwitFunding = fundingTx 2 [(segwitExternalAddr 0, 20000)]
@@ -185,8 +185,8 @@ signedWithAnyoneCanPay :: Either String TxSignData
 signedWithAnyoneCanPay = do
   script <- maybeToEither "The address has no script" $ addressToOutput (externalAddr 0)
   let unsigned = simpleTransaction
-      coin = SigInput script 100000000 (OutPoint (txHash simpleFunding) 0) (setAnyoneCanPay sigHashAll) Nothing
-      key = (derivePath (Deriv :/ 0 :/ 0 :: SoftPath) testAccountKey).key
+      coin = SigInput script 100000000 Nothing (OutPoint (txHash simpleFunding) 0) (setAnyoneCanPay sigHashAll) Nothing
+      key = (prvAt (Deriv :/ idx 0 :/ idx 0 :: SoftPath) testAccountKey).key
   tx <- signTx btc unsigned.txSignDataTx [coin] [key]
   return unsigned {txSignDataTx = tx}
 
@@ -233,8 +233,8 @@ analysisSpec =
       info.txInfoSummary.summaryChangeInFee `shouldBe` Nothing
       -- The wallet's input, with the coin it spends, and its change
       info.txInfoSummary.summaryMyInputs
-        `shouldBe` Map.fromList [(externalAddr 0, MyInputs 100000000 (legacyPath (Deriv :/ 0 :/ 0)) "" [OutPoint (txHash simpleFunding) 0])]
-      info.txInfoSummary.summaryMyOutputs `shouldBe` Map.fromList [(internalAddr 0, MyOutputs 40000000 (legacyPath (Deriv :/ 1 :/ 0)) "")]
+        `shouldBe` Map.fromList [(externalAddr 0, MyInputs 100000000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "" [OutPoint (txHash simpleFunding) 0])]
+      info.txInfoSummary.summaryMyOutputs `shouldBe` Map.fromList [(internalAddr 0, MyOutputs 40000000 (legacyPath (Deriv :/ idx 1 :/ idx 0)) "")]
       info.txInfoSummary.summaryOtherOutputs `shouldBe` Map.fromList [(otherAddr 0, 50000000)]
       info.txInfoSummary.summaryOtherInputs `shouldBe` Map.empty
       info.txInfoSummary.summaryNonStdInputs `shouldBe` []
@@ -254,7 +254,7 @@ analysisSpec =
       -- transaction. Signing does not change it: the estimated size counts.
       let funding = fundingTx 1 [(externalAddr 0, 352500)]
           tx = spendingTx [(txHash funding, 0)] [(otherAddr 0, 350000)]
-          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ 0 :/ 0)] [] (Just 10) Nothing [] noLabel
+          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] (Just 10) Nothing [] noLabel
       info <- expectRight $ parseTxSignData btc [(Bip44, accountPub)] tsd
       info.txInfoSummary.summaryFee `shouldBe` 2500
       info.txInfoSummary.summaryChangeInFee `shouldBe` Just 580
@@ -267,7 +267,7 @@ analysisSpec =
       -- 545, one below the dust limit of 546: the builder drops such change
       let funding = fundingTx 1 [(externalAddr 0, 352805)]
           tx = spendingTx [(txHash funding, 0)] [(otherAddr 0, 350000)]
-          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ 0 :/ 0)] [] (Just 10) Nothing [] noLabel
+          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] (Just 10) Nothing [] noLabel
       info <- expectRight $ parseTxSignData btc [(Bip44, accountPub)] tsd
       info.txInfoSummary.summaryChangeInFee `shouldBe` Just 885
     it "reports no change in a fee that a change output could have held" $ do
@@ -275,7 +275,7 @@ analysisSpec =
       -- limit, which a change output may hold
       let funding = fundingTx 1 [(externalAddr 0, 352806)]
           tx = spendingTx [(txHash funding, 0)] [(otherAddr 0, 350000)]
-          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ 0 :/ 0)] [] (Just 10) Nothing [] noLabel
+          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] (Just 10) Nothing [] noLabel
       info <- expectRight $ parseTxSignData btc [(Bip44, accountPub)] tsd
       info.txInfoSummary.summaryChangeInFee `shouldBe` Nothing
     -- A bip84 coin pays 350000 to a P2PKH address: 10 + 41 + 34 = 85
@@ -288,7 +288,7 @@ analysisSpec =
       let paying value =
             let funding = fundingTx 1 [(segwitExternalAddr 0, value)]
                 tx = spendingTx [(txHash funding, 0)] [(otherAddr 0, 350000)]
-             in TxSignData tx [funding] [segwitPath (Deriv :/ 0 :/ 0)] [] (Just 10) Nothing [] noLabel
+             in TxSignData tx [funding] [segwitPath (Deriv :/ idx 0 :/ idx 0)] [] (Just 10) Nothing [] noLabel
       info <- expectRight $ parseTxSignData btc testPoolPubKeys (paying 351733)
       info.txInfoSummary.summaryChangeInFee `shouldBe` Just 603
       -- A coin of 351734: 604 beyond 1130, which a change output may hold
@@ -315,7 +315,7 @@ analysisSpec =
     it "does not explain as change a fee far above the rate the file names" $ do
       let funding = fundingTx 1 [(externalAddr 0, 100000000)]
           tx = spendingTx [(txHash funding, 0)] [(otherAddr 0, 350000)]
-          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ 0 :/ 0)] [] (Just 10) Nothing [] noLabel
+          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] (Just 10) Nothing [] noLabel
       info <- expectRight $ parseTxSignData btc [(Bip44, accountPub)] tsd
       info.txInfoSummary.summaryFee `shouldBe` 99650000
       info.txInfoSummary.summaryChangeInFee `shouldBe` Nothing
@@ -323,7 +323,7 @@ analysisSpec =
       -- A coin of 351920 pays 350000: 1920 of fee, exactly 192 bytes * 10
       let funding = fundingTx 1 [(externalAddr 0, 351920)]
           tx = spendingTx [(txHash funding, 0)] [(otherAddr 0, 350000)]
-          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ 0 :/ 0)] [] (Just 10) Nothing [] noLabel
+          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] (Just 10) Nothing [] noLabel
       info <- expectRight $ parseTxSignData btc [(Bip44, accountPub)] tsd
       info.txInfoSummary.summaryChangeInFee `shouldBe` Just 0
     -- The coins of 60000 at /0/0 of the wallet and of 50000 of another
@@ -336,7 +336,7 @@ analysisSpec =
     it "reports no change in the fee of a transaction that spends a coin of another wallet too, whatever rate its file names" $ do
       let funding = fundingTx 1 [(externalAddr 0, 60000), (otherAddr 0, 50000)]
           tx = spendingTx [(txHash funding, 0), (txHash funding, 1)] [(otherAddr 1, 106300)]
-          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ 0 :/ 0)] [] (Just 10) Nothing [] noLabel
+          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] (Just 10) Nothing [] noLabel
       info <- expectRight $ parseTxSignData btc [(Bip44, accountPub)] tsd
       info.txInfoSummary.summaryFee `shouldBe` 3700
       info.txInfoSummary.summaryOtherInputs `shouldBe` Map.fromList [(otherAddr 0, 50000)]
@@ -347,7 +347,7 @@ analysisSpec =
     it "calls a transaction that leaves a coin of the wallet whole to the miners, beside an output of 0 to another wallet, outgoing" $ do
       let funding = fundingTx 1 [(externalAddr 0, 50000)]
           tx = spendingTx [(txHash funding, 0)] [(otherAddr 0, 0)]
-          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ 0 :/ 0)] [] Nothing Nothing [] noLabel
+          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] Nothing Nothing [] noLabel
       info <- expectRight $ parseTxSignData btc [(Bip44, accountPub)] tsd
       (info.txInfoSummary.summaryType, info.txInfoSummary.summaryAmount, info.txInfoSummary.summaryFee) `shouldBe` (TxOutgoing, -50000, 50000)
 
@@ -358,7 +358,7 @@ analysisSpec =
       let funding = fundingTx 1 [(externalAddr 0, 60000), (externalAddr 1, 50000)]
           spending inputSeq n = TxIn (OutPoint (txHash funding) n) "" inputSeq
           tx = Tx 2 [spending 1000 0, spending 0xfffffffd 1] [TxOut 100000 (addressScript (otherAddr 0))] [] 0
-          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ 0 :/ 0), legacyPath (Deriv :/ 0 :/ 1)] [] Nothing Nothing [] noLabel
+          tsd = TxSignData tx [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0), legacyPath (Deriv :/ idx 0 :/ idx 1)] [] Nothing Nothing [] noLabel
       info <- expectRight $ parseTxSignData btc [(Bip44, accountPub)] tsd
       (info.txInfoSummary.summaryVersion, info.txInfoSummary.summarySequences) `shouldBe` (2, [1000, 0xfffffffd])
 
@@ -366,7 +366,7 @@ analysisSpec =
       -- The same script is a payment to a SegWit address on Bitcoin, and
       -- one to nobody the review could name on Bitcoin Cash
       let tx = spendingTx [(txHash simpleFunding, 0)] [(segwitAddr, 50000000), (internalAddr 0, 40000000)]
-          tsd = TxSignData tx [simpleFunding] [legacyPath (Deriv :/ 0 :/ 0)] [legacyPath (Deriv :/ 1 :/ 0)] Nothing Nothing [] noLabel
+          tsd = TxSignData tx [simpleFunding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath (Deriv :/ idx 1 :/ idx 0)] Nothing Nothing [] noLabel
       parseTxSignData bch [(Bip44, accountPub)] tsd `shouldBe` Left "There are non-standard outputs in the transaction"
       info <- expectRight $ parseTxSignData btc [(Bip44, accountPub)] tsd
       info.txInfoSummary.summaryOtherOutputs `shouldBe` Map.fromList [(segwitAddr, 50000000)]
@@ -377,49 +377,49 @@ analysisSpec =
     -- never see the funds
     it "refuses an output at a path of no address of the account, rather than showing it as the wallet's own" $ do
       let tx = spendingTx [(txHash simpleFunding, 0)] [(addrAt27, 90000000)]
-          tsd = TxSignData tx [simpleFunding] [legacyPath (Deriv :/ 0 :/ 0)] [legacyPath (Deriv :/ 2 :/ 7)] Nothing Nothing [] noLabel
+          tsd = TxSignData tx [simpleFunding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath (Deriv :/ idx 2 :/ idx 7)] Nothing Nothing [] noLabel
       parseTxSignData btc [(Bip44, accountPub)] tsd `shouldBe` Left "The path bip44/2/7 is of no address of the account: its addresses are at /0/n and /1/n"
 
     it "refuses an input at a path of no address of the account" $ do
       let coin = fundingTx 2 [(addrAt27, 100000)]
           tx = spendingTx [(txHash coin, 0)] [(otherAddr 0, 90000)]
-          tsd = TxSignData tx [coin] [legacyPath (Deriv :/ 2 :/ 7)] [] Nothing Nothing [] noLabel
+          tsd = TxSignData tx [coin] [legacyPath (Deriv :/ idx 2 :/ idx 7)] [] Nothing Nothing [] noLabel
       parseTxSignData btc [(Bip44, accountPub)] tsd `shouldBe` Left "The path bip44/2/7 is of no address of the account: its addresses are at /0/n and /1/n"
 
     -- The coin of 1 btc at /0/0 pays 50000000 out and the rest, less a fee
     -- of 10000000, to the change at the path. hw pays no address past the
     -- index 1000000 of a chain, whatever the wallet holds.
     it "takes change at the index 1000000 of its chain" $
-      checkOutputReach (changeAt (Deriv :/ 1 :/ 1000000) []) `shouldBe` Right ()
+      checkOutputReach (changeAt (Deriv :/ idx 1 :/ idx 1000000) []) `shouldBe` Right ()
     it "refuses change at the index 1000001 of its chain" $
-      checkOutputReach (changeAt (Deriv :/ 1 :/ 1000001) [])
+      checkOutputReach (changeAt (Deriv :/ idx 1 :/ idx 1000001) [])
         `shouldBe` Left "The path bip44/1/1000001 of an output is beyond the index 1000000, the furthest that hw pays along a chain of an account"
     -- Anybody with the public key of the account can pay a coin to
     -- /1/2000000 for the file to spend: the coin says nothing of where a
     -- wallet looks
     it "refuses change beyond the index 1000000 even when the transaction spends a coin further along the chain" $
-      checkOutputReach (changeAt (Deriv :/ 1 :/ 2000001) [Deriv :/ 1 :/ 2000000])
+      checkOutputReach (changeAt (Deriv :/ idx 1 :/ idx 2000001) [Deriv :/ idx 1 :/ idx 2000000])
         `shouldBe` Left "The path bip44/1/2000001 of an output is beyond the index 1000000, the furthest that hw pays along a chain of an account"
     it "refuses an output to a receiving address beyond the index 1000000" $
-      checkOutputReach (changeAt (Deriv :/ 0 :/ 2000000000) [])
+      checkOutputReach (changeAt (Deriv :/ idx 0 :/ idx 2000000000) [])
         `shouldBe` Left "The path bip44/0/2000000000 of an output is beyond the index 1000000, the furthest that hw pays along a chain of an account"
     it "refuses change of a bip84 account beyond the index 1000000" $
-      checkOutputReach segwitUnsigned {txSignDataOutputPaths = [segwitPath (Deriv :/ 1 :/ 1000001)]}
+      checkOutputReach segwitUnsigned {txSignDataOutputPaths = [segwitPath (Deriv :/ idx 1 :/ idx 1000001)]}
         `shouldBe` Left "The path bip84/1/1000001 of an output is beyond the index 1000000, the furthest that hw pays along a chain of an account"
     it "refuses to sign change beyond the index 1000000, before anything is signed" $
-      signWalletTx btc (changeAt (Deriv :/ 1 :/ 2000000000) []) [(Bip44, testAccountKey)]
+      signWalletTx btc (changeAt (Deriv :/ idx 1 :/ idx 2000000000) []) [(Bip44, testAccountKey)]
         `shouldBe` Left "The path bip44/1/2000000000 of an output is beyond the index 1000000, the furthest that hw pays along a chain of an account"
     -- A coin at /0/5000000 is there to be spent, however far along its chain
     it "takes an input beyond the index 1000000" $ do
-      let coin = fundingTx 2 [(addrAt (Deriv :/ 0 :/ 5000000), 100000)]
+      let coin = fundingTx 2 [(addrAt (Deriv :/ idx 0 :/ idx 5000000), 100000)]
           tx = spendingTx [(txHash coin, 0)] [(otherAddr 0, 90000)]
-          tsd = TxSignData tx [coin] [legacyPath (Deriv :/ 0 :/ 5000000)] [] Nothing Nothing [] noLabel
+          tsd = TxSignData tx [coin] [legacyPath (Deriv :/ idx 0 :/ idx 5000000)] [] Nothing Nothing [] noLabel
       checkOutputReach tsd `shouldBe` Right ()
   where
     unsigned = simpleTransaction
     accountPub = testAccountPub
     -- The address of the account at a path
-    addrAt path = keyAddress Bip44 (derivePubPath (path :: SoftPath) accountPub)
+    addrAt path = keyAddress Bip44 (pubAt (path :: SoftPath) accountPub)
     -- The coin of 1 btc at /0/0, and coins at the given paths of the
     -- account worth 100000 each, paying 50000000 out and the rest, less a
     -- fee of 10000000, to the change at the path
@@ -427,7 +427,7 @@ analysisSpec =
       let coins = [fundingTx (fromIntegral (10 + i)) [(addrAt p, 100000)] | (i, p) <- zip [0 :: Int ..] spentPaths]
           spent = 100000000 + 100000 * fromIntegral (length spentPaths)
           tx = spendingTx ((txHash simpleFunding, 0) : [(txHash c, 0) | c <- coins]) [(otherAddr 0, 50000000), (addrAt path, spent - 60000000)]
-       in TxSignData tx (simpleFunding : coins) (legacyPath <$> (Deriv :/ 0 :/ 0 : spentPaths)) [legacyPath path] Nothing Nothing [] noLabel
+       in TxSignData tx (simpleFunding : coins) (legacyPath <$> (Deriv :/ idx 0 :/ idx 0 : spentPaths)) [legacyPath path] Nothing Nothing [] noLabel
     simpleNosigHash = "9b41b3cb7b10bfd1dc3f7f1885ce3623789b1b946d206fd59fb432ad4fdb6d70"
 
 {- Signing -}
@@ -438,7 +438,7 @@ signingSpec =
     it "refuses to sign a transaction without fee" $ do
       -- The coin of 1 BTC is sent in full
       let tx = spendingTx [(txHash simpleFunding, 0)] [(otherAddr 0, 100000000)]
-          unsigned = TxSignData tx [simpleFunding] [legacyPath (Deriv :/ 0 :/ 0)] [] Nothing Nothing [] noLabel
+          unsigned = TxSignData tx [simpleFunding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] Nothing Nothing [] noLabel
       signWalletTx btc unsigned [(Bip44, testAccountKey)] `shouldBe` Left "The transaction pays no fee"
 
     -- The coin of 100000 at the first receiving address of the bip84
@@ -466,7 +466,7 @@ signingSpec =
     -- the bip44 account: /0/0 of the bip44 account is another address than
     -- the one the coin is at
     it "refuses a transaction whose paths name the bip44 account when its coin is at an address of the bip84 account" $ do
-      let misnamed = segwitUnsigned {txSignDataInputPaths = [legacyPath (Deriv :/ 0 :/ 0)], txSignDataOutputPaths = [legacyPath (Deriv :/ 1 :/ 0)]}
+      let misnamed = segwitUnsigned {txSignDataInputPaths = [legacyPath (Deriv :/ idx 0 :/ idx 0)], txSignDataOutputPaths = [legacyPath (Deriv :/ idx 1 :/ idx 0)]}
       signWalletTx btc misnamed testPoolPrvKeys `shouldBe` Left "Input derivations don't match the transaction inputs"
 
     it "refuses a path of a bip84 account when no key of a bip84 account is given" $
@@ -501,7 +501,7 @@ signingSpec =
     it "tells the inputs of such a payment apart by the type of their paths, and estimates its size from an input of each type" $ do
       info <- expectRight $ parseTxSignData btc testPoolPubKeys bothTypesUnsigned
       fmap (.myInputsPath) info.txInfoSummary.summaryMyInputs
-        `shouldBe` Map.fromList [(externalAddr 0, legacyPath (Deriv :/ 0 :/ 0)), (segwitExternalAddr 0, segwitPath (Deriv :/ 0 :/ 0))]
+        `shouldBe` Map.fromList [(externalAddr 0, legacyPath (Deriv :/ idx 0 :/ idx 0)), (segwitExternalAddr 0, segwitPath (Deriv :/ idx 0 :/ idx 0))]
       (info.txInfoSummary.summarySize, info.txInfoSummary.summaryFee, feeRateText info.txInfoSummary) `shouldBe` (295, 2950, "10")
 
     -- The coin at /2/7, where the account has no address, spent to another
@@ -510,7 +510,7 @@ signingSpec =
     it "refuses to sign a coin at a path of no address of the account" $ do
       let coin = fundingTx 2 [(addrAt27, 100000)]
           tx = spendingTx [(txHash coin, 0)] [(otherAddr 0, 90000)]
-          tsd = TxSignData tx [coin] [legacyPath (Deriv :/ 2 :/ 7)] [] Nothing Nothing [] noLabel
+          tsd = TxSignData tx [coin] [legacyPath (Deriv :/ idx 2 :/ idx 7)] [] Nothing Nothing [] noLabel
       signWalletTx btc tsd [(Bip44, testAccountKey)] `shouldBe` Left "The path bip44/2/7 is of no address of the account: its addresses are at /0/n and /1/n"
 
 {- Signing the inputs -}
@@ -580,9 +580,9 @@ signInputsSpec =
           unsignedBoth = TxSignData tx [simpleFunding, theirFunding] [] [] Nothing Nothing [] noLabel
       bothCoins <- expectRight $ spentCoins btc unsignedBoth
       -- The other wallet signs its input alone, with haskoin-core's signer
-      let theirKey = wrapSecKey True (derivePath (Deriv :/ 0 :/ 0 :: SoftPath) testSegwitAccountKey).key
+      let theirKey = wrapSecKey True (prvAt (Deriv :/ idx 0 :/ idx 0 :: SoftPath) testSegwitAccountKey).key
       theirsSigned <- expectRight $ signInput btc tx 1 (coinSigInput btc (bothCoins !! 1)) theirKey
-      let tsd = unsignedBoth {txSignDataTx = theirsSigned, txSignDataInputPaths = [legacyPath (Deriv :/ 0 :/ 0)]}
+      let tsd = unsignedBoth {txSignDataTx = theirsSigned, txSignDataInputPaths = [legacyPath (Deriv :/ idx 0 :/ idx 0)]}
       (signed, _) <- expectRight $ signWalletTx btc tsd [(Bip44, testAccountKey)]
       isSigned signed.txSignDataTx `shouldBe` True
       verifySignedTx btc signed `shouldBe` Right ()
@@ -637,8 +637,8 @@ signInputsSpec =
     -- kind, as the summary lists it
     mine kind addr path = Map.singleton addr (MyInputs 0 (PoolPath kind path) "" [])
     -- The coins as haskoin-core's verifier takes them
-    spent :: [SpentCoin] -> [(ScriptOutput, Word64, OutPoint)]
-    spent spentCoins' = [(c.script, c.value, c.outpoint) | c <- spentCoins']
+    spent :: [SpentCoin] -> [(ScriptOutput, Word64, Maybe TokenData, OutPoint)]
+    spent spentCoins' = [(c.script, c.value, Nothing, c.outpoint) | c <- spentCoins']
     -- The transaction with the script of input i replaced, as another
     -- signer leaves the input it signed
     withInputScript :: Int -> BS.ByteString -> Tx -> Tx
@@ -674,7 +674,7 @@ verificationSpec =
     -- No node accepts it: the transaction is verified as a whole as well.
     it "refuses a signed transaction that pays more than its coins hold" $ do
       let overpaying = spendingTx [(txHash simpleFunding, 0)] [(otherAddr 0, 200000000)]
-          unsigned = TxSignData overpaying [simpleFunding] [legacyPath (Deriv :/ 0 :/ 0)] [] Nothing Nothing [] noLabel
+          unsigned = TxSignData overpaying [simpleFunding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] Nothing Nothing [] noLabel
       coins <- expectRight $ spentCoins btc unsigned
       signed <- expectRight $ signInputs btc [(Bip44, testAccountKey)] (Map.singleton (externalAddr 0) (MyInputs 0 (legacyPath "/0/0") "" [])) overpaying coins
       verifySignedTx btc unsigned {txSignDataTx = signed}
@@ -768,7 +768,7 @@ walletTransaction = do
     amount low high = fromIntegral <$> choose (low, fromIntegral high)
     walletAddresses = fst <$> walletPaths
     walletPaths =
-      [(externalAddr i, legacyPath (Deriv :/ 0 :/ fromIntegral i)) | i <- [0 .. 9 :: Int]]
-        <> [(internalAddr i, legacyPath (Deriv :/ 1 :/ fromIntegral i)) | i <- [0 .. 9 :: Int]]
-        <> [(segwitExternalAddr i, segwitPath (Deriv :/ 0 :/ fromIntegral i)) | i <- [0 .. 9 :: Int]]
-        <> [(segwitInternalAddr i, segwitPath (Deriv :/ 1 :/ fromIntegral i)) | i <- [0 .. 9 :: Int]]
+      [(externalAddr i, legacyPath (Deriv :/ idx 0 :/ pathStep i)) | i <- [0 .. 9 :: Int]]
+        <> [(internalAddr i, legacyPath (Deriv :/ idx 1 :/ pathStep i)) | i <- [0 .. 9 :: Int]]
+        <> [(segwitExternalAddr i, segwitPath (Deriv :/ idx 0 :/ pathStep i)) | i <- [0 .. 9 :: Int]]
+        <> [(segwitInternalAddr i, segwitPath (Deriv :/ idx 1 :/ pathStep i)) | i <- [0 .. 9 :: Int]]

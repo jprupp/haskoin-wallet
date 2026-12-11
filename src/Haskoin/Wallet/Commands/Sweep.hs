@@ -16,7 +16,7 @@ where
 
 import Control.Applicative ((<|>))
 import Control.Monad (forM, forM_, unless, when, (<=<))
-import Control.Monad.Except (ExceptT (..), throwError, withExceptT)
+import Control.Monad.Except (ExceptT (..), liftEither, throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Foldable (for_)

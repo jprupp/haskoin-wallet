@@ -82,7 +82,7 @@ where
 
 import Conduit (MonadUnliftIO)
 import Control.Monad (forM, forM_)
-import Control.Monad.Except (ExceptT, throwError)
+import Control.Monad.Except (ExceptT, liftEither, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.List (sortOn)

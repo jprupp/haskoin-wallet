@@ -175,24 +175,26 @@ data AddressKey = AddressKey
 
 -- | The address of the account at a path, its script of the kind of the
 -- account, with its key derived from the seed: the fingerprint of the
--- seed and the full path
-addressKey :: FileAccount -> SoftPath -> AddressKey
-addressKey acc path =
-  AddressKey
-    { addressPath = PoolPath acc.fileAccountKind path,
-      addressPublic = public,
-      addressScript = encodeSerial (keyScript acc.fileAccountKind public),
-      addressDerivation = Derivation acc.fileAccountFingerprint (listToPath (pathToList acc.fileAccountPath <> pathToList path))
-    }
-  where
-    public = wrapPubKey True (derivePubPath path acc.fileAccountXPub).key
+-- seed and the full path. What is wrong with the key at the path, if it
+-- has none: the account key is the file's, so its child may be invalid.
+addressKey :: FileAccount -> SoftPath -> Either String AddressKey
+addressKey acc path = do
+  derived <- derivePubPath path acc.fileAccountXPub
+  let public = wrapPubKey True derived.key
+  return
+    AddressKey
+      { addressPath = PoolPath acc.fileAccountKind path,
+        addressPublic = public,
+        addressScript = encodeSerial (keyScript acc.fileAccountKind public),
+        addressDerivation = Derivation acc.fileAccountFingerprint (listToPath (pathToList acc.fileAccountPath <> pathToList path))
+      }
 
 -- | The address of a pool at a path: that of its account of the kind of
 -- the path. A path of a kind the pool has no account of is refused.
 poolAddressKey :: [FileAccount] -> PoolPath -> Either String AddressKey
 poolAddressKey accounts path =
   case [acc | acc <- accounts, acc.fileAccountKind == path.pathKind] of
-    acc : _ -> Right (addressKey acc path.pathInAccount)
+    acc : _ -> addressKey acc path.pathInAccount
     [] -> Left ("The path " <> cs (poolPathText path) <> " is of a " <> cs (kindName path.pathKind) <> " account, which the file was given no key of")
 
 -- | The PSBT of a transaction file, with the keys of the accounts given in
@@ -625,7 +627,7 @@ accountMatch netM psbt spent acc = do
     labelOf m = traverse (textOf "The label of an address") (lookupProprietary hwIdentifier addressLabelField m)
     -- The script of the address of the account at a path, or none where
     -- the account has no key
-    scriptAt path = case tryDerivePubPath path acc.fileAccountXPub of
+    scriptAt path = case derivePubPath path acc.fileAccountXPub of
       Right derived -> Just (encodeSerial (keyScript acc.fileAccountKind (wrapPubKey True derived.key)))
       Left _ -> Nothing
 
@@ -652,9 +654,9 @@ matchRecord acc place (public, derivation)
       Nothing -> True
     -- Whether the record's key is the account's at a soft path below it.
     -- The path comes from the file and may be of any length, so it is
-    -- followed with tryDerivePubPath, which does not throw: a path too
+    -- followed with derivePubPath, which does not throw: a path too
     -- deep to have a key is of no key of the account.
-    keyAt path = case tryDerivePubPath path acc.fileAccountXPub of
+    keyAt path = case derivePubPath path acc.fileAccountXPub of
       Right derived -> wrapPubKey True derived.key == public
       Left _ -> False
     resolve rest fromSeed = case toSoft (listToPath rest) of

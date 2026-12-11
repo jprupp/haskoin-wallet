@@ -38,7 +38,7 @@ module Haskoin.Wallet.Commands.Payment
 where
 
 import Control.Monad (filterM, forM, unless, void, when, (<=<))
-import Control.Monad.Except (ExceptT (..), catchError, throwError, withExceptT)
+import Control.Monad.Except (catchError, ExceptT (..), liftEither, throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Either (isLeft)

@@ -20,7 +20,7 @@ import Data.IORef (newIORef, readIORef)
 import Data.List (nub, subsequences)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Haskoin (btc, encodeHex, makeXPrvKey, xPrvExport)
+import Haskoin (btc, encodeHex, xPrvExport)
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret (..), Share (..), combineMnemonics, decodeShare, decryptMasterSecret)
 import Haskoin.Wallet.Keys.Shares
 import Haskoin.Wallet.TestUtils
@@ -346,7 +346,7 @@ typedSpec =
       backup <- expectRight $ rebuilt shares
       (backup.identifier, backup.extendable, backup.iterationExponent) `shouldBe` (9497, False, 0)
       -- The master key the tests of the device give for the passphrase
-      fmap (xPrvExport btc . makeXPrvKey) (decryptMasterSecret "TREZOR" backup) `shouldBe` Right testGroupSharesMasterKey
+      fmap (xPrvExport btc . masterOf) (decryptMasterSecret "TREZOR" backup) `shouldBe` Right testGroupSharesMasterKey
 
     -- Two shares of one 2-of-3 backup and one made the same way from
     -- another seed, with the same identifier: the digest tells

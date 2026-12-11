@@ -1202,7 +1202,7 @@ wrongSignerSpec =
         run `shouldNotSatisfy` askedMnemonic
   where
     bothSigners =
-      TxSignData (spendingTx [(txHash payment, 0), (txHash oldCoin, 0)] [(otherAddr 0, 70000)]) [payment, oldCoin] [legacyPath (Deriv :/ 0 :/ 0)] [] (Just 10) Nothing [] noLabel
+      TxSignData (spendingTx [(txHash payment, 0), (txHash oldCoin, 0)] [(otherAddr 0, 70000)]) [payment, oldCoin] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] (Just 10) Nothing [] noLabel
 
 -- The keys are typed hidden, so the user cannot see a typo. A word that
 -- did not read as a key was dropped as a label: a mistyped key among good

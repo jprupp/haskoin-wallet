@@ -97,7 +97,7 @@
 -- network, at the root of its address. So each network has a key with the
 -- address of its server: host-btc, host-bch and so on ('hostKey'). hw
 -- asks that address as it is written, and adds nothing to it
--- ('Haskoin.Wallet.Store.resourceUrl'). A user who runs a haskoin-store
+-- ('Haskoin.Wallet.Store.storeClient'). A user who runs a haskoin-store
 -- gives its address, and needs nothing in front of it.
 --
 -- The file had one key before, host, for every network, and hw put the
@@ -323,7 +323,7 @@ data Config = Config
     -- web address of the haskoin-store that hw asks about the chain of
     -- that network, or Nothing for a network without a server
     -- ('networkHost'). hw asks the address as it is written, with a slash
-    -- at its end or without one ('Haskoin.Wallet.Store.resourceUrl').
+    -- at its end or without one ('Haskoin.Wallet.Store.storeClient').
     configHosts :: [(Network, Maybe Text)],
     -- | The gap of BIP44: how many unused addresses hw generates past the
     -- last used one of a chain, and looks at for payments on a sync

@@ -100,7 +100,7 @@ import Haskoin.Wallet.Tx.CoinSelection
 import Haskoin.Wallet.Tx.LockTime (withHeader)
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Size (accountOutputKind, checkFeeRate, checkStandardSize, outputDustLimit, recipientOutputKind)
-import Haskoin.Wallet.Util (addrToTextE, randomShuffle, safeSubtract)
+import Haskoin.Wallet.Util (addrToTextE, liftMaybe, randomShuffle, safeSubtract)
 import Numeric.Natural (Natural)
 import System.Random (StdGen, splitGen)
 

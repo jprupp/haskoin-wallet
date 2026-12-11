@@ -64,9 +64,9 @@ import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Portfolio (Portfolio (..), portfolioText)
 import Haskoin.Wallet.Database.Tag (TagFilter (..), addressKept, isTagFiltered, noTagFilter)
-import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), addressKind, checkKindOnNetwork, keyAddress, kindName, kindNamed, kindNames, poolPathText, readingNetworks)
+import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), addressKind, checkKindOnNetwork, keyAddress, kindName, kindNamed, kindNames, pathStep, poolPathText, readingNetworks)
 import Haskoin.Wallet.Tags (ShownTag, Tag, tagText)
-import Haskoin.Wallet.Util (addrToTextE, jsonTime, readNatural, rowLimit, textToAddrE)
+import Haskoin.Wallet.Util (addrToTextE, jsonTime, liftMaybe, readNatural, rowLimit, textToAddrE)
 import Numeric.Natural (Natural)
 
 {- The two chains -}
@@ -512,9 +512,9 @@ insertAddress net accId addrType index addr = do
 
 -- | Label a receiving address of the account, by its index
 setAddrLabel :: (MonadUnliftIO m) => DBAccountId -> Int -> Text -> ExceptT String (DB m) DBAddress
-setAddrLabel accId idx label = do
-  let key = DBAddressKey accId False idx
-  row <- lift (P.get key) >>= liftMaybe ("Address " <> show idx <> " does not exist")
+setAddrLabel accId position label = do
+  let key = DBAddressKey accId False position
+  row <- lift (P.get key) >>= liftMaybe ("Address " <> show position <> " does not exist")
   lift $ P.update key [DBAddressLabel P.=. label]
   return row {dBAddressLabel = label}
 
@@ -649,7 +649,7 @@ chainPathText :: Maybe AccountKind -> AddrType -> KeyIndex -> String
 chainPathText kindM addrType index =
   maybe (pathToStr path) (\kind -> cs (poolPathText (PoolPath kind path))) kindM
   where
-    path = addrDeriv addrType :/ index
+    path = addrDeriv addrType :/ pathStep index
 
 {- An address the user names by its text or its path -}
 
@@ -1064,11 +1064,11 @@ inPool pool addr = isJust <$> poolAddressRow pool addr
 
 -- | The path of the receiving chain below the key of an account: \/0
 extDeriv :: SoftPath
-extDeriv = Deriv :/ 0
+extDeriv = Deriv :/ idx 0
 
 -- | The path of the change chain below the key of an account: \/1
 intDeriv :: SoftPath
-intDeriv = Deriv :/ 1
+intDeriv = Deriv :/ idx 1
 
 -- | Whether the path of an address below the key of its account is on
 -- the change chain: \/1\/i
@@ -1082,9 +1082,12 @@ isIntPath p =
 pathText :: SoftPath -> Text
 pathText = cs . pathToStr
 
--- | The derivation path of an address, from its chain and index
+-- | The derivation path of an address, from its chain and index. The index
+-- is below 2^31, as the rows of the database hold and the paths the user
+-- types are read ('readChainPath'): another is a bug, and fails by name
+-- ('pathStep').
 chainPath :: Bool -> Int -> SoftPath
-chainPath internal index = (if internal then intDeriv else extDeriv) :/ fromIntegral index
+chainPath internal index = (if internal then intDeriv else extDeriv) :/ pathStep index
 
 -- | The chain and index of a derivation path, for one of the two chains
 chainIndex :: SoftPath -> Maybe (AddrType, KeyIndex)
@@ -1207,12 +1210,13 @@ deriveChainAddress kind = deriveChainAddressBy (Just . keyAddress kind)
 -- address, as for a kind of address the network does not have.
 --
 -- The key of an account comes from outside, from a wallet file or the
--- database, so the derivation is the one of haskoin-core with an error
--- value, 'tryDerivePubPath', as haskoin-core asks for such a key: the
--- one without throws out of pure code.
+-- database, so the derivation gives an error value, as haskoin-core's
+-- 'derivePubPath' does. An index of 2^31 or more has no address either:
+-- it is no step of a path.
 deriveChainAddressBy :: (XPubKey -> Maybe Address) -> XPubKey -> SoftPath -> KeyIndex -> Maybe Address
-deriveChainAddressBy addressOf pub chain i =
-  addressOf =<< eitherToMaybe (tryDerivePubPath (chain :/ i) pub)
+deriveChainAddressBy addressOf pub chain i = do
+  step <- pathIndex i
+  addressOf =<< eitherToMaybe (derivePubPath (chain :/ step) pub)
 
 -- | The addresses of a chain of the public key of an account of the kind
 -- from an index, as many as asked, with their indices; an index with an

@@ -63,8 +63,8 @@ vectorsSpec =
       origins <- map recordOrigin . filter ((== TxRecord) . recordType) <$> vectorRecords
       origins `shouldBe` [Just "wpkh([d34db33f/84'/0'/0'])", Just "wpkh([d34db33f/84'/0'/1'])"]
       map (>>= parseOrigin) origins
-        `shouldBe` [ Just (Origin ["wpkh"] "d34db33f" (toGeneric (Deriv :| 84 :| 0 :| 0 :: HardPath))),
-                     Just (Origin ["wpkh"] "d34db33f" (toGeneric (Deriv :| 84 :| 0 :| 1 :: HardPath)))
+        `shouldBe` [ Just (Origin ["wpkh"] "d34db33f" (toGeneric (Deriv :| idx 84 :| idx 0 :| idx 0 :: HardPath))),
+                     Just (Origin ["wpkh"] "d34db33f" (toGeneric (Deriv :| idx 84 :| idx 0 :| idx 1 :: HardPath)))
                    ]
 
 {- The lines of a file -}
@@ -252,10 +252,10 @@ pathSpec :: Spec
 pathSpec = do
   describe "The key path of a record" $ do
     it "is the path of the address from the account, written as hw shows it" $
-      keypathText (Deriv :/ 1 :/ 123) `shouldBe` "/1/123"
+      keypathText (Deriv :/ idx 1 :/ idx 123) `shouldBe` "/1/123"
 
     it "reads back as written" $
-      parseKeypath "/1/123" `shouldBe` Just (Deriv :/ 1 :/ 123)
+      parseKeypath "/1/123" `shouldBe` Just (Deriv :/ idx 1 :/ idx 123)
 
     it "is not read as a whole descriptor, nor with hardened steps" $ do
       parseKeypath "wpkh([d34db33f/84'/0'/0'/1/123])" `shouldBe` Nothing

@@ -14,13 +14,12 @@ where
 
 import Control.Applicative ((<|>))
 import Control.Monad (unless, when)
-import Control.Monad.Except (ExceptT (..), throwError)
+import Control.Monad.Except (ExceptT (..), liftEither, throwError)
 import Control.Monad.Trans.Class (lift)
 import Data.Foldable (for_)
 import Data.Maybe (isJust)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
-import Haskoin
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (shellWord)
 import Haskoin.Wallet.Cli.Response

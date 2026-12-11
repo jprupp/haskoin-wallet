@@ -22,7 +22,7 @@ import Haskoin.Wallet.Tx.Recipient (Share (..))
 import Haskoin.Wallet.Amounts (AmountUnit (..))
 import Haskoin.Wallet.Cli.PrettyPrinter (dustReportDoc)
 import Haskoin.Wallet.Database.Coin (JsonCoin, spendableCoins)
-import Haskoin.Wallet.Keys (AccountKind (..), PoolPath, legacyPath)
+import Haskoin.Wallet.Keys (AccountKind (..), PoolPath, legacyPath, pathStep)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.Building (BuiltTx (..), WalletCoins (..), fetchWalletCoins)
 import Haskoin.Wallet.Tx.BuildingSpec (fundedBoth)
@@ -84,8 +84,8 @@ found unspents recipients =
     { coins = unspents,
       coinPaths =
         Map.fromList $
-          [(externalAddr i, legacyPath (Deriv :/ 0 :/ fromIntegral i)) | i <- [0 .. 9]]
-            <> [(segwitExternalAddr i, segwitPath (Deriv :/ 0 :/ fromIntegral i)) | i <- [0 .. 9]],
+          [(externalAddr i, legacyPath (Deriv :/ idx 0 :/ pathStep i)) | i <- [0 .. 9]]
+            <> [(segwitExternalAddr i, segwitPath (Deriv :/ idx 0 :/ pathStep i)) | i <- [0 .. 9]],
       recipientPaths = Map.fromList recipients
     }
 
@@ -112,12 +112,12 @@ oneDustReport value = sendAllDustReport 10 [(otherAddr 0, Remainder)] twoCoins [
 -- | The three dust coins of 'threeDustReport' as coins shows them: each
 -- at the receiving address of the bip44 account with its index
 threeDustViews :: [JsonCoin]
-threeDustViews = [coinViewAt (legacyPath (Deriv :/ 0 :/ i)) (coin 2 i v) | (i, v) <- [(0, 1200), (1, 900), (2, 546)]]
+threeDustViews = [coinViewAt (legacyPath (Deriv :/ idx 0 :/ pathStep i)) (coin 2 i v) | (i, v) <- [(0, 1200), (1, 900), (2, 546)]]
 
 -- | The dust coin of 'oneDustReport' of the value given as coins shows it,
 -- at the first receiving address of the bip44 account
 oneDustView :: Natural -> [JsonCoin]
-oneDustView value = [coinViewAt (legacyPath (Deriv :/ 0 :/ 0)) (coin 2 0 value)]
+oneDustView value = [coinViewAt (legacyPath (Deriv :/ idx 0 :/ idx 0)) (coin 2 0 value)]
 
 -- | The report on the dust coins given beside the coins of 50000 and
 -- 30000, all sent to one address
@@ -200,7 +200,7 @@ buildSpec =
       built <- expectRight $ build (found twoCoins []) [(otherAddr 0, Remainder)]
       ((.outpoint) <$> built.tx.inputs) `shouldBe` [OutPoint (fakeTxHash 1) 0, OutPoint (fakeTxHash 1) 1]
       outputsOf built.tx `shouldBe` [(otherAddr 0, 76600)]
-      built.inputPaths `shouldBe` [legacyPath (Deriv :/ 0 :/ 0), legacyPath (Deriv :/ 0 :/ 1)]
+      built.inputPaths `shouldBe` [legacyPath (Deriv :/ idx 0 :/ idx 0), legacyPath (Deriv :/ idx 0 :/ idx 1)]
       built.outputPaths `shouldBe` []
 
     -- 50000 + 30000 less the fee of 2610 of the 261 virtual bytes
@@ -211,7 +211,7 @@ buildSpec =
 
     it "records the path of each coin with the type of its account" $ do
       built <- expectRight $ build (found bothTypes []) [(otherAddr 0, Remainder)]
-      built.inputPaths `shouldBe` [legacyPath (Deriv :/ 0 :/ 0), segwitPath (Deriv :/ 0 :/ 0)]
+      built.inputPaths `shouldBe` [legacyPath (Deriv :/ idx 0 :/ idx 0), segwitPath (Deriv :/ idx 0 :/ idx 0)]
 
     -- 80000 - 30000 - 3740 = 46260
     it "pays the fixed amounts and what remains" $ do
@@ -219,14 +219,14 @@ buildSpec =
       outputsOf built.tx `shouldBe` [(otherAddr 0, 30000), (otherAddr 1, 46260)]
 
     it "records the path of a recipient of the wallet" $ do
-      built <- expectRight $ build (found twoCoins [(externalAddr 3, legacyPath (Deriv :/ 0 :/ 3))]) [(externalAddr 3, Remainder)]
-      built.outputPaths `shouldBe` [legacyPath (Deriv :/ 0 :/ 3)]
+      built <- expectRight $ build (found twoCoins [(externalAddr 3, legacyPath (Deriv :/ idx 0 :/ idx 3))]) [(externalAddr 3, Remainder)]
+      built.outputPaths `shouldBe` [legacyPath (Deriv :/ idx 0 :/ idx 3)]
 
     -- The coins of the bip44 account, moved to an address of the bip84
     -- account of the same portfolio
     it "records the path of a recipient of the other type of the portfolio, with its type" $ do
-      built <- expectRight $ build (found twoCoins [(segwitExternalAddr 3, segwitPath (Deriv :/ 0 :/ 3))]) [(segwitExternalAddr 3, Remainder)]
-      built.outputPaths `shouldBe` [segwitPath (Deriv :/ 0 :/ 3)]
+      built <- expectRight $ build (found twoCoins [(segwitExternalAddr 3, segwitPath (Deriv :/ idx 0 :/ idx 3))]) [(segwitExternalAddr 3, Remainder)]
+      built.outputPaths `shouldBe` [segwitPath (Deriv :/ idx 0 :/ idx 3)]
 
     it "is a version 2 transaction with the lock time given, its inputs marked replaceable on Bitcoin" $ do
       built <- expectRight $ build (found twoCoins []) [(otherAddr 0, Remainder)]
@@ -361,7 +361,7 @@ reportSpec =
     -- The coin of 1200 is worth spending up to (1200 - 1) / 148 = 8
     -- satoshis a byte, and the coin of 600 up to (600 - 1) / 68 = 8.
     it "gives each dust coin the fee of its own input when the dust coins are of both types" $ do
-      let views = [coinViewAt (legacyPath (Deriv :/ 0 :/ 0)) (coin 2 0 1200), coinViewAt (segwitPath (Deriv :/ 0 :/ 1)) (segwitCoin 2 1 600)]
+      let views = [coinViewAt (legacyPath (Deriv :/ idx 0 :/ idx 0)) (coin 2 0 1200), coinViewAt (segwitPath (Deriv :/ idx 0 :/ idx 1)) (segwitCoin 2 1 600)]
       shown <- renderedLines <$> dustReportDoc btc UnitSatoshi views (dustReportOf [coin 2 0 1200, segwitCoin 2 1 600])
       take 9 shown
         `shouldBe` [ "2 coins cost more to spend than they are worth at 10 sat/vB:",
@@ -401,7 +401,7 @@ signDataSpec =
         spendable <- spendableCoins pool 1
         tsd <- buildSendAllSignData UnitSatoshi (mkStdGen 0) pool spendable [(otherAddr 0, Remainder)] 10 800002
         liftIO $ do
-          tsd.txSignDataInputPaths `shouldMatchList` [legacyPath (Deriv :/ 0 :/ 0), segwitPath (Deriv :/ 0 :/ 0)]
+          tsd.txSignDataInputPaths `shouldMatchList` [legacyPath (Deriv :/ idx 0 :/ idx 0), segwitPath (Deriv :/ idx 0 :/ idx 0)]
           tsd.txSignDataOutputPaths `shouldBe` []
           tsd.txSignDataInputs `shouldMatchList` [fundingWorth [50000], segwitFundingWorth [30000]]
 
@@ -417,4 +417,4 @@ signDataSpec =
         liftIO $ do
           ((.outpoint) <$> tsd.txSignDataTx.inputs) `shouldBe` [OutPoint (txHash (fundingWorth [50000])) 0]
           outputsOf tsd.txSignDataTx `shouldBe` [(segwitExternalAddr 0, 48110)]
-          tsd.txSignDataOutputPaths `shouldBe` [segwitPath (Deriv :/ 0 :/ 0)]
+          tsd.txSignDataOutputPaths `shouldBe` [segwitPath (Deriv :/ idx 0 :/ idx 0)]

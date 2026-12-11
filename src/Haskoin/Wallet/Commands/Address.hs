@@ -14,7 +14,7 @@ module Haskoin.Wallet.Commands.Address
 where
 
 import Control.Monad (forM)
-import Control.Monad.Except (ExceptT (..), runExceptT, throwError)
+import Control.Monad.Except (ExceptT (..), liftEither, runExceptT, throwError)
 import Control.Monad.Trans.Class (lift)
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.String.Conversions (cs)

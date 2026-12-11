@@ -20,6 +20,10 @@ tests of all this. The memory `host-per-network` has the decisions.
   `checkHealth` only where the moment matters, as before a mnemonic.
 - A message names the address as the file has it, with its path: `The store
   at http://localhost:3000/btc/`.
+- Calls go through `Haskoin.Store.Api.Client` of haskoin-core, on warpy: one
+  client per network and address (`Connections`). `callFailure` puts warpy's
+  `Failure` in words; warpy passes the HTTP library's names, as
+  "NoResponseDataReceived" (`unansweredReason`). An answer over warpy's 512 MiB bound is `AnswerTooLarge`.
 - A server that cannot be reached is not asked again for its other networks.
   "The same server" is the scheme, the name and the port (`serverOf`).
 

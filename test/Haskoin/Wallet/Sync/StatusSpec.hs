@@ -112,11 +112,11 @@ spec = do
     -- The accounts of the kinds hw does not hold, which recover looks for
     -- on each network
     it "tells where a search over the accounts of a seed is, and how many accounts it found paid" $
-      statusText "recover on btc" (LookingAtAccount (Deriv :| 49 :| 0 :| 3) 2)
+      statusText "recover on btc" (LookingAtAccount (Deriv :| idx 49 :| idx 0 :| idx 3) 2)
         `shouldBe` "recover on btc: looking at /49'/0'/3', 2 accounts paid so far"
 
     it "says account in the singular for one paid account" $
-      statusText "recover on btc" (LookingAtAccount (Deriv :| 86 :| 0 :| 1) 1)
+      statusText "recover on btc" (LookingAtAccount (Deriv :| idx 86 :| idx 0 :| idx 1) 1)
         `shouldBe` "recover on btc: looking at /86'/0'/1', 1 account paid so far"
 
     -- 20 characters for the name, 2 for the colon and its space, 20 for
@@ -140,8 +140,8 @@ spec = do
     -- on Bitcoin Cash too
     it "are told as those of recover on a network, for the search over the accounts hw does not hold" $ do
       steps <- newIORef []
-      tellSearch (notingSteps steps) bch (Deriv :| 44 :| 0 :| 2) 1
-      readIORef steps `shouldReturn` [("recover on bch", LookingAtAccount (Deriv :| 44 :| 0 :| 2) 1)]
+      tellSearch (notingSteps steps) bch (Deriv :| idx 44 :| idx 0 :| idx 2) 1
+      readIORef steps `shouldReturn` [("recover on bch", LookingAtAccount (Deriv :| idx 44 :| idx 0 :| idx 2) 1)]
 
   describe "The store of a first health check" $ do
     it "tells that it checks the health of the store of its network when asked whether it is up" $ do

@@ -28,7 +28,7 @@ import Haskoin.Wallet.Tx.CoinSelection
 import Haskoin.Wallet.Config (Config)
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.RawTx
-import Haskoin.Wallet.Keys (AccountKind (..), PoolPath, legacyPath)
+import Haskoin.Wallet.Keys (AccountKind (..), PoolPath, legacyPath, pathStep)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.Building
 import Haskoin.Wallet.Database.TxInfo (TxInfo (..), TxSummary (..))
@@ -80,18 +80,18 @@ wallet unspents recipients =
     { coins = unspents,
       coinPaths =
         Map.fromList $
-          [(externalAddr i, legacyPath (Deriv :/ 0 :/ fromIntegral i)) | i <- [0 .. 9]]
-            <> [(segwitExternalAddr i, segwitPath (Deriv :/ 0 :/ fromIntegral i)) | i <- [0 .. 9]],
+          [(externalAddr i, legacyPath (Deriv :/ idx 0 :/ pathStep i)) | i <- [0 .. 9]]
+            <> [(segwitExternalAddr i, segwitPath (Deriv :/ idx 0 :/ pathStep i)) | i <- [0 .. 9]],
       recipientPaths = Map.fromList recipients
     }
 
 -- | The change address of the builds: /1/0 of the bip44 account
 firstChange :: (Address, PoolPath)
-firstChange = (internalAddr 0, legacyPath (Deriv :/ 1 :/ 0))
+firstChange = (internalAddr 0, legacyPath (Deriv :/ idx 1 :/ idx 0))
 
 -- | The first change address of the bip84 account, /1/0
 segwitChange :: (Address, PoolPath)
-segwitChange = (segwitInternalAddr 0, segwitPath (Deriv :/ 1 :/ 0))
+segwitChange = (segwitInternalAddr 0, segwitPath (Deriv :/ idx 1 :/ idx 0))
 
 -- | The portfolio with one coin, of its bip84 account: 400000 at the first
 -- receiving address of that account, /0/0
@@ -104,7 +104,7 @@ cashWallet :: WalletCoins
 cashWallet =
   WalletCoins
     { coins = [storeCoin (fakeTxHash 8, 0) (Just 800000) bchExternalAddr 400000],
-      coinPaths = Map.fromList [(bchExternalAddr, legacyPath (Deriv :/ 0 :/ 0))],
+      coinPaths = Map.fromList [(bchExternalAddr, legacyPath (Deriv :/ idx 0 :/ idx 0))],
       recipientPaths = Map.empty
     }
 
@@ -194,8 +194,8 @@ transactionSpec =
       built <- expectRight $ pay [400000] [(otherAddr 0, 350000)]
       spends built `shouldBe` ([400000], [(internalAddr 0, 47740), (otherAddr 0, 350000)])
       feePaid built `shouldBe` 2260
-      built.inputPaths `shouldBe` [legacyPath (Deriv :/ 0 :/ 0)]
-      built.outputPaths `shouldBe` [legacyPath (Deriv :/ 1 :/ 0)]
+      built.inputPaths `shouldBe` [legacyPath (Deriv :/ idx 0 :/ idx 0)]
+      built.outputPaths `shouldBe` [legacyPath (Deriv :/ idx 1 :/ idx 0)]
     -- 10 + 41 + 34 + 31 = 116 bytes, then (2 + 108) / 4 of witness data,
     -- rounded up to 28: 144 virtual bytes, a fee of 1440 at 10, and 400000
     -- - 350000 - 1440 = 48560 of change, at the change address /1/0 of the
@@ -204,7 +204,7 @@ transactionSpec =
       built <- expectRight $ payWithChange segwitWallet segwitChange [(otherAddr 0, 350000)]
       spends built `shouldBe` ([400000], [(segwitInternalAddr 0, 48560), (otherAddr 0, 350000)])
       feePaid built `shouldBe` 1440
-      (built.inputPaths, built.outputPaths) `shouldBe` ([segwitPath (Deriv :/ 0 :/ 0)], [segwitPath (Deriv :/ 1 :/ 0)])
+      (built.inputPaths, built.outputPaths) `shouldBe` ([segwitPath (Deriv :/ idx 0 :/ idx 0)], [segwitPath (Deriv :/ idx 1 :/ idx 0)])
     it "is a version 2 transaction with the lock time given and its inputs marked replaceable" $ do
       built <- expectRight $ pay [400000] [(otherAddr 0, 350000)]
       sortedOutputs built.tx
@@ -240,7 +240,7 @@ transactionSpec =
       spends built `shouldBe` ([300000, 200000], [(internalAddr 0, 146260), (otherAddr 0, 350000)])
       ((.outpoint) <$> built.tx.inputs) `shouldBe` [coinAt three 2, coinAt three 1]
       ((.outpoint) <$> built.spentCoins) `shouldBe` [coinAt three 2, coinAt three 1]
-      built.inputPaths `shouldBe` [legacyPath (Deriv :/ 0 :/ 2), legacyPath (Deriv :/ 0 :/ 1)]
+      built.inputPaths `shouldBe` [legacyPath (Deriv :/ idx 0 :/ idx 2), legacyPath (Deriv :/ idx 0 :/ idx 1)]
     it "has no change output when the coins match the amount and the fee" $ do
       -- Fee: 10 + 148 + 34 = 192 bytes * 10 = 1920
       -- Change: 351920 - 350000 - 1920 = 0
@@ -251,17 +251,17 @@ transactionSpec =
     it "records the path of a recipient of the wallet once" $ do
       -- Two outputs to /0/3: 10 + 148 + 3 * 34 = 260 bytes * 10 = 2600
       -- Change: 400000 - 100000 - 50000 - 2600 = 247400
-      let found = wallet (coinsWorth [400000]) [(externalAddr 3, legacyPath (Deriv :/ 0 :/ 3))]
+      let found = wallet (coinsWorth [400000]) [(externalAddr 3, legacyPath (Deriv :/ idx 0 :/ idx 3))]
       built <- expectRight $ build LargestFirst found [(externalAddr 3, 100000), (externalAddr 3, 50000)] SenderPays
       spends built `shouldBe` ([400000], [(externalAddr 3, 50000), (externalAddr 3, 100000), (internalAddr 0, 247400)])
-      built.outputPaths `shouldBe` [legacyPath (Deriv :/ 1 :/ 0), legacyPath (Deriv :/ 0 :/ 3)]
+      built.outputPaths `shouldBe` [legacyPath (Deriv :/ idx 1 :/ idx 0), legacyPath (Deriv :/ idx 0 :/ idx 3)]
     it "records the path of an address once for several of its coins" $ do
       -- Two coins on /0/0: 10 + 2 * 148 + 2 * 34 = 374 bytes * 10 = 3740
       -- Change: 200000 + 200000 - 350000 - 3740 = 46260
       let found = wallet (coinsOf $ fundingTx 1 [(externalAddr 0, 200000), (externalAddr 0, 200000)]) []
       built <- expectRight $ build LargestFirst found [(otherAddr 0, 350000)] SenderPays
       spends built `shouldBe` ([200000, 200000], [(internalAddr 0, 46260), (otherAddr 0, 350000)])
-      built.inputPaths `shouldBe` [legacyPath (Deriv :/ 0 :/ 0)]
+      built.inputPaths `shouldBe` [legacyPath (Deriv :/ idx 0 :/ idx 0)]
 
 {- The dust limit -}
 
@@ -310,7 +310,7 @@ recipientTypesSpec =
                      ]
                    )
       feePaid built `shouldBe` 3750
-      built.outputPaths `shouldBe` [legacyPath (Deriv :/ 1 :/ 0)]
+      built.outputPaths `shouldBe` [legacyPath (Deriv :/ idx 1 :/ idx 0)]
     it "reports, signs and verifies the payment to every type" $ do
       built <- expectRight $ pay [400000] everyType
       let tsd = TxSignData built.tx [fundingWorth [400000]] built.inputPaths built.outputPaths (Just 10) Nothing [] noLabel
@@ -623,13 +623,13 @@ bothTypesSpec =
       feePaid built `shouldBe` 2950
     it "records the path of each coin with the type of its account" $ do
       built <- expectRight $ build LargestFirst both [(otherAddr 0, 40000)] SenderPays
-      built.inputPaths `shouldBe` [legacyPath (Deriv :/ 0 :/ 0), segwitPath (Deriv :/ 0 :/ 0)]
+      built.inputPaths `shouldBe` [legacyPath (Deriv :/ idx 0 :/ idx 0), segwitPath (Deriv :/ idx 0 :/ idx 0)]
     it "counts the fee for change of the type of the change address: 3 bytes less for a P2WPKH output" $ do
       -- 292 virtual bytes * 10 = 2920
       -- Change: 30000 + 20000 - 40000 - 2920 = 7080
       built <- expectRight $ payWithChange both segwitChange [(otherAddr 0, 40000)]
       spends built `shouldBe` ([30000, 20000], [(segwitInternalAddr 0, 7080), (otherAddr 0, 40000)])
-      built.outputPaths `shouldBe` [segwitPath (Deriv :/ 1 :/ 0)]
+      built.outputPaths `shouldBe` [segwitPath (Deriv :/ idx 1 :/ idx 0)]
     -- The coins are chosen for bip44 change, and the address given is a
     -- bip84 one: the fee would be 30 satoshis too high for it
     it "refuses to assemble a payment at a change address of another type than its fee was counted for" $ do
@@ -709,8 +709,8 @@ databaseSpec =
         found <- fetchWalletCoins pool Nothing [otherAddr 0, externalAddr 0] 1 []
         liftIO $ do
           found.coins `shouldBe` [storeCoin (txHash fund, 0) (Just 0) (externalAddr 0) 400000]
-          found.coinPaths `shouldBe` Map.fromList [(externalAddr 0, legacyPath (Deriv :/ 0 :/ 0))]
-          found.recipientPaths `shouldBe` Map.fromList [(externalAddr 0, legacyPath (Deriv :/ 0 :/ 0))]
+          found.coinPaths `shouldBe` Map.fromList [(externalAddr 0, legacyPath (Deriv :/ idx 0 :/ idx 0))]
+          found.recipientPaths `shouldBe` Map.fromList [(externalAddr 0, legacyPath (Deriv :/ idx 0 :/ idx 0))]
     it "leaves out the coins without enough confirmations" $
       inDatabaseE $ do
         (pool, _) <- fundedPool cfg
@@ -725,8 +725,8 @@ databaseSpec =
           sortedOutputs (txSignDataTx tsd)
             `shouldBe` builtTx 800002 [(txHash fund, 0)] [(internalAddr 0, 47740), (otherAddr 0, 350000)]
           txSignDataInputs tsd `shouldBe` [fund]
-          txSignDataInputPaths tsd `shouldBe` [legacyPath (Deriv :/ 0 :/ 0)]
-          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ 1 :/ 0)]
+          txSignDataInputPaths tsd `shouldBe` [legacyPath (Deriv :/ idx 0 :/ idx 0)]
+          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ idx 1 :/ idx 0)]
           txSignDataFeeRate tsd `shouldBe` Just 10
           isSigned (txSignDataTx tsd) `shouldBe` False
     it "fails on a coin whose raw transaction is missing, naming it and the full sync that fetches it" $
@@ -773,7 +773,7 @@ databaseSpec =
           spentBy tsd `shouldBe` [coinAt [30000] 0, segwitCoinAt [20000] 0]
           paidBy tsd `shouldBe` [(internalAddr 0, 7050), (otherAddr 0, 40000)]
           txSignDataInputs tsd `shouldBe` [fundingWorth [30000], segwitFundingWorth [20000]]
-          txSignDataInputPaths tsd `shouldBe` [legacyPath (Deriv :/ 0 :/ 0), segwitPath (Deriv :/ 0 :/ 0)]
+          txSignDataInputPaths tsd `shouldBe` [legacyPath (Deriv :/ idx 0 :/ idx 0), segwitPath (Deriv :/ idx 0 :/ idx 0)]
 
 {- The coins of one type -}
 
@@ -795,14 +795,14 @@ coinTypeSpec =
         found <- fetchWalletCoins pool (Just Bip44) [] 1 []
         liftIO $ do
           valuesOf found `shouldBe` [100000, 300000]
-          found.coinPaths `shouldBe` Map.fromList [(externalAddr 0, legacyPath (Deriv :/ 0 :/ 0)), (externalAddr 1, legacyPath (Deriv :/ 0 :/ 1))]
+          found.coinPaths `shouldBe` Map.fromList [(externalAddr 0, legacyPath (Deriv :/ idx 0 :/ idx 0)), (externalAddr 1, legacyPath (Deriv :/ idx 0 :/ idx 1))]
     it "are the bip84 coins alone with the type bip84, each with its path" $
       inDatabaseE $ do
         pool <- funded
         found <- fetchWalletCoins pool (Just Bip84) [] 1 []
         liftIO $ do
           valuesOf found `shouldBe` [50000, 200000]
-          found.coinPaths `shouldBe` Map.fromList [(segwitExternalAddr 0, segwitPath (Deriv :/ 0 :/ 0)), (segwitExternalAddr 1, segwitPath (Deriv :/ 0 :/ 1))]
+          found.coinPaths `shouldBe` Map.fromList [(segwitExternalAddr 0, segwitPath (Deriv :/ idx 0 :/ idx 0)), (segwitExternalAddr 1, segwitPath (Deriv :/ idx 0 :/ idx 1))]
     it "are the coins of both types without a type" $
       inDatabaseE $ do
         pool <- funded
@@ -889,7 +889,7 @@ changeTypeSpec =
         tsd <- paying cfg pool Nothing 350000 NoCoinControl (NewChangeAddress (Just Bip84))
         liftIO $ do
           paidBy tsd `shouldBe` [(segwitInternalAddr 0, 47770), (otherAddr 0, 350000)]
-          txSignDataOutputPaths tsd `shouldBe` [segwitPath (Deriv :/ 1 :/ 0)]
+          txSignDataOutputPaths tsd `shouldBe` [segwitPath (Deriv :/ idx 1 :/ idx 0)]
 
     -- A bip84 coin of 400000 pays 350000 with bip84 change: 144 virtual
     -- bytes, 1440, and 48560 of change
@@ -899,7 +899,7 @@ changeTypeSpec =
         tsd <- paying cfg pool Nothing 350000 NoCoinControl (NewChangeAddress Nothing)
         liftIO $ do
           paidBy tsd `shouldBe` [(segwitInternalAddr 0, 48560), (otherAddr 0, 350000)]
-          txSignDataOutputPaths tsd `shouldBe` [segwitPath (Deriv :/ 1 :/ 0)]
+          txSignDataOutputPaths tsd `shouldBe` [segwitPath (Deriv :/ idx 1 :/ idx 0)]
 
     -- A bip44 coin of 400000 pays 350000 with bip44 change: 226 bytes,
     -- 2260, and 47740 of change
@@ -909,7 +909,7 @@ changeTypeSpec =
         tsd <- paying preferringSegwit pool Nothing 350000 NoCoinControl (NewChangeAddress Nothing)
         liftIO $ do
           paidBy tsd `shouldBe` [(internalAddr 0, 47740), (otherAddr 0, 350000)]
-          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ 1 :/ 0)]
+          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ idx 1 :/ idx 0)]
 
     -- The portfolio has a bip44 coin of 20000 and a bip84 coin of 400000,
     -- which pays 350000 alone. The payment spends bip84 coins only, so its
@@ -921,7 +921,7 @@ changeTypeSpec =
         liftIO $ do
           spentBy tsd `shouldBe` [segwitCoinAt [400000] 0]
           paidBy tsd `shouldBe` [(segwitInternalAddr 0, 48560), (otherAddr 0, 350000)]
-          txSignDataOutputPaths tsd `shouldBe` [segwitPath (Deriv :/ 1 :/ 0)]
+          txSignDataOutputPaths tsd `shouldBe` [segwitPath (Deriv :/ idx 1 :/ idx 0)]
 
     -- A bip44 coin of 30000 and a bip84 coin of 20000 pay 40000 together.
     -- With a P2WPKH change output: 292 virtual bytes, 2920, and 7080 of
@@ -932,7 +932,7 @@ changeTypeSpec =
         tsd <- paying preferringSegwit pool Nothing 40000 NoCoinControl (NewChangeAddress Nothing)
         liftIO $ do
           paidBy tsd `shouldBe` [(segwitInternalAddr 0, 7080), (otherAddr 0, 40000)]
-          txSignDataOutputPaths tsd `shouldBe` [segwitPath (Deriv :/ 1 :/ 0)]
+          txSignDataOutputPaths tsd `shouldBe` [segwitPath (Deriv :/ idx 1 :/ idx 0)]
 
     -- The same payment with a P2PKH change output: 295 virtual bytes,
     -- 2950, and 7050 of change
@@ -942,7 +942,7 @@ changeTypeSpec =
         tsd <- paying cfg pool Nothing 40000 NoCoinControl (NewChangeAddress Nothing)
         liftIO $ do
           paidBy tsd `shouldBe` [(internalAddr 0, 7050), (otherAddr 0, 40000)]
-          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ 1 :/ 0)]
+          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ idx 1 :/ idx 0)]
 
     it "takes its new change address in the account of its type alone" $
       inDatabaseE $ do
@@ -976,7 +976,7 @@ changeBackSpec = do
         tsd <- payBack cfg pool 40000 (ChangeBackTo (externalAddr 1))
         liftIO $ do
           paidBy tsd `shouldBe` [(externalAddr 1, 6260), (otherAddr 0, 40000)]
-          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ 0 :/ 1)]
+          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ idx 0 :/ idx 1)]
 
     -- The coin of 400000 at /0/0 pays 350000, and the second receiving
     -- address holds no coin. Fee: 226 bytes * 10 = 2260; change: 47740
@@ -988,7 +988,7 @@ changeBackSpec = do
         tsd <- payBack cfg pool 350000 (ChangeBackTo (externalAddr 1))
         liftIO $ do
           paidBy tsd `shouldBe` [(externalAddr 1, 47740), (otherAddr 0, 350000)]
-          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ 0 :/ 1)]
+          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ idx 0 :/ idx 1)]
 
     it "goes to a change address of the bip44 account of the portfolio" $
       inDatabaseE $ do
@@ -998,7 +998,7 @@ changeBackSpec = do
         tsd <- payBack cfg pool 350000 (ChangeBackTo (internalAddr 0))
         liftIO $ do
           paidBy tsd `shouldBe` [(internalAddr 0, 47740), (otherAddr 0, 350000)]
-          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ 1 :/ 0)]
+          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ idx 1 :/ idx 0)]
 
     -- The change is a P2WPKH output, which the fee is counted for: 10 +
     -- 148 + 34 + 31 = 223 bytes, 2230, and 400000 - 350000 - 2230 = 47770
@@ -1010,7 +1010,7 @@ changeBackSpec = do
         tsd <- payBack cfg pool 350000 (ChangeBackTo (segwitExternalAddr 0))
         liftIO $ do
           paidBy tsd `shouldBe` [(segwitExternalAddr 0, 47770), (otherAddr 0, 350000)]
-          txSignDataOutputPaths tsd `shouldBe` [segwitPath (Deriv :/ 0 :/ 0)]
+          txSignDataOutputPaths tsd `shouldBe` [segwitPath (Deriv :/ idx 0 :/ idx 0)]
 
     it "goes to a change address of the bip84 account of the portfolio" $
       inDatabaseE $ do
@@ -1020,7 +1020,7 @@ changeBackSpec = do
         tsd <- payBack cfg pool 350000 (ChangeBackTo (segwitInternalAddr 0))
         liftIO $ do
           paidBy tsd `shouldBe` [(segwitInternalAddr 0, 47770), (otherAddr 0, 350000)]
-          txSignDataOutputPaths tsd `shouldBe` [segwitPath (Deriv :/ 1 :/ 0)]
+          txSignDataOutputPaths tsd `shouldBe` [segwitPath (Deriv :/ idx 1 :/ idx 0)]
 
     it "takes no new change address" $
       inDatabaseE $ do
@@ -1093,7 +1093,7 @@ changeBackSpec = do
         tsd <- payBack cfg pool 40000 (ChangeToLargestCoin Nothing)
         liftIO $ do
           paidBy tsd `shouldBe` [(externalAddr 1, 6260), (otherAddr 0, 40000)]
-          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ 0 :/ 1)]
+          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ idx 0 :/ idx 1)]
 
     -- Two coins of 30000, at /0/0 and /0/1, pay 40000. Fee: 374 bytes *
     -- 10 = 3740. Change: 60000 - 40000 - 3740 = 16260.
@@ -1112,7 +1112,7 @@ changeBackSpec = do
         tsd <- payBack cfg pool 40000 (ChangeToLargestCoin (Just Bip84))
         liftIO $ do
           paidBy tsd `shouldBe` [(segwitExternalAddr 0, 7080), (otherAddr 0, 40000)]
-          txSignDataOutputPaths tsd `shouldBe` [segwitPath (Deriv :/ 0 :/ 0)]
+          txSignDataOutputPaths tsd `shouldBe` [segwitPath (Deriv :/ idx 0 :/ idx 0)]
 
     -- A bip44 coin of 20000 and a bip84 coin of 30000 pay 40000. The
     -- change of a payment of both types takes the default type, bip44.
@@ -1124,7 +1124,7 @@ changeBackSpec = do
         tsd <- payBack cfg pool 40000 (ChangeToLargestCoin Nothing)
         liftIO $ do
           paidBy tsd `shouldBe` [(externalAddr 0, 7050), (otherAddr 0, 40000)]
-          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ 0 :/ 0)]
+          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ idx 0 :/ idx 0)]
 
     -- The only coin is a bip44 coin of 400000
     it "is refused when the payment spends no coin of the type --change-type asks for" $
@@ -1206,7 +1206,7 @@ cashSpec =
         tsd <- payingCash cfg pool (NewChangeAddress Nothing)
         liftIO $ do
           paidOnCash tsd `shouldBe` [(cashChangeAddr, 47740), (otherAddr 0, 350000)]
-          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ 1 :/ 0)]
+          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ idx 1 :/ idx 0)]
 
     it "is bip44 though the default type of the configuration is bip84" $
       inDatabaseE $ do
@@ -1215,7 +1215,7 @@ cashSpec =
         tsd <- payingCash preferringSegwit pool (NewChangeAddress Nothing)
         liftIO $ do
           paidOnCash tsd `shouldBe` [(cashChangeAddr, 47740), (otherAddr 0, 350000)]
-          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ 1 :/ 0)]
+          txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ idx 1 :/ idx 0)]
 
     it "is refused the type bip84, which the network does not have" $
       inDatabaseE $ do

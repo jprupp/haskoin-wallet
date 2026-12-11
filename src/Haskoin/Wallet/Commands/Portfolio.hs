@@ -27,7 +27,7 @@ module Haskoin.Wallet.Commands.Portfolio
 where
 
 import Control.Monad (forM, guard, join, when)
-import Control.Monad.Except (ExceptT (..), catchError, runExceptT, throwError)
+import Control.Monad.Except (catchError, ExceptT (..), liftEither, runExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Bifunctor (first)
@@ -38,7 +38,6 @@ import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (LocalTime (..), ZonedTime (..), getZonedTime)
-import Haskoin
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Listing
 import Haskoin.Wallet.Cli.PrettyPrinter.Base (orList)

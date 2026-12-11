@@ -62,17 +62,11 @@ dependencies:
   # From 2.0.0, no function takes a secp256k1 context: the library keeps
   # one for the whole process. From 3.0.0, it reads the token prefix of an
   # output of Bitcoin Cash (hasTokenPrefix, splitTokenData), which tells
-  # hw the coins it must never spend.
-  - haskoin-core >= 3.0.0
-  # The API of the store in JSON alone: ApiResponse reads an answer, and
-  # PostTx sends a transaction in hex. From 2.0.1, its readers refuse what
-  # they cannot read when they read it, and pathEncodes tells whether the
-  # path of a request can be written. From 3.0.0, it is built on
-  # haskoin-core 2.0.0 and takes no context either. From 4.0.0, it is built
-  # on haskoin-core 3.0.0, a coin of Bitcoin Cash that holds tokens keeps
-  # its token prefix in its script, and a store is healthy whatever the
-  # state of its mempool (see Haskoin.Wallet.Store.storeIsWell).
-  - haskoin-store-data >= 4.0.0
+  # hw the coins it must never spend. From 4.0.0, it holds the API of
+  # Haskoin Store 3, which haskoin-store-data held before: its endpoints
+  # and their client (Haskoin.Store.Api), and Health, the report of
+  # /health as a list of checks (see Haskoin.Wallet.Store.storeRefusal).
+  - haskoin-core >= 4.0.0
   - http-client >= 0.7
   - http-types >= 0.12.3
   - lens >= 4.18.1
@@ -104,15 +98,15 @@ dependencies:
   # see Haskoin.Wallet.Cli.Pager
   - terminal-size >= 0.3
   - time >= 1.12.2
-  # The failure of a TLS handshake, which tells a host hw could not reach:
-  # see Haskoin.Wallet.Store
-  - tls >= 2.0
   - unicode-transforms >= 0.4
   - unix >= 2.8
   - transformers >= 0.5.6.2
   - unliftio >= 0.2.10
   - unordered-containers >= 0.2.10.0
-  - wreq >= 0.5.3.2
+  # The client of the web API of Haskoin Store 3 (haskoin-core's
+  # Haskoin.Store.Api.Client) runs on it: its endpoints, its failures and
+  # the settings of its connections. See Haskoin.Wallet.Store.
+  - warpy
   # The zip file that holds an OpenDocument spreadsheet, which exportsheet
   # writes: see Haskoin.Wallet.Export.Ods
   - zip-archive >= 0.4

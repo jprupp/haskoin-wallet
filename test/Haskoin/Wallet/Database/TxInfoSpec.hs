@@ -53,6 +53,7 @@ import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), MarshalJsonBox 
 import Haskoin.Wallet.Arbitrary (arbitraryMyInputs, arbitraryMyOutputs, arbitraryTxInfo, arbitraryTxSummary, arbitraryTxType)
 import Test.Hspec
 import Text.RawString.QQ (r)
+import Haskoin.Wallet.Util (liftMaybe)
 
 spec :: Spec
 spec = do
@@ -81,12 +82,12 @@ spec = do
 -- to the summary: the first receiving and the first change address of its
 -- bip44 account
 ourPaths :: Map Address PoolPath
-ourPaths = Map.fromList [(externalAddr 0, legacyPath (Deriv :/ 0 :/ 0)), (internalAddr 0, legacyPath (Deriv :/ 1 :/ 0))]
+ourPaths = Map.fromList [(externalAddr 0, legacyPath (Deriv :/ idx 0 :/ idx 0)), (internalAddr 0, legacyPath (Deriv :/ idx 1 :/ idx 0))]
 
 -- | The same addresses with the first receiving address of the bip84
 -- account of the pool
 bothTypesPaths :: Map Address PoolPath
-bothTypesPaths = Map.insert (segwitExternalAddr 0) (PoolPath Bip84 (Deriv :/ 0 :/ 0)) ourPaths
+bothTypesPaths = Map.insert (segwitExternalAddr 0) (PoolPath Bip84 (Deriv :/ idx 0 :/ idx 0)) ourPaths
 
 -- | The payment: 50000 to the first receiving address, transaction 1
 paymentAt :: Store.BlockRef -> Store.Transaction
@@ -237,8 +238,8 @@ summarySpec =
     it "gives each address of the portfolio in a transaction the type of its account" $ do
       let transfer = spendingStoreTx (fakeTxHash 3) (Store.BlockRef 800001 2) (fakeTxHash 1, 0) (externalAddr 0) [(segwitExternalAddr 0, 49000)]
           summary = storeSummary btc bothTypesPaths transfer
-      (myInputsPath <$> summaryMyInputs summary) `shouldBe` Map.fromList [(externalAddr 0, PoolPath Bip44 (Deriv :/ 0 :/ 0))]
-      (myOutputsPath <$> summaryMyOutputs summary) `shouldBe` Map.fromList [(segwitExternalAddr 0, PoolPath Bip84 (Deriv :/ 0 :/ 0))]
+      (myInputsPath <$> summaryMyInputs summary) `shouldBe` Map.fromList [(externalAddr 0, PoolPath Bip44 (Deriv :/ idx 0 :/ idx 0))]
+      (myOutputsPath <$> summaryMyOutputs summary) `shouldBe` Map.fromList [(segwitExternalAddr 0, PoolPath Bip84 (Deriv :/ idx 0 :/ idx 0))]
 
     -- Portfolio 0 spends its coin of 50000: 40000 to the first receiving
     -- address of portfolio 1, 9000 of change, 1000 of fee
@@ -249,7 +250,7 @@ summarySpec =
       summaryOtherOutputs summary `shouldBe` Map.fromList [(account1Addr, 40000)]
 
     it "describes the same payment as incoming in portfolio 1" $ do
-      let summary = storeSummary btc (Map.fromList [(account1Addr, legacyPath (Deriv :/ 0 :/ 0))]) betweenPortfolios
+      let summary = storeSummary btc (Map.fromList [(account1Addr, legacyPath (Deriv :/ idx 0 :/ idx 0))]) betweenPortfolios
       (summaryType summary, summaryAmount summary) `shouldBe` (TxIncoming, 40000)
       summaryOtherInputs summary `shouldBe` Map.fromList [(externalAddr 0, 50000)]
 
@@ -288,7 +289,7 @@ summarySpec =
     it "adds up several outputs to one address" $ do
       let twice = payoutTx (fakeTxHash 4) (Store.BlockRef 800000 2) [(externalAddr 0, 20000), (externalAddr 0, 30000)]
           summary = summarized twice
-      summaryMyOutputs summary `shouldBe` Map.fromList [(externalAddr 0, MyOutputs 50000 (legacyPath (Deriv :/ 0 :/ 0)) "")]
+      summaryMyOutputs summary `shouldBe` Map.fromList [(externalAddr 0, MyOutputs 50000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "")]
       summaryAmount summary `shouldBe` 50000
 
     -- 20000, then 30000, to /0/0
@@ -307,7 +308,7 @@ summarySpec =
       let coins = [inputFrom (fakeTxHash 1, 0) (externalAddr 0) 30000, inputFrom (fakeTxHash 4, 1) (externalAddr 0) 20000]
           summary = summarized $ storeTx (fakeTxHash 5) (Store.BlockRef 800001 3) coins [outputTo (otherAddr 0) 49000] 1000
       summaryMyInputs summary
-        `shouldBe` Map.fromList [(externalAddr 0, MyInputs 50000 (legacyPath (Deriv :/ 0 :/ 0)) "" [OutPoint (fakeTxHash 1) 0, OutPoint (fakeTxHash 4) 1])]
+        `shouldBe` Map.fromList [(externalAddr 0, MyInputs 50000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "" [OutPoint (fakeTxHash 1) 0, OutPoint (fakeTxHash 4) 1])]
       (summaryType summary, summaryAmount summary) `shouldBe` (TxOutgoing, -50000)
 
     it "adds up the coins of others by address" $ do
@@ -533,7 +534,7 @@ jsonSpec =
       unmarshalJSON btc (cs json) `shouldBe` Just info
 
     it "writes the outputs that a recovery would not find under pastgap, each with its path, the last address in use before it and the gap" $ do
-      let info = (txHeldPending spendSummary) {txInfoPastGap = [PastGap (legacyPath (Deriv :/ 1 :/ 30)) (Just (Deriv :/ 1 :/ 2)) 20, PastGap (segwitPath (Deriv :/ 0 :/ 25)) Nothing 20]}
+      let info = (txHeldPending spendSummary) {txInfoPastGap = [PastGap (legacyPath (Deriv :/ idx 1 :/ idx 30)) (Just (Deriv :/ idx 1 :/ idx 2)) 20, PastGap (segwitPath (Deriv :/ idx 0 :/ idx 25)) Nothing 20]}
           written = eitherDecode (marshalJSON btc info) :: Either String Object
       (KeyMap.lookup "pastgap" <$> written)
         `shouldBe` Right
@@ -563,14 +564,14 @@ jsonSpec =
       (KeyMap.lookup "types" <$> (eitherDecode (marshalJSON btc info) :: Either String Object)) `shouldBe` Right (Just (toJSON ([] :: [Text])))
 
     it "writes an address of a bip84 account of the portfolio with its type, and reads it back" $ do
-      let output = MyOutputs 49000 (PoolPath Bip84 (Deriv :/ 0 :/ 0)) ""
+      let output = MyOutputs 49000 (PoolPath Bip84 (Deriv :/ idx 0 :/ idx 0)) ""
           json :: String
           json = "{\"value\": 49000, \"path\": \"/0/0\", \"type\": \"bip84\", \"label\": \"\"}"
       eitherDecode (cs json) `shouldBe` Right (toJSON output)
       eitherDecode (cs json) `shouldBe` Right output
 
     it "writes an address of another portfolio with its wallet, its portfolio, its path, its type and its label, and reads it back" $ do
-      let held = HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ 0 :/ 0)) "Savings"
+      let held = HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ idx 0 :/ idx 0)) "Savings"
           json :: String
           json = "{\"wallet\": 0, \"portfolio\": 1, \"path\": \"/0/0\", \"type\": \"bip44\", \"label\": \"Savings\"}"
       eitherDecode (cs json) `shouldBe` Right (toJSON held)
@@ -580,7 +581,7 @@ jsonSpec =
     -- 1 of the wallet, which stays among the outputs to others
     it "writes the addresses another portfolio holds by address under otherportfolios, and reads them back" $ do
       let toPortfolio1 = spendSummary {summaryOtherOutputs = Map.fromList [(account1Addr, 40000)]}
-          held = Map.fromList [(account1Addr, HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ 0 :/ 0)) "Savings")]
+          held = Map.fromList [(account1Addr, HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ idx 0 :/ idx 0)) "Savings")]
           info = TxInfo toPortfolio1 (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 3 False [])) "" Map.empty held noTxTags Map.empty []
           written = eitherDecode (marshalJSON btc info) :: Either String Object
           json :: String
@@ -1187,7 +1188,7 @@ listingSpec =
         otherPool <- (`portfolioPool` btc) <$> portfolioOf testMnemonic2
         _ <- record pool payment
         -- A payment to the second wallet's first address
-        let otherPaths = Map.fromList [(externalAddr2, legacyPath (Deriv :/ 0 :/ 0))]
+        let otherPaths = Map.fromList [(externalAddr2, legacyPath (Deriv :/ idx 0 :/ idx 0))]
             otherPayment = incomingTx (fakeTxHash 8) (Store.BlockRef 800000 2) externalAddr2 70000
         _ <- lift $ repsertSummary otherPool (fakeTxHash 8) (Store.BlockRef 800000 2) seenTime (storeSummary btc otherPaths otherPayment)
         listedIds pool Nothing Nothing `dbShouldBeE` [fakeTxHash 1]
@@ -1224,7 +1225,7 @@ elsewhereSpec =
         pool <- testPool
         portfolio1GivesOut "Savings"
         lift (heldElsewhere pool [account1Addr])
-          `dbShouldBeE` Map.fromList [(account1Addr, HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ 0 :/ 0)) "Savings")]
+          `dbShouldBeE` Map.fromList [(account1Addr, HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ idx 0 :/ idx 0)) "Savings")]
 
     it "leave out an address of another wallet, which no portfolio holds" $
       inDatabaseE $ do
@@ -1255,7 +1256,7 @@ elsewhereSpec =
         (accId, _) <- testNewAcc2
         _ <- genExtAddress cfg accId ""
         lift (heldElsewhere pool [externalAddr2])
-          `dbShouldBeE` Map.fromList [(externalAddr2, HeldElsewhere (PortfolioRef 1 0) (legacyPath (Deriv :/ 0 :/ 0)) "")]
+          `dbShouldBeE` Map.fromList [(externalAddr2, HeldElsewhere (PortfolioRef 1 0) (legacyPath (Deriv :/ idx 0 :/ idx 0)) "")]
 
     -- The test networks share their keys, so mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih
     -- is an address of portfolio 0 of the test wallet on each of them. It
@@ -1268,7 +1269,7 @@ elsewhereSpec =
         portfolio2 <- portfolioOf testMnemonic2
         lift (heldElsewhere (portfolioPool portfolio2 btcTest4) [testnetExternalAddr]) `dbShouldBeE` Map.empty
         lift (heldElsewhere (portfolioPool portfolio2 btcTestnet3) [testnetExternalAddr])
-          `dbShouldBeE` Map.fromList [(testnetExternalAddr, HeldElsewhere (PortfolioRef 0 0) (legacyPath (Deriv :/ 0 :/ 0)) "")]
+          `dbShouldBeE` Map.fromList [(testnetExternalAddr, HeldElsewhere (PortfolioRef 0 0) (legacyPath (Deriv :/ idx 0 :/ idx 0)) "")]
 
     -- Portfolio 0 pays 40000 to the address of portfolio 1
     it "are filled in for the address a payment of the history pays" $
@@ -1277,7 +1278,7 @@ elsewhereSpec =
         portfolio1GivesOut "Savings"
         _ <- record pool betweenPortfolios
         (fmap txInfoElsewhere <$> storedTxInfo pool (fakeTxHash 2))
-          `dbShouldBeE` Just (Map.fromList [(account1Addr, HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ 0 :/ 0)) "Savings")])
+          `dbShouldBeE` Just (Map.fromList [(account1Addr, HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ idx 0 :/ idx 0)) "Savings")])
 
     -- Portfolio 1 receives the same payment, which spends the coin at the
     -- first receiving address of portfolio 0, labelled Rent there
@@ -1289,10 +1290,10 @@ elsewhereSpec =
         portfolio1 <- nextPortfolioOf testMnemonic
         let pool1 = portfolioPool portfolio1 btc
             tx = betweenPortfolios
-            received = storeSummary btc (Map.fromList [(account1Addr, legacyPath (Deriv :/ 0 :/ 0))]) tx
+            received = storeSummary btc (Map.fromList [(account1Addr, legacyPath (Deriv :/ idx 0 :/ idx 0))]) tx
         _ <- lift $ repsertSummary pool1 tx.txid tx.block (storeTime tx.timestamp) received
         (fmap txInfoElsewhere <$> storedTxInfo pool1 (fakeTxHash 2))
-          `dbShouldBeE` Just (Map.fromList [(externalAddr 0, HeldElsewhere (PortfolioRef 0 0) (legacyPath (Deriv :/ 0 :/ 0)) "Rent")])
+          `dbShouldBeE` Just (Map.fromList [(externalAddr 0, HeldElsewhere (PortfolioRef 0 0) (legacyPath (Deriv :/ idx 0 :/ idx 0)) "Rent")])
 
     it "are none for a payment to another wallet" $
       inDatabaseE $ do

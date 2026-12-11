@@ -57,6 +57,7 @@ import Haskoin.Wallet.Arbitrary (arbitraryCoinLock, arbitraryJsonCoin)
 import System.Timeout (timeout)
 import Test.Hspec
 import Text.RawString.QQ (r)
+import Haskoin.Wallet.Util (liftMaybe)
 
 spec :: Spec
 spec = do
@@ -105,7 +106,7 @@ otherAccount = do
 
 -- | The address of the other portfolio these tests use, with its path
 otherAccountPaths :: Map Address SoftPath
-otherAccountPaths = Map.fromList [(account1Addr, Deriv :/ 0 :/ 0)]
+otherAccountPaths = Map.fromList [(account1Addr, Deriv :/ idx 0 :/ idx 0)]
 
 -- | The addresses of the account these tests use, with their derivation
 -- paths: the first two receiving addresses and the first two change
@@ -113,10 +114,10 @@ otherAccountPaths = Map.fromList [(account1Addr, Deriv :/ 0 :/ 0)]
 accountPaths :: Map Address SoftPath
 accountPaths =
   Map.fromList
-    [ (externalAddr 0, Deriv :/ 0 :/ 0),
-      (externalAddr 1, Deriv :/ 0 :/ 1),
-      (internalAddr 0, Deriv :/ 1 :/ 0),
-      (internalAddr 1, Deriv :/ 1 :/ 1)
+    [ (externalAddr 0, Deriv :/ idx 0 :/ idx 0),
+      (externalAddr 1, Deriv :/ idx 0 :/ idx 1),
+      (internalAddr 0, Deriv :/ idx 1 :/ idx 0),
+      (internalAddr 1, Deriv :/ idx 1 :/ idx 1)
     ]
 
 -- | 50000 paid to the first receiving address by transaction 1, waiting in
@@ -695,7 +696,7 @@ listingSpec =
         extendChainTo accId AddrInternal 1
         _ <- refresh accId [confirmedPayment, ownChange]
         (map (\c -> (jsonCoinOutpoint c, jsonCoinPath c)) <$> accountCoins accId AllCoins Nothing Nothing)
-          `dbShouldBeE` [(OutPoint (fakeTxHash 8) 1, Just (legacyPath (Deriv :/ 1 :/ 0))), (firstCoin, Just (legacyPath (Deriv :/ 0 :/ 0)))]
+          `dbShouldBeE` [(OutPoint (fakeTxHash 8) 1, Just (legacyPath (Deriv :/ idx 1 :/ idx 0))), (firstCoin, Just (legacyPath (Deriv :/ idx 0 :/ idx 0)))]
 
     it "shows a coin the user locked as locked by the user" $
       inDatabaseE $ do
@@ -1479,8 +1480,8 @@ bothTypesSpec =
       inDatabaseE $ do
         (pool, legacyId, segwitId) <- bothFunded
         (map (\c -> (jsonCoinOutpoint c, jsonCoinPath c)) <$> coinsAfter pool [legacyId, segwitId] AllCoins Nothing Nothing)
-          `dbShouldBeE` [ (segwitCoin, Just (PoolPath Bip84 (Deriv :/ 0 :/ 0))),
-                          (firstCoin, Just (PoolPath Bip44 (Deriv :/ 0 :/ 0)))
+          `dbShouldBeE` [ (segwitCoin, Just (PoolPath Bip84 (Deriv :/ idx 0 :/ idx 0))),
+                          (firstCoin, Just (PoolPath Bip44 (Deriv :/ idx 0 :/ idx 0)))
                         ]
 
     it "are listed a page at a time across both accounts" $
@@ -1733,7 +1734,7 @@ rowSpec =
         row <- liftMaybe "The coin is not stored" $ listToMaybe (insertedCoins refreshed)
         pool <- poolOf accId
         let rules = Spending btc (Just 800002) Map.empty Map.empty
-            shown = JsonCoin firstCoin (externalAddr 0) 50000 (Store.BlockRef 800000 0) 3 Nothing Nothing True False "" "" [] False (Just (legacyPath (Deriv :/ 0 :/ 0))) (Just seenTime)
+            shown = JsonCoin firstCoin (externalAddr 0) 50000 (Store.BlockRef 800000 0) 3 Nothing Nothing True False "" "" [] False (Just (legacyPath (Deriv :/ idx 0 :/ idx 0))) (Just seenTime)
         toJsonCoin rules pool row `dbShouldBeE` shown
         toJsonCoin rules {spendingLocks = Map.fromList [(firstCoin, LockedByTransaction)]} pool row
           `dbShouldBeE` shown {jsonCoinLock = Just LockedByTransaction, jsonCoinSpendable = False}
@@ -1777,7 +1778,7 @@ jsonSpec :: Spec
 jsonSpec =
   describe "Coins in JSON" $ do
     it "writes a confirmed and spendable coin as coins prints it, and reads it back" $ do
-      let coin = JsonCoin firstCoin (externalAddr 0) 50000 (Store.BlockRef 800000 0) 3 Nothing Nothing True False "" "" [] False (Just (legacyPath (Deriv :/ 0 :/ 0))) (Just seenTime)
+      let coin = JsonCoin firstCoin (externalAddr 0) 50000 (Store.BlockRef 800000 0) 3 Nothing Nothing True False "" "" [] False (Just (legacyPath (Deriv :/ idx 0 :/ idx 0))) (Just seenTime)
           json :: String
           json =
             [r|{
@@ -1802,7 +1803,7 @@ jsonSpec =
       unmarshalJSON btc (cs json) `shouldBe` Just coin
 
     it "writes a coinbase coin with 99 confirmations as immature and not spendable, and reads it back" $ do
-      let coin = JsonCoin firstCoin (externalAddr 0) 312500000 (Store.BlockRef 800000 0) 99 Nothing Nothing False True "" "" [] False (Just (legacyPath (Deriv :/ 0 :/ 0))) (Just seenTime)
+      let coin = JsonCoin firstCoin (externalAddr 0) 312500000 (Store.BlockRef 800000 0) 99 Nothing Nothing False True "" "" [] False (Just (legacyPath (Deriv :/ idx 0 :/ idx 0))) (Just seenTime)
           json :: String
           json =
             [r|{
@@ -1828,7 +1829,7 @@ jsonSpec =
 
     -- The pending transaction a1075db5 spends the coin
     it "writes an unconfirmed and locked coin of Bitcoin Cash with its cash address, and the pending transaction that locks it" $ do
-      let coin = JsonCoin (OutPoint (fakeTxHash 5) 1) bchExternalAddr 10000 (Store.MemRef 0) 0 (Just LockedByTransaction) (Just a1075db5First) False False "" "" [] False (Just (legacyPath (Deriv :/ 0 :/ 0))) Nothing
+      let coin = JsonCoin (OutPoint (fakeTxHash 5) 1) bchExternalAddr 10000 (Store.MemRef 0) 0 (Just LockedByTransaction) (Just a1075db5First) False False "" "" [] False (Just (legacyPath (Deriv :/ idx 0 :/ idx 0))) Nothing
           json :: String
           json =
             [r|{
@@ -1948,7 +1949,7 @@ leftSpec =
       leftReasons `shouldBe` [WorthLessThanFee, Locked LockedByTokens, Locked LockedByUser, Locked LockedByTag, Locked LockedByTransaction, Locked LockedByReplacement, NotSpendableYet, Immature, BelowMinConf, NotGiven, OtherType]
 
     it "are written in JSON as coins writes the coin, with why they stay, and read back" $ do
-      let left = LeftCoin (JsonCoin firstCoin (externalAddr 0) 50000 (Store.BlockRef 800000 0) 3 Nothing Nothing True False "" "" [] False (Just (legacyPath (Deriv :/ 0 :/ 0))) (Just seenTime)) WorthLessThanFee []
+      let left = LeftCoin (JsonCoin firstCoin (externalAddr 0) 50000 (Store.BlockRef 800000 0) 3 Nothing Nothing True False "" "" [] False (Just (legacyPath (Deriv :/ idx 0 :/ idx 0))) (Just seenTime)) WorthLessThanFee []
           json :: String
           json =
             [r|{

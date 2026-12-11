@@ -101,11 +101,11 @@ kindSpec =
     -- The first receiving key of the bip44 and of the bip84 account of the
     -- test wallet, whose addresses are those of the test fixtures
     it "give a key its address: P2PKH for bip44, P2WPKH for bip84" $ do
-      addrToText btc (keyAddress Bip44 (derivePubPath firstKey testAccountPub)) `shouldBe` Just (externalAddrsText !! 0)
-      addrToText btc (keyAddress Bip84 (derivePubPath firstKey testSegwitAccountPub)) `shouldBe` Just (segwitExternalAddrsText !! 0)
+      addrToText btc (keyAddress Bip44 (pubAt firstKey testAccountPub)) `shouldBe` Just (externalAddrsText !! 0)
+      addrToText btc (keyAddress Bip84 (pubAt firstKey testSegwitAccountPub)) `shouldBe` Just (segwitExternalAddrsText !! 0)
 
     it "give a key the script of its address, which an account spends the coins of" $ do
-      let public = wrapPubKey True (derivePubPath firstKey testSegwitAccountPub).key
+      let public = wrapPubKey True (pubAt firstKey testSegwitAccountPub).key
       outputAddress btc (keyScript Bip84 public) `shouldBe` Just (segwitExternalAddr 0)
       spendsScript Bip84 (keyScript Bip84 public) `shouldBe` True
       spendsScript Bip44 (keyScript Bip84 public) `shouldBe` False
@@ -120,7 +120,7 @@ kindSpec =
       checkKindOnNetwork bch Bip44 `shouldBe` Right ()
       checkKindOnNetwork btc Bip84 `shouldBe` Right ()
   where
-    firstKey = Deriv :/ 0 :/ 0 :: SoftPath
+    firstKey = Deriv :/ idx 0 :/ idx 0 :: SoftPath
 
 {- The accounts of a portfolio -}
 
@@ -235,11 +235,11 @@ poolPathSpec :: Spec
 poolPathSpec =
   describe "The path of an address of a portfolio on a network" $ do
     it "is named with the type of its account in front, since both accounts have an address at /0/3" $ do
-      poolPathText (PoolPath Bip84 (Deriv :/ 0 :/ 3)) `shouldBe` "bip84/0/3"
-      poolPathText (PoolPath Bip44 (Deriv :/ 0 :/ 3)) `shouldBe` "bip44/0/3"
+      poolPathText (PoolPath Bip84 (Deriv :/ idx 0 :/ idx 3)) `shouldBe` "bip84/0/3"
+      poolPathText (PoolPath Bip44 (Deriv :/ idx 0 :/ idx 3)) `shouldBe` "bip44/0/3"
 
     it "is a path of the bip44 account when nothing says its type, as every path was before portfolios" $
-      legacyPath (Deriv :/ 1 :/ 0) `shouldBe` PoolPath Bip44 (Deriv :/ 1 :/ 0)
+      legacyPath (Deriv :/ idx 1 :/ idx 0) `shouldBe` PoolPath Bip44 (Deriv :/ idx 1 :/ idx 0)
 
     -- hw writes the type of every path it stores
     it "is refused in JSON without the type of its account" $
@@ -288,17 +288,17 @@ foreignKindSpec =
       (xPubExport btc <$> seedForeignKey seed Bip44OfBitcoin bch 0) `shouldBe` Just testAccountXPub
 
     it "give a key its address: P2SH-P2WPKH for bip49, P2TR for bip86, P2PKH for the bip44 accounts of Bitcoin" $ do
-      (addrToText btc =<< foreignAddress Bip49 btc (derivePubPath firstKey testWrappedAccountPub)) `shouldBe` Just (wrappedExternalAddrsText !! 0)
-      (addrToText btc =<< foreignAddress Bip86 btc (derivePubPath firstKey testTaprootAccountPub)) `shouldBe` Just (taprootExternalAddrsText !! 0)
-      foreignAddress Bip44OfBitcoin bch (derivePubPath firstKey testAccountPub) `shouldBe` Just (externalAddr 0)
+      (addrToText btc =<< foreignAddress Bip49 btc (pubAt firstKey testWrappedAccountPub)) `shouldBe` Just (wrappedExternalAddrsText !! 0)
+      (addrToText btc =<< foreignAddress Bip86 btc (pubAt firstKey testTaprootAccountPub)) `shouldBe` Just (taprootExternalAddrsText !! 0)
+      foreignAddress Bip44OfBitcoin bch (pubAt firstKey testAccountPub) `shouldBe` Just (externalAddr 0)
 
     -- A Taproot output is a SegWit one, which Bitcoin Cash does not have
     it "give a key of bip86 no address on Bitcoin Cash, which has no SegWit" $
-      foreignAddress Bip86 bch (derivePubPath firstKey testTaprootAccountPub) `shouldBe` Nothing
+      foreignAddress Bip86 bch (pubAt firstKey testTaprootAccountPub) `shouldBe` Nothing
 
     -- A P2SH-P2WPKH script on Bitcoin Cash is spent without a signature
     it "give a key of bip49 no address on Bitcoin Cash, which has no SegWit" $
-      foreignAddress Bip49 bch (derivePubPath firstKey testWrappedAccountPub) `shouldBe` Nothing
+      foreignAddress Bip49 bch (pubAt firstKey testWrappedAccountPub) `shouldBe` Nothing
 
     -- The vectors of BIP 49 and BIP 86, for the mnemonic of eleven times
     -- "abandon" and "about", without a passphrase. BIP 86 tweaks the key
@@ -306,15 +306,15 @@ foreignKindSpec =
     it "derive the addresses of the test vectors of BIP 49 and BIP 86" $ do
       seed <- expectRight $ seedOf abandonMnemonic
       wrapped <- maybe (fail "The key is invalid") return (seedForeignKey seed Bip49 btcTestnet3 0)
-      (addrToText btcTestnet3 =<< foreignAddress Bip49 btcTestnet3 (derivePubPath firstKey wrapped)) `shouldBe` Just "2Mww8dCYPUpKHofjgcXcBCEGmniw9CoaiD2"
+      (addrToText btcTestnet3 =<< foreignAddress Bip49 btcTestnet3 (pubAt firstKey wrapped)) `shouldBe` Just "2Mww8dCYPUpKHofjgcXcBCEGmniw9CoaiD2"
       taproot <- maybe (fail "The key is invalid") return (seedForeignKey seed Bip86 btc 0)
       xPubExport btc taproot `shouldBe` "xpub6BgBgsespWvERF3LHQu6CnqdvfEvtMcQjYrcRzx53QJjSxarj2afYWcLteoGVky7D3UKDP9QyrLprQ3VCECoY49yfdDEHGCtMMj92pReUsQ"
-      let addressAt path = addrToText btc =<< foreignAddress Bip86 btc (derivePubPath path taproot)
-      addressAt (Deriv :/ 0 :/ 0) `shouldBe` Just "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr"
-      addressAt (Deriv :/ 0 :/ 1) `shouldBe` Just "bc1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0was9fqzwh"
-      addressAt (Deriv :/ 1 :/ 0) `shouldBe` Just "bc1p3qkhfews2uk44qtvauqyr2ttdsw7svhkl9nkm9s9c3x4ax5h60wqwruhk7"
+      let addressAt path = addrToText btc =<< foreignAddress Bip86 btc (pubAt path taproot)
+      addressAt (Deriv :/ idx 0 :/ idx 0) `shouldBe` Just "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr"
+      addressAt (Deriv :/ idx 0 :/ idx 1) `shouldBe` Just "bc1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0was9fqzwh"
+      addressAt (Deriv :/ idx 1 :/ idx 0) `shouldBe` Just "bc1p3qkhfews2uk44qtvauqyr2ttdsw7svhkl9nkm9s9c3x4ax5h60wqwruhk7"
   where
-    firstKey = Deriv :/ 0 :/ 0 :: SoftPath
+    firstKey = Deriv :/ idx 0 :/ idx 0 :: SoftPath
     abandonMnemonic = MnemonicPass "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about" ""
 
 {- The seed of a backup in shares -}
@@ -346,20 +346,20 @@ sharesSeedSpec = do
 
     it "derives the keys of its bip44 account 0 on testnet, m/44'/1'/0'" $ do
       master <- expectRight $ secretMasterKey testSharesSecret
-      xPrvExport btcTestnet3 (accountKey Bip44 btcTestnet3 master 0) `shouldBe` testSharesTestnetXPrv
-      xPubExport btcTestnet3 (deriveXPubKey (accountKey Bip44 btcTestnet3 master 0)) `shouldBe` testSharesTestnetXPub
+      xPrvExport btcTestnet3 (derived "accountKey" (accountKey Bip44 btcTestnet3 master 0)) `shouldBe` testSharesTestnetXPrv
+      xPubExport btcTestnet3 (deriveXPubKey (derived "accountKey" (accountKey Bip44 btcTestnet3 master 0))) `shouldBe` testSharesTestnetXPub
 
     -- The first one is the address the device tests give for the seed
     it "derives the first two addresses of that account" $ do
       let account = fromJust $ xPubImport btcTestnet3 testSharesTestnetXPub
-          addressAt i = addrToText btcTestnet3 (keyAddress Bip44 (derivePubPath (Deriv :/ 0 :/ i) account))
-      map addressAt [0, 1] `shouldBe` map Just testSharesTestnetAddrs
+          addressAt i = addrToText btcTestnet3 (keyAddress Bip44 (pubAt (Deriv :/ idx 0 :/ pathStep i) account))
+      map addressAt [0, 1 :: Int] `shouldBe` map Just testSharesTestnetAddrs
 
     it "derives the public key of its bip44 account 0 on Bitcoin from the public side of the seed, and its first address" $ do
       seed <- expectRight $ secretSeed testSharesSecret
       let account = seedAccountKey seed Bip44 btc 0
       fmap (xPubExport btc) account `shouldBe` Just testSharesXPub
-      fmap (addrToText btc . keyAddress Bip44 . derivePubPath (Deriv :/ 0 :/ 0)) account `shouldBe` Just (Just testSharesAddr)
+      fmap (addrToText btc . keyAddress Bip44 . pubAt (Deriv :/ idx 0 :/ idx 0)) account `shouldBe` Just (Just testSharesAddr)
 
     it "has the fingerprint of its master public key" $
       fingerprintToText . seedFingerprint <$> secretSeed testSharesSecret `shouldBe` Right testSharesFingerprintText
@@ -369,7 +369,7 @@ sharesSeedSpec = do
       fingerprintToText . seedFingerprint <$> secretSeed (MnemonicSecret testMnemonic) `shouldBe` Right testFingerprintText
 
     it "gives the account key of the test wallet" $
-      (\master -> xPrvExport btc (accountKey Bip44 btc master 0)) <$> secretMasterKey (MnemonicSecret testMnemonic) `shouldBe` Right testAccountXPrv
+      (\master -> xPrvExport btc (derived "accountKey" (accountKey Bip44 btc master 0))) <$> secretMasterKey (MnemonicSecret testMnemonic) `shouldBe` Right testAccountXPrv
 
 {- A master private key, given in place of the mnemonic -}
 
@@ -377,7 +377,7 @@ masterKeySpec :: Spec
 masterKeySpec = do
   -- The account key m/44'/0'/0' of the test wallet tells which master key
   -- was read
-  let account0 master = xPrvExport btc (accountKey Bip44 btc master 0)
+  let account0 master = xPrvExport btc (derived "accountKey" (accountKey Bip44 btc master 0))
   describe "A master private key as the user gives it" $ do
     it "is read from a text that starts with xprv" $
       account0 <$> readMasterKey testMasterXPrv `shouldBe` Right testAccountXPrv
@@ -577,7 +577,7 @@ otherImplementationsSpec =
       it ("gives the seed and the master key of the Japanese vector " <> name) $ do
         let seed = bip39Seed (japaneseMnemonic vector) japanesePassphrase
         encodeHex seed `shouldBe` japaneseSeed vector
-        xPrvExport btc (makeXPrvKey seed) `shouldBe` japaneseMaster vector
+        xPrvExport btc (masterOf seed) `shouldBe` japaneseMaster vector
 
     forM_ trezorVectors $ \(name, passphrase, master) ->
       it ("gives the master key Trezor's python-mnemonic gives for " <> name) $
@@ -722,7 +722,7 @@ vector4Seed = fromJust $ decodeHex "3ddd5602285899a946114506157c7997e5444528f300
 keysAt :: ByteString -> HardPath -> (Text, Text)
 keysAt seed path = (xPrvExport btc key, xPubExport btc (deriveXPubKey key))
   where
-    key = derivePath path (makeXPrvKey seed)
+    key = prvAt path (masterOf seed)
 
 leadingZeroSpec :: Spec
 leadingZeroSpec =
@@ -734,7 +734,7 @@ leadingZeroSpec =
                    )
 
     it "gives the hardened child BIP32 gives: m/0' of vector 3" $
-      keysAt vector3Seed (Deriv :| 0)
+      keysAt vector3Seed (Deriv :| idx 0)
         `shouldBe` ( "xprv9uPDJpEQgRQfDcW7BkF7eTya6RPxXeJCqCJGHuCJ4GiRVLzkTXBAJMu2qaMWPrS7AANYqdq6vcBcBUdJCVVFceUvJFjaPdGZ2y9WACViL4L",
                      "xpub68NZiKmJWnxxS6aaHmn81bvJeTESw724CRDs6HbuccFQN9Ku14VQrADWgqbhhTHBaohPX4CjNLf9fq9MYo6oDaPPLPxSb7gwQN3ih19Zm4Y"
                    )
@@ -746,13 +746,13 @@ leadingZeroSpec =
                    )
 
     it "is exported with its zero byte: m/0' of vector 4" $
-      keysAt vector4Seed (Deriv :| 0)
+      keysAt vector4Seed (Deriv :| idx 0)
         `shouldBe` ( "xprv9vB7xEWwNp9kh1wQRfCCQMnZUEG21LpbR9NPCNN1dwhiZkjjeGRnaALmPXCX7SgjFTiCTT6bXes17boXtjq3xLpcDjzEuGLQBM5ohqkao9G",
                      "xpub69AUMk3qDBi3uW1sXgjCmVjJ2G6WQoYSnNHyzkmdCHEhSZ4tBok37xfFEqHd2AddP56Tqp4o56AePAgCjYdvpW2PU2jbUPFKsav5ut6Ch1m"
                    )
 
     it "gives the hardened child BIP32 gives: m/0'/1' of vector 4" $
-      keysAt vector4Seed (Deriv :| 0 :| 1)
+      keysAt vector4Seed (Deriv :| idx 0 :| idx 1)
         `shouldBe` ( "xprv9xJocDuwtYCMNAo3Zw76WENQeAS6WGXQ55RCy7tDJ8oALr4FWkuVoHJeHVAcAqiZLE7Je3vZJHxspZdFHfnBEjHqU5hG1Jaj32dVoS6XLT1",
                      "xpub6BJA1jSqiukeaesWfxe6sNK9CCGaujFFSJLomWHprUL9DePQ4JDkM5d88n49sMGJxrhpjazuXYWdMf17C9T5XnxkopaeS7jGk1GyyVziaMt"
                    )

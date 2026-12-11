@@ -53,6 +53,7 @@ import Haskoin.Wallet.Tx.Signing (signWalletTx, verifySignedTx)
 import Numeric.Natural (Natural)
 import System.Random (mkStdGen)
 import Test.Hspec
+import Haskoin.Wallet.Util (liftMaybe)
 
 spec :: Spec
 spec = do
@@ -264,14 +265,14 @@ otherAccount cfg = do
 -- other account, less a fee of 1000
 sweepOfFunding :: TxSignData
 sweepOfFunding =
-  TxSignData (spendingTx [(txHash funding, 0)] [(externalAddr2, 19000)]) [funding] [] [legacyPath (Deriv :/ 0 :/ 0)] Nothing Nothing [] noLabel
+  TxSignData (spendingTx [(txHash funding, 0)] [(externalAddr2, 19000)]) [funding] [] [legacyPath (Deriv :/ idx 0 :/ idx 0)] Nothing Nothing [] noLabel
 
 -- | A sweep by the other account of the coin of 'secondFunding': the 10000
 -- at the account's second external address go to the first external
 -- address of the other account, less a fee of 1000
 sweepOfSecondFunding :: TxSignData
 sweepOfSecondFunding =
-  TxSignData (spendingTx [(txHash secondFunding, 0)] [(externalAddr2, 9000)]) [secondFunding] [] [legacyPath (Deriv :/ 0 :/ 0)] Nothing Nothing [] noLabel
+  TxSignData (spendingTx [(txHash secondFunding, 0)] [(externalAddr2, 9000)]) [secondFunding] [] [legacyPath (Deriv :/ idx 0 :/ idx 0)] Nothing Nothing [] noLabel
 
 -- | When a transaction in preparation was created, if the wallet holds it
 createdOf :: TxInfo -> Maybe UTCTime
@@ -285,7 +286,7 @@ createdOf info = case txInfoStatus info of
 -- on both chains
 cashSweepOfFunding :: TxSignData
 cashSweepOfFunding =
-  TxSignData (spendingTx [(txHash funding, 0)] [(bchExternalAddr, 19000)]) [funding] [] [legacyPath (Deriv :/ 0 :/ 0)] Nothing Nothing [] noLabel
+  TxSignData (spendingTx [(txHash funding, 0)] [(bchExternalAddr, 19000)]) [funding] [] [legacyPath (Deriv :/ idx 0 :/ idx 0)] Nothing Nothing [] noLabel
 
 -- | Whether a pending transaction holds the coin
 transactionLocked :: JsonCoin -> Bool
@@ -318,12 +319,12 @@ importingSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         fundAccount cfg accId
-        let farPath = Deriv :/ 1 :/ 2000000000 :: SoftPath
-            farAddr = keyAddress Bip44 (derivePubPath farPath testAccountPub)
+        let farPath = Deriv :/ idx 1 :/ idx 2000000000 :: SoftPath
+            farAddr = keyAddress Bip44 (pubAt farPath testAccountPub)
             tx = spendingTx [(txHash funding, 0)] [(otherAddr 0, 8000), (farAddr, 11774)]
         lift $
           dbShouldFailWith "The path bip44/1/2000000000 of an output is beyond the index 1000000, the furthest that hw pays along a chain of an account" $
-            importTo accId (TxSignData tx [funding] [legacyPath (Deriv :/ 0 :/ 0)] [legacyPath farPath] Nothing Nothing [] noLabel)
+            importTo accId (TxSignData tx [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath farPath] Nothing Nothing [] noLabel)
     it "locks the coins it spends and leaves the others free" $
       inDatabaseE $ do
         (accId, _) <- testNewAcc
@@ -375,8 +376,8 @@ importingSpec =
         liftIO $ do
           sortedOutputs (txSignDataTx tsd)
             `shouldBe` builtTx 800002 [(txHash funding, 0)] [(externalAddr 1, 8000), (internalAddr 0, 11774)]
-          txSignDataInputPaths tsd `shouldBe` [legacyPath (Deriv :/ 0 :/ 0)]
-          txSignDataOutputPaths tsd `shouldMatchList` [legacyPath (Deriv :/ 0 :/ 1), legacyPath (Deriv :/ 1 :/ 0)]
+          txSignDataInputPaths tsd `shouldBe` [legacyPath (Deriv :/ idx 0 :/ idx 0)]
+          txSignDataOutputPaths tsd `shouldMatchList` [legacyPath (Deriv :/ idx 0 :/ idx 1), legacyPath (Deriv :/ idx 1 :/ idx 0)]
         pendingHash <- importTo accId tsd
         -- Only the fee leaves the wallet
         summaries <- pendingOf accId Nothing Nothing
@@ -469,8 +470,8 @@ importingSpec =
         held <- requirePendingTx pendingHash
         liftIO $ do
           txSignDataTx held.pendingTxData `shouldBe` txSignDataTx byCore
-          txSignDataInputPaths held.pendingTxData `shouldBe` [legacyPath (Deriv :/ 0 :/ 0)]
-          txSignDataOutputPaths held.pendingTxData `shouldBe` [legacyPath (Deriv :/ 1 :/ 0)]
+          txSignDataInputPaths held.pendingTxData `shouldBe` [legacyPath (Deriv :/ idx 0 :/ idx 0)]
+          txSignDataOutputPaths held.pendingTxData `shouldBe` [legacyPath (Deriv :/ idx 1 :/ idx 0)]
           txSignDataLabel held.pendingTxData `shouldBe` "Rent"
           txSignDataFingerprint held.pendingTxData `shouldBe` Just testFingerprint
         -- The payment is still the account's: 8000 sent and the fee of 226
@@ -558,7 +559,7 @@ importingSpec =
         let spend = spendingTx [(txHash funding, 0)] [(otherAddr 3, 19000)]
         lift $
           dbShouldFailWith "The transaction spends the coin 14e52a55:0, which the pending transaction fecdc9bb spends already. hw deletetx fecdc9bb deletes that transaction and frees the coin" $
-            importTo accId (TxSignData spend [funding] [legacyPath (Deriv :/ 0 :/ 0)] [] Nothing Nothing [] noLabel)
+            importTo accId (TxSignData spend [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] Nothing Nothing [] noLabel)
     it "locks the coin of another portfolio it spends, in that portfolio too" $
       inDatabaseE $ do
         (accId, _) <- testNewAcc
@@ -598,7 +599,7 @@ importingSpec =
         let spend = spendingTx [(txHash funding, 0)] [(otherAddr 3, 19000)]
         lift $
           dbShouldFailWith "The transaction spends the coin 14e52a55:0, which is locked by you: unlockcoin 14e52a55:0 unlocks it" $
-            importTo accId (TxSignData spend [funding] [legacyPath (Deriv :/ 0 :/ 0)] [] Nothing Nothing [] noLabel)
+            importTo accId (TxSignData spend [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] Nothing Nothing [] noLabel)
     it "refuses under coin control a coin the user locked" $
       inDatabaseE $ do
         (accId, _) <- testNewAcc
@@ -617,7 +618,7 @@ importingSpec =
         let spend = spendingTx [(txHash funding, 0)] [(otherAddr 3, 19000)]
         lift $
           dbShouldFailWith "The transaction spends the coin 14e52a55:0, which the tag kyc locks. A payment made with --spend-from-tag kyc spends it, and hw tag kyc --unlock-coins unlocks it" $
-            importTo accId (TxSignData spend [funding] [legacyPath (Deriv :/ 0 :/ 0)] [] Nothing Nothing [] noLabel)
+            importTo accId (TxSignData spend [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] Nothing Nothing [] noLabel)
     -- The first receiving address has kyc and cold, which both lock
     -- their coins, and the payment named kyc alone
     it "refuses a transaction spending a coin two tags lock when the payment named one of them, and names the other" $
@@ -632,7 +633,7 @@ importingSpec =
         let spend = spendingTx [(txHash funding, 0)] [(otherAddr 3, 19000)]
         lift $
           dbShouldFailWith "The transaction spends the coin 14e52a55:0, which the tag cold locks. A payment made with --spend-from-tag cold spends it, and hw tag cold --unlock-coins unlocks it" $
-            importPreparedTx pool Nothing [kycTag] (TxSignData spend [funding] [legacyPath (Deriv :/ 0 :/ 0)] [] Nothing Nothing [] noLabel)
+            importPreparedTx pool Nothing [kycTag] (TxSignData spend [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] Nothing Nothing [] noLabel)
     it "refuses a transaction spending a coin two tags lock, and names both" $
       inDatabaseE $ do
         (accId, _) <- testNewAcc
@@ -644,7 +645,7 @@ importingSpec =
         let spend = spendingTx [(txHash funding, 0)] [(otherAddr 3, 19000)]
         lift $
           dbShouldFailWith "The transaction spends the coin 14e52a55:0, which the tags cold and kyc lock. A payment that names each of them with --spend-from-tag spends it, and hw tag TAG --unlock-coins unlocks the coins of a tag" $
-            importTo accId (TxSignData spend [funding] [legacyPath (Deriv :/ 0 :/ 0)] [] Nothing Nothing [] noLabel)
+            importTo accId (TxSignData spend [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] Nothing Nothing [] noLabel)
     it "takes a payment spending a coin a tag locks when the payment named the tag, and the transaction then holds the coin" $
       inDatabaseE $ do
         (accId, _) <- testNewAcc
@@ -652,7 +653,7 @@ importingSpec =
         kycLocksFunding accId
         pool <- poolOf accId
         let spend = spendingTx [(txHash funding, 0)] [(otherAddr 3, 19000)]
-        _ <- importPreparedTx pool Nothing [kycTag] (TxSignData spend [funding] [legacyPath (Deriv :/ 0 :/ 0)] [] Nothing Nothing [] noLabel)
+        _ <- importPreparedTx pool Nothing [kycTag] (TxSignData spend [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] Nothing Nothing [] noLabel)
         lockedCoins accId `dbShouldBeE` [(externalAddr 0, True)]
     it "refuses under coin control a coin a tag locks" $
       inDatabaseE $ do
@@ -672,7 +673,7 @@ importingSpec =
             spend = spendingTx [(txHash unseen, 0)] [(otherAddr 3, 4000)]
         lift $
           dbShouldFailWith "The transaction spends the coin 36894148e39582f551f4f967052c997ed72e0c5b9594eaa13a86fe8394eecbed:0, which the wallet does not have. hw sync finds the coins received since the last sync: run it, then import the file again. A computer that stays offline holds no coins, and importtx cannot work there: sign the file with hw signtx --input instead" $
-            importTo accId (TxSignData spend [unseen] [legacyPath (Deriv :/ 0 :/ 0)] [] Nothing Nothing [] noLabel)
+            importTo accId (TxSignData spend [unseen] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] Nothing Nothing [] noLabel)
     -- The history has the transaction that made the coin, 'funding',
     -- whose short id is 14e52a55, and the network dropped it, as when
     -- its sender replaced it
@@ -686,7 +687,7 @@ importingSpec =
         let spend = spendingTx [(txHash funding, 0)] [(otherAddr 3, 19000)]
         lift $
           dbShouldFailWith "The transaction spends the coin 14e52a55:0, but the network dropped the transaction that made this coin, so the coin does not exist. hw show 14e52a55 shows that transaction" $
-            importTo accId (TxSignData spend [funding] [legacyPath (Deriv :/ 0 :/ 0)] [] Nothing Nothing [] noLabel)
+            importTo accId (TxSignData spend [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] Nothing Nothing [] noLabel)
     -- A payment prepared on another computer of the wallet pays its
     -- change to /1/1, when this one has generated /1/0 alone
     it "takes a transaction paying change to an address the wallet has not generated, and generates its chain up to it" $
@@ -694,7 +695,7 @@ importingSpec =
         (accId, _) <- testNewAcc
         fundAccount cfg accId
         let spend = spendingTx [(txHash funding, 0)] [(internalAddr 1, 11774), (otherAddr 0, 8000)]
-        _ <- importTo accId (TxSignData spend [funding] [legacyPath (Deriv :/ 0 :/ 0)] [legacyPath (Deriv :/ 1 :/ 1)] Nothing Nothing [] noLabel)
+        _ <- importTo accId (TxSignData spend [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath (Deriv :/ idx 1 :/ idx 1)] Nothing Nothing [] noLabel)
         (dBAccountInternal <$> getAccountById accId) `dbShouldBeE` 2
     -- It pays the receiving address /0/2, when this wallet has generated
     -- /0/0 alone
@@ -703,7 +704,7 @@ importingSpec =
         (accId, _) <- testNewAcc
         fundAccount cfg accId
         let spend = spendingTx [(txHash funding, 0)] [(externalAddr 2, 11774), (otherAddr 0, 8000)]
-        _ <- importTo accId (TxSignData spend [funding] [legacyPath (Deriv :/ 0 :/ 0)] [legacyPath (Deriv :/ 0 :/ 2)] Nothing Nothing [] noLabel)
+        _ <- importTo accId (TxSignData spend [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath (Deriv :/ idx 0 :/ idx 2)] Nothing Nothing [] noLabel)
         (dBAccountExternal <$> getAccountById accId) `dbShouldBeE` 3
     -- 1KANnCm9fYm1z6A8o7hPMjsBCqgFWt9v8N is the receiving address /0/1000
     -- of the account, of which the store has reported no address as used:
@@ -715,7 +716,7 @@ importingSpec =
         let spend = spendingTx [(txHash funding, 0)] [(testAddress "1KANnCm9fYm1z6A8o7hPMjsBCqgFWt9v8N", 11774), (otherAddr 0, 8000)]
         lift $
           dbShouldFailWith "The transaction pays the address at bip44/0/1000, which the wallet has not generated and which lies over a thousand past the last used address of its chain, further than hw generates on the word of a file. hw sync finds the addresses used since: run it, then import the file again" $
-            importTo accId (TxSignData spend [funding] [legacyPath (Deriv :/ 0 :/ 0)] [legacyPath (Deriv :/ 0 :/ 1000)] Nothing Nothing [] noLabel)
+            importTo accId (TxSignData spend [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath (Deriv :/ idx 0 :/ idx 1000)] Nothing Nothing [] noLabel)
     -- The change of the payment is at the first change address of the
     -- bip44 account, /1/0
     it "holds the change address of the type its change went to, and leaves the first one of the other type free" $
@@ -758,7 +759,7 @@ importingSpec =
         let spend = spendingTx [(txHash secondFunding, 0)] [(internalAddr 0, 2774), (otherAddr 1, 7000)]
         lift $
           dbShouldFailWith "Some of the internal output addresses are not free" $
-            importTo accId (TxSignData spend [secondFunding] [legacyPath (Deriv :/ 0 :/ 1)] [legacyPath (Deriv :/ 1 :/ 0)] Nothing Nothing [] noLabel)
+            importTo accId (TxSignData spend [secondFunding] [legacyPath (Deriv :/ idx 0 :/ idx 1)] [legacyPath (Deriv :/ idx 1 :/ idx 0)] Nothing Nothing [] noLabel)
 
     -- The first payment holds /1/0 for its change, and --change-back
     -- named /1/0 for the change of the second: the user chose it
@@ -770,7 +771,7 @@ importingSpec =
         _ <- importTo accId first
         pool <- poolOf accId
         let spend = spendingTx [(txHash secondFunding, 0)] [(internalAddr 0, 2774), (otherAddr 1, 7000)]
-        _ <- importPreparedTx pool (Just (internalAddr 0)) [] (TxSignData spend [secondFunding] [legacyPath (Deriv :/ 0 :/ 1)] [legacyPath (Deriv :/ 1 :/ 0)] Nothing Nothing [] noLabel)
+        _ <- importPreparedTx pool (Just (internalAddr 0)) [] (TxSignData spend [secondFunding] [legacyPath (Deriv :/ idx 0 :/ idx 1)] [legacyPath (Deriv :/ idx 1 :/ idx 0)] Nothing Nothing [] noLabel)
         (length <$> pendingTxs pool) `dbShouldBeE` 2
 
     -- --change-back named the receiving address /0/1, which the payment
@@ -786,7 +787,7 @@ importingSpec =
         let spend = spendingTx [(txHash secondFunding, 0)] [(internalAddr 0, 2774), (otherAddr 1, 7000)]
         lift $
           dbShouldFailWith "Some of the internal output addresses are not free" $
-            importPreparedTx pool (Just (externalAddr 1)) [] (TxSignData spend [secondFunding] [legacyPath (Deriv :/ 0 :/ 1)] [legacyPath (Deriv :/ 1 :/ 0)] Nothing Nothing [] noLabel)
+            importPreparedTx pool (Just (externalAddr 1)) [] (TxSignData spend [secondFunding] [legacyPath (Deriv :/ idx 0 :/ idx 1)] [legacyPath (Deriv :/ idx 1 :/ idx 0)] Nothing Nothing [] noLabel)
 
     -- The change address /1/0 has had a transaction
     it "refuses a transaction whose change goes to a used change address" $
@@ -797,7 +798,7 @@ importingSpec =
         let spend = spendingTx [(txHash funding, 0)] [(internalAddr 0, 11774), (otherAddr 0, 8000)]
         lift $
           dbShouldFailWith "Some of the internal output addresses are not free" $
-            importTo accId (TxSignData spend [funding] [legacyPath (Deriv :/ 0 :/ 0)] [legacyPath (Deriv :/ 1 :/ 0)] Nothing Nothing [] noLabel)
+            importTo accId (TxSignData spend [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath (Deriv :/ idx 1 :/ idx 0)] Nothing Nothing [] noLabel)
 
     it "takes a transaction whose change goes back to a used change address --change-back named" $
       inDatabaseE $ do
@@ -806,7 +807,7 @@ importingSpec =
         updateAddressBalances btc accId [Store.Balance (internalAddr 0) 0 0 0 1 5000]
         pool <- poolOf accId
         let spend = spendingTx [(txHash funding, 0)] [(internalAddr 0, 11774), (otherAddr 0, 8000)]
-        _ <- importPreparedTx pool (Just (internalAddr 0)) [] (TxSignData spend [funding] [legacyPath (Deriv :/ 0 :/ 0)] [legacyPath (Deriv :/ 1 :/ 0)] Nothing Nothing [] noLabel)
+        _ <- importPreparedTx pool (Just (internalAddr 0)) [] (TxSignData spend [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath (Deriv :/ idx 1 :/ idx 0)] Nothing Nothing [] noLabel)
         (length <$> pendingTxs pool) `dbShouldBeE` 1
 
 listingSpec :: Spec
@@ -1544,7 +1545,7 @@ jointPayout =
 -- to an outside address. It names the path of its input, and no network.
 testnetSpend :: TxSignData
 testnetSpend =
-  TxSignData (spendingTx [(txHash parent, 0)] [(otherAddr 0, 29000)]) [parent] [legacyPath (Deriv :/ 0 :/ 0)] [] Nothing Nothing [] noLabel
+  TxSignData (spendingTx [(txHash parent, 0)] [(otherAddr 0, 29000)]) [parent] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] Nothing Nothing [] noLabel
   where
     parent = spendingTx [(fakeTxHash 4, 0)] [(testnetExternalAddr, 30000)]
 
@@ -1611,8 +1612,8 @@ poolOfTxSpec =
         (chosen, completed) <- poolFound Nothing btc (withoutPaths unsigned)
         liftIO $ do
           chosen `shouldBe` Just pool
-          txSignDataInputPaths completed `shouldBe` [legacyPath (Deriv :/ 0 :/ 0)]
-          txSignDataOutputPaths completed `shouldBe` [legacyPath (Deriv :/ 1 :/ 0)]
+          txSignDataInputPaths completed `shouldBe` [legacyPath (Deriv :/ idx 0 :/ idx 0)]
+          txSignDataOutputPaths completed `shouldBe` [legacyPath (Deriv :/ idx 1 :/ idx 0)]
 
     -- Portfolio 0 of the test wallet pays 8000 to the first receiving
     -- address of its portfolio 1, which the wallet has generated

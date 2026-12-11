@@ -90,7 +90,7 @@ import Data.Maybe (fromMaybe, listToMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Haskoin (Network (..), OutPoint (..), Tx, TxHash, allNets, netByName, txHash, txHashToHex)
+import Haskoin (ChainFamily (..), Network (..), OutPoint (..), Tx, TxHash, allNets, netByName, txHash, txHashToHex)
 import Haskoin.Wallet.Cli.Parser.Completion (completionParts)
 import Haskoin.Wallet.Config (Config (..), configAsItIs, databaseFile, isShown)
 import Haskoin.Wallet.Database (DB, DBAccount, DBAccountId, Pool (..), runDBReadOnly)
@@ -330,7 +330,7 @@ idsToBump typed = do
   options <- typedOptions
   readForCompletion $ \cfg -> do
     accounts <- accountsTyped cfg EveryPortfolio options
-    found <- forM [pool | pool <- poolsOf accounts, pool.poolNetwork.replaceByFee] $ \pool ->
+    found <- forM [pool | pool <- poolsOf accounts, pool.poolNetwork.chain == Bitcoin] $ \pool ->
       fromRight [] <$> runExceptT (replaceableOf pool)
     let matching = nub [tid | tid <- concat found, typed `isPrefixOf` hexOf tid]
     mapM (offeredHash walletLookup typed) (fewEnough matching)

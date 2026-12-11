@@ -22,7 +22,7 @@ module Haskoin.Wallet.Commands.Signing
 where
 
 import Control.Monad (forM_, unless, void, when)
-import Control.Monad.Except (ExceptT (..), throwError)
+import Control.Monad.Except (ExceptT (..), liftEither, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Maybe (isJust, listToMaybe)

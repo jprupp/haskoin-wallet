@@ -299,9 +299,15 @@ Using `hw`:
   a network without a server. A network has no server until the file names
   one, so no server sees an address that you did not choose to ask it about.
   `sync` refuses a store of another network than the one it asks about.
-- **`hw` needs a haskoin-store of version 2.0.0.** It supports no older
-  server. It talks to the server in JSON, the one format that the server
-  answers in, so `hw` 0.9 does not work with such a server.
+- **`hw` needs Haskoin Store 3.** It supports no older server. It asks the
+  server through the client of Haskoin Store that haskoin-core holds, in
+  JSON, so `hw` 0.9 does not work with such a server. It reads the health
+  report of Haskoin Store 3 as a list of checks, and tells which check
+  failed in the words of the store. It takes the answer of the store to a
+  transaction it hands on: 202 when its node took it, and 400 with the
+  reason of the node when the node refused it. It waits 30 seconds for a
+  connection and for the start of an answer, and reads no answer of more
+  than 512 MiB: room for the largest Bitcoin Cash block in full.
 - **`hw` explains what the server answered.** It shows the errors of the
   server, and why `broadcast` could not publish a transaction. It said only
   the name of the error before.

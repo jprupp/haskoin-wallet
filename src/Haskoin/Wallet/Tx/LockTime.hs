@@ -63,7 +63,7 @@ txVersion = 2
 -- Cash, 0xfffffffe, which does not. Both let the lock time apply.
 inputSequence :: Network -> Word32
 inputSequence net
-  | net.replaceByFee = 0xfffffffd
+  | net.chain == Bitcoin = 0xfffffffd
   | otherwise = 0xfffffffe
 
 -- | The transaction with the version, the lock time and the sequences of

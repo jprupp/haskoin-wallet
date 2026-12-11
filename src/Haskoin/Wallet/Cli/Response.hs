@@ -79,7 +79,7 @@ import Haskoin.Wallet.Sync (ForeignFunds (..), SyncAfter (..), SyncRes (..), for
 import Haskoin.Wallet.Tags (ShownTag, Tag)
 import Haskoin.Wallet.Tx.FeeRates (FeeRates)
 import Haskoin.Wallet.Tx.Sweep (UnsweptCoin (..), UnsweptReason (..))
-import Haskoin.Wallet.Util (hidingSecrets)
+import Haskoin.Wallet.Util (addressJson, hidingSecrets)
 import Numeric.Natural (Natural)
 import qualified Toml
 
@@ -913,7 +913,7 @@ heldTxJson (place, info) = object (placePairs place <> ["tx" .= marshalValue (pl
 -- coins under "dustcoins", the coins that hold tokens under "tokencoins".
 unsweptJson :: Network -> UnsweptCoin -> Value
 unsweptJson net left =
-  object ["outpoint" .= left.outpoint, "address" .= marshalValue net left.address, "value" .= left.value]
+  object ["outpoint" .= left.outpoint, "address" .= addressJson net left.address, "value" .= left.value]
 
 -- | The coins a sweep leaves for a reason, in their order
 leftFor :: UnsweptReason -> [UnsweptCoin] -> [UnsweptCoin]
@@ -923,7 +923,7 @@ leftFor reason = filter ((== reason) . (.reason))
 parseUnswept :: Network -> UnsweptReason -> Value -> Parser UnsweptCoin
 parseUnswept net reason =
   withObject "UnsweptCoin" $ \o ->
-    UnsweptCoin <$> o .: "outpoint" <*> (unmarshalValue net =<< o .: "address") <*> o .: "value" <*> pure reason
+    UnsweptCoin <$> o .: "outpoint" <*> (addrFromJSON net =<< o .: "address") <*> o .: "value" <*> pure reason
 
 -- | The sync that follows a sending in JSON: \"synced\", the sync of
 -- each portfolio as sync writes one, and \"syncerror\", why the sync did

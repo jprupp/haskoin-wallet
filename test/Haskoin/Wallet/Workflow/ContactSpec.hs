@@ -629,7 +629,7 @@ heldSpec =
         holdingContact home
         _ <- answer home ["newcontact", landlord, "Landlord"] []
         (holdersOf <$> hwJson home ["contacts"] [])
-          `shouldReturn` Right [("Landlord", Nothing), ("Savings", Just (Holder (PortfolioRef 0 0) (PoolPath Bip44 (Deriv :/ 0 :/ 0))))]
+          `shouldReturn` Right [("Landlord", Nothing), ("Savings", Just (Holder (PortfolioRef 0 0) (PoolPath Bip44 (Deriv :/ idx 0 :/ idx 0))))]
 
     -- The wallet holds the address 1KEn7jEX… on btc. On bch it has other
     -- keys, so the same address there, in its CashAddr form, is of
@@ -690,7 +690,7 @@ heldSpec =
       withChain paidChain $ \home _ -> do
         holdingContact home
         (syncHeldOf <$> hwJson home ["sync"] [])
-          `shouldReturn` Right [("btc", [("Savings", Holder (PortfolioRef 0 0) (PoolPath Bip44 (Deriv :/ 0 :/ 0)))])]
+          `shouldReturn` Right [("btc", [("Savings", Holder (PortfolioRef 0 0) (PoolPath Bip44 (Deriv :/ idx 0 :/ idx 0)))])]
 
     -- The first sync found the payment. The second has nothing new, and
     -- names the contact again: it is still in the address book.
@@ -719,7 +719,7 @@ heldSpec =
         holdingContact home
         (syncHeldOf <$> hwJson home ["sync", "--network", "bch"] []) `shouldReturn` Right []
         (syncHeldOf <$> hwJson home ["sync", "--network", "btc"] [])
-          `shouldReturn` Right [("btc", [("Savings", Holder (PortfolioRef 0 0) (PoolPath Bip44 (Deriv :/ 0 :/ 0)))])]
+          `shouldReturn` Right [("btc", [("Savings", Holder (PortfolioRef 0 0) (PoolPath Bip44 (Deriv :/ idx 0 :/ idx 0)))])]
 
     -- The landlord is nobody's address in this database
     it "is the only kind of contact that sync names: a contact of somebody else is not" $

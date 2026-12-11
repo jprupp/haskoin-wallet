@@ -322,12 +322,12 @@ coinSheetSpec =
 
     -- bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc is /0/0 of m/84'/0'/0'
     it "gives a coin of the bip84 account the type bip84" $
-      under ["Type", "Address", "Path"] spendableCoinRow {jsonCoinAddress = segwitExternalAddr 0, jsonCoinPath = Just (segwitPath (Deriv :/ 0 :/ 0))}
+      under ["Type", "Address", "Path"] spendableCoinRow {jsonCoinAddress = segwitExternalAddr 0, jsonCoinPath = Just (segwitPath (Deriv :/ idx 0 :/ idx 0))}
         `shouldBe` Just [[TextCell "bip84", TextCell "bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc", TextCell "bip84/0/0"]]
 
     -- 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn is /1/0 of m/44'/0'/0'
     it "says change in the column Chain of a coin at a change address" $
-      under ["Address", "Path", "Chain"] spendableCoinRow {jsonCoinAddress = internalAddr 0, jsonCoinPath = Just (legacyPath (Deriv :/ 1 :/ 0)), jsonCoinChange = True}
+      under ["Address", "Path", "Chain"] spendableCoinRow {jsonCoinAddress = internalAddr 0, jsonCoinPath = Just (legacyPath (Deriv :/ idx 1 :/ idx 0)), jsonCoinChange = True}
         `shouldBe` Just [[TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "bip44/1/0", TextCell "change"]]
 
 txSheetSpec :: Spec
@@ -412,7 +412,7 @@ txSheetSpec =
               { summaryType = TxInternal,
                 summaryAmount = -1000,
                 summaryOtherOutputs = Map.empty,
-                summaryMyOutputs = Map.fromList [(segwitExternalAddr 0, MyOutputs 40000 (segwitPath (Deriv :/ 0 :/ 0)) ""), (internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ 1 :/ 0)) "")]
+                summaryMyOutputs = Map.fromList [(segwitExternalAddr 0, MyOutputs 40000 (segwitPath (Deriv :/ idx 0 :/ idx 0)) ""), (internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ idx 1 :/ idx 0)) "")]
               }
       under ["Type", "Direction"] (txOnChain toSegwit 2 (Store.BlockRef 800001 1) 2 False "")
         `shouldBe` Just [[TextCell "bip44, bip84", TextCell "Internal"]]
@@ -494,8 +494,8 @@ txSheetSpec =
               spendSummary
                 { summaryMyInputs =
                     Map.fromList
-                      [ (externalAddr 0, MyInputs atFirst (legacyPath (Deriv :/ 0 :/ 0)) "" [OutPoint (fakeTxHash 1) 0]),
-                        (externalAddr 1, MyInputs atSecond (legacyPath (Deriv :/ 0 :/ 1)) "" [OutPoint (fakeTxHash 3) 0])
+                      [ (externalAddr 0, MyInputs atFirst (legacyPath (Deriv :/ idx 0 :/ idx 0)) "" [OutPoint (fakeTxHash 1) 0]),
+                        (externalAddr 1, MyInputs atSecond (legacyPath (Deriv :/ idx 0 :/ idx 1)) "" [OutPoint (fakeTxHash 3) 0])
                       ]
                 }
               2
@@ -538,7 +538,7 @@ txSheetSpec =
     it "names the address a transaction between the addresses of the portfolio pays, and not its change, when the change is the larger" $ do
       let moveToCold =
             internalSummary
-              { summaryMyOutputs = Map.fromList [(segwitExternalAddr 0, MyOutputs 9000 (segwitPath (Deriv :/ 0 :/ 0)) "Cold storage"), (internalAddr 0, MyOutputs 40000 (legacyPath (Deriv :/ 1 :/ 0)) "")]
+              { summaryMyOutputs = Map.fromList [(segwitExternalAddr 0, MyOutputs 9000 (segwitPath (Deriv :/ idx 0 :/ idx 0)) "Cold storage"), (internalAddr 0, MyOutputs 40000 (legacyPath (Deriv :/ idx 1 :/ idx 0)) "")]
               }
       under (toColumns <> changeColumns <> ["Other addresses"]) (txOnChain moveToCold 2 (Store.BlockRef 800001 1) 2 False "move to cold")
         `shouldBe` Just [[TextCell "bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc", TextCell "bip84/0/0", TextCell "Cold storage", SatoshiCell 9000, TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "bip44/1/0", SatoshiCell 40000, CountCell 0]]
@@ -553,7 +553,7 @@ txSheetSpec =
               { summaryType = TxInternal,
                 summaryAmount = -1000,
                 summaryOtherOutputs = Map.empty,
-                summaryMyOutputs = Map.fromList [(segwitExternalAddr 0, MyOutputs 40000 (segwitPath (Deriv :/ 0 :/ 0)) ""), (internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ 1 :/ 0)) "")]
+                summaryMyOutputs = Map.fromList [(segwitExternalAddr 0, MyOutputs 40000 (segwitPath (Deriv :/ idx 0 :/ idx 0)) ""), (internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ idx 1 :/ idx 0)) "")]
               }
       under ["Type", "From path", "To path"] (txOnChain toSegwit 2 (Store.BlockRef 800001 1) 2 False "")
         `shouldBe` Just [[TextCell "bip44, bip84", TextCell "bip44/0/0", TextCell "bip84/0/0"]]
@@ -757,8 +757,8 @@ txAddressSheetSpec =
               spendSummary
                 { summaryMyInputs =
                     Map.fromList
-                      [ (externalAddr 0, MyInputs atFirst (legacyPath (Deriv :/ 0 :/ 0)) "" [OutPoint (fakeTxHash 1) 0]),
-                        (externalAddr 1, MyInputs atSecond (legacyPath (Deriv :/ 0 :/ 1)) "" [OutPoint (fakeTxHash 3) 0])
+                      [ (externalAddr 0, MyInputs atFirst (legacyPath (Deriv :/ idx 0 :/ idx 0)) "" [OutPoint (fakeTxHash 1) 0]),
+                        (externalAddr 1, MyInputs atSecond (legacyPath (Deriv :/ idx 0 :/ idx 1)) "" [OutPoint (fakeTxHash 3) 0])
                       ]
                 }
               2
@@ -788,7 +788,7 @@ txAddressSheetSpec =
     it "gives each address the type of the account that holds it, which tells apart two addresses at the same path" $ do
       let toSegwit =
             internalSummary
-              { summaryMyOutputs = Map.fromList [(segwitExternalAddr 0, MyOutputs 40000 (segwitPath (Deriv :/ 0 :/ 0)) ""), (internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ 1 :/ 0)) "")]
+              { summaryMyOutputs = Map.fromList [(segwitExternalAddr 0, MyOutputs 40000 (segwitPath (Deriv :/ idx 0 :/ idx 0)) ""), (internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ idx 1 :/ idx 0)) "")]
               }
       under ["Type", "Role", "Address", "Path"] [txOnChain toSegwit 2 (Store.BlockRef 800001 1) 2 False ""]
         `shouldBe` Just

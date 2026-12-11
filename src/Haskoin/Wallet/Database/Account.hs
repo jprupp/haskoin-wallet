@@ -60,7 +60,7 @@ import Haskoin.Wallet.Database.Tag (deleteAccountTags, deletePortfolioTxAddresse
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Keys.Descriptor (accountDescriptor, descriptorText, slip132Key)
 import Haskoin.Wallet.Keys
-import Haskoin.Wallet.Util (jsonTime)
+import Haskoin.Wallet.Util (jsonTime, liftMaybe)
 import Numeric.Natural (Natural)
 
 {- The fields of an account -}

@@ -1,4 +1,5 @@
 {-# LANGUAGE FlexibleContexts #-}
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 
@@ -12,40 +13,34 @@ module Haskoin.Wallet.Store where
 
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.MVar (MVar, modifyMVar, newMVar)
-import Control.Exception (Exception, Handler (..), catches, fromException, throwIO, try)
-import Control.Lens ((&), (.~), (?~), (^.))
 import Control.Monad
 import Control.Monad.Except
 import Control.Monad.Reader (MonadIO (..), MonadTrans (lift))
-import qualified Data.Aeson as Json
-import qualified Data.Aeson.Types as Json (parseEither)
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Lazy as BL
+import Data.Bifunctor (first)
 import Data.Default (def)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
-import GHC.IO.Exception (IOException (ioe_description))
-import Data.List (intercalate, isSuffixOf)
 import Data.List.Split (chunksOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Monoid (Endo (..), appEndo)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Data.Text.Encoding (encodeUtf8)
 import Haskoin
+import Haskoin.Store.Api.Addresses (getAddrTxs, getAddrsBalance, getAddrsUnspent)
+import Haskoin.Store.Api.Blocks (getBlockBest, getBlockHeights, getBlockLatest)
+import Haskoin.Store.Api.Client (StoreClient, StoreConfig (..), StoreFailure, newStoreClient, storeCall)
+import Haskoin.Store.Api.Common (unknownLimits)
+import Haskoin.Store.Api.Errors (ApiError (..))
+import Haskoin.Store.Api.Health (getHealth)
+import Haskoin.Store.Api.Transactions (Published (..), getTxs, getTxsBlock, getTxsRaw, postTx)
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Store.WebClient
-import Haskoin.Store.WebCommon (ApiResource (..), ApiResponse (..), Param (..), ParamBox (..), PostBox (..), asProxy, paramLabel, pathEncodes, queryPath)
+import Haskoin.Store.WebCommon (GetAddrTxs (..), GetAddrsBalance (..), GetAddrsUnspent (..), GetBlockBest (..), GetBlockHeights (..), GetBlockLatest (..), GetHealth (..), GetTxs (..), GetTxsBlock (..), GetTxsRaw (..), HeightsParam (..), LimitParam (..), LimitsParam (..), NoTx (..), PostTx (..))
 import Haskoin.Wallet.Config
-import Network.HTTP.Client (HttpException (..), HttpExceptionContent (..), Request, RequestBody (RequestBodyBS))
-import qualified Network.HTTP.Client as HTTP
-import Network.TLS (TLSError (Error_Protocol), TLSException (HandshakeFailed))
-import Network.HTTP.Types (StdMethod (..))
-import Network.HTTP.Types.Status (statusCode, statusIsSuccessful)
-import qualified Network.Wreq as Wreq
-import Network.Wreq.Types (Payload (Raw))
+import Network.HTTP.Types.Status (statusCode)
 import Numeric.Natural (Natural)
+import Warpy.Client (TransportSettings (..), defaultTransportSettings)
+import Warpy.Endpoint (Endpoint)
+import qualified Warpy.Error as Warpy
 import UnliftIO.Async (pooledMapConcurrentlyN)
 
 {- The questions -}
@@ -84,13 +79,12 @@ data Store = Store
     -- | The raw transactions with the given ids; a transaction the store
     -- does not know is left out
     storeRawTransactions :: [TxHash] -> ExceptT String IO [Tx],
-    -- | Hand a signed transaction to the network. haskoin-store answers
-    -- as soon as a node has the transaction, before the node says
-    -- whether it keeps it. It says why when it can tell that no node will
-    -- take the transaction ('PublishFailure'). It cannot always tell: a
-    -- node of Bitcoin gives its reason over its RPC alone, which a store
-    -- may lack. So only the store listing the transaction afterwards
-    -- tells that the network took it ('listedSoon').
+    -- | Hand a signed transaction to the network. A haskoin-store 3
+    -- hands it to its node over RPC, and answers 202 when the node took
+    -- it, 200 when the transaction is in a block already, and an error
+    -- with the reason of the node when it refused it ('PublishFailure').
+    -- The store lists the transaction a moment later; hw waits for that
+    -- before it tells the user that the network has it ('listedSoon').
     storePublish :: Tx -> ExceptT PublishFailure IO (),
     -- | The pause between two asks whether the store lists a transaction
     -- it was handed, in microseconds ('listedSoon'): a second for a
@@ -130,7 +124,7 @@ data HealthFailure
     Unhealthy !String
   | -- | hw could not reach the server of the store at the address given:
     -- the connection failed or timed out, or its TLS handshake failed
-    -- ('beforeRequest'). The text says which ('unreachableReason'). No
+    -- ('callFailure'). The text says which ('unreachedReason'). No
     -- part of the request was sent, so the store of every other network
     -- at that server would fail the same way.
     Unreachable !Text !String
@@ -148,117 +142,87 @@ healthMessage failure = case failure of
 checkHealth :: Store -> ExceptT String IO ()
 checkHealth = withExceptT healthMessage . storeHealth
 
--- | Whether a store can serve hw, by the report of its health check: it
--- is healthy as haskoin-store-data counts it, and its Redis server
--- answers. haskoin-store-data counts a store whose Redis does not answer
--- as healthy, since it can still import blocks, but such a store answers
--- no request but this one.
+-- | Whether a store can serve hw, by the report of its health check: no
+-- check of the report fails. Haskoin Store 3 fails a check when it cannot
+-- answer rightly: it has lost its node, its index is behind the node's
+-- blocks, the node's best block is older than the store allows, its
+-- database takes no writes, or it is still preparing its database.
+-- Nothing of its mempool decides it: the checks of the mempool and of
+-- the prices never fail. One state of its mempool still keeps hw away
+-- from a healthy store for a while ('storeRefusal').
 --
--- A healthy store has the blocks of its nodes: its index keeps up with
--- its headers, its last block is recent, it has enough peers, and its
--- database takes writes. Nothing of its mempool decides it. The report
--- has two checks of transactions, the age of the last one and the
--- transactions waiting to be indexed, and says how the store stands with
--- the mempool of its nodes (@MempoolHealth@). A store that fails them, or
--- that may have missed a transaction, answers every request rightly from
--- what it has, and is well: it lists a transaction that it missed once a
--- block has it. A store whose peers are all strangers on Bitcoin is in
--- that state for good. One state of its mempool still keeps hw away from
--- a healthy store for a while ('storeRefusal').
---
--- The warnings of the report are for the operator of the store, on how
--- it is set up, such as a node given with its RPC and without its ZeroMQ
--- socket. hw neither counts them nor shows them: a user of hw cannot act
--- on them.
-storeIsWell :: Store.HealthCheck -> Bool
-storeIsWell health = Store.isOK health && health.redis /= Just False
+-- A degraded check leaves the store healthy and says that its operator
+-- should look, as a price service that does not answer. hw neither counts
+-- them nor shows them: a user of hw cannot act on them.
+storeIsWell :: Store.Health -> Bool
+storeIsWell health = health.ok
 
 -- | The message of a store that answers its health check and is not well
--- ('storeIsWell'), with each reason its report gives: one for each of the
--- five checks that decide it. What the report says of transactions and
--- of the mempool of its nodes decides nothing, and is no reason here: a
--- mempool still loading has a message of its own ('storeRefusal'). hw
--- said "The indexer health check has failed" before, whatever the
--- reason, and the user could not tell a store that lost its node from one
--- that is catching up, which only needs a moment.
+-- ('storeIsWell'): what each check that fails found, in the words of the
+-- store. hw said "The indexer health check has failed" before, whatever
+-- the reason, and the user could not tell a store that lost its node from
+-- one that is catching up, which only needs a moment.
 --
--- The store of a quiet chain says it is not well too: one whose last
--- block is older than the store allows. A test network can stay that
--- quiet for hours, with a store that has all of its chain. The message
+-- The store of a quiet chain says it is not well too: one whose best block
+-- is older than the store allows. A test network can stay that quiet for
+-- hours, with a store that has all of its chain. The check of the blocks
 -- gives the two ages then, so that the user sees that nothing else is
 -- wrong.
-unhealthyStore :: Text -> Store.HealthCheck -> String
+unhealthyStore :: Text -> Store.Health -> String
 unhealthyStore host health =
-  "The store at " <> cs host <> " says it is not healthy: " <> intercalate ", and " reasons
+  "The store at " <> cs host <> " says it is not healthy. " <> unwords reasons
   where
-    reasons = concat [behind, noPeers, oldBlock, stopped, noRedis]
-    behind =
-      [ "its index is " <> counted lag "block" <> " behind the chain it knows"
-        | not (Store.isOK health.blocks),
-          let lag = toInteger health.blocks.headers - toInteger health.blocks.blocks
-      ]
-    noPeers =
-      [ if health.peers.count <= 0 then "it has no peer" else "it has " <> counted (toInteger health.peers.count) "peer" <> " and needs " <> show health.peers.min
-        | not (Store.isOK health.peers)
-      ]
-    oldBlock = ["its last block is " <> aged health.lastBlock | not (Store.isOK health.lastBlock)]
-    -- RocksDB stops the writes of the store when it falls behind with its
-    -- compactions: the store then imports nothing
-    stopped = ["its database takes no writes, so it imports nothing" | Just database <- [health.database], not (Store.isOK database)]
-    -- A haskoin-store keeps its mempool in a Redis server
-    noRedis = ["its Redis server does not answer" | health.redis == Just False]
-    aged :: Store.TimeHealth -> String
-    aged check = spanText (toInteger check.age) <> " old, and it allows " <> spanText (toInteger check.max)
-    counted :: Integer -> String -> String
-    counted 1 what = "1 " <> what
-    counted n what = show n <> " " <> what <> "s"
+    reasons = case [cs check.text | check <- health.checks, not check.ok] of
+      [] -> [cs health.text]
+      texts -> texts
 
 -- | Why a store that answers its health check cannot serve hw, if it
 -- cannot: it is not well ('unhealthyStore'), or it is still loading the
--- unconfirmed transactions of its nodes ('mempoolLoading'). A store that
--- is not well gets that message alone, since it says what to wait for.
-storeRefusal :: Text -> Store.HealthCheck -> Maybe String
+-- unconfirmed transactions of its node ('mempoolLoading'). A store that is
+-- not well gets that message alone, since it says what to wait for.
+storeRefusal :: Text -> Store.Health -> Maybe String
 storeRefusal host health
   | not (storeIsWell health) = Just (unhealthyStore host health)
   | mempoolLoading health = Just ("The store at " <> cs host <> " is still loading its unconfirmed transactions. Try again in a few minutes")
   | otherwise = Nothing
 
--- | Whether a store says that it has not yet taken in the mempool of each
--- node of its operator: from its start, from a loss of its mempool, or
--- from a move of its chain by more than two blocks at once, until each of
--- those nodes has answered. In haskoin-store 2.1.0, a node reached
--- through its RPC says when it has, a moment later; a node reached as a
--- peer is given the time of the store's @--mempool-wait@, twenty seconds
--- by default, since the protocol has no word for it. The store
--- returns other unconfirmed transactions than its nodes have until then.
--- A sync would take a transaction of the wallet that the store does not
--- return for one that left the network, and mark it dead
--- ('Haskoin.Wallet.Sync.deadTransactions'), and the store may list the
--- coins it spends as unspent. So every command that asks the store about
--- its chain refuses it until then, as it refuses a store that is not
--- well: the wait is short, and the alternative is a balance that is wrong
--- until the next sync.
+-- | Whether a store says that its mempool does not hold its node's yet:
+-- from its start, until it has taken in the node's mempool once (the
+-- check @mempool@ is not @primed@), or while the shared mempool of its
+-- fleet fills again from a node after it lost what it had (the check
+-- @fleet@ is @rebuilding@). The store returns part of the unconfirmed
+-- transactions of its node until then. A sync would take a transaction of
+-- the wallet that the store does not return for one that left the
+-- network, and mark it dead ('Haskoin.Wallet.Sync.deadTransactions'), and
+-- the store may list the coins it spends as unspent. So every command
+-- that asks the store about its chain refuses it until then, as it
+-- refuses a store that is not well: the wait is short, and the
+-- alternative is a balance that is wrong until the next sync.
 --
--- A store that cannot tell (@MempoolUnknown@), having no node of its
--- operator to read a whole mempool from, is taken: a store that has none
--- stays so for as long as it runs. One that lost its node for a moment,
--- as when the node restarts, says so too until the node is back, with the
--- mempool that it had. So is a report without the mempool taken.
-mempoolLoading :: Store.HealthCheck -> Bool
-mempoolLoading health = ((.sync) <$> health.mempool) == Just Store.MempoolSyncing
-
--- | A number of seconds in round words, by the largest unit that gives a
--- whole count of at least two: "45 seconds", "30 minutes", "4 hours",
--- "3 days"
-spanText :: Integer -> String
-spanText seconds
-  | seconds < 120 = count seconds "second"
-  | seconds < 2 * 3600 = count (seconds `div` 60) "minute"
-  | seconds < 2 * 86400 = count (seconds `div` 3600) "hour"
-  | otherwise = count (seconds `div` 86400) "day"
+-- A store whose mempool was full once and is not @synced@ for a moment,
+-- as when it reads its node's mempool again after a gap in the node's
+-- messages, is taken: it still has what it had. So is a report without
+-- these checks.
+mempoolLoading :: Store.Health -> Bool
+mempoolLoading health = any loading health.checks
   where
-    count 1 unit = "1 " <> unit
-    count n unit = show n <> " " <> unit <> "s"
+    loading check = case check.detail of
+      Store.MempoolDetail mempool -> not mempool.primed
+      Store.FleetDetail fleet -> fleet.rebuilding
+      _ -> False
+
+-- | The network that a store serves, as the check @service@ of its health
+-- names it, if it has one
+healthNetwork :: Store.Health -> Maybe Text
+healthNetwork health = case [service.net | check <- health.checks, Store.ServiceDetail service <- [check.detail]] of
+  served : _ -> Just served
+  [] -> Nothing
+
+-- | The message of a store whose health check names no network: it has no
+-- check @service@, which every Haskoin Store 3 has
+noNetworkStore :: Text -> String
+noNetworkStore host =
+  "The store at " <> cs host <> " does not say which network it serves: its health check has no check service. hw needs Haskoin Store 3 or later"
 
 {- Publishing -}
 
@@ -293,22 +257,15 @@ publishFailureMessage failure = case failure of
   PublishFailed message -> message
 
 -- | What the store answered when it did not publish a transaction, as a
--- message for the user. The store gives a reason in a sentence of its own
--- when it refuses one, or when a node does and says why: the nodes of
--- Bitcoin Cash always do, and a node of Bitcoin does over its RPC alone,
--- when the store has it. A store with no node to hand the transaction to
--- answers a server error, which hw puts in words here.
+-- message for the user. The store answers 400 with the reason of its
+-- node when the node refuses the transaction, or with its own when it
+-- cannot read it. A store whose node gave no answer answers a server
+-- error, which hw puts in words here.
 notPublished :: Text -> Store.Except -> String
 notPublished host err = case err of
   Store.UserError why -> "The store at " <> cs host <> " refused the transaction: " <> why
   Store.ServerError -> "The store at " <> cs host <> " could not hand the transaction to a node"
   other -> storeError host other
-
--- | The answer of an address that has no store: 404 to the health check
-data NoStoreThere = NoStoreThere
-  deriving (Show)
-
-instance Exception NoStoreThere
 
 -- | The message of an address that has no store: the server there
 -- answered the health check with 404, Not Found. It is what an address
@@ -346,22 +303,17 @@ otherNetworkStore host net served =
 
 {- The web client -}
 
--- | A call of the web client to the store at the host, every failure shown
--- as a message: an error the store answered, a store hw could not reach,
--- or an answer it could not read ('webCallApart')
-webCall :: Text -> ExceptT Store.Except IO a -> ExceptT String IO a
-webCall host = withExceptT (callFailureMessage host) . webCallApart host
-
--- | Why a call of the web client failed, told apart by whether it reached
--- the host. Only the health check needs to know. A host that could not be
+-- | Why a call to the store failed, told apart by whether it reached the
+-- host. Only the health check needs to know. A host that could not be
 -- reached would fail the same way for every network, so the checks of the
 -- other networks are not made ('servedNetworks').
 data CallFailure
-  = -- | hw could not reach the host, and sent no part of the request
-    -- ('beforeRequest'): why ('unreachableReason')
+  = -- | hw could not reach the host, and sent no part of the request: why
+    -- ('unreachedReason')
     HostUnreached !String
-  | -- | The host was reached, and the call failed after that: an error the
-    -- store answered, no answer in time, or an answer hw could not read
+  | -- | The host was reached, or the request could not be written, and the
+    -- call failed: an error the store answered, no answer, or an answer hw
+    -- could not read
     CallFailed !String
   deriving (Eq, Show)
 
@@ -372,308 +324,142 @@ callFailureMessage host failure = case failure of
   HostUnreached reason -> unreachableStore host reason
   CallFailed message -> message
 
--- | 'webCall', with its failures told apart by whether the host was
--- reached.
+-- | A failure of the client of Haskoin Store ("Haskoin.Store.Api.Client")
+-- in the words of hw, told apart by whether the host was reached.
+--
+-- The client says whether a request went: nothing is sent when no
+-- connection is made, the TLS handshake included ('Unreachable'). Up to
+-- there only the scheme, the name and the port of the host count, so the
+-- call for every other network at the host would fail the same way.
+-- Every other failure comes after the request was sent, and may be of one
+-- network alone: a proxy in front of several stores sends the path of
+-- each network to a store of its own, and one of them can be slow or
+-- down.
 --
 -- An answer that is not the JSON of what was asked fails the call
--- (the type t'AnswerUnreadable'), and so does an error that is not one of
--- haskoin-store (the type t'ErrorUnreadable').
---
--- The readers of haskoin-store-data refuse a value they cannot read when
--- they read the answer. So an answer that was read holds nothing that can
--- still fail when a command uses it. Up to version 2.0.0 of that library,
--- the time of a health check failed that late, with an error call. hw
--- then read every answer in full here, to catch it. That is gone.
-webCallApart :: Text -> ExceptT Store.Except IO a -> ExceptT CallFailure IO a
-webCallApart host = withExceptT (either (CallFailed . storeError host) id) . webCallAnswered host
+-- (@Undecodable@ of warpy), and so does an error that is not one of haskoin-store
+-- (@Unexpected@). The readers of haskoin-core refuse a value they cannot
+-- read when they read the answer. So an answer that was read holds
+-- nothing that can still fail when a command uses it.
+callFailure :: Text -> StoreFailure -> CallFailure
+callFailure host failure = case failure of
+  Warpy.Unreachable why -> HostUnreached (unreachedReason why)
+  Warpy.Unanswered why -> CallFailed (unreachableStore host (unansweredReason why))
+  Warpy.Refused _ err -> CallFailed (apiError host err)
+  Warpy.Unexpected status _ -> CallFailed (unreadableError host (statusCode status))
+  Warpy.Undecodable _ why -> CallFailed (unreadableAnswer host (cs why))
+  Warpy.AnswerTooLarge limit -> CallFailed ("The store at " <> cs host <> " sent an answer larger than " <> show limit <> " bytes, the most hw reads")
+  Warpy.Redirected status location ->
+    CallFailed ("The store at " <> cs host <> " sent hw to " <> cs location <> " (HTTP " <> show (statusCode status) <> "). hw follows no redirect: if the store is there, give that address in the configuration")
+  Warpy.Unwritable _ why -> CallFailed ("hw cannot ask the store at " <> cs host <> " this question: " <> cs why)
 
--- | 'webCallApart', with an error the store answered kept as the store
--- gave it, on the left, and any other failure of the call on the right.
--- Publishing reads the error itself: it is the answer of the store about
--- the transaction ('notPublished').
-webCallAnswered :: Text -> ExceptT Store.Except IO a -> ExceptT (Either Store.Except CallFailure) IO a
-webCallAnswered host action =
-  ExceptT $ (answered <$> runExceptT action) `catches` [Handler unreachable, Handler unreadable, Handler noStoreError, Handler tooLong]
-  where
-    answered (Left err) = Left (Left err)
-    answered (Right answer) = Right answer
-    failed = return . Left . Right
-    unreachable e
-      | beforeRequest e = failed (HostUnreached (unreachableReason e))
-      | otherwise = failed (CallFailed (unreachableStore host (unreachableReason e)))
-    unreadable (AnswerUnreadable reason) = failed (CallFailed (unreadableAnswer host reason))
-    noStoreError (ErrorUnreadable status) = failed (CallFailed (unreadableError host status))
-    tooLong AnswerTooLong =
-      failed (CallFailed ("The store at " <> cs host <> " sent an answer of more than " <> show (answerLimit `div` (1024 * 1024)) <> " MiB, which hw does not read"))
+-- | Why a question to the store at the host failed: its address is no
+-- web address, and nothing was sent, as for a host hw could not reach;
+-- or the client failed ('callFailure')
+askFailure :: Text -> Either Text StoreFailure -> CallFailure
+askFailure host failure = case failure of
+  Left why -> HostUnreached ("the address " <> cs host <> " is not valid: " <> cs why)
+  Right failed -> callFailure host failed
 
--- | Whether the web client failed before it sent any part of the request.
--- That is when the connection to the host failed or timed out, or when
--- its TLS handshake failed. Up to there, only the scheme, the name and the
--- port of the host count. The path, which names the network, is not sent
--- yet. So the call for every other network at the host would fail the
--- same way.
---
--- Every other failure comes after the request was sent, and may be of one
--- network alone. A proxy in front of several stores sends the path of
--- each network to a store of its own, and one of them can be slow or
--- down. A store that does not answer in time is such a failure, and so is
--- a TLS failure after the handshake.
-beforeRequest :: HttpException -> Bool
-beforeRequest e = case e of
-  HttpExceptionRequest _ (ConnectionFailure _) -> True
-  HttpExceptionRequest _ ConnectionTimeout -> True
-  -- http-client passes the failures of the TLS library on inside its
-  -- catch-all constructor, which holds other failures too
-  HttpExceptionRequest _ (InternalException inner) -> handshakeFailed inner
-  _ -> False
-  where
-    handshakeFailed inner = case fromException inner of
-      Just (HandshakeFailed _) -> True
-      _ -> False
+-- | The message of an error that the store answered
+apiError :: Text -> ApiError -> String
+apiError host err = case err of
+  ApiExcept answered -> storeError host answered
+  ServerBusy _ -> "The store at " <> cs host <> " is busy: wait, then try again"
+  WalletFailed -> "The store at " <> cs host <> " failed to read the addresses asked about: try again later"
+  MethodNotAllowed _ -> "The store at " <> cs host <> " does not take this request. hw needs Haskoin Store 3 or later"
 
-{- Calls -}
+-- | Why hw could not reach a store, from what the client said: the
+-- connection timed out (the client says it took longer than the bound on
+-- the call), its TLS handshake failed, or it failed. A TLS handshake that
+-- fails is most often an address that starts with https:\/\/ for a server
+-- that takes plain HTTP, so the reason says it.
+unreachedReason :: Text -> String
+unreachedReason why
+  | "took longer than the bound" `Text.isInfixOf` why = "the connection timed out"
+  | "HandshakeFailed" `Text.isInfixOf` why =
+      "its TLS handshake failed (" <> cs why <> "). A server that takes plain HTTP fails this way when its address starts with https://"
+  | otherwise = "the connection failed"
 
--- | The most bytes hw reads of one answer of the store: 64 MiB. The
--- largest answer hw asks for is the transactions of a block. In JSON,
--- those of a full block of 1.6 MB took 6.7 MB, so the limit leaves room
--- for about ten of them. The answers about a wallet's addresses and
--- transactions, a hundred at a time ('requestBatch'), are far smaller. A
--- store that sends more is refused before the answer is decoded: the web
--- client of haskoin-store reads a body in full, and a body without end
--- filled 1.28 GB in half a second.
-answerLimit :: Int
-answerLimit = 64 * 1024 * 1024
+-- | Why a store that was reached gave no answer, from what the client
+-- said. It says it with the name of the failure of its HTTP library, as
+-- @NoResponseDataReceived@, or @InternalException Network.Socket.recvBuf:
+-- resource vanished (Connection reset by peer)@, which hw puts in words.
+-- A connection that is made and then dropped ends that way: with no
+-- answer at all, or broken by the system in the middle. A port that
+-- something forwards to a server that is gone does that, where a server
+-- that is gone alone refuses the connection.
+unansweredReason :: Text -> String
+unansweredReason why
+  | why `elem` ["NoResponseDataReceived", "ConnectionClosed", "IncompleteHeaders"] = "it closed the connection without an answer"
+  | why == "ResponseTimeout" = "it did not answer in time"
+  | "InternalException" `Text.isPrefixOf` why = "the connection was lost (" <> cs (systemWords why) <> ")"
+  | otherwise = cs why
 
--- | The failure of an answer over 'answerLimit'
-data AnswerTooLong = AnswerTooLong
-  deriving (Show)
+-- | What the system said of a failure, the words in the last brackets of
+-- a message of the network library, as "Connection refused" in
+-- @Network.Socket.connect: \<socket: 12\>: does not exist (Connection
+-- refused)@: the whole message when it has none
+systemWords :: Text -> Text
+systemWords message = case Text.breakOnEnd "(" message of
+  ("", _) -> message
+  (_, rest) -> Text.takeWhile (/= ')') rest
 
-instance Exception AnswerTooLong
-
--- | The failure of an answer that is not the JSON of what was asked, with
--- the reason the JSON reader gave. A server that is not a haskoin-store
--- sends such an answer, and so does a proxy that answers 200 with a page of
--- its own.
-newtype AnswerUnreadable = AnswerUnreadable String
-  deriving (Show)
-
-instance Exception AnswerUnreadable
-
--- | The failure of an answer that is not a success, and whose body is no
--- error of haskoin-store, with the HTTP status of the answer. The error
--- page of a proxy in front of a store that is down is such an answer, with
--- 502. So is the refusal of a server that limits the requests, with 429.
---
--- The status is all hw keeps of the answer. It tells those cases apart.
--- The body is a page written for a browser, which would only fill the
--- screen, so hw does not show it. The web client of haskoin-store keeps
--- the first 200 characters of it.
-newtype ErrorUnreadable = ErrorUnreadable Int
-  deriving (Show)
-
-instance Exception ErrorUnreadable
-
--- | The most bytes hw reads of the body of an error: 64 KiB, as the web
--- client of haskoin-store does. No error of the store comes near that
--- size.
-errorLimit :: Int
-errorLimit = 64 * 1024
+-- | The longest hw waits for the store to begin an answer, once a request
+-- is sent: 30 seconds, as hw always waited, with the default of its HTTP
+-- library. The client of Haskoin Store sets no bound of its own.
+answerWait :: Int
+answerWait = 30 * 1000000
 
 {- Connections -}
 
--- | The connections of one run of hw to the store. Every request of the
--- run goes through them.
+-- | The clients of one run of hw to the stores, one for each address,
+-- made when the first request goes there. Every request of the run goes
+-- through them.
 --
 -- A connection that answered a request stays open and carries the next
--- one. So a sync of a hundred requests shakes hands with the server
--- once, not a hundred times. The requests hw sends in parallel each take
--- a connection, and those stay open the same way.
+-- one. So a sync of a hundred requests shakes hands with a store once,
+-- not a hundred times. The requests hw sends in parallel each take a
+-- connection, and those stay open the same way.
 --
--- hw opened a new connection for every request before. Each one read the
--- certificates of the system again, some 250 files, and did the TLS
--- handshake again. A sync spent most of its time there.
---
--- Nothing is opened before the first request, and no certificate is read
--- ('connectionManager'). So a command that ends up asking the store
--- nothing pays nothing. preparetx with a fee rate given as a number is
--- one.
-newtype Connections = Connections (MVar (Maybe HTTP.Manager))
+-- Nothing is made before the first request, and no certificate is read.
+-- So a command that ends up asking the store nothing pays nothing.
+-- preparetx with a fee rate given as a number is one. Each address has a
+-- client of its own, which reads the certificates of the system once, for
+-- an address in https:\/\/.
+newtype Connections = Connections (MVar (Map (String, Text) (Either Text StoreClient)))
 
 -- | The connections of a run of hw, none of them open yet
 newConnections :: IO Connections
-newConnections = Connections <$> newMVar Nothing
+newConnections = Connections <$> newMVar Map.empty
 
--- | The manager of the HTTP library that keeps the connections open. The
--- first request creates it, and every later request gets the same one.
--- Requests in parallel wait for the first one to create it, so that the
--- run never has two.
-connectionManager :: Connections -> IO HTTP.Manager
-connectionManager (Connections cell) =
-  modifyMVar cell $ \held -> case held of
-    Just manager -> return (held, manager)
+-- | The client of the store of a network at the address given, as the
+-- user typed it, made by the first request there, or why the address is
+-- none. Requests in parallel wait for the first one to make it, so that
+-- the run never has two.
+--
+-- hw adds nothing to the address of a store. A haskoin-store serves its
+-- network at the root of its address, and a store behind a proxy has the
+-- path the proxy gives it, which its user writes in the address. Users
+-- type the address with a slash at the end or without one, and both give
+-- one slash before the path of a request.
+storeClient :: Connections -> Network -> Text -> IO (Either Text StoreClient)
+storeClient (Connections cell) net host =
+  modifyMVar cell $ \clients -> case Map.lookup (net.name, host) clients of
+    Just made -> return (clients, made)
     Nothing -> do
-      manager <- newStoreManager
-      return (Just manager, manager)
-
--- | A new manager, with the settings wreq gives a request by default, and
--- the limit on the size of an answer ('boundedAnswers'). Creating one
--- reads the certificates of the system, so a run creates one at most
--- ('connectionManager').
-newStoreManager :: IO HTTP.Manager
-newStoreManager = case Wreq.defaults ^. Wreq.manager of
-  Left settings -> HTTP.newManager (boundedAnswers settings)
-  Right manager -> return manager
-
--- | A call to the store, and its answer, read from JSON.
---
--- hw talks to the store in JSON, and in nothing else: haskoin-store
--- answers in JSON alone.
---
--- The request is the one of the web client of haskoin-store ('apiCall'):
--- the path and the query of the resource, a transaction posted in hex, and
--- an error the store answers read from its body ('checkStatus'). hw makes
--- the request itself, because that client cannot do four things hw needs.
--- It reads a body without end in full, where hw stops at 'answerLimit'
--- bytes. It puts the name of the network after the host, where hw asks
--- the address of the store as it is ('resourceUrl'). It does not tell an
--- address without a store from a store that fails (the type
--- t'NoStoreThere'). And it answers a host it could not reach as an error
--- with a text, where hw must know whether any part of the request was
--- sent ('beforeRequest').
---
--- The request goes over the connections of the run ('connectionManager').
--- Without a manager of its own to use, wreq would create one for this
--- request alone, and open a connection that serves nothing else.
---
--- An answer that does not read fails with t'AnswerUnreadable', and not as
--- an error of the store: the store answered no error.
---
--- A question the network cannot write is refused before anything is sent,
--- as that client refuses it. An address of another network is the case: a
--- SegWit address has no form on Bitcoin Cash. 'queryPath' fails with an
--- error call on such an address in the path, so 'pathEncodes' is asked
--- first.
-storeCall :: (ApiResource a b) => Connections -> ApiConfig -> a -> ExceptT Store.Except IO b
-storeCall connections (ApiConfig net apiHost _) res = do
-  query <- liftEither $ queryOptions net res
-  unless (pathEncodes net res) $ throwError (Store.UserError "Invalid Param")
-  manager <- liftIO $ connectionManager connections
-  let url = resourceUrl apiHost (cs (queryPath net res))
-      options = appEndo (query <> json) (Wreq.defaults & Wreq.manager .~ Right manager)
-  body <- case resourceMethod (asProxy res) of
-    GET -> answerBody =<< liftIO (try (Wreq.getWith options url))
-    POST -> case resourceBody res of
-      Just (PostBox text) -> answerBody =<< liftIO (try (Wreq.postWith options url (plainText text)))
-      Nothing -> throwError $ Store.StringError "Could not post resource"
-    _ -> throwError $ Store.StringError "Unsupported HTTP method"
-  either (liftIO . throwIO . AnswerUnreadable) return (readAnswer net body)
+      made <- newStoreClient config
+      return (Map.insert (net.name, host) made clients, made)
   where
-    answerBody :: Either Store.Except (Wreq.Response BL.ByteString) -> ExceptT Store.Except IO BL.ByteString
-    answerBody = either throwError (return . (^. Wreq.responseBody))
-    json = Endo $ (Wreq.header "Accept" .~ ["application/json"]) . (Wreq.checkResponse ?~ checkStatus)
-    -- The body of a request, which the store reads as text: a transaction
-    -- to publish goes in hex
-    plainText text = Raw "text/plain" (RequestBodyBS (encodeUtf8 text))
-
--- | The answer in the body of a response of the store, read from its JSON,
--- or why it does not read. The reader is the one haskoin-store-data gives
--- for the type of the answer ('parseResponse'). It takes the network
--- because an address is written as its network writes it.
-readAnswer :: (ApiResponse b) => Network -> BL.ByteString -> Either String b
-readAnswer net body = Json.eitherDecode body >>= Json.parseEither (parseResponse net)
-
--- | The web address of a resource of a store. It is the address of the
--- store, then the path of the resource, which starts with a slash:
--- http://localhost:3000/block/best for a haskoin-store at
--- http://localhost:3000/, and https://api.haskoin.com/btc/block/best for
--- the public store of btc.
---
--- hw adds nothing else to the address of a store. A haskoin-store serves
--- its network at the root of its address, and a store behind a proxy has
--- the path the proxy gives it, which its user writes in the address.
---
--- Users type the address with a slash at the end or without one, and
--- both give one slash before the path. The slash is dropped here, where
--- the address is made, and not when the configuration is read. So the
--- messages about a store name its address as the user typed it.
-resourceUrl :: String -> String -> String
-resourceUrl host path = withoutSlash <> path
-  where
-    withoutSlash
-      | "/" `isSuffixOf` host = init host
-      | otherwise = host
-
--- | The query of a resource, as the web client of haskoin-store writes it
-queryOptions :: (ApiResource a b) => Network -> a -> Either Store.Except (Endo Wreq.Options)
-queryOptions net res = mconcat <$> mapM option (snd (queryParams res))
-  where
-    option (ParamBox p) = do
-      values <- maybe (Left (Store.UserError "Invalid Param")) Right (encodeParam net p)
-      return $ Endo $ Wreq.param (paramLabel p) .~ [Text.intercalate "," values]
-
--- | Refuse an answer of the store that is not a success, with the error
--- the store gave in its body, as the web client of haskoin-store does
--- ('answeredError'). A health check answers 503 with its report when the
--- store is not well. A health check answered with 404 comes from an
--- address that has no store: t'NoStoreThere'. A body that is no error of
--- haskoin-store fails with the status alone: t'ErrorUnreadable'.
-checkStatus :: Request -> HTTP.Response HTTP.BodyReader -> IO ()
-checkStatus req res
-  | statusIsSuccessful status = return ()
-  | isHealthCheck && statusCode status == 503 = return ()
-  | isHealthCheck && statusCode status == 404 = throwIO NoStoreThere
-  | otherwise = do
-      body <- errorBody (HTTP.responseBody res)
-      maybe (throwIO (ErrorUnreadable (statusCode status))) throwIO (answeredError body)
-  where
-    status = HTTP.responseStatus res
-    isHealthCheck = "/health" `Text.isSuffixOf` cs (HTTP.path req)
-
--- | The body of an answer that is an error, read whole from the action
--- that gives its next piece. That action gives no bytes once the body is
--- over.
---
--- A body comes in pieces, and an error of the store can be cut between
--- two of them. hw read the first piece alone before. An error cut that
--- way was then no JSON, and hw could not read it.
---
--- The reading stops once 'errorLimit' bytes are read. The limit on the
--- answers ('boundedAnswers') does not cover this body: the HTTP library
--- checks the status of an answer before it applies that limit.
-errorBody :: IO BS.ByteString -> IO BS.ByteString
-errorBody nextPiece = BS.concat <$> pieces errorLimit
-  where
-    -- The pieces of the body, while this many bytes may still be read
-    pieces left
-      | left <= 0 = return []
-      | otherwise = do
-          piece <- nextPiece
-          if BS.null piece then return [] else (piece :) <$> pieces (left - BS.length piece)
-
--- | The error in the body of an answer of the store, which is JSON.
---
--- An error with a name hw does not know is read as a @Store.StringError@
--- of its name and its message. A newer haskoin-store may answer one, and
--- so may a proxy that writes its errors the same way.
---
--- Nothing when the body is no such JSON at all, as the error page of a
--- proxy in front of a store that is down.
-answeredError :: BS.ByteString -> Maybe Store.Except
-answeredError = Json.decodeStrict
-
--- | The settings of the connections, their answers read no further than
--- 'answerLimit' bytes: past it, t'AnswerTooLong'
-boundedAnswers :: HTTP.ManagerSettings -> HTTP.ManagerSettings
-boundedAnswers settings = settings {HTTP.managerModifyResponse = bounded <=< HTTP.managerModifyResponse settings}
-  where
-    bounded res = do
-      count <- newIORef (0 :: Int)
-      let body = do
-            chunk <- HTTP.responseBody res
-            total <- atomicModifyIORef' count (\n -> let m = n + BS.length chunk in (m, m))
-            when (total > answerLimit) $ throwIO AnswerTooLong
-            return chunk
-      return res {HTTP.responseBody = body}
+    config =
+      StoreConfig
+        { network = net,
+          url = host,
+          socket = Nothing,
+          settings = defaultTransportSettings {timeout = Just answerWait},
+          limits = unknownLimits,
+          recovery = Nothing
+        }
 
 -- | The message of an answer of the store that hw could not read, and
 -- why
@@ -684,14 +470,16 @@ unreadableAnswer host reason = "The store at " <> cs host <> " gave an answer hw
 storeError :: Text -> Store.Except -> String
 storeError host err = "The store at " <> cs host <> " answered with an error: " <> show err
 
--- | The message of an error hw could not read, with the HTTP status of
--- the answer (the type t'ErrorUnreadable').
+-- | The message of an answer that is not a success of the store, and
+-- whose body is no error of haskoin-store, with its HTTP status. The error
+-- page of a proxy in front of a store that is down is such an answer, with
+-- 502. So is the refusal of a server that limits the requests, with 429.
 --
--- Such an answer comes from a proxy in front of the store, and a status
--- alone reads as if hw had failed to understand something. For the
--- statuses a proxy gives when the user can only wait, the message says
--- so: 502, 503 and 504 for a server that is down, overloaded or too
--- slow, and 429 for a limit on the requests.
+-- A status alone reads as if hw had failed to understand something. For
+-- the statuses a proxy gives when the user can only wait, the message says
+-- so: 502, 503 and 504 for a server that is down, overloaded or too slow,
+-- and 429 for a limit on the requests. The body is a page written for a
+-- browser, which would only fill the screen, so hw does not show it.
 unreadableError :: Text -> Int -> String
 unreadableError host status = "The store at " <> cs host <> " answered with an error hw could not read: HTTP " <> show status <> wayOn
   where
@@ -701,42 +489,9 @@ unreadableError host status = "The store at " <> cs host <> " answered with an e
       | otherwise = ""
 
 -- | The message of a store hw could not reach, at the address given, with
--- why ('unreachableReason')
+-- why ('unreachedReason')
 unreachableStore :: Text -> String -> String
 unreachableStore host reason = "The store at " <> cs host <> " could not be reached: " <> reason
-
--- | Why hw could not reach a store, or lost it.
---
--- A connection that is made and then dropped is told in words too: with
--- no answer at all, or broken by the system in the middle. A port that
--- something forwards to a server that is gone ends that way, where a
--- server that is gone alone refuses the connection. hw showed the name of
--- the exception of its HTTP library before, as in "InternalException
--- Network.Socket.recvBuf: resource vanished (Connection reset by peer)".
---
--- A TLS handshake that fails is most often an address that starts with
--- https:\/\/ for a server that takes plain HTTP, so the reason says it.
--- It keeps what the TLS library said: a certificate hw refuses fails the
--- handshake too.
-unreachableReason :: HttpException -> String
-unreachableReason e = case e of
-  HttpExceptionRequest _ (ConnectionFailure _) -> "the connection failed"
-  HttpExceptionRequest _ ConnectionTimeout -> "the connection timed out"
-  HttpExceptionRequest _ ResponseTimeout -> "it did not answer in time"
-  HttpExceptionRequest _ NoResponseDataReceived -> closed
-  HttpExceptionRequest _ ConnectionClosed -> closed
-  HttpExceptionRequest _ IncompleteHeaders -> closed
-  HttpExceptionRequest _ (InternalException inner)
-    | Just lost <- fromException inner -> "the connection was lost (" <> ioe_description (lost :: IOException) <> ")"
-    | Just (HandshakeFailed why) <- fromException inner ->
-        "its TLS handshake failed (" <> tlsReason why <> "). A server that takes plain HTTP fails this way when its address starts with https://"
-  HttpExceptionRequest _ content -> show content
-  InvalidUrlException url why -> "the address " <> url <> " is not valid: " <> why
-  where
-    closed = "it closed the connection without an answer"
-    tlsReason why = case why of
-      Error_Protocol said _ -> said
-      other -> show other
 
 -- | How many addresses or transactions one request to the store asks
 -- about. A question about more of them goes in several requests. The store
@@ -855,63 +610,81 @@ noStore net =
     refused = throwError refusal
 
 -- | The store of hw on a network: the web API of the haskoin-store at
--- the address given, asked over the connections given
+-- the address given, asked through the clients of the run
+-- ('newConnections'). Each question is an endpoint of the API of Haskoin
+-- Store 3 ("Haskoin.Store.Api"), which says its path, its parameters and
+-- the JSON of its answer.
 webStore :: Connections -> Network -> Text -> Store
 webStore connections net host =
   Store
     { storeHealth = do
         -- An address without a store answers 404, which gets a message
         -- of its own. A server hw could not reach at all is told apart
-        -- from every other failure.
-        answer <- liftIO $ try (runExceptT (webCallApart host (storeCall connections api GetHealth)))
+        -- from every other failure. A store that is not healthy answers
+        -- 503 with its report, which is an answer.
+        answer <- liftIO $ ask getHealth GetHealth
         case answer of
-          Left NoStoreThere -> throwError (Unhealthy (noStoreThere host net))
-          Right (Left (HostUnreached reason)) -> throwError (Unreachable host reason)
-          Right (Left (CallFailed failure)) -> throwError (Unhealthy failure)
-          Right (Right health) -> do
+          Left (Right (Warpy.Refused status _)) | statusCode status == 404 -> throwError (Unhealthy (noStoreThere host net))
+          Left (Right (Warpy.Unexpected status _)) | statusCode status == 404 -> throwError (Unhealthy (noStoreThere host net))
+          Left failure -> case askFailure host failure of
+            HostUnreached reason -> throwError (Unreachable host reason)
+            CallFailed message -> throwError (Unhealthy message)
+          Right health -> do
             -- The network comes first: the health of the store of
             -- another network says nothing of this one
-            unless (health.network == net.name) $
-              throwError (Unhealthy (otherNetworkStore host net health.network))
+            case healthNetwork health of
+              Just served | served == cs net.name -> return ()
+              Just served -> throwError (Unhealthy (otherNetworkStore host net (cs served)))
+              Nothing -> throwError (Unhealthy (noNetworkStore host))
             forM_ (storeRefusal host health) (throwError . Unhealthy),
-      storeBestBlock = call (GetBlockBest (NoTx True)),
+      storeBestBlock = call (getBlockBest net) (GetBlockBest (NoTx True)),
       storeBlocksAtHeights = \heights ->
-        serial <$> call (GetBlockHeights (HeightsParam (fromIntegral <$> heights)) (NoTx True)),
-      storeLatestBlocks = serial <$> call (GetBlockLatest (NoTx True)),
-      storeBlockTransactions = \hash -> serial <$> call (GetTxsBlock hash),
+        call (getBlockHeights net) (GetBlockHeights (HeightsParam (fromIntegral <$> heights)) (NoTx True)),
+      storeLatestBlocks = call (getBlockLatest net) (GetBlockLatest (NoTx True)),
+      storeBlockTransactions = call (getTxsBlock net) . GetTxsBlock,
       storeBalances =
-        batched $ \addrs -> serial <$> call (GetAddrsBalance addrs),
+        batched $ call (getAddrsBalance net) . GetAddrsBalance,
       storeAddressTxs = \addr count ->
-        serial <$> call (GetAddrTxs addr def {limit = Just (fromIntegral count)}),
+        call (getAddrTxs net unknownLimits) (GetAddrTxs addr def {limit = Just (LimitParam count)}),
       storeTransactions =
-        batched $ \tids -> serial <$> call (GetTxs tids),
+        batched $ call (getTxs net) . GetTxs,
       storeUnspents =
-        batched $ \addrs -> serial <$> call (GetAddrsUnspent addrs everything),
+        batched $ \addrs -> call (getAddrsUnspent net unknownLimits) (GetAddrsUnspent addrs everything),
       storeRawTransactions =
-        batched $ \tids -> raw <$> call (GetTxsRaw tids),
+        batched $ \tids -> raw <$> call (getTxsRaw net) (GetTxsRaw tids),
       storePublish = \tx -> do
-        Store.TxId published <-
-          withExceptT (either (NotPublished . notPublished host) (PublishFailed . callFailureMessage host)) $
-            webCallAnswered host (storeCall connections api (PostTx tx))
-        unless (published == txHash tx) $
+        answer <- liftIO $ ask (postTx net) (PostTx tx)
+        published <- case answer of
+          Right published -> return published
+          Left (Right (Warpy.Refused _ (ApiExcept err))) -> throwError (NotPublished (notPublished host err))
+          Left failure -> throwError (PublishFailed (callFailureMessage host (askFailure host failure)))
+        unless (published.txid == txHash tx) $
           throwError $
-            PublishFailed ("The store returned the wrong transaction id: " <> cs (txHashToHex published)),
+            PublishFailed ("The store returned the wrong transaction id: " <> cs (txHashToHex published.txid)),
       storeListingPause = 1000000,
       storeFailed = const (return ())
     }
   where
-    -- hw reaches a store by its URL alone, never by a Unix socket
-    api = ApiConfig net (cs host) Nothing
-    call req = webCall host $ storeCall connections api req
+    -- The question to the store at the address, through the client of
+    -- the run, made by the first question. An address that is no web
+    -- address is Left, the same for every question, and nothing is sent.
+    ask :: Endpoint i o -> i -> IO (Either (Either Text StoreFailure) o)
+    ask endpoint question =
+      storeClient connections net host >>= \case
+        Left why -> return (Left (Left why))
+        Right client -> first Right <$> storeCall client endpoint question
+    call :: Endpoint i o -> i -> ExceptT String IO o
+    call endpoint question = withExceptT (callFailureMessage host . askFailure host) (ExceptT (ask endpoint question))
     -- The items asked about, a hundred at a time, each request its own
     -- answer, the answers in the order asked
-    batched ask items = concat <$> mapM ask (chunksOf (fromIntegral requestBatch) items)
-    serial (Store.SerialList xs) = xs
+    batched ask' items = concat <$> mapM ask' (chunksOf (fromIntegral requestBatch) items)
     raw (Store.RawResultList txs) = txs
-    -- A limit of zero asks the store for everything. Without a limit, the
-    -- store answers with its default page of a hundred items and says
-    -- nothing about the rest.
-    everything = def {limit = Just 0}
+    -- A limit of zero asks the store for as many as it gives in one
+    -- answer, two hundred thousand for a haskoin-store 3. Without a limit,
+    -- the store answers with its default page and says nothing about the
+    -- rest. The counts of the balances tell a sync whether it got them
+    -- all.
+    everything = def {limit = Just (LimitParam 0)}
 
 {- Failures of the store -}
 
@@ -1025,7 +798,7 @@ data Served = Served
 -- Once hw could not reach a server ('Unreachable'), it asks that server
 -- no further. The stores of the other networks there would fail the same
 -- way, so they are down for the same reason, each at its own address.
--- The web client waits 30 seconds for a connection. Asked again for each
+-- hw waits 30 seconds for a connection ('answerWait'). Asked again for each
 -- network at the public server, a server that does not answer would take
 -- two minutes. A network at another server is still asked: that server
 -- may be up.
@@ -1059,7 +832,7 @@ servedNetworks hostOn storeOn nets = do
 -- | The server of an address, as far as a connection goes: its scheme,
 -- its name and its port, without the path, as in https:\/\/api.haskoin.com
 -- of https:\/\/api.haskoin.com\/btc\/. Two stores at one server fail the
--- same way when the server cannot be reached ('beforeRequest').
+-- same way when the server cannot be reached ('callFailure').
 serverOf :: Text -> Text
 serverOf address = scheme <> separator <> Text.takeWhile (/= '/') afterScheme
   where

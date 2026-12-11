@@ -47,6 +47,7 @@ import Haskoin.Wallet.Store
 import Haskoin.Wallet.Tags (ShownTag (..))
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Signing (labelledTxFile)
+import Haskoin.Wallet.Util (liftMaybe)
 
 -- | The transactions of a portfolio on the chain, a section for each
 -- network hw shows, or for the one --network keeps, in the order txs

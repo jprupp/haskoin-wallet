@@ -839,7 +839,9 @@ warningField net info =
 -- ('longestLocks'): the network takes it only when the coins it spends
 -- are old enough, up to 65535 blocks, which is 455 days. The sentence
 -- gives the longest lock of each sort, the blocks also as a time, at the
--- block interval of the network.
+-- ten minutes that both chains aim at, which the network does not change
+-- (haskoin-core has no such field now; the network is kept for when hw reads
+-- the switch of Bitcoin Cash to one-minute blocks).
 --
 -- hw writes no such lock, so the transaction is of a file that somebody
 -- else wrote or changed, and the second sentence says so: the user who
@@ -850,7 +852,7 @@ warningField net info =
 -- A transaction that was sent has none: the server took it, so its coins
 -- were old enough. Nor has one on the chain.
 relativeLockWarning :: Network -> TxInfo -> [Doc Style]
-relativeLockWarning net info =
+relativeLockWarning _net info =
   [ flow $
       (styled Waiting <$> words ("The network takes this transaction only when a coin that it spends " <> intercalate ", and another " (ageWords <$> locks) <> "."))
         <> wordsOf "This is a relative lock, which hw never writes: the transaction was made or changed outside hw."
@@ -863,8 +865,14 @@ relativeLockWarning net info =
     notSent = case txInfoStatus info of
       Pending status -> not (pendingOnline status)
       OnChain _ -> False
+    -- The time between blocks that a chain aims at: ten minutes on both,
+    -- as haskoin-core's target spacing was before it dropped the field.
+    -- The estimate is about, and Bitcoin Cash's one-minute blocks from May
+    -- 2027 make it ten times too long there until hw reads the height of
+    -- the switch.
+    targetSpacing = 600
     ageWords = \case
-      Confirmations count -> "has " <> fullConfirmations count <> " (" <> aboutText (count * fromIntegral net.targetSpacing) <> ")"
+      Confirmations count -> "has " <> fullConfirmations count <> " (" <> aboutText (count * targetSpacing) <> ")"
       ConfirmedFor seconds -> "has been confirmed for " <> aboutText seconds
 
 -- | The warnings of a transaction in preparation that pays an address of

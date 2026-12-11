@@ -485,7 +485,7 @@ signCoin net keys tx (i, coin) =
       Nothing -> noKey
     PayScriptHash h -> case Map.lookup h keys.byWitnessScriptHash of
       Just (key, witnessScript) ->
-        signNestedInput net tx i (SigInput witnessScript coin.value coin.outpoint coin.sighash Nothing) key
+        signNestedInput net tx i (SigInput witnessScript coin.value coin.tokens coin.outpoint coin.sighash Nothing) key
       Nothing -> noKey
     _ -> Left $ "hw cannot sign " <> describeInput <> ". " <> sweptKinds
   where

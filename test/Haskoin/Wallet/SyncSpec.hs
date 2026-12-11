@@ -17,7 +17,7 @@ module Haskoin.Wallet.SyncSpec (spec) where
 
 import Control.Concurrent (threadDelay)
 import Control.Monad (forM_, replicateM_)
-import Control.Monad.Except (ExceptT, runExceptT, throwError)
+import Control.Monad.Except (ExceptT, liftEither, runExceptT, throwError)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.Trans (lift)
 import Data.Default (def)
@@ -53,6 +53,7 @@ import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Tx.SignData
 import Numeric.Natural (Natural)
 import Test.Hspec
+import Haskoin.Wallet.Util (liftMaybe)
 
 -- | The question of a scan answered yes the given number of times, then
 -- no, each time noted
@@ -793,7 +794,7 @@ spec = do
           summaryAmount summary `shouldBe` -41000
           summaryFee summary `shouldBe` 1000
           Map.toList (summaryOtherOutputs summary) `shouldBe` [(otherAddr 0, 40000)]
-          Map.toList (Map.map myOutputsPath (summaryMyOutputs summary)) `shouldBe` [(internalAddr 0, legacyPath (Deriv :/ 1 :/ 0))]
+          Map.toList (Map.map myOutputsPath (summaryMyOutputs summary)) `shouldBe` [(internalAddr 0, legacyPath (Deriv :/ idx 1 :/ idx 0))]
           Map.keys (summaryMyInputs summary) `shouldBe` [externalAddr 0]
           pendingFlags spend `shouldBe` Nothing
         coins pool `dbShouldBeE` [OutPoint (txHash changeSpendTx) 1]
@@ -1567,8 +1568,8 @@ spec = do
         toLegacy <- summaryOf pool (fakeTxHash 1)
         toSegwit <- summaryOf pool (fakeTxHash 2)
         liftIO $ do
-          Map.toList (Map.map myOutputsPath (summaryMyOutputs toLegacy)) `shouldBe` [(externalAddr 2, legacyPath (Deriv :/ 0 :/ 2))]
-          Map.toList (Map.map myOutputsPath (summaryMyOutputs toSegwit)) `shouldBe` [(segwitExternalAddr 1, segwitPath (Deriv :/ 0 :/ 1))]
+          Map.toList (Map.map myOutputsPath (summaryMyOutputs toLegacy)) `shouldBe` [(externalAddr 2, legacyPath (Deriv :/ idx 0 :/ idx 2))]
+          Map.toList (Map.map myOutputsPath (summaryMyOutputs toSegwit)) `shouldBe` [(segwitExternalAddr 1, segwitPath (Deriv :/ idx 0 :/ idx 1))]
 
     -- The 50000 of the bip44 address go to the bip84 address, less a fee
     -- of 1000: nothing leaves the portfolio but the fee
@@ -1590,8 +1591,8 @@ spec = do
         moved <- summaryOf pool (fakeTxHash 2)
         liftIO $ do
           summaryKinds moved `shouldBe` [Bip44, Bip84]
-          Map.toList (Map.map myInputsPath (summaryMyInputs moved)) `shouldBe` [(externalAddr 0, legacyPath (Deriv :/ 0 :/ 0))]
-          Map.toList (Map.map myOutputsPath (summaryMyOutputs moved)) `shouldBe` [(segwitExternalAddr 0, segwitPath (Deriv :/ 0 :/ 0))]
+          Map.toList (Map.map myInputsPath (summaryMyInputs moved)) `shouldBe` [(externalAddr 0, legacyPath (Deriv :/ idx 0 :/ idx 0))]
+          Map.toList (Map.map myOutputsPath (summaryMyOutputs moved)) `shouldBe` [(segwitExternalAddr 0, segwitPath (Deriv :/ idx 0 :/ idx 0))]
           Map.toList (summaryOtherOutputs moved) `shouldBe` []
 
     -- 50000 - 1000 of fee = 49000, now in the bip84 account
@@ -1628,8 +1629,8 @@ spec = do
         liftIO $ do
           summaryKinds spent `shouldBe` [Bip44, Bip84]
           Map.toList (Map.map myInputsPath (summaryMyInputs spent))
-            `shouldMatchList` [(externalAddr 0, legacyPath (Deriv :/ 0 :/ 0)), (segwitExternalAddr 0, segwitPath (Deriv :/ 0 :/ 0))]
-          Map.toList (Map.map myOutputsPath (summaryMyOutputs spent)) `shouldBe` [(internalAddr 0, legacyPath (Deriv :/ 1 :/ 0))]
+            `shouldMatchList` [(externalAddr 0, legacyPath (Deriv :/ idx 0 :/ idx 0)), (segwitExternalAddr 0, segwitPath (Deriv :/ idx 0 :/ idx 0))]
+          Map.toList (Map.map myOutputsPath (summaryMyOutputs spent)) `shouldBe` [(internalAddr 0, legacyPath (Deriv :/ idx 1 :/ idx 0))]
           Map.toList (summaryOtherOutputs spent) `shouldBe` [(otherAddr 0, 70000)]
 
     -- 50000 + 30000 - 71000 = 9000, the change
@@ -2563,7 +2564,7 @@ spec = do
         res <- watchWith (paidStore [(externalAddr 2, 50000)]) pool
         liftIO $ syncResNewAddrs res `shouldBe` 2
         addressCounts pool Bip44 `dbShouldBeE` (3, 0)
-        (fmap snd <$> poolAddressPath pool (externalAddr 2)) `dbShouldBeE` Just (legacyPath (Deriv :/ 0 :/ 2))
+        (fmap snd <$> poolAddressPath pool (externalAddr 2)) `dbShouldBeE` Just (legacyPath (Deriv :/ idx 0 :/ idx 2))
         summaries pool `dbShouldBeE` [(Just (fakeTxHash 1), Store.BlockRef 800000 1, 50000)]
         coins pool `dbShouldBeE` [OutPoint (fakeTxHash 1) 0]
         balances pool `dbShouldBeE` (50000, 0, 1)
@@ -2662,7 +2663,7 @@ spec = do
         res <- watchWith (paidStore [(segwitExternalAddr 1, 30000)]) pool
         liftIO $ syncResNewAddrs res `shouldBe` 2
         addressCounts pool Bip84 `dbShouldBeE` (2, 0)
-        (fmap snd <$> poolAddressPath pool (segwitExternalAddr 1)) `dbShouldBeE` Just (segwitPath (Deriv :/ 0 :/ 1))
+        (fmap snd <$> poolAddressPath pool (segwitExternalAddr 1)) `dbShouldBeE` Just (segwitPath (Deriv :/ idx 0 :/ idx 1))
         balances pool `dbShouldBeE` (30000, 0, 1)
 
     -- The store reports every address used, as one that lies does: the
@@ -3364,8 +3365,8 @@ changeSpendTx =
       TxSignData
         (spendingTx [(realPaymentId, 0)] [(otherAddr 0, 40000), (internalAddr 0, 9000)])
         [realPaymentTx]
-        [legacyPath (Deriv :/ 0 :/ 0)]
-        [legacyPath (Deriv :/ 1 :/ 0)]
+        [legacyPath (Deriv :/ idx 0 :/ idx 0)]
+        [legacyPath (Deriv :/ idx 1 :/ idx 0)]
         Nothing
         Nothing [] noLabel
 
@@ -3535,8 +3536,8 @@ pendingTx =
       TxSignData
         (spendingTx [(txHash pendingParent, 0)] [(externalAddr 0, 50000)])
         [pendingParent]
-        [legacyPath (Deriv :/ 0 :/ 0)]
-        [legacyPath (Deriv :/ 0 :/ 0)]
+        [legacyPath (Deriv :/ idx 0 :/ idx 0)]
+        [legacyPath (Deriv :/ idx 0 :/ idx 0)]
         Nothing
         Nothing [] noLabel
 
@@ -3550,7 +3551,7 @@ unsignedSpend =
   TxSignData
     (spendingTx [(realPaymentId, 0)] [(otherAddr 0, 40000)])
     [realPaymentTx]
-    [legacyPath (Deriv :/ 0 :/ 0)]
+    [legacyPath (Deriv :/ idx 0 :/ idx 0)]
     []
     (Just 10)
     Nothing [] noLabel
@@ -3604,7 +3605,7 @@ malleatedStore =
 -- of 1000
 sweepToOther :: TxSignData
 sweepToOther =
-  TxSignData (spendingTx [(realPaymentId, 0)] [(externalAddr2, 49000)]) [realPaymentTx] [] [legacyPath (Deriv :/ 0 :/ 0)] Nothing Nothing [] noLabel
+  TxSignData (spendingTx [(realPaymentId, 0)] [(externalAddr2, 49000)]) [realPaymentTx] [] [legacyPath (Deriv :/ idx 0 :/ idx 0)] Nothing Nothing [] noLabel
 
 -- | A payment of 10000 to somebody else's address, otherAddr 3: a coin
 -- outside the wallet whose key the user holds, on a paper wallet for
@@ -3616,7 +3617,7 @@ outsidePayment = fundingTx 9 [(otherAddr 3, 10000)]
 -- less a fee of 1000
 outsideSweep :: TxSignData
 outsideSweep =
-  TxSignData (spendingTx [(txHash outsidePayment, 0)] [(externalAddr 0, 9000)]) [outsidePayment] [] [legacyPath (Deriv :/ 0 :/ 0)] Nothing Nothing [] noLabel
+  TxSignData (spendingTx [(txHash outsidePayment, 0)] [(externalAddr 0, 9000)]) [outsidePayment] [] [legacyPath (Deriv :/ idx 0 :/ idx 0)] Nothing Nothing [] noLabel
 
 -- | A store that knows the payment to otherAddr 3, its coin unspent, and
 -- nothing of the account

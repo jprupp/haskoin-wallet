@@ -13,7 +13,7 @@ module Haskoin.Wallet.Commands.Show
 where
 
 import Control.Monad (unless, when)
-import Control.Monad.Except (ExceptT (..), catchError, throwError)
+import Control.Monad.Except (catchError, ExceptT (..), liftEither, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import qualified Data.ByteString as BS
@@ -40,6 +40,7 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.FileIO
+import Haskoin.Wallet.Keys (pathStep)
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Signing (parseOutsideTxSignData, parseTxFile)
@@ -142,7 +143,7 @@ addressAtPath :: Config -> Target -> AddrType -> KeyIndex -> ExceptT String (DB 
 addressAtPath cfg target addrType index = do
   portfolio <- requireActivePortfolio
   (accId, acc) <- chooseAccount cfg portfolio target.network target.kind
-  let path = addrDeriv addrType :/ index
+  let path = addrDeriv addrType :/ pathStep index
   addr <- derivedAddressAt acc addrType index
   -- The row is looked up by the address derived, not by its path, so that
   -- the answer shows what the key derives in either case

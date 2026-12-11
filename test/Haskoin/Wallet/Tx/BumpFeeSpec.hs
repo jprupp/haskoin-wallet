@@ -68,7 +68,7 @@ stuckSummary =
       summaryOtherOutputs = Map.empty,
       summaryRepeatedOutputs = Map.empty,
       summaryNonStdOutputs = [],
-      summaryMyInputs = Map.fromList [(externalAddr 0, MyInputs 50000 (legacyPath (Deriv :/ 0 :/ 0)) "" [OutPoint (fakeTxHash 1) 0])],
+      summaryMyInputs = Map.fromList [(externalAddr 0, MyInputs 50000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "" [OutPoint (fakeTxHash 1) 0])],
       summaryOtherInputs = Map.empty,
       summaryNonStdInputs = []
     }
@@ -175,7 +175,7 @@ sendAllPlan =
     { planDefaultKind = Bip44,
       planCoins = [coinAt 1 0 50000],
       planParents = [],
-      planCoinPaths = Map.fromList [(externalAddr 0, legacyPath (Deriv :/ 0 :/ 0))],
+      planCoinPaths = Map.fromList [(externalAddr 0, legacyPath (Deriv :/ idx 0 :/ idx 0))],
       planRecipients = [(otherAddr 0, 30000), (otherAddr 1, 10000), (otherAddr 2, 7400)],
       planRecipientPaths = Map.empty,
       planChange = Nothing,
@@ -192,7 +192,7 @@ oneRecipientPlan = sendAllPlan {planRecipients = [(otherAddr 0, 48080)], planFee
 -- | The plan of the payment of 20000 of 'stuckSummary', with its change
 -- of 27740 at /1/0
 paymentPlan :: BumpPlan
-paymentPlan = sendAllPlan {planRecipients = [(otherAddr 0, 20000)], planChange = Just (internalAddr 0, legacyPath (Deriv :/ 1 :/ 0)), planFees = 2260}
+paymentPlan = sendAllPlan {planRecipients = [(otherAddr 0, 20000)], planChange = Just (internalAddr 0, legacyPath (Deriv :/ idx 1 :/ idx 0)), planFees = 2260}
 
 -- | A way the recipients of 'sendAllPlan' pay what is missing: who, how
 -- much, and what each of the three is left with
@@ -311,7 +311,7 @@ fundingSpec =
     gen = noDraw
     added30000 = addedCoin30000
     added200000 = addedCoin200000
-    addedSegwit30000 = (storeCoin (fakeTxHash 5, 0) (Just 800000) (segwitExternalAddr 0) 30000, segwitExternalAddr 0, segwitPath (Deriv :/ 0 :/ 0))
+    addedSegwit30000 = (storeCoin (fakeTxHash 5, 0) (Just 800000) (segwitExternalAddr 0) 30000, segwitExternalAddr 0, segwitPath (Deriv :/ idx 0 :/ idx 0))
 
 -- | The generator of the funding tests. The coins to add are taken the
 -- largest first: nothing is drawn.
@@ -321,8 +321,8 @@ noDraw = mkStdGen 0
 -- | Confirmed coins of 30000 and of 200000 at /0/1 of the bip44 account,
 -- which a replacement can add
 addedCoin30000, addedCoin200000 :: (Store.Unspent, Address, PoolPath)
-addedCoin30000 = (coinAt 3 1 30000, externalAddr 1, legacyPath (Deriv :/ 0 :/ 1))
-addedCoin200000 = (coinAt 4 1 200000, externalAddr 1, legacyPath (Deriv :/ 0 :/ 1))
+addedCoin30000 = (coinAt 3 1 30000, externalAddr 1, legacyPath (Deriv :/ idx 0 :/ idx 1))
+addedCoin200000 = (coinAt 4 1 200000, externalAddr 1, legacyPath (Deriv :/ idx 0 :/ idx 1))
 
 -- | The way the three recipients of 'sendAllPlan' pay the 260 missing at
 -- 11 satoshis a byte in equal shares: 260 / 3 is 86 each, and the first
@@ -402,7 +402,7 @@ stuckOfBothTypes :: IO Sent
 stuckOfBothTypes = do
   let tx = builtTx 0 [(txHash legacyFunding, 0), (txHash segwitFunding, 0)] [(otherAddr 0, 40000), (segwitInternalAddr 0, 7080)]
       parents = [legacyFunding, segwitFunding]
-      tsd = TxSignData tx parents [legacyPath (Deriv :/ 0 :/ 0), segwitPath (Deriv :/ 0 :/ 0)] [segwitPath (Deriv :/ 1 :/ 0)] (Just 10) Nothing [] noLabel
+      tsd = TxSignData tx parents [legacyPath (Deriv :/ idx 0 :/ idx 0), segwitPath (Deriv :/ idx 0 :/ idx 0)] [segwitPath (Deriv :/ idx 1 :/ idx 0)] (Just 10) Nothing [] noLabel
   info <- expectRight $ parseTxSignData btc testPoolPubKeys tsd
   return $ Sent tx info.txInfoSummary parents ""
 
@@ -448,13 +448,13 @@ bothTypesSpec =
           [(coin.outpoint, coin.value) | coin <- plan.planCoins]
             `shouldBe` [(OutPoint (txHash legacyFunding) 0, 30000), (OutPoint (txHash segwitFunding) 0, 20000)]
           plan.planCoinPaths
-            `shouldBe` Map.fromList [(externalAddr 0, legacyPath (Deriv :/ 0 :/ 0)), (segwitExternalAddr 0, segwitPath (Deriv :/ 0 :/ 0))]
+            `shouldBe` Map.fromList [(externalAddr 0, legacyPath (Deriv :/ idx 0 :/ idx 0)), (segwitExternalAddr 0, segwitPath (Deriv :/ idx 0 :/ idx 0))]
 
     it "keeps the change address of the payment, with its type, and pays the same recipient" $
       inDatabaseE $ do
         (_, plan) <- planOfBothTypes def
         liftIO $ do
-          plan.planChange `shouldBe` Just (segwitInternalAddr 0, segwitPath (Deriv :/ 1 :/ 0))
+          plan.planChange `shouldBe` Just (segwitInternalAddr 0, segwitPath (Deriv :/ idx 1 :/ idx 0))
           plan.planRecipients `shouldBe` [(otherAddr 0, 40000)]
           plan.planFees `shouldBe` 2920
 
@@ -470,8 +470,8 @@ bothTypesSpec =
           ((.outpoint) <$> tsd.txSignDataTx.inputs)
             `shouldBe` [OutPoint (txHash legacyFunding) 0, OutPoint (txHash segwitFunding) 0]
           paidTo tsd `shouldBe` [(segwitInternalAddr 0, 4160), (otherAddr 0, 40000)]
-          tsd.txSignDataInputPaths `shouldBe` [legacyPath (Deriv :/ 0 :/ 0), segwitPath (Deriv :/ 0 :/ 0)]
-          tsd.txSignDataOutputPaths `shouldBe` [segwitPath (Deriv :/ 1 :/ 0)]
+          tsd.txSignDataInputPaths `shouldBe` [legacyPath (Deriv :/ idx 0 :/ idx 0), segwitPath (Deriv :/ idx 0 :/ idx 0)]
+          tsd.txSignDataOutputPaths `shouldBe` [segwitPath (Deriv :/ idx 1 :/ idx 0)]
 
     it "names the payment it replaces, and carries the transactions of both coins" $
       inDatabaseE $ do
@@ -495,8 +495,8 @@ bothTypesSpec =
         tsd <- buildBump def pool (mkStdGen 0) oneRecipientPlan (CoinsAdded [addedSegwit]) 20 0
         liftIO $ do
           paidTo tsd `shouldBe` [(internalAddr 0, 26020), (otherAddr 0, 48080)]
-          tsd.txSignDataInputPaths `shouldBe` [legacyPath (Deriv :/ 0 :/ 0), segwitPath (Deriv :/ 0 :/ 0)]
-          tsd.txSignDataOutputPaths `shouldBe` [legacyPath (Deriv :/ 1 :/ 0)]
+          tsd.txSignDataInputPaths `shouldBe` [legacyPath (Deriv :/ idx 0 :/ idx 0), segwitPath (Deriv :/ idx 0 :/ idx 0)]
+          tsd.txSignDataOutputPaths `shouldBe` [legacyPath (Deriv :/ idx 1 :/ idx 0)]
 
     -- The same with bip84 as the default type of the configuration: the
     -- change is a P2WPKH output, 3 bytes less, so 292 virtual bytes pay
@@ -510,7 +510,7 @@ bothTypesSpec =
         tsd <- buildBump def pool (mkStdGen 0) plan (CoinsAdded [addedSegwit]) 20 0
         liftIO $ do
           paidTo tsd `shouldBe` [(segwitInternalAddr 0, 26080), (otherAddr 0, 48080)]
-          tsd.txSignDataOutputPaths `shouldBe` [segwitPath (Deriv :/ 1 :/ 0)]
+          tsd.txSignDataOutputPaths `shouldBe` [segwitPath (Deriv :/ idx 1 :/ idx 0)]
 
     it "takes the default type of new change from the key default-type of the configuration, bip44 without it" $
       inDatabaseE $ do
@@ -527,7 +527,7 @@ bothTypesSpec =
     addedSegwit =
       ( storeCoin (txHash (segwitFundingWorth [30000]), 0) (Just 800000) (segwitExternalAddr 0) 30000,
         segwitExternalAddr 0,
-        segwitPath (Deriv :/ 0 :/ 0)
+        segwitPath (Deriv :/ idx 0 :/ idx 0)
       )
 
 reducedDocSpec :: Spec

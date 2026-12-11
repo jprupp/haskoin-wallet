@@ -68,57 +68,57 @@ fillPastGapSpec =
     it "names change 28 addresses past the last change address in use" $
       inDatabaseE $ do
         pool <- syncedWithChangeInUse
-        (txInfoPastGap <$> fillPastGap 20 pool (paying [Deriv :/ 1 :/ 30]))
-          `dbShouldBeE` [PastGap (legacyPath (Deriv :/ 1 :/ 30)) (Just (Deriv :/ 1 :/ 2)) 20]
+        (txInfoPastGap <$> fillPastGap 20 pool (paying [Deriv :/ idx 1 :/ idx 30]))
+          `dbShouldBeE` [PastGap (legacyPath (Deriv :/ idx 1 :/ idx 30)) (Just (Deriv :/ idx 1 :/ idx 2)) 20]
 
     -- /1/2 in use: a recovery asks about /1/3 to /1/22
     it "names nothing for change within the gap of the last change address in use" $
       inDatabaseE $ do
         pool <- syncedWithChangeInUse
-        (txInfoPastGap <$> fillPastGap 20 pool (paying [Deriv :/ 1 :/ 22])) `dbShouldBeE` []
+        (txInfoPastGap <$> fillPastGap 20 pool (paying [Deriv :/ idx 1 :/ idx 22])) `dbShouldBeE` []
 
     it "names nothing with a gap of 50, which reaches the change" $
       inDatabaseE $ do
         pool <- syncedWithChangeInUse
-        (txInfoPastGap <$> fillPastGap 50 pool (paying [Deriv :/ 1 :/ 30])) `dbShouldBeE` []
+        (txInfoPastGap <$> fillPastGap 50 pool (paying [Deriv :/ idx 1 :/ idx 30])) `dbShouldBeE` []
 
     -- The receiving chain has no address in use: a recovery asks about
     -- /0/0 to /0/19
     it "names an output to a receiving address past the gap, with no address in use before it" $
       inDatabaseE $ do
         pool <- syncedWithChangeInUse
-        (txInfoPastGap <$> fillPastGap 20 pool (paying [Deriv :/ 0 :/ 25]))
-          `dbShouldBeE` [PastGap (legacyPath (Deriv :/ 0 :/ 25)) Nothing 20]
+        (txInfoPastGap <$> fillPastGap 20 pool (paying [Deriv :/ idx 0 :/ idx 25]))
+          `dbShouldBeE` [PastGap (legacyPath (Deriv :/ idx 0 :/ idx 25)) Nothing 20]
 
     it "names nothing on a computer that never synced the portfolio" $
       inDatabaseE $ do
         pool <- withChangeInUse
-        (txInfoPastGap <$> fillPastGap 20 pool (paying [Deriv :/ 1 :/ 30])) `dbShouldBeE` []
+        (txInfoPastGap <$> fillPastGap 20 pool (paying [Deriv :/ idx 1 :/ idx 30])) `dbShouldBeE` []
 
     it "names nothing for a transaction on the chain" $
       inDatabaseE $ do
         pool <- syncedWithChangeInUse
-        let onChain = txOnChain (farChange [Deriv :/ 1 :/ 30]) 2 (Store.BlockRef 800001 1) 2 False ""
+        let onChain = txOnChain (farChange [Deriv :/ idx 1 :/ idx 30]) 2 (Store.BlockRef 800001 1) 2 False ""
         (txInfoPastGap <$> fillPastGap 20 pool onChain) `dbShouldBeE` []
 
     -- /1/15 is within 20 of /1/2, and /1/30 within 20 of /1/15
     it "names nothing when a pending payment of the portfolio pays an address in between" $
       inDatabaseE $ do
         pool <- syncedWithChangeInUse
-        lift $ P.insert_ (pendingPaying pool (Deriv :/ 1 :/ 15))
-        (txInfoPastGap <$> fillPastGap 20 pool (paying [Deriv :/ 1 :/ 30])) `dbShouldBeE` []
+        lift $ P.insert_ (pendingPaying pool (Deriv :/ idx 1 :/ idx 15))
+        (txInfoPastGap <$> fillPastGap 20 pool (paying [Deriv :/ idx 1 :/ idx 30])) `dbShouldBeE` []
 
     it "does not count a pending payment in conflict, which is never sent" $
       inDatabaseE $ do
         pool <- syncedWithChangeInUse
-        lift $ P.insert_ (pendingPaying pool (Deriv :/ 1 :/ 15)) {dBPendingTxConflicted = True}
-        (txInfoPastGap <$> fillPastGap 20 pool (paying [Deriv :/ 1 :/ 30]))
-          `dbShouldBeE` [PastGap (legacyPath (Deriv :/ 1 :/ 30)) (Just (Deriv :/ 1 :/ 2)) 20]
+        lift $ P.insert_ (pendingPaying pool (Deriv :/ idx 1 :/ idx 15)) {dBPendingTxConflicted = True}
+        (txInfoPastGap <$> fillPastGap 20 pool (paying [Deriv :/ idx 1 :/ idx 30]))
+          `dbShouldBeE` [PastGap (legacyPath (Deriv :/ idx 1 :/ idx 30)) (Just (Deriv :/ idx 1 :/ idx 2)) 20]
 
     it "names nothing when the same transaction pays an address in between" $
       inDatabaseE $ do
         pool <- syncedWithChangeInUse
-        (txInfoPastGap <$> fillPastGap 20 pool (paying [Deriv :/ 1 :/ 15, Deriv :/ 1 :/ 30])) `dbShouldBeE` []
+        (txInfoPastGap <$> fillPastGap 20 pool (paying [Deriv :/ idx 1 :/ idx 15, Deriv :/ idx 1 :/ idx 30])) `dbShouldBeE` []
   where
     -- The bip44 account of the test wallet on Bitcoin, with its change
     -- addresses /1/0, /1/1 and /1/2 paid once each, and no receiving
@@ -134,7 +134,7 @@ fillPastGapSpec =
       pool <- withChangeInUse
       lift $ updateSyncedBlock pool (SyncedBlock (fakeBlockHash 1) 800000) (SyncedBlock (fakeBlockHash 0) 799900)
       return pool
-    addrAt path = keyAddress Bip44 (derivePubPath (path :: SoftPath) testAccountPub)
+    addrAt path = keyAddress Bip44 (pubAt (path :: SoftPath) testAccountPub)
     -- The spend of 'spendSummary', paying 9000 to each of the paths of the
     -- account
     farChange paths =

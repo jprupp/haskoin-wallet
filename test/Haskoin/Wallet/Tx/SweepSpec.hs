@@ -6,6 +6,7 @@ module Haskoin.Wallet.Tx.SweepSpec where
 
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans (lift)
+import Control.Monad.Except (liftEither)
 import Control.Monad.Trans.Except (ExceptT)
 import qualified Data.ByteString as BS
 import Data.IORef (newIORef, readIORef)
@@ -220,8 +221,8 @@ sweepBuilderSpec =
     -- The first coin of the swept key, 100000, pays 90000 to the key of
     -- the account at /0/2000000000, where no wallet looks
     it "refuses to sign a sweep that pays the wallet beyond the index 1000000 of a chain" $ do
-      let farPath = Deriv :/ 0 :/ 2000000000 :: SoftPath
-          farAddr = keyAddress Bip44 (derivePubPath farPath accountPub)
+      let farPath = Deriv :/ idx 0 :/ idx 2000000000 :: SoftPath
+          farAddr = keyAddress Bip44 (pubAt farPath accountPub)
           tsd = TxSignData (spendingTx [(txHash keyFunding, 0)] [(farAddr, 90000)]) [keyFunding] [] [legacyPath farPath] (Just 10) Nothing [] noLabel
       signTxWithKeys btc tsd [(Bip44, accountPub)] [sweptKey]
         `shouldBe` Left "The path bip44/0/2000000000 of an output is beyond the index 1000000, the furthest that hw pays along a chain of an account"
@@ -292,11 +293,11 @@ sweepBuilderSpec =
     -- the portfolio, a P2WPKH output of 31 bytes: 10 + 581 + 31 + 56 = 678
     -- virtual bytes, a fee of 6780, and 1500000 - 6780 = 1493220
     it "records the path of a destination of the bip84 account of the portfolio with its type, which the signer reads as the portfolio's" $ do
-      let paying = found {destinationPaths = Map.fromList [(segwitExternalAddr 0, segwitPath (Deriv :/ 0 :/ 0))]}
+      let paying = found {destinationPaths = Map.fromList [(segwitExternalAddr 0, segwitPath (Deriv :/ idx 0 :/ idx 0))]}
       tsd <- expectRight $ buildSweepSignData btc UnitSatoshi seed paying [(segwitExternalAddr 0, Remainder)] 10 800002
-      tsd.txSignDataOutputPaths `shouldBe` [segwitPath (Deriv :/ 0 :/ 0)]
+      tsd.txSignDataOutputPaths `shouldBe` [segwitPath (Deriv :/ idx 0 :/ idx 0)]
       (_, info) <- expectRight $ signTxWithKeys btc tsd testPoolPubKeys [sweptKey]
-      info.txInfoSummary.summaryMyOutputs `shouldBe` Map.fromList [(segwitExternalAddr 0, MyOutputs 1493220 (segwitPath (Deriv :/ 0 :/ 0)) "")]
+      info.txInfoSummary.summaryMyOutputs `shouldBe` Map.fromList [(segwitExternalAddr 0, MyOutputs 1493220 (segwitPath (Deriv :/ idx 0 :/ idx 0)) "")]
     -- The same 715 virtual bytes and fee of 7150: 1500000 - 500000 - 7150 = 992850
     it "pays a destination its fixed amount, the fee paid by the destination without one" $ do
       tsd <- expectRight $ build [(otherAddr 0, Fixed 500000), (externalAddr 1, Remainder)]
@@ -397,7 +398,7 @@ sweepBuilderSpec =
     seed = mkStdGen 0
     -- The wallet: the test wallet of TestUtils, paid at its second external address
     accountPub = testAccountPub
-    secondExternal = legacyPath (Deriv :/ 0 :/ 1)
+    secondExternal = legacyPath (Deriv :/ idx 0 :/ idx 1)
     -- The coins: 100000 to 400000 at the four addresses of the swept key,
     -- and a later one of 500000 at the address of its compressed public key
     keyFunding = fundingTx 1 (zip sweptKeyAddrs [100000, 200000, 300000, 400000])
@@ -626,7 +627,7 @@ fetchSpec =
       inDatabaseE $ do
         pool <- walletPool
         found <- fetchSweepCoins btc (toStore store) (Just pool) [] [sweptKeyAddrs !! 0] [] [externalAddr 1, otherAddr 0]
-        liftIO $ found.destinationPaths `shouldBe` Map.fromList [(externalAddr 1, legacyPath (Deriv :/ 0 :/ 1))]
+        liftIO $ found.destinationPaths `shouldBe` Map.fromList [(externalAddr 1, legacyPath (Deriv :/ idx 0 :/ idx 1))]
     -- The store lists two coins at the address: 50000 plain, and 30000 that
     -- hold tokens. The coins are not in the summaries of the store here,
     -- so their transaction is asked for raw.
@@ -655,14 +656,14 @@ fetchSpec =
       inDatabaseE $ do
         pool <- walletPool
         found <- fetchSweepCoins btc (toStore store) (Just pool) [] [sweptKeyAddrs !! 0] [] [segwitExternalAddr 0]
-        liftIO $ found.destinationPaths `shouldBe` Map.fromList [(segwitExternalAddr 0, segwitPath (Deriv :/ 0 :/ 0))]
+        liftIO $ found.destinationPaths `shouldBe` Map.fromList [(segwitExternalAddr 0, segwitPath (Deriv :/ idx 0 :/ idx 0))]
     it "records the paths of destinations of both accounts of the portfolio, each with its type" $
       inDatabaseE $ do
         pool <- walletPool
         found <- fetchSweepCoins btc (toStore store) (Just pool) [] [sweptKeyAddrs !! 0] [] [externalAddr 1, segwitExternalAddr 0]
         liftIO $
           found.destinationPaths
-            `shouldBe` Map.fromList [(externalAddr 1, legacyPath (Deriv :/ 0 :/ 1)), (segwitExternalAddr 0, segwitPath (Deriv :/ 0 :/ 0))]
+            `shouldBe` Map.fromList [(externalAddr 1, legacyPath (Deriv :/ idx 0 :/ idx 1)), (segwitExternalAddr 0, segwitPath (Deriv :/ idx 0 :/ idx 0))]
     -- The second test wallet holds the first of the two destinations. The
     -- sweep pays portfolio 0 of the first wallet, so the path of the
     -- second destination alone is recorded.
@@ -672,7 +673,7 @@ fetchSpec =
         (otherId, _) <- testNewAcc2
         _ <- genExtAddress def otherId ""
         found <- fetchSweepCoins btc (toStore store) (Just pool) [] [sweptKeyAddrs !! 0] [] [externalAddr2, externalAddr 1]
-        liftIO $ found.destinationPaths `shouldBe` Map.fromList [(externalAddr 1, legacyPath (Deriv :/ 0 :/ 1))]
+        liftIO $ found.destinationPaths `shouldBe` Map.fromList [(externalAddr 1, legacyPath (Deriv :/ idx 0 :/ idx 1))]
     -- A sweep outside the wallet, which pays no portfolio
     it "records no paths without a portfolio to pay" $
       inDatabaseE $ do

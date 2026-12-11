@@ -27,7 +27,7 @@ module Haskoin.Wallet.Commands.TxFile
 where
 
 import Control.Applicative ((<|>))
-import Control.Monad.Except (ExceptT (..), throwError)
+import Control.Monad.Except (ExceptT (..), liftEither, throwError)
 import Control.Monad.Trans.Class (lift)
 import Data.Bifunctor (first)
 import qualified Data.ByteString as BS

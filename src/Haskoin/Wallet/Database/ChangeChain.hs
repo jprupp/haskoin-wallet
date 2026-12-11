@@ -100,7 +100,7 @@ where
 
 import Conduit (MonadUnliftIO)
 import Control.Monad (filterM, forM, forM_, unless)
-import Control.Monad.Except (ExceptT)
+import Control.Monad.Except (ExceptT, liftEither)
 import Control.Monad.Trans.Class (lift)
 import Control.Monad.Trans.State.Strict (execStateT, gets, modify)
 import Data.Containers.ListUtils (nubOrd)

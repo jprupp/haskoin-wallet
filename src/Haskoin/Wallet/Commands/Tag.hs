@@ -25,14 +25,13 @@ where
 
 import Control.Applicative ((<|>))
 import Control.Monad (forM_, unless, when)
-import Control.Monad.Except (ExceptT (..), throwError)
+import Control.Monad.Except (ExceptT (..), liftEither, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Foldable (for_)
 import Data.Maybe (isJust, isNothing)
 import Data.String.Conversions (cs)
-import Haskoin
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Prompt
 import Haskoin.Wallet.Cli.Response

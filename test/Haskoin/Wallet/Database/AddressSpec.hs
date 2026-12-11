@@ -33,7 +33,7 @@ import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), portfolioPool, portfolioRef)
-import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), PoolPath (..), foreignAddress, legacyPath)
+import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), PoolPath (..), foreignAddress, legacyPath, pathStep)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Numeric.Natural (Natural)
@@ -132,8 +132,8 @@ receivingSpec =
     it "refuses a second change address with a gap of one, and says so of the one address" $
       inDatabaseE $ do
         accId <- account
-        _ <- nextChangeAddress cfg {configGap = 1} accId [Deriv :/ 1 :/ 0]
-        lift $ dbShouldFailWith "The last change address of btc bip44 is held by a pending transaction: send or delete it, or raise gap in the configuration file" $ nextChangeAddress cfg {configGap = 1} accId [Deriv :/ 1 :/ 0]
+        _ <- nextChangeAddress cfg {configGap = 1} accId [Deriv :/ idx 1 :/ idx 0]
+        lift $ dbShouldFailWith "The last change address of btc bip44 is held by a pending transaction: send or delete it, or raise gap in the configuration file" $ nextChangeAddress cfg {configGap = 1} accId [Deriv :/ idx 1 :/ idx 0]
 
     -- The chain holds 1000 addresses, as after a wallet file or a server
     -- made hw generate them, and /0/2 is the last one used. A restored
@@ -180,7 +180,7 @@ receivingSpec =
         (other, _) <- testNewAcc2
         _ <- genExtAddress cfg other ""
         updateAddressBalances btc other [paidOnce externalAddr2 1000]
-        let held = [Deriv :/ 1 :/ i | i <- [0 .. 19]]
+        let held = [Deriv :/ idx 1 :/ pathStep i | i <- [0 .. 19 :: Int]]
         replicateM_ 20 $ nextChangeAddress cfg other held
         lift $ dbShouldFailWith changeGap $ nextChangeAddress cfg other held
 
@@ -255,7 +255,7 @@ changeSpec =
       inDatabaseE $ do
         accId <- account
         _ <- nextChangeAddress cfg accId []
-        (dBAddressIndex <$> nextChangeAddress cfg accId [Deriv :/ 1 :/ 0]) `dbShouldBeE` 1
+        (dBAddressIndex <$> nextChangeAddress cfg accId [Deriv :/ idx 1 :/ idx 0]) `dbShouldBeE` 1
         nextIndices accId `dbShouldBeE` (0, 2)
 
     it "never gives again a change address paid on the chain, even once its coins are spent" $
@@ -280,12 +280,12 @@ changeSpec =
         -- Three change addresses: the first is paid, the other two were
         -- reserved by transactions that are gone
         _ <- nextChangeAddress cfg accId []
-        _ <- nextChangeAddress cfg accId [Deriv :/ 1 :/ 0]
-        _ <- nextChangeAddress cfg accId [Deriv :/ 1 :/ 0, Deriv :/ 1 :/ 1]
+        _ <- nextChangeAddress cfg accId [Deriv :/ idx 1 :/ idx 0]
+        _ <- nextChangeAddress cfg accId [Deriv :/ idx 1 :/ idx 0, Deriv :/ idx 1 :/ idx 1]
         updateAddressBalances btc accId [paidOnce (internalAddr 0) 1000]
         (dBAddressIndex <$> nextChangeAddress cfg accId []) `dbShouldBeE` 1
-        (dBAddressIndex <$> nextChangeAddress cfg accId [Deriv :/ 1 :/ 2]) `dbShouldBeE` 1
-        (dBAddressIndex <$> nextChangeAddress cfg accId [Deriv :/ 1 :/ 1]) `dbShouldBeE` 2
+        (dBAddressIndex <$> nextChangeAddress cfg accId [Deriv :/ idx 1 :/ idx 2]) `dbShouldBeE` 1
+        (dBAddressIndex <$> nextChangeAddress cfg accId [Deriv :/ idx 1 :/ idx 1]) `dbShouldBeE` 2
         nextIndices accId `dbShouldBeE` (0, 3)
 
     it "gives back a change address whose only payment the network dropped" $
@@ -302,7 +302,7 @@ changeSpec =
     it "refuses the twenty-first change address while pending transactions hold twenty, and says so" $
       inDatabaseE $ do
         accId <- account
-        let held = [Deriv :/ 1 :/ i | i <- [0 .. 19]]
+        let held = [Deriv :/ idx 1 :/ pathStep i | i <- [0 .. 19 :: Int]]
         -- Every call finds its predecessors reserved and generates the next
         replicateM_ 20 $ nextChangeAddress cfg accId held
         lift $ dbShouldFailWith changeGap $ nextChangeAddress cfg accId held
@@ -311,7 +311,7 @@ changeSpec =
     it "allows twenty change addresses past the highest one that was paid" $
       inDatabaseE $ do
         accId <- account
-        let held = [Deriv :/ 1 :/ i | i <- [0 .. 20]]
+        let held = [Deriv :/ idx 1 :/ pathStep i | i <- [0 .. 20 :: Int]]
         replicateM_ 20 $ nextChangeAddress cfg accId held
         updateAddressBalances btc accId [paidOnce (internalAddr 5) 1000]
         -- Addresses 6 to 25 are the twenty past it
@@ -328,8 +328,8 @@ restoringSpec =
         extendChainTo accId AddrInternal 3
         listed accId AddrExternal Nothing Nothing `dbShouldBeE` [29, 28 .. 0]
         listed accId AddrInternal Nothing Nothing `dbShouldBeE` [2, 1, 0]
-        addressPath btc accId (externalAddr 9) `dbShouldBeE` Just (Deriv :/ 0 :/ 9)
-        addressPath btc accId (internalAddr 2) `dbShouldBeE` Just (Deriv :/ 1 :/ 2)
+        addressPath btc accId (externalAddr 9) `dbShouldBeE` Just (Deriv :/ idx 0 :/ idx 9)
+        addressPath btc accId (internalAddr 2) `dbShouldBeE` Just (Deriv :/ idx 1 :/ idx 2)
         nextIndices accId `dbShouldBeE` (30, 3)
 
     it "leaves alone a chain that already reaches the index" $
@@ -367,7 +367,7 @@ restoringSpec =
         lift $ dbShouldFailWith "Address 1 does not exist" $ setAddrLabel accId 1 "gone"
         -- The chains go on after it, and the change skips to an address that exists
         (dBAddressIndex <$> genExtAddress cfg accId "") `dbShouldBeE` 3
-        (dBAddressIndex <$> nextChangeAddress cfg accId [Deriv :/ 1 :/ 0]) `dbShouldBeE` 2
+        (dBAddressIndex <$> nextChangeAddress cfg accId [Deriv :/ idx 1 :/ idx 0]) `dbShouldBeE` 2
         nextIndices accId `dbShouldBeE` (4, 3)
 
 databaseSpec :: Spec
@@ -532,7 +532,7 @@ databaseSpec =
         updateAddressBalances btc accId [paidOnce (externalAddr 1) 5000]
         (paths, balances) <- allAddressesMap btc accId
         liftIO $ do
-          paths `shouldBe` Map.fromList [(externalAddr 0, Deriv :/ 0 :/ 0), (externalAddr 1, Deriv :/ 0 :/ 1), (internalAddr 0, Deriv :/ 1 :/ 0)]
+          paths `shouldBe` Map.fromList [(externalAddr 0, Deriv :/ idx 0 :/ idx 0), (externalAddr 1, Deriv :/ idx 0 :/ idx 1), (internalAddr 0, Deriv :/ idx 1 :/ idx 0)]
           balances
             `shouldBe` Map.fromList
               [ (externalAddr 0, AddressBalance 0 0 0 0 0),
@@ -547,8 +547,8 @@ databaseSpec =
         _ <- genExtAddress cfg accId ""
         _ <- nextChangeAddress cfg accId []
         _ <- genExtAddress cfg otherId ""
-        addressPath btc accId (externalAddr 0) `dbShouldBeE` Just (Deriv :/ 0 :/ 0)
-        addressPath btc accId (internalAddr 0) `dbShouldBeE` Just (Deriv :/ 1 :/ 0)
+        addressPath btc accId (externalAddr 0) `dbShouldBeE` Just (Deriv :/ idx 0 :/ idx 0)
+        addressPath btc accId (internalAddr 0) `dbShouldBeE` Just (Deriv :/ idx 1 :/ idx 0)
         addressPath btc accId externalAddr2 `dbShouldBeE` Nothing
         addressPath btc accId (otherAddr 0) `dbShouldBeE` Nothing
         listed accId AddrExternal Nothing Nothing `dbShouldBeE` [0]
@@ -575,9 +575,9 @@ poolSpec =
         (pool, _, _) <- bothAccounts
         (fst <$> poolAddressesMap pool)
           `dbShouldBeE` Map.fromList
-            [ (externalAddr 0, PoolPath Bip44 (Deriv :/ 0 :/ 0)),
-              (internalAddr 0, PoolPath Bip44 (Deriv :/ 1 :/ 0)),
-              (segwitExternalAddr 0, PoolPath Bip84 (Deriv :/ 0 :/ 0))
+            [ (externalAddr 0, PoolPath Bip44 (Deriv :/ idx 0 :/ idx 0)),
+              (internalAddr 0, PoolPath Bip44 (Deriv :/ idx 1 :/ idx 0)),
+              (segwitExternalAddr 0, PoolPath Bip84 (Deriv :/ idx 0 :/ idx 0))
             ]
 
     it "come with the balance of each, whichever account has it" $
@@ -595,8 +595,8 @@ poolSpec =
     it "are found one by one with the account that has each, and none for an outsider's" $
       inDatabaseE $ do
         (pool, legacyId, segwitId) <- bothAccounts
-        poolAddressPath pool (internalAddr 0) `dbShouldBeE` Just (legacyId, PoolPath Bip44 (Deriv :/ 1 :/ 0))
-        poolAddressPath pool (segwitExternalAddr 0) `dbShouldBeE` Just (segwitId, PoolPath Bip84 (Deriv :/ 0 :/ 0))
+        poolAddressPath pool (internalAddr 0) `dbShouldBeE` Just (legacyId, PoolPath Bip44 (Deriv :/ idx 1 :/ idx 0))
+        poolAddressPath pool (segwitExternalAddr 0) `dbShouldBeE` Just (segwitId, PoolPath Bip84 (Deriv :/ idx 0 :/ idx 0))
         poolAddressPath pool (otherAddr 0) `dbShouldBeE` Nothing
 
     it "are kept among given addresses with their paths in the pool, once each" $
@@ -604,9 +604,9 @@ poolSpec =
         (pool, _, _) <- bothAccounts
         poolPaths pool [externalAddr 0, otherAddr 0, externalAddr 0, segwitExternalAddr 0, internalAddr 0]
           `dbShouldBeE` Map.fromList
-            [ (externalAddr 0, legacyPath (Deriv :/ 0 :/ 0)),
-              (internalAddr 0, legacyPath (Deriv :/ 1 :/ 0)),
-              (segwitExternalAddr 0, PoolPath Bip84 (Deriv :/ 0 :/ 0))
+            [ (externalAddr 0, legacyPath (Deriv :/ idx 0 :/ idx 0)),
+              (internalAddr 0, legacyPath (Deriv :/ idx 1 :/ idx 0)),
+              (segwitExternalAddr 0, PoolPath Bip84 (Deriv :/ idx 0 :/ idx 0))
             ]
 
     it "give their rows, with their labels, whichever account has them" $
@@ -762,21 +762,21 @@ pathSpec :: Spec
 pathSpec =
   describe "Derivation paths" $ do
     it "tells the change paths from the receiving ones" $ do
-      isIntPath (Deriv :/ 1 :/ 5) `shouldBe` True
-      isIntPath (Deriv :/ 0 :/ 5) `shouldBe` False
-      isIntPath (Deriv :/ 1) `shouldBe` False
-      isIntPath (Deriv :/ 1 :/ 2 :/ 3) `shouldBe` False
+      isIntPath (Deriv :/ idx 1 :/ idx 5) `shouldBe` True
+      isIntPath (Deriv :/ idx 0 :/ idx 5) `shouldBe` False
+      isIntPath (Deriv :/ idx 1) `shouldBe` False
+      isIntPath (Deriv :/ idx 1 :/ idx 2 :/ idx 3) `shouldBe` False
 
     it "writes a path as JSON and the signing data carry it" $
-      pathText (Deriv :/ 0 :/ 7) `shouldBe` "/0/7"
+      pathText (Deriv :/ idx 0 :/ idx 7) `shouldBe` "/0/7"
 
     it "goes from a chain and an index to the path and back, for the two chains only" $ do
-      chainPath False 7 `shouldBe` Deriv :/ 0 :/ 7
-      chainPath True 3 `shouldBe` Deriv :/ 1 :/ 3
-      chainIndex (Deriv :/ 0 :/ 7) `shouldBe` Just (AddrExternal, 7)
-      chainIndex (Deriv :/ 1 :/ 3) `shouldBe` Just (AddrInternal, 3)
-      chainIndex (Deriv :/ 2 :/ 3) `shouldBe` Nothing
-      chainIndex (Deriv :/ 0 :/ 3 :/ 1) `shouldBe` Nothing
+      chainPath False 7 `shouldBe` Deriv :/ idx 0 :/ idx 7
+      chainPath True 3 `shouldBe` Deriv :/ idx 1 :/ idx 3
+      chainIndex (Deriv :/ idx 0 :/ idx 7) `shouldBe` Just (AddrExternal, 7)
+      chainIndex (Deriv :/ idx 1 :/ idx 3) `shouldBe` Just (AddrInternal, 3)
+      chainIndex (Deriv :/ idx 2 :/ idx 3) `shouldBe` Nothing
+      chainIndex (Deriv :/ idx 0 :/ idx 3 :/ idx 1) `shouldBe` Nothing
 
     it "reads the path of an address as the user types it, on either chain, up to the last index before the hardened ones" $ do
       readChainPath "/0/3" `shouldBe` Right (AddrExternal, 3)
@@ -815,13 +815,13 @@ pathSpec =
     -- 1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1 is P2PKH, and
     -- bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc P2WPKH
     it "tells the type of the account of a row by the form of its address" $ do
-      addrPoolPath btc fixtureRow `shouldBe` Just (PoolPath Bip44 (Deriv :/ 0 :/ 3))
-      addrPoolPath btc fixtureRow {dBAddressAddress = "bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc"} `shouldBe` Just (PoolPath Bip84 (Deriv :/ 0 :/ 3))
+      addrPoolPath btc fixtureRow `shouldBe` Just (PoolPath Bip44 (Deriv :/ idx 0 :/ idx 3))
+      addrPoolPath btc fixtureRow {dBAddressAddress = "bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc"} `shouldBe` Just (PoolPath Bip84 (Deriv :/ idx 0 :/ idx 3))
 
     it "reads the path of a row from its chain and index" $ do
-      addrPath fixtureRow `shouldBe` Deriv :/ 0 :/ 3
-      addrPath fixtureRow {dBAddressInternal = True} `shouldBe` Deriv :/ 1 :/ 3
-      fromDBAddr btc fixtureRow `shouldBe` Right (externalAddr 3, Deriv :/ 0 :/ 3)
+      addrPath fixtureRow `shouldBe` Deriv :/ idx 0 :/ idx 3
+      addrPath fixtureRow {dBAddressInternal = True} `shouldBe` Deriv :/ idx 1 :/ idx 3
+      fromDBAddr btc fixtureRow `shouldBe` Right (externalAddr 3, Deriv :/ idx 0 :/ idx 3)
       fromDBAddr btc fixtureRow {dBAddressAddress = "nonsense"} `shouldBe` Left "The address nonsense is not valid on btc"
 
 derivingSpec :: Spec

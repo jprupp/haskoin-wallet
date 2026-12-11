@@ -263,12 +263,12 @@ foreignKindOnNetwork net kind = case kind of
 -- m\/purpose'\/coin'\/index', with the coin type of the network, or that of
 -- Bitcoin for its BIP44 accounts
 foreignDeriv :: ForeignKind -> Network -> Natural -> HardPath
-foreignDeriv kind net a = Deriv :| purpose :| coin :| fromIntegral a
+foreignDeriv kind net a = Deriv :| purpose :| pathStep coin :| pathStep a
   where
     (purpose, coin) = case kind of
-      Bip49 -> (49, net.bip44Coin)
-      Bip86 -> (86, net.bip44Coin)
-      Bip44OfBitcoin -> (44, btc.bip44Coin)
+      Bip49 -> (idx 49, net.bip44Coin)
+      Bip86 -> (idx 86, net.bip44Coin)
+      Bip44OfBitcoin -> (idx 44, btc.bip44Coin)
 
 -- | The address of a key of an account of a foreign kind on a network:
 -- P2SH-P2WPKH for BIP49, P2TR for BIP86, and P2PKH for the BIP44 accounts
@@ -326,7 +326,19 @@ indexFits index = index < indexBound
 -- | The path of an account of a kind: m\/purpose'\/coin'\/account', with the
 -- purpose of the kind and the coin type of the network
 accountDeriv :: AccountKind -> Network -> Natural -> HardPath
-accountDeriv kind net a = Deriv :| fromIntegral (kindPurpose kind) :| net.bip44Coin :| fromIntegral a
+accountDeriv kind net a = Deriv :| pathStep (kindPurpose kind) :| pathStep net.bip44Coin :| pathStep a
+
+-- | The step of a path for a number, which must be below 2^31, as every
+-- step of a path is. The callers give numbers that were checked or made
+-- below that bound: the account index of a portfolio ('indexFits'), the
+-- coin type of a network, the index of an address that a path the user
+-- typed or the derivation gave. A number beyond it is a bug of the caller,
+-- and fails here by name, where it used to wrap around to the step of
+-- another account or address.
+pathStep :: (Integral a, Show a) => a -> PathIndex
+pathStep n
+  | n >= 0 && n < 0x80000000, Just step <- pathIndex (fromIntegral n) = step
+  | otherwise = error ("pathStep: " <> show n <> " is not below 2^31, so it is no step of a path")
 
 -- | Whether a path below the key of an account is of one of its
 -- addresses: \/0\/n on its receiving chain, or \/1\/n on its change chain.
@@ -341,7 +353,7 @@ isChainPath path = case pathToList path of
 
 -- | The index of an account from its public key: the last step of its path
 xPubIndex :: XPubKey -> Natural
-xPubIndex = fromIntegral . xPubChild
+xPubIndex = fromIntegral . fromPathIndex . xPubChild
 
 -- | Whether two extended public keys are the same key: the same public key
 -- and the same chain code, which give the same addresses. The text of an
@@ -365,7 +377,7 @@ sameKey a b = a.key == b.key && a.chain == b.chain
 -- function, which tells the user nothing, so hw says it in its own words
 -- ('passphraseRefusal').
 masterKey :: MnemonicPass -> Either String XPrvKey
-masterKey mnem = makeXPrvKey <$> first passphraseRefusal (mnemonicToSeed (mnemonicPass mnem) (mnemonicWords mnem))
+masterKey mnem = makeXPrvKey =<< first passphraseRefusal (mnemonicToSeed (mnemonicPass mnem) (mnemonicWords mnem))
 
 -- | A refusal of 'mnemonicToSeed', in the words of hw. haskoin-core
 -- exports no type of its errors, so its two refusals of a passphrase are
@@ -450,7 +462,7 @@ readMasterKey typed =
 backupSeedMasterKey :: ByteString -> Either String XPrvKey
 backupSeedMasterKey seed
   | bytes < 16 || bytes > 64 = Left ("The backup holds a secret of " <> show bytes <> " bytes, which is not a seed: a seed has 16 to 64 bytes")
-  | otherwise = Right (makeXPrvKey seed)
+  | otherwise = makeXPrvKey seed
   where
     bytes = BS.length seed
 
@@ -463,13 +475,14 @@ masterKeyText :: SeedSecret -> Either String Text
 masterKeyText secret = xPrvExport btc <$> secretMasterKey secret
 
 -- | The signing key of an account under a master key: the key at the path
--- of its kind
-accountKey :: AccountKind -> Network -> XPrvKey -> Natural -> XPrvKey
+-- of its kind, or what is wrong with a child key on the way, which BIP32
+-- calls invalid
+accountKey :: AccountKind -> Network -> XPrvKey -> Natural -> Either String XPrvKey
 accountKey kind net master acc = derivePath (accountDeriv kind net acc) master
 
 -- | The signing key of an account, from the mnemonic of its seed
 signingKey :: AccountKind -> Network -> MnemonicPass -> Natural -> Either String XPrvKey
-signingKey kind net mnem acc = (\master -> accountKey kind net master acc) <$> masterKey mnem
+signingKey kind net mnem acc = (\master -> accountKey kind net master acc) =<< masterKey mnem
 
 -- | The public key of an account of a seed, or Nothing when the child key
 -- at that index is invalid, where BIP32 says to skip the index, as
@@ -480,11 +493,9 @@ accountPubKey kind net master index = pubKeyAtPath master (accountDeriv kind net
 -- | The public key at a hardened path under a master key, or Nothing when
 -- a child key on the way is invalid. The master key comes from the
 -- mnemonic, the shares or the master key that the user gives, so the
--- derivation is the one of haskoin-core with an error value,
--- 'tryDerivePath', as haskoin-core asks for such a key: the one without
--- throws out of pure code.
+-- derivation of haskoin-core, 'derivePath', says so with an error value.
 pubKeyAtPath :: XPrvKey -> HardPath -> Maybe XPubKey
-pubKeyAtPath master path = deriveXPubKey <$> eitherToMaybe (tryDerivePath path master)
+pubKeyAtPath master path = deriveXPubKey <$> eitherToMaybe (derivePath path master)
 
 -- | The fingerprint of a seed: the first four bytes of the hash of its
 -- master public key, which PSBTs and output descriptors write before a key

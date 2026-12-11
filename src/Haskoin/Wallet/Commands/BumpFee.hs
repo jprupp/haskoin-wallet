@@ -12,7 +12,7 @@ module Haskoin.Wallet.Commands.BumpFee
 where
 
 import Control.Monad (filterM, forM, forM_, unless, when)
-import Control.Monad.Except (ExceptT (..), throwError)
+import Control.Monad.Except (ExceptT (..), liftEither, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Foldable (for_)
@@ -52,6 +52,7 @@ import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Size (paidRateText)
 import Numeric.Natural (Natural)
 import System.Random (initStdGen)
+import Haskoin.Wallet.Util (liftMaybe)
 
 -- | Prepare the replacement of a stuck transaction of a portfolio at a
 -- higher fee rate, as "Haskoin.Wallet.Tx.BumpFee" builds it. The
@@ -79,7 +80,7 @@ cmdBumpFee cfg choice opts =
     let net = pool.poolNetwork
         store = storeOn net
         unit = unitOn net choice
-    unless net.replaceByFee $
+    unless (net.chain == Bitcoin) $
       throwError "Bitcoin Cash replaces no transaction: its nodes keep the first one they see"
     stuck <- stuckTransaction store pool bumped
     liftEither $ checkReplaceable stuck

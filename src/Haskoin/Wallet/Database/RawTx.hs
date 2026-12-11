@@ -20,6 +20,7 @@ import Database.Esqueleto.Legacy as E
 import qualified Database.Persist as P
 import Haskoin
 import Haskoin.Wallet.Database
+import Haskoin.Wallet.Util (liftMaybe)
 
 -- | Store a raw transaction under its id, in place of the one stored
 -- there, if any

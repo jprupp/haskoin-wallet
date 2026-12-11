@@ -25,7 +25,7 @@ module Haskoin.Wallet.Commands.Contact
 where
 
 import Control.Monad (forM, forM_)
-import Control.Monad.Except (ExceptT (..), throwError)
+import Control.Monad.Except (ExceptT (..), liftEither, throwError)
 import Control.Monad.Trans.Class (lift)
 import Data.List (genericTake, intercalate, nub)
 import qualified Data.Map.Strict as Map

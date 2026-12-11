@@ -22,7 +22,7 @@ module Haskoin.Wallet.Commands.Config
   )
 where
 
-import Control.Monad.Except (ExceptT (..), runExceptT)
+import Control.Monad.Except (ExceptT (..), liftEither, runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Data.Maybe (catMaybes, listToMaybe)
 import Data.Text (Text)

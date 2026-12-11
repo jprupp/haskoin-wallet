@@ -107,7 +107,7 @@ portfolio1Ref = PortfolioRef 0 1
 -- portfolio names it once the database told where it is: bip44/0/0 of
 -- portfolio 1, with the label given
 inPortfolio1 :: Text -> Map.Map Address HeldElsewhere
-inPortfolio1 label = Map.fromList [(account1Addr, HeldElsewhere portfolio1Ref (legacyPath (Deriv :/ 0 :/ 0)) label)]
+inPortfolio1 label = Map.fromList [(account1Addr, HeldElsewhere portfolio1Ref (legacyPath (Deriv :/ idx 0 :/ idx 0)) label)]
 
 -- | The spending of the shared story as a transfer to portfolio 1, as
 -- portfolio 0 sees it: the 40000 go to the address of 'inPortfolio1',
@@ -1446,7 +1446,7 @@ addressSpec =
     -- handed out, so it has no label and no balance. The note is on one
     -- line, since the test lays it out with no width.
     it "gives the address show derives at a path the wallet does not hold cut under its path, then its account, then what it is for" $
-      renderedLines (derivedAddrDoc WithoutWallets mainAccountRef (Deriv :/ 0 :/ 3) "1yQZuJjA6w7h.........Cv22rKCas7F1")
+      renderedLines (derivedAddrDoc WithoutWallets mainAccountRef (Deriv :/ idx 0 :/ idx 3) "1yQZuJjA6w7h.........Cv22rKCas7F1")
         `shouldBe` [ "bip44/0/3  1yQZuJjA6w7h.........Cv22rKCas7F1",
                      "  Account  : portfolio0  btc  bip44",
                      "",
@@ -1559,7 +1559,7 @@ balanceSpec = do
 -- The coin of 'spendableCoinRow' at the first change address,
 -- 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn, which takes no label
 atChange :: JsonCoin
-atChange = spendableCoinRow {jsonCoinAddress = internalAddr 0, jsonCoinChange = True, jsonCoinPath = Just (legacyPath (Deriv :/ 1 :/ 0))}
+atChange = spendableCoinRow {jsonCoinAddress = internalAddr 0, jsonCoinChange = True, jsonCoinPath = Just (legacyPath (Deriv :/ idx 1 :/ idx 0))}
 
 coinSpec :: Spec
 coinSpec = do
@@ -2226,7 +2226,7 @@ headlineSpec = do
               { summaryType = TxInternal,
                 summaryAmount = -1000,
                 summaryOtherOutputs = Map.empty,
-                summaryMyOutputs = Map.fromList [(externalAddr 1, MyOutputs 40000 (legacyPath (Deriv :/ 0 :/ 1)) ""), (internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ 1 :/ 0)) "")]
+                summaryMyOutputs = Map.fromList [(externalAddr 1, MyOutputs 40000 (legacyPath (Deriv :/ idx 0 :/ idx 1)) ""), (internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ idx 1 :/ idx 0)) "")]
               }
           info = TxInfo internal (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty []
       renderedLines (headlineDoc fullConfirmations UnitBitcoin (Just seenTimeInCet) info)
@@ -2366,7 +2366,7 @@ compactSpec = do
 
     -- bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc is /0/0 of m/84'/0'/0'
     it "names an address of the bip84 account of the portfolio by bip84 and its path" $ do
-      let toSegwit = paymentSummary {summaryMyOutputs = Map.fromList [(segwitExternalAddr 0, MyOutputs 50000 (segwitPath (Deriv :/ 0 :/ 0)) "")]}
+      let toSegwit = paymentSummary {summaryMyOutputs = Map.fromList [(segwitExternalAddr 0, MyOutputs 50000 (segwitPath (Deriv :/ idx 0 :/ idx 0)) "")]}
           info = TxInfo toSegwit (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
       (renderedLines (compactTxDoc (activePaths WithoutWallets) btc UnitBitcoin Nothing Nothing (Just seenTimeInCet) info) !! 1)
         `shouldBe` "  at bip84/0/0"
@@ -2533,7 +2533,7 @@ tableSpec = do
 
     -- 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn is the first change address
     it "says a payment received at a change address is at one" $ do
-      let atChangeAddress = paymentSummary {summaryMyOutputs = Map.fromList [(internalAddr 0, MyOutputs 50000 (legacyPath (Deriv :/ 1 :/ 0)) "")]}
+      let atChangeAddress = paymentSummary {summaryMyOutputs = Map.fromList [(internalAddr 0, MyOutputs 50000 (legacyPath (Deriv :/ idx 1 :/ idx 0)) "")]}
           info = TxInfo atChangeAddress (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
       renderedLines (txRowDoc (activePaths WithoutWallets) btc UnitBitcoin (txColumns UnitBitcoin 12) (Just 50000) (Just seenTimeInCet) info)
         `shouldBe` ["00000000 │ 14 Nov 2023 23:13 │ Incoming │    +0.00050000 btc │     0.00050000 btc │     3 │              │ at bip44/1/0 change address"]
@@ -2547,7 +2547,7 @@ tableSpec = do
               { summaryType = TxInternal,
                 summaryAmount = -1000,
                 summaryOtherOutputs = Map.empty,
-                summaryMyOutputs = Map.fromList [(externalAddr 1, MyOutputs 40000 (legacyPath (Deriv :/ 0 :/ 1)) ""), (internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ 1 :/ 0)) "")]
+                summaryMyOutputs = Map.fromList [(externalAddr 1, MyOutputs 40000 (legacyPath (Deriv :/ idx 0 :/ idx 1)) ""), (internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ idx 1 :/ idx 0)) "")]
               }
           info = TxInfo internal (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty []
       renderedLines (txRowDoc (activePaths WithoutWallets) btc UnitBitcoin (txColumns UnitBitcoin 12) (Just 1208000) (Just seenTimeInCet) info)
@@ -2561,14 +2561,14 @@ tableSpec = do
               { summaryType = TxInternal,
                 summaryAmount = -1000,
                 summaryOtherOutputs = Map.empty,
-                summaryMyOutputs = Map.fromList [(externalAddr 1, MyOutputs 9000 (legacyPath (Deriv :/ 0 :/ 1)) ""), (internalAddr 0, MyOutputs 40000 (legacyPath (Deriv :/ 1 :/ 0)) "")]
+                summaryMyOutputs = Map.fromList [(externalAddr 1, MyOutputs 9000 (legacyPath (Deriv :/ idx 0 :/ idx 1)) ""), (internalAddr 0, MyOutputs 40000 (legacyPath (Deriv :/ idx 1 :/ idx 0)) "")]
               }
           info = TxInfo internal (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty []
       renderedLines (txRowDoc (activePaths WithoutWallets) btc UnitBitcoin (txColumns UnitBitcoin 12) (Just 1208000) (Just seenTimeInCet) info)
         `shouldBe` ["00000000 │ 14 Nov 2023 23:13 │ Internal │    -0.00001000 btc │     0.01208000 btc │     2 │              │ to bip44/0/1"]
 
     it "gives a long label of an address whole, after its path" $ do
-      let longLabel = paymentSummary {summaryMyOutputs = Map.fromList [(externalAddr 0, MyOutputs 50000 (legacyPath (Deriv :/ 0 :/ 0)) "Deposit for the flat in Lyon, paid by bank and card, the rest in cash next month")]}
+      let longLabel = paymentSummary {summaryMyOutputs = Map.fromList [(externalAddr 0, MyOutputs 50000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "Deposit for the flat in Lyon, paid by bank and card, the rest in cash next month")]}
           info = TxInfo longLabel (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty []
       renderedLines (txRowDoc (activePaths WithoutWallets) btc UnitBitcoin (txColumns UnitBitcoin 12) (Just 50000) (Just seenTimeInCet) info)
         `shouldBe` ["00000000 │ 14 Nov 2023 23:13 │ Incoming │    +0.00050000 btc │     0.00050000 btc │     3 │              │ at bip44/0/0 \"Deposit for the flat in Lyon, paid by bank and card, the rest in cash next month\""]
@@ -3008,7 +3008,7 @@ pendingTableSpec =
 moveToCold :: TxSummary
 moveToCold =
   internalSummary
-    { summaryMyOutputs = Map.fromList [(segwitExternalAddr 0, MyOutputs 9000 (segwitPath (Deriv :/ 0 :/ 0)) "Cold storage"), (internalAddr 0, MyOutputs 40000 (legacyPath (Deriv :/ 1 :/ 0)) "")]
+    { summaryMyOutputs = Map.fromList [(segwitExternalAddr 0, MyOutputs 9000 (segwitPath (Deriv :/ idx 0 :/ idx 0)) "Cold storage"), (internalAddr 0, MyOutputs 40000 (legacyPath (Deriv :/ idx 1 :/ idx 0)) "")]
     }
 
 verboseSpec :: Spec
@@ -3214,8 +3214,8 @@ verboseSpec =
             paymentSummary
               { summaryMyOutputs =
                   Map.fromList
-                    [ (externalAddr 0, MyOutputs 30000 (legacyPath (Deriv :/ 0 :/ 0)) ""),
-                      (externalAddr 1, MyOutputs 20000 (legacyPath (Deriv :/ 0 :/ 1)) "")
+                    [ (externalAddr 0, MyOutputs 30000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) ""),
+                      (externalAddr 1, MyOutputs 20000 (legacyPath (Deriv :/ idx 0 :/ idx 1)) "")
                     ]
               }
           tags = TxTags [] (Map.fromList [(externalAddr 1, [plainTag kycTag])]) [kycTag]
@@ -3228,7 +3228,7 @@ verboseSpec =
     -- The payment spends the coin of bip44/0/0 and sends its change back
     -- to bip44/0/0, which has the tag
     it "names such an address that the transaction both spends from and pays once, after the word from" $ do
-      let changeBack = spendSummary {summaryMyOutputs = Map.fromList [(externalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ 0 :/ 0)) "")]}
+      let changeBack = spendSummary {summaryMyOutputs = Map.fromList [(externalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "")]}
           tags = TxTags [] (Map.fromList [(externalAddr 0, [plainTag kycTag])]) [kycTag]
           info = (txOnChain changeBack 2 (Store.BlockRef 800001 1) 2 False "") {txInfoTags = tags}
       compactLinesBelow info
@@ -3287,7 +3287,7 @@ verboseSpec =
 
     -- The spending from the first change address, 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn
     it "marks a change address spent from as one, on the line below the address" $ do
-      let fromChange = spendSummary {summaryMyInputs = Map.fromList [(internalAddr 0, MyInputs 50000 (legacyPath (Deriv :/ 1 :/ 0)) "" [OutPoint (fakeTxHash 1) 0])]}
+      let fromChange = spendSummary {summaryMyInputs = Map.fromList [(internalAddr 0, MyInputs 50000 (legacyPath (Deriv :/ idx 1 :/ idx 0)) "" [OutPoint (fakeTxHash 1) 0])]}
           info = TxInfo fromChange (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty []
       take 2 (drop 5 (renderedLines (verboseTxDoc (activePaths WithoutWallets) btc UnitBitcoin [] Nothing (Just seenTimeInCet) info)))
         `shouldBe` [ "  From     : 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn  0.00050000 btc  bip44/1/0",
@@ -3496,7 +3496,7 @@ verboseSpec =
                    ]
 
     it "gives the warning of a relative lock before the one of an output that a recovery would not find, in one field" $ do
-      let waiting = (txOfFile spendSummary {summaryVersion = 2, summarySequences = [1000]}) {txInfoPastGap = [PastGap (segwitPath (Deriv :/ 0 :/ 25)) Nothing 20]}
+      let waiting = (txOfFile spendSummary {summaryVersion = 2, summarySequences = [1000]}) {txInfoPastGap = [PastGap (segwitPath (Deriv :/ idx 0 :/ idx 25)) Nothing 20]}
       take 2 (drop 3 (renderedLines (verboseTxDoc (activePaths WithoutWallets) btc UnitBitcoin [] Nothing Nothing waiting)))
         `shouldBe` [ "  Warning  : The network takes this transaction only when a coin that it spends has 1000 confirmations (about 7 days). This is a relative lock, which hw never writes: the transaction was made or changed outside hw.",
                      "             A wallet restored from the mnemonic with a gap of 20 does not find bip84/0/25: no address of its chain is in use before it."
@@ -3538,17 +3538,17 @@ verboseSpec =
 
     -- 30 - 2 = 28 addresses past the last one in use
     it "warns of an output that a recovery would not find, with the last address in use before it" $ do
-      let info = (txHeldPending spendSummary) {txInfoPastGap = [PastGap (legacyPath (Deriv :/ 1 :/ 30)) (Just (Deriv :/ 1 :/ 2)) 20]}
+      let info = (txHeldPending spendSummary) {txInfoPastGap = [PastGap (legacyPath (Deriv :/ idx 1 :/ idx 30)) (Just (Deriv :/ idx 1 :/ idx 2)) 20]}
       (renderedLines (verboseTxDoc (activePaths WithoutWallets) btc UnitBitcoin [] Nothing (Just seenTimeInCet) info) !! 4)
         `shouldBe` "  Warning  : A wallet restored from the mnemonic with a gap of 20 does not find bip44/1/30: it is 28 addresses past bip44/1/2, the last address in use before it."
 
     it "warns of an output on a chain with no address in use before it" $ do
-      let info = (txHeldPending spendSummary) {txInfoPastGap = [PastGap (segwitPath (Deriv :/ 0 :/ 25)) Nothing 20]}
+      let info = (txHeldPending spendSummary) {txInfoPastGap = [PastGap (segwitPath (Deriv :/ idx 0 :/ idx 25)) Nothing 20]}
       (renderedLines (verboseTxDoc (activePaths WithoutWallets) btc UnitBitcoin [] Nothing (Just seenTimeInCet) info) !! 4)
         `shouldBe` "  Warning  : A wallet restored from the mnemonic with a gap of 20 does not find bip84/0/25: no address of its chain is in use before it."
 
     it "breaks the warning between words on a screen of 80 columns, under its first word" $ do
-      let info = (txHeldPending spendSummary) {txInfoPastGap = [PastGap (legacyPath (Deriv :/ 1 :/ 30)) (Just (Deriv :/ 1 :/ 2)) 20]}
+      let info = (txHeldPending spendSummary) {txInfoPastGap = [PastGap (legacyPath (Deriv :/ idx 1 :/ idx 30)) (Just (Deriv :/ idx 1 :/ idx 2)) 20]}
       take 3 (drop 4 (linesOnScreen 80 (verboseTxDoc (activePaths WithoutWallets) btc UnitBitcoin [] Nothing (Just seenTimeInCet) info)))
         `shouldBe` [ "  Warning  : A wallet restored from the mnemonic with a gap of 20 does not find",
                      "             bip44/1/30: it is 28 addresses past bip44/1/2, the last address in",
@@ -3584,7 +3584,7 @@ verboseSpec =
               { summaryType = TxInternal,
                 summaryAmount = -1000,
                 summaryOtherOutputs = Map.empty,
-                summaryMyOutputs = Map.fromList [(segwitExternalAddr 0, MyOutputs 40000 (segwitPath (Deriv :/ 0 :/ 0)) ""), (internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ 1 :/ 0)) "")]
+                summaryMyOutputs = Map.fromList [(segwitExternalAddr 0, MyOutputs 40000 (segwitPath (Deriv :/ idx 0 :/ idx 0)) ""), (internalAddr 0, MyOutputs 9000 (legacyPath (Deriv :/ idx 1 :/ idx 0)) "")]
               }
           info = TxInfo toSegwit (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty Map.empty noTxTags Map.empty []
       concatMap renderedLines (whereFields btc Nothing info) `shouldBe` ["Network  : btc", "Types    : bip44, bip84"]
@@ -4141,7 +4141,7 @@ otherPortfolioSpec = do
                    ]
 
     it "names the wallet of the other portfolio in a database of several wallets" $ do
-      let inWallet2 = Map.fromList [(account1Addr, HeldElsewhere otherRef (legacyPath (Deriv :/ 0 :/ 0)) "")]
+      let inWallet2 = Map.fromList [(account1Addr, HeldElsewhere otherRef (legacyPath (Deriv :/ idx 0 :/ idx 0)) "")]
       (renderedLines (verboseTxDoc (activePaths WithWallets) btc UnitBitcoin [] Nothing (Just seenTimeInCet) transfer {txInfoElsewhere = inWallet2}) !! 6)
         `shouldBe` "  To       : 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo  0.00040000 btc  bip44/0/0 of portfolio1 of wallet2"
 
@@ -4192,7 +4192,7 @@ otherPortfolioSpec = do
     -- The view of the portfolio that pays, which is not the active one:
     -- every path names its portfolio
     it "names the wallet after every portfolio in the view of the portfolio that pays" $ do
-      let toWallet2 = Map.fromList [(account1Addr, HeldElsewhere otherRef (legacyPath (Deriv :/ 0 :/ 0)) "")]
+      let toWallet2 = Map.fromList [(account1Addr, HeldElsewhere otherRef (legacyPath (Deriv :/ idx 0 :/ idx 0)) "")]
       shown <- txAnswerDoc WithWallets btc (Just (SeenFrom mainPortfolioRef (Just otherRef))) (DefaultUnit UnitBitcoin) transfer {txInfoElsewhere = toWallet2}
       placing shown
         `shouldBe` [ "  Portfolio: portfolio0 of wallet0, not the active portfolio1 of wallet2",
@@ -4206,7 +4206,7 @@ otherPortfolioSpec = do
     -- wallet0. The payment is that of the shared story, paid from a coin
     -- of 51000.
     it "names wallet0 after the portfolio that pays, in the view of the active portfolio it pays" $ do
-      let fromWallet0 = Map.fromList [(account1Addr, HeldElsewhere mainPortfolioRef (legacyPath (Deriv :/ 0 :/ 0)) "")]
+      let fromWallet0 = Map.fromList [(account1Addr, HeldElsewhere mainPortfolioRef (legacyPath (Deriv :/ idx 0 :/ idx 0)) "")]
           received = TxInfo paymentSummary {summaryOtherInputs = Map.fromList [(account1Addr, 51000)]} (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty fromWallet0 noTxTags Map.empty []
       shown <- txAnswerDoc WithWallets btc (Just (SeenFrom otherRef (Just otherRef))) (DefaultUnit UnitBitcoin) received
       placing shown
@@ -4251,7 +4251,7 @@ otherPortfolioSpec = do
             { summaryType = TxInternal,
               summaryAmount = -1000,
               summaryOtherOutputs = Map.empty,
-              summaryMyOutputs = Map.fromList [(internalAddr 0, MyOutputs 49000 (legacyPath (Deriv :/ 1 :/ 0)) "")]
+              summaryMyOutputs = Map.fromList [(internalAddr 0, MyOutputs 49000 (legacyPath (Deriv :/ idx 1 :/ idx 0)) "")]
             }
         moved = TxInfo movedSummary (Pending (PendingStatus (fakeTxHash 7) Nothing False False Nothing [])) "" Map.empty Map.empty noTxTags Map.empty []
         secondLine doc = renderedLines doc !! 1
@@ -4713,7 +4713,7 @@ addressBookSpec = do
     let alice = Contact "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4" "Alice" [plainTag kycTag] seenTime
         untagged = alice {contactTags = []}
         nameless = Contact "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4" "" [] seenTime
-        holder = Holder mainPortfolioRef (PoolPath Bip84 (Deriv :/ 0 :/ 3))
+        holder = Holder mainPortfolioRef (PoolPath Bip84 (Deriv :/ idx 0 :/ idx 3))
         answering contactM = addressAnswerDoc WithoutWallets WithoutCode (DefaultUnit UnitBitcoin) (Just mainPortfolioRef) segwitAccountRef segwitAddressRow (Holds (CoinTotals 0 0)) [] contactM Nothing
         syncedHolding held = drop 4 <$> printedLines (ResponseSync [quietSync] [] [] held (Just mainPortfolioRef))
 
@@ -4725,7 +4725,7 @@ addressBookSpec = do
                        ]
 
     it "names the wallet of that portfolio in a database of several wallets" $
-      (drop 2 . renderedLines <$> listedContactDoc WithWallets Compact (alice, Just (Holder otherRef (PoolPath Bip84 (Deriv :/ 0 :/ 3)))))
+      (drop 2 . renderedLines <$> listedContactDoc WithWallets Compact (alice, Just (Holder otherRef (PoolPath Bip84 (Deriv :/ idx 0 :/ idx 3)))))
         `shouldReturn` ["  now bip84/0/3 of portfolio1 of wallet2: delete the contact"]
 
     it "has a field that says so in the verbose view, below its address in fours" $
@@ -4778,7 +4778,7 @@ addressBookSpec = do
 
     -- The landlord is a contact of bch too, held at bip44/0/0
     it "is counted with the others by sync, each under the name of its network when they are on several" $
-      syncedHolding [(btc, [(untagged, holder)]), (bch, [(landlordContact, Holder mainPortfolioRef (PoolPath Bip44 (Deriv :/ 0 :/ 0)))])]
+      syncedHolding [(btc, [(untagged, holder)]), (bch, [(landlordContact, Holder mainPortfolioRef (PoolPath Bip44 (Deriv :/ idx 0 :/ idx 0)))])]
         `shouldReturn` [ "The wallet now holds the addresses of 2 contacts of the address book:",
                          "  btc",
                          "  bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4  \"Alice\"",
@@ -4978,7 +4978,7 @@ screenFixtures =
     ("foreign funds", foreignFundsDoc (DefaultUnit UnitBitcoin) [(btc, ForeignFunds Bip49 0 3 70000), (btc, ForeignFunds Bip86 0 1 0)]),
     ("quiet syncs", syncResultsPrinter WithWallets (DefaultUnit UnitBitcoin) [quietSync, quietOn mainPortfolioRef bch, quietOn otherRef btc]),
     ("sync", syncResultsPrinter WithWallets (DefaultUnit UnitBitcoin) [quietSync {syncResTxUpdates = 2, syncResCoinUpdates = 3}]),
-    ("held contacts", heldContactsDoc WithoutWallets [(btc, [(Contact "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4" "Alice" [plainTag kycTag, plainTag rentTag] seenTime, Holder (PortfolioRef 0 1) (PoolPath Bip84 (Deriv :/ 0 :/ 3)))])]),
+    ("held contacts", heldContactsDoc WithoutWallets [(btc, [(Contact "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4" "Alice" [plainTag kycTag, plainTag rentTag] seenTime, Holder (PortfolioRef 0 1) (PoolPath Bip84 (Deriv :/ idx 0 :/ idx 3)))])]),
     ("first contact", maybe mempty id (firstStepDoc (ResponseContacts [])))
   ]
   where

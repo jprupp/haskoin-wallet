@@ -203,7 +203,7 @@ spec = do
     -- received of 40000 at its address labelled "Holidays". The wallet
     -- as a whole lost the fee, and nothing else.
     it "is one entry for a payment from a portfolio to another: the money moves between their two accounts, and the fee is the only expense" $ do
-      let seenByPortfolio1 = spendSeenByPortfolio1 {summaryMyOutputs = Map.fromList [(otherAddr 0, MyOutputs 40000 (legacyPath (Deriv :/ 0 :/ 4)) "Holidays")]}
+      let seenByPortfolio1 = spendSeenByPortfolio1 {summaryMyOutputs = Map.fromList [(otherAddr 0, MyOutputs 40000 (legacyPath (Deriv :/ idx 0 :/ idx 4)) "Holidays")]}
           rows =
             [ (mainPlace, ListedTx paidToPortfolio1 (Just 9000)),
               (Place (PortfolioRef 0 1) btc, ListedTx (txOnChain seenByPortfolio1 2 (Store.BlockRef 800001 1) 2 False "") (Just 40000))
@@ -530,7 +530,7 @@ spec = do
     -- The change of the payment comes back to an address labelled
     -- "Savings", which says nothing of whom the payment went to
     it "is not the label of the address the change of a payment comes back to" $ do
-      let changeToSavings = spendSummary {summaryMyOutputs = Map.fromList [(externalAddr 1, MyOutputs 9000 (legacyPath (Deriv :/ 0 :/ 1)) "Savings")]}
+      let changeToSavings = spendSummary {summaryMyOutputs = Map.fromList [(externalAddr 1, MyOutputs 9000 (legacyPath (Deriv :/ idx 0 :/ idx 1)) "Savings")]}
       firstLines [(mainPlace, ListedTx (txOnChain changeToSavings 2 (Store.BlockRef 800001 1) 2 False "") (Just 9000))]
         `shouldBe` ["2023-11-14 * (00000000) Payment sent"]
 
@@ -548,7 +548,7 @@ spec = do
     -- portfolio0 pays 40000 to an address of portfolio1 that has no
     -- label there, and neither side labelled the transaction
     it "says transfer between portfolios for a payment from a portfolio to another, when nothing has a label" $ do
-      let unlabelled = (txOnChain spendSummary 2 (Store.BlockRef 800001 1) 2 False "") {txInfoElsewhere = Map.fromList [(otherAddr 0, HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ 0 :/ 4)) "")]}
+      let unlabelled = (txOnChain spendSummary 2 (Store.BlockRef 800001 1) 2 False "") {txInfoElsewhere = Map.fromList [(otherAddr 0, HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ idx 0 :/ idx 4)) "")]}
       firstLines
         [ (mainPlace, ListedTx unlabelled (Just 9000)),
           (Place (PortfolioRef 0 1) btc, ListedTx (txOnChain spendSeenByPortfolio1 2 (Store.BlockRef 800001 1) 2 False "") (Just 40000))

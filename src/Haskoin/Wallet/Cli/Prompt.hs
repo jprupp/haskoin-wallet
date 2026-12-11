@@ -558,10 +558,11 @@ matchAccounts net index accounts secret = do
   master <- liftEither (secretMasterKey secret)
   let seed = seedOfMaster master
   let derived = map (\(kind, _) -> seedAccountKey seed kind net index) accounts
-  return $
-    if not (null accounts) && derived == map (Just . snd) accounts
-      then Just (seed, [(kind, accountKey kind net master index) | (kind, _) <- accounts])
-      else Nothing
+  if not (null accounts) && derived == map (Just . snd) accounts
+    then do
+      keys <- liftEither (forM accounts (\(kind, _) -> (,) kind <$> accountKey kind net master index))
+      return (Just (seed, keys))
+    else return Nothing
 
 {- Dice rolls -}
 

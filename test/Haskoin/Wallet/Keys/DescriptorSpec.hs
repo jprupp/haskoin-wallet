@@ -30,7 +30,7 @@ spec = do
 
 -- | The path of account 0 of a seed on Bitcoin, m/44'/0'/0'
 account0 :: HardPath
-account0 = Deriv :| 44 :| 0 :| 0
+account0 = Deriv :| idx 44 :| idx 0 :| idx 0
 
 -- | The descriptor of the account main of the test wallet, as hw writes
 -- it. The checksum was computed apart from hw with the code of BIP 380,
@@ -44,7 +44,7 @@ mainParsed = Descriptor ["pkh"] (Just (testFingerprint, toGeneric account0)) tes
 
 -- | The bip84 account 0 of the test wallet, and its descriptor
 segwitAccount0 :: HardPath
-segwitAccount0 = Deriv :| 84 :| 0 :| 0
+segwitAccount0 = Deriv :| idx 84 :| idx 0 :| idx 0
 
 segwitDescriptor :: Text
 segwitDescriptor = "wpkh([bc560f95/84h/0h/0h]" <> testSegwitAccountXPub <> "/<0;1>/*)#5nktextl"
@@ -252,16 +252,16 @@ originSpec =
       parseOrigin "pkh([73c5da0a/44H/0H/0H])" `shouldBe` Just (Origin ["pkh"] "73c5da0a" (toGeneric account0))
 
     it "reads the script functions around the key from the outside in, and writes them back" $ do
-      let nested = Origin ["sh", "wpkh"] "d34db33f" (toGeneric (Deriv :| 49 :| 0 :| 0 :: HardPath))
+      let nested = Origin ["sh", "wpkh"] "d34db33f" (toGeneric (Deriv :| idx 49 :| idx 0 :| idx 0 :: HardPath))
       parseOrigin "sh(wpkh([d34db33f/49'/0'/0']))" `shouldBe` Just nested
       originText nested `shouldBe` "sh(wpkh([d34db33f/49'/0'/0']))"
 
     it "reads a key origin without a script, and a fingerprint without a path" $ do
-      parseOrigin "[d34db33f/84'/0'/0']" `shouldBe` Just (Origin [] "d34db33f" (toGeneric (Deriv :| 84 :| 0 :| 0 :: HardPath)))
+      parseOrigin "[d34db33f/84'/0'/0']" `shouldBe` Just (Origin [] "d34db33f" (toGeneric (Deriv :| idx 84 :| idx 0 :| idx 0 :: HardPath)))
       parseOrigin "pkh([d34db33f])" `shouldBe` Just (Origin ["pkh"] "d34db33f" Deriv)
 
     it "reads a path with soft steps" $
-      parseOrigin "pkh([d34db33f/44'/0'/0'/1])" `shouldBe` Just (Origin ["pkh"] "d34db33f" (toGeneric account0 :/ 1))
+      parseOrigin "pkh([d34db33f/44'/0'/0'/1])" `shouldBe` Just (Origin ["pkh"] "d34db33f" (toGeneric account0 :/ idx 1))
 
     it "is none for a descriptor of several keys" $
       parseOrigin "wsh(sortedmulti(2,[a1b2c3d4/48'/0'/0'/2'],[d34db33f/48'/0'/0'/2']))" `shouldBe` Nothing

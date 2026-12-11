@@ -580,7 +580,7 @@ importKeySpec =
     -- The key of the test account at /0', four hardened steps deep
     it "is left aside for a key a hardened step further than an account" $
       inDatabaseE $ do
-        let deeper = xPubExport btc (deriveXPubKey (hardSubKey testAccountKey 0))
+        let deeper = xPubExport btc (deriveXPubKey (derived "hardSubKey" (hardSubKey testAccountKey (idx 0))))
         found <- leftAside ("{\"type\":\"xpub\",\"ref\":\"" <> deeper <> "\",\"network\":\"btc\",\"purpose\":44}\n")
         liftIO $ found `shouldBe` [AccountLeftAside (Text.take 12 deeper <> "...") "The key is not that of an account, three hardened steps below the master key"]
 
@@ -589,7 +589,7 @@ importKeySpec =
     it "is left aside for a key three steps deep whose last step is not hardened" $
       inDatabaseE $ do
         let master = fromMaybe (error "master") (xPrvImport btc testSharesMasterKey)
-            soft = xPubExport btc (deriveXPubKey (derivePath (Deriv :| 44 :| 0 :/ 0 :: DerivPath) master))
+            soft = xPubExport btc (deriveXPubKey (prvAt (Deriv :| idx 44 :| idx 0 :/ idx 0 :: DerivPath) master))
         found <- leftAside ("{\"type\":\"xpub\",\"ref\":\"" <> soft <> "\",\"network\":\"btc\",\"purpose\":44}\n")
         liftIO $ found `shouldBe` [AccountLeftAside (Text.take 12 soft <> "...") "The key is not that of an account, three hardened steps below the master key"]
 
@@ -1787,7 +1787,7 @@ importAddressSpec = do
       inDatabaseE $ do
         (accId, _) <- mainWithAddress
         -- The key of the first receiving address, /0/0 of the account key
-        let key = derivePubPath (Deriv :/ 0 :/ 0) testAccountPub
+        let key = pubAt (Deriv :/ idx 0 :/ idx 0) testAccountPub
             hex = encodeHex (exportPubKey True key.key)
         report <- importFile wholeFile ("{\"type\":\"pubkey\",\"ref\":\"" <> hex <> "\",\"label\":\"Salary\"}\n")
         liftIO $ report `shouldBe` nothingDone {reportAddressLabels = 1}

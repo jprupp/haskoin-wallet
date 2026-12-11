@@ -12,7 +12,7 @@ import qualified Data.Map.Strict as Map
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Database.TxInfo
-import Haskoin.Wallet.Keys (legacyPath)
+import Haskoin.Wallet.Keys (legacyPath, pathStep)
 import Haskoin.Wallet.Tags (Tag, plainTag)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.Mixing
@@ -36,7 +36,7 @@ spending coins =
       spendSummary
         { summaryMyInputs =
             Map.fromList
-              [ (externalAddr index, MyInputs value (legacyPath (Deriv :/ 0 :/ fromIntegral index)) "" [coinAt index])
+              [ (externalAddr index, MyInputs value (legacyPath (Deriv :/ idx 0 :/ pathStep index)) "" [coinAt index])
                 | (index, value, _) <- coins
               ]
         }

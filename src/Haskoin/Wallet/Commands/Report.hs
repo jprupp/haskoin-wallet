@@ -17,7 +17,7 @@ module Haskoin.Wallet.Commands.Report
 where
 
 import Control.Monad (forM, when)
-import Control.Monad.Except (ExceptT (..), runExceptT, throwError)
+import Control.Monad.Except (ExceptT (..), liftEither, runExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.List (nub)

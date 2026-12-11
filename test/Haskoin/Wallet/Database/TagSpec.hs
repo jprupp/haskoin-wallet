@@ -93,7 +93,7 @@ secondPaymentSummary :: TxSummary
 secondPaymentSummary =
   paymentSummary
     { summaryAmount = 30000,
-      summaryMyOutputs = Map.fromList [(externalAddr 1, MyOutputs 30000 (legacyPath (Deriv :/ 0 :/ 1)) "")]
+      summaryMyOutputs = Map.fromList [(externalAddr 1, MyOutputs 30000 (legacyPath (Deriv :/ idx 0 :/ idx 1)) "")]
     }
 
 -- | The two payments of the story in the history of the pool, and what

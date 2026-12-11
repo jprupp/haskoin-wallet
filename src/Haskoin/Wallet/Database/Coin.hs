@@ -188,7 +188,7 @@ import Haskoin.Wallet.Database.PendingTx (CoinHold (..), PendingTx, intercalateA
 import Haskoin.Wallet.Database.RawTx (getRawTx, lookupRawTx)
 import Haskoin.Wallet.ShortId (ShortId, shortHashText, shortIdKey)
 import Haskoin.Wallet.Database.TxInfo (coinLabel, liveSummaries, spentTxids, walletTransaction)
-import Haskoin.Wallet.Util (jsonTime, rowLimit)
+import Haskoin.Wallet.Util (addressJson, jsonTime, liftMaybe, rowLimit)
 import Numeric.Natural (Natural)
 
 {- Coins as the user sees them -}
@@ -322,7 +322,7 @@ instance MarshalJSON Network JsonCoin where
     withObject "JsonCoin" $ \o ->
       JsonCoin
         <$> o .: "outpoint"
-        <*> (unmarshalValue net =<< o .: "address")
+        <*> (addrFromJSON net =<< o .: "address")
         <*> o .: "value"
         <*> o .: "block"
         <*> o .: "confirmations"
@@ -342,7 +342,7 @@ instance MarshalJSON Network JsonCoin where
 jsonCoinPairs :: Network -> JsonCoin -> [Pair]
 jsonCoinPairs net c =
   [ "outpoint" .= jsonCoinOutpoint c,
-    "address" .= marshalValue net (jsonCoinAddress c),
+    "address" .= addressJson net (jsonCoinAddress c),
     "value" .= jsonCoinValue c,
     "block" .= jsonCoinBlock c,
     "confirmations" .= jsonCoinConfirmations c,

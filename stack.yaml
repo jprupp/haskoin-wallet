@@ -6,18 +6,21 @@ nix:
   - secp256k1
   - pkg-config
 extra-deps:
+  # haskoin-core 4.0.0, which holds the data types and the client of the
+  # API of Haskoin Store 3 (Haskoin.Store.*, in haskoin-store-data before),
+  # is not on Hackage yet: a commit of its master stands in for it, and its
+  # Hackage release must replace it. hw depends on no Haskell package of
+  # haskoin-store: the regtests run the store from its published image
   - git: https://github.com/jprupp/haskoin-core.git
-    commit: 617518a9c88164f9ed4f54c24fb565c70780a78a
-  - git: https://github.com/jprupp/haskoin-store-data.git
-    commit: 9e76c575d3db68da1761618f008086532f6240aa
-  # Version 3.0.0, the last before 3.1: haskoin-core asks for a version
-  # below 3.1
+    commit: 3ae1c5d72b74d6b3bab5ef4a91d8ebea66a6e15b
+  # secp256k1-haskell 3.1.2, which haskoin-core 4.0.0 needs, is not on
+  # Hackage yet either
   - git: https://github.com/jprupp/secp256k1-haskell.git
-    commit: 04e8c76aef3f15a433691d78e9643f626777c25e
+    commit: 4a8910257e40e1b371964a7c82ce0c4e7bfe8da4
+  # warpy 0.1.0, on which the client of haskoin-core 4.0.0 is built, is not
+  # on Hackage yet
+  - git: https://github.com/jprupp/warpy.git
+    commit: 0f650e0a008cc2d5a72ebe97a409ede71f9e6594
   # For the tests only: it runs the containers of the regtest chains
   - git: https://github.com/jprupp/podman-test.git
     commit: 8820601a83566e18ae9dd5432a4af88a0b068a2d
-  - base16-2.0
-  # haskoin-store-data asks for network 3.2.12 or later, and the resolver
-  # has 3.2.9.0
-  - network-3.2.12.0

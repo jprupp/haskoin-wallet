@@ -64,7 +64,7 @@ labelledOf other = Left (show other)
 -- | The path of the first receiving address of the bip44 account, /0/0,
 -- as the labels of a transaction file name it
 firstReceiving :: PoolPath
-firstReceiving = legacyPath (Deriv :/ 0 :/ 0)
+firstReceiving = legacyPath (Deriv :/ idx 0 :/ idx 0)
 
 -- | The id of the payment of the paid chain, as typed
 paidTxid :: String

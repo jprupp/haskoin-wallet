@@ -71,7 +71,7 @@ This page is part of the [manual of `hw`](README.md).
   `txs` and `show` give the fee that the server reports. But
   [`bumpfee`](payments.md#hw-bumpfee) counts the fee and the size of a
   stuck payment from the transaction itself, so a server cannot make you pay
-  more to replace it. `hw` reads no answer of more than 64 MiB. A server that lies can report
+  more to replace it. `hw` reads no answer of more than 512 MiB (warpy's bound, room for the largest Bitcoin Cash block in full). A server that lies can report
   used addresses without end. So after a thousand used addresses in a row,
   `sync` and `recover` ask whether to keep looking. Below that, `hw` takes
   the word of the server: it generates each address that the server reports

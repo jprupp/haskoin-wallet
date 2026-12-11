@@ -39,7 +39,7 @@ module Haskoin.Wallet.Commands.Scope
   )
 where
 
-import Control.Monad.Except (ExceptT (..), throwError)
+import Control.Monad.Except (ExceptT (..), liftEither, throwError)
 import Control.Monad.Trans.Class (lift)
 import Data.Foldable (for_)
 import Data.List (nub)

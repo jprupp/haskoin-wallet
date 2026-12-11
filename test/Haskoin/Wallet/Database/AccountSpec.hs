@@ -945,13 +945,13 @@ viewSpec =
           concatMap networkViewAccounts (figuresOn btc view)
             `shouldBe` [ AccountKeys
                            Bip44
-                           (Deriv :| 44 :| 0 :| 0)
+                           (Deriv :| idx 44 :| idx 0 :| idx 0)
                            testAccountXPub
                            "pkh([bc560f95/44h/0h/0h]xpub6CHK45s4QJWpodaMQQBtCt5KUhCdBBb7Xj4pGtZG8x6HFeCp7W9ZtZdZaxA34YtFAhuebiKqLqHLYoB8HDadGutW8kEH4HeMdeS1KJz8Uah/<0;1>/*)#vq597j87"
                            (Just "xpub6CHK45s4QJWpodaMQQBtCt5KUhCdBBb7Xj4pGtZG8x6HFeCp7W9ZtZdZaxA34YtFAhuebiKqLqHLYoB8HDadGutW8kEH4HeMdeS1KJz8Uah"),
                          AccountKeys
                            Bip84
-                           (Deriv :| 84 :| 0 :| 0)
+                           (Deriv :| idx 84 :| idx 0 :| idx 0)
                            testSegwitAccountXPub
                            ("wpkh([bc560f95/84h/0h/0h]" <> testSegwitAccountXPub <> "/<0;1>/*)#5nktextl")
                            (Just testSegwitAccountZPub)
@@ -1008,8 +1008,8 @@ fixtureView =
               networkViewCoins = 2,
               networkViewAddresses = 3,
               networkViewAccounts =
-                [ AccountKeys Bip44 (Deriv :| 44 :| 0 :| 0) testAccountXPub "pkh(first)" (Just testAccountXPub),
-                  AccountKeys Bip84 (Deriv :| 84 :| 0 :| 0) testSegwitAccountXPub "wpkh(second)" (Just testSegwitAccountZPub)
+                [ AccountKeys Bip44 (Deriv :| idx 44 :| idx 0 :| idx 0) testAccountXPub "pkh(first)" (Just testAccountXPub),
+                  AccountKeys Bip84 (Deriv :| idx 84 :| idx 0 :| idx 0) testSegwitAccountXPub "wpkh(second)" (Just testSegwitAccountZPub)
                 ]
             }
         ],

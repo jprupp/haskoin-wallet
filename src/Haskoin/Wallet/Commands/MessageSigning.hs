@@ -18,7 +18,7 @@ where
 
 import Control.Applicative ((<|>))
 import Control.Monad (unless)
-import Control.Monad.Except (ExceptT (..), throwError)
+import Control.Monad.Except (ExceptT (..), liftEither, throwError)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Data.Bifunctor (first)
 import Data.Char (isSpace)
@@ -42,7 +42,7 @@ import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.FileIO
-import Haskoin.Wallet.Keys (PoolPath (..), poolPathText, readingNetworks)
+import Haskoin.Wallet.Keys (PoolPath (..), pathStep, poolPathText, readingNetworks)
 import Haskoin.Wallet.Keys.MessageSigning
 import Haskoin.Wallet.Util
 import System.IO (hPutStrLn, stderr)
@@ -84,7 +84,7 @@ cmdSignMsg cfg opts =
         portfolio <- requireActivePortfolio
         (_, acc) <- chooseAccount cfg portfolio opts.network (Just kind)
         derived <- derivedAddressAt acc addrType index
-        return (portfolio, acc, addrDeriv addrType :/ index, derived)
+        return (portfolio, acc, addrDeriv addrType :/ pathStep index, derived)
     let net = accountNetwork acc
     -- The address as hw writes it everywhere, however it was typed: with
     -- the prefix of Bitcoin Cash, which says its network, and a bech32
@@ -98,7 +98,7 @@ cmdSignMsg cfg opts =
     -- Last before the question, which does not say whose mnemonic it wants
     liftIO $ tell terminal (signingWith signer (PoolPath (accountKind acc) path) portfolio)
     (_, accountPrvKey) <- askSigningKey terminal (portfolioText portfolio) (accountKind acc) net (portfolioIndex portfolio.portfolioRow) (accountXPubKey acc)
-    let addrKey = derivePath path accountPrvKey
+    addrKey <- liftEither (derivePath path accountPrvKey)
     signature <- encodeSignature <$> liftEither (signMessage addr addrKey.key message)
     case opts.output of
       Nothing -> return $ ResponseSignMsg message signature signer

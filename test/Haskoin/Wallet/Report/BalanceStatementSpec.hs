@@ -44,8 +44,8 @@ heldBy = fmap (map holdingsAddresses . concatMap assetPortfolios . take 1 . stat
 -- | The first receiving address with the 50000 it was paid, and the
 -- first change address with the 9000 of change
 paidAddress, changeAddress :: AddressHolding
-paidAddress = AddressHolding "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj" (legacyPath (Deriv :/ 0 :/ 0)) "" 50000
-changeAddress = AddressHolding "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn" (legacyPath (Deriv :/ 1 :/ 0)) "" 9000
+paidAddress = AddressHolding "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj" (legacyPath (Deriv :/ idx 0 :/ idx 0)) "" 50000
+changeAddress = AddressHolding "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn" (legacyPath (Deriv :/ idx 1 :/ idx 0)) "" 9000
 
 -- | The statement for the end of 2023 of portfolio0 with the
 -- transactions given, on btc and bch, both synced in January 2024
@@ -111,10 +111,10 @@ spec = do
             paymentSummary
               { summaryMyOutputs =
                   Map.fromList
-                    [ (segwitExternalAddr 0, MyOutputs 4000 (segwitPath (Deriv :/ 0 :/ 0)) ""),
-                      (internalAddr 0, MyOutputs 3000 (legacyPath (Deriv :/ 1 :/ 0)) ""),
-                      (externalAddr 1, MyOutputs 2000 (legacyPath (Deriv :/ 0 :/ 1)) ""),
-                      (externalAddr 0, MyOutputs 1000 (legacyPath (Deriv :/ 0 :/ 0)) "")
+                    [ (segwitExternalAddr 0, MyOutputs 4000 (segwitPath (Deriv :/ idx 0 :/ idx 0)) ""),
+                      (internalAddr 0, MyOutputs 3000 (legacyPath (Deriv :/ idx 1 :/ idx 0)) ""),
+                      (externalAddr 1, MyOutputs 2000 (legacyPath (Deriv :/ idx 0 :/ idx 1)) ""),
+                      (externalAddr 0, MyOutputs 1000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "")
                     ]
               }
       fmap (map (map (\holding -> (holdingAddress holding, holdingBalance holding)))) (heldBy (statementAt AtPreparation [savings [txOnChain paysFour 1 (Store.BlockRef 800000 1) 3 False ""]]))
@@ -169,10 +169,10 @@ spec = do
       -- portfolio1 receives the 40000 that portfolio0 pays, in the same
       -- transaction of block 800001, dated a week after the 14th
       let aWeekLater = UTCTime (fromGregorian 2023 11 21) (10 * 3600)
-          receivedBy1 = paymentSummary {summaryAmount = 40000, summaryMyOutputs = Map.fromList [(otherAddr 0, MyOutputs 40000 (legacyPath (Deriv :/ 0 :/ 0)) "")]}
+          receivedBy1 = paymentSummary {summaryAmount = 40000, summaryMyOutputs = Map.fromList [(otherAddr 0, MyOutputs 40000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "")]}
           holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [(btc, [ListedTx (datedAt aWeekLater (txOnChain receivedBy1 2 (Store.BlockRef 800001 1) 2 False "")) Nothing])]
           both = [savings [datedAt aWeekLater spent, received], holidays]
-          paidTo1 = AddressHolding "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" (legacyPath (Deriv :/ 0 :/ 0)) "" 40000
+          paidTo1 = AddressHolding "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" (legacyPath (Deriv :/ idx 0 :/ idx 0)) "" 40000
       (heldBy (statementAt (AtEndOf day14 cet) both), heldBy (statementAt (AtEndOf (fromGregorian 2023 11 21) cet) both))
         `shouldBe` (Right [[paidAddress], []], Right [[changeAddress], [paidTo1]])
 
@@ -188,7 +188,7 @@ spec = do
     -- portfolio0 loses 41000 and portfolio1 gains 40000: the fee of
     -- 1000 is what the wallet loses
     it "counts an unconfirmed payment between two portfolios once, for its fee" $ do
-      let receivedBy1 = paymentSummary {summaryAmount = 40000, summaryMyOutputs = Map.fromList [(otherAddr 0, MyOutputs 40000 (legacyPath (Deriv :/ 0 :/ 0)) "")]}
+      let receivedBy1 = paymentSummary {summaryAmount = 40000, summaryMyOutputs = Map.fromList [(otherAddr 0, MyOutputs 40000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "")]}
           holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [(btc, [ListedTx (txOnChain receivedBy1 2 (Store.MemRef 1700000000) 0 False "") Nothing])]
       fmap (map assetUnconfirmed . statementAssets) (statementAt AtPreparation [savings [spentUnconfirmed, received], holidays]) `shouldBe` Right [(1, -1000)]
 

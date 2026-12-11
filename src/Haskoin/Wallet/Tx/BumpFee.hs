@@ -100,7 +100,7 @@ import Haskoin.Wallet.Tx.SendAll (sendAllFee)
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Size (accountOutputKind, outputDustLimit, recipientOutputKind, signedTxSize, txSize)
 import Haskoin.Wallet.Tx.Signing (parseTxSignData)
-import Haskoin.Wallet.Util (addrToString, safeSubtract)
+import Haskoin.Wallet.Util (addrToString, liftMaybe, safeSubtract)
 import Numeric.Natural (Natural)
 import System.Random (StdGen)
 
