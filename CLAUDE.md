@@ -21,8 +21,9 @@ and their index) and the working notes, and keeps them without asking:
 
 - Build: `haskell-dev build`
 - All tests: `haskell-dev test`
-- Regtests: `haskell-dev test Regtest`. After any change to `regtest/Containerfile`
-  or `regtest/rootfs/`, run `regtest/build.sh services`
+- Regtests: `haskell-dev test Regtest`. They run the published images pinned
+  by digest in `regtest/images` (nodes, Valkey and the Store 3 pod images);
+  nothing is built locally
 - One spec: `haskell-dev test Database.Coin` (a word of the module name;
   `--match "/Haskoin.Wallet.Database.Coin/group/"` narrows it)
 - `haskell-dev` is a script of [jprupp/tools](https://github.com/jprupp/tools),
@@ -44,9 +45,10 @@ and their index) and the working notes, and keeps them without asking:
   - Do not recommend searching addresses on the offline computer if that only works
     for small wallets and large wallets would miss the address.
   - Keep the stackage resolver aligned with the one in haskoin-core.
-  - We only support the latest version of haskoin-store and haskoin-store-data, 
-    the one pinned in stack.yaml. We don't write any code to keep 
-    backwards-compatibility with older versions. 
+  - We only support Haskoin Store 3, through the API client in haskoin-core
+    (the version pinned in stack.yaml). No Haskell dependency on haskoin-store:
+    the regtests reach it only through its pod image. We don't write any code
+    to keep backwards-compatibility with older versions.
   - Before asking the user to make a decision, consider, in order:
     * Any relevant official specifications
     * How other wallets or bitcoin-core implement the feature (if it makes sense)
