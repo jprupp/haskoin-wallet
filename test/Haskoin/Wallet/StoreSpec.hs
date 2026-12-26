@@ -133,13 +133,17 @@ checkedOnceSpec =
       runExceptT (storeHealthAgain store) `shouldReturn` Left (Unhealthy "The store is down")
       readIORef asked `shouldReturn` 0
 
+    -- One second is 1000000 microseconds
+    it "is asked a second time one second later, when it has just given its last answer" $
+      newsWait 0 `shouldBe` 1000000
+
     -- A quarter of a second is 250000000 nanoseconds, and the three
     -- quarters left are 750000 microseconds
-    it "is asked a second time three quarters of a second later, when a quarter passed since its first answer" $
+    it "is asked a second time three quarters of a second later, when a quarter passed since its last answer" $
       newsWait 250000000 `shouldBe` 750000
 
-    -- One second, and the 90 seconds that typing a mnemonic may take
-    it "is asked a second time at once, when a second or more passed since its first answer" $
+    -- One second, and 90 seconds
+    it "is asked a second time at once, when a second or more passed since its last answer" $
       (newsWait <$> [1000000000, 90000000000]) `shouldBe` [0, 0]
 
     -- The stores of a run share the answers, by network

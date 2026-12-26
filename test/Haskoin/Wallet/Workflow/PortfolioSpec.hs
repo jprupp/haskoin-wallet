@@ -4343,12 +4343,28 @@ secondCheckSpec = do
         _ <- syncedOnceGone [] [] home chain checks
         (length <$> checksAt checks) `shouldReturn` 2
 
-    -- 1000000000 nanoseconds are one second
-    it "asks the second time one second or more after the first" $
-      withChainSaying receivedUnconfirmedChain $ \home chain checks -> do
-        _ <- syncedOnceGone [] [] home chain checks
-        times <- checksAt checks
-        [later - first >= 1000000000 | (first, later) <- zip times (drop 1 times)] `shouldBe` [True]
+    -- 1000000000 nanoseconds are one second. The last answer before the
+    -- second check is about the transactions of the mempool in a plain
+    -- sync, and about the addresses in a full one, which the store then
+    -- lists no transaction for.
+    forM_ [("", []), (" with --full", ["--full"])] $ \(called, options) ->
+      it ("asks the second time one second or more after the last answer of the store before it" <> called) $
+        withChainSaying receivedUnconfirmedChain $ \home chain checks -> do
+          _ <- syncedOnceGone options [] home chain checks
+          (map (>= 1000000000) <$> sinceLastAnswer checks) `shouldReturn` [True]
+
+    -- One transaction pays portfolio0 of two wallets, and leaves the
+    -- mempool. The second portfolio is read after the wait for the first,
+    -- so the first check of the command is then more than a second old.
+    it "asks again for each portfolio that it is gone from, one second or more after the last answer before, even when the first check is more than a second old" $
+      withChainSaying (Chain 800002 [(fundingTx 1 [(externalAddr 0, 50000), (externalAddr2, 30000)], Nothing)]) $ \home chain checks -> do
+        newTestPortfolio home
+        newPortfolioOf home testMnemonic2
+        _ <- answer home ["sync"] []
+        modifyIORef chain withoutMempool
+        reportNext checks []
+        _ <- answer home ["sync", "--network", "btc"] []
+        (map (>= 1000000000) <$> sinceLastAnswer checks) `shouldReturn` [True, True]
 
     it "marks the transaction dead when the store says both times that its mempool lacks nothing" $
       withChainSaying receivedUnconfirmedChain $ \home chain checks -> do

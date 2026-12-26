@@ -49,8 +49,10 @@ tests of all this. The memory `host-per-network` has the decisions.
 - On Store 4, `restoring` and `rebuilding` are up to one second old
   (`healthNewsAge`). A sync that found a live transaction gone
   (`asksHealthAgain`, `Sync.hs`) asks again first: `storeHealthAgain`, a new
-  report, which `checkedOnce` asks for a second or more after its first answer
-  (`waitForNews`). A failure undoes the sync of the pool, as any store failure.
+  report, which `checkedOnce` asks for a second or more after the last answer of
+  the store to any question (`lastAnswerAt`, `waitForNews`). It notes that time
+  for each question that goes through its `checkedAs`: send a new question
+  through it too. A failure undoes the sync of the pool, as any store failure.
 - A new `Store` record sets `storeHealthAgain` too. `webStore` reads both
   reports with one action. A wrapper of `storeHealth` (`notingFailures`,
   `tellingStore`) wraps `storeHealthAgain` the same way, or a second check that
@@ -95,8 +97,9 @@ tests of all this. The memory `host-per-network` has the decisions.
   `RegtestUtils.hs` waits for a loading mempool too.
 - A store whose health changes between two checks of one command:
   `withChainSaying` (`HwTestUtils.hs`) takes the reports of the next checks and
-  gives the time of each check. `restoringReport`, `rebuildingReport`: `TestUtils.hs`.
-- An `hw` whose sync finds a transaction gone waits up to a second for its
-  second check, in a test too: the Workflow specs took 44 s more in all, most in
-  `BumpFee` and `Payment`. A store built by `toStore` or `chainStore` and given
-  to `sync` in the test process does not wait.
+  gives the time of each check, and of each other answer (`answersAt`).
+  `restoringReport`, `rebuildingReport`: `TestUtils.hs`.
+- An `hw` whose sync finds a transaction gone waits about a second for its
+  second check, in a test too, once for each pool: the Workflow specs took 44 s
+  more in all, most in `BumpFee` and `Payment`. A store built by `toStore` or
+  `chainStore` and given to `sync` in the test process does not wait.

@@ -72,7 +72,7 @@ import System.IO (Handle, hFlush, hPutStr, stderr)
 data Step
   = -- | Asking the store whether it is up, and where the chain is. A sync
     -- that found a transaction gone asks whether it is up a second time,
-    -- and waits up to a second first ('Haskoin.Wallet.Store.waitForNews').
+    -- and waits about a second first ('Haskoin.Wallet.Store.waitForNews').
     CheckingStore
   | -- | Asking the store of the network whether it is up, before the work
     -- starts. sync and recover ask the store of every network first.

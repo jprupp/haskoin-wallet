@@ -16,7 +16,7 @@
 module Haskoin.Wallet.Store where
 
 import Control.Concurrent (threadDelay)
-import Control.Concurrent.MVar (MVar, modifyMVar, newMVar)
+import Control.Concurrent.MVar (MVar, modifyMVar, modifyMVar_, newMVar)
 import Control.Monad
 import Control.Monad.Except
 import Control.Monad.Reader (MonadIO (..), MonadTrans (lift))
@@ -72,9 +72,9 @@ data Store n = Store
     -- 'storeHealth' does: the second check of a sync that found a
     -- transaction of the wallet gone from the store
     -- ('Haskoin.Wallet.Sync.asksHealthAgain'). The store of a run asks
-    -- for that report a second or more after it had the first one
-    -- ('checkedOnce'), which is the whole point of it: 'healthNewsAge'
-    -- says why.
+    -- for that report a second or more after its last answer to any
+    -- question ('checkedOnce'), which is the whole point of it:
+    -- 'healthNewsAge' says why.
     storeHealthAgain :: ExceptT HealthFailure IO (),
     -- | The best block of the chain, without its list of transactions:
     -- hw reads its header and its height, and the list of a full block of
@@ -1008,20 +1008,20 @@ uncheckedWebStores cfg = do
   connections <- newConnections
   return $ Stores (\net -> maybe (noStore net) (webStore connections net) (networkHost cfg net))
 
--- | What the store of each network answered to its health check in this
--- run of hw, by the name of the network: nothing for a store that was not
--- asked yet
-newtype HealthAnswers = HealthAnswers (MVar (Map String FirstCheck))
+-- | What a run of hw keeps of the store of each network, by the name of
+-- the network: nothing for a store that was not asked yet
+newtype HealthAnswers = HealthAnswers (MVar (Map String StoreAnswers))
 
--- | The first health check of a store in a run: what the store answered,
--- and when hw had the answer, in nanoseconds on the clock that never goes
--- back ('getMonotonicTimeNSec'). The answer serves every later check of
--- the run. The time is what the second check of a sync counts from
--- ('waitForNews'): the report was made before hw had it, so a report asked
--- for 'healthNewsAge' after that time was made that long after the first.
-data FirstCheck = FirstCheck
-  { firstAnswer :: !(Either HealthFailure ()),
-    answeredAt :: !Word64
+-- | What a run of hw keeps of the answers of one store
+data StoreAnswers = StoreAnswers
+  { -- | What the store answered to its first health check, which serves
+    -- every later check of the run
+    firstHealth :: !(Either HealthFailure ()),
+    -- | When hw had the last answer of the store to any question, its
+    -- first health check included, in nanoseconds on the clock that never
+    -- goes back ('getMonotonicTimeNSec'). The second check of a sync
+    -- counts from it ('waitForNews').
+    lastAnswerAt :: !Word64
   }
 
 -- | The answers of a run, none of them given yet
@@ -1054,19 +1054,27 @@ newHealthAnswers = HealthAnswers <$> newMVar Map.empty
 -- The one exception is 'storeHealthAgain', which a sync asks before it
 -- takes a transaction of the wallet for gone. It gets a new report of
 -- the store, never the answer of the first check, and no sooner than
--- 'healthNewsAge' after hw had that answer: it waits for the rest of that
--- time first ('waitForNews'). A first check that failed fails it too,
--- with nothing asked. Its answer is not kept: each sync that asks gets a
--- report of its own, since the store may have lost transactions since
--- the last one.
+-- 'healthNewsAge' after hw had the last answer of the store: it waits for
+-- the rest of that time first ('waitForNews'). A first check that failed
+-- fails it too, with nothing asked. Its answer is not kept: each sync
+-- that asks gets a report of its own, since the store may have lost
+-- transactions since the last one.
+--
+-- The time of the last answer is noted here, for every question alike,
+-- and not by the sync for the questions that its conclusion rests on:
+-- the balances, the listings of the addresses and the transactions
+-- fetched. The last answer of all never comes before the last of those,
+-- so the wait is never too short, and a question that a sync asks one
+-- day is covered with nothing to remember. The wait is hardly longer for
+-- it: a sync asks nothing else between those questions and the second
+-- check.
 checkedOnce :: (NetworkRecord net) => HealthAnswers -> net -> Store n -> Store n
 checkedOnce (HealthAnswers cell) net store =
   store
     { storeHealth = health,
       storeHealthAgain = do
-        check <- liftIO firstCheck
-        liftEither check.firstAnswer
-        liftIO $ waitForNews check.answeredAt
+        health
+        liftIO $ waitForNews . (.lastAnswerAt) =<< answers
         storeHealthAgain store,
       storeBestBlock = checked (storeBestBlock store),
       storeBlocksAtHeights = checked . storeBlocksAtHeights store,
@@ -1074,25 +1082,36 @@ checkedOnce (HealthAnswers cell) net store =
       storeBlockTransactions = checked . storeBlockTransactions store,
       storeBalances = checked . storeBalances store,
       storeAddressTxs = \addr count -> checked (storeAddressTxs store addr count),
-      storeTransactions = \txids -> withExceptT (TxsFailed . healthMessage) health >> storeTransactions store txids,
+      storeTransactions = checkedAs TxsFailed . storeTransactions store,
       storeUnspents = checked . storeUnspents store,
       storeRawTransactions = checked . storeRawTransactions store,
-      storePublish = \tx -> withExceptT (PublishFailed . healthMessage) health >> storePublish store tx
+      storePublish = checkedAs PublishFailed . storePublish store
     }
   where
     -- Requests in parallel wait for the first one to ask, so that the
     -- run never asks twice
-    firstCheck :: IO FirstCheck
-    firstCheck = modifyMVar cell $ \answers -> case Map.lookup net.name answers of
-      Just check -> return (answers, check)
+    answers :: IO StoreAnswers
+    answers = modifyMVar cell $ \stores -> case Map.lookup net.name stores of
+      Just known -> return (stores, known)
       Nothing -> do
         answer <- runExceptT (storeHealth store)
-        check <- FirstCheck answer <$> getMonotonicTimeNSec
-        return (Map.insert net.name check answers, check)
+        known <- StoreAnswers answer <$> getMonotonicTimeNSec
+        return (Map.insert net.name known stores, known)
     health :: ExceptT HealthFailure IO ()
-    health = ExceptT ((.firstAnswer) <$> firstCheck)
+    health = ExceptT ((.firstHealth) <$> answers)
     checked :: ExceptT String IO a -> ExceptT String IO a
-    checked question = withExceptT healthMessage health >> question
+    checked = checkedAs id
+    -- A question, asked once the store has passed its health check, whose
+    -- failure is given in the form of the failures of the question
+    checkedAs :: (String -> e) -> ExceptT e IO a -> ExceptT e IO a
+    checkedAs failure question =
+      withExceptT (failure . healthMessage) health >> question <* liftIO noteAnswer
+    -- The time is read with the answers held, so that of two answers that
+    -- come together the later time stays
+    noteAnswer :: IO ()
+    noteAnswer = modifyMVar_ cell $ \stores -> do
+      now <- getMonotonicTimeNSec
+      return $ Map.adjust (\known -> known {lastAnswerAt = now}) net.name stores
 
 -- | How old a store's word that its mempool lacks nothing can be, in
 -- microseconds: one second.
@@ -1104,36 +1123,42 @@ checkedOnce (HealthAnswers cell) net store =
 -- after a reorganisation of the chain, or after the shared mempool
 -- started again, a store may report that it lacks nothing while it lacks
 -- transactions. Its documentation tells a client that must not miss a
--- transaction to ask for its health again a second or more later.
+-- transaction to ask for its health before it reads the mempool, and
+-- again a second or more after.
 --
 -- hw must not miss one where a sync takes a transaction of the wallet
 -- that the store no longer returns for gone from the network: there a
 -- transaction that is only missing for a moment is marked dead, and the
 -- coins it spends show as unspent again, until the next sync. So a sync
 -- that is about to do this asks again ('storeHealthAgain'), no sooner
--- than this after the first check. Every other reading of a store goes
--- by the first check alone: a transaction that such a reading misses is
--- one the wallet does not have yet, which the next sync brings.
+-- than this after the last answer of the store. Counted from the first
+-- check, the time would not do: a long sync may find the store well, read
+-- a mempool that a reorganisation cut short some seconds later, and get
+-- its second report at once, from a view older than that reorganisation.
+-- Counted from the last answer, the view is no older than what the sync
+-- read. Every other reading of a store goes by the first check alone: a
+-- transaction that such a reading misses is one the wallet does not have
+-- yet, which the next sync brings.
 healthNewsAge :: Int
 healthNewsAge = 1000000
 
 -- | How long hw still waits before it asks a store for its health a
 -- second time, in microseconds, given the nanoseconds since it had the
--- first answer: the rest of 'healthNewsAge', and nothing once that time
--- has passed. Most syncs that ask come within the second, and wait for
--- most of it. A command that asked for a mnemonic in between waits for
--- nothing.
+-- last answer of the store: the rest of 'healthNewsAge', and nothing once
+-- that time has passed. A sync that asks has just read the store, and
+-- waits for about the whole second: only what it wrote to the database
+-- since that answer is taken off.
 newsWait :: Word64 -> Int
-newsWait sinceFirst = max 0 (healthNewsAge - fromIntegral (sinceFirst `div` 1000))
+newsWait sinceLast = max 0 (healthNewsAge - fromIntegral (sinceLast `div` 1000))
 
 -- | Wait until a report of the health of a store asked for now is made
--- 'healthNewsAge' or more after the first one, which hw had at the time
--- given (the type t'FirstCheck'). The one place where a second health
+-- 'healthNewsAge' or more after the last answer of the store, which hw had
+-- at the time given ('lastAnswerAt'). The one place where a second health
 -- check waits.
 waitForNews :: Word64 -> IO ()
-waitForNews firstAt = do
+waitForNews lastAt = do
   now <- getMonotonicTimeNSec
-  threadDelay (newsWait (now - firstAt))
+  threadDelay (newsWait (now - lastAt))
 
 -- | The store of a network without a server: every question fails, with
 -- the command that sets a server ('noServer'). Its health check says that

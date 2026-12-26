@@ -673,12 +673,14 @@ accountPlaceName naming place acc =
 -- other pending transactions ('resumeDropped', 'syncPending').
 --
 -- Before it does either, the sync asks the health of the store a second
--- time ('asksHealthAgain'). A store may say that its mempool lacks
--- nothing up to a second after it began to lack transactions, and a
--- transaction that is missing for that moment must not be taken for one
--- that left the network. A store that fails this check has failed the
--- sync of the pool, which is undone as for any other failure of the
--- store ('syncEach'): the pool stays as the last sync left it.
+-- time ('asksHealthAgain'), a second or more after the last answer it had
+-- from it ('Haskoin.Wallet.Store.checkedOnce'). A store may say that its
+-- mempool lacks nothing up to a second after it began to lack
+-- transactions, and a transaction that is missing for that moment must
+-- not be taken for one that left the network. A store that fails this
+-- check has failed the sync of the pool, which is undone as for any other
+-- failure of the store ('syncEach'): the pool stays as the last sync left
+-- it.
 --
 -- The sync first sets the chain of the store against the two blocks the
 -- pool keeps of its last sync ('seenChain'). A store whose chain does not
@@ -1184,7 +1186,9 @@ deadTransactions everything live fetched alive listed = nubOrd $ gone <> vanishe
 -- left the network. A store whose mempool is short for a moment is silent
 -- about transactions that are still there, and it may have said that it
 -- lacked nothing up to a second after it began to lack some
--- ('healthNewsAge'). A sync that finds nothing gone concludes nothing
+-- ('healthNewsAge'). So the second check comes a second or more after
+-- the last answer that this list was made from, and such a sync takes
+-- about a second more. A sync that finds nothing gone concludes nothing
 -- from a silence. It asks once, as every command does, and takes no more
 -- time: a transaction that a short mempool hides from it is new to the
 -- wallet, and the next sync brings it.

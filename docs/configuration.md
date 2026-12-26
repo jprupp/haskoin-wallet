@@ -612,11 +612,13 @@ and the coins that the payment spends as unspent again, until the next
 
 So `sync` asks the server for its health a second time before it marks a
 transaction as dead, or makes a payment of the wallet pending again. It asks
-one second or more after the first time: if less than a second has passed, it
-waits for the rest of it. When the second answer says that the server is
-still loading its unconfirmed transactions, or that it is not healthy, `sync`
-skips the network with the same message as above. It keeps nothing of what
-it read there, so the wallet stays as it was: run `sync` again later. The
+one second or more after the last answer that it read from the server, so
+that the server has had the time to notice what was missing when `sync` read
+it. Such a `sync` takes about one second more for each portfolio that has a
+transaction gone. When the second answer says that the server is still
+loading its unconfirmed transactions, or that it is not healthy, `sync` skips
+the network with the same message as above. It keeps nothing of what it read
+there for that portfolio, which stays as it was: run `sync` again later. The
 sync that follows a payment and the syncs of `recover` do the same.
 
 A `sync` that finds no transaction gone asks once, and does not wait. Every

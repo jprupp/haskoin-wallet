@@ -82,6 +82,7 @@ module Haskoin.Wallet.HwTestUtils
     withChainFailingOn,
     withChainSaying,
     HealthChecks (..),
+    sinceLastAnswer,
     failingAfterHealth,
     withChainMinedAgo,
     withLyingChain,
@@ -1363,20 +1364,37 @@ failingAfterHealth failing app req respond
   | otherwise = app req respond
 
 -- | The health checks of the store of 'withChainSaying', which a test
--- scripts and reads
+-- scripts and reads, with the times of its other answers
 data HealthChecks = HealthChecks
   { -- | Give the reports that the store answers its next health checks
     -- with, one for each check in turn, each made for the network that is
     -- asked about: a report of 'Haskoin.Wallet.TestUtils.storeReport',
     -- without its network. The checks after them get the report of a
-    -- store that is well. The checks that came before are forgotten.
+    -- store that is well. The checks and the answers that came before
+    -- are forgotten.
     reportNext :: [Text -> Store.Health] -> IO (),
     -- | When each health check came since the reports were last given,
     -- the first one first, in nanoseconds on the clock that never goes
     -- back ('getMonotonicTimeNSec'), which is the clock of hw too: how
     -- many times a command asked, and how long it waited between two
-    checksAt :: IO [Word64]
+    checksAt :: IO [Word64],
+    -- | When the store answered each question that is no health check
+    -- since the reports were last given, on the same clock. Each time is
+    -- noted before the answer is sent, so hw has the answer later than
+    -- that: an hw that waits for some time after an answer asks its next
+    -- question that much after the time noted, or later.
+    answersAt :: IO [Word64]
   }
+
+-- | How long before each health check but the first the store gave the
+-- last of its answers that came before it, in nanoseconds: what an hw
+-- that asks a second time leaves between its last reading of the store
+-- and that check. A check with no answer before it has no such time.
+sinceLastAnswer :: HealthChecks -> IO [Word64]
+sinceLastAnswer checks = do
+  checked <- drop 1 <$> checksAt checks
+  answered <- answersAt checks
+  return [check - maximum before | check <- checked, let before = filter (< check) answered, not (null before)]
 
 -- | 'withChain', with a store whose health reports the test gives, and
 -- whose health checks it reads (the type t'HealthChecks'). A store may say
@@ -1388,11 +1406,27 @@ withChainSaying :: Chain -> (FilePath -> IORef Chain -> HealthChecks -> IO a) ->
 withChainSaying chain test = do
   ref <- newIORef chain
   script <- newIORef ([], [])
+  answered <- newIORef []
   bestTime <- subtract 180 . floor <$> getPOSIXTime
-  testWithApplication (return (sayingHealth script (storeApp (chainStore ref bestTime)))) $ \port ->
+  testWithApplication (return (notingAnswers answered (sayingHealth script (storeApp (chainStore ref bestTime))))) $ \port ->
     withHome $ \home -> do
       useStore home ("http://127.0.0.1:" <> show port <> "/")
-      test home ref (HealthChecks (\reports -> writeIORef script (reports, [])) (snd <$> readIORef script))
+      test home ref $
+        HealthChecks
+          { reportNext = \reports -> writeIORef script (reports, []) >> writeIORef answered [],
+            checksAt = snd <$> readIORef script,
+            answersAt = readIORef answered
+          }
+
+-- | The server, noting when it answers each question that is no health
+-- check, just before it sends the answer
+notingAnswers :: IORef [Word64] -> Application -> Application
+notingAnswers answered app req respond
+  | drop 1 (pathInfo req) == ["health"] = app req respond
+  | otherwise = app req $ \response -> do
+      now <- getMonotonicTimeNSec
+      atomicModifyIORef' answered $ \times -> (times <> [now], ())
+      respond response
 
 -- | The server, answering each health check with the next report of the
 -- list, and as it does without one once the list is used up, and noting
