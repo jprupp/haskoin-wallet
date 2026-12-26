@@ -168,6 +168,7 @@ module Haskoin.Wallet.Workflow.TestUtils
     manyCoins,
     coinsAtManyAddresses,
     paymentSpent,
+    chainSpending,
     spentChain,
     paymentToPortfolio1,
     paidToPortfolio1Chain,
@@ -1183,6 +1184,13 @@ paymentSpent = spendingTx [(txHash payment, 0)] [(otherAddr 0, 40000), (internal
 -- block below its best
 spentChain :: Chain
 spentChain = Chain 800002 [(payment, Just 800000), (paymentSpent, Just 800001)]
+
+-- | The paid chain with a transaction of the wallet in block 800001 that
+-- spends the coin of 'payment', 50000 satoshis at /0/0, and pays the
+-- outputs given, in their order. What they leave of the 50000 is the fee.
+-- 'spentChain' is such a chain.
+chainSpending :: [(Address 'Btc, Natural)] -> Chain
+chainSpending outputs = Chain 800002 [(payment, Just 800000), (spendingTx [(txHash payment, 0)] outputs, Just 800001)]
 
 -- | The same payment of portfolio0, with its 40000 going to the first
 -- receiving address of portfolio1 of the same wallet,

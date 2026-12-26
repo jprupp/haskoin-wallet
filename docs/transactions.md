@@ -182,6 +182,31 @@ change as one more address. A transaction that moves everything to one
 address has no change: that address is under `To`, also when it is a change
 address.
 
+**With `--json`,** each address under `myoutputs` has a `change` field, which
+says what the screen says. It is `true` for the address that the screen lists
+under `Change`, and `false` for every other address of the portfolio. One
+address at most is `true`. A payment received has `false` for each of its
+addresses, a change address too, because its change is the payer's. A program
+that reads the JSON needs no rule of its own to find the change.
+
+The field is the view of the portfolio that the answer is for. In a payment
+from `portfolio0` to `portfolio1`, the change is `true` in the view of
+`portfolio0`. In the view of `portfolio1`, that address is of another
+portfolio: it is under `otheroutputs`, which has no such field. Every answer
+that holds a transaction has the field: `txs`, `pendingtxs`, `show`, and the
+answers of the commands that prepare, sign, import, label or send a
+transaction.
+
+Two other fields have a similar name and say another thing:
+
+- `changeinfee`, of a transaction, is an amount and names no address: the
+  change that was too small for an output, and that the fee took in. It is
+  `null` when `hw` does not know the fee rate that the transaction was built
+  for, as for a transaction of the history.
+- `change`, of a coin in the answer of [`coins`](coins.md#hw-coins), says that
+  the address of the coin is a change address, whatever the transaction that
+  paid it.
+
 The line below an address of the wallet gives the label and the tags of that
 address. For a change address, it says `change address` instead. An address of
 the [address book](address-book.md) is underlined, and the line below it

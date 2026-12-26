@@ -66,6 +66,10 @@ of hw. The header of `Network.hs` says why. The bytes of a row: `database.md`.
   10^19 has an exponent, which bytewise alone would not write. `UtilSpec` pins it.
 - A line of BIP 329 keeps the order of its fields (`Json.pairs`,
   `WalletFile/Bip329.hs`): build no `object` there, which sorts them.
+- A transaction of an answer is written by `txInfoPairs` (`Database/TxInfo.hs`)
+  alone, and its row by `summaryPairs` (`Tx/Summary.hs`). A key that a view
+  adds to an address of `myoutputs`, as `change` (`changePairs`), goes through
+  `summaryPairsWith`, never into the row. Tests: `ownOutputsIn` (`TestUtils.hs`).
 
 ## Tests
 

@@ -250,13 +250,16 @@ paysPortfolio = any ((> 0) . myOutputsValue)
 {- JSON -}
 
 instance Json.ToJSON MyOutputs where
-  toJSON (MyOutputs v p l) =
-    object
-      [ "value" .= v,
-        "path" .= pathInAccount p,
-        "type" .= pathKind p,
-        "label" .= l
-      ]
+  toJSON = object . myOutputsPairs
+
+-- | The keys of an address of the portfolio that a transaction pays
+myOutputsPairs :: MyOutputs -> [Pair]
+myOutputsPairs (MyOutputs v p l) =
+  [ "value" .= v,
+    "path" .= pathInAccount p,
+    "type" .= pathKind p,
+    "label" .= l
+  ]
 
 instance Json.FromJSON MyOutputs where
   parseJSON =
@@ -291,18 +294,28 @@ instance (HwNetwork n) => Json.ToJSON (TxSummary n) where
 instance (HwNetwork n) => Json.FromJSON (TxSummary n) where
   parseJSON = withObject "TxSummary" summaryParser
 
--- | The fields of a summary in JSON, which
--- 'Haskoin.Wallet.Database.TxInfo.txInfoPairs' writes among those of
--- the transaction. \"myoutputs\" and \"otheroutputs\" give one
--- amount for an address, its total. \"repeatedoutputs\" gives what each
--- output pays, in the order of the transaction, for an address that
--- several outputs pay: a script that reads the first two keys alone finds
--- what it found before.
+-- | The fields of a summary in JSON, as a row of the database keeps them
+-- ('Haskoin.Wallet.Database.TxInfo.repsertSummary'). \"myoutputs\" and
+-- \"otheroutputs\" give one amount for an address, its total.
+-- \"repeatedoutputs\" gives what each output pays, in the order of the
+-- transaction, for an address that several outputs pay: a script that
+-- reads the first two keys alone finds what it found before.
 summaryPairs :: (HwNetwork n) => TxSummary n -> [Pair]
-summaryPairs s =
+summaryPairs = summaryPairsWith (const [])
+
+-- | The fields of a summary in JSON, with more keys for each address of
+-- \"myoutputs\": those the function gives for the address.
+--
+-- An answer writes a summary this way
+-- ('Haskoin.Wallet.Database.TxInfo.txInfoPairs'), to say of each output
+-- to the portfolio what follows from the summary and is no part of it,
+-- as whether it is the change. The row of the database has the summary
+-- alone ('summaryPairs'): its bytes do not move when a view says more.
+summaryPairsWith :: (HwNetwork n) => (Address n -> [Pair]) -> TxSummary n -> [Pair]
+summaryPairsWith moreOf s =
   [ "type" .= summaryType s,
     "amount" .= summaryAmount s,
-    "myoutputs" .= mapAddrText (summaryMyOutputs s),
+    "myoutputs" .= mapAddrText (Map.mapWithKey ownOutput (summaryMyOutputs s)),
     "otheroutputs" .= mapAddrText (summaryOtherOutputs s),
     "repeatedoutputs" .= mapAddrText (summaryRepeatedOutputs s),
     "nonstdoutputs" .= summaryNonStdOutputs s,
@@ -317,9 +330,14 @@ summaryPairs s =
     "feebyte" .= summaryFeeRate s,
     "changeinfee" .= summaryChangeInFee s
   ]
+  where
+    ownOutput addr paid = object (myOutputsPairs paid <> moreOf addr)
 
 -- | A summary read from the fields 'summaryPairs' writes. One without
--- \"repeatedoutputs\" has no address that several outputs pay.
+-- \"repeatedoutputs\" has no address that several outputs pay. A key
+-- that an answer added to an address of \"myoutputs\"
+-- ('summaryPairsWith') is left aside: it follows from the summary, and
+-- the summary read writes it again.
 summaryParser :: (HwNetwork n) => Json.Object -> Parser (TxSummary n)
 summaryParser o =
   TxSummary

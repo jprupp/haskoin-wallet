@@ -810,7 +810,9 @@ Or export it, to sign it on an offline computer:
   address received in all.
 - **With `--json`,** `myoutputs` and `otheroutputs` give one amount for an
   address, its total. `repeatedoutputs` gives what each output pays, for an
-  address that several outputs pay, in the order of the transaction.
+  address that several outputs pay, in the order of the transaction. Such an
+  address of the portfolio is never the change: its
+  [`change` field](transactions.md#hw-txs) is `false`.
 
 **An address by its path.** `--spend-from` and `--change-back` take the path
 of an address of the active portfolio in place of the address. Write the path

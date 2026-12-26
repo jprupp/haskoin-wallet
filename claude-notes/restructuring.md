@@ -51,10 +51,14 @@ were made.
 
 ## Moving a helper to a lower module
 
-- A module with no export list (`Database/TxInfo.hs`, `Util.hs`) gives the
+- A module with no export list (`Tx/Summary.hs`, `Util.hs`) gives the
   name to every module that imports it whole. Search the name with `grep -rw`
   first: `contactAt` is also a query of `Database/Contact.hs`. A new module
   with an export list keeps such a name to itself, as `Tx/Addresses.hs` does.
+- A module that exports a lower part again needs its whole export list, as
+  `Database/TxInfo.hs` has for `Tx/Summary.hs`: `module M (module M, module
+  Part)` builds, and `haskell-dev docs` then fails with "Could not find
+  documentation for exported module: M".
 - The layers to keep: no module of `Report/` reaches a module of `Cli/`, and
   `Export/` reaches `Cli/Response.hs` alone. Follow the imports to check it.
 

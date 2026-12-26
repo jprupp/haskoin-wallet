@@ -6,12 +6,12 @@ What `hw` prints for one transaction (first line, fields, `To`, `Change`,
 
 ## Where the view comes from
 
-- One `TxSummary` (`Database/TxInfo.hs`) says what a transaction does to one
+- One `TxSummary` (`Tx/Summary.hs`) says what a transaction does to one
   portfolio. Every view is drawn from it, so a view is from the side of the
-  portfolio. `--json` prints the whole summary, the plain view a part of it.
+  portfolio. `--json` prints the whole summary (`claude-notes/networks.md`).
 - The type: `txType (paysPortfolio myOutputs) amount fee` (0 pays nothing),
   but `summarize` (`Tx/Signing.hs`) gives `TxExternal` with no input and no
-  output of the portfolio. `typeWord` in `Database/TxInfo.hs` has each word.
+  output of the portfolio. `typeWord` in `Tx/Summary.hs` has each word.
 - The journal names a transaction by a rule of its own (`fallbackPayee` in
   `Export/Journal.hs`), which the statements share: keep it in step.
 - In `Cli/PrettyPrinter/Transaction.hs`: `verboseTxDoc` is the whole view, `headlineDoc`

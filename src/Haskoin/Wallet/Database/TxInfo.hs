@@ -87,6 +87,7 @@ module Haskoin.Wallet.Database.TxInfo
 
     -- * JSON
     txInfoPairs,
+    changePairs,
     statusPairs,
     statusParser,
 
@@ -232,6 +233,7 @@ import Haskoin.Wallet.Keys (PoolPath (..))
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
 import Haskoin.Wallet.ShortId (ShortId, shortIdRange)
 import Haskoin.Wallet.Tags (ShownTag (..), Tag, plainTag)
+import Haskoin.Wallet.Tx.Change (changeOf)
 import Haskoin.Wallet.Tx.Size (storeTxSize)
 import Haskoin.Wallet.Tx.Summary
 import Haskoin.Wallet.Util
@@ -849,10 +851,13 @@ instance (HwNetwork n) => Json.FromJSON (ListedTx n) where
 -- The pending transactions of the wallet that hold a coin the
 -- transaction spends are under "rivals" (the type t'Rival'): none but
 -- for a transaction read from a file.
+--
+-- Each address of "myoutputs" says under "change" whether it takes the
+-- change of the transaction ('changePairs').
 txInfoPairs :: forall n. (HwNetwork n) => TxInfo n -> [Pair]
 txInfoPairs (TxInfo summary status label inputs elsewhere tags contacts pastGap rivals) =
   ["network" .= (network @n).name, "types" .= summaryKinds summary]
-    <> summaryPairs summary
+    <> summaryPairsWith (changePairs summary) summary
     <> statusPairs status
     <> [ "label" .= label,
          "inputlabels" .= txidLabelsJson inputs,
@@ -864,6 +869,33 @@ txInfoPairs (TxInfo summary status label inputs elsewhere tags contacts pastGap 
          "pastgap" .= pastGap,
          "rivals" .= rivals
        ]
+
+-- | Whether an address of the portfolio that the transaction pays takes
+-- its change: the key "change" of that address in the JSON of an answer.
+--
+-- A program that draws a transaction from its JSON, as the desktop app
+-- does, lists the change apart from the addresses paid, as the screen
+-- does. It cannot tell which output is the change: the rule reads the
+-- chain of an address, the addresses spent from and the outputs that
+-- repeat, and a copy of it in another program would drift from this
+-- one. So the answer says it, by the rule of every view ('changeOf'):
+-- true for the one address a view lists under Change, false for every
+-- other address of the portfolio. A payment the portfolio receives has
+-- no change of its own, and every address of it says false.
+--
+-- The answer is that of the portfolio of the view. In a payment from one
+-- portfolio to another, the address the payer says true for is an
+-- address of others to the receiver, which has no such key there.
+--
+-- It is written with the answer and never kept. A row of the database
+-- has the summary alone ('summaryPairs'), from which it follows.
+--
+-- It is not "changeinfee", an amount: the change that was not worth an
+-- output, which the fee took ('summaryChangeInFee').
+changePairs :: TxSummary n -> Address n -> [Pair]
+changePairs summary = \addr -> ["change" .= (Just addr == change)]
+  where
+    change = fst <$> changeOf summary
 
 -- | The keys of a status. A transaction in preparation is written with the
 -- block, confirmations and dead flag of one that is nowhere yet, and with

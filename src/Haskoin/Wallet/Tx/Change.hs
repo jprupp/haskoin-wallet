@@ -17,7 +17,11 @@
 --
 -- Every view of a transaction follows it ("Haskoin.Wallet.Tx.Addresses"),
 -- and so does bumpfee ("Haskoin.Wallet.Tx.BumpFee"): what a view lists
--- as the change is what a replacement takes its higher fee from.
+-- as the change is what a replacement takes its higher fee from. The
+-- JSON of an answer states it for each address of the portfolio that a
+-- transaction pays ('Haskoin.Wallet.Database.TxInfo.changePairs'), so
+-- that a program that reads the JSON lists the change as the screen
+-- does, and keeps no copy of the rule.
 --
 -- The rule reads what the transaction does, and not what the user meant.
 -- Three payments read differently from what was typed:

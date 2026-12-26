@@ -36,6 +36,10 @@ go to stderr.
 - The `"type"` of a transaction is `"incoming"`, `"outgoing"`, `"internal"`
   or `"external"`: the words of the screen and of the spreadsheet, in lower
   case.
+- The change of a transaction is the address under `"myoutputs"` whose
+  `"change"` is `true`, the one that the screen lists under `Change`. Every
+  other address of the portfolio there has `false`: see
+  [`txs`](transactions.md#hw-txs).
 - Every key is in lower case, without a separator. A secret is under
   `"secret"` and nowhere else: the mnemonic or the shares that `newportfolio`
   made, and the master private key that `--show-master-key` asked for.

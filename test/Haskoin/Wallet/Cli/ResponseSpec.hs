@@ -7,6 +7,7 @@
 module Haskoin.Wallet.Cli.ResponseSpec (spec) where
 
 import Data.Bytewise.Json (object, toJSON, (.=))
+import Data.Maybe (isJust)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import Haskoin (bch, btc, btcTest4)
@@ -16,16 +17,30 @@ import Haskoin.Wallet.Cli.Response (Response (..), responseFailed)
 import Haskoin.Wallet.Database.Portfolio (ActiveAfter (..), PortfolioRef (..))
 import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Sync (SyncAfter (..))
-import Haskoin.Wallet.TestUtils (fakeTxHash, mainPortfolioRef, quietSync, seenTime, shownPortfolio, shownWallet)
+import Haskoin.Wallet.TestUtils (fakeTxHash, mainPortfolioRef, ownOutputsIn, quietSync, seenTime, shownPortfolio, shownWallet)
 import Haskoin.Wallet.Tx.FeeRates (FeeRates (..))
 import Haskoin.Wallet.Util (encodeJsonPretty)
 import Test.Hspec
+import Test.Hspec.QuickCheck (prop)
+import Test.QuickCheck (forAll)
 import Text.RawString.QQ (r)
 
 spec :: Spec
 spec = do
   -- An answer reads back as it was written
   testIdentity defaultIdentityTests {jsonTests = [JsonBox (arbitraryResponse btc)]}
+
+  -- The desktop app lists the change of a transaction apart by the key
+  -- "change" alone, in the answer of every command. An address without the
+  -- key is one it cannot place.
+  describe "A transaction in an answer, in JSON" $ do
+    prop "says of each address of the portfolio it pays whether it is the change, true or false" $
+      forAll (arbitraryResponse btc) $ \response ->
+        [said | (_, _, said) <- concat (ownOutputsIn (toJSON response))] `shouldSatisfy` all isJust
+
+    prop "says of one address at most that it is the change" $
+      forAll (arbitraryResponse btc) $ \response ->
+        [length [() | (_, _, Just True) <- paid] | paid <- ownOutputsIn (toJSON response)] `shouldSatisfy` all (<= 1)
 
   -- The key of the Bitcoin wiki's "Wallet import format" page
   describe "An error in JSON" $

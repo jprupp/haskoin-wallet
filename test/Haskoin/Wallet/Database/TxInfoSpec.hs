@@ -435,7 +435,7 @@ jsonSpec =
               "locktime": 0,
               "version": 1,
               "sequences": [4294967295],
-              "myoutputs": {"17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn": {"value": 9000, "path": "/1/0", "type": "bip44", "label": ""}},
+              "myoutputs": {"17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn": {"value": 9000, "path": "/1/0", "type": "bip44", "label": "", "change": true}},
               "otheroutputs": {"1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU": 40000},
               "repeatedoutputs": {},
               "nonstdoutputs": [],
@@ -511,7 +511,7 @@ jsonSpec =
               "locktime": 0,
               "version": 1,
               "sequences": [4294967295],
-              "myoutputs": {"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj": {"value": 50000, "path": "/0/0", "type": "bip44", "label": ""}},
+              "myoutputs": {"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj": {"value": 50000, "path": "/0/0", "type": "bip44", "label": "", "change": false}},
               "otheroutputs": {},
               "repeatedoutputs": {},
               "nonstdoutputs": [],
@@ -637,6 +637,34 @@ jsonSpec =
       let info = TxInfo paymentSummary (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "Salary" Map.empty Map.empty noTxTags Map.empty [] []
       (KeyMap.lookup "label" <$> (eitherDecode (encode info) :: Either String Object)) `shouldBe` Right (Just "Salary")
       decode (encode info) `shouldBe` Just info
+
+    -- 'internalSummary': /0/0 pays 40000 to /0/1 and 9000 to /1/0, the
+    -- change address
+    it "writes whether each address of the portfolio the transaction pays is its change, under change" $ do
+      let info = TxInfo internalSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty [] []
+      ownOutputsIn (toJSON info)
+        `shouldBe` [ [ ("17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", 9000, Just True),
+                       ("1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", 40000, Just False)
+                     ]
+                   ]
+
+    -- As hw wrote it before an answer said which address is the change
+    it "reads a transaction written without the key change of its addresses" $ do
+      let info = TxInfo internalSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty [] []
+          withoutKey :: Value -> Value
+          withoutKey (Object address) = Object (KeyMap.delete "change" address)
+          withoutKey other = other
+          eachWithoutKey :: Value -> Value
+          eachWithoutKey (Object paid) = Object (KeyMap.map withoutKey paid)
+          eachWithoutKey other = other
+          written = KeyMap.adjust eachWithoutKey "myoutputs" <$> eitherDecode (encode info)
+      (ownOutputsIn . Object <$> written)
+        `shouldBe` Right
+          [ [ ("17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", 9000, Nothing),
+              ("1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", 40000, Nothing)
+            ]
+          ]
+      (decode . encode . Object <$> written) `shouldBe` Right (Just info)
 
     -- As hw wrote it before transactions had labels
     it "reads a transaction written without a label as one without a label" $ do

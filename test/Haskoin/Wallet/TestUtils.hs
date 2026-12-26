@@ -21,6 +21,8 @@ import Control.Monad.Trans.Except (runExceptT)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
 import Data.Bytewise.Json (FromJSON (..), eitherDecodeFileStrict, encode, object, withObject, (.!=), (.:), (.:?), (.=))
+import qualified Data.Bytewise.Json as Json
+import qualified Data.Bytewise.Json.KeyMap as KeyMap
 import Data.Default (def)
 import Data.Either (fromRight)
 import Data.IORef (IORef, modifyIORef, newIORef, readIORef, writeIORef)
@@ -930,6 +932,31 @@ summaryOn = summaryWithAddresses keyHashOn
 -- 'summaryOn'
 infoOn :: TxInfo a -> TxInfo b
 infoOn = infoWithAddresses keyHashOn
+
+{- The change in the JSON of an answer -}
+
+-- | The addresses of the portfolio that each transaction of a JSON value
+-- pays: for each \"myoutputs\" the value holds, in its order, each
+-- address with what it receives in all and what its key \"change\" says,
+-- in the order of the addresses as text. An address without a true or a
+-- false under that key has none.
+--
+-- A transaction is found by its key, wherever the value holds it: under
+-- \"tx\", in the rows of a listing, or the value itself. So the answer of
+-- any command reads the same way, and a new one needs no reader.
+ownOutputsIn :: Json.Value -> [[(Text, Natural, Maybe Bool)]]
+ownOutputsIn = \case
+  Json.Object fields ->
+    [ownOutputs paid | Just (Json.Object paid) <- [KeyMap.lookup "myoutputs" fields]]
+      <> concatMap ownOutputsIn (KeyMap.elems (KeyMap.delete "myoutputs" fields))
+  Json.Array items -> concatMap ownOutputsIn items
+  _ -> []
+  where
+    ownOutputs paid = [(addr, received output, saidOfChange output) | (addr, Json.Object output) <- KeyMap.toAscList paid]
+    received output = either (error . ("ownOutputsIn: " <>)) id (Json.parseEither (.: "value") output)
+    saidOfChange output = case KeyMap.lookup "change" output of
+      Just (Json.Bool said) -> Just said
+      _ -> Nothing
 
 {- Test vector files -}
 

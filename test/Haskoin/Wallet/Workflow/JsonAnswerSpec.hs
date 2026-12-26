@@ -29,7 +29,8 @@ spec =
   describe "The whole text of an answer with --json" $ do
     -- The first transaction is 85 bytes and the second 119, and each pays
     -- 1000: 1000 / 85 = 11.76 and 1000 / 119 = 8.40, each cut to one
-    -- decimal
+    -- decimal. The 9000 at /1/0 are the change of the payment made, and
+    -- the payment received has none.
     it "is this for txs, with a payment received and a payment made" $
       ["txs", "--json"] `answers` txsText
 
@@ -104,6 +105,7 @@ txsText =
           },
           "myoutputs": {
             "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn": {
+              "change": true,
               "label": "",
               "path": "/1/0",
               "type": "bip44",
@@ -157,6 +159,7 @@ txsText =
           "myinputs": {},
           "myoutputs": {
             "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj": {
+              "change": false,
               "label": "",
               "path": "/0/0",
               "type": "bip44",
