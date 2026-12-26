@@ -68,6 +68,14 @@
 -- sort out of order. The milliseconds let two commands in one second
 -- write two copies.
 --
+-- Two commands may still end in one millisecond. In practice only a
+-- script or a test runs them that fast. A copy never replaces a file, so
+-- the second copy takes the next millisecond that no copy of its kind has
+-- ('freeStamp'). The time in a name is then a few milliseconds late. It
+-- is there to sort the copies and to tell the user when each was made,
+-- and it still does both. A longer name, with a counter or with
+-- microseconds, would make every name harder to read for this rare case.
+--
 -- The three directories name their files alike. A copy of the database
 -- has the same name in migration-backups, auto-backups and user-backups,
 -- and so does a copy of the labels. So the user who has learnt one name
@@ -174,6 +182,7 @@ module Haskoin.Wallet.Database.Backup
     databaseCopyStamp,
     labelCopyName,
     labelCopyStamp,
+    freeStamp,
 
     -- * The copies hw makes by itself
     autoBackupDirectory,
@@ -205,6 +214,7 @@ module Haskoin.Wallet.Database.Backup
   )
 where
 
+import Control.Applicative ((<|>))
 import Control.Exception (bracket, try)
 import Control.Monad (forM, forM_, guard, void, when)
 import Control.Monad.Except (ExceptT (..), liftEither, runExceptT, throwError)
@@ -213,13 +223,14 @@ import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Bytewise.Json (Object, Pair, Parser, object, withObject, (.:), (.=))
 import Data.Char (isDigit)
+import Data.Either (fromRight)
 import Data.List (sortOn, stripPrefix)
 import qualified Data.List.NonEmpty as NonEmpty
-import Data.Maybe (isJust, listToMaybe)
+import Data.Maybe (isJust, listToMaybe, mapMaybe)
 import Data.Ord (Down (..))
 import qualified Data.Set as Set
 import Data.String.Conversions (cs)
-import Data.Time (Day, TimeOfDay (..), UTCTime (..), defaultTimeLocale, formatTime, parseTimeM, timeToTimeOfDay, toGregorian)
+import Data.Time (Day, TimeOfDay (..), UTCTime (..), addUTCTime, defaultTimeLocale, formatTime, parseTimeM, timeToTimeOfDay, toGregorian)
 import Data.Time.Calendar.WeekDate (toWeekDate)
 import Database.Persist.Sql (PersistValue (PersistText))
 import qualified Database.Sqlite as Sqlite
@@ -386,6 +397,32 @@ labelCopyStamp database name = do
   guard (labelCopyName database stamp == name)
   return stamp
 
+-- | The stamp for a new copy in a directory that holds files of the names
+-- given: the stamp itself, or, when a copy has its millisecond already,
+-- the same stamp at the next millisecond that none has. The function
+-- given reads the time of a copy from the name of a file, and gives
+-- nothing for any other name.
+--
+-- A millisecond is taken whatever the counts in the name that has it. Two
+-- names of one time and of other counts would be two files, but they
+-- would sort by their counts, and not in the order the copies were made.
+freeStamp :: (FilePath -> Maybe UTCTime) -> [FilePath] -> CopyStamp -> CopyStamp
+freeStamp timeOf names stamp = stamp {stampTime = until isFree (addUTCTime 0.001) (stampTime stamp)}
+  where
+    -- The time of the clock is finer than a millisecond, so the times
+    -- are compared as the names write them
+    isFree time = stampText time `Set.notMember` taken
+    taken = Set.fromList (map stampText (mapMaybe timeOf names))
+
+-- | The stamp for a new copy in a directory, as 'freeStamp' chooses it
+-- from the files there now. The caller holds the database, so no other hw
+-- writes a copy in between. A directory that cannot be read leaves the
+-- stamp as it is: the write that follows tells what is wrong, or succeeds.
+freeStampIn :: FilePath -> (FilePath -> Maybe UTCTime) -> CopyStamp -> IO CopyStamp
+freeStampIn directory timeOf stamp = do
+  names <- fromRight [] <$> systemReason (listDirectory directory)
+  return (freeStamp timeOf names stamp)
+
 {- The copies hw makes by itself -}
 
 -- | Where hw puts the copies it makes by itself of a database and of its
@@ -397,18 +434,21 @@ autoBackupDirectory database = takeDirectory database </> "auto-backups"
 
 -- | Copy the database, at the format version given and as the stamp
 -- describes it, into the auto-backups directory, and keep those of its
--- copies there that the retention given first keeps. The caller reads
--- the counts of the stamp in the transaction it holds while the copy is
--- made, so that no other command changes them in between. The answer is
--- the copy, or why it could not be made, or why an older copy could not
--- be removed.
+-- copies there that the retention given first keeps. The copy takes the
+-- next free millisecond when that of the stamp is taken ('freeStamp').
+-- The caller reads the counts of the stamp in the transaction it holds
+-- while the copy is made, so that no other command changes them in
+-- between. The answer is the copy, or why it could not be made, or why an
+-- older copy could not be removed.
 rollDatabaseCopy :: Retention -> FilePath -> Int -> CopyStamp -> IO (Either String FilePath)
 rollDatabaseCopy retention database version stamp = runExceptT $ do
   let directory = autoBackupDirectory database
-      copy = directory </> databaseCopyName database version stamp
+      timeOf = databaseCopyTime database
   makePrivateDirectory directory
+  free <- liftIO (freeStampIn directory timeOf stamp)
+  let copy = directory </> databaseCopyName database version free
   liftEither =<< liftIO (copyDatabase database copy)
-  rotate retention directory (databaseCopyTime database) copy
+  rotate retention directory timeOf copy
   return copy
 
 -- | The time the name of a file gives, when it is the name of a copy of
@@ -426,7 +466,8 @@ labelCopyTime database = fmap stampTime . labelCopyStamp database
 -- retention given first keeps. The answer is the copy written, or Nothing
 -- when the newest copy holds the same labels already, which writes
 -- nothing: that copy would push out an older one that differs, for
--- nothing. A copy that cannot be made is a message, and so is an older
+-- nothing. The copy takes the next free millisecond when that of the
+-- stamp is taken ('freeStamp'). A copy that cannot be made is a message, and so is an older
 -- copy that cannot be removed.
 rollLabelCopy :: Retention -> FilePath -> CopyStamp -> ByteString -> IO (Either String (Maybe FilePath))
 rollLabelCopy retention database stamp labels =
@@ -438,7 +479,6 @@ rollLabelCopy retention database stamp labels =
 placeLabelCopy :: Retention -> FilePath -> CopyStamp -> ByteString -> ExceptT String IO (Either FilePath FilePath)
 placeLabelCopy retention database stamp labels = do
   let directory = autoBackupDirectory database
-      copy = directory </> labelCopyName database stamp
       timeOf = labelCopyTime database
   makePrivateDirectory directory
   (before, _) <- ExceptT (rollingFiles directory timeOf)
@@ -447,6 +487,8 @@ placeLabelCopy retention database stamp labels = do
   case newest of
     Just file | held == Just (Right labels) -> return (Left file)
     _ -> do
+      free <- liftIO (freeStampIn directory timeOf stamp)
+      let copy = directory </> labelCopyName database free
       liftEither =<< liftIO (writeFileBytes copy labels)
       rotate retention directory timeOf copy
       return (Right copy)
@@ -640,16 +682,20 @@ userBackupDirectory database = takeDirectory database </> "user-backups"
 -- beside it, as exportwallet writes them. The two files take the names
 -- of the copies in the auto-backups directory, 'databaseCopyName' and
 -- 'labelCopyName', so that a name means the same in both directories.
--- They share the stamp, which pairs them. The answer is the two files,
+-- They share the stamp, which pairs them. So when either kind of copy has
+-- its millisecond already, both take the next one that is free for the
+-- two ('freeStamp'). The answer is the two files,
 -- or why one could not be written. The caller reads the stamp and the
 -- labels in the transaction it holds while the copy is made, so that the
 -- three agree.
 userBackup :: FilePath -> Int -> CopyStamp -> ByteString -> IO (Either String (FilePath, FilePath))
 userBackup database version stamp labels = runExceptT $ do
   let directory = userBackupDirectory database
-      copy = directory </> databaseCopyName database version stamp
-      labelsFile = directory </> labelCopyName database stamp
+      timeOf name = databaseCopyTime database name <|> labelCopyTime database name
   makePrivateDirectory directory
+  free <- liftIO (freeStampIn directory timeOf stamp)
+  let copy = directory </> databaseCopyName database version free
+      labelsFile = directory </> labelCopyName database free
   liftEither =<< liftIO (copyDatabase database copy)
   liftEither =<< liftIO (writeFileBytes labelsFile labels)
   return (copy, labelsFile)

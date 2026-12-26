@@ -27,7 +27,7 @@ import Database.Persist.Sql (PersistValue (..), transactionSave)
 import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Commands (cmdBackup, cmdExportWallet)
 import Haskoin.Wallet.Database
-import Haskoin.Wallet.Database.Backup (BackupsShown (..), CopiesShown (..), CopyStamp (..), Retention (..), autoBackupDirectory, autoBackupRetention, backupDatabase, backupsShown, backupsShownPairs, databaseCopyName, databaseCopyStamp, labelCopyName, labelCopyStamp, migrationBackupDirectory, retained, rollBackup, rollDatabaseCopy, rollLabelCopy, userBackup, userBackupDirectory)
+import Haskoin.Wallet.Database.Backup (BackupsShown (..), CopiesShown (..), CopyStamp (..), Retention (..), autoBackupDirectory, autoBackupRetention, backupDatabase, backupsShown, backupsShownPairs, databaseCopyName, databaseCopyStamp, freeStamp, labelCopyName, labelCopyStamp, labelCopyTime, migrationBackupDirectory, retained, rollBackup, rollDatabaseCopy, rollLabelCopy, userBackup, userBackupDirectory)
 import Haskoin.Wallet.FileIO (newFileNextTo)
 import Haskoin.Wallet.TestUtils
 import System.Directory (createDirectory, createDirectoryLink, createFileLink, doesDirectoryExist, getPermissions, listDirectory, setOwnerReadable, setPermissions)
@@ -201,6 +201,21 @@ spec = do
                            "portfolios-version-5-2026-11-15T08-00-00.000Z-wallets-1-portfolios-4.sqlite"
                          ]
 
+    -- Labels alone have the millisecond of the backup, as when the user
+    -- moved the copy of the database away
+    it "keep one time for their two files, the next millisecond that is free for both" $
+      inScratchDirectory $ \dir -> do
+        let database = dir </> "portfolios.sqlite"
+            backups = dir </> "user-backups"
+        newDatabase database
+        createDirectory backups
+        writeFile (backups </> "portfolios-labels-2026-11-14T10-05-33.123Z-wallets-1-portfolios-1.jsonl") "kept\n"
+        userBackup database 5 (CopyStamp copyTime1 1 1) "labels\n"
+          `shouldReturn` Right
+            ( backups </> "portfolios-version-5-2026-11-14T10-05-33.124Z-wallets-1-portfolios-1.sqlite",
+              backups </> "portfolios-labels-2026-11-14T10-05-33.124Z-wallets-1-portfolios-1.jsonl"
+            )
+
   copyNamesSpec
   databaseCopiesSpec
   labelCopiesSpec
@@ -283,6 +298,34 @@ copyNamesSpec =
         beingWritten <- newFileNextTo (dir </> "portfolios-labels-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3.jsonl")
         (databaseCopyStamp database (takeFileName beingCopied), labelCopyStamp database (takeFileName beingWritten))
           `shouldBe` (Nothing, Nothing)
+
+    -- The copies of .123 and .124 are there: .125 is the next free one
+    it "has the next millisecond that no copy has, when a copy has its own already" $
+      nameBeside
+        [ "portfolios-labels-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3.jsonl",
+          "portfolios-labels-2026-11-14T10-05-33.124Z-wallets-2-portfolios-3.jsonl"
+        ]
+        `shouldBe` "portfolios-labels-2026-11-14T10-05-33.125Z-wallets-2-portfolios-3.jsonl"
+
+    -- At one time, the copy of 3 portfolios would sort before that of 4,
+    -- which was made first
+    it "has the next millisecond too when the copy that has its own is of other counts" $
+      nameBeside ["portfolios-labels-2026-11-14T10-05-33.123Z-wallets-2-portfolios-4.jsonl"]
+        `shouldBe` "portfolios-labels-2026-11-14T10-05-33.124Z-wallets-2-portfolios-3.jsonl"
+
+    it "keeps its own millisecond beside copies of other times and files that are no copies" $
+      nameBeside
+        [ "portfolios-labels-2026-11-14T10-05-33.122Z-wallets-2-portfolios-3.jsonl",
+          "portfolios-labels-2026-11-14T10-05-33.124Z-wallets-2-portfolios-3.jsonl",
+          "savings-labels-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3.jsonl"
+        ]
+        `shouldBe` "portfolios-labels-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3.jsonl"
+  where
+    -- The name of a copy of the labels made at 10:05:33.123 of 2 wallets
+    -- and 3 portfolios, in a directory that holds files of the names given
+    nameBeside names =
+      let database = "/home/someone/.hw/portfolios.sqlite"
+       in labelCopyName database (freeStamp (labelCopyTime database) names (CopyStamp copyTime1 2 3))
 
 {- The copies of the database hw makes by itself -}
 
@@ -381,6 +424,19 @@ databaseCopiesSpec =
         rollFourCopies (newestAlone 3) database
         length <$> listDirectory (dir </> "auto-backups") `shouldReturn` 6
 
+    it "are both kept when two are made in the same millisecond, and the later one sorts last" $
+      inScratchDirectory $ \dir -> do
+        let database = dir </> "portfolios.sqlite"
+            backups = dir </> "auto-backups"
+        newDatabase database
+        _ <- rollDatabaseCopy (newestAlone 3) database 5 (CopyStamp copyTime1 1 1)
+        rollDatabaseCopy (newestAlone 3) database 5 (CopyStamp copyTime1 1 1)
+          `shouldReturn` Right (backups </> "portfolios-version-5-2026-11-14T10-05-33.124Z-wallets-1-portfolios-1.sqlite")
+        sort <$> listDirectory backups
+          `shouldReturn` [ "portfolios-version-5-2026-11-14T10-05-33.123Z-wallets-1-portfolios-1.sqlite",
+                           "portfolios-version-5-2026-11-14T10-05-33.124Z-wallets-1-portfolios-1.sqlite"
+                         ]
+
     -- A file stands where the directory would go
     it "say why a copy could not be made" $
       inScratchDirectory $ \dir -> do
@@ -440,6 +496,18 @@ labelCopiesSpec =
         _ <- rollLabelCopy (newestAlone 3) database (CopyStamp copyTime2 1 1) "second\n"
         rollLabelCopy (newestAlone 3) database (CopyStamp copyTime3 1 1) "first\n"
           `shouldReturn` Right (Just (dir </> "auto-backups" </> "portfolios-labels-2026-11-14T10-20-00.000Z-wallets-1-portfolios-1.jsonl"))
+
+    it "are all kept when three are made in the same millisecond, and sort in the order they were made" $
+      inScratchDirectory $ \dir -> do
+        let backups = dir </> "auto-backups"
+        writeLabelCopies (newestAlone 3) (dir </> "portfolios.sqlite") [copyTime1, copyTime1, copyTime1]
+        names <- sort <$> listDirectory backups
+        names
+          `shouldBe` [ "portfolios-labels-2026-11-14T10-05-33.123Z-wallets-1-portfolios-1.jsonl",
+                       "portfolios-labels-2026-11-14T10-05-33.124Z-wallets-1-portfolios-1.jsonl",
+                       "portfolios-labels-2026-11-14T10-05-33.125Z-wallets-1-portfolios-1.jsonl"
+                     ]
+        mapM (readFile . (backups </>)) names `shouldReturn` ["first\n", "second\n", "third\n"]
 
     it "are three at most when three are kept: the fourth removes the oldest" $
       inScratchDirectory $ \dir -> do
