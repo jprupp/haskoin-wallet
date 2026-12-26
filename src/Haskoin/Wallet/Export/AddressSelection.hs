@@ -43,9 +43,9 @@ where
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
-import Haskoin
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef)
 import Haskoin.Wallet.Database.Tag (TagFilter, keepsTagged)
+import Haskoin.Wallet.Network (NetworkRecord)
 import Haskoin.Wallet.Tags (Tag)
 
 -- | Some of the addresses of the wallet, kept by their tags
@@ -65,6 +65,6 @@ data AddressSelection = AddressSelection
   deriving (Eq, Show)
 
 -- | Whether a selection keeps an address a portfolio holds on a network
-keepsAddress :: AddressSelection -> PortfolioRef -> Network -> Text -> Bool
+keepsAddress :: (NetworkRecord net) => AddressSelection -> PortfolioRef -> net -> Text -> Bool
 keepsAddress selection ref net address =
   keepsTagged (addressesFilter selection) (Map.findWithDefault [] (ref, net.name, address) (addressesTagged selection))

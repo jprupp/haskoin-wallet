@@ -5,7 +5,7 @@
 -- can have
 module Haskoin.Wallet.TagsSpec (spec) where
 
-import Data.Aeson (decode, encode)
+import Data.Bytewise.Json (decode, encode)
 import qualified Data.Text as Text
 import Haskoin.Wallet.Tags
 import Test.Hspec

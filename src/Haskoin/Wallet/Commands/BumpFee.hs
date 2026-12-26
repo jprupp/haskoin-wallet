@@ -40,6 +40,7 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.FileIO
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), onNetwork)
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Tx.Building (coinWithPath)
@@ -75,10 +76,9 @@ cmdBumpFee cfg choice opts =
     -- Before anything is asked, not after
     for_ opts.output checkFileToWrite
     bumped <- walletTxHashOf opts.bumped
-    pool <- bumpedPool bumped
-    storeOn <- liftIO $ webStores cfg
-    let net = pool.poolNetwork
-        store = storeOn net
+    On net pool <- bumpedPool bumped
+    stores <- liftIO $ webStores cfg
+    let store = storeOn stores net
         unit = unitOn net choice
     unless (net.chain == Bitcoin) $
       throwError "Bitcoin Cash replaces no transaction: its nodes keep the first one they see"
@@ -106,7 +106,7 @@ cmdBumpFee cfg choice opts =
     -- A wallet behind the chain is asked about with the other questions,
     -- once nothing can refuse the replacement: it is built for a lock time
     -- of 0 meanwhile
-    behind <- behindTheChain net
+    behind <- behindTheChain (AnyNetwork net)
     gen <- liftIO initStdGen
     let (lockTime, buildGen) = lockTimeFor (either (const Nothing) id behind) gen
     -- The network takes no replacement that adds an unconfirmed coin
@@ -136,18 +136,19 @@ cmdBumpFee cfg choice opts =
     -- network hw shows, or among several the one that pays it. Among
     -- several that pay it, or several that hold it when none pays, the
     -- one of the active portfolio, when it is one of them.
+    bumpedPool :: TxHash -> ExceptT String (DB IO) (On Pool)
     bumpedPool bumped = do
       activeM <- lift activePortfolioId
-      holders <- shownAmong cfg ("The transaction " <> hashRefText opts.bumped) (.poolNetwork) =<< transactionPools bumped
-      paying <- filterM (fmap (maybe False (not . Map.null . summaryMyInputs . txInfoSummary)) . (`storedTxInfo` bumped)) holders
+      holders <- shownAmong cfg ("The transaction " <> hashRefText opts.bumped) onNetwork =<< transactionPools bumped
+      paying <- filterM (\(On _ pool) -> maybe False (not . Map.null . summaryMyInputs . txInfoSummary) <$> storedTxInfo pool bumped) holders
       let candidates = if null paying then holders else paying
       case candidates of
         [] -> throwError ("The wallet has no transaction " <> cs (txHashToHex bumped))
         [only] -> return only
         _
-          | [ofActive] <- filter ((== activeM) . Just . (.poolPortfolio)) candidates -> return ofActive
+          | [ofActive] <- [holder | holder@(On _ pool) <- candidates, Just pool.poolPortfolio == activeM] -> return ofActive
           | otherwise -> do
-              places <- mapM poolPlace candidates
+              places <- mapM (\(On _ pool) -> poolPlace pool) candidates
               throwError ("The transaction is in " <> intercalateAnd (placeText <$> places) <> ": switch to the one to use first")
 
 -- | Give the replacement bumpfee prepared the tags of the transactions
@@ -156,12 +157,12 @@ cmdBumpFee cfg choice opts =
 -- network keeps. A replaced transaction on the network is tagged under
 -- its id, and one still pending under its nosigHash. The replacement is
 -- pending, so it takes them under its own nosigHash.
-inheritTags :: Pool -> TxSignData -> ExceptT String (DB IO) ()
+inheritTags :: Pool n -> TxSignData n -> ExceptT String (DB IO) ()
 inheritTags pool tsd = do
   let replacement = nosigHash (txSignDataTx tsd)
   forM_ tsd.txSignDataReplaces $ \replaced -> do
     pendingM <- findPendingTx replaced
-    let taggedUnder = replaced : [nosigHash (txSignDataTx held.pendingTxData) | Just held <- [pendingM]]
+    let taggedUnder = replaced : [nosigHash (txSignDataTx held.pendingTxData) | Just (On _ held) <- [pendingM]]
     lift $ forM_ taggedUnder $ \hash -> copyTxTags pool hash pool replacement
 
 -- | The replacement of the funding the user agrees to, among those built,
@@ -179,7 +180,7 @@ inheritTags pool tsd = do
 -- With --recipients-pay, the one replacement built has all the recipients
 -- pay what the higher fee adds, in equal shares ('fundings'). It is told
 -- as the others are, and taken without a question.
-agreedFunding :: Config -> Pool -> AmountUnit -> Natural -> Bool -> FeePayer -> [(Funding, TxSignData)] -> ExceptT String (DB IO) TxSignData
+agreedFunding :: (HwNetwork n) => Config -> Pool n -> AmountUnit -> Natural -> Bool -> FeePayer -> [(Funding n, TxSignData n)] -> ExceptT String (DB IO) (TxSignData n)
 agreedFunding cfg pool unit feeByte yes payer built =
   case built of
     (ChangePays, tsd) : _ -> return tsd
@@ -204,7 +205,6 @@ agreedFunding cfg pool unit feeByte yes payer built =
       waiting <- unspendableCoins pool 1
       return $ heldBackOf [coin | (coin, _) <- waiting, coin.outpoint `notElem` own, coin.outpoint.hash `notElem` replaced]
     agreedTo asked = if yes then return True else askYes terminal (ScriptOption "--yes") asked
-    net = pool.poolNetwork
     offerCoins [] = return Nothing
     offerCoins ((added, tsd) : _) = do
       views <- poolCoinViews pool [coin.outpoint | (coin, _, _) <- added]
@@ -212,7 +212,7 @@ agreedFunding cfg pool unit feeByte yes payer built =
       -- another one than the active one
       seen <- seenFromPlace =<< poolPlace pool
       naming <- lift walletNaming
-      liftIO $ showBeforeQuestion (configNoPager cfg) =<< addedCoinsDoc (pathsSeenFrom naming seen) net unit feeByte views
+      liftIO $ showBeforeQuestion (configNoPager cfg) =<< addedCoinsDoc (pathsSeenFrom naming seen) unit feeByte views
       agreed <- agreedTo (addedQuestion added)
       return $ if agreed then Just tsd else Nothing
     offerReductions _ [] = return Nothing
@@ -221,7 +221,7 @@ agreedFunding cfg pool unit feeByte yes payer built =
       | payer == RecipientsPay = takeShares held way tsd
     offerReductions held ways@((way, tsd) : _) = case way.reductionRecipients of
       [_] -> do
-        liftIO $ showBeforeQuestion (configNoPager cfg) (reducedDoc net unit feeByte held (fst <$> ways))
+        liftIO $ showBeforeQuestion (configNoPager cfg) (reducedDoc unit feeByte held (fst <$> ways))
         agreed <- agreedTo (reducedQuestion (fst <$> ways))
         return $ if agreed then Just tsd else Nothing
       _
@@ -229,14 +229,14 @@ agreedFunding cfg pool unit feeByte yes payer built =
           (shared, sharedTsd) : _ <- [(w, t) | (w, t) <- ways, w.reductionPaidBy == AllRecipients] ->
             takeShares held shared sharedTsd
         | otherwise -> do
-            liftIO $ showBeforeQuestion (configNoPager cfg) (reducedDoc net unit feeByte held (fst <$> ways))
+            liftIO $ showBeforeQuestion (configNoPager cfg) (reducedDoc unit feeByte held (fst <$> ways))
             -- No is the default: an empty answer keeps the transaction.
             -- --yes picks no recipient, so nothing answers in a script
             -- that gave it.
             let inScript = if yes then NoScriptOption "to choose the recipient who pays" else ScriptOption "--yes"
-            askChoice terminal inScript (reducedQuestion (fst <$> ways)) ((["no", "n"], Nothing) : [(reductionAnswers net w, Just t) | (w, t) <- ways])
+            askChoice terminal inScript (reducedQuestion (fst <$> ways)) ((["no", "n"], Nothing) : [(reductionAnswers w, Just t) | (w, t) <- ways])
     -- All the recipients paying in equal shares, told and taken without a
     -- question, as --yes or --recipients-pay says
     takeShares held way tsd = do
-      liftIO $ showBeforeQuestion (configNoPager cfg) (sharedDoc payer net unit feeByte held way)
+      liftIO $ showBeforeQuestion (configNoPager cfg) (sharedDoc payer unit feeByte held way)
       return (Just tsd)

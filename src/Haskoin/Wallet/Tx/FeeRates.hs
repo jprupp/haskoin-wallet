@@ -15,7 +15,7 @@ import Control.Exception (evaluate)
 import Control.Monad (when)
 import Control.Monad.Except (ExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
-import Data.Aeson (FromJSON (..), ToJSON (..), object, withObject, (.:), (.=))
+import Data.Bytewise.Json (FromJSON (..), ToJSON (..), object, withObject, (.:), (.=))
 import Data.List (intercalate, maximumBy, sortOn)
 import Data.Maybe (listToMaybe)
 import Data.Ord (comparing)
@@ -215,12 +215,12 @@ rateWords rate = rate <> " satoshis per virtual byte"
 -- fee, in the order given: what 'feeRatesOf' needs of the transactions of
 -- a block. A coinbase pays no fee, and no other transaction gets mined
 -- without one.
-paidRates :: [Store.Transaction] -> [(Rational, Natural)]
-paidRates txs = [(txRate tx, storeTxSize tx) | tx <- txs, tx.fee > 0]
+paidRates :: [Store.Transaction n] -> [(Rational, Natural)]
+paidRates txs = [(txRate tx, storeTxSize tx) | tx <- txs, tx.fee.get > 0]
 
 -- | The fee rates of the blocks, each with the rates its transactions
 -- paid ('paidRates'): Nothing when none of them pays a fee
-feeRatesOf :: [(Store.BlockData, [(Rational, Natural)])] -> Maybe FeeRates
+feeRatesOf :: [(Store.BlockData n, [(Rational, Natural)])] -> Maybe FeeRates
 feeRatesOf [] = Nothing
 feeRatesOf blocks
   | null paying = Nothing
@@ -254,8 +254,8 @@ rateAtShare share sorted = max 1 (ceiling (reached 0 sorted))
       | otherwise = reached (seen + bytes) rest
 
 -- | The fee rate of a transaction, in satoshis per virtual byte
-txRate :: Store.Transaction -> Rational
-txRate tx = fromIntegral tx.fee % fromIntegral (max 1 (storeTxSize tx))
+txRate :: Store.Transaction n -> Rational
+txRate tx = fromIntegral tx.fee.get % fromIntegral (max 1 (storeTxSize tx))
 
 {- Reading them from the store -}
 
@@ -276,10 +276,10 @@ blocksRead = 6
 -- times that once decoded: six of them held together could take
 -- gigabytes, for what two numbers per transaction sum up. Only the
 -- answers asked at the same time are held together.
-recentFeeRates :: Natural -> Store -> ExceptT String IO FeeRates
+recentFeeRates :: Natural -> Store n -> ExceptT String IO FeeRates
 recentFeeRates atATime store = do
   latest <- storeLatestBlocks store
-  let blocks = take blocksRead [b | b <- latest, b.fee > 0]
+  let blocks = take blocksRead [b | b <- latest, b.fee.get > 0]
   when (null blocks) $ throwError noFeesPaid
   rates <- inParallel atATime [blockRates (headerHash b.header) | b <- blocks]
   maybe (throwError noFeesPaid) return (feeRatesOf (zip blocks rates))

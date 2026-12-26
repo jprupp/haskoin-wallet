@@ -29,10 +29,11 @@ import Haskoin.Wallet.Cli.PrettyPrinter.Base (agoText, cellsLine, commaList, cou
 import Haskoin.Wallet.Cli.PrettyPrinter.Coin (compactCoinDoc)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (PathNaming (..), SeenFrom (..), ownPathsAlone, pathsSeenFrom)
 import Haskoin.Wallet.Cli.PrettyPrinter.Transaction (txAnswerDoc)
+import Haskoin.Wallet.Cli.Response (Prepared (..))
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.Portfolio
-import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Network (AnyNetwork, HwNetwork)
 import Haskoin.Wallet.Tags (ShownTag (..), tagText)
 import Haskoin.Wallet.Tx.Dust (DustPlace (..), DustReport (..), SizedCoin (..), inputFee, valueOf, worthSpendingUpTo)
 import Haskoin.Wallet.Tx.FeeRates (FeeRates (..), levelName, rateAt)
@@ -55,16 +56,16 @@ import Prettyprinter (Doc, indent, vcat, (<+>))
 -- that the user reads there what preparetx or preparesendall would have
 -- answered. The last argument is the active portfolio, which may be
 -- another one than that of the transaction.
-preparedDoc :: WalletNaming -> UnitChoice -> CoinsListed -> Place -> TxInfo -> [LeftCoin] -> Maybe PortfolioRef -> IO (Doc Style)
-preparedDoc naming choice listed place info left activeM = do
-  let seen = SeenFrom (placePortfolio place) activeM
-      net = placeNetwork place
+preparedDoc :: (HwNetwork n) => WalletNaming -> UnitChoice -> CoinsListed -> Network n -> Prepared n -> Maybe PortfolioRef -> IO (Doc Style)
+preparedDoc naming choice listed net prepared activeM = do
+  let seen = SeenFrom prepared.preparedPortfolio activeM
+      left = prepared.preparedLeft
       unit = unitOn net choice
-  txDoc <- txAnswerDoc naming net (Just seen) choice info
+  txDoc <- txAnswerDoc naming net (Just seen) choice prepared.preparedInfo
   leftDocs <-
     if null left
       then return []
-      else (\leftDoc -> [mempty, leftDoc]) <$> leftCoinsDoc listed (pathsSeenFrom naming seen) net unit left
+      else (\leftDoc -> [mempty, leftDoc]) <$> leftCoinsDoc listed (pathsSeenFrom naming seen) unit left
   return (vcat (txDoc : leftDocs))
 
 -- | The coins a transaction just prepared leaves in the portfolio on its
@@ -79,9 +80,9 @@ preparedDoc naming choice listed place info left activeM = do
 -- lost among them. The coins that stay for another reason are listed
 -- one by one, below these lines. A payment lists every coin: they are
 -- the coins the user named, which are few. --json gives every coin.
-leftCoinsDoc :: CoinsListed -> PathNaming -> Network -> AmountUnit -> [LeftCoin] -> IO (Doc Style)
-leftCoinsDoc listed paths net unit left = do
-  coins <- forM listedCoins $ \coin -> reportCoinDoc paths net unit [prose (leftCoinWhy coin)] coin.leftCoin
+leftCoinsDoc :: (HwNetwork n) => CoinsListed -> PathNaming -> AmountUnit -> [LeftCoin n] -> IO (Doc Style)
+leftCoinsDoc listed paths unit left = do
+  coins <- forM listedCoins $ \coin -> reportCoinDoc paths unit [prose (leftCoinWhy coin)] coin.leftCoin
   return . vcat . intersperse mempty $ prose (heading <> ":") : (countedCoinsDoc unit <$> countedGroups) <> coins
   where
     count = length left
@@ -98,7 +99,7 @@ leftCoinsDoc listed paths net unit left = do
 -- line: how many they are, what they hold, and why they stay. The
 -- reason comes last: it is the longest part, and the line breaks
 -- between its words on a screen of 80 columns.
-countedCoinsDoc :: AmountUnit -> (LeftReason, [LeftCoin]) -> Doc Style
+countedCoinsDoc :: AmountUnit -> (LeftReason, [LeftCoin n]) -> Doc Style
 countedCoinsDoc unit (reason, coins) =
   flow $ wordsOf (counted (genericLength coins) "coin" "coins" <> ",") <> [held] <> wordsOf (leftReasonText [] Nothing reason)
   where
@@ -114,27 +115,27 @@ countedCoinsDoc unit (reason, coins) =
 -- as coins lists it. Its path names its portfolio when the report is on
 -- another portfolio than the active one (the type t'PathNaming'), as a
 -- replacement by bumpfee may be.
-reportCoinDoc :: PathNaming -> Network -> AmountUnit -> [Doc Style] -> JsonCoin -> IO (Doc Style)
-reportCoinDoc paths net unit said coin = do
+reportCoinDoc :: (HwNetwork n) => PathNaming -> AmountUnit -> [Doc Style] -> JsonCoin n -> IO (Doc Style)
+reportCoinDoc paths unit said coin = do
   time <- traverse utcToLocalZonedTime (jsonCoinTime coin)
-  return $ vcat (compactCoinDoc paths net unit time coin : (indent 2 <$> said))
+  return $ vcat (compactCoinDoc paths unit time coin : (indent 2 <$> said))
 
 -- | The report on the coins worth less than their fee, as preparesendall
 -- shows it before its question: the coins, each as coins shows it among
 -- the views given, with the rates it is worth spending at, then what
 -- spending them and leaving them does. preparesendall works in the active
 -- portfolio, so the paths are alone ('ownPathsAlone').
-dustReportDoc :: Network -> AmountUnit -> [JsonCoin] -> DustReport -> IO (Doc Style)
-dustReportDoc net unit views report =
+dustReportDoc :: (HwNetwork n) => AmountUnit -> [JsonCoin n] -> DustReport n -> IO (Doc Style)
+dustReportDoc unit views report =
   dustReportWith unit report
-    <$> sequence [reportCoinDoc ownPathsAlone net unit said view | (sized, said) <- dustCoinsSaid unit report, Just view <- [Map.lookup sized.coin.outpoint byOutpoint]]
+    <$> sequence [reportCoinDoc ownPathsAlone unit said view | (sized, said) <- dustCoinsSaid unit report, Just view <- [Map.lookup sized.coin.outpoint byOutpoint]]
   where
     byOutpoint = Map.fromList [(jsonCoinOutpoint view, view) | view <- views]
 
 -- | The dust coins of a report, each with what the report says of it: the
 -- fee of its input when the dust coins do not all cost the same, since the
 -- header then gives none, and the fee rates at which it is worth spending
-dustCoinsSaid :: AmountUnit -> DustReport -> [(SizedCoin, [Doc Style])]
+dustCoinsSaid :: AmountUnit -> DustReport n -> [(SizedCoin n, [Doc Style])]
 dustCoinsSaid unit report = [(sized, [flow (ownFee sized <> worthAt sized)]) | sized <- report.dustCoins]
   where
     severalFees = length (nub (inputFee report.rate <$> report.dustCoins)) > 1
@@ -148,7 +149,7 @@ dustCoinsSaid unit report = [(sized, [flow (ownFee sized <> worthAt sized)]) | s
 -- spending them and leaving them does, with what remains for the
 -- recipients either way. Where the coins are (the type t'DustPlace') words
 -- what the two choices leave behind.
-dustReportWith :: AmountUnit -> DustReport -> [Doc Style] -> Doc Style
+dustReportWith :: AmountUnit -> DustReport n -> [Doc Style] -> Doc Style
 dustReportWith unit report coins =
   vcat . intersperse mempty $ [header] <> coins <> [vcat [spent, left]]
   where
@@ -230,7 +231,7 @@ mixingDoc unit groups =
 -- are: the age of the latest of those blocks, which also tells when the
 -- network is slow. A latest block mined an hour ago or more waits: its
 -- rates may be too low, as the help of fees says.
-feeRatesDoc :: Network -> UTCTime -> FeeRates -> Doc Style
+feeRatesDoc :: AnyNetwork -> UTCTime -> FeeRates -> Doc Style
 feeRatesDoc net now rates =
   vcat
     [ prose ("Fee rates of " <> net.name <> ", from " <> blocks),

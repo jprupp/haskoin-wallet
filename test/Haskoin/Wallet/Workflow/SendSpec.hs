@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -34,6 +35,7 @@ import Haskoin.Wallet.Database.Coin (CoinLock (..))
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.HwTestUtils
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Store (PublishFailure (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Workflow.TestUtils
@@ -66,7 +68,7 @@ data Payment = Payment
     payTyped :: [Text],
     -- | What the network must be handed: the coins the transaction spends,
     -- sorted, and what it pays, by amount
-    payHanded :: ([OutPoint], [(Word64, Either String Address)])
+    payHanded :: ([OutPoint], [(Word64, Either String (Address 'Btc))])
   }
 
 -- | The payments made both ways, one for each kind of option of
@@ -530,13 +532,13 @@ data InOne = InOne
     -- broadcast then sign and send
     onePrepare :: String,
     -- | Make a payment with the command, or with the three it stands for
-    onePaid :: PayWith -> FilePath -> [String] -> [Text] -> IO TxInfo,
+    onePaid :: PayWith -> FilePath -> [String] -> [Text] -> IO (TxInfo 'Btc),
     -- | The payments made both ways, one for each kind of option
     onePayments :: [Payment],
     -- | The recipient of the plain payment, as typed
     onePlainTo :: String,
     -- | What the network is handed of the plain payment
-    onePlainHanded :: ([OutPoint], [(Word64, Either String Address)]),
+    onePlainHanded :: ([OutPoint], [(Word64, Either String (Address 'Btc))]),
     -- | The line of the plain transaction that shows the recipient
     onePlainLine :: Text,
     -- | What the portfolio can spend once the plain payment is sent
@@ -653,7 +655,7 @@ bothWaysSpec =
           withChain paidChain $ \home _ -> do
             synced home
             _ <- one.onePaid way home plain []
-            (spendableOn btc <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(mainPortfolioRef, one.onePlainLeaves)]
+            (spendableOn (AnyNetwork btc) <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(mainPortfolioRef, one.onePlainLeaves)]
 
         it "is held by the wallet as signed and sent when the store was away for the sync that follows the sending" $
           withChainAwayAfterSending paidChain $ \home _ -> do
@@ -713,7 +715,7 @@ bothWaysSpec =
             synced home
             _ <- one.onePaid way home plain []
             published <- inMempool <$> readIORef chain
-            concatMap (map (.sequence) . (.inputs)) published `shouldBe` [0xfffffffd]
+            concatMap (map (.sequence) . (.inputs)) published `shouldBe` [Sequence 0xfffffffd]
 
         -- The change of a payment, and nothing of a payment of every coin
         it "leaves the portfolio what it did not pay away, to spend once it has a block and a sync has seen it" $
@@ -721,7 +723,7 @@ bothWaysSpec =
             synced home
             _ <- one.onePaid way home plain []
             modifyIORef chain mine
-            (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, one.onePlainLeaves)]
+            (spendableOn (AnyNetwork btc) <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, one.onePlainLeaves)]
 
         it "is no longer pending once a sync has seen it on the network, when the store was away for the sync that follows the sending" $
           withChainAwayAfterSending paidChain $ \home _ -> do

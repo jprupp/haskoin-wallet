@@ -11,18 +11,18 @@ module Haskoin.Wallet.Database.PortfolioSpec (spec) where
 import Control.Monad (void)
 import Control.Monad.Except (ExceptT)
 import Control.Monad.Trans (lift, liftIO)
-import Data.Aeson (eitherDecode, toJSON, (.=))
-import qualified Data.Aeson as Json
-import Data.Default (def)
+import Data.Bytewise.Json (eitherDecode, toJSON, (.=))
+import qualified Data.Bytewise.Json as Json
 import Data.Either (isLeft)
 import Data.Text (Text)
 import Haskoin
-import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), testIdentity)
+import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), defaultIdentityTests, testIdentity)
 import Haskoin.Wallet.Arbitrary (arbitraryAccountRef, arbitraryActiveAfter, arbitraryPlace, arbitraryPortfolioRef)
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account (deleteWallet)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Keys (AccountKind (..))
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Numeric.Natural (Natural)
@@ -43,7 +43,7 @@ spec = do
   -- it, and the active portfolio after a command, read back as they were
   -- written
   testIdentity
-    def
+    defaultIdentityTests
       { jsonTests = [JsonBox arbitraryPortfolioRef, JsonBox (arbitraryPlace btc), JsonBox (arbitraryAccountRef btc), JsonBox (arbitraryAccountRef bch), JsonBox arbitraryActiveAfter]
       }
 
@@ -401,8 +401,8 @@ placesSpec =
         twoWallets
         wallet <- walletNamed 0
         portfolio <- portfolioNamed wallet 1
-        liftIO $ portfolioPlace portfolio bch `shouldBe` Place (PortfolioRef 0 1) bch
-        poolPlace (portfolioPool portfolio bch) `dbShouldBeE` Place (PortfolioRef 0 1) bch
+        liftIO $ portfolioPlace portfolio (AnyNetwork bch) `shouldBe` Place (PortfolioRef 0 1) (AnyNetwork bch)
+        poolPlace (portfolioPool portfolio bch) `dbShouldBeE` Place (PortfolioRef 0 1) (AnyNetwork bch)
 
     it "gives the pool of a portfolio on a network: the portfolio and the network" $
       inDatabaseE $ do
@@ -413,10 +413,10 @@ placesSpec =
     -- m/purpose'/coin type'/index': 84 for bip84, 0 for btc, 145 for bch
     -- and 1 for a test network, then the index of the portfolio
     it "gives the path of an account from its type, its network and the index of its portfolio" $ do
-      pathToStr (accountRefPath (AccountRef (Place (PortfolioRef 0 0) btc) Bip44)) `shouldBe` "/44'/0'/0'"
-      pathToStr (accountRefPath (AccountRef (Place (PortfolioRef 0 2) btc) Bip84)) `shouldBe` "/84'/0'/2'"
-      pathToStr (accountRefPath (AccountRef (Place (PortfolioRef 1 3) bch) Bip44)) `shouldBe` "/44'/145'/3'"
-      pathToStr (accountRefPath (AccountRef (Place (PortfolioRef 0 1) btcTest4) Bip84)) `shouldBe` "/84'/1'/1'"
+      pathToStr (accountRefPath (AccountRef (Place (PortfolioRef 0 0) (AnyNetwork btc)) Bip44)) `shouldBe` "/44'/0'/0'"
+      pathToStr (accountRefPath (AccountRef (Place (PortfolioRef 0 2) (AnyNetwork btc)) Bip84)) `shouldBe` "/84'/0'/2'"
+      pathToStr (accountRefPath (AccountRef (Place (PortfolioRef 1 3) (AnyNetwork bch)) Bip44)) `shouldBe` "/44'/145'/3'"
+      pathToStr (accountRefPath (AccountRef (Place (PortfolioRef 0 1) (AnyNetwork btcTest4)) Bip84)) `shouldBe` "/84'/1'/1'"
 
 {- JSON -}
 
@@ -430,13 +430,13 @@ jsonSpec =
 
     it "writes a portfolio on a network with the name of the network, and reads it back" $ do
       let json = "{\"wallet\": 1, \"portfolio\": 2, \"network\": \"bch\"}"
-      eitherDecode json `shouldBe` Right (toJSON (Place (PortfolioRef 1 2) bch))
-      eitherDecode json `shouldBe` Right (Place (PortfolioRef 1 2) bch)
+      eitherDecode json `shouldBe` Right (toJSON (Place (PortfolioRef 1 2) (AnyNetwork bch)))
+      eitherDecode json `shouldBe` Right (Place (PortfolioRef 1 2) (AnyNetwork bch))
 
     it "writes an account with its type and its path, and reads it back" $ do
       let json = "{\"wallet\": 0, \"portfolio\": 2, \"network\": \"btc\", \"type\": \"bip84\", \"derivation\": \"/84'/0'/2'\"}"
-      eitherDecode json `shouldBe` Right (toJSON (AccountRef (Place (PortfolioRef 0 2) btc) Bip84))
-      eitherDecode json `shouldBe` Right (AccountRef (Place (PortfolioRef 0 2) btc) Bip84)
+      eitherDecode json `shouldBe` Right (toJSON (AccountRef (Place (PortfolioRef 0 2) (AnyNetwork btc)) Bip84))
+      eitherDecode json `shouldBe` Right (AccountRef (Place (PortfolioRef 0 2) (AnyNetwork btc)) Bip84)
 
     it "refuses a network hw does not know, naming it" $
       (eitherDecode "{\"wallet\": 1, \"portfolio\": 2, \"network\": \"nope\"}" :: Either String Place)
@@ -448,5 +448,5 @@ jsonSpec =
       eitherDecode json `shouldBe` Right (ActiveAfter (PortfolioRef 0 1) False)
 
     it "writes the pairs of a place flat, for the answers that place something" $
-      Json.object (placePairs (Place (PortfolioRef 0 1) btc))
+      Json.object (placePairs (Place (PortfolioRef 0 1) (AnyNetwork btc)))
         `shouldBe` Json.object ["wallet" .= (0 :: Int), "portfolio" .= (1 :: Int), "network" .= ("btc" :: Text)]

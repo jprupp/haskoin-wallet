@@ -39,21 +39,22 @@ import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Deletion (confirmDeletion, deleteContactNotice)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
 import Haskoin.Wallet.Config
-import Haskoin.Wallet.Contacts (Contact (..))
+import Haskoin.Wallet.Contacts (Contact (..), Holder)
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Contact
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Keys
-import Haskoin.Wallet.PayeeAddress (PayeeUse (..), legacyForm, legacyRefusal, payeeAddress)
+import Haskoin.Wallet.Network (AnyNetwork (..), On (..), onNetwork, portfolioNetworks, withAnyNetwork)
+import Haskoin.Wallet.PayeeAddress (LegacyForm, PayeeUse (..), legacyForm, legacyRefusal, payeeAddress)
 
 -- | What an address the user typed names: an address of a wallet of the
 -- database, with its account, or a contact of the address book, with its
 -- network
 data NamedAddress
   = OwnAddress !DBAccountId !DBAddress
-  | BookAddress !Network !Contact
+  | BookAddress !AnyNetwork !Contact
 
 -- | What an address the user typed names, for label, tag, untag and
 -- show. The wallet is looked in first, as before the address book
@@ -69,7 +70,7 @@ data NamedAddress
 -- ('chooseOnNetwork'): the one on --network, or the only one, or else
 -- the one on the default network. The first argument is the refusal of
 -- an address that is in neither.
-namedAddress :: String -> Config -> Maybe Network -> Text -> ExceptT String (DB IO) NamedAddress
+namedAddress :: String -> Config -> Maybe AnyNetwork -> Text -> ExceptT String (DB IO) NamedAddress
 namedAddress notFound cfg netM typed = do
   own <- lift $ findAddressByText typed
   if not (null own)
@@ -78,7 +79,7 @@ namedAddress notFound cfg netM typed = do
 
 -- | The one contact an address the user typed names, with its network,
 -- or the refusal given when the address book has none with it
-contactNamed :: String -> Config -> Maybe Network -> Text -> ExceptT String (DB IO) (Contact, Network)
+contactNamed :: String -> Config -> Maybe AnyNetwork -> Text -> ExceptT String (DB IO) (Contact, AnyNetwork)
 contactNamed notFound cfg netM typed = do
   found <- lift $ contactsNamed typed
   case chooseOnNetwork cfg netM [(row, snd row) | row <- found] of
@@ -139,7 +140,7 @@ notHeldToShow cfg =
 -- takes such a word for a file.
 notGeneratedOrKept :: Config -> [String] -> Text -> String
 notGeneratedOrKept cfg advice typed
-  | reading@(_ : _) <- fst <$> readingNetworks typed,
+  | reading@(_ : _) <- onNetwork <$> readingNetworks typed,
     null (onShownNetworks cfg id reading) =
       onHiddenNetworks ("The address " <> cs typed) reading
   | otherwise =
@@ -150,7 +151,7 @@ notGeneratedOrKept cfg advice typed
 
 -- | The answer showing a contact of a network as it is now, read again
 -- by its address after a command that changed it
-contactAnswer :: Network -> Text -> ExceptT String (DB IO) Response
+contactAnswer :: AnyNetwork -> Text -> ExceptT String (DB IO) Response
 contactAnswer net address = do
   contactM <- lift $ contactAt net address
   maybe (throwError ("The address book has no contact " <> cs address)) (return . ResponseContact net) contactM
@@ -181,14 +182,14 @@ contactAnswer net address = do
 cmdNewContact :: Config -> NewContact -> IO Response
 cmdNewContact cfg opts =
   runDBResponse cfg $ do
-    (net, addr) <- liftEither $ contactNetwork cfg opts.network opts.address
-    address <- liftEither $ contactText net addr
+    On net addr <- liftEither $ contactNetwork cfg opts.network opts.address
+    let address = contactText addr
     held <- lift $ heldRowsOnNetwork (const True) net [addr]
     forM_ (Map.elems held) $ \(portfolio, row) ->
       throwError $
         cs address
           <> " is an address of the wallet: "
-          <> cs (maybe (pathText (addrPath row)) poolPathText (addrPoolPath net row))
+          <> cs (maybe (pathText (addrPath row)) poolPathText (addrPoolPath (AnyNetwork net) row))
           <> " of "
           <> cs (portfolioText portfolio)
           <> ". The address book is for the addresses of others. "
@@ -199,7 +200,7 @@ cmdNewContact cfg opts =
              )
     addContact net addr (fromMaybe "" opts.label)
     lift $ tagContact net address opts.tags
-    contactAnswer net address
+    contactAnswer (AnyNetwork net) address
 
 -- | The network a new contact is on, and its address read there: see
 -- 'cmdNewContact'. A word that reads as an address on no network is
@@ -212,32 +213,33 @@ cmdNewContact cfg opts =
 -- network. It is refused on the Bitcoin Cash network of --network, and
 -- where hw shows no network of Bitcoin that reads it, with its CashAddr
 -- form to give instead.
-contactNetwork :: Config -> Maybe Network -> Text -> Either String (Network, Address)
+contactNetwork :: Config -> Maybe AnyNetwork -> Text -> Either String (On Address)
 contactNetwork cfg netM typed =
   case (netM, shown) of
-    (Just net, _) -> case (payeeAddress net typed, legacyForm net typed) of
-      (Just addr, _) -> Right (net, addr)
-      (Nothing, Just legacy) -> Left (legacyOn (net, legacy))
+    (Just (AnyNetwork net), _) -> case (payeeAddress net typed, legacyForm net typed) of
+      (Just addr, _) -> Right (On net addr)
+      (Nothing, Just legacy) -> Left (legacyOn (AnyNetwork net, legacy))
       (Nothing, Nothing) -> Left (cs typed <> " is not an address of " <> net.name)
     (Nothing, [only]) -> Right only
     (Nothing, [])
-      | not (null legacies) -> Left . legacyOn =<< chosen legacies
+      | not (null legacies) -> Left . legacyOn =<< chosen fst legacies
       | null everywhere -> Left (cs typed <> " is not an address")
-      | otherwise -> Left (onHiddenNetworks ("The address " <> cs typed) (fst <$> everywhere))
-    (Nothing, several) -> chosen several
+      | otherwise -> Left (onHiddenNetworks ("The address " <> cs typed) (onNetwork <$> everywhere))
+    (Nothing, several) -> chosen onNetwork several
   where
-    everywhere = [(net, addr) | net <- portfolioNetworks, Just addr <- [payeeAddress net typed]]
-    shown = onShownNetworks cfg fst everywhere
+    everywhere = [On net addr | AnyNetwork net <- portfolioNetworks, Just addr <- [payeeAddress net typed]]
+    shown = onShownNetworks cfg onNetwork everywhere
     -- The shown networks of Bitcoin Cash where the text is a legacy address
-    legacies = onShownNetworks cfg fst [(net, legacy) | net <- portfolioNetworks, Just legacy <- [legacyForm net typed]]
+    legacies = onShownNetworks cfg fst [(AnyNetwork net, legacy) | AnyNetwork net <- portfolioNetworks, Just legacy <- [legacyForm net typed]]
+    legacyOn :: (AnyNetwork, LegacyForm) -> String
     legacyOn (net, legacy) = legacyRefusal ContactAddress net (pure legacy)
     -- The reading on the default network, among those of several networks
-    chosen :: [(Network, a)] -> Either String (Network, a)
-    chosen readings =
+    chosen :: (reading -> AnyNetwork) -> [reading] -> Either String reading
+    chosen networkOfReading readings =
       maybe
-        (Left ("The address " <> cs typed <> " reads on " <> networksText (fst <$> readings) <> ": give the --network"))
+        (Left ("The address " <> cs typed <> " reads on " <> networksText (networkOfReading <$> readings) <> ": give the --network"))
         Right
-        (listToMaybe [reading | reading <- readings, fst reading == configDefaultNetwork cfg])
+        (listToMaybe [reading | reading <- readings, networkOfReading reading == configDefaultNetwork cfg])
 
 -- | Delete a contact from the address book, by its address, and answer
 -- with the contact as it was. The contact is found as label finds it:
@@ -252,11 +254,11 @@ contactNetwork cfg netM typed =
 -- too, and nowhere else: label, tag, untag and show take its address for
 -- that of the wallet ('namedAddress'). The question then says where the
 -- wallet holds the address.
-cmdDeleteContact :: Config -> Text -> Maybe Network -> Bool -> IO Response
+cmdDeleteContact :: Config -> Text -> Maybe AnyNetwork -> Bool -> IO Response
 cmdDeleteContact cfg typed netM yes =
   runDBResponse cfg $ do
     (contact, net) <- contactNamed (notInBook typed) cfg netM typed
-    holderM <- lift $ contactHolder net contact
+    holderM <- lift $ withAnyNetwork net (`contactHolder` contact)
     confirmDeletion yes (deleteContactNotice contact holderM) "Delete the contact?"
     lift $ deleteContact net (contactAddress contact)
     return (ResponseContactDeleted net contact)
@@ -296,12 +298,13 @@ notInBook typed = "The address book has no contact " <> cs typed <> ". hw contac
 --
 -- The listing is the same whichever portfolio is active, and works in a
 -- database without any: the address book is of the whole database.
-contactsListing :: Config -> Maybe Network -> TagFilter -> Paging Text -> ExceptT String (DB IO) Sections
+contactsListing :: Config -> Maybe AnyNetwork -> TagFilter -> Paging Text -> ExceptT String (DB IO) Sections
 contactsListing cfg netM kept paging = do
   _ <- requireTags kept.keptTags
   let listed = [net | net <- portfolioNetworks, isShown cfg net, maybe True (== net) netM]
+      rowsOf :: AnyNetwork -> ExceptT String (DB IO) [(Contact, Maybe Holder)]
       rowsOf net = do
-        contacts <- lift $ listedContacts net kept
+        contacts <- lift $ withAnyNetwork net (`listedContacts` kept)
         return $ case listedOrder paging of
           UsualOrder -> contacts
           ReverseOrder -> reverse contacts
@@ -323,10 +326,10 @@ contactsListing cfg netM kept paging = do
     Nothing -> return (listed, Nothing)
     Just typed -> do
       liftEither (afterAnAddress typed)
-      held <- forM listed $ \net -> do
-        contacts <- rowsOf net
-        let named = [address | Just addr <- [payeeAddress net typed], Right address <- [contactText net addr]]
-        return (net, listToMaybe [contactAddress contact | (contact, _) <- contacts, contactAddress contact `elem` named])
+      held <- forM listed $ \named'@(AnyNetwork net) -> do
+        contacts <- rowsOf named'
+        let named = [contactText addr | Just addr <- [payeeAddress net typed]]
+        return (named', listToMaybe [contactAddress contact | (contact, _) <- contacts, contactAddress contact `elem` named])
       found <- liftEither $ sectionOfAddress typed held
       case found of
         Just (i, address) -> return (drop i listed, Just address)

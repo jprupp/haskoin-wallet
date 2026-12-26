@@ -1,5 +1,7 @@
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | A transaction file as a PSBT (BIP 174), which preparetx, preparesweep,
 -- bumpfee, exporttx, signtx and signsweep write, and show, importtx,
@@ -65,6 +67,7 @@ module Haskoin.Wallet.Tx.PsbtFile
     signedPsbt,
     signerChecks,
     psbtTxFile,
+    psbtOnNetwork,
 
     -- * The fields of hw
     hwIdentifier,
@@ -83,19 +86,21 @@ import Control.Monad (foldM, forM, forM_, unless, void, when)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
+import Data.Bytewise (getLE, putLE, runGet, runPut)
 import Data.Containers.ListUtils (nubOrd, nubOrdOn)
-import Data.List (sortOn, stripPrefix, zipWith4)
+import Data.Either (isRight)
+import Data.List (find, sortOn, stripPrefix, zipWith4)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust, listToMaybe, mapMaybe)
-import qualified Data.Serialize as S
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8', encodeUtf8)
-import Data.Word (Word64)
+import Data.Word (Word32, Word64)
 import Haskoin
-import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), isChainPath, keyScript, kindName, networkNamed, poolPathText)
+import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), isChainPath, keyScript, kindName, poolPathText)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), networkNamed)
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Signing (offChainPath, sigHashName, walletSigHash)
 import Haskoin.Wallet.Util (visibleText)
@@ -112,7 +117,7 @@ data FileAccount = FileAccount
     -- | The fingerprint of the seed, which the wallet of the account keeps
     fileAccountFingerprint :: !Fingerprint,
     -- | The network of the account, which says the sighash it signs with
-    fileAccountNetwork :: !Network
+    fileAccountNetwork :: !AnyNetwork
   }
   deriving (Eq, Show)
 
@@ -147,14 +152,14 @@ inputPathField = 2
 -- key and no fingerprint. It says where the address is, which the reader
 -- checks against the coin.
 inputPathBytes :: SoftPath -> ByteString
-inputPathBytes path = S.runPut (mapM_ S.putWord32le (pathToList path))
+inputPathBytes path = runPut (mapM_ (putLE @Word32) (pathToList path))
 
 -- | The path hw's field of an input holds: \/0\/n or \/1\/n, where an account
 -- has its addresses ('isChainPath'). hw writes no other value, so any
 -- other is refused.
 inputPathOf :: Int -> ByteString -> Either String SoftPath
 inputPathOf i bytes =
-  case S.runGet ((,) <$> S.getWord32le <*> S.getWord32le) bytes of
+  case runGet ((,) <$> getLE @Word32 <*> getLE @Word32) bytes of
     Right (chain, index)
       | BS.length bytes == 8,
         Just path <- toSoft (listToPath [chain, index]),
@@ -202,7 +207,7 @@ poolAddressKey accounts path =
 -- are of, one of each kind. A file of a transaction outside the wallet,
 -- which has no path, needs none. The file must name its network, as every
 -- file hw writes does.
-txFilePsbt :: [FileAccount] -> TxFile -> Either String Psbt
+txFilePsbt :: [FileAccount] -> TxFile n -> Either String (Psbt n)
 txFilePsbt accounts file = do
   net <- maybe (Left "The file names no network") Right file.txFileNetwork
   let tsd = file.txFileData
@@ -237,7 +242,7 @@ txFilePsbt accounts file = do
   -- The fee rate fits in the 64 bits of its field: a rate hw builds with
   -- passed checkFeeRate (at most 2^32-1), and a rate read from a file is
   -- a 64-bit field itself
-  let feeRateM = S.runPut . S.putWord64le . fromIntegral <$> tsd.txSignDataFeeRate
+  let feeRateM = runPut . putLE @Word64 . fromIntegral <$> tsd.txSignDataFeeRate
       stacks = tx.witness <> repeat []
       inputs = zipWith3 (inputMap net file inputKeys) tx.inputs stacks coins
       outputs = outputMap file outputKeys <$> tx.outputs
@@ -245,7 +250,7 @@ txFilePsbt accounts file = do
         foldr ($) Map.empty $
           [insertProprietary hwIdentifier networkField (cs net.name)]
             <> [insertProprietary hwIdentifier feeRateField bytes | Just bytes <- [feeRateM]]
-            <> [insertProprietary hwIdentifier replacesField (BS.concat (S.encode <$> tsd.txSignDataReplaces)) | not (null tsd.txSignDataReplaces)]
+            <> [insertProprietary hwIdentifier replacesField (BS.concat (encodeSerial <$> tsd.txSignDataReplaces)) | not (null tsd.txSignDataReplaces)]
             <> [insertProprietary hwIdentifier labelField (encodeUtf8 tsd.txSignDataLabel) | not (Text.null tsd.txSignDataLabel)]
   return $ Psbt Version0 (psbtOf tx).unsignedTx globals inputs outputs
 
@@ -261,7 +266,7 @@ txFilePsbt accounts file = do
 -- whole transaction is what hw and the hardware wallets that check the
 -- amounts want; the coin alone is what the spec asks for a SegWit input,
 -- and what the signers that read no more look at.
-inputMap :: Network -> TxFile -> [AddressKey] -> TxIn -> WitnessStack -> (Tx, TxOut) -> PsbtMap
+inputMap :: Network n -> TxFile n -> [AddressKey] -> TxIn -> WitnessStack -> (Tx n, TxOut) -> PsbtMap
 inputMap net file keys input stack (parent, coin) =
   foldr ($) (insertNonWitnessUtxo parent Map.empty) $
     [insertWitnessUtxo coin | segWitCoin]
@@ -284,14 +289,14 @@ inputMap net file keys input stack (parent, coin) =
 
 -- | The map of an output: the derivation and label of the address of the
 -- account it pays, if any
-outputMap :: TxFile -> [AddressKey] -> TxOut -> PsbtMap
+outputMap :: TxFile n -> [AddressKey] -> TxOut -> PsbtMap
 outputMap file keys output =
   foldr ($) Map.empty $
     concat [insertOutputDerivation key.addressPublic key.addressDerivation : addressLabel file key | key <- keys, key.addressScript == output.script]
 
 -- | The label of an address of the account, in the field of hw of its
 -- input or output, when the file has one for its path
-addressLabel :: TxFile -> AddressKey -> [PsbtMap -> PsbtMap]
+addressLabel :: TxFile n -> AddressKey -> [PsbtMap -> PsbtMap]
 addressLabel file key =
   [insertProprietary hwIdentifier addressLabelField (encodeUtf8 label) | Just label <- [Map.lookup key.addressPath file.txFilePathLabels]]
 
@@ -324,7 +329,7 @@ addressLabel file key =
 -- file has none. The transaction signed must be the file's, and the
 -- signed file must name its network, which says how a signature is
 -- verified.
-signedPsbt :: [FileAccount] -> Psbt -> TxFile -> Either String Psbt
+signedPsbt :: forall n. (HwNetwork n) => [FileAccount] -> Psbt n -> TxFile n -> Either String (Psbt n)
 signedPsbt accounts source file = do
   net <- maybe (Left "The file names no network") Right file.txFileNetwork
   let tsd = file.txFileData
@@ -348,9 +353,9 @@ signedPsbt accounts source file = do
       globals = case lookupProprietary hwIdentifier networkField source.globals of
         Nothing -> insertProprietary hwIdentifier networkField (cs net.name) source.globals
         Just _ -> source.globals
-  finalized <- finalizePsbt net (Psbt source.version source.unsignedTx globals withSignatures source.outputs)
+  finalized <- finalizePsbt (Psbt source.version source.unsignedTx globals withSignatures source.outputs)
   final <- psbtPartialTransaction finalized
-  unless (S.encode final == S.encode tx) $
+  unless (encodeTx final == encodeTx tx) $
     Left "The file, once finalized, does not hold the transaction signed"
   let -- Each account of the pool rewrites the records that name its own
       -- key, from the seed of its wallet
@@ -369,7 +374,7 @@ signedPsbt accounts source file = do
     -- unsigned in the transaction, or final in the file already, gets
     -- nothing here. The finalizer clears from an input that is final
     -- already what served its signers, if the file still had it.
-    signerFields :: Network -> Maybe InputCoin -> TxIn -> WitnessStack -> PsbtMap -> PsbtMap
+    signerFields :: Network n -> Maybe InputCoin -> TxIn -> WitnessStack -> PsbtMap -> PsbtMap
     signerFields net coinM input stack m
       | BS.null input.script && null stack = m
       | isJust (finalScriptSig m) || either (const False) isJust (finalScriptWitness m) = m
@@ -425,12 +430,12 @@ signedPsbt accounts source file = do
 --
 -- signtx and signsweep run this before the user types a secret. A file
 -- that is only shown or sent needs no signer, and is not checked.
-signerChecks :: Network -> Psbt -> Either String ()
-signerChecks net psbt = do
+signerChecks :: (HwNetwork n) => Psbt n -> Either String ()
+signerChecks psbt = do
   forM_ (zip [0 :: Int ..] psbt.inputs) $ \(i, m) ->
     when (finalUnsigned m) $
       Left ("Input " <> show i <> " is final in the file and carries no signature")
-  void (signPsbt net holdsNoKey psbt)
+  void (signPsbt holdsNoKey psbt)
   where
     finalUnsigned m = case (finalScriptSig m, finalScriptWitness m) of
       (Nothing, Right Nothing) -> False
@@ -463,7 +468,7 @@ data AccountMatch = AccountMatch
 -- what it says of each of its accounts, put together, each path with the
 -- kind of its account
 data PoolMatch = PoolMatch
-  { poolMatchNetwork :: !(Maybe Network),
+  { poolMatchNetwork :: !(Maybe AnyNetwork),
     poolMatchInputPaths :: ![PoolPath],
     poolMatchOutputPaths :: ![PoolPath],
     poolMatchFingerprint :: !(Maybe Fingerprint),
@@ -514,8 +519,26 @@ poolMatch matches =
 -- which a command takes from --network or from the configuration. When
 -- nothing names a network, nothing is finalized, and such an input reads
 -- as unsigned.
-psbtTxFile :: Maybe Network -> [[FileAccount]] -> Psbt -> Either String TxFile
-psbtTxFile fallbackM pools psbt = do
+--
+-- The PSBT comes as read on any network. The file is given on the network
+-- its signatures are verified on, or on the network the PSBT came on when
+-- nothing names one. A file whose own network does not read its
+-- transactions is refused ('psbtOnNetwork'). When the file names no
+-- network, a pool of a network that does not read them is not its pool,
+-- and the network given that does not read them verifies nothing.
+psbtTxFile :: forall n. (HwNetwork n) => Maybe AnyNetwork -> [[FileAccount]] -> Psbt n -> Either String (On TxFile)
+psbtTxFile fallbackM pools given = do
+  netM <- traverse namedNetwork (lookupProprietary hwIdentifier networkField given.globals)
+  case netM of
+    Just (AnyNetwork net) -> psbtFileOn net netM fallbackM pools =<< psbtOnNetwork given
+    Nothing -> psbtFileOn (network @n) Nothing fallbackM pools given
+
+-- | The transaction file of a PSBT read on a network ('psbtTxFile'): the
+-- network the file names, when it names one, else the one the PSBT came
+-- on. Its coins and its previous transactions are read as that network
+-- has them.
+psbtFileOn :: forall n. (HwNetwork n) => Network n -> Maybe AnyNetwork -> Maybe AnyNetwork -> [[FileAccount]] -> Psbt n -> Either String (On TxFile)
+psbtFileOn readOn netM fallbackM pools psbt = do
   -- The coin of every input, as haskoin-core reads it from the fields of
   -- the input ('inputCoins'): the output of its previous transaction,
   -- which must be the transaction the input spends and have that output.
@@ -528,11 +551,10 @@ psbtTxFile fallbackM pools psbt = do
     -- A coin known from its output alone is a claim of whoever wrote the
     -- file: hw wants the transaction it comes from, which proves it
     case checkedM of
-      Just checked | checked.fromPreviousTx -> maybe noParent Right =<< nonWitnessUtxo m
+      Just checked | checked.fromPreviousTx -> maybe noParent Right =<< (nonWitnessUtxo m :: Either String (Maybe (Tx n)))
       _ -> noParent
   asked <- forM (zip [0 :: Int ..] psbt.inputs) $ \(i, m) -> first (("Input " <> show i <> ": ") <>) (sigHashType m)
   let askedSigHashes = [(i, sh) | (i, Just sh) <- zip [0 :: Int ..] asked]
-  netM <- traverse networkOf (lookupProprietary hwIdentifier networkField psbt.globals)
   feeRateM <- traverse feeRateOf (lookupProprietary hwIdentifier feeRateField psbt.globals)
   replaces <- maybe (Right []) replacesOf (lookupProprietary hwIdentifier replacesField psbt.globals)
   label <- maybe (Right noLabel) (textOf "The label of the transaction") (lookupProprietary hwIdentifier labelField psbt.globals)
@@ -546,9 +568,14 @@ psbtTxFile fallbackM pools psbt = do
       onFileNetwork m = maybe True (\net -> m.poolMatchNetwork == Just net) netM
       candidates =
         sortOn (not . onFileNetwork) $
-          [m | m <- matches, not (null m.poolMatchInputPaths)]
-            <> [m | m <- matches, null m.poolMatchInputPaths, not (null m.poolMatchOutputPaths)]
-      signsWith :: PoolMatch -> Maybe Network
+          [m | m <- tried, not (null m.poolMatchInputPaths)]
+            <> [m | m <- tried, null m.poolMatchInputPaths, not (null m.poolMatchOutputPaths)]
+      -- A file that names no network is of no pool whose network does not
+      -- read its transactions
+      tried = [m | m <- matches, isJust netM || maybe True readsPsbt m.poolMatchNetwork]
+      readsPsbt :: AnyNetwork -> Bool
+      readsPsbt (AnyNetwork (_ :: Network m)) = isRight (psbtOnNetwork psbt :: Either String (Psbt m))
+      signsWith :: PoolMatch -> Maybe AnyNetwork
       signsWith m = m.poolMatchNetwork
   chosen <- case candidates of
     [] -> do
@@ -559,54 +586,76 @@ psbtTxFile fallbackM pools psbt = do
       [] -> case [(i, sh) | (i, sh) <- askedSigHashes, not (acceptableSigHash (signsWith first') sh)] of
         (i, sh) : _ -> Left (sigHashRefusal i sh (signsWith first'))
         [] -> return (Just first')
+  let -- The file of the PSBT as a network has it, which the file names
+      -- when it names one. The transaction is the one with the final
+      -- scripts the file has. A file may still be unsigned, so this is
+      -- not haskoin-core's psbtTransaction, the extractor, which takes a
+      -- PSBT whose inputs are all final.
+      fileOf :: (HwNetwork m) => Maybe (Network m) -> Psbt m -> Either String (TxFile m)
+      fileOf namedM final = do
+        tx <- psbtPartialTransaction final
+        parentsOn <- mapM txOnNetwork (nubOrdOn txHash parents)
+        coinLabels <- forM (zip tx.inputs psbt.inputs) $ \(input, m) ->
+          fmap (\text -> (input.outpoint.hash, text)) <$> traverse (textOf "The label of a coin") (lookupProprietary hwIdentifier coinLabelField m)
+        let tsd =
+              TxSignData
+                { txSignDataTx = tx,
+                  txSignDataInputs = parentsOn,
+                  txSignDataInputPaths = maybe [] (nubOrd . (.poolMatchInputPaths)) chosen,
+                  txSignDataOutputPaths = maybe [] (nubOrd . (.poolMatchOutputPaths)) chosen,
+                  txSignDataFeeRate = feeRateM,
+                  txSignDataFingerprint = (.poolMatchFingerprint) =<< chosen,
+                  txSignDataReplaces = replaces,
+                  txSignDataLabel = label
+                }
+        return
+          TxFile
+            { txFileNetwork = namedM,
+              txFileData = tsd,
+              txFilePathLabels = maybe Map.empty (.poolMatchLabels) chosen,
+              txFileInputLabels = firstOfEach (mapMaybe id coinLabels)
+            }
   -- The finalizer of the spec, for the inputs another signer left signed
-  -- and not final
-  let signedOn = netM <|> (signsWith =<< chosen) <|> fallbackM
-  finalized <- maybe (Right psbt) (\net -> finalizePsbt net psbt) signedOn
-  -- The transaction with the final scripts the file has. A file may still
-  -- be unsigned, so this is not haskoin-core's psbtTransaction, the
-  -- extractor, which takes a PSBT whose inputs are all final.
-  tx <- psbtPartialTransaction finalized
-  coinLabels <- forM (zip tx.inputs psbt.inputs) $ \(input, m) ->
-    fmap (\text -> (input.outpoint.hash, text)) <$> traverse (textOf "The label of a coin") (lookupProprietary hwIdentifier coinLabelField m)
-  let tsd =
-        TxSignData
-          { txSignDataTx = tx,
-            txSignDataInputs = nubOrdOn txHash parents,
-            txSignDataInputPaths = maybe [] (nubOrd . (.poolMatchInputPaths)) chosen,
-            txSignDataOutputPaths = maybe [] (nubOrd . (.poolMatchOutputPaths)) chosen,
-            txSignDataFeeRate = feeRateM,
-            txSignDataFingerprint = (.poolMatchFingerprint) =<< chosen,
-            txSignDataReplaces = replaces,
-            txSignDataLabel = label
-          }
-  return
-    TxFile
-      { txFileNetwork = netM,
-        txFileData = tsd,
-        txFilePathLabels = maybe Map.empty (.poolMatchLabels) chosen,
-        txFileInputLabels = firstOfEach (mapMaybe id coinLabels)
-      }
+  -- and not final, on the network the signatures are verified on
+  case netM <|> (signsWith =<< chosen) <|> find readsPsbt fallbackM of
+    Nothing -> On readOn <$> fileOf Nothing psbt
+    Just (AnyNetwork net) -> On net <$> (fileOf (net <$ netM) =<< finalizePsbt =<< psbtOnNetwork psbt)
+
+-- | The same PSBT, as one of a transaction of another network. A file that
+-- names no network is read on one first, and its signatures are verified
+-- on the network of the pool it is of.
+--
+-- Every transaction of the PSBT goes through the reader of haskoin-core for
+-- that network, for the reason 'txOnNetwork' gives: the unsigned one, and
+-- the previous transaction of each input, which the maps hold in bytes. A
+-- PSBT of Bitcoin Cash with a witness in it is refused here, as haskoin-core
+-- refuses it in a file.
+psbtOnNetwork :: forall n m. (HwNetwork m) => Psbt n -> Either String (Psbt m)
+psbtOnNetwork psbt = do
+  unsigned <- txOnNetwork psbt.unsignedTx
+  forM_ (zip [0 :: Int ..] psbt.inputs) $ \(i, m) ->
+    first (("Input " <> show i <> ": ") <>) (nonWitnessUtxo m :: Either String (Maybe (Tx m)))
+  return (Psbt psbt.version unsigned psbt.globals psbt.inputs psbt.outputs)
 
 -- | Whether hw signs with the sighash: that of the network when known,
 -- else ALL, with or without FORKID
-acceptableSigHash :: Maybe Network -> SigHash -> Bool
+acceptableSigHash :: Maybe AnyNetwork -> SigHash -> Bool
 acceptableSigHash netM sh = case netM of
-  Just net -> sh == walletSigHash net
+  Just (AnyNetwork net) -> sh == walletSigHash net
   Nothing -> sh == sigHashAll || sh == setForkIdFlag sigHashAll
 
 -- | The refusal of an input to be signed with a sighash hw does not sign
 -- with
-sigHashRefusal :: Int -> SigHash -> Maybe Network -> String
+sigHashRefusal :: Int -> SigHash -> Maybe AnyNetwork -> String
 sigHashRefusal i sh netM =
   "Input " <> show i <> " is to be signed with the sighash " <> sigHashName sh <> ": hw signs with " <> case netM of
-    Just net -> sigHashName (walletSigHash net) <> " on " <> net.name
+    Just (AnyNetwork net) -> sigHashName (walletSigHash net) <> " on " <> net.name
     Nothing -> "ALL, or ALL|FORKID on Bitcoin Cash"
 
 -- | What the PSBT says of the account: the addresses of the account its
 -- derivation records name, and those the field of hw of an input names,
 -- given here for each input beside the script of its coin
-accountMatch :: Maybe Network -> Psbt -> [(Maybe SoftPath, Maybe ByteString)] -> FileAccount -> Either String AccountMatch
+accountMatch :: Maybe AnyNetwork -> Psbt n -> [(Maybe SoftPath, Maybe ByteString)] -> FileAccount -> Either String AccountMatch
 accountMatch netM psbt spent acc = do
   inputs <- forM (zip3 [0 :: Int ..] psbt.inputs spent) $ \(i, m, (fieldPathM, coinScriptM)) -> do
     named <- addressesOf ("Input " <> show i) m =<< inputDerivations m
@@ -620,7 +669,7 @@ accountMatch netM psbt spent acc = do
     addressesOf ("Output " <> show i) m =<< outputDerivations m
   -- The record of the account's own key, if the global map has one, says
   -- the fingerprint of the seed too
-  xpubs <- maybe (return []) (\net -> xpubRecords net psbt.globals) netM
+  xpubs <- maybe (return []) (\(AnyNetwork net) -> xpubRecords net psbt.globals) netM
   let ofAccount = [d.fingerprint | (xpub, d) <- xpubs, xpub == acc.fileAccountXPub, d.path == toGeneric acc.fileAccountPath]
       found = concat (inputs <> outputs)
   return
@@ -676,7 +725,7 @@ matchRecord acc place (public, derivation)
       Left _ -> False
     resolve rest fromSeed = case toSoft (listToPath rest) of
       Just path
-        | isChainPath path -> onChain path fromSeed
+        | isChainPath path -> onKeyChain path fromSeed
         -- A soft path off the chains: the account's key there, or a record
         -- that says it is, is refused; another wallet's is left aside
         | namesAccount fromSeed || keyAt path -> Left (offChains rest)
@@ -689,7 +738,7 @@ matchRecord acc place (public, derivation)
     -- A record at a path of a chain of the account: matched when its key
     -- is the account's there, refused when it is not but the record says
     -- so, and another wallet's otherwise
-    onChain path fromSeed
+    onKeyChain path fromSeed
       | keyAt path = Right (Just (path, fromSeed))
       | namesAccount fromSeed = Left (place <> " names the key " <> pathToStr path <> " of the account, but carries another public key")
       | otherwise = Right Nothing
@@ -700,21 +749,21 @@ matchRecord acc place (public, derivation)
 firstOfEach :: (Ord k) => [(k, v)] -> Map k v
 firstOfEach = Map.fromListWith (\_ earlier -> earlier)
 
-networkOf :: ByteString -> Either String Network
-networkOf bytes = do
+namedNetwork :: ByteString -> Either String AnyNetwork
+namedNetwork bytes = do
   name <- textOf "The network" bytes
   maybe (Left ("Unknown network " <> cs (visibleText name))) Right (networkNamed (cs name))
 
 feeRateOf :: ByteString -> Either String Natural
 feeRateOf bytes
-  | BS.length bytes == 8 = first (const problem) (fromIntegral <$> S.runGet S.getWord64le bytes)
+  | BS.length bytes == 8 = first (const problem) (fromIntegral <$> runGet (getLE @Word64) bytes)
   | otherwise = Left problem
   where
     problem = "The fee rate of the file is not a 64-bit integer"
 
 replacesOf :: ByteString -> Either String [TxHash]
 replacesOf bytes
-  | BS.length bytes `mod` 32 == 0 = first (const problem) (mapM S.decode (chunks bytes))
+  | BS.length bytes `mod` 32 == 0 = first (const problem) (mapM decodeSerial (chunks bytes))
   | otherwise = Left problem
   where
     problem = "The transactions replaced are not a list of transaction ids"

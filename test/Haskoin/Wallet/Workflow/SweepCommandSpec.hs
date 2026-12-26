@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -36,6 +37,7 @@ import Haskoin
 import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.HwTestUtils
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Store (PublishFailure (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Workflow.TestUtils
@@ -55,7 +57,7 @@ spec = do
 
 -- | Two small coins at the address of the other key,
 -- 1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH: 600 and 900 satoshis
-smallKeyCoins :: Tx
+smallKeyCoins :: Tx 'Btc
 smallKeyCoins = fundingTx 13 [(otherKeyAddr, 600), (otherKeyAddr, 900)]
 
 -- | A chain whose block 800000 holds the coin of 30000 of the old key and
@@ -79,11 +81,11 @@ plain = ["--sweep-to", textOf (externalAddr 0), "--fee-rate", "10"]
 
 -- | What the network is handed of the plain sweep: the coin of the old
 -- key, and 28080 for the first address of the portfolio
-plainHanded :: ([OutPoint], [(Word64, Either String Address)])
+plainHanded :: ([OutPoint], [(Word64, Either String (Address 'Btc))])
 plainHanded = ([OutPoint (txHash oldCoin) 0], [(28080, Right (externalAddr 0))])
 
 -- | The coins a transaction spends, sorted, and what it pays, by amount
-handed :: Tx -> ([OutPoint], [(Word64, Either String Address)])
+handed :: Tx 'Btc -> ([OutPoint], [(Word64, Either String (Address 'Btc))])
 handed tx = let (spent, paid) = spendsAndPays tx in (sort spent, paid)
 
 {- The same sweep, both ways -}
@@ -102,7 +104,7 @@ data Sweeping = Sweeping
     sweepTyped :: [Text],
     -- | What the network must be handed: the coins the transaction spends,
     -- sorted, and what it pays, by amount
-    sweepHanded :: ([OutPoint], [(Word64, Either String Address)])
+    sweepHanded :: ([OutPoint], [(Word64, Either String (Address 'Btc))])
   }
 
 -- | The sweeps made both ways, one for each kind of option of sweep
@@ -250,7 +252,7 @@ bothWaysSpec =
           keys <- writeKeyFile home
           _ <- sweptWith way home keys plain []
           modifyIORef chain mine
-          (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 28080)]
+          (spendableOn (AnyNetwork btc) <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 28080)]
 
 {- A sweep that pays no portfolio -}
 
@@ -276,7 +278,7 @@ outsideSpec = do
         keys <- writeKeyFile home
         sent <- answer home (["sweep", "--key-file", keys] <> outside) ["y"]
         published <- inMempool <$> readIORef chain
-        sent `shouldSatisfy` \case ResponseSentTx net txid _ -> net == btc && [txid] == (txHash <$> published); _ -> False
+        sent `shouldSatisfy` \case ResponseSentTx net txid _ -> net == (AnyNetwork btc) && [txid] == (txHash <$> published); _ -> False
 
     it "leaves no pending transaction in the wallet" $
       withChain oldKeyChain $ \home _ -> do

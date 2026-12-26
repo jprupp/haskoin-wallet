@@ -39,8 +39,8 @@ import Haskoin.Wallet.Tx.Change (changeOf)
 import Numeric.Natural (Natural)
 
 -- | An address a transaction spends from or pays, as hw shows it
-data TxAddress = TxAddress
-  { txAddress :: !Address,
+data TxAddress n = TxAddress
+  { txAddress :: !(Address n),
     -- | What it spends or receives. None for an address another wallet
     -- spends from in a transaction on the chain: that wallet's coins are
     -- nothing to this one.
@@ -84,7 +84,7 @@ heldElsewhereAddress held = HeldAddress (elsewherePath held) (elsewhereLabel hel
 -- coins are the payer's, and with what it spends in one in preparation
 -- ('txInPreparation'): the user may be about to sign it, as a sweep,
 -- or to send it, and checks what each address gives.
-spentFrom :: TxInfo -> [TxAddress]
+spentFrom :: TxInfo n -> [TxAddress n]
 spentFrom info =
   [TxAddress a (Just v) (Just (HeldAddress p l Nothing)) (coinLabelsOf outpoints) (tagsAt info a) Nothing | (a, MyInputs v p l outpoints) <- Map.assocs (summaryMyInputs summary)]
     <> [fromOthers a v | (a, v) <- Map.assocs (summaryOtherInputs summary)]
@@ -123,7 +123,7 @@ spentFrom info =
 -- one sweep may pay the portfolio a tenth of them and a stranger the
 -- rest, and the user who signs it must see every address it pays. An
 -- external transaction pays others only.
-paidTo :: TxInfo -> ([TxAddress], [TxAddress])
+paidTo :: TxInfo n -> ([TxAddress n], [TxAddress n])
 paidTo info =
   case summaryType summary of
     TxOutgoing -> (toOthers <> paidInWallet, change)
@@ -148,7 +148,7 @@ paidTo info =
 -- its change: the addresses of 'paidTo', with a row for each output
 -- ('eachOutput'). It is what a view lists under To and Change. 'paidTo'
 -- serves the views that name an address once, with all it receives.
-paidOutputs :: TxInfo -> ([TxAddress], [TxAddress])
+paidOutputs :: TxInfo n -> ([TxAddress n], [TxAddress n])
 paidOutputs info = (concatMap (eachOutput info) to, concatMap (eachOutput info) change)
   where
     (to, change) = paidTo info
@@ -166,17 +166,17 @@ paidOutputs info = (concatMap (eachOutput info) to, concatMap (eachOutput info) 
 -- It is not for an address of 'spentFrom': the amounts are those of the
 -- outputs to the address, and an address may be spent from and paid in
 -- one transaction.
-eachOutput :: TxInfo -> TxAddress -> [TxAddress]
+eachOutput :: TxInfo n -> TxAddress n -> [TxAddress n]
 eachOutput info row = case txAddressValue row of
   Just total -> [row {txAddressValue = Just amount} | amount <- outputsPaying (txInfoSummary info) (txAddress row) total]
   Nothing -> [row]
 
 -- | The contact of the address book an address of others in a
 -- transaction is, if it is one
-contactAt :: TxInfo -> Address -> Maybe Contact
+contactAt :: TxInfo n -> Address n -> Maybe Contact
 contactAt info addr = Map.lookup addr (txInfoContacts info)
 
 -- | The tags of an address of the portfolio in a transaction, all of
 -- them, or none for an address without tags
-tagsAt :: TxInfo -> Address -> [ShownTag]
+tagsAt :: TxInfo n -> Address n -> [ShownTag]
 tagsAt info addr = Map.findWithDefault [] addr (txAddressTags (txInfoTags info))

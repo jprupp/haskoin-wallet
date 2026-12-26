@@ -49,6 +49,7 @@ import Haskoin.Wallet.Database.Address (AddressFunds (..), CoinBalance (..), add
 import Haskoin.Wallet.Database.PendingTx (Retag (..), intercalateAnd)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), poolPathText)
+import Haskoin.Wallet.Network (AnyNetwork, withAnyNetwork)
 import Haskoin.Wallet.ShortId (shortHashText)
 import Haskoin.Wallet.Tags (ShownTag (..), tagText)
 import Numeric.Natural (Natural)
@@ -61,7 +62,7 @@ import System.IO
 -- for, the time it was created in the time zone of the computer. Its path
 -- is padded to the given width, that of the longest path of its section
 -- (@longestPathWidth@ of "Haskoin.Wallet.Cli.PrettyPrinter.Listing").
-listedAddressDoc :: View -> Network -> AmountUnit -> Natural -> DBAddress -> AddressFunds -> [ShownTag] -> IO (Doc Style)
+listedAddressDoc :: View -> AnyNetwork -> AmountUnit -> Natural -> DBAddress -> AddressFunds -> [ShownTag] -> IO (Doc Style)
 listedAddressDoc view net unit pad addr funds tags = do
   created <- utcToLocalZonedTime (dBAddressCreated addr)
   return $ case view of
@@ -83,7 +84,7 @@ listedAddressDoc view net unit pad addr funds tags = do
 -- brackets ('tagMarks'), in the compact view and in the verbose one
 -- alike: they are few and short, and say which groups the address is in
 -- as the label says what it is for.
-addressLine :: PathNaming -> Network -> Bool -> Natural -> DBAddress -> [ShownTag] -> Doc Style
+addressLine :: PathNaming -> AnyNetwork -> Bool -> Natural -> DBAddress -> [ShownTag] -> Doc Style
 addressLine paths net mixed pad addr tags =
   cellsLine $
     [leftCell (fromIntegral pad) path (text path), plainCell (pretty (dBAddressAddress addr))]
@@ -100,7 +101,7 @@ addressLine paths net mixed pad addr tags =
 -- costs five columns, and saves the user from reading the address to
 -- tell them apart. The path is alone for an address that does not read on
 -- the network, which hw never stores.
-rowPathText :: Network -> DBAddress -> Text
+rowPathText :: AnyNetwork -> DBAddress -> Text
 rowPathText net addr = maybe (pathText (addrPath addr)) poolPathText (addrPoolPath net addr)
 
 -- | An address in two lines: its first line, then what it holds, what
@@ -128,13 +129,13 @@ rowPathText net addr = maybe (pathText (addrPath addr)) poolPathText (addrPoolPa
 -- stands apart, after a comma. It followed the amount received as "in 2
 -- transactions", which said of an address paid once, then emptied, that
 -- two payments had made up its amount.
-compactAddressDoc :: Network -> AmountUnit -> Natural -> DBAddress -> AddressFunds -> [ShownTag] -> Doc Style
+compactAddressDoc :: AnyNetwork -> AmountUnit -> Natural -> DBAddress -> AddressFunds -> [ShownTag] -> Doc Style
 compactAddressDoc = compactAddressDocOf ownPathsAlone
 
 -- | 'compactAddressDoc', with the path of the address written as the
 -- paths of the view are: an answer may be about another portfolio than
 -- the active one, and its paths then name theirs
-compactAddressDocOf :: PathNaming -> Network -> AmountUnit -> Natural -> DBAddress -> AddressFunds -> [ShownTag] -> Doc Style
+compactAddressDocOf :: PathNaming -> AnyNetwork -> AmountUnit -> Natural -> DBAddress -> AddressFunds -> [ShownTag] -> Doc Style
 compactAddressDocOf paths net unit pad addr funds tags =
   vcat [addressLine paths net False pad addr tags, indent 2 activity]
   where
@@ -162,7 +163,7 @@ compactAddressDocOf paths net unit pad addr funds tags =
 -- these eight, which says that it is not synced ('notSyncedWords'):
 -- eight zeros would say that nobody paid it, and hw never asked (the
 -- type t'AddressFunds').
-verboseAddressDoc :: PathNaming -> Network -> AmountUnit -> Natural -> ZonedTime -> DBAddress -> AddressFunds -> [ShownTag] -> Doc Style
+verboseAddressDoc :: PathNaming -> AnyNetwork -> AmountUnit -> Natural -> ZonedTime -> DBAddress -> AddressFunds -> [ShownTag] -> Doc Style
 verboseAddressDoc paths net unit pad created addr funds tags =
   vcat (addressLine paths net False pad addr tags : (indent 2 <$> (held <> [field 12 "Created" <> text (secondText created)])))
   where
@@ -224,7 +225,7 @@ addressAnswerDoc naming code choice activeM ref addr funds tags contactM followe
 --
 -- The change addresses where the tags stopped come after them, apart
 -- (@changeStopsDoc@).
-changeFollowedDoc :: PathNaming -> Network -> AmountUnit -> ChangeFollowed -> Doc Style
+changeFollowedDoc :: PathNaming -> AnyNetwork -> AmountUnit -> ChangeFollowed -> Doc Style
 changeFollowedDoc paths net unit followed =
   vcat . intersperse mempty $
     vcat (said : [compactAddressDocOf paths net unit pad addr funds tags | (addr, funds, tags) <- followed.followedRows])
@@ -239,7 +240,7 @@ changeFollowedDoc paths net unit followed =
       (RemoveTags, True) -> prose "No change address down the chain of its payments was untagged with it"
 
 -- | The width that lines up the paths of the addresses, as in a listing
-pathPad :: PathNaming -> Network -> [DBAddress] -> Natural
+pathPad :: PathNaming -> AnyNetwork -> [DBAddress] -> Natural
 pathPad paths net addrs = maximum (0 : [fromIntegral (Text.length (rowPathText net addr) + length (ownSuffix paths)) | addr <- addrs])
 
 -- | The change addresses where the tags of tag --with-change stopped:
@@ -248,7 +249,7 @@ pathPad paths net addrs = maximum (0 : [fromIntegral (Text.length (rowPathText n
 -- payment, by the short id every command takes, and the address of the
 -- coin from outside the group, by its path: tagging that address is what
 -- lets the tags go further, and hw does not decide it for the user.
-changeStopsDoc :: PathNaming -> Network -> AmountUnit -> [ChangeStop] -> Doc Style
+changeStopsDoc :: PathNaming -> AnyNetwork -> AmountUnit -> [ChangeStop] -> Doc Style
 changeStopsDoc paths net unit stops =
   vcat (prose ("Not tagged, where the chain stops: " <> count) : concatMap stopDoc stops)
   where
@@ -339,7 +340,7 @@ cutAddressNote path =
 -- | An address as balances lists it, in the view asked for. The table
 -- needs the account for the widths of its columns: rowsPrinter lays it
 -- out ('balanceRowDoc').
-listedBalanceDoc :: View -> Network -> AmountUnit -> Natural -> DBAddress -> CoinBalance -> [ShownTag] -> Doc Style
+listedBalanceDoc :: View -> AnyNetwork -> AmountUnit -> Natural -> DBAddress -> CoinBalance -> [ShownTag] -> Doc Style
 listedBalanceDoc view net unit pad addr balance tags = case view of
   Verbose -> verboseBalanceDoc net unit pad addr balance tags
   _ -> coinBalanceDoc net unit pad addr balance tags
@@ -347,7 +348,7 @@ listedBalanceDoc view net unit pad addr balance tags = case view of
 -- | An address as balances shows it: its first line, with a change
 -- address marked as one among the receiving addresses, then the value of
 -- its coins, what it can spend now, and the rest, which waits
-coinBalanceDoc :: Network -> AmountUnit -> Natural -> DBAddress -> CoinBalance -> [ShownTag] -> Doc Style
+coinBalanceDoc :: AnyNetwork -> AmountUnit -> Natural -> DBAddress -> CoinBalance -> [ShownTag] -> Doc Style
 coinBalanceDoc net unit pad addr balance tags =
   vcat
     [ addressLine ownPathsAlone net True pad addr tags,
@@ -364,7 +365,7 @@ coinBalanceDoc net unit pad addr balance tags =
 -- The coins that hold tokens of Bitcoin Cash have a line too, only at an
 -- address that has some: no other network has tokens, and few addresses
 -- of Bitcoin Cash do, so the line would be a zero nearly everywhere.
-verboseBalanceDoc :: Network -> AmountUnit -> Natural -> DBAddress -> CoinBalance -> [ShownTag] -> Doc Style
+verboseBalanceDoc :: AnyNetwork -> AmountUnit -> Natural -> DBAddress -> CoinBalance -> [ShownTag] -> Doc Style
 verboseBalanceDoc net unit pad addr balance tags =
   vcat $
     addressLine ownPathsAlone net True pad addr tags
@@ -394,10 +395,10 @@ verboseBalanceDoc net unit pad addr balance tags =
 -- (@longestPathWidth@ of "Haskoin.Wallet.Cli.PrettyPrinter.Listing"), the
 -- address that of the widest address the account can have
 -- ('addressWidth'), and the tags the second width given.
-addressTableColumns :: AmountUnit -> Network -> [AccountKind] -> Natural -> Natural -> Bool -> [Column]
+addressTableColumns :: AmountUnit -> AnyNetwork -> [AccountKind] -> Natural -> Natural -> Bool -> [Column]
 addressTableColumns unit net kinds pad tagsWide internal =
   [ column "Path" pad LeftSide,
-    column "Address" (addressWidth net kinds) LeftSide,
+    column "Address" (withAnyNetwork net (`addressWidth` kinds)) LeftSide,
     amountColumn "Total" unit,
     amountColumn "Spendable" unit,
     amountColumn "Received" unit,
@@ -424,7 +425,7 @@ txCountWidth = 5
 -- transactions empty too: a zero there would say that nobody paid it,
 -- and hw never asked (the type t'AddressFunds'). The column is too
 -- narrow for the words of the other views.
-addressRowDoc :: AmountUnit -> Network -> [Column] -> DBAddress -> AddressFunds -> [ShownTag] -> Doc Style
+addressRowDoc :: AmountUnit -> AnyNetwork -> [Column] -> DBAddress -> AddressFunds -> [ShownTag] -> Doc Style
 addressRowDoc unit net headed addr funds tags =
   tableLine (zip headed cells)
   where
@@ -453,10 +454,10 @@ addressRowDoc unit net headed addr funds tags =
 -- | The columns of the table of balances. The path takes the width given,
 -- that of the longest path of the account on its two chains, and the
 -- address that of the widest address the account can have.
-balanceTableColumns :: AmountUnit -> Network -> [AccountKind] -> Natural -> Natural -> [Column]
+balanceTableColumns :: AmountUnit -> AnyNetwork -> [AccountKind] -> Natural -> Natural -> [Column]
 balanceTableColumns unit net kinds pad tagsWide =
   [ column "Path" pad LeftSide,
-    column "Address" (addressWidth net kinds) LeftSide,
+    column "Address" (withAnyNetwork net (`addressWidth` kinds)) LeftSide,
     amountColumn "Total" unit,
     amountColumn "Spendable" unit,
     amountColumn "Unspendable" unit,
@@ -468,7 +469,7 @@ balanceTableColumns unit net kinds pad tagsWide =
 -- given: its path, the address, the value of its coins and what it can
 -- spend, in green unless zero, the rest in yellow unless zero, then its
 -- label, or that it is a change address
-balanceRowDoc :: AmountUnit -> Network -> [Column] -> DBAddress -> CoinBalance -> [ShownTag] -> Doc Style
+balanceRowDoc :: AmountUnit -> AnyNetwork -> [Column] -> DBAddress -> CoinBalance -> [ShownTag] -> Doc Style
 balanceRowDoc unit net headed addr balance tags =
   tableLine $
     zip

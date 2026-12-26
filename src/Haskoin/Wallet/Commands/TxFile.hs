@@ -1,5 +1,6 @@
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes #-}
 
 -- | Transaction files, as the commands read and write them. A command reads
 -- the file of --input, a PSBT in bytes or in base64 text, or a transaction
@@ -20,6 +21,7 @@ module Haskoin.Wallet.Commands.TxFile
     TxFileForm (..),
     txFileForm,
     txFileOfBytes,
+    fileReadOn,
     fileNetwork,
     writeTxFile,
     writeOutput,
@@ -33,8 +35,9 @@ import Data.Bifunctor (first)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
 import Data.Char (isHexDigit)
+import Data.Either (isRight, rights)
 import Data.Foldable (for_)
-import Data.List (nub)
+import Data.List (find, nub)
 import Data.Maybe (fromMaybe)
 import Data.String.Conversions (cs)
 import Data.Text.Encoding (encodeUtf8)
@@ -45,7 +48,8 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.FileIO
-import Haskoin.Wallet.Tx.PsbtFile (FileAccount (..), psbtTxFile, txFilePsbt)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), portfolioNetworks)
+import Haskoin.Wallet.Tx.PsbtFile (FileAccount (..), psbtOnNetwork, psbtTxFile, txFilePsbt)
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Signing (labelledTxFile)
 import Haskoin.Wallet.Util
@@ -67,7 +71,7 @@ fileAccountOf portfolio acc =
   FileAccount (accountXPubKey acc) (accountKind acc) (accountPath portfolio acc) (portfolioFingerprint portfolio) (accountNetwork acc)
 
 -- | The keys of the accounts of a pool, as its files name them
-poolFileAccounts :: Pool -> ExceptT String (DB IO) [FileAccount]
+poolFileAccounts :: Pool n -> ExceptT String (DB IO) [FileAccount]
 poolFileAccounts pool = do
   portfolio <- getPortfolio pool.poolPortfolio
   map (fileAccountOf portfolio . snd) <$> lift (poolAccounts pool)
@@ -75,14 +79,21 @@ poolFileAccounts pool = do
 -- | A transaction file as read: the transaction file, and the PSBT it was
 -- read from when it was one, for the signed transaction to be written
 -- into it
-data TxFileRead = TxFileRead !TxFile !(Maybe Psbt)
+data TxFileRead n = TxFileRead !(TxFile n) !(Maybe (Psbt n))
+
+-- | The same file, as one of a transaction of the network given: the
+-- network of the pool the wallet found for it, when the file names none
+-- and was read on another one. It is refused when that network does not
+-- read its transactions ('txFileOnNetwork', 'psbtOnNetwork').
+fileReadOn :: (HwNetwork n, HwNetwork m) => Network m -> TxFileRead n -> Either String (TxFileRead m)
+fileReadOn net (TxFileRead file sourceM) = TxFileRead <$> txFileOnNetwork net file <*> mapM psbtOnNetwork sourceM
 
 -- | A pending transaction of the wallet, read as a file that names no
 -- network and labels no address, and that comes from no PSBT: what a
 -- command given a hash works on, in place of the file of a command given
 -- --input
-heldTxRead :: PendingTx -> TxFileRead
-heldTxRead held = TxFileRead (plainTxFile Nothing held.pendingTxData) Nothing
+heldTxRead :: On PendingTx -> On TxFileRead
+heldTxRead (On net held) = On net $ TxFileRead (plainTxFile Nothing held.pendingTxData) Nothing
 
 -- | The transaction file at the path. A PSBT, in bytes or in base64 text,
 -- is read with its paths relative to the portfolio of the wallet its
@@ -95,7 +106,7 @@ heldTxRead held = TxFileRead (plainTxFile Nothing held.pendingTxData) Nothing
 -- the configuration. It says how the signatures another signer left in a
 -- PSBT are verified when neither the file nor a portfolio of the wallet
 -- names a network ('psbtTxFile').
-readTxFileIn :: Network -> FilePath -> ExceptT String (DB IO) TxFileRead
+readTxFileIn :: AnyNetwork -> FilePath -> ExceptT String (DB IO) (On TxFileRead)
 readTxFileIn fallback file = do
   bytes <- liftEitherIO $ readFileBytes file
   txFileOfBytes fallback file bytes
@@ -134,22 +145,40 @@ fileText bytes = C8.strip (fromMaybe bytes (BS.stripPrefix (encodeUtf8 "\xFEFF")
 
 -- | The transaction file of the bytes of a file, read as 'readTxFileIn'
 -- reads it
-txFileOfBytes :: Network -> FilePath -> BS.ByteString -> ExceptT String (DB IO) TxFileRead
+--
+-- The bytes of a PSBT name no network, and haskoin-core reads them as a
+-- network has them: a previous transaction with witness data is none of
+-- Bitcoin Cash. The PSBT is read on the network given first, and then
+-- on the others, to find the network its file is on ('psbtTxFile'): the
+-- one the file names, else that of the pool its records name, else the
+-- one given. The PSBT kept is the bytes read on that network.
+txFileOfBytes :: AnyNetwork -> FilePath -> BS.ByteString -> ExceptT String (DB IO) (On TxFileRead)
 txFileOfBytes fallback file bytes =
   case txFileForm bytes of
-    Just PsbtBytes -> fromPsbt =<< refused (decodePsbt bytes)
-    Just PsbtText -> fromPsbt =<< refused (decodePsbtBase64 (fileText bytes))
-    Just HexTransaction -> fromRawTx =<< refused (rawTransaction (fileText bytes))
+    Just PsbtBytes -> fromPsbt (decodePsbt bytes)
+    Just PsbtText -> fromPsbt (decodePsbtBase64 (fileText bytes))
+    Just HexTransaction -> fromRawTx (fileText bytes)
     Nothing -> throwError (couldNotRead file "Not a PSBT, in bytes or in base64 text, nor the hexadecimal of a transaction")
   where
     refused :: Either String a -> ExceptT String (DB IO) a
     refused = liftEither . first (couldNotRead file)
-    fromPsbt psbt = do
+    -- The networks to read a PSBT on, the one given first
+    readingNetworks = fallback : filter (/= fallback) portfolioNetworks
+    fromPsbt :: (forall n. (HwNetwork n) => Either String (Psbt n)) -> ExceptT String (DB IO) (On TxFileRead)
+    fromPsbt decoded = do
       -- The accounts of each pool together: a payment may spend the
       -- coins of both
       pools <- lift allAccountPools
-      txFile <- refused $ psbtTxFile (Just fallback) pools psbt
-      return $ TxFileRead txFile (Just psbt)
+      let fileOn :: AnyNetwork -> Either String (On TxFile)
+          fileOn (AnyNetwork net) = psbtTxFile (Just fallback) pools =<< onNet net decoded
+          onNet :: Network n -> Either String (Psbt n) -> Either String (Psbt n)
+          onNet _ = id
+          readsIt (AnyNetwork net) = isRight (onNet net decoded)
+      -- The refusal is the one of the network given, when no network
+      -- reads the bytes
+      On net txFile <- refused . fileOn $ fromMaybe fallback (find readsIt readingNetworks)
+      source <- refused (onNet net decoded)
+      return $ On net (TxFileRead txFile (Just source))
     allAccountPools = do
       accounts <- getAccounts
       let poolsHeld = nub [accountPool acc | (_, _, acc) <- accounts]
@@ -158,19 +187,28 @@ txFileOfBytes fallback file bytes =
     -- text: haskoin-core's decodeTx refuses bytes after the transaction,
     -- as Bitcoin Core does. The words of the parser name its internals,
     -- so the refusal is hw's own.
-    rawTransaction :: BS.ByteString -> Either String Tx
+    rawTransaction :: (HwNetwork n) => BS.ByteString -> Either String (Tx n)
     rawTransaction text =
       maybe (Left notOneTransaction) (first (const notOneTransaction) . decodeTx) (decodeHex (cs text))
     notOneTransaction = "The hexadecimal text is not one whole transaction"
-    fromRawTx tx = do
-      heldM <- lookupPendingTx (nosigHash tx)
-      held <- liftMaybe "The file holds a transaction alone, which the wallet does not hold as pending: hw needs the whole transaction each of its coins comes from, which a PSBT carries" heldM
+    -- The transaction is read on the first network that reads it, to
+    -- find the pending transaction it is, and then on the network of
+    -- that one
+    fromRawTx text = do
+      pendingHash <- refused $ case rights [nosigHash <$> onNet' net (rawTransaction text) | AnyNetwork net <- readingNetworks] of
+        read' : _ -> Right read'
+        [] -> Left notOneTransaction
+      heldM <- lookupPendingTx pendingHash
+      On net held <- liftMaybe "The file holds a transaction alone, which the wallet does not hold as pending: hw needs the whole transaction each of its coins comes from, which a PSBT carries" heldM
+      tx <- refused (rawTransaction text)
       let tsd = held.pendingTxData
-      return $ TxFileRead (plainTxFile Nothing tsd {txSignDataTx = tx}) Nothing
+      return $ On net (TxFileRead (plainTxFile Nothing tsd {txSignDataTx = tx}) Nothing)
+    onNet' :: Network n -> Either String (Tx n) -> Either String (Tx n)
+    onNet' _ = id
 
 -- | The network a file is on, when something names it: the file itself,
 -- or --network, which may only repeat what the file names
-fileNetwork :: Maybe Network -> Maybe Network -> ExceptT String (DB IO) (Maybe Network)
+fileNetwork :: Maybe AnyNetwork -> Maybe AnyNetwork -> ExceptT String (DB IO) (Maybe AnyNetwork)
 fileNetwork givenM fileM = case (givenM, fileM) of
   (Just given, Just named)
     | given /= named -> throwError $ "The file is on " <> named.name <> ", not on the --network " <> given.name
@@ -179,7 +217,7 @@ fileNetwork givenM fileM = case (givenM, fileM) of
 -- | Write a transaction file as a PSBT, with the keys of the accounts of
 -- its pool when it has one, named by the fingerprint of the mnemonic and
 -- their paths, at a path that must be free
-writeTxFile :: Maybe Pool -> FilePath -> TxFile -> ExceptT String (DB IO) ()
+writeTxFile :: Maybe (Pool n) -> FilePath -> TxFile n -> ExceptT String (DB IO) ()
 writeTxFile poolM file txFile = do
   accounts <- maybe (return []) poolFileAccounts poolM
   psbt <- liftEither $ txFilePsbt accounts txFile
@@ -188,5 +226,5 @@ writeTxFile poolM file txFile = do
 -- | Write a transaction of the network to the --output file, when there is
 -- one, with the labels of its addresses as its summary has them, and the
 -- keys of its pool when it has one
-writeOutput :: Maybe Pool -> Network -> Maybe FilePath -> TxInfo -> TxSignData -> ExceptT String (DB IO) ()
+writeOutput :: Maybe (Pool n) -> Network n -> Maybe FilePath -> TxInfo n -> TxSignData n -> ExceptT String (DB IO) ()
 writeOutput poolM net output info tsd = for_ output $ \file -> writeTxFile poolM file (labelledTxFile net info tsd)

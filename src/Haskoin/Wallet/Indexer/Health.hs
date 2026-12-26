@@ -5,9 +5,9 @@
 -- | What indexerstatus reads in the health check of the indexer of hw:
 -- how far its sync is, and the addresses it refuses.
 --
--- The indexer answers @\/health@ as Haskoin Store 3 does, with the
--- checks that haskoin-core reads, and with a check of its own,
--- @wallet@, whose data haskoin-core keeps as it is. hw reads the numbers
+-- The indexer answers @\/health@ as Haskoin Store 4 does, with the
+-- checks that haskoin-client reads, and with a check of its own,
+-- @wallet@, whose data haskoin-client keeps as it is. hw reads the numbers
 -- of the checks, never their sentences, which are written for a person
 -- and may change from one version of the indexer to the next.
 --
@@ -37,8 +37,7 @@ module Haskoin.Wallet.Indexer.Health
   )
 where
 
-import Data.Aeson (Value, withObject, (.:))
-import Data.Aeson.Types (Parser, parseMaybe)
+import Data.Bytewise.Json (Parser, Value, parseMaybe, withObject, (.:))
 import Data.Maybe (catMaybes, isNothing, listToMaybe, mapMaybe)
 import Haskoin (BlockHeight)
 import qualified Haskoin.Store.Data as Store

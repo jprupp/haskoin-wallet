@@ -53,6 +53,7 @@ import Haskoin.Wallet.Database.Address (isIntPath)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Keys (PoolPath (..), kindName, poolPathText)
+import Haskoin.Wallet.Network (HwNetwork, On (..))
 import Haskoin.Wallet.ShortId (shortCoinText, shortHashText)
 import Haskoin.Wallet.Tx.Addresses (HeldAddress (..), TxAddress (..), paidOutputs, paidTo, spentFrom)
 import Haskoin.Wallet.Tx.LockTime (CoinAge (..), lockTimeApplies, lockTimeDate, longestLocks)
@@ -90,13 +91,13 @@ import Prettyprinter (Doc, align, annotate, fillSep, hcat, indent, pretty, punct
 -- written as given (the type t'PathNaming'): txs lists the active portfolio
 -- ('activePaths'), and a listing of every portfolio has transactions of
 -- other ones ('Haskoin.Wallet.Cli.PrettyPrinter.Place.listedPaths').
-listedTxDoc :: PathNaming -> View -> Network -> AmountUnit -> Maybe PortfolioRef -> Maybe Integer -> TxInfo -> IO (Doc Style)
+listedTxDoc :: (HwNetwork n) => PathNaming -> View -> Network n -> AmountUnit -> Maybe PortfolioRef -> Maybe Integer -> TxInfo n -> IO (Doc Style)
 listedTxDoc paths view net unit portfolioM balanceM info = do
   time <- localTxTime info
   lockDate <- localLockDate info
   return $ case view of
     Compact -> compactTxDoc paths net unit portfolioM balanceM time info
-    Verbose -> verboseTxDoc paths net unit (whereFields net (listedWhere <$> portfolioM) info) balanceM time lockDate info
+    Verbose -> verboseTxDoc paths unit (whereFields net (listedWhere <$> portfolioM) info) balanceM time lockDate info
     -- The table needs the width of its column of tags: sectionsPrinter
     -- lays it out ('txRowDoc', 'pendingRowDoc')
     Table -> compactTxDoc paths net unit portfolioM balanceM time info
@@ -108,7 +109,7 @@ listedTxDoc paths view net unit portfolioM balanceM info = do
 -- network, and the types of the portfolio's addresses it involves, when
 -- it involves any. A portfolio holds coins of both types on Bitcoin, and
 -- the types tell which of them a transaction touched.
-whereFields :: Network -> Maybe (Doc Style) -> TxInfo -> [Doc Style]
+whereFields :: Network n -> Maybe (Doc Style) -> TxInfo n -> [Doc Style]
 whereFields net portfolioM info =
   [field 9 "Portfolio" <> named | Just named <- [portfolioM]]
     <> [field 9 "Network" <> text net.name]
@@ -122,23 +123,23 @@ whereFields net portfolioM info =
 -- when it is not the active one ('seenPortfolioDoc'), and every path then
 -- names its portfolio ('pathsSeenFrom'). Each portfolio is named with its
 -- wallet or not, as given.
-txAnswerDoc :: WalletNaming -> Network -> Maybe SeenFrom -> UnitChoice -> TxInfo -> IO (Doc Style)
+txAnswerDoc :: (HwNetwork n) => WalletNaming -> Network n -> Maybe SeenFrom -> UnitChoice -> TxInfo n -> IO (Doc Style)
 txAnswerDoc naming net seenM choice info = do
   time <- localTxTime info
   lockDate <- localLockDate info
   let paths = maybe (activePaths naming) (pathsSeenFrom naming) seenM
-  return $ verboseTxDoc paths net (unitOn net choice) (whereFields net (seenPortfolioDoc naming <$> seenM) info) Nothing time lockDate info
+  return $ verboseTxDoc paths (unitOn net choice) (whereFields net (seenPortfolioDoc naming <$> seenM) info) Nothing time lockDate info
 
 -- | That time in the time zone of the computer, as the clock read it then.
 -- A transaction of the summer shows summer time, even in winter.
-localTxTime :: TxInfo -> IO (Maybe ZonedTime)
+localTxTime :: TxInfo n -> IO (Maybe ZonedTime)
 localTxTime = traverse utcToLocalZonedTime . txTime
 
 -- | The date the lock time of the transaction waits for, in the time zone
 -- of the computer, when the lock time is a time ('lockTimeDate'), as
 -- 'localTxTime' gives the time of the transaction. Nothing when the lock
 -- time is a block, or none.
-localLockDate :: TxInfo -> IO (Maybe ZonedTime)
+localLockDate :: TxInfo n -> IO (Maybe ZonedTime)
 localLockDate = traverse utcToLocalZonedTime . lockTimeDate . summaryLockTime . txInfoSummary
 
 -- | The first line of the verbose view of a transaction: its time, its
@@ -152,7 +153,7 @@ localLockDate = traverse utcToLocalZonedTime . lockTimeDate . summaryLockTime . 
 -- from it. Its amount is all that it spends, fee included, as the amount
 -- of a payment is: without a sign or a colour, since it is neither in
 -- nor out ('spentOfOthers').
-headlineDoc :: (Natural -> String) -> AmountUnit -> Maybe ZonedTime -> TxInfo -> Doc Style
+headlineDoc :: (Natural -> String) -> AmountUnit -> Maybe ZonedTime -> TxInfo n -> Doc Style
 headlineDoc countText unit time (TxInfo summary status _ _ _ _ _ _ _) =
   cellsLine
     [ plainCell (headlineTime status time),
@@ -250,14 +251,14 @@ statusWords countText paid = \case
 -- came after the balance and an address already, and the line ran far
 -- past 80 columns. How many addresses the transaction pays that no line
 -- names ends the last line that names one (@purposeOf@).
-compactTxDoc :: PathNaming -> Network -> AmountUnit -> Maybe PortfolioRef -> Maybe Integer -> Maybe ZonedTime -> TxInfo -> Doc Style
+compactTxDoc :: (HwNetwork n) => PathNaming -> Network n -> AmountUnit -> Maybe PortfolioRef -> Maybe Integer -> Maybe ZonedTime -> TxInfo n -> Doc Style
 compactTxDoc paths net unit portfolioM balanceM time info =
   vcat $
     compactHeadline unit time info
       : [indent 2 (commaList details) | not (null details)]
         <> (indent 2 <$> purpose.purposeBelow)
   where
-    purpose = purposeOf paths net info
+    purpose = purposeOf paths info
     details =
       [flow [text (portfolioWords paths.namingWallets ref) `withStyle` Account, text net.name] | Just ref <- [portfolioM]]
         <> [flow ["balance", neutralAmount unit balance] | Just balance <- [balanceM]]
@@ -305,7 +306,7 @@ replacedByNote = \case
 -- colour of the amount tell what comes in and what goes out, so the line
 -- of a transaction without a tag keeps to 80 columns. The order is that
 -- of the table, whose column of tags follows the confirmations.
-compactHeadline :: AmountUnit -> Maybe ZonedTime -> TxInfo -> Doc Style
+compactHeadline :: AmountUnit -> Maybe ZonedTime -> TxInfo n -> Doc Style
 compactHeadline unit time info =
   cellsLine $
     [ plainCell (hashWord status),
@@ -326,11 +327,11 @@ shortIdWords = andListWords . map (cs . shortHashText)
 
 -- | The address a transaction pays the most, with the word before it and
 -- the other addresses it pays
-data Payee = Payee
+data Payee n = Payee
   { -- | The word before the address: "at" or "to" (@paidWord@)
     payeePreposition :: !Text,
-    payeeRow :: !TxAddress,
-    payeeOthers :: ![Address]
+    payeeRow :: !(TxAddress n),
+    payeeOthers :: ![Address n]
   }
 
 -- | The address a transaction pays the most, of those it sends to: the
@@ -359,7 +360,7 @@ data Payee = Payee
 -- say whom a payment went to, and the address of a stranger says
 -- nothing to the user: named first, it hid the one name the user knew
 -- behind the words "and 1 more".
-mainPayee :: TxInfo -> Maybe Payee
+mainPayee :: TxInfo n -> Maybe (Payee n)
 mainPayee info =
   case sortOn rank (fst (paidTo info)) of
     [] -> Nothing
@@ -373,7 +374,7 @@ mainPayee info =
 -- | The word before an address of the wallet that a transaction pays:
 -- "at" for a payment the wallet receives, which it is paid at, and "to"
 -- for the others
-paidWord :: TxSummary -> Text
+paidWord :: TxSummary n -> Text
 paidWord summary = if summaryType summary == TxIncoming then "at" else "to"
 
 -- | Whom a transaction pays: "at bip44\/0\/3 \"Rent\"", "to bip84\/0\/5 of
@@ -385,14 +386,14 @@ paidWord summary = if summaryType summary == TxIncoming then "at" else "to"
 -- of another wallet is in full. One of the address book is underlined,
 -- then what the second function says of its contact: "to
 -- 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU \"Landlord\"".
-payeeWordsNoted :: PathNaming -> Network -> (HeldAddress -> [Doc Style]) -> (Contact -> [Doc Style]) -> Payee -> Doc Style
-payeeWordsNoted paths net noteOf contactNoteOf (Payee preposition row _) =
+payeeWordsNoted :: (HwNetwork n) => PathNaming -> (HeldAddress -> [Doc Style]) -> (Contact -> [Doc Style]) -> Payee n -> Doc Style
+payeeWordsNoted paths noteOf contactNoteOf (Payee preposition row _) =
   spaced $ flow [text (cs preposition), target] : note
   where
     target = case (txAddressHeld row, txAddressContact row) of
       (Just held, _) -> heldPathWord paths held
-      (Nothing, Just _) -> bookAddressWord net (txAddress row)
-      (Nothing, Nothing) -> text (addrToString net (txAddress row))
+      (Nothing, Just _) -> bookAddressWord (txAddress row)
+      (Nothing, Nothing) -> text (addrToString (txAddress row))
     -- A path is short: its label stays on its line. So does the label of
     -- a contact, which ends the line.
     note = case (txAddressHeld row, txAddressContact row) of
@@ -478,8 +479,8 @@ pendingStatusWord status = styled style (pendingStatusText status)
 -- view does. The table lists the active portfolio,
 -- so no row names its portfolio, and its paths are written as given
 -- ('activePaths'): alone, but for an address of another portfolio.
-txRowDoc :: PathNaming -> Network -> AmountUnit -> [Column] -> Maybe Integer -> Maybe ZonedTime -> TxInfo -> Doc Style
-txRowDoc paths net unit headed balanceM time info@(TxInfo summary status _ _ _ _ _ _ _) =
+txRowDoc :: (HwNetwork n) => PathNaming -> AmountUnit -> [Column] -> Maybe Integer -> Maybe ZonedTime -> TxInfo n -> Doc Style
+txRowDoc paths unit headed balanceM time info@(TxInfo summary status _ _ _ _ _ _ _) =
   tableLine (zip headed cells)
   where
     cells =
@@ -494,7 +495,7 @@ txRowDoc paths net unit headed balanceM time info@(TxInfo summary status _ _ _ _
       ]
     -- The words of the compact view, all in one cell, a comma between
     -- them
-    descriptionCell = hcat . intersperse ", " $ maybeToList (replacedByNote status) <> purposeWords paths net info
+    descriptionCell = hcat . intersperse ", " $ maybeToList (replacedByNote status) <> purposeWords paths info
 
 -- | What a transaction is for, as the last cell of the table of txs and
 -- the end of the compact view say it. A payment received, or one between the addresses of the wallet, gives the path of
@@ -522,9 +523,9 @@ txRowDoc paths net unit headed balanceM time info@(TxInfo summary status _ _ _ _
 -- ('contactNote'). A payment names the contact it pays before a
 -- stranger ('mainPayee'), and @addressesBelow@ gives the other contacts
 -- of the transaction.
-purposeCell :: PathNaming -> Network -> TxInfo -> Doc Style
-purposeCell paths net info = case namedPayee info of
-  Just payee -> payeeWordsNoted paths net (heldNote (txAddress (payeeRow payee))) bookNote payee
+purposeCell :: (HwNetwork n) => PathNaming -> TxInfo n -> Doc Style
+purposeCell paths info = case namedPayee info of
+  Just payee -> payeeWordsNoted paths (heldNote (txAddress (payeeRow payee))) bookNote payee
   Nothing -> if Text.null label then mempty else labelWord label
   where
     label = txInfoLabel info
@@ -547,7 +548,7 @@ purposeCell paths net info = case namedPayee info of
 -- ('mainPayee'), when it is an address of the wallet or of the address
 -- book, or when the transaction has no label. The label of a payment to a
 -- stranger takes the place of the address.
-namedPayee :: TxInfo -> Maybe Payee
+namedPayee :: TxInfo n -> Maybe (Payee n)
 namedPayee info = find named (mainPayee info)
   where
     named payee =
@@ -577,23 +578,23 @@ data Purpose = Purpose
 -- transaction spends from, after the word "from", never takes the
 -- count. A transaction whose label takes the place of the address it
 -- pays counts none.
-purposeOf :: PathNaming -> Network -> TxInfo -> Purpose
-purposeOf paths net info =
+purposeOf :: (HwNetwork n) => PathNaming -> TxInfo n -> Purpose
+purposeOf paths info =
   Purpose
     { purposeLine = [line | let line = if isNothing lastPaid then counted cell else cell, not (null (renderPlain line))],
       purposeBelow = [if Just i == lastPaid then counted named.belowWords else named.belowWords | (i, named) <- numbered]
     }
   where
-    cell = purposeCell paths net info
-    numbered = zip [0 :: Int ..] (addressesBelow paths net info)
+    cell = purposeCell paths info
+    numbered = zip [0 :: Int ..] (addressesBelow paths info)
     -- The last line below that says the transaction pays its address
     lastPaid = listToMaybe [i | (i, named) <- reverse numbered, named.belowPaid]
     counted doc = spaced (doc : moreWords (length unnamed))
     unnamed = [addr | Just payee <- [namedPayee info], addr <- payeeOthers payee, addr `notElem` [named.belowAddress | (_, named) <- numbered]]
 
 -- | An address a short view names below what a transaction is for
-data NamedBelow = NamedBelow
-  { belowAddress :: !Address,
+data NamedBelow n = NamedBelow
+  { belowAddress :: !(Address n),
     -- | Whether its line says that the transaction pays it, after the
     -- word "at" or "to"
     belowPaid :: !Bool,
@@ -635,8 +636,8 @@ data NamedBelow = NamedBelow
 -- The compact view gives each of them a line of its own
 -- ('compactTxDoc'). The tables keep them in their last cell
 -- (@purposeWords@).
-addressesBelow :: PathNaming -> Network -> TxInfo -> [NamedBelow]
-addressesBelow paths net info =
+addressesBelow :: (HwNetwork n) => PathNaming -> TxInfo n -> [NamedBelow n]
+addressesBelow paths info =
   [ NamedBelow addr (not spent) (spaced (flow [if spent then "from" else text (cs (paidWord summary)), heldPathWord paths (HeldAddress path "" Nothing)] : tagMarks kept))
   | (addr, path) <- ownAddresses,
     Just addr /= named,
@@ -645,7 +646,7 @@ addressesBelow paths net info =
     let spent = Map.member addr (summaryMyInputs summary)
   ]
     -- The portfolio is never paid at the address of a contact
-    <> [ NamedBelow addr (not payer) (spaced (flow [if payer then "from" else "to", bookAddressWord net addr] : contactNote contact <> tagMarks (keptContactTags info contact)))
+    <> [ NamedBelow addr (not payer) (spaced (flow [if payer then "from" else "to", bookAddressWord addr] : contactNote contact <> tagMarks (keptContactTags info contact)))
        | (addr, contact) <- sortOn (contactOrder . fst) (Map.toList (txInfoContacts info)),
          Just addr /= namedContact,
          -- An address another portfolio holds is of the wallet
@@ -680,10 +681,10 @@ addressesBelow paths net info =
 -- table is one line, so these addresses stay in the cell, where the
 -- compact view gives each a line ('compactTxDoc'). The cell is the last
 -- one, and a wide row scrolls sideways.
-purposeWords :: PathNaming -> Network -> TxInfo -> [Doc Style]
-purposeWords paths net info = purpose.purposeLine <> purpose.purposeBelow
+purposeWords :: (HwNetwork n) => PathNaming -> TxInfo n -> [Doc Style]
+purposeWords paths info = purpose.purposeLine <> purpose.purposeBelow
   where
-    purpose = purposeOf paths net info
+    purpose = purposeOf paths info
 
 {- The table of pending transactions -}
 
@@ -737,8 +738,8 @@ pendingStatusWidth = 10
 -- ('Haskoin.Wallet.Cli.PrettyPrinter.Place.listedPaths'): those of a
 -- transaction of another portfolio than the active one name their
 -- portfolio.
-pendingRowDoc :: UnitChoice -> WalletNaming -> PathNaming -> [Column] -> Place -> Maybe ZonedTime -> TxInfo -> Doc Style
-pendingRowDoc choice naming paths headed place time info@(TxInfo summary status _ _ _ _ _ _ _) =
+pendingRowDoc :: (HwNetwork n) => UnitChoice -> WalletNaming -> PathNaming -> [Column] -> Network n -> PortfolioRef -> Maybe ZonedTime -> TxInfo n -> Doc Style
+pendingRowDoc choice naming paths headed net ref time info@(TxInfo summary status _ _ _ _ _ _ _) =
   tableLine . zip headed $
     [hashWord status]
       <> [pretty (walletName (refWallet ref)) | naming == WithWallets]
@@ -754,8 +755,6 @@ pendingRowDoc choice naming paths headed place time info@(TxInfo summary status 
            descriptionCell
          ]
   where
-    net = placeNetwork place
-    ref = placePortfolio place
     -- pendingtxs lists the transactions in preparation only
     (statusCell, rateCell) = case status of
       Pending pending
@@ -764,7 +763,7 @@ pendingRowDoc choice naming paths headed place time info@(TxInfo summary status 
       OnChain _ -> (tableConfirmations status, mempty)
     -- The words of the compact view, all in one cell, a comma between
     -- them
-    descriptionCell = hcat . intersperse ", " $ maybeToList (replacesNote status) <> purposeWords paths net info
+    descriptionCell = hcat . intersperse ", " $ maybeToList (replacesNote status) <> purposeWords paths info
 
 {- The verbose view -}
 
@@ -786,8 +785,8 @@ pendingRowDoc choice naming paths headed place time info@(TxInfo summary status 
 -- names that portfolio. The time of the transaction and the date its lock
 -- time waits for, if it is a time, are given in the time zone of the
 -- computer ('localTxTime', @localLockDate@).
-verboseTxDoc :: PathNaming -> Network -> AmountUnit -> [Doc Style] -> Maybe Integer -> Maybe ZonedTime -> Maybe ZonedTime -> TxInfo -> Doc Style
-verboseTxDoc paths net unit named balanceM time lockDate info@(TxInfo summary status label _ _ _ _ _ _) =
+verboseTxDoc :: (HwNetwork n) => PathNaming -> AmountUnit -> [Doc Style] -> Maybe Integer -> Maybe ZonedTime -> Maybe ZonedTime -> TxInfo n -> Doc Style
+verboseTxDoc paths unit named balanceM time lockDate info@(TxInfo summary status label _ _ _ _ _ _) =
   vcat $
     headlineDoc fullConfirmations unit time info
       : ( indent 2
@@ -807,18 +806,18 @@ verboseTxDoc paths net unit named balanceM time lockDate info@(TxInfo summary st
   where
     from = spentFrom info
     (to, change) = paidOutputs info
-    widths = addressColumns paths net unit (from <> to <> change)
+    widths = addressColumns paths unit (from <> to <> change)
     -- What the portfolio receives is green. What it spends, and what
     -- others receive, another portfolio among them, is neither in nor out
     -- of it.
     section name ownStyle marked rows =
-      [field 9 name <> align (vcat (addressRow paths net unit widths ownStyle marked <$> rows)) | not (null rows)]
+      [field 9 name <> align (vcat (addressRow paths unit widths ownStyle marked <$> rows)) | not (null rows)]
 
 -- | The fields that say where a transaction stands: the hash to name it
 -- by, in full and by its short id, its time to the second with its time
 -- zone, and what its first line does not explain. The summary tells what
 -- became of a dead transaction (@deadStatus@).
-statusFields :: Maybe ZonedTime -> TxSummary -> TxStatus -> [Doc Style]
+statusFields :: Maybe ZonedTime -> TxSummary n -> TxStatus -> [Doc Style]
 statusFields time summary (OnChain status) =
   hashFields Nothing "Txid" (chainTxid status)
     <> [field 9 "Time" <> text (secondText t) | Just t <- [time]]
@@ -848,7 +847,7 @@ statusFields time _ (Pending status) =
 -- transaction, and it says that hw did not write it. Then what the
 -- transaction takes from a pending one, and last what a recovery would
 -- miss of it.
-warningField :: WalletNaming -> TxInfo -> [Doc Style]
+warningField :: WalletNaming -> TxInfo n -> [Doc Style]
 warningField naming info =
   [field 9 "Warning" <> align (vcat warnings) | not (null warnings)]
   where
@@ -861,7 +860,7 @@ warningField naming info =
 -- (@relativeLockWarning@), then what the transaction takes from a pending
 -- transaction (@rivalSentence@), then what a recovery would miss of it
 -- (@pastGapWarning@), as far as the transaction carries them.
-standaloneWarnings :: WalletNaming -> TxInfo -> [String]
+standaloneWarnings :: WalletNaming -> TxInfo n -> [String]
 standaloneWarnings naming info =
   (renderPlain <$> relativeLockWarning info)
     <> [shared <> " " <> outcome | (shared, outcome) <- rivalSentence naming <$> txInfoRivals info]
@@ -871,7 +870,7 @@ standaloneWarnings naming info =
 -- pending transaction of the wallet holds (the type t'Rival'): a sentence
 -- for each such coin (@rivalSentence@). What the two transactions share
 -- is in the colour of a failure.
-rivalWarnings :: WalletNaming -> TxInfo -> [Doc Style]
+rivalWarnings :: WalletNaming -> TxInfo n -> [Doc Style]
 rivalWarnings naming info =
   [ flow ((styled Failure <$> words shared) <> wordsOf outcome)
   | (shared, outcome) <- rivalSentence naming <$> txInfoRivals info
@@ -926,7 +925,7 @@ rivalSentence naming rival = case rivalHold rival of
 --
 -- A transaction that was sent has none: the server took it, so its coins
 -- were old enough. Nor has one on the chain.
-relativeLockWarning :: TxInfo -> [Doc Style]
+relativeLockWarning :: TxInfo n -> [Doc Style]
 relativeLockWarning info =
   [ flow $
       (styled Waiting <$> words ("The network takes this transaction only when a coin that it spends " <> intercalate ", and another " (ageWords <$> locks) <> "."))
@@ -995,7 +994,7 @@ pastGapWarning (PastGap path afterM gap) =
 -- and the portfolio cannot tell which. Its payer can replace it with a
 -- transaction that pays the portfolio nothing, which the portfolio never
 -- sees.
-deadStatus :: TxSummary -> ChainStatus -> Doc Style
+deadStatus :: TxSummary n -> ChainStatus -> Doc Style
 deadStatus summary status
   | not (null replacements) = align (vcat ("replaced by" : [text (cs (txHashToHex replacement)) | replacement <- replacements]))
   | ownTransaction summary = "dropped from the network"
@@ -1025,7 +1024,7 @@ hashFields styleM name hash =
 -- An external transaction has no such field: its first line gives that
 -- total already ('headlineDoc'). Nor has one on the chain, where the coins
 -- of others are those of the payer ('txInPreparation').
-spendsField :: AmountUnit -> TxInfo -> [Doc Style]
+spendsField :: AmountUnit -> TxInfo n -> [Doc Style]
 spendsField unit info =
   [ field 9 "Spends" <> flow (neutralAmount unit (toInteger spent) : wordsOf "of coins that are not this portfolio's")
   | txInPreparation info,
@@ -1038,7 +1037,7 @@ spendsField unit info =
 
 -- | The fee and its rate. Below them, the change the fee took in, too
 -- small for an output: that change comes neither in nor out.
-feeField :: AmountUnit -> TxSummary -> Doc Style
+feeField :: AmountUnit -> TxSummary n -> Doc Style
 feeField unit summary =
   field 9 "Fee"
     <> align
@@ -1060,7 +1059,7 @@ feeField unit summary =
 -- ('lockTimeApplies'), and the line says so: a file to sign can name a
 -- far block and be valid at once, and the line alone would promise a
 -- wait. hw writes no such transaction.
-lockTimeField :: TxSummary -> Maybe ZonedTime -> [Doc Style]
+lockTimeField :: TxSummary n -> Maybe ZonedTime -> [Doc Style]
 lockTimeField summary lockDate =
   [field 9 "Lock time" <> flow (wordsOf (waitsFor <> effect)) | lockTime /= 0]
   where
@@ -1081,10 +1080,10 @@ data AddressColumns = AddressColumns
 -- | The widths of the columns for the addresses given, all those of one
 -- transaction. The path of an address is measured as the view writes it,
 -- with its portfolio when it names one ('heldPathText').
-addressColumns :: PathNaming -> Network -> AmountUnit -> [TxAddress] -> AddressColumns
-addressColumns paths net unit rows =
+addressColumns :: (HwNetwork n) => PathNaming -> AmountUnit -> [TxAddress n] -> AddressColumns
+addressColumns paths unit rows =
   AddressColumns
-    { addressColumn = widest [addrToString net (txAddress row) | row <- rows],
+    { addressColumn = widest [addrToString (txAddress row) | row <- rows],
       valueColumn = widest [valueText unit v | Just v <- txAddressValue <$> rows],
       pathColumn = widest [heldPathText paths held | Just held <- txAddressHeld <$> rows]
     }
@@ -1105,8 +1104,8 @@ addressColumns paths net unit rows =
 -- the amount of the view is counted for. An address of the address book
 -- is underlined, with the label and the tags of its contact on the line
 -- below ('contactNoteBelow').
-addressRow :: PathNaming -> Network -> AmountUnit -> AddressColumns -> Maybe Style -> Bool -> TxAddress -> Doc Style
-addressRow paths net unit widths ownStyle marked row =
+addressRow :: (HwNetwork n) => PathNaming -> AmountUnit -> AddressColumns -> Maybe Style -> Bool -> TxAddress n -> Doc Style
+addressRow paths unit widths ownStyle marked row =
   withNotesBelow (cellsLine firstLine) notes
   where
     firstLine =
@@ -1124,7 +1123,7 @@ addressRow paths net unit widths ownStyle marked row =
       -- An address of the address book: its label, then its tags
       (Nothing, Just contact) -> contactNoteBelow contact
       (Nothing, Nothing) -> []
-    address = addrToString net (txAddress row)
+    address = addrToString (txAddress row)
     addressDoc
       | isJust (txAddressHeld row) = styled OwnAddress address
       | isJust (txAddressContact row) = styled BookAddress address
@@ -1145,11 +1144,11 @@ paidRateDoc paid = text (paidRateText paid <> " sat/vB")
 -- not of the active portfolio given says so. Each portfolio is named with
 -- its wallet or not, as given, the same in every view: a payment between
 -- two wallets shows in a view of each.
-heldTxsDoc :: WalletNaming -> UnitChoice -> Maybe PortfolioRef -> [(Place, TxInfo)] -> IO (Doc Style)
+heldTxsDoc :: WalletNaming -> UnitChoice -> Maybe PortfolioRef -> [On (Placed TxInfo)] -> IO (Doc Style)
 heldTxsDoc naming choice activeM held =
   vcat . intersperse mempty <$> mapM viewOf held
   where
-    viewOf (place, txInfo) = txAnswerDoc naming (placeNetwork place) (Just (SeenFrom (placePortfolio place) activeM)) choice txInfo
+    viewOf (On net (Placed portfolio txInfo)) = txAnswerDoc naming net (Just (SeenFrom portfolio activeM)) choice txInfo
 
 -- | A transaction that label, tag or untag just changed, in every
 -- portfolio that holds it. The answer shows it in full once, as one
@@ -1162,15 +1161,16 @@ heldTxsDoc naming choice activeM held =
 -- label with an empty label removes the label, in every portfolio too.
 -- The sentence then says "Also unlabelled in": "labelled" would state the
 -- opposite of what the command did.
-editedTxDoc :: WalletNaming -> UnitChoice -> TxEdit -> Maybe PortfolioRef -> [(Place, TxInfo)] -> IO (Doc Style)
+editedTxDoc :: WalletNaming -> UnitChoice -> TxEdit -> Maybe PortfolioRef -> [On (Placed TxInfo)] -> IO (Doc Style)
 editedTxDoc naming choice edit activeM held = case fullViewOf activeM held of
   Nothing -> return mempty
   Just (shown, others) -> do
     view <- heldTxsDoc naming choice activeM [shown]
-    return . vcat $ view : concat [[mempty, alsoIn (edited (snd shown)) (fst <$> others)] | not (null others)]
+    return . vcat $ view : concat [[mempty, alsoIn (edited shown) (placedAt <$> others)] | not (null others)]
   where
     alsoIn change places = sentence (wordsOf ("Also " <> change <> " in") <> andListWords (refText . placePortfolio <$> places)) <> "."
-    edited info = case edit of
+    edited :: On (Placed TxInfo) -> String
+    edited (On _ (Placed _ info)) = case edit of
       TxLabelled
         | Text.null (txInfoLabel info) -> "unlabelled"
         | otherwise -> "labelled"
@@ -1184,21 +1184,21 @@ editedTxDoc naming choice edit activeM held = case fullViewOf activeM held of
 -- several such portfolios, or when none pays, the active one is shown if
 -- it holds the transaction, and the first one otherwise. Nothing for no
 -- view.
-fullViewOf :: Maybe PortfolioRef -> [(Place, TxInfo)] -> Maybe ((Place, TxInfo), [(Place, TxInfo)])
+fullViewOf :: Maybe PortfolioRef -> [On (Placed TxInfo)] -> Maybe (On (Placed TxInfo), [On (Placed TxInfo)])
 fullViewOf activeM held = case candidates of
   [] -> Nothing
   first : _ ->
     let shown = fromMaybe first (find isActive candidates)
-     in Just (shown, filter ((/= fst shown) . fst) held)
+     in Just (shown, filter ((/= placedAt shown) . placedAt) held)
   where
-    payers = filter (not . Map.null . summaryMyInputs . txInfoSummary . snd) held
+    payers = [view | view@(On _ (Placed _ info)) <- held, not (Map.null (summaryMyInputs (txInfoSummary info)))]
     candidates = if null payers then held else payers
-    isActive (place, _) = Just (placePortfolio place) == activeM
+    isActive view = Just (placePortfolio (placedAt view)) == activeM
 
 -- | A transaction just signed, as signtx and signsweep answer on the
 -- screen: its id, and the file it was written to, if any. The transaction
 -- itself was shown before the secret was asked for.
-signedDoc :: Maybe FilePath -> TxInfo -> Doc Style
+signedDoc :: Maybe FilePath -> TxInfo n -> Doc Style
 signedDoc fileM info =
   vcat $
     [doneWithTxid "Signed" hash | Just hash <- [txInfoHash info]]
@@ -1209,7 +1209,7 @@ signedDoc fileM info =
 -- transaction in full before it asked for the secret, or whether to send
 -- it, and nothing of it changed since, so showing it again would only
 -- push the txid off the screen.
-sentDoc :: TxInfo -> Doc Style
+sentDoc :: TxInfo n -> Doc Style
 sentDoc info = vcat [doneWithTxid "Sent" hash | Just hash <- [txInfoHash info]]
 
 -- | What a command did to a transaction, in a word, then its txid:

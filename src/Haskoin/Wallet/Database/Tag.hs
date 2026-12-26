@@ -183,7 +183,7 @@ import Control.Monad (forM, forM_, unless, when)
 import Control.Monad.Except (ExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
-import Data.Aeson (FromJSON (..), ToJSON (..), object, withObject, (.:), (.:?), (.=))
+import Data.Bytewise.Json (FromJSON (..), ToJSON (..), object, withObject, (.:), (.:?), (.=))
 import Data.Containers.ListUtils (nubOrd)
 import Data.Either (rights)
 import Data.List.Split (chunksOf)
@@ -678,7 +678,7 @@ deleteAccountTags accIds = P.deleteWhere [DBAddressTagAccount P.<-. accIds]
 
 -- | Put tags on a transaction of a pool, by its id, or by its nosigHash
 -- while it is pending, besides those it has
-tagTx :: (MonadUnliftIO m) => Pool -> TxHash -> [Tag] -> DB m ()
+tagTx :: (MonadUnliftIO m) => Pool n -> TxHash -> [Tag] -> DB m ()
 tagTx pool hash tags =
   forM_ tags $ \tag -> do
     ensureTag tag
@@ -688,7 +688,7 @@ tagTx pool hash tags =
 
 -- | Take tags off a transaction of a pool. Answers those it did not
 -- have.
-untagTx :: (MonadUnliftIO m) => Pool -> TxHash -> [Tag] -> DB m [Tag]
+untagTx :: (MonadUnliftIO m) => Pool n -> TxHash -> [Tag] -> DB m [Tag]
 untagTx pool hash tags = do
   missing <- forM tags $ \tag -> do
     let key = DBTxTagKey pool.poolPortfolio (poolNetworkName pool) (hashBytes hash) (tagText tag)
@@ -700,7 +700,7 @@ untagTx pool hash tags = do
 
 -- | The tags of a transaction of a pool, with their colours, in the order
 -- of the alphabet
-txTags :: (MonadUnliftIO m) => Pool -> TxHash -> DB m [ShownTag]
+txTags :: (MonadUnliftIO m) => Pool n -> TxHash -> DB m [ShownTag]
 txTags pool hash = do
   rows <- select . from $ \(t `InnerJoin` g) -> do
     on (g ^. DBTagName ==. t ^. DBTxTagTag)
@@ -715,7 +715,7 @@ txTags pool hash = do
 -- | Every tagged transaction of a pool with its tags, in the order of
 -- the ids: what exportwallet writes. A pending transaction is there under
 -- its nosigHash.
-poolTxTags :: (MonadUnliftIO m) => Pool -> DB m [(TxHash, [Tag])]
+poolTxTags :: (MonadUnliftIO m) => Pool n -> DB m [(TxHash, [Tag])]
 poolTxTags pool = do
   rows <- P.selectList [DBTxTagPortfolio P.==. pool.poolPortfolio, DBTxTagNetwork P.==. poolNetworkName pool] [P.Asc DBTxTagTxid, P.Asc DBTxTagTag]
   let tagged = [(hash, [tag]) | P.Entity _ row <- rows, Right hash <- [bytesToHash (dBTxTagTxid row)], Right tag <- [readTag (dBTxTagTag row)]]
@@ -725,7 +725,7 @@ poolTxTags pool = do
 -- none under the first: a pending transaction tagged under its nosigHash
 -- gets its tags under its id once the network has it. The tags the
 -- second hash has already stay.
-moveTxTags :: (MonadUnliftIO m) => Pool -> TxHash -> TxHash -> DB m ()
+moveTxTags :: (MonadUnliftIO m) => Pool n -> TxHash -> TxHash -> DB m ()
 moveTxTags pool fromHash toHash = unless (fromHash == toHash) $ do
   copyTxTags pool fromHash pool toHash
   deleteTxTags pool fromHash
@@ -733,14 +733,14 @@ moveTxTags pool fromHash toHash = unless (fromHash == toHash) $ do
 -- | Give a transaction the tags of another one, besides its own: the
 -- replacement bumpfee prepares gets the tags of the transaction it
 -- replaces, as it gets its label
-copyTxTags :: (MonadUnliftIO m) => Pool -> TxHash -> Pool -> TxHash -> DB m ()
+copyTxTags :: (MonadUnliftIO m) => Pool a -> TxHash -> Pool b -> TxHash -> DB m ()
 copyTxTags fromPool fromHash toPool toHash = do
   tags <- map shownTag <$> txTags fromPool fromHash
   tagTx toPool toHash tags
 
 -- | Take every tag off a transaction of a pool: a pending transaction
 -- that is deleted leaves none behind
-deleteTxTags :: (MonadUnliftIO m) => Pool -> TxHash -> DB m ()
+deleteTxTags :: (MonadUnliftIO m) => Pool n -> TxHash -> DB m ()
 deleteTxTags pool hash =
   P.deleteWhere
     [ DBTxTagPortfolio P.==. pool.poolPortfolio,
@@ -759,7 +759,7 @@ deletePortfolioTxTags portfolioKey = P.deleteWhere [DBTxTagPortfolio P.==. portf
 -- place of those written before. Only the write of a summary calls this,
 -- with the addresses of that summary, so the rows always say what the
 -- summary says.
-writeTxAddresses :: (MonadUnliftIO m) => Pool -> TxHash -> [(DBAccountId, Bool, Int)] -> DB m ()
+writeTxAddresses :: (MonadUnliftIO m) => Pool n -> TxHash -> [(DBAccountId, Bool, Int)] -> DB m ()
 writeTxAddresses pool hash addresses = do
   let wanted = Set.fromList addresses
   held <- P.selectList (txAddressesOf pool hash) []
@@ -780,7 +780,7 @@ writeTxAddresses pool hash addresses = do
 -- not. The other choice was to write the contacts alone. A contact added
 -- later would then find none of its past transactions, unless adding it
 -- read the whole history, and two places would write the rows.
-writeTxOtherAddresses :: (MonadUnliftIO m) => Pool -> TxHash -> [Text] -> DB m ()
+writeTxOtherAddresses :: (MonadUnliftIO m) => Pool n -> TxHash -> [Text] -> DB m ()
 writeTxOtherAddresses pool hash addresses = do
   let wanted = Set.fromList addresses
   held <- P.selectList (txOtherAddressesOf pool hash) []
@@ -793,7 +793,7 @@ writeTxOtherAddresses pool hash addresses = do
       P.insert_ (DBTxOtherAddress pool.poolPortfolio (poolNetworkName pool) (hashBytes hash) address)
 
 -- | The rows of the addresses of others of a transaction of a pool
-txOtherAddressesOf :: Pool -> TxHash -> [P.Filter DBTxOtherAddress]
+txOtherAddressesOf :: Pool n -> TxHash -> [P.Filter DBTxOtherAddress]
 txOtherAddressesOf pool hash =
   [ DBTxOtherAddressPortfolio P.==. pool.poolPortfolio,
     DBTxOtherAddressNetwork P.==. poolNetworkName pool,
@@ -801,7 +801,7 @@ txOtherAddressesOf pool hash =
   ]
 
 -- | The rows of the addresses of a transaction of a pool
-txAddressesOf :: Pool -> TxHash -> [P.Filter DBTxAddress]
+txAddressesOf :: Pool n -> TxHash -> [P.Filter DBTxAddress]
 txAddressesOf pool hash =
   [ DBTxAddressPortfolio P.==. pool.poolPortfolio,
     DBTxAddressNetwork P.==. poolNetworkName pool,
@@ -810,7 +810,7 @@ txAddressesOf pool hash =
 
 -- | Delete the rows of the addresses of a transaction of a pool, those
 -- of the portfolio and those of others, with a summary that is deleted
-deleteTxAddresses :: (MonadUnliftIO m) => Pool -> TxHash -> DB m ()
+deleteTxAddresses :: (MonadUnliftIO m) => Pool n -> TxHash -> DB m ()
 deleteTxAddresses pool hash = do
   P.deleteWhere (txAddressesOf pool hash)
   P.deleteWhere (txOtherAddressesOf pool hash)
@@ -1019,7 +1019,7 @@ txKept kept t = case parts of
 -- the bytes of their ids. The unconfirmed transactions of a pool are
 -- read whole and put in order outside the database, so they are asked
 -- about here, all at once. There are few of them.
-txsKeptAmong :: (MonadUnliftIO m) => Pool -> TxTagFilter -> [KeyBytes] -> DB m (Set KeyBytes)
+txsKeptAmong :: (MonadUnliftIO m) => Pool n -> TxTagFilter -> [KeyBytes] -> DB m (Set KeyBytes)
 txsKeptAmong pool kept txids = do
   found <- forM (chunksOf (fromIntegral inListBatch) txids) $ \some ->
     select . from $ \t -> do
@@ -1039,7 +1039,7 @@ txsKeptAmong pool kept txids = do
 --
 -- The database walks the summaries of the pool by their primary key,
 -- which holds the id, and reads no summary.
-txidsKept :: (MonadUnliftIO m) => Pool -> TxTagFilter -> ExceptT String (DB m) [TxHash]
+txidsKept :: (MonadUnliftIO m) => Pool n -> TxTagFilter -> ExceptT String (DB m) [TxHash]
 txidsKept pool kept = do
   found <- lift . select . from $ \t -> do
     where_ $
@@ -1070,7 +1070,7 @@ txidsKept pool kept = do
 -- A filter that keeps the transactions left to sort always walks the
 -- history: no row of a tag names a transaction without one, so nothing
 -- gives them directly.
-fewKeptTxids :: (MonadUnliftIO m) => Natural -> Pool -> [DBAccountId] -> TxTagFilter -> DB m (Maybe (Set KeyBytes))
+fewKeptTxids :: (MonadUnliftIO m) => Natural -> Pool n -> [DBAccountId] -> TxTagFilter -> DB m (Maybe (Set KeyBytes))
 fewKeptTxids _ _ _ kept | kept.keptUntaggedTxs = return Nothing
 fewKeptTxids atMost pool accIds kept = do
   tagged <-

@@ -1,3 +1,4 @@
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -82,7 +83,8 @@ where
 
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Haskoin (Address (..), Network (..), addrToText)
+import Haskoin (Address (..), Network, addrToText)
+import Haskoin.Wallet.Network (HwNetwork)
 
 -- | How many characters of an address its cut form shows at its start and
 -- at its end
@@ -98,7 +100,7 @@ data Ends = Ends
 -- writes the address: see the header of the module for the count of each
 -- form. Only the two kinds of address that an account derives have them:
 -- P2PKH and P2WPKH.
-endsOf :: Network -> Address -> Maybe Ends
+endsOf :: Network n -> Address n -> Maybe Ends
 endsOf net addr = case addr of
   PubKeyAddress _ -> Just $ case net.cashAddrPrefix of
     -- The prefix, such as bitcoincash, then : and the q of the version
@@ -114,9 +116,9 @@ endsOf net addr = case addr of
 -- | The address with its middle hidden, a dot for each character, as the
 -- network writes the address. There is none for an address of a kind that
 -- no account derives.
-cutAddress :: Network -> Address -> Maybe Text
+cutAddress :: (HwNetwork n) => Network n -> Address n -> Maybe Text
 cutAddress net addr = do
   ends <- endsOf net addr
-  written <- addrToText net addr
-  let hidden = Text.length written - ends.startShown - ends.endShown
+  let written = addrToText addr
+      hidden = Text.length written - ends.startShown - ends.endShown
   Just (Text.take ends.startShown written <> Text.replicate hidden "." <> Text.takeEnd ends.endShown written)

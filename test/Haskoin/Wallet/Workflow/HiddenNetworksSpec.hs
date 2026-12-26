@@ -40,6 +40,7 @@ import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Database.Account (PortfolioView (..))
 import Haskoin.Wallet.Database.Portfolio (Place (..), accountRefNetwork)
 import Haskoin.Wallet.HwTestUtils
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Workflow.TestUtils
 import System.Exit (ExitCode (..))
@@ -140,7 +141,7 @@ namedSpec =
         setShownNetworks home ["btc", "bch"]
         newTestPortfolio home
         _ <- answer home ["setconfig", "--host", "btctest4=offline"] []
-        (placeOf <$> hwJson home ["receive", "--network", "btctest4"] []) `shouldReturn` Right (Place mainPortfolioRef btcTest4)
+        (placeOf <$> hwJson home ["receive", "--network", "btctest4"] []) `shouldReturn` Right (Place mainPortfolioRef (AnyNetwork btcTest4))
 
 {- setconfig -}
 
@@ -166,7 +167,7 @@ setConfigSpec =
         showingBtcAndBch home
         newTestPortfolio home
         _ <- answer home ["setconfig", "--host", "btctest4=http://localhost:3000/"] []
-        (placeOf <$> hwJson home ["receive", "--network", "btctest4"] []) `shouldReturn` Right (Place mainPortfolioRef btcTest4)
+        (placeOf <$> hwJson home ["receive", "--network", "btctest4"] []) `shouldReturn` Right (Place mainPortfolioRef (AnyNetwork btcTest4))
 
     it "lose a network given none, which a command can then name no more" $
       withHome $ \home -> do
@@ -269,7 +270,7 @@ answersSpec = do
       withChain (confirmedChain cashCoinTx) $ \home _ -> do
         cashThenHidden home
         setShownNetworks home ["btc", "bch"]
-        (spendableOn bch <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
+        (spendableOn (AnyNetwork bch) <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
 
   describe "The hidden networks in the answer of newportfolio" $
     -- The portfolio has twelve accounts. The networks shown hold
@@ -354,7 +355,7 @@ lookedForSpec =
         _ <- answer home ["receive", "--network", "btctest"] []
         _ <- answer home ["receive", "--network", "btctest4"] []
         setShownNetworks home ["btc", "bch", "btctest4"]
-        (placeOf <$> hwJson home ["show", "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih"] []) `shouldReturn` Right (Place mainPortfolioRef btcTest4)
+        (placeOf <$> hwJson home ["show", "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih"] []) `shouldReturn` Right (Place mainPortfolioRef (AnyNetwork btcTest4))
 
 {- verifymsg -}
 
@@ -399,8 +400,8 @@ syncSpec =
         showingBtc home
         _ <- answer home ["sync"] []
         setShownNetworks home ["btc", "bch"]
-        (spendableOn bch <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(mainPortfolioRef, 0)]
-        (spendableOn bch <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
+        (spendableOn (AnyNetwork bch) <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(mainPortfolioRef, 0)]
+        (spendableOn (AnyNetwork bch) <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
 
     it "gives no sync of it in its answer" $
       withChain (confirmedChain cashCoinTx) $ \home _ -> do
@@ -414,20 +415,20 @@ syncSpec =
         runErr run `shouldNotSatisfy` Text.isInfixOf "portfolio0 bch"
 
     it "does not name it as not synced when its store is down" $
-      withChainDownOn [bch] paidChain $ \home _ -> do
+      withChainDownOn [AnyNetwork bch] paidChain $ \home _ -> do
         showingBtc home
         (notSyncedOf <$> hwJson home ["sync"] []) `shouldReturn` Right []
 
     -- A store that is down on a shown network makes sync exit with 1
     it "exits with 0 when its store is down, and the shown networks are synced" $
-      withChainDownOn [bch] paidChain $ \home _ -> do
+      withChainDownOn [AnyNetwork bch] paidChain $ \home _ -> do
         showingBtc home
         run <- hw home ["sync"] []
         runExit run `shouldBe` ExitSuccess
 
     -- The host serves btc alone: the seven other networks are hidden
     it "does not name it among the networks the host does not serve" $
-      withChainServing [btc] [] paidChain $ \home _ -> do
+      withChainServing [AnyNetwork btc] [] paidChain $ \home _ -> do
         showingBtc home
         (notServedOf <$> hwJson home ["sync"] []) `shouldReturn` Right []
 
@@ -455,12 +456,12 @@ recoverSpec =
         (recoveredOf <$> hwJson home ["recover"] seedOnce) `shouldReturn` Right (Just 0, [0])
 
     it "does not name it as left out when its store is down" $
-      withChainDownOn [bch] paidChain $ \home _ -> do
+      withChainDownOn [AnyNetwork bch] paidChain $ \home _ -> do
         setShownNetworks home ["btc"]
         (leftOutOf <$> hwJson home ["recover"] seedOnce) `shouldReturn` Right []
 
     it "exits with 0 when its store is down, and the shown networks are searched" $
-      withChainDownOn [bch] paidChain $ \home _ -> do
+      withChainDownOn [AnyNetwork bch] paidChain $ \home _ -> do
         setShownNetworks home ["btc"]
         run <- hw home ["recover"] seedOnce
         runExit run `shouldBe` ExitSuccess

@@ -8,7 +8,7 @@ Bitcoin Cash. Nothing in them touches a real network.
 |---|---|---|
 | `node-btc` | `bitcoind` of Bitcoin Core 32.1 | the node of `btcreg` |
 | `node-bch` | `bitcoind` of Bitcoin Cash Node 29.2.0 | the node of `bchreg` |
-| `store-btc`, `store-bch` | `haskoin-store` 3 | one for each chain, reading its node over RPC |
+| `store-btc`, `store-bch` | `haskoin-store` 4 | one for each chain, reading its node over RPC |
 | `valkey` | `valkey-server` 9.2.0 | the Redis of both stores |
 
 Every program comes from the Nix flake of haskoin-store, at the commit
@@ -18,8 +18,8 @@ haskoin-store run. The store is its package `haskoin-store`, the build that
 it releases.
 
 Why one commit of haskoin-store pins them all: hw reads the JSON of the
-store with the haskoin-core that its `stack.yaml` pins, and the store must
-write it with the same haskoin-core. The flake builds any commit of
+store with the haskoin-client that its `stack.yaml` pins, and the store must
+write it with the same haskoin-client. The flake builds any commit of
 haskoin-store, released or not, so the two pins move together, and the
 nodes follow the store.
 
@@ -120,16 +120,16 @@ regtest.
 ## Change the commit of haskoin-store
 
 The commit is `storeCommit` of `test/Haskoin/Wallet/RegtestPrograms.hs`. It
-must pin the haskoin-core that `stack.yaml` pins, or a commit of it with the
-same library: move them together. The cache of haskoin-store must hold the
-four programs of the commit. It holds those of a release; a commit after
-one may lack the store there. To check, print the path of each program
-with Nix in Podman, then ask the cache for it:
+must pin the haskoin-core and the haskoin-client that `stack.yaml` pins, or
+commits of them with the same libraries: move them together. The cache of
+haskoin-store must hold the four programs of the commit. It holds those of a
+release; a commit after one may lack the store there. To check, print the
+path of each program with Nix in Podman, then ask the cache for it:
 
 ```console
 $ podman run --rm docker.io/nixos/nix nix --extra-experimental-features 'nix-command flakes' \
     eval --raw github:jprupp/haskoin-store/COMMIT#packages.x86_64-linux.haskoin-store.outPath
-/nix/store/HASH-haskoin-store-3.0.0
+/nix/store/HASH-haskoin-store-4.0.0
 $ curl -s -o /dev/null -w '%{http_code}\n' https://packages.haskoin.com/nix/HASH.narinfo
 200
 ```
@@ -218,8 +218,22 @@ them, so a test that uses the helpers keeps them too.
 - **Wait for the store after every change of the chain.** The store learns
   of a block or a transaction a moment after its node. `waitSynced` waits
   until the store has the best block of its node and the same mempool,
-  says it is healthy, and says that its mempool is synced and primed. `hw`
+  says it is healthy, and says that its mempool lacks nothing: `synced` and
+  `primed`, not `restoring` or `dirty`, and its fleet not `rebuilding`. `hw`
   refuses a store whose mempool is still loading. `mine` waits by itself.
+- **The store says up to a second late that its mempool is short.** A
+  reorganisation takes transactions out of the mempool of the store until
+  it has read the mempool of its node again (`restoring`), and a store that
+  starts fills its mempool from nothing (`rebuilding`). A haskoin-store 4
+  says both from a view that it keeps in memory, one second old at most.
+  So just after the change it has the new block and says that it lacks
+  nothing, and a moment later it says that it lacks something when it no
+  longer does: a sync at that moment is refused, "still loading its
+  unconfirmed transactions". After `takeOff`, `giveBack` or a start of a
+  store, `waitSynced` therefore takes the word of the store only once the
+  store has said that its mempool is short, or one second after it first
+  found it in step. A new helper that replaces blocks or starts a store
+  notes it the same way (`mempoolMayFallShort`).
 - **A chain that replaces another must be longer.** A node keeps the chain
   it saw first until another one has more work, and so does the store. After
   `invalidateblock` takes N blocks off, mine at least N+1.
@@ -247,7 +261,7 @@ them, so a test that uses the helpers keeps them too.
   store after each 50 blocks, as a store that moved far at once may take a
   moment more to say that its mempool is synced.
 
-## What haskoin-store 3 does that a test must know
+## What haskoin-store 4 does that a test must know
 
 - **It reads everything from its node, over RPC and ZeroMQ.** It has no
   peers. Its mempool is a copy of the mempool of its node, so a transaction
@@ -258,8 +272,12 @@ them, so a test that uses the helpers keeps them too.
   met, 2260 < 4520` from Bitcoin Core, `min relay fee not met (code 66)`
   from Bitcoin Cash Node), and 200 for a transaction already in a block.
 - **It goes on after its node starts again.** It reconnects by itself, and
-  says that it is not healthy while the RPC of its node does not answer.
-  The tests wait for that word (`waitForNodeLost`) before they ask `hw`.
+  says that it is not healthy while its node is away. It first notices that
+  the messages of its node stopped: for about a second it says that it
+  owes a check of its chain and that the RPC of its node still answers. A
+  request of its health makes it ask its node, and the next one says that
+  the RPC does not answer. The tests wait for that word (`waitForNodeLost`)
+  before they ask `hw`.
 - **A store that is stopped drops the connections to its port.** Its port
   belongs to the pod, which stays. So `hw` finds the connection lost, or
   closed without an answer, and not refused.

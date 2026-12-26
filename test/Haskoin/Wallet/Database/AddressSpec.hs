@@ -1,5 +1,7 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE QuasiQuotes #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | The addresses of an account: the receiving addresses that `receive`
 -- gives out and the change addresses the wallet pays itself at, generated
@@ -16,9 +18,7 @@ module Haskoin.Wallet.Database.AddressSpec (spec) where
 import Control.Monad (forM_, replicateM_)
 import Control.Monad.Except (ExceptT)
 import Control.Monad.Trans (lift, liftIO)
-import Data.Aeson (eitherDecode, toJSON)
-import Data.Aeson.Types (parseEither)
-import Data.Default (def)
+import Data.Bytewise.Json (eitherDecode, parseEither, toJSON)
 import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (mapMaybe)
@@ -28,7 +28,7 @@ import qualified Database.Persist as P
 import Database.Persist.Sql (toSqlKey)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), testIdentity)
+import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), defaultIdentityTests, testIdentity)
 import Haskoin.Wallet.Arbitrary (arbitraryAddressBalance, arbitraryDBAddress)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
@@ -36,6 +36,7 @@ import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), portfolioPool, portfolioRef)
 import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), PoolPath (..), foreignAddress, legacyPath, pathStep)
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Numeric.Natural (Natural)
@@ -54,7 +55,7 @@ spec = do
   derivingSpec
   jsonSpec
   -- An address and its balance read back as they were written
-  testIdentity def {jsonTests = [JsonBox (arbitraryDBAddress btc), JsonBox arbitraryAddressBalance]}
+  testIdentity defaultIdentityTests {jsonTests = [JsonBox (arbitraryDBAddress btc), JsonBox arbitraryAddressBalance]}
 
 -- | The account of these tests
 account :: ExceptT String (DB IO) DBAccountId
@@ -82,7 +83,7 @@ addressRow a = (dBAddressIndex a, pathText (addrPath a), dBAddressAddress a, dBA
 -- | The accounts that hold some of the addresses typed, by their keys, as
 -- a command finds them: each address read on the network of each account
 holders :: [Text] -> ExceptT String (DB IO) [DBAccountId]
-holders typed = map (\(_, accId, _) -> accId) <$> accountsHolding (\net -> mapMaybe (textToAddr net) typed)
+holders typed = map (\(_, accId, _) -> accId) <$> accountsHolding (\_ -> mapMaybe textToAddr typed)
 
 balanceOf :: DBAddress -> AddressBalance
 balanceOf a =
@@ -159,14 +160,14 @@ receivingSpec =
       inDatabaseE $ do
         accId <- account
         extendChainTo accId AddrExternal 1000
-        updateAddressBalances btc accId [paidOnce (externalAddr 2) 5000]
+        lift $ updateAddressBalances accId [paidOnce (externalAddr 2) 5000]
         lift $ dbShouldFailWith "The 20 receiving addresses bip44/0/3 to bip44/0/22 of btc await a payment. Give one of them out again with hw show PATH (hw addresses lists them), or raise gap in the configuration file" $ genExtAddress cfg accId ""
 
     it "allows twenty addresses past the highest one that was paid" $
       inDatabaseE $ do
         accId <- account
         replicateM_ 20 $ genExtAddress cfg accId ""
-        updateAddressBalances btc accId [paidOnce (externalAddr 2) 5000, paidOnce (externalAddr 4) 1000]
+        lift $ updateAddressBalances accId [paidOnce (externalAddr 2) 5000, paidOnce (externalAddr 4) 1000]
         lift (highestUsedIndex accId AddrExternal) `dbShouldBeE` Just 4
         -- Addresses 5 to 24 are the twenty unused ones past it
         replicateM_ 5 $ genExtAddress cfg accId ""
@@ -177,7 +178,7 @@ receivingSpec =
       inDatabaseE $ do
         accId <- account
         replicateM_ 20 $ genExtAddress cfg accId ""
-        updateAddressBalances btc accId [emptied (externalAddr 9) 5000]
+        lift $ updateAddressBalances accId [emptied (externalAddr 9) 5000]
         lift (highestUsedIndex accId AddrExternal) `dbShouldBeE` Just 9
         (dBAddressIndex <$> genExtAddress cfg accId "") `dbShouldBeE` 20
 
@@ -187,7 +188,7 @@ receivingSpec =
         accId <- account
         replicateM_ 20 $ genExtAddress cfg accId ""
         _ <- nextChangeAddress cfg accId []
-        updateAddressBalances btc accId [paidOnce (internalAddr 0) 1000]
+        lift $ updateAddressBalances accId [paidOnce (internalAddr 0) 1000]
         lift (highestUsedIndex accId AddrInternal) `dbShouldBeE` Just 0
         lift (highestUsedIndex accId AddrExternal) `dbShouldBeE` Nothing
         lift $ dbShouldFailWith receivingGap $ genExtAddress cfg accId ""
@@ -195,7 +196,7 @@ receivingSpec =
         -- account of the second wallet
         (other, _) <- testNewAcc2
         _ <- genExtAddress cfg other ""
-        updateAddressBalances btc other [paidOnce externalAddr2 1000]
+        lift $ updateAddressBalances other [paidOnce externalAddr2 1000]
         let held = [Deriv :/ idx 1 :/ pathStep i | i <- [0 .. 19 :: Int]]
         replicateM_ 20 $ nextChangeAddress cfg other held
         lift $ dbShouldFailWith changeGap $ nextChangeAddress cfg other held
@@ -278,16 +279,16 @@ changeSpec =
       inDatabaseE $ do
         accId <- account
         _ <- nextChangeAddress cfg accId []
-        updateAddressBalances btc accId [paidOnce (internalAddr 0) 11774]
+        lift $ updateAddressBalances accId [paidOnce (internalAddr 0) 11774]
         (dBAddressIndex <$> nextChangeAddress cfg accId []) `dbShouldBeE` 1
-        updateAddressBalances btc accId [emptied (internalAddr 0) 11774]
+        lift $ updateAddressBalances accId [emptied (internalAddr 0) 11774]
         (dBAddressIndex <$> nextChangeAddress cfg accId []) `dbShouldBeE` 1
 
     it "counts an unconfirmed payment to a change address as using it" $
       inDatabaseE $ do
         accId <- account
         _ <- nextChangeAddress cfg accId []
-        updateAddressBalances btc accId [paidInMempool (internalAddr 0) 11774]
+        lift $ updateAddressBalances accId [paidInMempool (internalAddr 0) 11774]
         (dBAddressIndex <$> nextChangeAddress cfg accId []) `dbShouldBeE` 1
 
     it "fills the lowest unused address first, as a deleted transaction leaves one" $
@@ -298,7 +299,7 @@ changeSpec =
         _ <- nextChangeAddress cfg accId []
         _ <- nextChangeAddress cfg accId [Deriv :/ idx 1 :/ idx 0]
         _ <- nextChangeAddress cfg accId [Deriv :/ idx 1 :/ idx 0, Deriv :/ idx 1 :/ idx 1]
-        updateAddressBalances btc accId [paidOnce (internalAddr 0) 1000]
+        lift $ updateAddressBalances accId [paidOnce (internalAddr 0) 1000]
         (dBAddressIndex <$> nextChangeAddress cfg accId []) `dbShouldBeE` 1
         (dBAddressIndex <$> nextChangeAddress cfg accId [Deriv :/ idx 1 :/ idx 2]) `dbShouldBeE` 1
         (dBAddressIndex <$> nextChangeAddress cfg accId [Deriv :/ idx 1 :/ idx 1]) `dbShouldBeE` 2
@@ -308,11 +309,11 @@ changeSpec =
       inDatabaseE $ do
         accId <- account
         _ <- nextChangeAddress cfg accId []
-        updateAddressBalances btc accId [paidInMempool (internalAddr 0) 11774]
+        lift $ updateAddressBalances accId [paidInMempool (internalAddr 0) 11774]
         (dBAddressIndex <$> nextChangeAddress cfg accId []) `dbShouldBeE` 1
         -- The store no longer counts the transaction: as BIP44 asks, an
         -- address with no transaction on the chain is unused
-        updateAddressBalances btc accId [Store.Balance (internalAddr 0) 0 0 0 0 0]
+        lift $ updateAddressBalances accId [Store.Balance (internalAddr 0) (Satoshi 0) (Satoshi 0) 0 0 (Satoshi 0)]
         (dBAddressIndex <$> nextChangeAddress cfg accId []) `dbShouldBeE` 0
 
     it "refuses the twenty-first change address while pending transactions hold twenty, and says so" $
@@ -329,7 +330,7 @@ changeSpec =
         accId <- account
         let held = [Deriv :/ idx 1 :/ pathStep i | i <- [0 .. 20 :: Int]]
         replicateM_ 20 $ nextChangeAddress cfg accId held
-        updateAddressBalances btc accId [paidOnce (internalAddr 5) 1000]
+        lift $ updateAddressBalances accId [paidOnce (internalAddr 5) 1000]
         -- Addresses 6 to 25 are the twenty past it
         (dBAddressIndex <$> nextChangeAddress cfg accId held) `dbShouldBeE` 20
 
@@ -344,8 +345,8 @@ restoringSpec =
         extendChainTo accId AddrInternal 3
         listed accId AddrExternal Nothing Nothing `dbShouldBeE` [29, 28 .. 0]
         listed accId AddrInternal Nothing Nothing `dbShouldBeE` [2, 1, 0]
-        addressPath btc accId (externalAddr 9) `dbShouldBeE` Just (Deriv :/ idx 0 :/ idx 9)
-        addressPath btc accId (internalAddr 2) `dbShouldBeE` Just (Deriv :/ idx 1 :/ idx 2)
+        lift (addressPath accId (externalAddr 9)) `dbShouldBeE` Just (Deriv :/ idx 0 :/ idx 9)
+        lift (addressPath accId (internalAddr 2)) `dbShouldBeE` Just (Deriv :/ idx 1 :/ idx 2)
         nextIndices accId `dbShouldBeE` (30, 3)
 
     it "leaves alone a chain that already reaches the index" $
@@ -361,7 +362,7 @@ restoringSpec =
         accId <- account
         -- A discovery found address 9 used and generated up to it
         extendChainTo accId AddrExternal 10
-        updateAddressBalances btc accId [paidOnce (externalAddr 9) 1000]
+        lift $ updateAddressBalances accId [paidOnce (externalAddr 9) 1000]
         (pathText . addrPath <$> genExtAddress cfg accId "") `dbShouldBeE` "/0/10"
         -- The discovered addresses count against the gap like the others,
         -- here in the bip84 account of the portfolio
@@ -394,9 +395,9 @@ databaseSpec =
       inDatabaseE $ do
         accId <- account
         replicateM_ 2 $ genExtAddress cfg accId ""
-        updateAddressBalances btc accId [Store.Balance (externalAddr 0) 5000 300 2 3 9000]
+        lift $ updateAddressBalances accId [Store.Balance (externalAddr 0) (Satoshi 5000) (Satoshi 300) 2 3 (Satoshi 9000)]
         -- An address the wallet does not have is passed over
-        updateAddressBalances btc accId [paidOnce (otherAddr 0) 1000]
+        lift $ updateAddressBalances accId [paidOnce (otherAddr 0) 1000]
         rows <- lift $ addressesAfter accId AddrExternal Nothing Nothing
         liftIO $ map balanceOf rows `shouldBe` [AddressBalance 0 0 0 0 0, AddressBalance 5000 300 2 3 9000]
 
@@ -405,7 +406,7 @@ databaseSpec =
         accId <- account
         replicateM_ 2 $ genExtAddress cfg accId ""
         _ <- nextChangeAddress cfg accId []
-        updateAddressBalances btc accId [Store.Balance (externalAddr 1) 5000 0 1 1 5000, Store.Balance (internalAddr 0) 2000 700 2 2 2700]
+        lift $ updateAddressBalances accId [Store.Balance (externalAddr 1) (Satoshi 5000) (Satoshi 0) 1 1 (Satoshi 5000), Store.Balance (internalAddr 0) (Satoshi 2000) (Satoshi 700) 2 2 (Satoshi 2700)]
         acc <- lift $ updateAccountBalances accId
         liftIO $ (dBAccountBalanceConfirmed acc, dBAccountBalanceUnconfirmed acc, dBAccountBalanceCoins acc) `shouldBe` (7000, 700, 3)
 
@@ -498,7 +499,7 @@ databaseSpec =
       inDatabaseE $ do
         accId <- account
         replicateM_ 2 $ genExtAddress cfg accId ""
-        updateAddressBalances btc accId [paidOnce (externalAddr 0) 1000]
+        lift $ updateAddressBalances accId [paidOnce (externalAddr 0) 1000]
         lift (usedAddresses [accId] ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU"])
           `dbShouldBeE` ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"]
 
@@ -545,7 +546,7 @@ databaseSpec =
         accId <- account
         replicateM_ 2 $ genExtAddress cfg accId ""
         _ <- nextChangeAddress cfg accId []
-        updateAddressBalances btc accId [paidOnce (externalAddr 1) 5000]
+        lift $ updateAddressBalances accId [paidOnce (externalAddr 1) 5000]
         (paths, balances) <- allAddressesMap btc accId
         liftIO $ do
           paths `shouldBe` Map.fromList [(externalAddr 0, Deriv :/ idx 0 :/ idx 0), (externalAddr 1, Deriv :/ idx 0 :/ idx 1), (internalAddr 0, Deriv :/ idx 1 :/ idx 0)]
@@ -563,10 +564,10 @@ databaseSpec =
         _ <- genExtAddress cfg accId ""
         _ <- nextChangeAddress cfg accId []
         _ <- genExtAddress cfg otherId ""
-        addressPath btc accId (externalAddr 0) `dbShouldBeE` Just (Deriv :/ idx 0 :/ idx 0)
-        addressPath btc accId (internalAddr 0) `dbShouldBeE` Just (Deriv :/ idx 1 :/ idx 0)
-        addressPath btc accId externalAddr2 `dbShouldBeE` Nothing
-        addressPath btc accId (otherAddr 0) `dbShouldBeE` Nothing
+        lift (addressPath accId (externalAddr 0)) `dbShouldBeE` Just (Deriv :/ idx 0 :/ idx 0)
+        lift (addressPath accId (internalAddr 0)) `dbShouldBeE` Just (Deriv :/ idx 1 :/ idx 0)
+        lift (addressPath accId externalAddr2) `dbShouldBeE` Nothing
+        lift (addressPath accId (otherAddr 0)) `dbShouldBeE` Nothing
         listed accId AddrExternal Nothing Nothing `dbShouldBeE` [0]
 
 {- The addresses of a pool -}
@@ -599,8 +600,8 @@ poolSpec =
     it "come with the balance of each, whichever account has it" $
       inDatabaseE $ do
         (pool, legacyId, segwitId) <- bothAccounts
-        updateAddressBalances btc legacyId [paidOnce (externalAddr 0) 5000]
-        updateAddressBalances btc segwitId [paidOnce (segwitExternalAddr 0) 7000]
+        lift $ updateAddressBalances legacyId [paidOnce (externalAddr 0) 5000]
+        lift $ updateAddressBalances segwitId [paidOnce (segwitExternalAddr 0) 7000]
         (snd <$> poolAddressesMap pool)
           `dbShouldBeE` Map.fromList
             [ (externalAddr 0, AddressBalance 5000 0 1 1 5000),
@@ -657,7 +658,7 @@ poolSpec =
       inDatabaseE $ do
         (pool, _, _) <- bothAccounts
         portfolio <- testPortfolio
-        lift (inPool (portfolioPool portfolio bch) (externalAddr 0)) `dbShouldBeE` False
+        lift (inPool (portfolioPool portfolio bch) (keyHashOn (externalAddr 0))) `dbShouldBeE` False
         (Map.size . fst <$> poolAddressesMap (portfolioPool portfolio bch)) `dbShouldBeE` 0
         (Map.size . fst <$> poolAddressesMap pool) `dbShouldBeE` 3
 
@@ -697,18 +698,18 @@ typedSpec =
     it "names the row on the --network" $
       inDatabaseE $ do
         (_, onTestnet4) <- onBothTestnets
-        (rowOf <$> addressByText cfg (Just btcTest4) "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih") `dbShouldBeE` onTestnet4
+        (rowOf <$> addressByText cfg (Just (AnyNetwork btcTest4)) "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih") `dbShouldBeE` onTestnet4
 
     it "names the row on the default network without --network" $
       inDatabaseE $ do
         (onTestnet3, _) <- onBothTestnets
-        (rowOf <$> addressByText cfg {configDefaultNetwork = btcTestnet3} Nothing "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih")
+        (rowOf <$> addressByText cfg {configDefaultNetwork = AnyNetwork btcTestnet3} Nothing "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih")
           `dbShouldBeE` onTestnet3
 
     it "takes --network over the default network" $
       inDatabaseE $ do
         (_, onTestnet4) <- onBothTestnets
-        (rowOf <$> addressByText cfg {configDefaultNetwork = btcTestnet3} (Just btcTest4) "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih")
+        (rowOf <$> addressByText cfg {configDefaultNetwork = AnyNetwork btcTestnet3} (Just (AnyNetwork btcTest4)) "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih")
           `dbShouldBeE` onTestnet4
 
     -- The default network is btc, where the address is not
@@ -724,7 +725,7 @@ typedSpec =
         _ <- onBothTestnets
         lift $
           dbShouldFailWith "The address mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih is on btctest and btctest4, not on the --network btcreg" $
-            addressByText cfg (Just btcRegTest) "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih"
+            addressByText cfg (Just (AnyNetwork btcRegTest)) "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih"
 
     -- Generated on btctest alone: the default network, btc, does not matter
     it "names its one row without --network when one network alone has it" $
@@ -739,7 +740,7 @@ typedSpec =
     it "names its row on the one network hw shows that has it, without --network, though a hidden network has it too" $
       inDatabaseE $ do
         (_, onTestnet4) <- onBothTestnets
-        (rowOf <$> addressByText (showingNetworks [btc, bch, btcTest4] newConfig) Nothing "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih")
+        (rowOf <$> addressByText (showingNetworks [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTest4] newConfig) Nothing "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih")
           `dbShouldBeE` onTestnet4
 
     -- The configuration shows btc and bch
@@ -753,23 +754,23 @@ typedSpec =
     -- addresses --after and balances --after: each section of the listing
     -- is given with its network and the row the address has in it
     it "starts a listing after it in the one section that holds it" $
-      sectionOfAddress "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih" [(btc, Nothing), (btcTestnet3, Just "row on btctest"), (btcRegTest, Nothing)]
+      sectionOfAddress "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih" [(AnyNetwork btc, Nothing), (AnyNetwork btcTestnet3, Just "row on btctest"), (AnyNetwork btcRegTest, Nothing)]
         `shouldBe` Right (Just (1, "row on btctest" :: Text))
 
     -- Starting in the first section that holds it would loop: the last row
     -- of the next page would be the address again
     it "is refused as the start of a listing when several of its sections hold it, naming their networks" $
-      sectionOfAddress "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih" [(btcTestnet3, Just "a"), (btcTest4, Just "b"), (btcRegTest, Just "c")]
+      sectionOfAddress "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih" [(AnyNetwork btcTestnet3, Just "a"), (AnyNetwork btcTest4, Just "b"), (AnyNetwork btcRegTest, Just "c")]
         `shouldBe` (Left "The address mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih is on btctest, btctest4 and btcreg: give the --network" :: Either String (Maybe (Int, Text)))
 
     it "gives no section to start a listing in when no section holds it" $
-      sectionOfAddress "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih" [(btcTestnet3, Nothing), (btcTest4, Nothing)]
+      sectionOfAddress "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih" [(AnyNetwork btcTestnet3, Nothing), (AnyNetwork btcTest4, Nothing)]
         `shouldBe` (Right Nothing :: Either String (Maybe (Int, Text)))
 
     it "is labelled on the network named alone" $
       inDatabaseE $ do
         ((testnet3Id, _), (testnet4Id, _)) <- onBothTestnets
-        (_, _, typed) <- addressByText cfg (Just btcTest4) "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih"
+        (_, _, typed) <- addressByText cfg (Just (AnyNetwork btcTest4)) "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih"
         _ <- labelAddress typed "Faucet"
         (map dBAddressLabel <$> lift (addressesAfter testnet4Id AddrExternal Nothing Nothing)) `dbShouldBeE` ["Faucet"]
         (map dBAddressLabel <$> lift (addressesAfter testnet3Id AddrExternal Nothing Nothing)) `dbShouldBeE` [""]
@@ -831,8 +832,8 @@ pathSpec =
     -- 1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1 is P2PKH, and
     -- bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc P2WPKH
     it "tells the type of the account of a row by the form of its address" $ do
-      addrPoolPath btc fixtureRow `shouldBe` Just (PoolPath Bip44 (Deriv :/ idx 0 :/ idx 3))
-      addrPoolPath btc fixtureRow {dBAddressAddress = "bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc"} `shouldBe` Just (PoolPath Bip84 (Deriv :/ idx 0 :/ idx 3))
+      addrPoolPath (AnyNetwork btc) fixtureRow `shouldBe` Just (PoolPath Bip44 (Deriv :/ idx 0 :/ idx 3))
+      addrPoolPath (AnyNetwork btc) fixtureRow {dBAddressAddress = "bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc"} `shouldBe` Just (PoolPath Bip84 (Deriv :/ idx 0 :/ idx 3))
 
     it "reads the path of a row from its chain and index" $ do
       addrPath fixtureRow `shouldBe` Deriv :/ idx 0 :/ idx 3
@@ -853,7 +854,7 @@ derivingSpec =
     it "lists a window of a chain with the indices" $ do
       chainAddresses Bip44 testAccountPub extDeriv 2 3
         `shouldBe` [(externalAddr 2, 2), (externalAddr 3, 3), (externalAddr 4, 4)]
-      chainAddresses Bip44 testAccountPub intDeriv 5 0 `shouldBe` []
+      chainAddresses Bip44 testAccountPub intDeriv 5 0 `shouldBe` ([] :: [(Address 'Btc, KeyIndex)])
 
     -- The first ten addresses of each chain of the bip84 account, derived
     -- apart from hw with the Python tool of the message-signing vectors
@@ -866,10 +867,10 @@ derivingSpec =
     -- accounts 0 of the test wallet, derived apart from hw with the same
     -- Python tool
     it "derives the addresses of an account of a kind hw does not hold, given how its keys are addressed" $ do
-      chainAddressesBy (foreignAddress Bip49 btc) testWrappedAccountPub extDeriv 0 5 `shouldBe` zip (wrappedExternalAddr <$> [0 .. 4]) [0 .. 4]
-      chainAddressesBy (foreignAddress Bip49 btc) testWrappedAccountPub intDeriv 0 5 `shouldBe` zip (wrappedInternalAddr <$> [0 .. 4]) [0 .. 4]
-      chainAddressesBy (foreignAddress Bip86 btc) testTaprootAccountPub extDeriv 0 5 `shouldBe` zip (taprootExternalAddr <$> [0 .. 4]) [0 .. 4]
-      chainAddressesBy (foreignAddress Bip86 btc) testTaprootAccountPub intDeriv 0 5 `shouldBe` zip (taprootInternalAddr <$> [0 .. 4]) [0 .. 4]
+      chainAddressesBy (foreignAddress Bip49) testWrappedAccountPub extDeriv 0 5 `shouldBe` zip (wrappedExternalAddr <$> [0 .. 4]) [0 .. 4]
+      chainAddressesBy (foreignAddress Bip49) testWrappedAccountPub intDeriv 0 5 `shouldBe` zip (wrappedInternalAddr <$> [0 .. 4]) [0 .. 4]
+      chainAddressesBy (foreignAddress Bip86) testTaprootAccountPub extDeriv 0 5 `shouldBe` zip (taprootExternalAddr <$> [0 .. 4]) [0 .. 4]
+      chainAddressesBy (foreignAddress Bip86) testTaprootAccountPub intDeriv 0 5 `shouldBe` zip (taprootInternalAddr <$> [0 .. 4]) [0 .. 4]
 
 jsonSpec :: Spec
 jsonSpec =
@@ -909,7 +910,7 @@ jsonSpec =
               "internal": false,
               "created": "2023-11-01T00:00:00Z"
             }|]
-      eitherDecode (cs json) `shouldBe` Right (addressWithFunds btc fixtureRow (Holds (CoinTotals 5300 4800)) [])
+      eitherDecode (cs json) `shouldBe` Right (addressWithFunds (AnyNetwork btc) fixtureRow (Holds (CoinTotals 5300 4800)) [])
       (parseEither parseAddressWithFunds =<< eitherDecode (cs json)) `shouldBe` Right (fixtureRow, Holds (CoinTotals 5300 4800), [])
 
     -- 1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg is /0/1 of the bip44 account.
@@ -932,7 +933,7 @@ jsonSpec =
               "internal": false,
               "created": "2023-11-14T22:13:20Z"
             }|]
-      eitherDecode (cs json) `shouldBe` Right (addressWithFunds btc unusedAddressRow NotSynced [])
+      eitherDecode (cs json) `shouldBe` Right (addressWithFunds (AnyNetwork btc) unusedAddressRow NotSynced [])
       (parseEither parseAddressWithFunds =<< eitherDecode (cs json)) `shouldBe` Right (unusedAddressRow, NotSynced, [])
 
     -- The two coins hold 5300: the 5000 confirmed can be spent, the 300
@@ -952,5 +953,5 @@ jsonSpec =
               "internal": false,
               "created": "2023-11-01T00:00:00Z"
             }|]
-      eitherDecode (cs json) `shouldBe` Right (addressWithCoinBalance btc fixtureRow (CoinBalance 5300 5000 0 0 0 0) [])
+      eitherDecode (cs json) `shouldBe` Right (addressWithCoinBalance (AnyNetwork btc) fixtureRow (CoinBalance 5300 5000 0 0 0 0) [])
       (parseEither parseAddressWithCoinBalance =<< eitherDecode (cs json)) `shouldBe` Right (fixtureRow, CoinBalance 5300 5000 0 0 0 0, [])

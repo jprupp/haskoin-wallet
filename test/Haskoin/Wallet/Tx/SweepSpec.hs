@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DisambiguateRecordFields #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -14,7 +15,6 @@ import Data.IORef (newIORef, readIORef)
 import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromJust)
-import qualified Data.Serialize as S
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import Data.Word (Word32, Word64)
@@ -26,8 +26,10 @@ import Haskoin.Wallet.Database (DB, Pool)
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.PendingTx
+import Haskoin.Wallet.Database.Portfolio (portfolioPool)
 import Haskoin.Wallet.Database.TxInfo (MyOutputs (..), TxInfo (..), TxSummary (..), TxType (..))
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath, keyAddress, legacyPath)
+import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Tx.Dust (DustReport (..), dustQuestion, isDustCoin)
@@ -85,8 +87,8 @@ sweptKeyTestnetAddrsText =
     "2N9eX4fbRW1MPUiAang9UMrTDKuYpTN1p4G"
   ]
 
-sweptKeyAddrs :: [Address]
-sweptKeyAddrs = fromJust . textToAddr btc <$> sweptKeyAddrsText
+sweptKeyAddrs :: [Address 'Btc]
+sweptKeyAddrs = fromJust . textToAddr <$> sweptKeyAddrsText
 
 -- | The compressed public key of the swept key
 sweptPubKey :: PublicKey
@@ -94,9 +96,9 @@ sweptPubKey = derivePublicKey (wrapSecKey True sweptKey)
 
 -- | The P2PKH addresses of the compressed and uncompressed encodings of
 -- the swept key
-sweptKeyCompressedAddr, sweptKeyUncompressedAddr :: Address
-sweptKeyCompressedAddr = fromJust $ textToAddr btc "18FtYoEJipP5bCJnjgWdeeEbxSvozSjEUA"
-sweptKeyUncompressedAddr = fromJust $ textToAddr btc "1LwjY8QPCW46jXn79eeN5SfZDsYNB9qDj1"
+sweptKeyCompressedAddr, sweptKeyUncompressedAddr :: Address 'Btc
+sweptKeyCompressedAddr = fromJust $ textToAddr "18FtYoEJipP5bCJnjgWdeeEbxSvozSjEUA"
+sweptKeyUncompressedAddr = fromJust $ textToAddr "1LwjY8QPCW46jXn79eeN5SfZDsYNB9qDj1"
 
 keyAddressesSpec :: Spec
 keyAddressesSpec =
@@ -106,10 +108,10 @@ keyAddressesSpec =
     it "use the testnet encodings on Bitcoin testnet" $
       addressesOn btcTestnet3 `shouldBe` sweptKeyTestnetAddrsText
     it "are only the two P2PKH addresses on Bitcoin Cash" $
-      keyAddresses bch sweptKey `shouldBe` take 2 sweptKeyAddrs
+      keyAddresses bch sweptKey `shouldBe` (keyHashOn <$> take 2 sweptKeyAddrs)
   where
-    addressesOn :: Network -> [Text]
-    addressesOn net = fromJust . addrToText net <$> keyAddresses net sweptKey
+    addressesOn :: (HwNetwork n) => Network n -> [Text]
+    addressesOn net = addrToText <$> keyAddresses net sweptKey
 
 {- Sweep size -}
 
@@ -160,30 +162,30 @@ sweepSizeSpec =
         `shouldBe` Left "hw cannot sweep the coin 0000000000000000000000000000000000000000000000000000000000000002:0, which has no address. A sweep takes the coins of legacy, native SegWit and nested SegWit addresses, which one private key signs"
   where
     sizeOf swept to =
-      sweepTxSize btc (SweepCoins swept [] [] Map.empty [sweptKeyCompressedAddr]) (fromJust . addressToOutput <$> to)
+      sweepTxSize (SweepCoins swept [] [] Map.empty [sweptKeyCompressedAddr]) (fromJust . addressToOutput <$> to)
     -- A sweep prepared from addresses alone
     sizeWithoutKeys swept to =
-      sweepTxSize btc (SweepCoins swept [] [] Map.empty []) (fromJust . addressToOutput <$> to)
+      sweepTxSize (SweepCoins swept [] [] Map.empty []) (fromJust . addressToOutput <$> to)
     compressedCoin = storeCoin (fakeTxHash 1, 0) Nothing sweptKeyCompressedAddr 100000
     uncompressedCoin = storeCoin (fakeTxHash 1, 1) Nothing sweptKeyUncompressedAddr 200000
-    witnessCoin = storeCoin (fakeTxHash 1, 2) Nothing (fromJust $ textToAddr btc "bc1qf7vmha6hqljyhs405efn0hkwj98gz74v86kel2") 300000
-    nestedCoin = storeCoin (fakeTxHash 1, 3) Nothing (fromJust $ textToAddr btc "3J6JzvfPtYr3GvY37YXbjuTx7ZLedG3C9p") 400000
+    witnessCoin = storeCoin (fakeTxHash 1, 2) Nothing (fromJust $ textToAddr "bc1qf7vmha6hqljyhs405efn0hkwj98gz74v86kel2") 300000
+    nestedCoin = storeCoin (fakeTxHash 1, 3) Nothing (fromJust $ textToAddr "3J6JzvfPtYr3GvY37YXbjuTx7ZLedG3C9p") 400000
     -- A coin paid to the public key itself, which the store lists under
     -- no address
     p2pkCoin =
       Store.Unspent
         { Store.block = Store.MemRef 0,
           Store.outpoint = OutPoint (fakeTxHash 2) 0,
-          Store.value = 100000,
+          Store.value = Satoshi 100000,
           Store.script = encodeSerial (PayPK sweptPubKey),
           Store.address = Nothing
         }
     -- Destinations of every kind: the P2SH and P2WPKH addresses of the swept
     -- key, and the P2WSH and P2TR examples of BIP173 and BIP350
-    scriptAddr = fromJust $ textToAddr btc "3J6JzvfPtYr3GvY37YXbjuTx7ZLedG3C9p"
-    witnessAddr = fromJust $ textToAddr btc "bc1qf7vmha6hqljyhs405efn0hkwj98gz74v86kel2"
-    witnessScriptAddr = fromJust $ textToAddr btc "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3"
-    taprootAddr = fromJust $ textToAddr btc "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0"
+    scriptAddr = fromJust $ textToAddr "3J6JzvfPtYr3GvY37YXbjuTx7ZLedG3C9p"
+    witnessAddr = fromJust $ textToAddr "bc1qf7vmha6hqljyhs405efn0hkwj98gz74v86kel2"
+    witnessScriptAddr = fromJust $ textToAddr "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3"
+    taprootAddr = fromJust $ textToAddr "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0"
 
 {- Sweep builder -}
 
@@ -201,7 +203,7 @@ sweepBuilderSpec =
       length tsd.txSignDataTx.outputs `shouldBe` length destinations
     it "splits what is left after the fee evenly" $ do
       tsd <- expectRight $ build destinations
-      ((.value) <$> tsd.txSignDataTx.outputs) `shouldMatchList` [746425, 746425]
+      ((.value) <$> tsd.txSignDataTx.outputs) `shouldMatchList` [Satoshi 746425, Satoshi 746425]
     it "records the transactions its coins come from, the path of the wallet's destination and the fee rate" $ do
       tsd <- expectRight $ build destinations
       tsd.txSignDataInputs `shouldBe` [keyFunding, laterFunding]
@@ -222,7 +224,7 @@ sweepBuilderSpec =
     -- the account at /0/2000000000, where no wallet looks
     it "refuses to sign a sweep that pays the wallet beyond the index 1000000 of a chain" $ do
       let farPath = Deriv :/ idx 0 :/ idx 2000000000 :: SoftPath
-          farAddr = keyAddress Bip44 (pubAt farPath accountPub)
+          farAddr = fromJust (keyAddress Bip44 (pubAt farPath accountPub))
           tsd = TxSignData (spendingTx [(txHash keyFunding, 0)] [(farAddr, 90000)]) [keyFunding] [] [legacyPath farPath] (Just 10) Nothing [] noLabel
       signTxWithKeys btc tsd [(Bip44, accountPub)] [sweptKey]
         `shouldBe` Left "The path bip44/0/2000000000 of an output is beyond the index 1000000, the furthest that hw pays along a chain of an account"
@@ -230,7 +232,7 @@ sweepBuilderSpec =
       tsd <- expectRight $ build destinations
       (signed, _) <- expectRight $ signTxWithKeys btc tsd [(Bip44, accountPub)] [sweptKey]
       let tx = signed.txSignDataTx
-          legacy = tx {witness = []}
+          legacy = Tx tx.version tx.inputs tx.outputs [] tx.locktime :: Tx 'Btc
       -- The estimate is 659 bytes outside the witnesses and 221 of
       -- witness data, every signature counted as 72 bytes, 715 virtual
       -- bytes in all. A signature is 72 bytes or 71, as its values fall,
@@ -241,8 +243,8 @@ sweepBuilderSpec =
       -- bytes), the uncompressed P2PKH one (a script of 1 + 72 + 1 + 65),
       -- the P2SH-P2WPKH one (a script of 23, a witness of 72 + 33 + 2) and
       -- the two compressed P2PKH ones (1 + 71 + 1 + 33 each).
-      ( BS.length (S.encode tx),
-        BS.length (S.encode legacy),
+      ( BS.length (encodeSerial tx),
+        BS.length (encodeSerial legacy),
         BS.length . (.script) <$> tx.inputs,
         (\stack -> length stack + sum (BS.length <$> stack)) <$> tx.witness
         )
@@ -267,22 +269,22 @@ sweepBuilderSpec =
       build [] `shouldBe` Left "No addresses to sweep to"
     it "is a version 2 transaction with the lock time given, its inputs marked replaceable on Bitcoin" $ do
       tsd <- expectRight $ build destinations
-      (tsd.txSignDataTx.version, tsd.txSignDataTx.locktime) `shouldBe` (2, 800002)
-      ((.sequence) <$> tsd.txSignDataTx.inputs) `shouldBe` replicate 5 0xfffffffd
+      (tsd.txSignDataTx.version, tsd.txSignDataTx.locktime) `shouldBe` (2, LockTime 800002)
+      ((.sequence) <$> tsd.txSignDataTx.inputs) `shouldBe` replicate 5 (Sequence 0xfffffffd)
     -- A coin at the first receiving address of cash, swept to another
     -- address of the wallet on Bitcoin Cash. 0xfffffffe: not final, so the
     -- lock time applies, and not replaceable.
     it "gives every input of Bitcoin Cash, which replaces no transaction, the highest sequence under which the lock time applies" $ do
       let cashCoin = storeCoin (fakeTxHash 8, 0) (Just 800000) bchExternalAddr 50000
       tsd <- expectRight $ buildSweepSignData bch UnitSatoshi seed (SweepCoins [cashCoin] [] [] Map.empty []) [(bchExternalAddr, Remainder)] 10 800002
-      ((.sequence) <$> tsd.txSignDataTx.inputs) `shouldBe` [0xfffffffe]
+      ((.sequence) <$> tsd.txSignDataTx.inputs) `shouldBe` [Sequence 0xfffffffe]
     it "builds a sweep to addresses outside the wallet, P2PKH and Taproot, which the signer accepts" $ do
       -- 10 bytes of overhead, the inputs (581), a P2PKH output (34), a
       -- Taproot output (43) and the witness data (221) in quarters (56):
       -- 724 virtual bytes, a fee of 7240, and (1500000 - 7240) / 2 =
       -- 746380 for each destination
       tsd <- expectRight $ build [(otherAddr 0, Remainder), (taprootAddr, Remainder)]
-      ((.value) <$> tsd.txSignDataTx.outputs) `shouldBe` [746380, 746380]
+      ((.value) <$> tsd.txSignDataTx.outputs) `shouldBe` [Satoshi 746380, Satoshi 746380]
       tsd.txSignDataOutputPaths `shouldBe` []
       (_, info) <- expectRight $ signTxWithKeys btc tsd [(Bip44, accountPub)] [sweptKey]
       info.txInfoSummary.summaryFee `shouldBe` 7240
@@ -320,7 +322,7 @@ sweepBuilderSpec =
     -- 746105 for each destination
     it "sets the fee of a sweep prepared without the keys on the larger size of each P2PKH coin" $ do
       tsd <- expectRight $ buildWithoutKeys destinations
-      ((.value) <$> tsd.txSignDataTx.outputs) `shouldMatchList` [746105, 746105]
+      ((.value) <$> tsd.txSignDataTx.outputs) `shouldMatchList` [Satoshi 746105, Satoshi 746105]
     it "is reported before signing at the rate asked when it was prepared without the keys" $ do
       -- 7790 / 779 = 10
       tsd <- expectRight $ buildWithoutKeys destinations
@@ -405,11 +407,11 @@ sweepBuilderSpec =
     laterFunding = fundingTx 2 [(sweptKeyCompressedAddr, 500000)]
     -- A transaction paying 100000 to the swept key's public key itself
     -- (P2PK), as the coinbase transactions of the first years did
-    p2pkFunding = Tx 2 [TxIn (OutPoint (fakeTxHash 3) 0) BS.empty 0xffffffff] [TxOut 100000 (encodeSerial (PayPK sweptPubKey))] [] 0
+    p2pkFunding = Tx 2 [TxIn (OutPoint (fakeTxHash 3) 0) BS.empty (Sequence 0xffffffff)] [TxOut (Satoshi 100000) (encodeSerial (PayPK sweptPubKey))] [] (LockTime 0)
     -- A transaction paying 100000 to the P2WPKH address of the swept key's
     -- uncompressed public key
-    uncompressedWitnessFunding = fundingTx 4 [(fromJust (textToAddr btc "bc1qmtz9cyhf5zqaehgsd3apj2p9692zunjr89xa83"), 100000)]
-    allCoins :: [Store.Unspent]
+    uncompressedWitnessFunding = fundingTx 4 [(fromJust (textToAddr "bc1qmtz9cyhf5zqaehgsd3apj2p9692zunjr89xa83"), 100000)]
+    allCoins :: [Store.Unspent 'Btc]
     allCoins = coinsOf keyFunding <> coinsOf laterFunding
     found =
       SweepCoins
@@ -425,7 +427,7 @@ sweepBuilderSpec =
     -- fee is 7150 and each destination gets (1500000 - 7150) / 2 = 746425.
     destinations = [(otherAddr 0, Remainder), (externalAddr 1, Remainder)]
     -- The Taproot example address of BIP350
-    taprootAddr = fromJust $ textToAddr btc "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0"
+    taprootAddr = fromJust $ textToAddr "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0"
     build = buildWith 10
     buildWith feeByte to = buildSweepSignData btc UnitSatoshi seed found to feeByte 800002
     -- A sweep of the first coin of the swept key alone, which pays the
@@ -433,12 +435,12 @@ sweepBuilderSpec =
     oneCoinSweep paid rate = TxSignData (spendingTx [(txHash keyFunding, 0)] [(otherAddr 0, paid)]) [keyFunding] [] [] rate Nothing [] noLabel
     -- The same sweep prepared from the addresses alone
     buildWithoutKeys to = buildSweepSignData btc UnitSatoshi seed found {compressedAddrs = []} to 10 800002
-    spentBy :: TxSignData -> [OutPoint]
+    spentBy :: TxSignData 'Btc -> [OutPoint]
     spentBy tsd = (.outpoint) <$> tsd.txSignDataTx.inputs
     -- The outputs of the sweep by address, the smallest first, since the
     -- builder shuffles them
-    paidBy :: TxSignData -> [(Address, Word64)]
-    paidBy tsd = sortOn snd [(forceRight (scriptToAddressBS btc out.script), out.value) | out <- tsd.txSignDataTx.outputs]
+    paidBy :: TxSignData 'Btc -> [(Address 'Btc, Word64)]
+    paidBy tsd = sortOn snd [(forceRight (scriptToAddressBS out.script), out.value.get) | out <- tsd.txSignDataTx.outputs]
 
 {- Dust coins -}
 
@@ -453,13 +455,13 @@ sweepDustSpec :: Spec
 sweepDustSpec =
   describe "The dust coins of a sweep" $ do
     it "are the legacy coins worth no more than the fee of 180 bytes, when their key was not given" $
-      (isDustCoin 10 <$>) <$> sizedSweepCoins btc (withoutKeys [legacyCoin 0 1800, legacyCoin 1 1801])
+      (isDustCoin 10 <$>) <$> sizedSweepCoins (withoutKeys [legacyCoin 0 1800, legacyCoin 1 1801])
         `shouldBe` Right [True, False]
 
     -- The coins are at the address of the compressed key, which was given:
     -- their input takes 148 bytes
     it "are the legacy coins worth no more than the fee of 148 bytes, when their compressed key was given" $
-      (isDustCoin 10 <$>) <$> sizedSweepCoins btc (SweepCoins [compressedCoin 0 1480, compressedCoin 1 1481] [] [] Map.empty [sweptKeyCompressedAddr])
+      (isDustCoin 10 <$>) <$> sizedSweepCoins (SweepCoins [compressedCoin 0 1480, compressedCoin 1 1481] [] [] Map.empty [sweptKeyCompressedAddr])
         `shouldBe` Right [True, False]
 
     it "add their inputs to the fee, and lower what the destination gets" $ do
@@ -485,7 +487,7 @@ sweepDustSpec =
     -- byte, and the coin of 600 up to 599 / 180 = 3.
     it "are listed before the question, the largest first, each by its coin, its address and its amount, then what sweeping and leaving them does" $ do
       report <- expectRight smallCoinsReport
-      renderedLines (sweepDustReportDoc btc UnitBitcoin report)
+      renderedLines (sweepDustReportDoc UnitBitcoin report)
         `shouldBe` [ "2 coins cost more to spend than they are worth at 10 sat/vB, 0.00001800 btc each:",
                      "",
                      "0000000000000000000000000000000000000000000000000000000000000002:1",
@@ -507,13 +509,13 @@ sweepDustSpec =
     -- Alone, the coin of 600 to one legacy address is 224 bytes: at 1
     -- satoshi a byte it leaves 376, below the 546 an output must hold
     it "are told when they can never be swept alone" $ do
-      sized <- expectRight $ sizedSweepCoins btc (withoutKeys [bigCoin, legacyCoin 0 600])
+      sized <- expectRight $ sizedSweepCoins (withoutKeys [bigCoin, legacyCoin 0 600])
       let report = sweepDustReport 10 [(otherAddr 0, Remainder)] (take 1 sized) (drop 1 sized)
-      last (renderedLines (sweepDustReportDoc btc UnitSatoshi report))
+      last (renderedLines (sweepDustReportDoc UnitSatoshi report))
         `shouldBe` "Leaving it keeps 600 sats at its address. Once the other coins are gone, it can never be spent: any fee would leave less than 546 sats."
 
     it "are named below the sweep that leaves them, each by its coin, its address and its amount" $
-      renderedLines (unsweptDoc btc UnitBitcoin WorthLessThanItsFee [UnsweptCoin (OutPoint (fakeTxHash 2) 1) sweptKeyUncompressedAddr 900 WorthLessThanItsFee, UnsweptCoin (OutPoint (fakeTxHash 2) 0) sweptKeyUncompressedAddr 600 WorthLessThanItsFee])
+      renderedLines (unsweptDoc UnitBitcoin WorthLessThanItsFee [UnsweptCoin (OutPoint (fakeTxHash 2) 1) sweptKeyUncompressedAddr 900 WorthLessThanItsFee, UnsweptCoin (OutPoint (fakeTxHash 2) 0) sweptKeyUncompressedAddr 600 WorthLessThanItsFee])
         `shouldBe` [ "2 coins are worth less than their fee and are not in the sweep:",
                      "  0000000000000000000000000000000000000000000000000000000000000002:1",
                      "    at 1LwjY8QPCW46jXn79eeN5SfZDsYNB9qDj1  0.00000900 btc",
@@ -522,11 +524,11 @@ sweepDustSpec =
                    ]
 
     it "are named in the singular when one coin is left" $
-      take 1 (renderedLines (unsweptDoc btc UnitBitcoin WorthLessThanItsFee [UnsweptCoin (OutPoint (fakeTxHash 2) 0) sweptKeyUncompressedAddr 600 WorthLessThanItsFee]))
+      take 1 (renderedLines (unsweptDoc UnitBitcoin WorthLessThanItsFee [UnsweptCoin (OutPoint (fakeTxHash 2) 0) sweptKeyUncompressedAddr 600 WorthLessThanItsFee]))
         `shouldBe` ["1 coin is worth less than its fee and is not in the sweep:"]
 
     it "are named apart from a coin that holds tokens, which says what moves it" $
-      renderedLines (unsweptDoc bch UnitBitcoinCash HoldsTokens [UnsweptCoin (OutPoint (fakeTxHash 5) 1) bchExternalAddr 30000 HoldsTokens])
+      renderedLines (unsweptDoc UnitBitcoinCash HoldsTokens [UnsweptCoin (OutPoint (fakeTxHash 5) 1) bchExternalAddr 30000 HoldsTokens])
         `shouldBe` [ "1 coin holds tokens (CashTokens) and is not in the sweep:",
                      "  0000000000000000000000000000000000000000000000000000000000000005:1",
                      "    at bitcoincash:qzvzk6v4gdxt705vcmt3nxwwl7j3pfzercknlz3k4u  0.00030000 bch",
@@ -544,7 +546,7 @@ sweepDustSpec =
     -- The report on the coins of 600 and 900 beside the coin of 30000, all
     -- swept to the address
     reportTo addr = do
-      sized <- sizedSweepCoins btc (withoutKeys [bigCoin, legacyCoin 0 600, legacyCoin 1 900])
+      sized <- sizedSweepCoins (withoutKeys [bigCoin, legacyCoin 0 600, legacyCoin 1 900])
       return $ sweepDustReport 10 [(addr, Remainder)] (take 1 sized) (drop 1 sized)
     smallCoinsReport = reportTo (otherAddr 0)
 
@@ -580,13 +582,13 @@ givenCoinsSpec =
       Store.Transaction
         { Store.block = Store.BlockRef 800000 0,
           Store.version = 1,
-          Store.locktime = 0,
+          Store.locktime = LockTime 0,
           Store.inputs = [],
           Store.outputs =
-            [ Store.StoreOutput 100000 (addressScript (sweptKeyAddrs !! 0)) Nothing (Just (sweptKeyAddrs !! 0)),
-              Store.StoreOutput 200000 (addressScript (sweptKeyAddrs !! 1)) Nothing (Just (sweptKeyAddrs !! 1)),
-              Store.StoreOutput 300000 (addressScript (sweptKeyAddrs !! 2)) (Just (Store.Spender (fakeTxHash 9) 0)) (Just (sweptKeyAddrs !! 2)),
-              Store.StoreOutput 400000 (addressScript (sweptKeyAddrs !! 3)) Nothing (Just (sweptKeyAddrs !! 3))
+            [ Store.StoreOutput (Satoshi 100000) (addressScript (sweptKeyAddrs !! 0)) Nothing (Just (sweptKeyAddrs !! 0)),
+              Store.StoreOutput (Satoshi 200000) (addressScript (sweptKeyAddrs !! 1)) Nothing (Just (sweptKeyAddrs !! 1)),
+              Store.StoreOutput (Satoshi 300000) (addressScript (sweptKeyAddrs !! 2)) (Just (Store.Spender (fakeTxHash 9) 0)) (Just (sweptKeyAddrs !! 2)),
+              Store.StoreOutput (Satoshi 400000) (addressScript (sweptKeyAddrs !! 3)) Nothing (Just (sweptKeyAddrs !! 3))
             ],
           Store.deleted = False,
           Store.rbf = False,
@@ -594,7 +596,7 @@ givenCoinsSpec =
           Store.txid = txHash keyFunding,
           Store.size = 226,
           Store.weight = 904,
-          Store.fee = 1000
+          Store.fee = Satoshi 1000
         }
 
 {- Fetching the coins -}
@@ -633,17 +635,18 @@ fetchSpec =
     -- so their transaction is asked for raw.
     it "sets a coin that holds tokens apart from the coins to sweep" $
       inDatabaseE $ do
-        pool <- walletPool
+        _ <- walletPool
+        pool <- (`portfolioPool` bch) <$> testPortfolio
         let cashStore = emptyStore {fakeUnspents = [plainCashCoin, tokenCoin], fakeRawTransactions = [(txHash tokenFunding, tokenFunding)]}
-        found <- fetchSweepCoins bch (toStore cashStore) (Just pool) [] [bchExternalAddr] [] [otherAddr 0]
+        found <- fetchSweepCoins bch (toStore cashStore) (Just pool) [] [bchExternalAddr] [] [keyHashOn (otherAddr 0)]
         liftIO $ do
-          [(c.outpoint.index, c.value) | c <- found.coins] `shouldBe` [(0, 50000)]
-          [(c.outpoint.index, c.value) | c <- found.withTokens] `shouldBe` [(1, 30000)]
+          [(c.outpoint.index, c.value.get) | c <- found.coins] `shouldBe` [(0, 50000)]
+          [(c.outpoint.index, c.value.get) | c <- found.withTokens] `shouldBe` [(1, 30000)]
     it "counts an address whose only coin holds tokens as an address that holds a coin" $ do
       let found = SweepCoins [] [tokenCoin] [] Map.empty []
-      addressesWithoutCoin [bchExternalAddr, otherAddr 1] found `shouldBe` [otherAddr 1]
+      addressesWithoutCoin [bchExternalAddr, keyHashOn (otherAddr 1)] found `shouldBe` [keyHashOn (otherAddr 1)]
     it "refuses to build a sweep whose only coins hold tokens, and says what moves them" $
-      buildSweepSignData bch UnitSatoshi (mkStdGen 0) (SweepCoins [] [tokenCoin] [] Map.empty []) [(otherAddr 0, Remainder)] 10 800002
+      buildSweepSignData bch UnitSatoshi (mkStdGen 0) (SweepCoins [] [tokenCoin] [] Map.empty []) [(keyHashOn (otherAddr 0), Remainder)] 10 800002
         `shouldBe` Left "The only coins in those addresses hold tokens (CashTokens). hw does not handle tokens and never spends such a coin: move them with a wallet that handles the tokens of Bitcoin Cash"
     -- The one coin found is at 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU
     it "names the addresses given that hold none of the coins found, each once, in the order given" $ do
@@ -719,7 +722,7 @@ fetchSpec =
     -- Portfolio 0 of the test wallet on Bitcoin, with the first two
     -- receiving addresses of its bip44 account and the first one of its
     -- bip84 account
-    walletPool :: ExceptT String (DB IO) Pool
+    walletPool :: ExceptT String (DB IO) (Pool 'Btc)
     walletPool = do
       (accId, _) <- testNewAcc
       _ <- genExtAddress def accId ""
@@ -737,8 +740,8 @@ fetchSpec =
     -- What was fetched: the coins as (output index, value), the transactions,
     -- the paths of the wallet's destinations and the addresses known to be
     -- of compressed keys
-    summary :: SweepCoins -> ([(Word32, Word64)], [Tx], Map.Map Address PoolPath, [Address])
-    summary found = ([(c.outpoint.index, c.value) | c <- found.coins], found.transactions, found.destinationPaths, found.compressedAddrs)
+    summary :: SweepCoins 'Btc -> ([(Word32, Word64)], [Tx 'Btc], Map.Map (Address 'Btc) PoolPath, [Address 'Btc])
+    summary found = ([(c.outpoint.index, c.value.get) | c <- found.coins], found.transactions, found.destinationPaths, found.compressedAddrs)
 
 {- Sweeping into the wallet -}
 
@@ -766,7 +769,7 @@ sweepIntoWalletSpec =
           `dbShouldBeE` [Just ((pendingHash, False, False, False))]
         coinsAfter pool [accId] AllCoins Nothing Nothing `dbShouldBeE` []
         -- signsweep by nosigHash, with the outside key only
-        held <- requirePendingTx pendingHash
+        held <- valueOn btc <$> requirePendingTx pendingHash
         liftIO $ held.pendingTxOnline `shouldBe` False
         (signed, info) <- liftEither $ signTxWithKeys btc held.pendingTxData [(Bip44, accountPub)] [sweptKey]
         importPendingTx pool signed `dbShouldBeE` pendingHash

@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DisambiguateRecordFields #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -41,8 +42,8 @@ spec = do
 -- The long-term fee rate is 10, the value Bitcoin Core uses.
 
 -- | A selection as its amounts: the coins, the change and the fee
-amounts :: Selection -> ([Word64], Word64, Word64)
-amounts s = ((.value) <$> s.selected, s.changeAmount, s.feeAmount)
+amounts :: Selection 'Btc -> ([Word64], Word64, Word64)
+amounts s = ((.value.get) <$> s.selected, s.changeAmount, s.feeAmount)
 
 -- | Select for one output paid by the sender, with the given seed, fee rate
 -- and dust
@@ -159,7 +160,7 @@ coinKindSpec =
       coinKinds (segwitCoinsWorth [30000, 20000]) `shouldBe` [Bip84]
       coinKinds [] `shouldBe` []
   where
-    withoutAddress :: Store.Unspent -> Store.Unspent
+    withoutAddress :: Store.Unspent 'Btc -> Store.Unspent 'Btc
     withoutAddress coin =
       Store.Unspent
         { Store.block = coin.block,
@@ -332,7 +333,7 @@ selectionPropertySpec =
                 Right s ->
                   let size = txSize [accountInput (drawnKinds Map.! coin.outpoint) | coin <- s.selected] (output : [output | s.changeAmount > 0])
                    in label "selected" $
-                        sum ((.value) <$> s.selected) == s.paid + s.changeAmount + s.feeAmount
+                        sum ((.value.get) <$> s.selected) == s.paid + s.changeAmount + s.feeAmount
                           && s.feeAmount >= rate * size
   where
     -- An address of the test wallet of the type: P2PKH or P2WPKH

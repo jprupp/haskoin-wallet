@@ -34,6 +34,7 @@ import qualified Database.Persist as P
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Database
+import Haskoin.Wallet.Network (NetworkRecord)
 import Haskoin.Wallet.Util (liftMaybe)
 import Numeric.Natural (Natural)
 
@@ -52,7 +53,7 @@ data BestBlock = BestBlock
 -- | The best block of a network as the last sync left it, or nothing
 -- before the first sync. A stored block that does not read is refused, as
 -- every row that does not read. Every sync stores the block again.
-getBest :: (MonadUnliftIO m) => Network -> ExceptT String (DB m) (Maybe BestBlock)
+getBest :: (MonadUnliftIO m, NetworkRecord net) => net -> ExceptT String (DB m) (Maybe BestBlock)
 getBest net = do
   rowM <- lift $ P.get (bestKey net)
   forM rowM $ \row ->
@@ -70,12 +71,12 @@ word32 stored
 
 -- | The height of the best block of a network, which the confirmations are
 -- counted from
-bestHeight :: (MonadUnliftIO m) => Network -> ExceptT String (DB m) (Maybe BlockHeight)
+bestHeight :: (MonadUnliftIO m, NetworkRecord net) => net -> ExceptT String (DB m) (Maybe BlockHeight)
 bestHeight net = fmap (.blockHeight) <$> getBest net
 
 -- | Store the best block of a network, with the time its header gives, in
 -- place of the one before: the sync does so once it is done
-updateBest :: (MonadUnliftIO m) => Network -> BlockHash -> BlockHeight -> Word32 -> DB m ()
+updateBest :: (MonadUnliftIO m, NetworkRecord net) => net -> BlockHash -> BlockHeight -> Word32 -> DB m ()
 updateBest net hash height time =
   P.repsert (bestKey net) $
     DBBest
@@ -86,7 +87,7 @@ updateBest net hash height time =
       }
 
 -- | The row of the best block of a network, keyed by the network's name
-bestKey :: Network -> P.Key DBBest
+bestKey :: (NetworkRecord net) => net -> P.Key DBBest
 bestKey net = DBBestKey (cs net.name)
 
 {- The blocks of a pool -}
@@ -103,7 +104,7 @@ data SyncedBlock = SyncedBlock
 -- that does not read: taking it for no block at all would hide why the
 -- sync looks at everything. A full sync makes no such check and stores the
 -- block again.
-syncedBlock :: (MonadUnliftIO m) => Pool -> ExceptT String (DB m) (Maybe SyncedBlock)
+syncedBlock :: (MonadUnliftIO m) => Pool n -> ExceptT String (DB m) (Maybe SyncedBlock)
 syncedBlock = storedBlock dBSyncedBlockBlock dBSyncedBlockHeight
 
 -- | The settled block of a pool: the block of the main chain that stood
@@ -122,7 +123,7 @@ syncedBlock = storedBlock dBSyncedBlockBlock dBSyncedBlockHeight
 -- Cash does: such a list is old by the time it ships, and tells only that
 -- a store is on another network. The block the wallet saw by itself is
 -- always recent, on every network, and needs no upkeep.
-settledBlock :: (MonadUnliftIO m) => Pool -> ExceptT String (DB m) (Maybe SyncedBlock)
+settledBlock :: (MonadUnliftIO m) => Pool n -> ExceptT String (DB m) (Maybe SyncedBlock)
 settledBlock = storedBlock dBSyncedBlockSettledBlock dBSyncedBlockSettledHeight
 
 -- | How far below the block a sync reached the settled block of a pool
@@ -139,7 +140,7 @@ settledHeightBelow :: BlockHeight -> BlockHeight
 settledHeightBelow height = height - min height settledDepth
 
 -- | One of the two blocks the row of a pool holds, read by its columns
-storedBlock :: (MonadUnliftIO m) => (DBSyncedBlock -> Text) -> (DBSyncedBlock -> Int) -> Pool -> ExceptT String (DB m) (Maybe SyncedBlock)
+storedBlock :: (MonadUnliftIO m) => (DBSyncedBlock -> Text) -> (DBSyncedBlock -> Int) -> Pool n -> ExceptT String (DB m) (Maybe SyncedBlock)
 storedBlock hashOf heightOf pool = do
   rowM <- lift $ P.get (syncedBlockKey pool)
   forM rowM $ \row ->
@@ -156,12 +157,12 @@ storedBlock hashOf heightOf pool = do
 -- It asks whether the pool has a block, and does not read it: a view
 -- has no use for the block, and must not fail on one that does not read
 -- ('syncedBlock').
-poolEverSynced :: (MonadUnliftIO m) => Pool -> DB m Bool
+poolEverSynced :: (MonadUnliftIO m) => Pool n -> DB m Bool
 poolEverSynced pool = isJust <$> P.get (syncedBlockKey pool)
 
 -- | Store the block a sync of a pool reached and its settled block, in
 -- place of the ones before: the sync does so once it is done
-updateSyncedBlock :: (MonadUnliftIO m) => Pool -> SyncedBlock -> SyncedBlock -> DB m ()
+updateSyncedBlock :: (MonadUnliftIO m) => Pool n -> SyncedBlock -> SyncedBlock -> DB m ()
 updateSyncedBlock pool reached settled =
   P.repsert (syncedBlockKey pool) $
     DBSyncedBlock
@@ -174,7 +175,7 @@ updateSyncedBlock pool reached settled =
       }
 
 -- | The row of the blocks of a pool
-syncedBlockKey :: Pool -> P.Key DBSyncedBlock
+syncedBlockKey :: Pool n -> P.Key DBSyncedBlock
 syncedBlockKey pool = DBSyncedBlockKey pool.poolPortfolio (poolNetworkName pool)
 
 {- Confirmations -}

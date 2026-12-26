@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | What the specs of the statements of report share: the story of
@@ -35,6 +36,7 @@ import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Network (On (..))
 import Haskoin.Wallet.Report.Layout
 import Haskoin.Wallet.Report.Pdf (Mark (..))
 import Haskoin.Wallet.Report.Statement
@@ -54,33 +56,33 @@ import Haskoin.Wallet.TestUtils hiding (tableRows)
 -- 23:13:20 on the same day.
 
 -- | The payment received, confirmed in block 800000
-received :: TxInfo
+received :: TxInfo 'Btc
 received = txOnChain paymentSummary 1 (Store.BlockRef 800000 1) 3 False ""
 
 -- | The payment made, confirmed in block 800001
-spent :: TxInfo
+spent :: TxInfo 'Btc
 spent = txOnChain spendSummary 2 (Store.BlockRef 800001 1) 2 False ""
 
 -- | The payment made, still in the mempool
-spentUnconfirmed :: TxInfo
+spentUnconfirmed :: TxInfo 'Btc
 spentUnconfirmed = txOnChain spendSummary 2 (Store.MemRef 1700000000) 0 False ""
 
 -- | A transaction of the chain with its block dated at the time given
-datedAt :: UTCTime -> TxInfo -> TxInfo
+datedAt :: UTCTime -> TxInfo 'Btc -> TxInfo 'Btc
 datedAt time info = case txInfoStatus info of
   OnChain status -> info {txInfoStatus = OnChain status {chainTime = Just time}}
   Pending _ -> info
 
 -- | portfolio0 of wallet0, described as "Savings", with the transactions
 -- given on btc
-savings :: [TxInfo] -> PortfolioHistory
-savings transactions = PortfolioHistory mainPortfolioRef "" "Savings" [(btc, [ListedTx info Nothing | info <- transactions])]
+savings :: [TxInfo 'Btc] -> PortfolioHistory
+savings transactions = PortfolioHistory mainPortfolioRef "" "Savings" [On btc (PoolHistory [ListedTx info Nothing | info <- transactions])]
 
 -- | portfolio1 of wallet0, described as "Spending", which the payment
 -- made pays: it sees the 40000 of the transaction 2 come to one of its
 -- addresses ('spendSeenByPortfolio1')
 spending :: PortfolioHistory
-spending = PortfolioHistory (PortfolioRef 0 1) "" "Spending" [(btc, [ListedTx (txOnChain spendSeenByPortfolio1 2 (Store.BlockRef 800001 1) 2 False "") Nothing])]
+spending = PortfolioHistory (PortfolioRef 0 1) "" "Spending" [On btc (PoolHistory [ListedTx (txOnChain spendSeenByPortfolio1 2 (Store.BlockRef 800001 1) 2 False "") Nothing])]
 
 -- | The two portfolios when portfolio0 pays portfolio1 and somebody else
 -- at once ('batchSummary'). portfolio0 receives 50000 twice in block
@@ -90,7 +92,7 @@ spending = PortfolioHistory (PortfolioRef 0 1) "" "Spending" [(btc, [ListedTx (t
 paidInPart :: [PortfolioHistory]
 paidInPart =
   [ savings [txOnChain batchSummary 5 (Store.BlockRef 800001 1) 2 False "", txOnChain paymentSummary 3 (Store.BlockRef 800000 2) 3 False "", received],
-    PortfolioHistory (PortfolioRef 0 1) "" "Spending" [(btc, [ListedTx (txOnChain batchSeenByPortfolio1 5 (Store.BlockRef 800001 1) 2 False "") Nothing])]
+    PortfolioHistory (PortfolioRef 0 1) "" "Spending" [On btc (PoolHistory [ListedTx (txOnChain batchSeenByPortfolio1 5 (Store.BlockRef 800001 1) 2 False "") Nothing])]
   ]
 
 -- | 14 Nov 2023, the day of seenTime on a clock of Central Europe

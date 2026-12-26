@@ -28,7 +28,6 @@ import Data.List (intersperse, nub)
 import Data.Maybe (listToMaybe)
 import qualified Data.Text as Text
 import Data.Time (utcToLocalZonedTime)
-import Haskoin
 import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.Listing (ChunkAt (..), KeptTags (..), keptTagsWords)
 import Haskoin.Wallet.Cli.PrettyPrinter.Address (addressRowDoc, addressTableColumns, balanceRowDoc, balanceTableColumns, listedAddressDoc, listedBalanceDoc)
@@ -51,6 +50,7 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag (TagWidths (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Keys (PoolPath (..), poolPathText)
+import Haskoin.Wallet.Network (On (..))
 import Numeric.Natural (Natural)
 import Prettyprinter (Doc, vcat)
 
@@ -141,16 +141,15 @@ sectionsPrinter choice view naming tagsWide = \case
           then Rows none title (tableHeader headed) [balanceRowDoc unit net headed addr balance tags | (addr, balance, tags) <- addrs] False
           else Rows none title [] [listedBalanceDoc view net unit pad addr balance tags | (addr, balance, tags) <- addrs] True
   ResponseTxs groups ->
-    sections (text "There are no transactions to display") groups $ \none g -> onceSynced none g $ do
-      let net = placeNetwork (groupPlace g)
-          unit = unitOn net choice
+    sections (text "There are no transactions to display") groups $ \none (On net (GroupOf g)) -> onceSynced none g $ do
+      let unit = unitOn net choice
           title = [placeLine naming (groupPlace g)]
           headed = txColumns unit tagsWide.txTagsWidth
           -- txs lists the active portfolio
           paths = activePaths naming
       if view == Table
         then do
-          rows <- mapM (\(ListedTx info balanceM) -> txRowDoc paths net unit headed balanceM <$> localTxTime info <*> pure info) (groupRows g)
+          rows <- mapM (\(ListedTx info balanceM) -> txRowDoc paths unit headed balanceM <$> localTxTime info <*> pure info) (groupRows g)
           return $ Rows none title (tableHeader headed) rows False
         else do
           docs <- mapM (\(ListedTx info balanceM) -> listedTxDoc paths view net unit Nothing balanceM info) (groupRows g)
@@ -162,28 +161,27 @@ sectionsPrinter choice view naming tagsWide = \case
   ResponsePendingTxs activeM held -> do
     let none = text "There are no pending transactions"
         -- The listing is read whole: these are all its places
-        headed = pendingTableColumns choice naming tagsWide.txTagsWidth (fst <$> held)
-        pathsAt place = listedPaths naming activeM (placePortfolio place)
+        headed = pendingTableColumns choice naming tagsWide.txTagsWidth (placedAt <$> held)
+        pathsAt = listedPaths naming activeM
     if view == Table
       then do
-        rows <- mapM (\(place, info) -> pendingRowDoc choice naming (pathsAt place) headed place <$> localTxTime info <*> pure info) held
+        rows <- mapM (\(On net (Placed portfolio info)) -> pendingRowDoc choice naming (pathsAt portfolio) headed net portfolio <$> localTxTime info <*> pure info) held
         return $ Just [Rows none [] (tableHeader headed) rows False]
       else do
-        docs <- mapM (\(place, info) -> listedTxDoc (pathsAt place) view (placeNetwork place) (unitOn (placeNetwork place) choice) (Just (placePortfolio place)) Nothing info) held
+        docs <- mapM (\(On net (Placed portfolio info)) -> listedTxDoc (pathsAt portfolio) view net (unitOn net choice) (Just portfolio) Nothing info) held
         return $ Just [apartRows none docs]
   ResponseCoins groups ->
-    sections (text "There are no coins to display") groups $ \none g -> onceSynced none g $ do
-      let net = placeNetwork (groupPlace g)
-          unit = unitOn net choice
+    sections (text "There are no coins to display") groups $ \none (On net (GroupOf g)) -> onceSynced none g $ do
+      let unit = unitOn net choice
           coins = groupRows g
           headed = coinTableColumns unit net (countsKind <$> groupAccounts g) (longestPathWidth (groupAccounts g) [False, True]) tagsWide.addressTagsWidth
           title = [placeLine naming (groupPlace g)]
       if view == Table
         then do
-          rows <- mapM (\coin -> coinRowDoc net unit headed <$> traverse utcToLocalZonedTime (jsonCoinTime coin) <*> pure coin) coins
+          rows <- mapM (\coin -> coinRowDoc unit headed <$> traverse utcToLocalZonedTime (jsonCoinTime coin) <*> pure coin) coins
           return $ Rows none title (tableHeader headed) rows False
         else do
-          docs <- mapM (listedCoinDoc view net unit) coins
+          docs <- mapM (listedCoinDoc view unit) coins
           return $ Rows none title [] docs True
   -- The contacts of each network are read whole, so the columns of a
   -- table fit the widest cell of its section

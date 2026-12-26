@@ -15,13 +15,13 @@ where
 import Data.List (intersperse)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (listToMaybe)
-import Haskoin
 import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.PrettyPrinter.Base (cellsLine, columns, commaList, counted, flow, neutralAmount, plainCell, prose, rateDoc, rightCell, sentence, styled, text, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.Payment (reportCoinDoc)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (PathNaming (..))
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Database.Coin
+import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.ShortId (shortHashText)
 import Haskoin.Wallet.Tx.BumpFee (PaidBy (..), Reduction (..), Sent, sentId)
 import Haskoin.Wallet.Tx.CoinSelection (FeePayer (..))
@@ -32,7 +32,7 @@ import Prettyprinter (Doc, indent, vcat)
 -- | What bumpfee says of the transactions that spend the change of the one
 -- to replace, before it asks to replace them all: their short ids, as txs
 -- shows them
-childrenDoc :: [Sent] -> Doc Style
+childrenDoc :: [Sent n] -> Doc Style
 childrenDoc children =
   vcat $
     sentence (wordsOf "Replacing the transaction removes those of the portfolio that spend its change:")
@@ -42,9 +42,9 @@ childrenDoc children =
 -- as coins shows it ('reportCoinDoc'). bumpfee replaces a transaction in
 -- its own portfolio, which may be another one than the active one, and
 -- the paths of its coins then name it.
-addedCoinsDoc :: PathNaming -> Network -> AmountUnit -> Natural -> [JsonCoin] -> IO (Doc Style)
-addedCoinsDoc paths net unit feeByte added = do
-  coins <- mapM (reportCoinDoc paths net unit []) added
+addedCoinsDoc :: (HwNetwork n) => PathNaming -> AmountUnit -> Natural -> [JsonCoin n] -> IO (Doc Style)
+addedCoinsDoc paths unit feeByte added = do
+  coins <- mapM (reportCoinDoc paths unit []) added
   return . vcat . intersperse mempty $ header : coins
   where
     them = if length added == 1 then "this coin" else "these coins"
@@ -58,9 +58,9 @@ addedCoinsDoc paths net unit feeByte added = do
 --
 -- It starts with why the recipients are asked: the coins of the
 -- transaction cannot pay, and no coin is added (@noCoinAdded@).
-reducedDoc :: Network -> AmountUnit -> Natural -> Maybe HeldBack -> [Reduction] -> Doc Style
-reducedDoc _ _ _ _ [] = mempty
-reducedDoc net unit feeByte held ways@(way : _) =
+reducedDoc :: (HwNetwork n) => AmountUnit -> Natural -> Maybe HeldBack -> [Reduction n] -> Doc Style
+reducedDoc _ _ _ [] = mempty
+reducedDoc unit feeByte held ways@(way : _) =
   vcat . intersperse mempty $ header : rows
   where
     amount v = neutralAmount unit (fromIntegral v)
@@ -87,13 +87,13 @@ reducedDoc net unit feeByte held ways@(way : _) =
     rows
       | several =
           [ vcat
-              [ indent 2 (cellsLine [rightCell width (show (i + 1)) (text (show (i + 1))), plainCell (text (addrToString net addr)), plainCell (amount before)]),
+              [ indent 2 (cellsLine [rightCell width (show (i + 1)) (text (show (i + 1))), plainCell (text (addrToString addr)), plainCell (amount before)]),
                 indent (4 + width) (commaList (aloneDoc i : shareDoc i))
               ]
           | (i, (addr, before)) <- zip [0 :: Int ..] recipients
           ]
       | otherwise =
-          [ vcat [indent 2 (columns [text (addrToString net addr), amount before]), indent 4 (flow (amount after : wordsOf "paying it"))]
+          [ vcat [indent 2 (columns [text (addrToString addr), amount before]), indent 4 (flow (amount after : wordsOf "paying it"))]
           | (addr, before, after) <- way.reductionRecipients
           ]
     aloneDoc i = maybe (prose "too little to pay it alone") (\after -> flow (amount after : wordsOf "paying it alone")) (Map.lookup i alone)
@@ -127,8 +127,8 @@ endedWith sign said = case reverse said of
 -- recipients are not numbered, and no other way is shown. Each recipient
 -- comes with what it receives, then what it receives paying its share, a
 -- blank line between them. A lone recipient pays it all.
-sharedDoc :: FeePayer -> Network -> AmountUnit -> Natural -> Maybe HeldBack -> Reduction -> Doc Style
-sharedDoc payer net unit feeByte held way =
+sharedDoc :: (HwNetwork n) => FeePayer -> AmountUnit -> Natural -> Maybe HeldBack -> Reduction n -> Doc Style
+sharedDoc payer unit feeByte held way =
   vcat . intersperse mempty $ header : rows
   where
     amount v = neutralAmount unit (fromIntegral v)
@@ -158,6 +158,6 @@ sharedDoc payer net unit feeByte held way =
           <> shares
     paying = if several then "paying its share" else "paying it"
     rows =
-      [ vcat [indent 2 (columns [text (addrToString net addr), amount before]), indent 4 (flow (amount after : wordsOf paying))]
+      [ vcat [indent 2 (columns [text (addrToString addr), amount before]), indent 4 (flow (amount after : wordsOf paying))]
       | (addr, before, after) <- way.reductionRecipients
       ]

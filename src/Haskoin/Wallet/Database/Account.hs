@@ -2,6 +2,7 @@
 {-# LANGUAGE MultiWayIf #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE TupleSections #-}
 
 -- | The accounts of the portfolios. An account is one derivation path on
@@ -42,8 +43,7 @@ import Control.Monad
 import Control.Monad.Except
 import Control.Monad.IO.Class (MonadIO (liftIO))
 import Control.Monad.Reader (MonadTrans (lift))
-import Data.Aeson
-import Data.Aeson.Types (Parser)
+import Data.Bytewise.Json (FromJSON (..), Parser, ToJSON (..), object, withObject, (.:), (.:?), (.=))
 import Data.List (nub, sortOn)
 import Data.Maybe (fromJust, fromMaybe, isJust, listToMaybe)
 import Data.String.Conversions (cs)
@@ -60,6 +60,7 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag (deleteAccountTags, deletePortfolioTxAddresses, deletePortfolioTxTags)
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Keys.Descriptor (accountDescriptor, descriptorText, slip132Key)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, NetworkRecord, On (..), networkNamed, withAnyNetwork)
 import Haskoin.Wallet.Util (jsonTime, liftMaybe)
 import Numeric.Natural (Natural)
 
@@ -67,7 +68,7 @@ import Numeric.Natural (Natural)
 
 -- | The network of the account, from its name in the row. A name of no
 -- network stops the program with an error.
-accountNetwork :: DBAccount -> Network
+accountNetwork :: DBAccount -> AnyNetwork
 accountNetwork =
   fromMaybe (error "Invalid Network in database")
     . networkNamed
@@ -79,7 +80,7 @@ accountNetwork =
 accountXPubKey :: DBAccount -> XPubKey
 accountXPubKey acc =
   fromMaybe (error "Invalid XPubKey in database") $
-    xPubImport (accountNetwork acc) (dBAccountXPubKey acc)
+    withAnyNetwork (accountNetwork acc) (\net -> xPubImport net (dBAccountXPubKey acc))
 
 -- | The kind of the account, from its purpose
 accountKind :: DBAccount -> AccountKind
@@ -88,9 +89,11 @@ accountKind acc =
     kindOfPurpose (fromIntegral (dBAccountPurpose acc))
 
 -- | What the portfolio of the account holds on its network, which the
--- account is a part of
-accountPool :: DBAccount -> Pool
-accountPool acc = Pool (dBAccountPortfolio acc) (accountNetwork acc)
+-- account is a part of. Its network is that of the row, known only when
+-- the row is read: the pool comes with it (the type t'On').
+accountPool :: DBAccount -> On Pool
+accountPool acc = case accountNetwork acc of
+  AnyNetwork net -> On net (Pool (dBAccountPortfolio acc) net)
 
 -- | The path of an account of the portfolio, m\/purpose'\/coin'\/index', from
 -- its kind, its network and the index of the portfolio
@@ -148,7 +151,7 @@ getAccountsById = mapM (\accId -> (,) accId <$> getAccountById accId)
 -- The test networks share their keys, so a key is looked up on its
 -- network: the same key on btctest and on btctest4 is right, for the
 -- same account of a portfolio on the two.
-accountWithKey :: (MonadUnliftIO m) => Network -> XPubKey -> DB m (Maybe (DBAccountId, DBAccount))
+accountWithKey :: (MonadUnliftIO m, NetworkRecord net) => net -> XPubKey -> DB m (Maybe (DBAccountId, DBAccount))
 accountWithKey net key = do
   accounts <- P.selectList [DBAccountNetwork P.==. cs net.name] [P.Asc DBAccountId]
   return $ listToMaybe [entityPair e | e <- accounts, sameKey key (accountXPubKey (P.entityVal e))]
@@ -166,7 +169,7 @@ accountOrder acc = (networkRank (accountNetwork acc), dBAccountPurpose acc)
 
 -- | The accounts of a pool: those of its portfolio on its network, one of
 -- each kind the portfolio has there, BIP44 first
-poolAccounts :: (MonadUnliftIO m) => Pool -> DB m [(DBAccountId, DBAccount)]
+poolAccounts :: (MonadUnliftIO m) => Pool n -> DB m [(DBAccountId, DBAccount)]
 poolAccounts pool =
   map entityPair
     <$> P.selectList
@@ -174,29 +177,29 @@ poolAccounts pool =
       [P.Asc DBAccountPurpose]
 
 -- | The account of a kind of a pool, if the portfolio has it
-poolAccount :: (MonadUnliftIO m) => Pool -> AccountKind -> DB m (Maybe (DBAccountId, DBAccount))
+poolAccount :: (MonadUnliftIO m) => Pool n -> AccountKind -> DB m (Maybe (DBAccountId, DBAccount))
 poolAccount pool kind =
   fmap entityPair <$> P.getBy (UniqueAccount pool.poolPortfolio (poolNetworkName pool) (fromIntegral (kindPurpose kind)))
 
 -- | The account of a pool that has an address of the kind of the path
-poolAccountOf :: (MonadUnliftIO m) => Pool -> AccountKind -> ExceptT String (DB m) (DBAccountId, DBAccount)
+poolAccountOf :: (MonadUnliftIO m) => Pool n -> AccountKind -> ExceptT String (DB m) (DBAccountId, DBAccount)
 poolAccountOf pool kind =
   liftMaybe ("The portfolio has no " <> cs (kindName kind) <> " account on " <> pool.poolNetwork.name) =<< lift (poolAccount pool kind)
 
 -- | The pools of a portfolio: one for each network it has an account on,
 -- in the order of the networks of a portfolio, which is all eight
-portfolioPools :: (MonadUnliftIO m) => DBPortfolioId -> DB m [Pool]
+portfolioPools :: (MonadUnliftIO m) => DBPortfolioId -> DB m [On Pool]
 portfolioPools portfolioKey = do
   accounts <- portfolioAccountRows portfolioKey
-  return [Pool portfolioKey net | net <- nub (accountNetwork . snd <$> accounts)]
+  return [On net (Pool portfolioKey net) | AnyNetwork net <- nub (accountNetwork . snd <$> accounts)]
 
 -- | Every account of the database on a network, by its key: the coins of
 -- a network are those of its accounts
-accountsOnNetwork :: (MonadUnliftIO m) => Network -> DB m [DBAccountId]
+accountsOnNetwork :: (MonadUnliftIO m, NetworkRecord net) => net -> DB m [DBAccountId]
 accountsOnNetwork net = P.selectKeysList [DBAccountNetwork P.==. cs net.name] []
 
 -- | Every pool of the database on a network, each once
-poolsOnNetwork :: (MonadUnliftIO m) => Network -> DB m [Pool]
+poolsOnNetwork :: (MonadUnliftIO m) => Network n -> DB m [Pool n]
 poolsOnNetwork net = do
   accounts <- P.selectList [DBAccountNetwork P.==. cs net.name] []
   return [Pool key net | key <- nub (dBAccountPortfolio . P.entityVal <$> accounts)]
@@ -225,7 +228,7 @@ accountRefOf acc = (`accountRef` acc) <$> portfolioOfAccount acc
 -- alone. A user who made bip84 the default for Bitcoin still works on
 -- Bitcoin Cash without an option, so the default is ignored there rather
 -- than refused.
-defaultKindOn :: Config -> Network -> AccountKind
+defaultKindOn :: (NetworkRecord net) => Config -> net -> AccountKind
 defaultKindOn cfg net
   | kindOnNetwork net (configDefaultType cfg) = configDefaultType cfg
   | otherwise = Bip44
@@ -235,7 +238,7 @@ defaultKindOn cfg net
 -- Unlike a default, a type the user typed is refused where the network
 -- does not have it: --type bip84 on Bitcoin Cash is a mistake to tell,
 -- not to work around.
-chooseKind :: Config -> Network -> Maybe AccountKind -> Either String AccountKind
+chooseKind :: (NetworkRecord net) => Config -> net -> Maybe AccountKind -> Either String AccountKind
 chooseKind cfg net given = case given of
   Just kind -> kind <$ checkKindOnNetwork net kind
   Nothing -> Right (defaultKindOn cfg net)
@@ -249,11 +252,10 @@ chooseAccount ::
   (MonadUnliftIO m) =>
   Config ->
   Portfolio ->
-  Maybe Network ->
+  Maybe AnyNetwork ->
   Maybe AccountKind ->
   ExceptT String (DB m) (DBAccountId, DBAccount)
-chooseAccount cfg portfolio netM kindM = do
-  let net = commandNetwork cfg netM
+chooseAccount cfg portfolio netM kindM = withAnyNetwork (commandNetwork cfg netM) $ \net -> do
   kind <- liftEither $ chooseKind cfg net kindM
   poolAccountOf (portfolioPool portfolio net) kind
 
@@ -270,7 +272,7 @@ insertAccount ::
   DBWallet ->
   DBPortfolioId ->
   AccountKind ->
-  Network ->
+  Network n ->
   XPubKey ->
   ExceptT String (DB m) (DBAccountId, DBAccount)
 insertAccount wallet portfolioKey kind net xpub = do
@@ -305,7 +307,7 @@ insertAccount wallet portfolioKey kind net xpub = do
 -- newportfolio then run into. The refusal names both fingerprints and the
 -- way out, deletewallet. Before, it named neither, and the user could not
 -- tell what was wrong.
-checkKeyFree :: (MonadUnliftIO m) => DBWallet -> Network -> XPubKey -> ExceptT String (DB m) ()
+checkKeyFree :: (MonadUnliftIO m, NetworkRecord net) => DBWallet -> net -> XPubKey -> ExceptT String (DB m) ()
 checkKeyFree wallet net xpub = do
   holderM <- lift $ accountWithKey net xpub
   forM_ holderM $ \(_, holder) -> do
@@ -331,7 +333,7 @@ checkKeyFree wallet net xpub = do
 -- addresses on two networks that must give the same. A file of a wallet
 -- that does so is refused. The refusal names the path and the two
 -- networks.
-checkSharedPath :: (MonadUnliftIO m) => DBPortfolioId -> AccountKind -> Network -> XPubKey -> ExceptT String (DB m) ()
+checkSharedPath :: (MonadUnliftIO m, NetworkRecord net) => DBPortfolioId -> AccountKind -> net -> XPubKey -> ExceptT String (DB m) ()
 checkSharedPath portfolioKey kind net xpub = do
   held <- lift $ portfolioAccountRows portfolioKey
   let differing =
@@ -340,7 +342,7 @@ checkSharedPath portfolioKey kind net xpub = do
           let other = accountNetwork acc,
           accountKind acc == kind,
           other.bip44Coin == net.bip44Coin,
-          other /= net,
+          other.name /= net.name,
           not (sameKey xpub (accountXPubKey acc))
         ]
   forM_ (take 1 differing) $ \other -> do
@@ -418,7 +420,7 @@ createPortfolioWith ::
   (DBWalletId, DBWallet) ->
   Natural ->
   Text ->
-  [(Network, AccountKind, XPubKey)] ->
+  [(AnyNetwork, AccountKind, XPubKey)] ->
   ExceptT String (DB m) Portfolio
 createPortfolioWith (walletId, wallet) index description keys = do
   let given = [(net, kind) | (net, kind, _) <- keys]
@@ -440,13 +442,13 @@ createPortfolioWith (walletId, wallet) index description keys = do
         <> other.name
         <> ": the networks of one path share its key"
   (key, row) <- insertPortfolio walletId index description
-  forM_ keys $ \(net, kind, xpub) -> insertAccount wallet key kind net xpub
+  forM_ keys $ \(AnyNetwork net, kind, xpub) -> insertAccount wallet key kind net xpub
   return (Portfolio key row walletId wallet)
 
 -- | The accounts of the keys given that share a path and have two keys,
 -- by their kind and their two networks: the test networks share the coin
 -- type 1, so their accounts of one kind must hold one key ('checkSharedPath')
-sharedPathClashes :: [(Network, AccountKind, XPubKey)] -> [(AccountKind, Network, Network)]
+sharedPathClashes :: [(AnyNetwork, AccountKind, XPubKey)] -> [(AccountKind, AnyNetwork, AnyNetwork)]
 sharedPathClashes keys =
   [ (kind, one, other)
   | ((one, kind, key), i) <- zip keys [0 :: Int ..],
@@ -596,7 +598,7 @@ data PortfolioView = PortfolioView
 -- that the network is not synced in their place, as they do for an
 -- address (the type t'Haskoin.Wallet.Database.Address.AddressFunds').
 data NetworkView = NetworkView
-  { networkViewNetwork :: !Network,
+  { networkViewNetwork :: !AnyNetwork,
     -- | Whether a sync of the portfolio on the network ever finished
     -- ('poolEverSynced'). When it is false, the views leave out the
     -- amounts and the number of coins.
@@ -681,18 +683,18 @@ coinsUnspendable totals = totals.coinsTotal - totals.coinsSpendable
 -- compute: see 'Haskoin.Wallet.Database.Coin.coinTotals'. No network is
 -- left out, so 'viewUsedOnHidden' is false: the caller that leaves the
 -- hidden networks out sets it.
-portfolioView :: (MonadUnliftIO m) => Portfolio -> (Pool -> ExceptT String (DB m) CoinTotals) -> ExceptT String (DB m) PortfolioView
+portfolioView :: (MonadUnliftIO m) => Portfolio -> (forall n. (HwNetwork n) => Pool n -> ExceptT String (DB m) CoinTotals) -> ExceptT String (DB m) PortfolioView
 portfolioView portfolio totalsOf = do
   activeM <- lift activePortfolioId
   accounts <- lift $ portfolioAccountRows portfolio.portfolioId
-  networks <- forM (nub (accountNetwork . snd <$> accounts)) $ \net -> do
-    let onNet = [acc | (_, acc) <- accounts, accountNetwork acc == net]
+  networks <- forM (nub (accountNetwork . snd <$> accounts)) $ \named@(AnyNetwork net) -> do
+    let onNet = [acc | (_, acc) <- accounts, accountNetwork acc == named]
     let pool = portfolioPool portfolio net
     totals <- totalsOf pool
     synced <- lift $ poolEverSynced pool
     return
       NetworkView
-        { networkViewNetwork = net,
+        { networkViewNetwork = named,
           networkViewSynced = synced,
           networkViewConfirmed = sum (dBAccountBalanceConfirmed <$> onNet),
           networkViewUnconfirmed = sum (dBAccountBalanceUnconfirmed <$> onNet),
@@ -765,7 +767,7 @@ instance FromJSON NetworkView where
       <*> o .: "accounts"
 
 -- | The network of a name in JSON
-networkNamedIn :: String -> Parser Network
+networkNamedIn :: String -> Parser AnyNetwork
 networkNamedIn name = maybe (fail ("Unknown network " <> name)) return (networkNamed name)
 
 instance ToJSON PortfolioView where

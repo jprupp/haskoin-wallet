@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -9,15 +10,13 @@
 module Haskoin.Wallet.Workflow.SigningSpec (spec) where
 
 import Control.Monad (forM_)
-import qualified Data.Aeson as Json
-import qualified Data.Aeson.Types as Json (parseEither)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Base64 as Base64
+import qualified Data.Bytewise.Json as Json
 import Data.Char (isHexDigit)
 import Data.IORef (modifyIORef, readIORef)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
-import qualified Data.Serialize as S
 import qualified Data.Text as Text
 import Data.Word (Word32)
 import Haskoin
@@ -25,9 +24,9 @@ import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Keys (AccountKind (..), keyAddress, legacyPath)
+import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.Store (PublishFailure (..))
 import Haskoin.Wallet.TestUtils
-import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Tx.SignData (TxFile (..), TxSignData (..), isSigned, noLabel)
 import Haskoin.Wallet.Workflow.TestUtils
 import Numeric.Natural (Natural)
@@ -75,7 +74,7 @@ signingSpec = do
         published <- inMempool <$> readIORef chain
         (spendsAndPays <$> published) `shouldBe` [paymentSent]
         modifyIORef chain mine
-        (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 27740)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 27740)]
 
     it "is sent by the txid signtx shows" $
       withChain paidChain $ \home chain -> do
@@ -227,7 +226,7 @@ signingSpec = do
         _ <- answer home ["newportfolio", "--existing"] sharesForNew
         _ <- answer home ["receive", "--network", "btctest"] []
         _ <- answer home ["sync"] []
-        let recipient = maybe (error "recipient") Text.unpack (addrToText btcTestnet3 (otherAddr 0))
+        let recipient = Text.unpack (addrToText (keyHashOn (otherAddr 0) :: Address 'BtcTest))
         nosig <- nosigOf =<< txOf =<< answer home ["preparetx", recipient <> ":0.0002", "--network", "btctest", "--fee-rate", "10"] []
         signed <- txOf =<< answer home ["signtx", nosig] sharesOnce
         pendingState signed `shouldBe` Just (True, False)
@@ -278,7 +277,7 @@ signingSpec = do
         published <- inMempool <$> readIORef chain
         (spendsAndPays <$> published) `shouldBe` [paymentSent]
         modifyIORef chain mine
-        (spendableOn btc <$> hwJson online ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 27740)]
+        (spendableOn (AnyNetwork btc) <$> hwJson online ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 27740)]
         (txsOf <$> hwJson online ["pendingtxs"] []) `shouldReturn` Right []
         (txsOf <$> hwJson online ["txs"] []) `shouldReturn` Right [(TxOutgoing, -22260, Just 1), (TxIncoming, 50000, Just 4)]
         (addressesOf <$> hwJson online ["addresses", "--change"] []) `shouldReturn` Right [(internalAddrsText !! 0, "")]
@@ -627,7 +626,7 @@ coreFile home name = do
 
 -- | The network show shows a transaction outside the wallet on
 outsideNetworkOf :: Response -> Either String String
-outsideNetworkOf (ResponseOutsideTx net _) = Right net.name
+outsideNetworkOf (ResponseOutsideTx (On net _)) = Right net.name
 outsideNetworkOf other = Left (show other)
 
 -- | The files of other wallets, and the forms a file takes: base64 text,
@@ -705,8 +704,9 @@ foreignFileSpec =
         outside <- coreFile home "core-outside.psbt"
         shown <- hwJson home ["show", outside, "--network", "btc"] []
         case shown of
-          ResponseOutsideTx net info -> do
-            net.name `shouldBe` "btc"
+          ResponseOutsideTx outsideTx -> do
+            outsideNetworkOf shown `shouldBe` Right "btc"
+            let info = valueOn btc outsideTx
             feeOf info `shouldBe` 2250
             paidToOthers info `shouldBe` Map.fromList [(testAddress "13tJFzYnF13gRMh6Z6eb44mLD9e9R8sHeZ", 250000000), (testAddress "1588dPBmgVnvS2N3BE5YHXUqXcb468zpsz", 4749997750)]
           other -> expectationFailure ("Not a transaction outside the wallet: " <> show other)
@@ -727,6 +727,23 @@ foreignFileSpec =
         outside <- coreFile home "core-outside.psbt"
         (outsideNetworkOf <$> hwJson home ["show", outside] []) `shouldReturn` Right "btc"
 
+    -- Core signed the coin of a bip84 address, so the transaction has a
+    -- witness, which Bitcoin Cash does not have. The home has no portfolio.
+    it "with a SegWit signature is refused on the --network bch, which does not read its transaction" $
+      withHome $ \home -> do
+        signed <- coreFile home "core-prepared-segwit-v2-finalized.psbt"
+        (errorOf <$> hwJson home ["show", signed, "--network", "bch"] [])
+          `shouldReturn` Right "The transaction does not read as a transaction of bch: bch has no SegWit, and the transaction, or one that it spends from, has a witness"
+
+    -- The payment spends the coin of 50000 of /0/0, which a transaction
+    -- with a witness paid: bch reads no file that holds that transaction
+    it "that the default network does not read is read on the network of the portfolio that it spends from" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        setDefaultNetwork home (Just "bch")
+        writeOtherWalletTxFile (home </> "payment.psbt") paymentOfSegWitFunding
+        (placeOf <$> hwJson home ["show", home </> "payment.psbt"] []) `shouldReturn` Right mainPlace
+
     it "written by hw names its network, which --network may only repeat" $
       withChain paidChain $ \home _ -> do
         synced home
@@ -741,12 +758,12 @@ foreignFileSpec =
         nosig <- paymentSigned home
         _ <- answer home ["exporttx", nosig, home </> "signed.psbt"] []
         signed <- readTxFile (home </> "signed.psbt")
-        writeFile (home </> "signed.hex") (Text.unpack (encodeHex (S.encode (txSignDataTx (txFileData signed)))) <> "\n")
+        writeFile (home </> "signed.hex") (Text.unpack (encodeHex (encodeSerial (txSignDataTx (txFileData signed)))) <> "\n")
         sent <- txOf =<< answer home ["broadcast", "--input", home </> "signed.hex", "--yes"] []
         pendingState sent `shouldBe` Just (True, True)
         published <- inMempool <$> readIORef chain
         (spendsAndPays <$> published) `shouldBe` [paymentSent]
-        writeFile (home </> "other.hex") (Text.unpack (encodeHex (S.encode (txSignDataTx signedPayment))))
+        writeFile (home </> "other.hex") (Text.unpack (encodeHex (encodeSerial (txSignDataTx signedPayment))))
         (errorOf <$> hwJson home ["broadcast", "--input", home </> "other.hex"] [])
           `shouldReturn` Right "The file holds a transaction alone, which the wallet does not hold as pending: hw needs the whole transaction each of its coins comes from, which a PSBT carries"
 
@@ -759,7 +776,7 @@ foreignFileSpec =
         nosig <- paymentSigned home
         _ <- answer home ["exporttx", nosig, home </> "signed.psbt"] []
         signed <- readTxFile (home </> "signed.psbt")
-        let hex = Text.unpack (encodeHex (S.encode (txSignDataTx (txFileData signed))))
+        let hex = Text.unpack (encodeHex (encodeSerial (txSignDataTx (txFileData signed))))
             longer = home </> "longer.hex"
             shorter = home </> "shorter.hex"
         writeFile longer (hex <> "00\n")
@@ -792,41 +809,45 @@ foreignFileSpec =
 {- The files of signtx, signsweep and broadcast -}
 
 -- | A payment of the test wallet to another wallet, unsigned
-unsignedPayment :: TxSignData
+unsignedPayment :: TxSignData 'Btc
 unsignedPayment =
   TxSignData (spendingTx [(txHash funding, 0)] [(otherAddr 0, 40000)]) [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] Nothing Nothing [] noLabel
   where
     funding = fundingTx 1 [(externalAddr 0, 50000)]
 
+-- | The same payment, when the transaction that paid its coin has a witness
+paymentOfSegWitFunding :: TxSignData 'Btc
+paymentOfSegWitFunding = unsignedPayment {txSignDataInputs = [tx {witness = [["a signature"]]} | tx <- unsignedPayment.txSignDataInputs]}
+
 -- | The same payment signed by the test wallet, which another wallet holds
-signedPayment :: TxSignData
+signedPayment :: TxSignData 'Btc
 signedPayment = signedByWallet unsignedPayment
 
 -- | The coin of 'payment' and a coin of another signer, 'oldCoin', spent
 -- together to another wallet: 77000, so 50000 + 30000 - 77000 = 3000 of
 -- fee. No input is signed. The second input is the other signer's.
-sharedPayment :: TxSignData
+sharedPayment :: TxSignData 'Btc
 sharedPayment =
   TxSignData (spendingTx [(txHash payment, 0), (txHash oldCoin, 0)] [(otherAddr 0, 77000)]) [payment, oldCoin] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] Nothing Nothing [] noLabel
 
 -- | 'sharedPayment' once the other signer signed its input, with the key
 -- of 'wikiAddr' and the sighash given
-sharedPaymentSignedWith :: SigHash -> TxSignData
-sharedPaymentSignedWith sighash = sharedPayment {txSignDataTx = forceRight (signInput btc sharedPayment.txSignDataTx 1 theirs key)}
+sharedPaymentSignedWith :: SigHash -> TxSignData 'Btc
+sharedPaymentSignedWith sighash = sharedPayment {txSignDataTx = forceRight (signInput sharedPayment.txSignDataTx 1 theirs key)}
   where
-    theirs = SigInput (fromMaybe (error "wikiAddr") (addressToOutput wikiAddr)) 30000 Nothing (OutPoint (txHash oldCoin) 0) sighash Nothing
+    theirs = SigInput (fromMaybe (error "wikiAddr") (addressToOutput wikiAddr)) (Satoshi 30000) Nothing (OutPoint (txHash oldCoin) 0) sighash Nothing
     key = fromMaybe (error "wikiKeyWif") (fromWif btc wikiKeyWif)
 
 -- | 200000 satoshis at the first address of the BIP86 account of the test
 -- wallet, a Taproot coin: hw holds no such account, so the coin is
 -- another signer's
-taprootCoin :: Tx
+taprootCoin :: Tx 'Btc
 taprootCoin = fundingTx 3 [(taprootExternalAddr 0, 200000)]
 
 -- | The coin of 'payment' and 'taprootCoin' spent together to another
 -- wallet: 247000, so 50000 + 200000 - 247000 = 3000 of fee. The other
 -- signer has signed the second input, with the sighash given.
-paymentWithTaprootSignedWith :: SigHash -> TxSignData
+paymentWithTaprootSignedWith :: SigHash -> TxSignData 'Btc
 paymentWithTaprootSignedWith sighash =
   TxSignData (signedByTaprootKey (payment.outputs <> taprootCoin.outputs) 1 sighash tx) [payment, taprootCoin] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] Nothing Nothing [] noLabel
   where
@@ -834,9 +855,9 @@ paymentWithTaprootSignedWith sighash =
 
 -- | 'unsignedPayment' as a file that was changed on its way holds it: in
 -- version 2, with the lock time and the sequence of its input given
-paymentWaiting :: Word32 -> Word32 -> TxSignData
+paymentWaiting :: Word32 -> Word32 -> TxSignData 'Btc
 paymentWaiting lockTime inputSeq =
-  unsignedPayment {txSignDataTx = Tx 2 [TxIn input.outpoint input.script inputSeq | input <- tx.inputs] tx.outputs tx.witness lockTime}
+  unsignedPayment {txSignDataTx = Tx 2 [TxIn input.outpoint input.script (Sequence inputSeq) | input <- tx.inputs] tx.outputs tx.witness (LockTime lockTime)}
   where
     tx = unsignedPayment.txSignDataTx
 
@@ -849,18 +870,18 @@ waitsFor1000 = "Warning : The network takes this transaction only when a coin th
 -- | The coin of 'payment' paying 20000 to another wallet and 27740 of
 -- change to the bip44 account at \/1\/30, further than any wallet with the
 -- gap of 20 looks while no change address is in use: 2260 of fee
-changeAt30 :: TxSignData
+changeAt30 :: TxSignData 'Btc
 changeAt30 =
   TxSignData tx [payment] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath farPath] (Just 10) Nothing [] noLabel
   where
     farPath = Deriv :/ idx 1 :/ idx 30 :: SoftPath
-    tx = spendingTx [(txHash payment, 0)] [(otherAddr 0, 20000), (keyAddress Bip44 (pubAt farPath testAccountPub), 27740)]
+    tx = spendingTx [(txHash payment, 0)] [(otherAddr 0, 20000), (fromMaybe (error "farPath") (keyAddress Bip44 (pubAt farPath testAccountPub)), 27740)]
 
 -- | The coin of 'payment' paying 40000 to another wallet and an output
 -- of 0 that carries data (OP_RETURN) and pays no address: 10000 of fee
-paymentWithData :: Tx
+paymentWithData :: Tx 'Btc
 paymentWithData =
-  Tx 1 [TxIn (OutPoint (txHash payment) 0) BS.empty maxBound] [TxOut 40000 (addressScript (otherAddr 0)), TxOut 0 (BS.pack [0x6a, 0x02, 0x68, 0x77])] [] 0
+  Tx 1 [TxIn (OutPoint (txHash payment) 0) BS.empty finalSequence] [TxOut (Satoshi 40000) (addressScript (otherAddr 0)), TxOut (Satoshi 0) (BS.pack [0x6a, 0x02, 0x68, 0x77])] [] (LockTime 0)
 
 -- | The warning of the full view of 'changeAt30' on a computer that
 -- synced the portfolio, its words on one line
@@ -1170,7 +1191,7 @@ inputFileSpec = do
       withHome $ \home -> do
         newTestPortfolio home
         let farPath = Deriv :/ idx 1 :/ idx 2000000000 :: SoftPath
-            farChange = keyAddress Bip44 (pubAt farPath testAccountPub)
+            farChange = fromMaybe (error "farPath") (keyAddress Bip44 (pubAt farPath testAccountPub))
             tx = spendingTx [(txHash payment, 0)] [(otherAddr 0, 20000), (farChange, 27740)]
             refusal = "The path bip44/1/2000000000 of an output is beyond the index 1000000, the furthest that hw pays along a chain of an account"
         writeTxFile (home </> "far.psbt") (TxSignData tx [payment] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath farPath] (Just 10) Nothing [] noLabel)

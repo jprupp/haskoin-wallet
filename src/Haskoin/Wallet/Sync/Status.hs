@@ -57,9 +57,10 @@ import Data.List (genericLength)
 import Data.List.Split (chunksOf)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Haskoin (HardPath, Network (..), pathToStr)
+import Haskoin (HardPath, pathToStr)
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.Store (Store (..), inParallel, requestBatch)
+import Haskoin.Wallet.Network (AnyNetwork (..), NetworkRecord)
+import Haskoin.Wallet.Store (Store (..), Stores (..), inParallel, requestBatch)
 import Numeric.Natural (Natural)
 import System.Console.ANSI (clearFromCursorToLineEndCode, hSupportsANSI)
 import qualified System.Console.Terminal.Size as Terminal
@@ -73,7 +74,7 @@ data Step
     CheckingStore
   | -- | Asking the store of the network whether it is up, before the work
     -- starts. sync and recover ask the store of every network first.
-    CheckingHealth Network
+    CheckingHealth AnyNetwork
   | -- | Scanning past the last used address of each chain of an account,
     -- with how many addresses were found used so far
     LookingForAddresses Natural
@@ -208,7 +209,7 @@ noStatus _ _ = return ()
 -- network, with how many accounts it found paid so far. The line reads
 -- "recover on btc: looking at \/44'\/0'\/0', 0 accounts paid so far". It names
 -- the network, since recover searches two in one run.
-tellSearch :: Status -> Network -> HardPath -> Natural -> IO ()
+tellSearch :: (NetworkRecord net) => Status -> net -> HardPath -> Natural -> IO ()
 tellSearch status net path paid = status ("recover on " <> Text.pack net.name) (LookingAtAccount path paid)
 
 -- | Tell that the search of recover is looking at the portfolio at the
@@ -225,16 +226,15 @@ tellPortfolioSearch status index paid = status "recover" (LookingAtPortfolio ind
 -- every network first, before anything else is on the line. Without the
 -- line, a server that does not answer would leave the screen empty for as
 -- long as the web client waits.
-checkingHealth :: Tell -> (Network -> Store) -> Network -> Store
-checkingHealth tell storeOn net =
-  store {storeHealth = liftIO (tell (CheckingHealth net)) >> storeHealth store}
-  where
-    store = storeOn net
+checkingHealth :: Tell -> Stores -> Stores
+checkingHealth tell stores = Stores $ \net ->
+  let store = storeOn stores net
+   in store {storeHealth = liftIO (tell (CheckingHealth (AnyNetwork net))) >> storeHealth store}
 
 -- | The store, telling the steps of a sync as it is asked. It asks about a
 -- long list one batch at a time, so that the count moves as the answers
 -- come, and a list of nothing asks nothing and tells nothing.
-tellingStore :: Tell -> Store -> Store
+tellingStore :: Tell -> Store n -> Store n
 tellingStore tell store =
   store
     { storeHealth = liftIO (tell CheckingStore) >> storeHealth store,
@@ -247,7 +247,7 @@ tellingStore tell store =
 
 -- | The store of a scan, telling how many used addresses it reported so
 -- far, on every chain the scan goes through
-scanningStore :: Tell -> Store -> IO Store
+scanningStore :: Tell -> Store n -> IO (Store n)
 scanningStore tell store = do
   found <- newIORef 0
   return
@@ -260,7 +260,7 @@ scanningStore tell store = do
       }
 
 -- | How many of the balances are of used addresses: those with transactions
-usedAmong :: [Store.Balance] -> Natural
+usedAmong :: [Store.Balance n] -> Natural
 usedAmong bals = genericLength [bal | bal <- bals, bal.txs /= 0]
 
 -- | 'inParallel', counting the answers as a task on the line

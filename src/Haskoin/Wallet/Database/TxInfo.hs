@@ -1,8 +1,9 @@
-{-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE MultiParamTypeClasses #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE StandaloneDeriving #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | The transaction summaries of the wallet. A t'TxSummary' says what a
 -- transaction means to a portfolio on its network, a pool: its type and
@@ -52,10 +53,11 @@ import Control.Monad
 import Control.Monad.Except
 import Control.Monad.IO.Class (MonadIO (liftIO))
 import Control.Monad.Reader (MonadTrans (lift))
-import Data.Aeson
-import qualified Data.Aeson as Json
-import Data.Aeson.Types (Pair, Parser)
 import qualified Data.ByteString as BS
+import Data.Bytewise (putBE, runPut)
+import qualified Data.Bytewise as Bytes
+import Data.Bytewise.Json (Pair, Parser, object, parseJSON, toJSON, withObject, (.!=), (.:), (.:?), (.=))
+import qualified Data.Bytewise.Json as Json
 import Data.Char (toUpper)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Either (isLeft, partitionEithers, rights)
@@ -66,7 +68,6 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Ord (Down (..))
-import qualified Data.Serialize as S
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.String.Conversions (cs)
@@ -74,7 +75,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (UTCTime, getCurrentTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime, utcTimeToPOSIXSeconds)
-import Data.Word (Word32, Word64)
+import Data.Word (Word32, Word64, Word8)
 import Database.Esqueleto.Legacy as E
 import qualified Database.Persist as P
 import Haskoin
@@ -88,7 +89,8 @@ import Haskoin.Wallet.Database.Contact (contactsAmong, networkContacts)
 import Haskoin.Wallet.Database.Portfolio (Portfolio (..), PortfolioRef, getAllPortfolios, parsePortfolioRef, portfolioRef, portfolioRefPairs)
 import Haskoin.Wallet.Database.Tag (TxTagFilter (..), addressTagsAmong, deleteTxAddresses, fewKeptTxids, isTxFiltered, noTagFilter, poolTxTags, txKept, txTags, txsKeptAmong, writeTxAddresses, writeTxOtherAddresses)
 import Haskoin.Wallet.Database.TxLabel (poolTxLabels, txLabel)
-import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), networkNamed)
+import Haskoin.Wallet.Keys (AccountKind, PoolPath (..))
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
 import Haskoin.Wallet.ShortId (ShortId, shortIdRange)
 import Haskoin.Wallet.Tags (ShownTag (..), Tag, plainTag)
 import Haskoin.Wallet.Tx.Size (PaidRate, paidRate, storeTxSize)
@@ -145,7 +147,7 @@ instance Json.FromJSON TxType where
       _ -> fail "Invalid TxType"
 
 -- | What a transaction means to a portfolio on its network
-data TxSummary = TxSummary
+data TxSummary n = TxSummary
   { summaryType :: !TxType,
     -- | What the portfolio gains (positive) or spends (negative), fee included
     summaryAmount :: !Integer,
@@ -170,9 +172,9 @@ data TxSummary = TxSummary
     -- any, and a view must say when the network takes what the user signs.
     summarySequences :: ![Word32],
     -- | The outputs paying the portfolio, by address
-    summaryMyOutputs :: !(Map Address MyOutputs),
+    summaryMyOutputs :: !(Map (Address n) MyOutputs),
     -- | The outputs paying others, by address
-    summaryOtherOutputs :: !(Map Address Natural),
+    summaryOtherOutputs :: !(Map (Address n) Natural),
     -- | What each output pays, in the order of the transaction, for an
     -- address that several outputs pay, whoever holds it. The two maps
     -- above hold one amount for an address, the total: it is what the
@@ -180,41 +182,44 @@ data TxSummary = TxSummary
     -- beside them, and not in their place, for the views that list a
     -- transaction, which must show each output ('outputsPaying'): the
     -- user who signs five outputs to one address checks five amounts.
-    summaryRepeatedOutputs :: !(Map Address [Natural]),
+    summaryRepeatedOutputs :: !(Map (Address n) [Natural]),
     -- | The outputs that pay no address
-    summaryNonStdOutputs :: ![Store.StoreOutput],
+    summaryNonStdOutputs :: ![Store.StoreOutput n],
     -- | The inputs spending coins of the portfolio, by address
-    summaryMyInputs :: !(Map Address MyInputs),
+    summaryMyInputs :: !(Map (Address n) MyInputs),
     -- | The inputs spending coins of others, by address
-    summaryOtherInputs :: !(Map Address Natural),
+    summaryOtherInputs :: !(Map (Address n) Natural),
     -- | The inputs that spend no address, the coinbase among them
-    summaryNonStdInputs :: ![Store.StoreInput]
+    summaryNonStdInputs :: ![Store.StoreInput n]
   }
-  deriving (Eq, Show)
+
+deriving instance Eq (TxSummary n)
+
+deriving instance Show (TxSummary n)
 
 -- | Whether the portfolio of a summary pays the transaction: it spends a
 -- coin of its own. One that spends none and is still to sign is a sweep,
 -- which the private keys of its coins sign, and not the mnemonic.
-paysFrom :: TxSummary -> Bool
+paysFrom :: TxSummary n -> Bool
 paysFrom = not . Map.null . summaryMyInputs
 
 -- | The fee rate the transaction pays: its fee over its size. Every view
 -- states it this way ('paidRate'). The summary does not keep it, since it
 -- keeps the two it comes from.
-summaryFeeRate :: TxSummary -> PaidRate
+summaryFeeRate :: TxSummary n -> PaidRate
 summaryFeeRate summary = paidRate (summaryFee summary) (summarySize summary)
 
 -- | What each output of the transaction pays the address, in the order of
 -- the transaction: one amount, the total given, for the address that one
 -- output pays, as nearly every address is
-outputsPaying :: TxSummary -> Address -> Natural -> [Natural]
+outputsPaying :: TxSummary n -> Address n -> Natural -> [Natural]
 outputsPaying summary addr total = Map.findWithDefault [total] addr (summaryRepeatedOutputs summary)
 
 -- | What the outputs given pay each address in all, and what each of them
 -- pays an address that several pay, in their order: the two forms a
 -- summary keeps ('summaryRepeatedOutputs'). They are made here, together,
 -- so that the amounts of an address always add up to its total.
-paidByAddress :: [(Address, Natural)] -> (Map Address Natural, Map Address [Natural])
+paidByAddress :: [(Address n, Natural)] -> (Map (Address n) Natural, Map (Address n) [Natural])
 paidByAddress outputs = (sum <$> amounts, Map.filter ((> 1) . length) amounts)
   where
     -- The amounts of an address gather newest first, each in front, and
@@ -243,25 +248,25 @@ data MyInputs = MyInputs
 -- | The types of the portfolio's addresses the transaction involves, each
 -- once, BIP44 first: those it spends from and those it pays. A summary
 -- shows them, since a portfolio holds coins of both types on Bitcoin.
-summaryKinds :: TxSummary -> [AccountKind]
+summaryKinds :: TxSummary n -> [AccountKind]
 summaryKinds summary =
   Set.toAscList . Set.fromList $
     (pathKind . myInputsPath <$> Map.elems (summaryMyInputs summary))
       <> (pathKind . myOutputsPath <$> Map.elems (summaryMyOutputs summary))
 
 -- | Whether the portfolio spends or receives anything in the transaction
-involvesWallet :: TxSummary -> Bool
+involvesWallet :: TxSummary n -> Bool
 involvesWallet summary = not (Map.null (summaryMyInputs summary) && Map.null (summaryMyOutputs summary))
 
 -- | What the transaction spends of coins that are not the portfolio's:
 -- those of another wallet, or of another portfolio of this one. All that
 -- a sweep spends, and nothing of a payment the portfolio makes.
-spentOfOthers :: TxSummary -> Natural
+spentOfOthers :: TxSummary n -> Natural
 spentOfOthers = sum . Map.elems . summaryOtherInputs
 
 -- | Whether the portfolio made the transaction: every input spends a coin
 -- of the portfolio
-ownTransaction :: TxSummary -> Bool
+ownTransaction :: TxSummary n -> Bool
 ownTransaction summary =
   not (Map.null (summaryMyInputs summary))
     && Map.null (summaryOtherInputs summary)
@@ -273,7 +278,7 @@ ownTransaction summary =
 -- portfolio of the database spends, so the summary of every portfolio
 -- that spends in the transaction must be among them. With the summary of
 -- one portfolio alone, this is 'ownTransaction'.
-walletTransaction :: [TxSummary] -> Bool
+walletTransaction :: [TxSummary n] -> Bool
 walletTransaction summaries = not (Set.null spentByWallet) && all spendsWalletCoinsOnly summaries
   where
     -- The addresses the portfolios spend from, all together
@@ -304,7 +309,7 @@ txType pays amount fee
 -- output of a payment that hw prepared at 0, and leave the coins whole to
 -- the miners; with the output counted, that read as a move inside the
 -- portfolio.
-paysPortfolio :: Map Address MyOutputs -> Bool
+paysPortfolio :: Map (Address n) MyOutputs -> Bool
 paysPortfolio = any ((> 0) . myOutputsValue)
 
 {- Status -}
@@ -390,8 +395,8 @@ pendingShownHash status = fromMaybe (pendingNosigHash status) (pendingTxid statu
 -- | A transaction as hw reports it: what it means to the portfolio, where it
 -- stands, the label the user gave it, and the labels the coins it spends
 -- show
-data TxInfo = TxInfo
-  { txInfoSummary :: !TxSummary,
+data TxInfo n = TxInfo
+  { txInfoSummary :: !(TxSummary n),
     txInfoStatus :: !TxStatus,
     -- | The label of the transaction, or none: in its signing data while it
     -- is pending, then in the labels of the portfolio
@@ -404,17 +409,17 @@ data TxInfo = TxInfo
     -- the database holds on the network, each with where it is
     -- ('heldElsewhere'). Filled in from the database, and empty for a
     -- transaction of no portfolio.
-    txInfoElsewhere :: !(Map Address HeldElsewhere),
+    txInfoElsewhere :: !(Map (Address n) HeldElsewhere),
     -- | The tags of the transaction and of its addresses (the type
     -- t'TxTags'). Filled in from the database, and empty for a transaction
     -- the wallet does not hold.
-    txInfoTags :: !TxTags,
+    txInfoTags :: !(TxTags n),
     -- | The addresses of others the transaction shows that are contacts
     -- of the address book on the network, each with its label and its
     -- tags ('fillContacts', 'counterpartAddresses'). Filled in from the database when the
     -- transaction is shown, and never stored: the address book changes
     -- without the transaction.
-    txInfoContacts :: !(Map Address Contact),
+    txInfoContacts :: !(Map (Address n) Contact),
     -- | The outputs of the portfolio that a wallet recovered from the
     -- mnemonic would not find (the type t'PastGap'). Filled in from the
     -- database when a transaction in preparation is shown
@@ -427,7 +432,10 @@ data TxInfo = TxInfo
     -- ("Haskoin.Wallet.Database.Rival"), and never stored.
     txInfoRivals :: ![Rival]
   }
-  deriving (Eq, Show)
+
+deriving instance Eq (TxInfo n)
+
+deriving instance Show (TxInfo n)
 
 -- | How a pending transaction holds a coin against the others
 data CoinHold
@@ -503,12 +511,12 @@ data PastGap = PastGap
 -- (--address-tag) is the exception. Its short views then show, beside
 -- each address, the tags that were asked for and nothing else, so that
 -- the reader sees why each transaction is listed.
-data TxTags = TxTags
+data TxTags n = TxTags
   { -- | The tags of the transaction, in the order of the alphabet
     txOwnTags :: ![ShownTag],
     -- | The tags of the addresses of the portfolio the transaction spends
     -- from or pays, those that have some, by address
-    txAddressTags :: !(Map Address [ShownTag]),
+    txAddressTags :: !(Map (Address n) [ShownTag]),
     -- | The tags of addresses the listing was asked to keep, which its
     -- short views show beside the addresses that have them. None outside
     -- such a listing.
@@ -518,12 +526,12 @@ data TxTags = TxTags
 
 -- | A transaction without any tag: one the wallet does not hold, or one
 -- nothing is tagged in
-noTxTags :: TxTags
+noTxTags :: TxTags n
 noTxTags = TxTags [] Map.empty []
 
 -- | The tags of an address of a transaction that its short views show:
 -- those the listing was asked to keep, among the tags of the address
-keptTagsAt :: TxInfo -> Address -> [ShownTag]
+keptTagsAt :: TxInfo n -> Address n -> [ShownTag]
 keptTagsAt info addr =
   [ shown
   | shown <- Map.findWithDefault [] addr (txAddressTags tags),
@@ -537,7 +545,7 @@ keptTagsAt info addr =
 -- --address-tag keeps the transactions at the contacts of a tag as well
 -- as those at the tagged addresses of the portfolio, and the reader
 -- sees beside each which tag put the transaction in the listing.
-keptContactTags :: TxInfo -> Contact -> [ShownTag]
+keptContactTags :: TxInfo n -> Contact -> [ShownTag]
 keptContactTags info contact =
   [shown | shown <- contactTags contact, shownTag shown `elem` txKeptAddressTags (txInfoTags info)]
 
@@ -562,7 +570,7 @@ data HeldElsewhere = HeldElsewhere
 -- yet. The user may still sign it or send it, so its views show all of
 -- it: every input with its value and every output. Once on the chain it
 -- is history, and the views keep to what it did to the portfolio.
-txInPreparation :: TxInfo -> Bool
+txInPreparation :: TxInfo n -> Bool
 txInPreparation info =
   case txInfoStatus info of
     OnChain _ -> False
@@ -572,14 +580,14 @@ txInPreparation info =
 -- ('chainTime'), for one on the chain, or when the wallet started holding
 -- it, for one in preparation. None when hw does not know it, as for a
 -- transaction read from a file.
-txTime :: TxInfo -> Maybe UTCTime
+txTime :: TxInfo n -> Maybe UTCTime
 txTime info = case txInfoStatus info of
   OnChain status -> chainTime status
   Pending status -> pendingCreated status
 
 -- | Whether a transaction was replaced or dropped from the network. Only
 -- one on the chain can be: one in preparation is not out yet.
-txInfoDead :: TxInfo -> Bool
+txInfoDead :: TxInfo n -> Bool
 txInfoDead info =
   case txInfoStatus info of
     OnChain status -> chainDead status
@@ -588,8 +596,8 @@ txInfoDead info =
 -- | A transaction as txs lists it, with the balance of the portfolio on
 -- the network after it. A dead transaction has none: the balance leaves
 -- it out.
-data ListedTx = ListedTx
-  { listedTxInfo :: !TxInfo,
+data ListedTx n = ListedTx
+  { listedTxInfo :: !(TxInfo n),
     listedTxBalance :: !(Maybe Integer)
   }
   deriving (Eq, Show)
@@ -684,19 +692,21 @@ data Standing
 -- first, then the confirmed ones, the last turn first. Two rows of the
 -- same standing go by their ids.
 standingBytes :: Standing -> BS.ByteString
-standingBytes standing = S.runPut $ case standing of
-  InMempool -> S.putWord8 0
+standingBytes standing = runPut $ case standing of
+  InMempool -> byte 0
   DiedAt height time -> do
-    S.putWord8 1
-    S.putWord32be (maxBound - height)
-    S.putWord8 0
-    S.putWord64be (maxBound - floor (utcTimeToPOSIXSeconds time))
+    byte 1
+    putBE @Word32 (maxBound - height)
+    byte 0
+    putBE @Word64 (maxBound - floor (utcTimeToPOSIXSeconds time))
   InBlock height position step -> do
-    S.putWord8 1
-    S.putWord32be (maxBound - height)
-    S.putWord8 1
-    S.putWord32be (maxBound - position)
-    S.putWord32be (maxBound - step)
+    byte 1
+    putBE @Word32 (maxBound - height)
+    byte 1
+    putBE @Word32 (maxBound - position)
+    putBE @Word32 (maxBound - step)
+  where
+    byte = Bytes.put @Word8
 
 -- | The standing of every unconfirmed transaction, as a row keeps it
 mempoolStanding :: BS.ByteString
@@ -715,7 +725,7 @@ refStanding (Store.BlockRef height position) = InBlock height position 0
 -- references in: every reference of the mempool sorts before it, and
 -- every reference of a block from it on
 firstBlockRef :: BS.ByteString
-firstBlockRef = S.encode (Store.BlockRef maxBound maxBound)
+firstBlockRef = encodeSerial (Store.BlockRef maxBound maxBound)
 
 -- | The rows in the order given, except that a row that spends from a
 -- later one moves down, to right after the last row it spends from. No
@@ -764,7 +774,7 @@ blockStandings height inBlock = snd (mapAccumL turn Nothing inTurn)
 
 -- | The id of the transaction, when it has one: a transaction in
 -- preparation has none until it is signed
-txInfoHash :: TxInfo -> Maybe TxHash
+txInfoHash :: TxInfo n -> Maybe TxHash
 txInfoHash info =
   case txInfoStatus info of
     OnChain status -> Just (chainTxid status)
@@ -889,36 +899,42 @@ instance Json.FromJSON Rival where
       holdOf "replaces" = return ReplacesItsPayment
       holdOf other = fail ("Not a hold of a coin: " <> cs other)
 
-instance MarshalJSON Network TxSummary where
-  marshalValue net = object . summaryPairs net
-  unmarshalValue net = withObject "TxSummary" (summaryParser net)
+instance (HwNetwork n) => Json.ToJSON (TxSummary n) where
+  toJSON = object . summaryPairs
 
-instance MarshalJSON Network TxInfo where
-  marshalValue net = object . txInfoPairs net
-  unmarshalValue net =
+instance (HwNetwork n) => Json.FromJSON (TxSummary n) where
+  parseJSON = withObject "TxSummary" summaryParser
+
+instance (HwNetwork n) => Json.ToJSON (TxInfo n) where
+  toJSON = object . txInfoPairs
+
+instance (HwNetwork n) => Json.FromJSON (TxInfo n) where
+  parseJSON =
     withObject "TxInfo" $ \o ->
       TxInfo
-        <$> summaryParser net o
+        <$> summaryParser o
         <*> statusParser o
         <*> o .:? "label" .!= ""
         <*> (maybe (return Map.empty) parseTxidLabels =<< o .:? "inputlabels")
-        <*> (maybe (return Map.empty) (mapTextAddr net) =<< o .:? "otherportfolios")
+        <*> (maybe (return Map.empty) mapTextAddr =<< o .:? "otherportfolios")
         <*> ( TxTags
                 <$> o .:? "tags" .!= []
-                <*> (maybe (return Map.empty) (mapTextAddr net) =<< o .:? "addresstags")
+                <*> (maybe (return Map.empty) mapTextAddr =<< o .:? "addresstags")
                 <*> o .:? "keptaddresstags" .!= []
             )
-        <*> (maybe (return Map.empty) (mapTextAddr net) =<< o .:? "contacts")
+        <*> (maybe (return Map.empty) mapTextAddr =<< o .:? "contacts")
         <*> o .:? "pastgap" .!= []
         <*> o .:? "rivals" .!= []
 
 -- | The balance joins the keys of the transaction, in the same flat object
-instance MarshalJSON Network ListedTx where
-  marshalValue net (ListedTx info balance) =
-    object $ txInfoPairs net info <> ["balance" .= balance]
-  unmarshalValue net value =
+instance (HwNetwork n) => Json.ToJSON (ListedTx n) where
+  toJSON (ListedTx info balance) =
+    object $ txInfoPairs info <> ["balance" .= balance]
+
+instance (HwNetwork n) => Json.FromJSON (ListedTx n) where
+  parseJSON value =
     ListedTx
-      <$> unmarshalValue net value
+      <$> parseJSON value
       <*> withObject "ListedTx" (.: "balance") value
 
 -- | The keys of a transaction as hw reports it. The network and the types
@@ -950,18 +966,18 @@ instance MarshalJSON Network ListedTx where
 -- The pending transactions of the wallet that hold a coin the
 -- transaction spends are under "rivals" (the type t'Rival'): none but
 -- for a transaction read from a file.
-txInfoPairs :: Network -> TxInfo -> [Pair]
-txInfoPairs net (TxInfo summary status label inputs elsewhere tags contacts pastGap rivals) =
-  ["network" .= net.name, "types" .= summaryKinds summary]
-    <> summaryPairs net summary
+txInfoPairs :: forall n. (HwNetwork n) => TxInfo n -> [Pair]
+txInfoPairs (TxInfo summary status label inputs elsewhere tags contacts pastGap rivals) =
+  ["network" .= (network @n).name, "types" .= summaryKinds summary]
+    <> summaryPairs summary
     <> statusPairs status
     <> [ "label" .= label,
          "inputlabels" .= txidLabelsJson inputs,
-         "otherportfolios" .= mapAddrText net elsewhere,
+         "otherportfolios" .= mapAddrText elsewhere,
          "tags" .= txOwnTags tags,
-         "addresstags" .= mapAddrText net (txAddressTags tags),
+         "addresstags" .= mapAddrText (txAddressTags tags),
          "keptaddresstags" .= txKeptAddressTags tags,
-         "contacts" .= mapAddrText net contacts,
+         "contacts" .= mapAddrText contacts,
          "pastgap" .= pastGap,
          "rivals" .= rivals
        ]
@@ -972,17 +988,17 @@ txInfoPairs net (TxInfo summary status label inputs elsewhere tags contacts past
 -- output pays, in the order of the transaction, for an address that
 -- several outputs pay: a script that reads the first two keys alone finds
 -- what it found before.
-summaryPairs :: Network -> TxSummary -> [Pair]
-summaryPairs net s =
+summaryPairs :: (HwNetwork n) => TxSummary n -> [Pair]
+summaryPairs s =
   [ "type" .= summaryType s,
     "amount" .= summaryAmount s,
-    "myoutputs" .= mapAddrText net (summaryMyOutputs s),
-    "otheroutputs" .= mapAddrText net (summaryOtherOutputs s),
-    "repeatedoutputs" .= mapAddrText net (summaryRepeatedOutputs s),
-    "nonstdoutputs" .= (marshalValue net <$> summaryNonStdOutputs s),
-    "myinputs" .= mapAddrText net (summaryMyInputs s),
-    "otherinputs" .= mapAddrText net (summaryOtherInputs s),
-    "nonstdinputs" .= (marshalValue net <$> summaryNonStdInputs s),
+    "myoutputs" .= mapAddrText (summaryMyOutputs s),
+    "otheroutputs" .= mapAddrText (summaryOtherOutputs s),
+    "repeatedoutputs" .= mapAddrText (summaryRepeatedOutputs s),
+    "nonstdoutputs" .= summaryNonStdOutputs s,
+    "myinputs" .= mapAddrText (summaryMyInputs s),
+    "otherinputs" .= mapAddrText (summaryOtherInputs s),
+    "nonstdinputs" .= summaryNonStdInputs s,
     "size" .= summarySize s,
     "locktime" .= summaryLockTime s,
     "version" .= summaryVersion s,
@@ -994,8 +1010,8 @@ summaryPairs net s =
 
 -- | A summary read from the fields 'summaryPairs' writes. One without
 -- \"repeatedoutputs\" has no address that several outputs pay.
-summaryParser :: Network -> Json.Object -> Parser TxSummary
-summaryParser net o =
+summaryParser :: (HwNetwork n) => Json.Object -> Parser (TxSummary n)
+summaryParser o =
   TxSummary
     <$> o .: "type"
     <*> o .: "amount"
@@ -1005,13 +1021,13 @@ summaryParser net o =
     <*> o .: "locktime"
     <*> o .: "version"
     <*> o .: "sequences"
-    <*> (mapTextAddr net =<< o .: "myoutputs")
-    <*> (mapTextAddr net =<< o .: "otheroutputs")
-    <*> (maybe (return Map.empty) (mapTextAddr net) =<< o .:? "repeatedoutputs")
-    <*> (mapM (unmarshalValue net) =<< o .: "nonstdoutputs")
-    <*> (mapTextAddr net =<< o .: "myinputs")
-    <*> (mapTextAddr net =<< o .: "otherinputs")
-    <*> (mapM (unmarshalValue net) =<< o .: "nonstdinputs")
+    <*> (mapTextAddr =<< o .: "myoutputs")
+    <*> (mapTextAddr =<< o .: "otheroutputs")
+    <*> (maybe (return Map.empty) mapTextAddr =<< o .:? "repeatedoutputs")
+    <*> o .: "nonstdoutputs"
+    <*> (mapTextAddr =<< o .: "myinputs")
+    <*> (mapTextAddr =<< o .: "otherinputs")
+    <*> o .: "nonstdinputs"
 
 -- | The keys of a status. A transaction in preparation is written with the
 -- block, confirmations and dead flag of one that is nowhere yet, and with
@@ -1074,20 +1090,18 @@ statusParser o = do
 
 -- | The summary of a transaction the store reports, for a pool whose
 -- addresses are given with their paths: those of every account of the
--- portfolio on the network. An output or input at an address the network
--- cannot write, a SegWit one on Bitcoin Cash for instance, is kept apart
--- like one that pays no address.
-storeSummary :: Network -> Map Address PoolPath -> Store.Transaction -> TxSummary
-storeSummary net walletAddrs sTx =
+-- portfolio on the network.
+storeSummary :: Map (Address n) PoolPath -> Store.Transaction n -> TxSummary n
+storeSummary walletAddrs sTx =
   TxSummary
     { summaryType = txType (paysPortfolio myOutputs) amount fee,
       summaryAmount = amount,
       summaryFee = fee,
       summaryChangeInFee = Nothing,
       summarySize = size,
-      summaryLockTime = sTx.locktime,
+      summaryLockTime = sTx.locktime.get,
       summaryVersion = sTx.version,
-      summarySequences = (.sequence) <$> sTx.inputs,
+      summarySequences = (.sequence.get) <$> sTx.inputs,
       summaryMyOutputs = myOutputs,
       summaryOtherOutputs = outputs `Map.difference` walletAddrs,
       summaryRepeatedOutputs = repeated,
@@ -1098,9 +1112,9 @@ storeSummary net walletAddrs sTx =
     }
   where
     size = storeTxSize sTx
-    fee = fromIntegral sTx.fee :: Natural
-    ((outputs, repeated), nonStdOut) = outputAddressMap net sTx.outputs
-    (inputs, nonStdIn) = inputAddressMap net sTx.inputs
+    fee = fromIntegral sTx.fee.get :: Natural
+    ((outputs, repeated), nonStdOut) = outputAddressMap sTx.outputs
+    (inputs, nonStdIn) = inputAddressMap sTx.inputs
     myOutputs = Map.intersectionWith (\v path -> MyOutputs v path "") outputs walletAddrs
     myInputs = Map.intersectionWith (\(v, spent) path -> MyInputs v path "" spent) inputs walletAddrs
     amount =
@@ -1109,30 +1123,25 @@ storeSummary net walletAddrs sTx =
 
 -- | The value paid to each address of the network, with what each output
 -- pays an address that several pay ('paidByAddress'), and the outputs that
--- pay no such address. An output at an address the network cannot write,
--- such as a SegWit one on Bitcoin Cash, is kept without its address, as
--- one that pays none: the summary is written on the network, which has no
--- text for it.
-outputAddressMap :: Network -> [Store.StoreOutput] -> ((Map Address Natural, Map Address [Natural]), [Store.StoreOutput])
-outputAddressMap net outs =
+-- pay no address.
+outputAddressMap :: [Store.StoreOutput n] -> ((Map (Address n) Natural, Map (Address n) [Natural]), [Store.StoreOutput n])
+outputAddressMap outs =
   (paidByAddress rs, ls)
   where
     (ls, rs) = partitionEithers $ f <$> outs
-    f (Store.StoreOutput v _ _ (Just a)) | onNetwork net a = Right (a, fromIntegral v)
-    f (Store.StoreOutput v script spender _) = Left (Store.StoreOutput v script spender Nothing)
+    f (Store.StoreOutput v _ _ (Just a)) = Right (a, fromIntegral v.get)
+    f out = Left out
 
 -- | The value spent by each address of the network with the coins it
--- spends, in the order of the inputs, and the inputs that spend no such
--- address, kept without the address the network cannot write, as for the
--- outputs
-inputAddressMap :: Network -> [Store.StoreInput] -> (Map Address (Natural, [OutPoint]), [Store.StoreInput])
-inputAddressMap net ins =
+-- spends, in the order of the inputs, and the inputs that spend no
+-- address
+inputAddressMap :: [Store.StoreInput n] -> (Map (Address n) (Natural, [OutPoint]), [Store.StoreInput n])
+inputAddressMap ins =
   (Map.map inOrder (Map.fromListWith addEarlier rs), ls)
   where
     (ls, rs) = partitionEithers $ f <$> ins
-    f (Store.StoreInput outpoint _ _ _ v _ (Just a)) | onNetwork net a = Right (a, (fromIntegral v, [outpoint]))
-    f (Store.StoreInput outpoint sequenceNumber script pkscript v witness _) = Left (Store.StoreInput outpoint sequenceNumber script pkscript v witness Nothing)
-    f coinbase = Left coinbase
+    f (Store.StoreInput outpoint _ _ _ v _ (Just a)) = Right (a, (fromIntegral v.get, [outpoint]))
+    f input = Left input
     -- The coins of an address gather newest first, each in front, and
     -- are turned around once: appending each would take the square of
     -- their number
@@ -1146,7 +1155,7 @@ inputAddressMap net ins =
 -- unknown, so that a transaction the store lists again is fetched and comes
 -- back to life.
 txInfoBlockRefs ::
-  (MonadUnliftIO m) => Pool -> ExceptT String (DB m) (Map TxHash Store.BlockRef)
+  (MonadUnliftIO m) => Pool n -> ExceptT String (DB m) (Map TxHash Store.BlockRef)
 txInfoBlockRefs pool = do
   rows <-
     lift . select . from $ \t -> do
@@ -1156,31 +1165,25 @@ txInfoBlockRefs pool = do
       return (t ^. DBTxInfoTxid, t ^. DBTxInfoBlockRef)
   entries <- forM rows $ \(Value tidBytes, Value refBytes) -> do
     tid <- liftEither $ bytesToHash tidBytes
-    ref <- liftEither $ S.decode refBytes
+    ref <- liftEither $ decodeSerial refBytes
     return (tid, ref)
   return $ Map.fromList entries
 
 -- | The summaries of a pool, in a query: those of its portfolio on its
 -- network
-ofPool :: Pool -> SqlExpr (Entity DBTxInfo) -> SqlExpr (E.Value Bool)
+ofPool :: Pool n -> SqlExpr (Entity DBTxInfo) -> SqlExpr (E.Value Bool)
 ofPool pool t =
   t ^. DBTxInfoPortfolio ==. val pool.poolPortfolio
     &&. t ^. DBTxInfoNetwork ==. val (poolNetworkName pool)
 
 -- | The key of the summary of a transaction of a pool
-txInfoKey :: Pool -> TxHash -> P.Key DBTxInfo
+txInfoKey :: Pool n -> TxHash -> P.Key DBTxInfo
 txInfoKey pool tid = DBTxInfoKey pool.poolPortfolio (poolNetworkName pool) (hashBytes tid)
-
--- | The pool of a summary row
-txInfoPool :: DBTxInfo -> Either String Pool
-txInfoPool row =
-  maybeToEither "A stored summary names a network hw does not know" $
-    Pool (dBTxInfoPortfolio row) <$> networkNamed (cs (dBTxInfoNetwork row))
 
 -- | The ids of the live summaries of a pool, whatever else their rows
 -- hold. A full sync goes by these alone: it rewrites the rows, so one that
 -- does not read must not stop it.
-liveTxids :: (MonadUnliftIO m) => Pool -> ExceptT String (DB m) (Set TxHash)
+liveTxids :: (MonadUnliftIO m) => Pool n -> ExceptT String (DB m) (Set TxHash)
 liveTxids pool = do
   rows <-
     lift . select . from $ \t -> do
@@ -1195,7 +1198,7 @@ liveTxids pool = do
 -- that the store no longer had it, or had it dropped. A transaction the
 -- pool has no summary of is not among them, since the pool knows nothing
 -- of it.
-deadAmong :: (MonadUnliftIO m) => Pool -> [TxHash] -> DB m (Set TxHash)
+deadAmong :: (MonadUnliftIO m) => Pool n -> [TxHash] -> DB m (Set TxHash)
 deadAmong pool tids = Set.fromList <$> filterM held tids
   where
     held tid = maybe False dBTxInfoDead <$> P.get (txInfoKey pool tid)
@@ -1210,7 +1213,7 @@ summaryUnconfirmed t =
 
 -- | The live transactions of the pool in the mempool, with their
 -- summaries, by their ids, up to the count, or all of them
-mempoolSummaries :: (MonadUnliftIO m) => Pool -> Maybe Natural -> ExceptT String (DB m) [(TxHash, TxSummary)]
+mempoolSummaries :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe Natural -> ExceptT String (DB m) [(TxHash, TxSummary n)]
 mempoolSummaries pool countM = do
   rows <-
     lift . select . from $ \t -> do
@@ -1231,23 +1234,23 @@ mempoolSummaries pool countM = do
 -- address what the transaction it replaces paid, or spends the same coin
 -- from it. The balance then cannot tell the sync that the transaction
 -- changed.
-mempoolAddresses :: (MonadUnliftIO m) => Pool -> ExceptT String (DB m) (Set Address)
+mempoolAddresses :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT String (DB m) (Set (Address n))
 mempoolAddresses pool = do
   inMempool <- mempoolSummaries pool Nothing
   return $ Set.fromList $ concatMap (summaryAddresses . snd) inMempool
 
 -- | The addresses of the portfolio that a transaction spends from or pays
-summaryAddresses :: TxSummary -> [Address]
+summaryAddresses :: TxSummary n -> [Address n]
 summaryAddresses summary = Map.keys (summaryMyInputs summary) <> Map.keys (summaryMyOutputs summary)
 
 -- | The stored summary of a live transaction of the pool, with its
 -- block; nothing when the sync has not stored it or found it dead
 liveSummary ::
-  (MonadUnliftIO m) => Pool -> TxHash -> ExceptT String (DB m) (Maybe (Store.BlockRef, TxSummary))
+  (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT String (DB m) (Maybe (Store.BlockRef, TxSummary n))
 liveSummary pool tid = do
   rowM <- lift $ P.get (txInfoKey pool tid)
   forM (mfilter (not . dBTxInfoDead) rowM) $ \row -> do
-    ref <- liftEither $ S.decode (dBTxInfoBlockRef row)
+    ref <- liftEither $ decodeSerial (dBTxInfoBlockRef row)
     summary <- liftEither $ decodeSummary pool.poolNetwork tid (dBTxInfoBlob row)
     return (ref, summary)
 
@@ -1263,11 +1266,11 @@ liveSummary pool tid = do
 -- @trustedTx@ of "Haskoin.Wallet.Database.Coin" looks at. So
 -- the query goes over the portfolios, a few rows, and looks up the
 -- summary of each by its key ('liveSummariesQuery').
-liveSummaries :: (MonadUnliftIO m) => Network -> TxHash -> ExceptT String (DB m) [(Store.BlockRef, TxSummary)]
+liveSummaries :: (MonadUnliftIO m, HwNetwork n) => Network n -> TxHash -> ExceptT String (DB m) [(Store.BlockRef, TxSummary n)]
 liveSummaries net tid = do
   rows <- lift . select $ liveSummariesQuery net tid
   forM rows $ \(Value refBytes, Value blob) -> do
-    ref <- liftEither $ S.decode refBytes
+    ref <- liftEither $ decodeSerial refBytes
     summary <- liftEither $ decodeSummary net tid blob
     return (ref, summary)
 
@@ -1277,7 +1280,7 @@ liveSummaries net tid = do
 -- cross join tells SQLite to take the portfolios first: an inner join
 -- leaves it the order, and with no statistics of the tables it reads
 -- every summary instead, then their portfolios.
-liveSummariesQuery :: Network -> TxHash -> SqlQuery (SqlExpr (E.Value BS.ByteString), SqlExpr (E.Value BS.ByteString))
+liveSummariesQuery :: Network n -> TxHash -> SqlQuery (SqlExpr (E.Value BS.ByteString), SqlExpr (E.Value BS.ByteString))
 liveSummariesQuery net tid =
   from $ \(p `CrossJoin` t) -> do
     where_ $
@@ -1288,10 +1291,10 @@ liveSummariesQuery net tid =
     return (t ^. DBTxInfoBlockRef, t ^. DBTxInfoBlob)
 
 -- | A summary as the database stores it
-decodeSummary :: Network -> TxHash -> BS.ByteString -> Either String TxSummary
-decodeSummary net tid blob =
+decodeSummary :: (HwNetwork n) => Network n -> TxHash -> BS.ByteString -> Either String (TxSummary n)
+decodeSummary _ tid blob =
   maybeToEither ("The stored summary of transaction " <> cs (txHashToHex tid) <> " does not decode") $
-    unmarshalJSON net (BS.fromStrict blob)
+    Json.decodeStrict blob
 
 -- | Mark the summary of a transaction dead: the store no longer has it, or
 -- reports it replaced or dropped. The summary stays, for the history, and
@@ -1305,7 +1308,7 @@ decodeSummary net tid blob =
 -- dead a payment that it does not make pending again
 -- ('Haskoin.Wallet.Database.PendingTx.pendingAgain'), so nothing reads
 -- that copy any more.
-markTxInfoDead :: (MonadUnliftIO m) => Pool -> BlockHeight -> TxHash -> DB m ()
+markTxInfoDead :: (MonadUnliftIO m) => Pool n -> BlockHeight -> TxHash -> DB m ()
 markTxInfoDead pool lastSeenAlive tid = do
   let key = txInfoKey pool tid
   rowM <- P.get key
@@ -1317,7 +1320,7 @@ markTxInfoDead pool lastSeenAlive tid = do
 
 -- | Delete the summary of a transaction of the pool, with the rows of its
 -- addresses: nothing of it stays in the history
-deleteSummary :: (MonadUnliftIO m) => Pool -> TxHash -> DB m ()
+deleteSummary :: (MonadUnliftIO m) => Pool n -> TxHash -> DB m ()
 deleteSummary pool tid = do
   P.delete (txInfoKey pool tid)
   deleteTxAddresses pool tid
@@ -1327,7 +1330,7 @@ deleteSummary pool tid = do
 -- one of them would stop txs for good: it refuses a row that does not read.
 -- A full sync does this last, when every live summary has just been
 -- written.
-dropUnreadableDead :: (MonadUnliftIO m) => Pool -> DB m ()
+dropUnreadableDead :: (MonadUnliftIO m, HwNetwork n) => Pool n -> DB m ()
 dropUnreadableDead pool = do
   rows <- P.selectList [DBTxInfoPortfolio P.==. pool.poolPortfolio, DBTxInfoNetwork P.==. poolNetworkName pool, DBTxInfoDead P.==. True] []
   forM_ rows $ \(Entity key row) ->
@@ -1338,7 +1341,7 @@ dropUnreadableDead pool = do
   where
     readable row = do
       tid <- bytesToHash (dBTxInfoTxid row)
-      _ <- S.decode (dBTxInfoBlockRef row) :: Either String Store.BlockRef
+      _ <- decodeSerial (dBTxInfoBlockRef row) :: Either String Store.BlockRef
       decodeSummary pool.poolNetwork tid (dBTxInfoBlob row)
 
 -- | The raw transaction the summary of a transaction keeps, given the
@@ -1357,34 +1360,37 @@ dropUnreadableDead pool = do
 -- A confirmed transaction is not dropped. A payment received is not the
 -- wallet's to send again: the wallet holds no coin for it, and its payer
 -- may have replaced it.
-rawToKeep :: Store.BlockRef -> TxSummary -> Tx -> Maybe Tx
+rawToKeep :: Store.BlockRef -> TxSummary n -> Tx n -> Maybe (Tx n)
 rawToKeep (Store.MemRef _) summary tx | paysFrom summary = Just tx
 rawToKeep _ _ _ = Nothing
 
 -- | A payment of the pool as the sync last saw it on the network,
 -- unconfirmed: what it reads of the summary to make the payment pending
 -- again once the store stops listing it
-data DroppedPayment = DroppedPayment
+data DroppedPayment n = DroppedPayment
   { -- | The transaction, signed, as the store reported it
-    droppedTx :: !Tx,
+    droppedTx :: !(Tx n),
     -- | Its summary, which has the paths of the addresses of the pool
     -- that it spends from and pays
-    droppedSummary :: !TxSummary,
+    droppedSummary :: !(TxSummary n),
     -- | The time the store gave it: when the store first saw it
     droppedTime :: !UTCTime
   }
-  deriving (Eq, Show)
+
+deriving instance Eq (DroppedPayment n)
+
+deriving instance Show (DroppedPayment n)
 
 -- | The payment of the pool that the live summary of a transaction keeps
 -- the raw transaction of: nothing when the pool has no live summary of
 -- it, or one without a raw transaction. Only the summary of an
 -- unconfirmed payment of the pool keeps one ('rawToKeep').
-droppedPayment :: (MonadUnliftIO m) => Pool -> TxHash -> ExceptT String (DB m) (Maybe DroppedPayment)
+droppedPayment :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT String (DB m) (Maybe (DroppedPayment n))
 droppedPayment pool tid = do
   rowM <- lift $ P.get (txInfoKey pool tid)
   fmap join . forM (mfilter (not . dBTxInfoDead) rowM) $ \row ->
     forM (dBTxInfoRawTx row) $ \raw -> liftEither $ do
-      tx <- S.decode raw
+      tx <- decodeTx raw
       summary <- decodeSummary pool.poolNetwork tid (dBTxInfoBlob row)
       return (DroppedPayment tx summary (dBTxInfoTime row))
 
@@ -1415,27 +1421,26 @@ storeTime = posixSecondsToUTCTime . fromIntegral
 -- one of an unconfirmed payment of the pool ('rawToKeep'). It is written
 -- at every write, so the summary of a payment that confirmed keeps none.
 repsertSummary ::
-  (MonadUnliftIO m) => Pool -> TxHash -> Store.BlockRef -> UTCTime -> TxSummary -> Maybe Tx -> DB m Bool
+  (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> Store.BlockRef -> UTCTime -> TxSummary n -> Maybe (Tx n) -> DB m Bool
 repsertSummary pool tid ref time summary rawM = do
   now <- liftIO getCurrentTime
   let key = txInfoKey pool tid
-      net = pool.poolNetwork
       row =
         DBTxInfo
           { dBTxInfoPortfolio = pool.poolPortfolio,
             dBTxInfoNetwork = poolNetworkName pool,
             dBTxInfoTxid = hashBytes tid,
-            dBTxInfoBlockRef = S.encode ref,
+            dBTxInfoBlockRef = encodeSerial ref,
             dBTxInfoStanding = standingBytes (refStanding ref),
             dBTxInfoTime = time,
             dBTxInfoAmount = fromInteger (summaryAmount summary),
-            dBTxInfoBlob = BS.toStrict $ marshalJSON net summary,
+            dBTxInfoBlob = Json.encodeStrict (toJSON summary),
             dBTxInfoDead = False,
             dBTxInfoCreated = now,
-            dBTxInfoRawTx = S.encode <$> rawM
+            dBTxInfoRawTx = encodeTx <$> rawM
           }
   writeTxAddresses pool tid =<< summaryAddressRows pool summary
-  writeTxOtherAddresses pool tid [address | addr <- counterpartAddresses summary, Just address <- [addrToText net addr]]
+  writeTxOtherAddresses pool tid (addrToText <$> counterpartAddresses summary)
   prevM <- P.get key
   case prevM of
     Just prev -> do
@@ -1463,7 +1468,7 @@ repsertSummary pool tid ref time summary rawM = do
 -- strangers beside the portfolio, and each would otherwise take a row
 -- of the database. Every other transaction counts the outputs to others
 -- and the inputs of others alike.
-counterpartAddresses :: TxSummary -> [Address]
+counterpartAddresses :: TxSummary n -> [Address n]
 counterpartAddresses summary = nubOrd (paid <> Map.keys (summaryOtherInputs summary))
   where
     paid = case summaryType summary of
@@ -1474,7 +1479,7 @@ counterpartAddresses summary = nubOrd (paid <> Map.keys (summaryOtherInputs summ
 -- its account, its chain and its index, as the rows of the addresses of
 -- transactions keep them. The path of each address is in the summary, and
 -- the type of that path names its account in the pool.
-summaryAddressRows :: (MonadUnliftIO m) => Pool -> TxSummary -> DB m [(DBAccountId, Bool, Int)]
+summaryAddressRows :: (MonadUnliftIO m) => Pool n -> TxSummary n -> DB m [(DBAccountId, Bool, Int)]
 summaryAddressRows pool summary = do
   accounts <- poolAccounts pool
   let accountOf kind = listToMaybe [accId | (accId, acc) <- accounts, accountKind acc == kind]
@@ -1500,13 +1505,13 @@ summaryAddressRows pool summary = do
 -- The index by block reference finds the transactions of the block. One
 -- that is alone in its block spends from no other there, so its summary
 -- is not decoded.
-orderBlock :: (MonadUnliftIO m) => Pool -> BlockHeight -> ExceptT String (DB m) ()
+orderBlock :: (MonadUnliftIO m, HwNetwork n) => Pool n -> BlockHeight -> ExceptT String (DB m) ()
 orderBlock pool height = do
   rows <- map entityVal <$> lift (select (blockSummariesQuery pool height))
   let alone = length rows < 2
   inBlock <- forM rows $ \row -> do
     tid <- liftEither $ bytesToHash (dBTxInfoTxid row)
-    ref <- liftEither $ S.decode (dBTxInfoBlockRef row)
+    ref <- liftEither $ decodeSerial (dBTxInfoBlockRef row)
     spent <-
       if alone
         then return []
@@ -1525,13 +1530,13 @@ orderBlock pool height = do
 -- | The query of 'orderBlock': the live summaries of the pool whose block
 -- reference is of the block at the height. The store encodes the
 -- references of one block together, the last position first.
-blockSummariesQuery :: Pool -> BlockHeight -> SqlQuery (SqlExpr (Entity DBTxInfo))
+blockSummariesQuery :: Pool n -> BlockHeight -> SqlQuery (SqlExpr (Entity DBTxInfo))
 blockSummariesQuery pool height =
   from $ \t -> do
     where_ $
       ofPool pool t
-        &&. t ^. DBTxInfoBlockRef >=. val (S.encode (Store.BlockRef height maxBound))
-        &&. t ^. DBTxInfoBlockRef <=. val (S.encode (Store.BlockRef height 0))
+        &&. t ^. DBTxInfoBlockRef >=. val (encodeSerial (Store.BlockRef height maxBound))
+        &&. t ^. DBTxInfoBlockRef <=. val (encodeSerial (Store.BlockRef height 0))
         &&. t ^. DBTxInfoDead ==. val False
     return t
 
@@ -1543,7 +1548,7 @@ blockSummariesQuery pool height =
 -- transactions in the same second. Two stores behind one address also do
 -- not see a transaction at the same time, so a payment may be dated
 -- before the one it spends from.
-unconfirmedOrder :: [(DBTxInfo, TxSummary)] -> [DBTxInfo]
+unconfirmedOrder :: [(DBTxInfo, TxSummary n)] -> [DBTxInfo]
 unconfirmedOrder rows = reverse $ fst <$> spendersLast (dBTxInfoTxid . fst) spent oldestFirst
   where
     -- The store encodes the references of the mempool the newest first
@@ -1554,7 +1559,7 @@ unconfirmedOrder rows = reverse $ fst <$> spendersLast (dBTxInfoTxid . fst) spen
 -- part of txs, in their order ('unconfirmedOrder'). The index on the
 -- block references finds them. They are few, so they are read whole and
 -- sorted here: what each spends from is in its summary.
-unconfirmedSummaryRows :: (MonadUnliftIO m) => Pool -> ExceptT String (DB m) [DBTxInfo]
+unconfirmedSummaryRows :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT String (DB m) [DBTxInfo]
 unconfirmedSummaryRows pool = do
   rows <- map entityVal <$> lift (select (unconfirmedSummariesQuery pool))
   decoded <- forM rows $ \row -> do
@@ -1564,7 +1569,7 @@ unconfirmedSummaryRows pool = do
   return $ unconfirmedOrder decoded
 
 -- | The query of 'unconfirmedSummaryRows', in no order
-unconfirmedSummariesQuery :: Pool -> SqlQuery (SqlExpr (Entity DBTxInfo))
+unconfirmedSummariesQuery :: Pool n -> SqlQuery (SqlExpr (Entity DBTxInfo))
 unconfirmedSummariesQuery pool =
   from $ \t -> do
     where_ $ ofPool pool t &&. summaryUnconfirmed t
@@ -1586,7 +1591,7 @@ unconfirmedSummariesQuery pool =
 -- and asks about each summary by the primary keys of the tags, so the
 -- query reads the summaries it returns and no other. It stops as soon as
 -- it has the count.
-settledSummariesQuery :: ListingOrder -> Pool -> Maybe TxTagFilter -> Maybe (BS.ByteString, TxHash) -> Maybe Natural -> SqlQuery (SqlExpr (Entity DBTxInfo))
+settledSummariesQuery :: ListingOrder -> Pool n -> Maybe TxTagFilter -> Maybe (BS.ByteString, TxHash) -> Maybe Natural -> SqlQuery (SqlExpr (Entity DBTxInfo))
 settledSummariesQuery order pool keptM afterM countM =
   from $ \t -> do
     where_ $ ofPool pool t
@@ -1615,7 +1620,7 @@ settledSummariesQuery order pool keptM afterM countM =
 -- With a filter of tags, the rows are those the filter keeps. The
 -- transaction to go on after need not be one of them: the rows that
 -- follow it are.
-summaryRowsAfter :: (MonadUnliftIO m) => ListingOrder -> Pool -> Maybe TxTagFilter -> Maybe (BS.ByteString, TxHash) -> Maybe Natural -> ExceptT String (DB m) [DBTxInfo]
+summaryRowsAfter :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> Maybe TxTagFilter -> Maybe (BS.ByteString, TxHash) -> Maybe Natural -> ExceptT String (DB m) [DBTxInfo]
 summaryRowsAfter ReverseOrder pool keptM afterM countM = reverseSummaryRowsAfter pool keptM afterM countM
 summaryRowsAfter UsualOrder pool keptM afterM countM = do
   -- The transaction to go on after, when it is in the second part: the
@@ -1641,7 +1646,7 @@ summaryRowsAfter UsualOrder pool keptM afterM countM = do
 -- tags keeps, in the order given, or all of them without a filter. The
 -- unconfirmed rows are read whole and ordered outside the database, so
 -- the filter is asked about them once they are in order.
-keptAmong :: (MonadUnliftIO m) => Pool -> Maybe TxTagFilter -> [DBTxInfo] -> ExceptT String (DB m) [DBTxInfo]
+keptAmong :: (MonadUnliftIO m) => Pool n -> Maybe TxTagFilter -> [DBTxInfo] -> ExceptT String (DB m) [DBTxInfo]
 keptAmong _ Nothing rows = return rows
 keptAmong _ _ [] = return []
 keptAmong pool (Just kept) rows = do
@@ -1658,7 +1663,7 @@ keptAmong pool (Just kept) rows = do
 -- unconfirmed transaction to go on after that is no longer unconfirmed
 -- stands among the others now, which all come before the unconfirmed
 -- ones: every unconfirmed transaction follows it.
-reverseSummaryRowsAfter :: (MonadUnliftIO m) => Pool -> Maybe TxTagFilter -> Maybe (BS.ByteString, TxHash) -> Maybe Natural -> ExceptT String (DB m) [DBTxInfo]
+reverseSummaryRowsAfter :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe TxTagFilter -> Maybe (BS.ByteString, TxHash) -> Maybe Natural -> ExceptT String (DB m) [DBTxInfo]
 reverseSummaryRowsAfter pool keptM afterM countM = do
   -- The unconfirmed transaction to go on after: every transaction that
   -- is not unconfirmed comes before it
@@ -1682,14 +1687,14 @@ reverseSummaryRowsAfter pool keptM afterM countM = do
 -- | The pool's transactions on the chain in the order of txs
 -- ('Standing'): those after the transaction given, or the first ones, up
 -- to the count, or all of them. Each is as 'chainTxInfo' reports it.
-txsAfter :: (MonadUnliftIO m) => Pool -> Maybe TxHash -> Maybe Natural -> ExceptT String (DB m) [TxInfo]
+txsAfter :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe TxHash -> Maybe Natural -> ExceptT String (DB m) [TxInfo n]
 txsAfter pool afterM countM = do
   cursorM <- forM afterM $ txsCursorAt UsualOrder pool
   map (listedTxInfo . fst) <$> listedTxsAfter UsualOrder pool cursorM countM
 
 -- | What a pool holds, confirmed or not: the totals of its accounts added
 -- up, the balance after its newest transaction
-poolTotal :: (MonadUnliftIO m) => Pool -> DB m Integer
+poolTotal :: (MonadUnliftIO m) => Pool n -> DB m Integer
 poolTotal pool = sum . map (accountTotal . snd) <$> poolAccounts pool
 
 -- | The transactions of txs after the cursor, or the first ones, up to the
@@ -1702,12 +1707,12 @@ poolTotal pool = sum . map (accountTotal . snd) <$> poolAccounts pool
 -- starts from the balance before every transaction ('balanceBeforeAll'),
 -- and each one below adds its amount to the balance of the one above it.
 -- So a transaction shows the same balance in both orders.
-listedTxsAfter :: (MonadUnliftIO m) => ListingOrder -> Pool -> Maybe TxsCursor -> Maybe Natural -> ExceptT String (DB m) [(ListedTx, TxsCursor)]
+listedTxsAfter :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> Maybe TxsCursor -> Maybe Natural -> ExceptT String (DB m) [(ListedTx n, TxsCursor)]
 listedTxsAfter order pool afterM countM = do
   rows <- summaryRowsAfter order pool Nothing (position <$> afterM) countM
   heightM <- bestHeight pool.poolNetwork
   listed <- forM rows $ \row -> do
-    info <- chainTxInfo heightM row
+    info <- chainTxInfo pool heightM row
     tid <- liftEither $ bytesToHash (dBTxInfoTxid row)
     return (info, dBTxInfoStanding row, tid)
   start <- case (afterM, order) of
@@ -1728,7 +1733,7 @@ listedTxsAfter order pool afterM countM = do
 -- cursor carries the balance after it, which the next one down starts
 -- from. A dead transaction changes nothing, since the balance leaves it
 -- out.
-withBalance :: ListingOrder -> Integer -> (TxInfo, BS.ByteString, TxHash) -> (Integer, (ListedTx, TxsCursor))
+withBalance :: ListingOrder -> Integer -> (TxInfo n, BS.ByteString, TxHash) -> (Integer, (ListedTx n, TxsCursor))
 withBalance order start (info, standing, tid)
   | txInfoDead info = (start, (ListedTx info Nothing, TxsCursor standing tid start))
   | otherwise = case order of
@@ -1760,7 +1765,7 @@ withBalance order start (info, standing, tid)
 -- of its tags, the tags of its addresses, the labels of the coins it
 -- spends, the addresses another portfolio holds, and what replaced a
 -- dead transaction. So it is not for a view.
-wholeHistory :: (MonadUnliftIO m) => Pool -> ExceptT String (DB m) [ListedTx]
+wholeHistory :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT String (DB m) [ListedTx n]
 wholeHistory pool = do
   let net = pool.poolNetwork
   rows <- summaryRowsAfter UsualOrder pool Nothing Nothing Nothing
@@ -1770,12 +1775,12 @@ wholeHistory pool = do
   accounts <- lift (poolAccounts pool)
   labelled <- lift (concat <$> mapM (labelledAddresses . fst) accounts)
   everyContact <- lift (networkContacts net noTagFilter)
-  let addressLabels = Map.fromList [(addr, dBAddressLabel row) | row <- labelled, Just addr <- [textToAddr net (dBAddressAddress row)]]
-      contacts = Map.fromList [(addr, contact) | contact <- everyContact, Just addr <- [textToAddr net (contactAddress contact)]]
+  let addressLabels = Map.fromList [(addr, dBAddressLabel row) | row <- labelled, Just addr <- [textToAddr (dBAddressAddress row)]]
+      contacts = Map.fromList [(addr, contact) | contact <- everyContact, Just addr <- [textToAddr (contactAddress contact)]]
       labelOf addr = Identity (Map.findWithDefault "" addr addressLabels)
   listed <- forM rows $ \row -> do
     tid <- liftEither $ bytesToHash (dBTxInfoTxid row)
-    ref <- liftEither $ S.decode (dBTxInfoBlockRef row)
+    ref <- liftEither $ decodeSerial (dBTxInfoBlockRef row)
     summary <- liftEither $ decodeSummary net tid (dBTxInfoBlob row)
     let dead = dBTxInfoDead row
         confirmations = if dead then 0 else getConfirmations heightM ref
@@ -1807,7 +1812,7 @@ wholeHistory pool = do
 -- The rows are found in one of two ways ('keptSummaryRowsAfter'): by
 -- their ids when the filter keeps few transactions, or by a walk of the
 -- history when it keeps many.
-keptTxsAfter :: (MonadUnliftIO m) => ListingOrder -> Pool -> TxTagFilter -> Maybe TxsCursor -> Maybe Natural -> ExceptT String (DB m) [(ListedTx, TxsCursor)]
+keptTxsAfter :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> TxTagFilter -> Maybe TxsCursor -> Maybe Natural -> ExceptT String (DB m) [(ListedTx n, TxsCursor)]
 keptTxsAfter = keptTxsAfterBy keptLookedUpAtMost
 
 -- | How many transactions a filter of tags may keep for txs to find them
@@ -1822,7 +1827,7 @@ keptLookedUpAtMost = 2000
 -- | 'keptTxsAfter', finding the transactions by their ids when the
 -- filter keeps at most the number given, and by a walk otherwise. Both
 -- ways give the same rows: the number only decides which is quicker.
-keptTxsAfterBy :: (MonadUnliftIO m) => Natural -> ListingOrder -> Pool -> TxTagFilter -> Maybe TxsCursor -> Maybe Natural -> ExceptT String (DB m) [(ListedTx, TxsCursor)]
+keptTxsAfterBy :: (MonadUnliftIO m, HwNetwork n) => Natural -> ListingOrder -> Pool n -> TxTagFilter -> Maybe TxsCursor -> Maybe Natural -> ExceptT String (DB m) [(ListedTx n, TxsCursor)]
 keptTxsAfterBy lookedUpAtMost order pool kept afterM countM
   | not (isTxFiltered kept) = listedTxsAfter order pool afterM countM
   | otherwise = do
@@ -1831,7 +1836,7 @@ keptTxsAfterBy lookedUpAtMost order pool kept afterM countM
       total <- lift $ poolTotal pool
       throughs <- amountsThroughEach order pool rows
       forM (zip rows throughs) $ \(row, through) -> do
-        info <- chainTxInfo heightM row
+        info <- chainTxInfo pool heightM row
         tid <- liftEither $ bytesToHash (dBTxInfoTxid row)
         let dead = dBTxInfoDead row
             ownAmount = if dead then 0 else toInteger (dBTxInfoAmount row)
@@ -1861,7 +1866,7 @@ keptTxsAfterBy lookedUpAtMost order pool kept afterM countM
 -- A filter that keeps more than the number given walks the history
 -- instead ('summaryRowsAfter'). The database then reads the rows in the
 -- order of txs and asks about each, and stops at the count.
-keptSummaryRowsAfter :: (MonadUnliftIO m) => Natural -> ListingOrder -> Pool -> TxTagFilter -> Maybe (BS.ByteString, TxHash) -> Maybe Natural -> ExceptT String (DB m) [DBTxInfo]
+keptSummaryRowsAfter :: (MonadUnliftIO m, HwNetwork n) => Natural -> ListingOrder -> Pool n -> TxTagFilter -> Maybe (BS.ByteString, TxHash) -> Maybe Natural -> ExceptT String (DB m) [DBTxInfo]
 keptSummaryRowsAfter lookedUpAtMost order pool kept afterM countM = do
   accIds <- lift $ map fst <$> poolAccounts pool
   fewM <- lift $ fewKeptTxids lookedUpAtMost pool accIds kept
@@ -1909,7 +1914,7 @@ keptSummaryRowsAfter lookedUpAtMost order pool kept afterM countM = do
 -- the index it spans once, however many rows it shows, and not once for
 -- each row. The unconfirmed rows are few and are read whole: each is
 -- added up among them.
-amountsThroughEach :: (MonadUnliftIO m) => ListingOrder -> Pool -> [DBTxInfo] -> ExceptT String (DB m) [Integer]
+amountsThroughEach :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> [DBTxInfo] -> ExceptT String (DB m) [Integer]
 amountsThroughEach order pool rows = do
   unconfirmed <- if any isUnconfirmed rows then unconfirmedSummaryRows pool else return []
   let -- What the unconfirmed transactions add up to, down to each
@@ -1939,7 +1944,7 @@ amountsThroughEach order pool rows = do
 -- bytes of an id: those below the first, down to the second, that one
 -- included. The index by standing holds the amounts, so the sum reads no
 -- row.
-amountsBetween :: (MonadUnliftIO m) => Pool -> (BS.ByteString, KeyBytes) -> (BS.ByteString, KeyBytes) -> DB m Integer
+amountsBetween :: (MonadUnliftIO m) => Pool n -> (BS.ByteString, KeyBytes) -> (BS.ByteString, KeyBytes) -> DB m Integer
 amountsBetween pool (aboveStanding, aboveTxid) (downToStanding, downToTxid) = do
   total <- selectOne . from $ \t -> do
     where_ $
@@ -1959,7 +1964,7 @@ amountsBetween pool (aboveStanding, aboveTxid) (downToStanding, downToTxid) = do
 -- that a transaction shows the same balance in both orders whatever the
 -- database holds. The index by standing holds the amounts, so the sum
 -- reads no row.
-balanceBeforeAll :: (MonadUnliftIO m) => Pool -> DB m Integer
+balanceBeforeAll :: (MonadUnliftIO m) => Pool n -> DB m Integer
 balanceBeforeAll pool = do
   total <- poolTotal pool
   amounts <- selectOne $ liveAmountsQuery pool
@@ -1967,7 +1972,7 @@ balanceBeforeAll pool = do
 
 -- | The query of 'balanceBeforeAll': what the live transactions of the
 -- pool add up to
-liveAmountsQuery :: Pool -> SqlQuery (SqlExpr (E.Value (Maybe Int64)))
+liveAmountsQuery :: Pool n -> SqlQuery (SqlExpr (E.Value (Maybe Int64)))
 liveAmountsQuery pool =
   from $ \t -> do
     where_ $ ofPool pool t &&. t ^. DBTxInfoDead ==. val False
@@ -1979,7 +1984,7 @@ liveAmountsQuery pool =
 -- the usual order that one is taken away too, for the balance before it.
 -- In the reverse order it is not, for the balance after it. A dead
 -- transaction counts in neither.
-txsCursorAt :: (MonadUnliftIO m) => ListingOrder -> Pool -> TxHash -> ExceptT String (DB m) TxsCursor
+txsCursorAt :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> TxHash -> ExceptT String (DB m) TxsCursor
 txsCursorAt order pool tid = do
   rowM <- lift $ P.get (txInfoKey pool tid)
   row <- liftMaybe ("The transaction " <> cs (txHashToHex tid) <> " is not in the portfolio on " <> pool.poolNetwork.name) rowM
@@ -1997,7 +2002,7 @@ txsCursorAt order pool tid = do
 -- one included. Down to an unconfirmed one, they are added up here, in
 -- the order 'unconfirmedSummaryRows' gives them. Down to any other, the
 -- index by standing holds the amounts, so the sum reads no row.
-amountsThrough :: (MonadUnliftIO m) => Pool -> BS.ByteString -> TxHash -> ExceptT String (DB m) Integer
+amountsThrough :: (MonadUnliftIO m, HwNetwork n) => Pool n -> BS.ByteString -> TxHash -> ExceptT String (DB m) Integer
 amountsThrough pool standing tid
   | standing == mempoolStanding = do
       rows <- unconfirmedSummaryRows pool
@@ -2011,7 +2016,7 @@ amountsThrough pool standing tid
 -- unconfirmed. The unconfirmed ones stand before every other, so one
 -- range of the index by standing holds them too. The dead ones add
 -- nothing.
-amountsThroughQuery :: Pool -> BS.ByteString -> TxHash -> SqlQuery (SqlExpr (E.Value (Maybe Int64)))
+amountsThroughQuery :: Pool n -> BS.ByteString -> TxHash -> SqlQuery (SqlExpr (E.Value (Maybe Int64)))
 amountsThroughQuery pool standing tid =
   from $ \t -> do
     where_ $
@@ -2023,23 +2028,21 @@ amountsThroughQuery pool standing tid =
 
 -- | A transaction of the pool on the chain, as txs shows it, if the
 -- pool has it, dead or alive
-storedTxInfo :: (MonadUnliftIO m) => Pool -> TxHash -> ExceptT String (DB m) (Maybe TxInfo)
+storedTxInfo :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT String (DB m) (Maybe (TxInfo n))
 storedTxInfo pool tid = do
   rowM <- lift $ P.get (txInfoKey pool tid)
   heightM <- bestHeight pool.poolNetwork
-  forM rowM $ chainTxInfo heightM
+  forM rowM $ chainTxInfo pool heightM
 
 -- | The stored summary of a transaction on the chain as hw reports it. Its
 -- confirmations are counted from the best height given, none for a dead
 -- transaction. Its label and the labels of its addresses are those of
 -- today. So are the transactions that replaced a dead one ('replacementsOf').
-chainTxInfo :: (MonadUnliftIO m) => Maybe BlockHeight -> DBTxInfo -> ExceptT String (DB m) TxInfo
-chainTxInfo heightM row = do
-  pool <- liftEither $ txInfoPool row
-  let net = pool.poolNetwork
+chainTxInfo :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe BlockHeight -> DBTxInfo -> ExceptT String (DB m) (TxInfo n)
+chainTxInfo pool heightM row = do
   tid <- liftEither $ bytesToHash (dBTxInfoTxid row)
-  ref <- liftEither $ S.decode (dBTxInfoBlockRef row)
-  summary <- liftEither $ decodeSummary net tid (dBTxInfoBlob row)
+  ref <- liftEither $ decodeSerial (dBTxInfoBlockRef row)
+  summary <- liftEither $ decodeSummary pool.poolNetwork tid (dBTxInfoBlob row)
   let dead = dBTxInfoDead row
       confirmations = if dead then 0 else getConfirmations heightM ref
   replacements <- if dead then replacementsOf pool (dBTxInfoStanding row) summary else return []
@@ -2085,7 +2088,7 @@ chainTxInfo heightM row = do
 -- names nothing. A replacement may also pay other recipients than the
 -- transaction it replaced. It is the transaction to look at, not a
 -- promise that the same payment went out.
-replacementsOf :: (MonadUnliftIO m) => Pool -> BS.ByteString -> TxSummary -> ExceptT String (DB m) [TxHash]
+replacementsOf :: (MonadUnliftIO m, HwNetwork n) => Pool n -> BS.ByteString -> TxSummary n -> ExceptT String (DB m) [TxHash]
 replacementsOf pool standing summary = do
   let spent = spentOutpoints summary
   paidBy <- lift $ forM (nubOrd [outpoint.hash | outpoint <- spent]) $ \tid -> (,) tid <$> P.get (txInfoKey pool tid)
@@ -2121,7 +2124,7 @@ data SpenderSearch = SpenderSearch
 -- | A search after a look at a live transaction. One that spends coins
 -- looked for is found, and those coins are looked for no longer: a coin
 -- has one live spender at most.
-noteSpender :: SpenderSearch -> (TxHash, TxSummary) -> SpenderSearch
+noteSpender :: SpenderSearch -> (TxHash, TxSummary n) -> SpenderSearch
 noteSpender search (tid, summary)
   | Set.null spentHere = search
   | otherwise = SpenderSearch (coinsSought search `Set.difference` spentHere) (tid : spendersFound search)
@@ -2152,7 +2155,7 @@ data CoinFate
 -- and importtx why a file spends a coin the wallet does not hold. The
 -- spender is looked for from the transaction that made the coin
 -- ('liveSpenders').
-coinFate :: (MonadUnliftIO m) => Pool -> OutPoint -> ExceptT String (DB m) (Maybe CoinFate)
+coinFate :: (MonadUnliftIO m, HwNetwork n) => Pool n -> OutPoint -> ExceptT String (DB m) (Maybe CoinFate)
 coinFate pool outpoint = do
   parentM <- lift $ P.get (txInfoKey pool outpoint.hash)
   case parentM of
@@ -2184,7 +2187,7 @@ coinFate pool outpoint = do
 --
 -- The rows come in chunks, each from the row the chunk before ended at,
 -- by its standing and its id, as txs reads its own.
-liveSpenders :: (MonadUnliftIO m) => Pool -> BS.ByteString -> Set OutPoint -> ExceptT String (DB m) [TxHash]
+liveSpenders :: (MonadUnliftIO m, HwNetwork n) => Pool n -> BS.ByteString -> Set OutPoint -> ExceptT String (DB m) [TxHash]
 liveSpenders pool standing coins = do
   above <- searchSpenders pool standing Upwards Nothing (SpenderSearch coins [])
   below <- searchSpenders pool standing Downwards Nothing above
@@ -2195,7 +2198,7 @@ liveSpenders pool standing coins = do
 -- before ended at, or from the standing. It ends once no coin is looked
 -- for, or when the rows on that side run out.
 searchSpenders ::
-  (MonadUnliftIO m) => Pool -> BS.ByteString -> SearchDirection -> Maybe (BS.ByteString, TxHash) -> SpenderSearch -> ExceptT String (DB m) SpenderSearch
+  (MonadUnliftIO m, HwNetwork n) => Pool n -> BS.ByteString -> SearchDirection -> Maybe (BS.ByteString, TxHash) -> SpenderSearch -> ExceptT String (DB m) SpenderSearch
 searchSpenders pool standing direction afterM search
   | Set.null (coinsSought search) = return search
   | otherwise = do
@@ -2221,7 +2224,7 @@ searchSpenders pool standing direction afterM search
 -- reorganisation left a dead one, at the same position of the block that
 -- came instead.
 liveSummariesFromQuery ::
-  Pool ->
+  Pool n ->
   SearchDirection ->
   BS.ByteString ->
   Maybe (BS.ByteString, TxHash) ->
@@ -2248,7 +2251,7 @@ liveSummariesFromQuery pool direction standing afterM =
 -- chain that start with the hexadecimal digits, in the order of their ids:
 -- for the shell. The key holds the bytes of an id in the order hw shows
 -- them, so hex() writes its digits as they are typed, in capitals.
-txidsStarting :: (MonadUnliftIO m) => Pool -> String -> Natural -> DB m [TxHash]
+txidsStarting :: (MonadUnliftIO m) => Pool n -> String -> Natural -> DB m [TxHash]
 txidsStarting pool digits atMost = do
   rows <-
     rawSql
@@ -2260,7 +2263,7 @@ txidsStarting pool digits atMost = do
 -- short id. The key holds the bytes of a txid in the order hw shows them,
 -- so the txids that start with the short id are a range of the index of
 -- the keys ('shortIdRange'), which the query reads alone.
-txidsWith :: (MonadUnliftIO m) => Pool -> ShortId -> DB m [TxHash]
+txidsWith :: (MonadUnliftIO m) => Pool n -> ShortId -> DB m [TxHash]
 txidsWith pool short = do
   keys <-
     P.selectKeysList
@@ -2274,7 +2277,7 @@ txidsWith pool short = do
 
 -- | Every pool of the database: each portfolio on each network it has an
 -- account on, in the order of the wallets and of their portfolios
-allPools :: (MonadUnliftIO m) => DB m [Pool]
+allPools :: (MonadUnliftIO m) => DB m [On Pool]
 allPools = do
   portfolios <- getAllPortfolios
   concat <$> forM portfolios (portfolioPools . (.portfolioId))
@@ -2285,14 +2288,14 @@ allPools = do
 walletTxidsWith :: (MonadUnliftIO m) => ShortId -> DB m [TxHash]
 walletTxidsWith short = do
   pools <- allPools
-  nubOrd . concat <$> forM pools (`txidsWith` short)
+  nubOrd . concat <$> forM pools (\(On _ pool) -> txidsWith pool short)
 
 -- | The transaction with what the database knows of it now: its labels
 -- ('fillTxInfoLabels'), its tags ('fillTxInfoTags'), the addresses of
 -- other portfolios it spends from or pays ('fillElsewhere'), and those
 -- of the address book ('fillContacts'). A transaction the wallet holds
 -- is shown so.
-fillTxInfo :: (MonadUnliftIO m) => Pool -> TxInfo -> DB m TxInfo
+fillTxInfo :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxInfo n -> DB m (TxInfo n)
 fillTxInfo pool info = fillAddresses pool =<< fillTxInfoTags pool =<< fillTxInfoLabels pool info
 
 -- | The transaction of the pool with what the database alone can tell of
@@ -2302,7 +2305,7 @@ fillTxInfo pool info = fillAddresses pool =<< fillTxInfoTags pool =<< fillTxInfo
 -- way. Its labels stay as the file carries them, since the file is what
 -- an offline computer has. No file says whose an address it pays is, so
 -- the database must.
-fillAddresses :: (MonadUnliftIO m) => Pool -> TxInfo -> DB m TxInfo
+fillAddresses :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxInfo n -> DB m (TxInfo n)
 fillAddresses pool info = fillContacts pool.poolNetwork =<< fillElsewhere pool info
 
 -- | The transaction with the contacts of the address book among the
@@ -2314,7 +2317,7 @@ fillAddresses pool info = fillContacts pool.poolNetwork =<< fillElsewhere pool i
 -- An address of the portfolio is never looked up. The commands refuse to
 -- add an address of a wallet to the address book, and the views name
 -- such an address by its path.
-fillContacts :: (MonadUnliftIO m) => Network -> TxInfo -> DB m TxInfo
+fillContacts :: (MonadUnliftIO m, HwNetwork n) => Network n -> TxInfo n -> DB m (TxInfo n)
 fillContacts net info = do
   contacts <- contactsAmong net (shownCounterparts info)
   return info {txInfoContacts = contacts}
@@ -2323,7 +2326,7 @@ fillContacts net info = do
 -- 'counterpartAddresses', and for a payment received that is in
 -- preparation the other addresses it pays too, which its view lists
 -- until it is on the chain ('txInPreparation')
-shownCounterparts :: TxInfo -> [Address]
+shownCounterparts :: TxInfo n -> [Address n]
 shownCounterparts info
   | txInPreparation info = nubOrd (counterpartAddresses summary <> Map.keys (summaryOtherOutputs summary))
   | otherwise = counterpartAddresses summary
@@ -2335,15 +2338,14 @@ shownCounterparts info
 -- from or pays. A transaction on the chain is tagged under its id, and
 -- one in preparation under its nosigHash, which it keeps once signed.
 -- The tags a listing was asked to keep stay as they are.
-fillTxInfoTags :: (MonadUnliftIO m) => Pool -> TxInfo -> DB m TxInfo
+fillTxInfoTags :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxInfo n -> DB m (TxInfo n)
 fillTxInfoTags pool info = do
   let summary = txInfoSummary info
-      net = pool.poolNetwork
       taggedUnder = case txInfoStatus info of
         OnChain status -> chainTxid status
         Pending status -> pendingNosigHash status
       own = Map.keys (summaryMyOutputs summary) <> Map.keys (summaryMyInputs summary)
-      texts = [(text, addr) | addr <- own, Just text <- [addrToText net addr]]
+      texts = [(addrToText addr, addr) | addr <- own]
   ownTags <- txTags pool taggedUnder
   accIds <- map fst <$> poolAccounts pool
   byText <- if null texts then return Map.empty else addressTagsAmong accIds (fst <$> texts)
@@ -2353,7 +2355,7 @@ fillTxInfoTags pool info = do
 -- | The transaction of the pool with the addresses that another portfolio
 -- of the database holds, among those its summary counts as of others
 -- ('heldElsewhere')
-fillElsewhere :: (MonadUnliftIO m) => Pool -> TxInfo -> DB m TxInfo
+fillElsewhere :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxInfo n -> DB m (TxInfo n)
 fillElsewhere pool info = do
   let summary = txInfoSummary info
   elsewhere <- heldElsewhere pool (Map.keys (summaryOtherOutputs summary) <> Map.keys (summaryOtherInputs summary))
@@ -2373,29 +2375,29 @@ fillElsewhere pool info = do
 -- A database of one portfolio has no other account to look in, and reads
 -- no address here. Otherwise each account of the other portfolios on the
 -- network is asked for the addresses, with one query for each account.
-heldElsewhere :: (MonadUnliftIO m) => Pool -> [Address] -> DB m (Map Address HeldElsewhere)
+heldElsewhere :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [Address n] -> DB m (Map (Address n) HeldElsewhere)
 heldElsewhere pool addrs =
   Map.mapMaybe elsewhere <$> heldRowsOnNetwork ((/= pool.poolPortfolio) . (.portfolioId)) net addrs
   where
     net = pool.poolNetwork
-    elsewhere (portfolio, row) = (\path -> HeldElsewhere (portfolioRef portfolio) path (dBAddressLabel row)) <$> addrPoolPath net row
+    elsewhere (portfolio, row) = (\path -> HeldElsewhere (portfolioRef portfolio) path (dBAddressLabel row)) <$> addrPoolPath (AnyNetwork net) row
 
 -- | The transaction with its labels filled in as the database has them
 -- now: those of the portfolio's addresses, and those the coins it spends
 -- show, by the transaction that paid each (see 'coinLabel')
-fillTxInfoLabels :: (MonadUnliftIO m) => Pool -> TxInfo -> DB m TxInfo
+fillTxInfoLabels :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxInfo n -> DB m (TxInfo n)
 fillTxInfoLabels pool info = do
   labelled <- relabelAddresses (addressLabel pool) info
   inputLabels <- coinLabels pool (spentTxids (txInfoSummary info))
   return labelled {txInfoInputLabels = inputLabels}
 
 -- | The coins of the portfolio a transaction spends
-spentOutpoints :: TxSummary -> [OutPoint]
+spentOutpoints :: TxSummary n -> [OutPoint]
 spentOutpoints summary = concatMap myInputsOutpoints (Map.elems (summaryMyInputs summary))
 
 -- | The transactions the coins of the portfolio a transaction spends come
 -- from, each once
-spentTxids :: TxSummary -> [TxHash]
+spentTxids :: TxSummary n -> [TxHash]
 spentTxids summary = nubOrd [outpoint.hash | outpoint <- spentOutpoints summary]
 
 -- | The label a coin of the transaction shows: the label of the
@@ -2403,7 +2405,7 @@ spentTxids summary = nubOrd [outpoint.hash | outpoint <- spentOutpoints summary]
 -- its own addresses. The change of a payment the portfolio made shows
 -- none: the label says what the payment was for, not what its change is.
 -- None either without a label, or when the pool has no such transaction.
-coinLabel :: (MonadUnliftIO m) => Pool -> TxHash -> DB m Text
+coinLabel :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> DB m Text
 coinLabel pool tid = do
   label <- txLabel pool tid
   if Text.null label
@@ -2417,7 +2419,7 @@ coinLabel pool tid = do
 
 -- | The labels the coins of the transactions show ('coinLabel'), by
 -- transaction, those that have one
-coinLabels :: (MonadUnliftIO m) => Pool -> [TxHash] -> DB m (Map TxHash Text)
+coinLabels :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [TxHash] -> DB m (Map TxHash Text)
 coinLabels pool tids = do
   labelled <- forM (nubOrd tids) $ \tid -> (,) tid <$> coinLabel pool tid
   return $ Map.fromList [(tid, label) | (tid, label) <- labelled, not (Text.null label)]
@@ -2427,7 +2429,7 @@ coinLabels pool tids = do
 -- of the transaction that paid it, which coins shows, as txs does the
 -- time of a transaction. A transaction the pool has no summary of is
 -- left out.
-transactionTimes :: (MonadUnliftIO m) => Pool -> [TxHash] -> DB m (Map TxHash UTCTime)
+transactionTimes :: (MonadUnliftIO m) => Pool n -> [TxHash] -> DB m (Map TxHash UTCTime)
 transactionTimes pool tids = do
   found <- forM (nubOrd tids) $ \tid -> fmap (\row -> (tid, dBTxInfoTime row)) <$> P.get (txInfoKey pool tid)
   return $ Map.fromList [entry | Just entry <- found]
@@ -2435,7 +2437,7 @@ transactionTimes pool tids = do
 -- | The transaction with the labels of the portfolio's addresses, those it
 -- spends from and those it pays, as the function gives them from the
 -- database
-relabelAddresses :: (Applicative f) => (Address -> f Text) -> TxInfo -> f TxInfo
+relabelAddresses :: (Applicative f) => (Address n -> f Text) -> TxInfo n -> f (TxInfo n)
 relabelAddresses labelOf info =
   rebuild
     <$> Map.traverseWithKey (\addr o -> labelOutput o <$> labelOf addr) (summaryMyOutputs summary)
@@ -2449,7 +2451,7 @@ relabelAddresses labelOf info =
 -- | The transaction with the labels of the portfolio's addresses, those it
 -- spends from and those it pays, as the function gives them by the path
 -- of each: from the file that carried the transaction
-relabelPaths :: (PoolPath -> Text) -> TxInfo -> TxInfo
+relabelPaths :: (PoolPath -> Text) -> TxInfo n -> TxInfo n
 relabelPaths labelOf info =
   info {txInfoSummary = summary {summaryMyOutputs = outputs, summaryMyInputs = inputs}}
   where
@@ -2458,5 +2460,5 @@ relabelPaths labelOf info =
     inputs = Map.map (\i -> i {myInputsLabel = labelOf (myInputsPath i)}) (summaryMyInputs summary)
 
 -- | The label of an address of the pool, or none
-addressLabel :: (MonadUnliftIO m) => Pool -> Address -> DB m Text
+addressLabel :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Address n -> DB m Text
 addressLabel pool addr = maybe "" dBAddressLabel <$> poolAddressRow pool addr

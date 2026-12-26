@@ -60,12 +60,10 @@ module Haskoin.Wallet.Keys.Descriptor
 where
 
 import Control.Monad (guard)
-import Data.Aeson ((.:), (.:?))
-import qualified Data.Aeson as Json
-import qualified Data.Aeson.Key as Key
-import qualified Data.Aeson.Types as Json
 import Data.Bits (shiftL, shiftR, testBit, xor, (.&.))
 import qualified Data.ByteString as BS
+import Data.Bytewise.Json ((.:), (.:?))
+import qualified Data.Bytewise.Json as Json
 import Data.Char (isAlpha, isAlphaNum, isHexDigit)
 import Data.List (elemIndex, find)
 import Data.Maybe (fromMaybe, isJust)
@@ -455,7 +453,7 @@ fileDescriptors o = maybe (Json.parseMaybe coldcardFile o) Just (Json.parseMaybe
       mapM (Json.withObject "descriptor" (.: "desc")) entries
     coldcardFile obj = do
       fingerprint <- Text.toLower <$> obj .: "xfp"
-      sections <- mapM (\(name, scripts) -> fmap ((,) scripts) <$> obj .:? Key.fromText name) coldcardSections
+      sections <- mapM (\(name, scripts) -> fmap ((,) scripts) <$> obj .:? name) coldcardSections
       let found = [(scripts, section) | Just (scripts, section) <- sections]
       guard (not (null found))
       mapM (uncurry (coldcardSection fingerprint)) found

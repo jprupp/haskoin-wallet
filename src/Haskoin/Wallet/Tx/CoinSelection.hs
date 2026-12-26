@@ -51,7 +51,7 @@ import Data.List (minimumBy, sortOn)
 import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import Data.Ord (Down (..), comparing)
 import Data.Word (Word64)
-import Haskoin (InputKind, OutputKind)
+import Haskoin (InputKind, OutputKind, Satoshi (..))
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Keys (AccountKind (..), addressKind)
 import Haskoin.Wallet.Tx.Size (SizeTally, accountInput, accountInputSize, accountOutputKind, accountOutputSize, inputTally, inputVirtualSize, outputTally, tallySize, txSize)
@@ -116,9 +116,9 @@ data Payment = Payment
   deriving (Eq, Show)
 
 -- | The coins chosen for a transaction, and how their value is split
-data Selection = Selection
+data Selection n = Selection
   { -- | The coins to spend
-    selected :: ![Store.Unspent],
+    selected :: ![Store.Unspent n],
     -- | What the recipients receive: the amount, less the fee when they pay it
     paid :: !Word64,
     -- | The change, or 0 when what is left goes to the fee
@@ -134,15 +134,15 @@ data Selection = Selection
 -- coin of the wallet has an address of one of the two forms. A coin
 -- without one is taken for a BIP44 coin, the larger input, so that its
 -- fee is never underestimated.
-coinKind :: Store.Unspent -> AccountKind
+coinKind :: Store.Unspent n -> AccountKind
 coinKind coin = fromMaybe Bip44 (addressKind =<< coin.address)
 
 -- | The input a coin makes once signed, by its kind
-coinInput :: Store.Unspent -> InputKind
+coinInput :: Store.Unspent n -> InputKind
 coinInput = accountInput . coinKind
 
 -- | The kinds of the coins, each once, BIP44 first
-coinKinds :: [Store.Unspent] -> [AccountKind]
+coinKinds :: [Store.Unspent n] -> [AccountKind]
 coinKinds coins = [kind | kind <- [minBound .. maxBound], any ((== kind) . coinKind) coins]
 
 {- Choosing the coins -}
@@ -150,7 +150,7 @@ coinKinds coins = [kind | kind <- [minBound .. maxBound], any ((== kind) . coinK
 -- | The size of the payment transaction that spends the given coins, with
 -- its outputs, and a change output or not: each input of the kind of its
 -- coin, the change of the type of the payment
-paymentSize :: Payment -> [Store.Unspent] -> Bool -> Word64
+paymentSize :: Payment -> [Store.Unspent n] -> Bool -> Word64
 paymentSize payment coins hasChange =
   txSize (coinInput <$> coins) (payment.outputKinds <> [accountOutputKind payment.changeKind | hasChange])
 
@@ -162,8 +162,8 @@ selectCoins ::
   StdGen ->
   Payment ->
   -- | The candidates
-  [Store.Unspent] ->
-  Either String Selection
+  [Store.Unspent n] ->
+  Either String (Selection n)
 selectCoins strategy gen payment candidates
   | null proposals = Left coinsDoNotCover
   | otherwise = Right $ minimumBy (comparing (waste payment)) proposals
@@ -197,7 +197,7 @@ chosenDoNotCover = "The chosen coins do not cover the amount and the fee"
 -- | Spend exactly the given coins, under coin control without --select.
 -- The strategy does not apply. The coins must cover the payment; a coin
 -- worth less than the fee of its input is spent all the same.
-spendCoins :: Payment -> [Store.Unspent] -> Either String Selection
+spendCoins :: Payment -> [Store.Unspent n] -> Either String (Selection n)
 spendCoins payment coins
   | not (covered payment coins) =
       Left chosenDoNotCover
@@ -222,7 +222,7 @@ target payment = case payment.payer of
 -- pay 20000 at 10 sat\/vB with a fee of 1090, where the 110 virtual bytes
 -- of the transaction need 1100. So the parts only say what coins are
 -- worth trying, and the whole decides ('surplus').
-covered :: Payment -> [Store.Unspent] -> Bool
+covered :: Payment -> [Store.Unspent n] -> Bool
 covered payment coins = surplus payment (foldl' (flip takeCoin) (noneTaken payment) coins) >= 0
 
 -- | The coins a search has taken so far, with the sums that its decisions
@@ -230,9 +230,9 @@ covered payment coins = surplus payment (foldl' (flip takeCoin) (noneTaken payme
 -- search costs the same whatever the number of coins before it. Counted
 -- again from the coins at each of the 100000 steps of 'exactMatch', a
 -- payment of 200 coins among 1000 took 25 seconds to select.
-data Taken = Taken
+data Taken n = Taken
   { -- | The coins, the last taken first
-    coins :: ![Store.Unspent],
+    coins :: ![Store.Unspent n],
     -- | Their value
     total :: !Integer,
     -- | The payment without change that spends them, for its size
@@ -240,15 +240,15 @@ data Taken = Taken
   }
 
 -- | No coin yet, for the payment
-noneTaken :: Payment -> Taken
+noneTaken :: Payment -> Taken n
 noneTaken payment = Taken [] 0 (foldMap outputTally payment.outputKinds)
 
 -- | The coins taken, and one more
-takeCoin :: Store.Unspent -> Taken -> Taken
+takeCoin :: Store.Unspent n -> Taken n -> Taken n
 takeCoin coin taken =
   Taken
     { coins = coin : taken.coins,
-      total = taken.total + fromIntegral coin.value,
+      total = taken.total + fromIntegral coin.value.get,
       tally = taken.tally <> inputTally (coinInput coin)
     }
 
@@ -256,29 +256,29 @@ takeCoin coin taken =
 -- the amount and, when the sender pays it, the fee of the whole
 -- transaction that spends them. Negative while they do not cover the
 -- payment.
-surplus :: Payment -> Taken -> Integer
+surplus :: Payment -> Taken n -> Integer
 surplus payment taken = case payment.payer of
   SenderPays -> taken.total - fromIntegral payment.amount - fromIntegral (payment.rates.feeRate * tallySize taken.tally)
   RecipientsPay -> taken.total - fromIntegral payment.amount
 
 -- | What a coin brings towards the target: its effective value when the
 -- sender pays for its input, its full value when the recipients do
-covers :: Payment -> Store.Unspent -> Integer
+covers :: Payment -> Store.Unspent n -> Integer
 covers payment coin = case payment.payer of
   SenderPays -> effectiveValue payment.rates coin
-  RecipientsPay -> fromIntegral coin.value
+  RecipientsPay -> fromIntegral coin.value.get
 
 -- | What a coin is worth once its input, of its own kind, is paid for.
 -- Negative for a coin smaller than the fee of spending it.
-effectiveValue :: FeeRates -> Store.Unspent -> Integer
-effectiveValue rates coin = fromIntegral coin.value - fromIntegral (rates.feeRate * inputVirtualSize (coinInput coin))
+effectiveValue :: FeeRates -> Store.Unspent n -> Integer
+effectiveValue rates coin = fromIntegral coin.value.get - fromIntegral (rates.feeRate * inputVirtualSize (coinInput coin))
 
 -- | How the value of coins covering the target is split between the
 -- recipients, the change and the fee
-selectionOf :: Payment -> [Store.Unspent] -> Selection
+selectionOf :: Payment -> [Store.Unspent n] -> Selection n
 selectionOf payment coins = Selection {selected = coins, paid, changeAmount, feeAmount}
   where
-    total = sum $ (.value) <$> coins
+    total = sum $ (.value.get) <$> coins
     -- What the coins hold beyond the amount and, when the sender pays, the
     -- fee of the transaction with a change output: as an Integer, it may be
     -- negative
@@ -300,7 +300,7 @@ selectionOf payment coins = Selection {selected = coins, paid, changeAmount, fee
 {- Searches -}
 
 -- | The coins, in order, until they cover the payment ('surplus')
-greedy :: Payment -> [Store.Unspent] -> Maybe [Store.Unspent]
+greedy :: Payment -> [Store.Unspent n] -> Maybe [Store.Unspent n]
 greedy payment = go (noneTaken payment)
   where
     go taken rest
@@ -313,7 +313,7 @@ greedy payment = go (noneTaken payment)
 -- change output would cost (creating it now, spending it later), so that no
 -- change is needed: a depth-first search over the coins, largest first,
 -- bounded to 100000 steps like Bitcoin Core's branch and bound
-exactMatch :: Payment -> [Store.Unspent] -> Maybe [Store.Unspent]
+exactMatch :: Payment -> [Store.Unspent n] -> Maybe [Store.Unspent n]
 exactMatch payment coins =
   snd $ search (100000 :: Int) (noneTaken payment) 0 (zip sorted fromEachOn)
   where
@@ -351,7 +351,7 @@ changeCost payment =
 -- (creating it now, spending it later) or, without change, the excess paid
 -- as fee beyond the fee of the transaction. Lower is better; it can be
 -- negative when consolidating is cheap.
-waste :: Payment -> Selection -> Integer
+waste :: Payment -> Selection n -> Integer
 waste payment selection = inputs + changeOrExcess
   where
     rates = payment.rates

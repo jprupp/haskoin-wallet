@@ -6,7 +6,7 @@
 -- are tested with the descriptors, in "Haskoin.Wallet.Keys.DescriptorSpec".
 module Haskoin.Wallet.WalletFile.Bip329Spec (spec) where
 
-import qualified Data.Aeson as Json
+import qualified Data.Bytewise.Json as Json
 import Data.Either (isLeft)
 import Data.List (isInfixOf)
 import qualified Data.Text.IO as Text

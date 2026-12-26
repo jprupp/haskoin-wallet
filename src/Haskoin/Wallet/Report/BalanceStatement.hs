@@ -1,3 +1,4 @@
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -180,16 +181,18 @@ import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (LocalTime (..), ZonedTime (..))
+import Data.Type.Equality ((:~:) (..))
 import Haskoin
 import Haskoin.Wallet.Amounts (showCoins)
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), WalletNaming (..), portfolioRefName)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Export.AddressSelection (AddressSelection (..), keepsAddress)
 import Haskoin.Wallet.Keys (PoolPath (..), poolPathText)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), sameNetwork)
 import Haskoin.Wallet.Report.Layout
 import Haskoin.Wallet.Report.Price (priceText, valueAt, valueText)
 import Haskoin.Wallet.Report.Statement
-import Haskoin.Wallet.Util (ZoneAt, addrToTextE)
+import Haskoin.Wallet.Util (ZoneAt)
 import Numeric.Natural (Natural)
 
 {- The statement -}
@@ -222,7 +225,7 @@ data Statement = Statement
 
 -- | What the portfolios hold on a network at the date of the statement
 data AssetHoldings = AssetHoldings
-  { assetNetwork :: !Network,
+  { assetNetwork :: !AnyNetwork,
     -- | The block the last sync reached. Nothing for a network that was
     -- never synced.
     assetSynced :: !(Maybe BlockNamed),
@@ -285,11 +288,11 @@ assetFunded = sum . map (length . holdingsAddresses) . assetPortfolios
 -- that day or before ('refuseStale'), and any statement is refused when
 -- the history spends more from an address than it received, which a
 -- sound history never does.
-balanceStatement :: StatementScope -> ZoneAt -> StatementDate -> [(Network, Maybe SyncedTo)] -> [PortfolioHistory] -> Either String Statement
+balanceStatement :: StatementScope -> ZoneAt -> StatementDate -> [(AnyNetwork, Maybe SyncedTo)] -> [PortfolioHistory] -> Either String Statement
 balanceStatement asked zoneAt date networks histories = do
   mapM_ (uncurry (refuseStale zoneAt date)) networks
-  assets <- forM networks $ \(net, synced) -> do
-    let onNetwork shown = [(history, transactions) | history <- shown, (poolNet, transactions) <- historyPools history, poolNet == net]
+  assets <- forM networks $ \(AnyNetwork net, synced) -> do
+    let onNetwork shown = [(history, transactions) | history <- shown, On poolNet (PoolHistory transactions) <- historyPools history, Just Refl <- [sameNetwork poolNet net]]
         everyTransaction = concatMap (map listedTxInfo . snd) (onNetwork histories)
         lastBlock = lastBlockCounted zoneAt date everyTransaction
         pools = onNetwork covered
@@ -298,7 +301,7 @@ balanceStatement asked zoneAt date networks histories = do
         <$> addressHoldings net (historyRef history) (countedSummaries lastBlock transactions)
     return
       AssetHoldings
-        { assetNetwork = net,
+        { assetNetwork = AnyNetwork net,
           assetSynced = syncedBlock zoneAt <$> synced,
           assetLastBlock = countedBlock zoneAt synced everyTransaction <$> lastBlock,
           assetUnconfirmed = case date of
@@ -324,7 +327,7 @@ balanceStatement asked zoneAt date networks histories = do
 
 -- | The summaries of the transactions of a pool that a statement counts:
 -- the live confirmed ones up to the last block counted
-countedSummaries :: Maybe BlockHeight -> [ListedTx] -> [TxSummary]
+countedSummaries :: Maybe BlockHeight -> [ListedTx n] -> [TxSummary n]
 countedSummaries lastBlock transactions =
   [ txInfoSummary info
   | info <- listedTxInfo <$> transactions,
@@ -337,10 +340,10 @@ countedSummaries lastBlock transactions =
 -- less what they spent from it. The addresses come in the order
 -- addresses lists them: the BIP44 ones first, the receiving ones before
 -- the change ones, by index.
-addressHoldings :: Network -> PortfolioRef -> [TxSummary] -> Either String [AddressHolding]
+addressHoldings :: (HwNetwork n) => Network n -> PortfolioRef -> [TxSummary n] -> Either String [AddressHolding]
 addressHoldings net ref summaries = do
   holdings <- forM (Map.toList balances) $ \(addr, balance) -> do
-    text <- addrToTextE net addr
+    let text = addrToText addr
     unless (balance >= 0) . Left $
       "The transactions of "
         <> cs (portfolioRefName WithWallets ref)
@@ -400,7 +403,7 @@ valued valuation statement = do
 
 -- | The last blocks a statement counts whose hash it does not know yet,
 -- each with its network: what the command asks the server
-lastBlocksUnnamed :: Statement -> [(Network, BlockHeight)]
+lastBlocksUnnamed :: Statement -> [(AnyNetwork, BlockHeight)]
 lastBlocksUnnamed statement =
   [ (assetNetwork asset, blockNamedHeight block)
   | asset <- statementAssets statement,
@@ -411,7 +414,7 @@ lastBlocksUnnamed statement =
 -- | The statement with the hashes given for the last blocks it counts,
 -- each for a network and a height. A block whose hash the statement
 -- already knows keeps it, and one no hash is given for stays without.
-namingLastBlocks :: [(Network, BlockHeight, BlockHash)] -> Statement -> Statement
+namingLastBlocks :: [(AnyNetwork, BlockHeight, BlockHash)] -> Statement -> Statement
 namingLastBlocks hashes statement = statement {statementAssets = named <$> statementAssets statement}
   where
     named asset = asset {assetLastBlock = withBlockHash hashes (assetNetwork asset) <$> assetLastBlock asset}

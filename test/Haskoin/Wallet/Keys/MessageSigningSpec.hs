@@ -1,18 +1,22 @@
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 
 module Haskoin.Wallet.Keys.MessageSigningSpec where
 
 import Control.Monad (forM_, unless)
-import Data.Aeson (FromJSON (..), withObject, (.!=), (.:), (.:?))
 import Data.Bits (xor)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Base64 as B64
+import Data.Bytewise.Json (FromJSON (..), withObject, (.!=), (.:), (.:?))
 import Data.Char (isAscii)
 import Data.List (sort)
 import qualified Data.List.NonEmpty as NonEmpty
-import qualified Data.Serialize as S
+import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (encodeUtf8)
@@ -21,6 +25,7 @@ import Haskoin
 import Haskoin.Util.Arbitrary (arbitraryPrivateKey)
 import Haskoin.Wallet.Arbitrary (arbitraryText)
 import Haskoin.Wallet.Keys.MessageSigning
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork)
 import Haskoin.Wallet.TestUtils
 import Test.Hspec
 import Test.Hspec.QuickCheck (prop)
@@ -94,7 +99,7 @@ data Expect
 
 data Vector = Vector
   { vecName :: !Text,
-    vecNetwork :: !Network,
+    vecNetwork :: !AnyNetwork,
     vecKey :: !KeySpec,
     vecAddress :: !Text,
     vecMessage :: !Text,
@@ -133,7 +138,7 @@ instance FromJSON Vector where
 -- | A key and an address that signMessage must refuse to sign for
 data Rejected = Rejected
   { rejName :: !Text,
-    rejNetwork :: !Network,
+    rejNetwork :: !AnyNetwork,
     rejKey :: !KeySpec,
     rejAddress :: !Text
   }
@@ -157,7 +162,7 @@ data Verdict = Valid | Invalid | Refused
 -- a verifier recovers it from the signature.
 data Verification = Verification
   { verName :: !Text,
-    verNetwork :: !Network,
+    verNetwork :: !AnyNetwork,
     verAddress :: !Text,
     verMessage :: !Text,
     verUtf8Hex :: !(Maybe Text),
@@ -206,27 +211,27 @@ hashVectorProblems v =
       <> check
         "message hash"
         v.hashExpected
-        (encodeHex $ S.encode $ signedMessageHash v.hashMessage)
+        (encodeHex $ encodeSerial $ signedMessageHash v.hashMessage)
 
 -- | A signing vector: hw must sign as the vector expects, from the address
 -- of the vector, which must be the P2PKH or the P2WPKH address of the key,
 -- the two kinds hw signs from; and the signature of the vector must
 -- verify for hw's message bytes, unless it signs others
 vectorProblems :: Vector -> Problems
-vectorProblems v =
+vectorProblems v@Vector {vecNetwork = AnyNetwork net} =
   named v.vecName $ reportSetupError $ do
-    key <- prefixError "key" $ vectorKey v.vecNetwork v.vecKey
+    key <- prefixError "key" $ vectorKey net v.vecKey
     let public = wrapPubKey True (derivePubKey key)
-        ownAddresses = pubKeyAddr public : maybe [] (: []) (pubKeyWitnessAddr public)
-    addr <- maybeToEither "the address of the vector does not read on its network" (textToAddr v.vecNetwork v.vecAddress)
+        ownAddresses = signingAddresses net public
+    addr <- maybeToEither "the address of the vector does not read on its network" (textToAddr v.vecAddress)
     let h = signedMessageHash v.vecMessage
         own = encodeSignature <$> signMessage addr key v.vecMessage
-        verified signature = verifyMessage v.vecNetwork addr signature v.vecMessage
+        verified signature = verifyMessage net addr signature v.vecMessage
         ownVerified = (verified =<< own) == Right True
     return $
       require "the address is the P2PKH or the P2WPKH address of the key" (addr `elem` ownAddresses)
         <> utf8Problems v.vecMessage v.vecUtf8Hex
-        <> maybe [] (\hash -> check "message hash" hash (encodeHex $ S.encode h)) v.vecHash
+        <> maybe [] (\hash -> check "message hash" hash (encodeHex $ encodeSerial h)) v.vecHash
         <> case v.vecExpect of
           ExpectMatch ->
             check "signature (base64)" (Right v.vecSignature) own
@@ -240,6 +245,12 @@ vectorProblems v =
               <> require "hw produces a signature that verifies" ownVerified
         <> check "warnings" (sort v.vecWarnings) (warningKinds v.vecMessage)
 
+-- | The addresses of a key that hw signs messages from, on a network:
+-- P2PKH, and P2WPKH where the network has SegWit
+signingAddresses :: forall n. (HwNetwork n) => Network n -> PublicKey -> [Address n]
+signingAddresses _ public =
+  pubKeyAddr public : onChain (Proxy @n) (maybe [] (\key -> [pubKeyWitnessAddr key]) (toCompressed public)) []
+
 -- | Problems with the UTF-8 bytes of a message. A message that is not plain
 -- ASCII must give its expected bytes in a messageUtf8Hex field: Unicode text
 -- can be changed invisibly, for example by an editor normalizing it, and the
@@ -251,20 +262,20 @@ utf8Problems message (Just bytes) =
   check "UTF-8 bytes of the message" bytes (encodeHex $ encodeUtf8 message)
 
 rejectedProblems :: Rejected -> Problems
-rejectedProblems v =
+rejectedProblems v@Rejected {rejNetwork = AnyNetwork net} =
   named v.rejName $ reportSetupError $ do
-    key <- prefixError "key" $ vectorKey v.rejNetwork v.rejKey
-    addr <- maybeToEither "invalid address" $ textToAddr v.rejNetwork v.rejAddress
+    key <- prefixError "key" $ vectorKey net v.rejKey
+    addr <- maybeToEither "invalid address" $ addressOn net v.rejAddress
     return $
       require "signMessage refuses to sign for this address" $
         signMessage addr key "Rejected address" == Left "The address does not match the signing key"
 
 -- | A verification vector: verifyMessage must give the verdict expected
 verificationProblems :: Verification -> Problems
-verificationProblems v =
+verificationProblems v@Verification {verNetwork = AnyNetwork net} =
   named v.verName $ reportSetupError $ do
-    addr <- maybeToEither "invalid address" $ textToAddr v.verNetwork v.verAddress
-    let verdict = case verifyMessage v.verNetwork addr v.verSignature v.verMessage of
+    addr <- maybeToEither "invalid address" $ textToAddr v.verAddress
+    let verdict = case verifyMessage net addr v.verSignature v.verMessage of
           Right True -> Valid
           Right False -> Invalid
           Left _ -> Refused
@@ -384,14 +395,14 @@ verifySpec =
     -- signature, so it is no address of the key there, nor of any key:
     -- the check is refused, as for an address of a script on Bitcoin
     it "refuses the P2SH-P2WPKH script of its key on Bitcoin Cash, which has no SegWit" $
-      fmap (\addr -> verifyMessage bch addr helloSignature "hello") (textToAddr bch "bitcoincash:pz22hddjhv6wkx0pcdtsnyprq7txj8gv4cldpskuv0")
+      fmap (\addr -> verifyMessage bch addr helloSignature "hello") (textToAddr "bitcoincash:pz22hddjhv6wkx0pcdtsnyprq7txj8gv4cldpskuv0")
         `shouldBe` Just (Left "The address is not a P2PKH address: Bitcoin Cash has no SegWit, so a message can only be signed from a P2PKH address there")
 
     -- 3FF7dY9XAGQRzjgt7WBXxJz6scmFaFec3C is the same script in the legacy
     -- form, which Bitcoin Cash reads too
     it "refuses the legacy text of that script read on Bitcoin Cash" $
-      verifyMessage bch (testAddress "3FF7dY9XAGQRzjgt7WBXxJz6scmFaFec3C") helloSignature "hello"
-        `shouldBe` Left "The address is not a P2PKH address: Bitcoin Cash has no SegWit, so a message can only be signed from a P2PKH address there"
+      fmap (\addr -> verifyMessage bch addr helloSignature "hello") (textToAddr "3FF7dY9XAGQRzjgt7WBXxJz6scmFaFec3C")
+        `shouldBe` Just (Left "The address is not a P2PKH address: Bitcoin Cash has no SegWit, so a message can only be signed from a P2PKH address there")
 
     it "refuses an address that is not of one key" $
       -- The Taproot example of BIP 350
@@ -727,7 +738,7 @@ propertiesSpec =
 
 -- | The compressed address of the key and its signature of the message in
 -- base64, as signmsg gives them
-signedBy :: SecKey -> Text -> (Address, Text)
+signedBy :: SecKey -> Text -> (Address 'Btc, Text)
 signedBy key message = (addr, either error encodeSignature (signMessage addr key message))
   where
     addr = pubKeyAddr (wrapPubKey True (derivePubKey key))

@@ -17,6 +17,7 @@ import Haskoin
 import Haskoin.Wallet.Cli.Prompt
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.PendingTx
+import Haskoin.Wallet.Network (On (..))
 import Haskoin.Wallet.ShortId
 
 -- | Run a command that may lock coins, then tell the user of each
@@ -42,10 +43,10 @@ tellingStopped command = do
   before <- stopped
   result <- command
   after <- stoppedPendingTxs
-  liftIO $ mapM_ (tell terminal . uncurry stoppedNotice) [new | new@(held, _) <- after, held.pendingTxKey `notElem` before]
+  liftIO $ mapM_ (tell terminal) [stoppedNotice held outpoint | (On _ held, outpoint) <- after, held.pendingTxKey `notElem` before]
   return result
   where
-    stopped = map ((.pendingTxKey) . fst) <$> stoppedPendingTxs
+    stopped = map (\(On _ held, _) -> held.pendingTxKey) <$> stoppedPendingTxs
 
 -- | What a command that locks a coin says of a pending transaction that
 -- spends it: the transaction, by the short id pendingtxs shows, the
@@ -53,7 +54,7 @@ tellingStopped command = do
 -- that waits to be signed or sent is stopped, and deletetx deletes it.
 -- One that was sent is on its way, and no lock of the wallet stops the
 -- network.
-stoppedNotice :: PendingTx -> OutPoint -> String
+stoppedNotice :: PendingTx n -> OutPoint -> String
 stoppedNotice held outpoint =
   ("The pending transaction " <> short <> " spends the coin " <> shortCoinText outpoint <> ", which is locked now. ")
     <> if held.pendingTxOnline

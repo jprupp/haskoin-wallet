@@ -30,6 +30,7 @@ import Haskoin.Wallet.Cli.PrettyPrinter.Portfolio (describedBy, portfolioLine, w
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Keys (foreignKindDescription)
+import Haskoin.Wallet.Network (AnyNetwork)
 import Haskoin.Wallet.ShortId (shortCoinText, shortHashText)
 import Haskoin.Wallet.Sync
 import Numeric.Natural (Natural)
@@ -216,7 +217,7 @@ syncNewsDocs unit result = locksMoved <> withTokens <> sentAgain <> notPublished
 -- | The networks without a server, in one line, then the command that
 -- sets one, on a line of its own to copy: no failure, since the user gave
 -- these networks no server
-noServerDoc :: [Network] -> Doc Style
+noServerDoc :: [AnyNetwork] -> Doc Style
 noServerDoc nets =
   vcat
     [ proseIn Muted ("No server set for: " <> intercalate ", " ((.name) <$> nets) <> ". To set one:"),
@@ -231,7 +232,7 @@ noServerDoc nets =
 -- A failure is wrapped as an error is ('wrappedAfter'), after the network
 -- and the word: its sentences break between words, and a command to copy
 -- that it gives on a line of its own stays whole.
-failedNetworksDoc :: String -> [(Network, Text)] -> Doc Style
+failedNetworksDoc :: String -> [(AnyNetwork, Text)] -> Doc Style
 failedNetworksDoc notDone nets =
   vcat [wrappedAfter (text net.name <> "  " <> styled Failure (notDone <> ":")) (net.name <> "  " <> notDone <> ":") failure | (net, failure) <- nets]
 
@@ -241,7 +242,7 @@ failedNetworksDoc notDone nets =
 -- the funds. The network comes first, as on the line of an account. The
 -- path alone does not tell it, since m\/44'\/0' is searched on Bitcoin Cash
 -- too.
-foreignFundsDoc :: UnitChoice -> [(Network, ForeignFunds)] -> Doc Style
+foreignFundsDoc :: UnitChoice -> [(AnyNetwork, ForeignFunds)] -> Doc Style
 foreignFundsDoc choice elsewhere =
   vcat $
     prose "The seed was paid at paths hw cannot spend from:"

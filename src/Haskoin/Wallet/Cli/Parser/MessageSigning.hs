@@ -13,12 +13,12 @@ where
 
 import Control.Applicative (Alternative (..), optional)
 import Data.Text (Text)
-import Haskoin
 import Haskoin.Wallet.Cli.Command (Command (..), MessageSource (..), SignMsg (..), SignedMessageSource (..), VerifyMsg (..))
 import Haskoin.Wallet.Cli.Completion (walletAddresses)
 import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Options (everyNetwork, fileCompletion, networkOptionSaying, networkOptionWith)
 import Haskoin.Wallet.Database.Address (AddressNamed, readAddressNamed)
+import Haskoin.Wallet.Network (AnyNetwork)
 import Text.RawString.QQ (r)
 
 {- signmsg -}
@@ -93,7 +93,7 @@ signAddressArg =
 
 -- | The network of signmsg: that of an address the wallet has on several,
 -- or that of the account of a path, which the path does not say
-signNetworkOption :: Args (Maybe Network)
+signNetworkOption :: Args (Maybe AnyNetwork)
 signNetworkOption =
   networkOptionWith "With an address: the network to find the address on, when the wallet has it on several networks. Without it, the only network that has the address, or else the default network. With a path: the network of the account of the path. Without it, the default-network of the configuration file, or btc."
 
@@ -212,7 +212,7 @@ a --message-file and for the block of a --signed-message-file.
 -- address there. It may be a hidden network, unlike the --network of the
 -- other commands ('Haskoin.Wallet.Cli.Command.networkNamedBy'), so its
 -- help does not say that it is one of the networks hw shows.
-verifyNetworkOption :: Args (Maybe Network)
+verifyNetworkOption :: Args (Maybe AnyNetwork)
 verifyNetworkOption =
   networkOptionSaying ("Read the address as an address of this network only: " <> everyNetwork <> ". It may be a network hw hides. Without it, hw takes the address on any network where it is valid. The answer is the same on each network.")
 

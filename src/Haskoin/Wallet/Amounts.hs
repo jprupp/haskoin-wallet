@@ -57,7 +57,7 @@ import Data.Maybe (isJust)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word64)
-import Haskoin (Network (..))
+import Haskoin.Wallet.Network (NetworkRecord)
 import Numeric.Natural (Natural)
 
 -- | A unit of amounts, as the user names it and as hw shows it after an
@@ -98,7 +98,7 @@ maxMoney = 21000000 * oneUnit UnitBitcoin
 -- | The unit of the whole coin of a network: bch on a network of Bitcoin
 -- Cash, a test network too, and btc on the others. The networks of
 -- Bitcoin Cash are those with a prefix for CashAddr.
-coinUnit :: Network -> AmountUnit
+coinUnit :: (NetworkRecord net) => net -> AmountUnit
 coinUnit net
   | isJust net.cashAddrPrefix = UnitBitcoinCash
   | otherwise = UnitBitcoin
@@ -109,7 +109,7 @@ isCoin unit = unit `elem` [UnitBitcoin, UnitBitcoinCash]
 
 -- | Whether a unit is the whole coin of other networks than this one: btc
 -- on a network of Bitcoin Cash, or bch on a network of Bitcoin
-coinOfAnotherChain :: Network -> AmountUnit -> Bool
+coinOfAnotherChain :: (NetworkRecord net) => net -> AmountUnit -> Bool
 coinOfAnotherChain net unit = isCoin unit && unit /= coinUnit net
 
 -- | The chain a whole coin is the unit of, as a refusal names it
@@ -119,7 +119,7 @@ chainOf _ = "Bitcoin"
 
 -- | The names of the units of a network, as a refusal lists those to give
 -- in place of another: "btc, bit or sat"
-unitsToGive :: Network -> String
+unitsToGive :: (NetworkRecord net) => net -> String
 unitsToGive net = Text.unpack (unitName (coinUnit net)) <> ", bit or sat"
 
 -- | A unit as typed after an amount, with --unit or in the configuration
@@ -174,7 +174,7 @@ chosenUnit (DefaultUnit unit) = unit
 -- whole coin under the name of the network, whichever of btc and bch the
 -- choice names, or the bit or the satoshi. A listing may hold several
 -- networks, and each of its amounts takes the unit of its own network.
-unitOn :: Network -> UnitChoice -> AmountUnit
+unitOn :: (NetworkRecord net) => net -> UnitChoice -> AmountUnit
 unitOn net choice
   | isCoin (chosenUnit choice) = coinUnit net
   | otherwise = chosenUnit choice
@@ -186,7 +186,7 @@ unitOn net choice
 -- counts in a coin the payment does not move. The unit of the
 -- configuration is not held against the network: it is one for every
 -- network ('unitOn').
-paymentUnit :: Network -> UnitChoice -> Either String AmountUnit
+paymentUnit :: (NetworkRecord net) => net -> UnitChoice -> Either String AmountUnit
 paymentUnit net choice = case choice of
   AskedUnit unit
     | coinOfAnotherChain net unit ->
@@ -233,7 +233,7 @@ showCoins = showAmount UnitBitcoin
 -- amount is at most the 21 million coins there will ever be: more would
 -- wrap around in the 64 bits of an output. No separator is read, since
 -- one typed for a point makes another amount.
-readAmount :: Network -> AmountUnit -> Text -> Either String Word64
+readAmount :: (NetworkRecord net) => net -> AmountUnit -> Text -> Either String Word64
 readAmount net defaultUnit typed = do
   unit <- case Text.strip suffix of
     "" -> Right defaultUnit

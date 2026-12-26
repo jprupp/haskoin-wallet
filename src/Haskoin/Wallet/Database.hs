@@ -111,7 +111,6 @@ module Haskoin.Wallet.Database
 where
 
 import Conduit (MonadUnliftIO, ResourceT, runResourceT)
-import Control.Lens ((&), (.~))
 import Control.Monad
 import Control.Monad.Except (ExceptT (..), runExceptT, throwError)
 import Control.Monad.IO.Class (MonadIO (liftIO))
@@ -120,8 +119,9 @@ import Control.Monad.Reader (ReaderT, runReaderT)
 import Control.Monad.Trans (lift)
 import qualified Data.ByteString as BS
 import Data.Either (isLeft)
+import Data.Function ((&))
+import Data.Functor.Identity (Identity (..))
 import Data.List (isInfixOf, isPrefixOf)
-import qualified Data.Serialize as S
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -176,6 +176,14 @@ runDBWith timeout dbFile action =
     connection =
       mkSqliteConnectionInfo (cs dbFile)
         & extraPragmas .~ ["PRAGMA busy_timeout = " <> cs (show timeout) <> ";"]
+
+-- | Set a field of the settings of a connection, through the lens that
+-- persistent-sqlite gives for it: @settings & field .~ value@. It is all
+-- that hw needs of a lens library, so hw depends on none.
+(.~) :: ((a -> Identity a) -> s -> Identity s) -> a -> s -> s
+field .~ value = runIdentity . field (const (Identity value))
+
+infixr 4 .~
 
 -- | The connection with its transactions taking the write lock as they
 -- begin rather than at their first write: SQLite's BEGIN IMMEDIATE
@@ -295,14 +303,14 @@ otherColumns _ = Nothing
 -- A pool is the pair of its portfolio and its network. It has no row of
 -- its own: the accounts of the portfolio on the network are its members,
 -- and the rows it owns name the pair.
-data Pool = Pool
+data Pool n = Pool
   { poolPortfolio :: !DBPortfolioId,
-    poolNetwork :: !Network
+    poolNetwork :: !(Network n)
   }
   deriving (Eq, Show)
 
 -- | The name of the network of a pool, as its rows store it
-poolNetworkName :: Pool -> Text
+poolNetworkName :: Pool n -> Text
 poolNetworkName pool = cs pool.poolNetwork.name
 
 {- Reading without changing anything -}
@@ -574,21 +582,21 @@ createIndexes = forM_ tableIndexes $ \index -> rawExecute index []
 -- | A transaction hash as the keys store it: the 32 bytes of its usual
 -- hexadecimal form, so that a database tool shows the id as hw prints it
 hashBytes :: TxHash -> KeyBytes
-hashBytes = KeyBytes . BS.reverse . S.encode
+hashBytes = KeyBytes . BS.reverse . encodeSerial
 
 -- | The transaction hash of a key
 bytesToHash :: KeyBytes -> Either String TxHash
-bytesToHash = S.decode . BS.reverse . keyBytes
+bytesToHash = decodeSerial . BS.reverse . keyBytes
 
 -- | An outpoint as the keys store it: its 36 serialized bytes, the hash in
 -- its internal order then the index, so that the coins of one transaction
 -- are a range of keys
 outpointBytes :: OutPoint -> KeyBytes
-outpointBytes = KeyBytes . S.encode
+outpointBytes = KeyBytes . encodeSerial
 
 -- | The outpoint of a key
 bytesToOutpoint :: KeyBytes -> Either String OutPoint
-bytesToOutpoint = S.decode . keyBytes
+bytesToOutpoint = decodeSerial . keyBytes
 
 {- Query helpers -}
 

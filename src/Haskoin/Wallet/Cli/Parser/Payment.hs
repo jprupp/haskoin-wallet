@@ -31,6 +31,7 @@ import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Options (coinOptionFields, coinReader, dustCoinsOption, feeOption, networkMaybeOption, networkOptionWith, outputFileMaybeOption, readKind, recipientsPayOption, repeatAddressOption, tagOption, tagReader, txLabelOption, underFee, yesOption)
 import Haskoin.Wallet.Database.Address (AddressNamed, readAddressNamed)
 import Haskoin.Wallet.Keys (AccountKind (..), kindNames)
+import Haskoin.Wallet.Network (AnyNetwork)
 import Haskoin.Wallet.ShortId (CoinRef (..))
 import Haskoin.Wallet.Tags (Tag)
 import Haskoin.Wallet.Tx.CoinSelection (CoinSelection (..), FeePayer (..))
@@ -285,7 +286,7 @@ underChange = optionGroup "Change"
 
 -- | The network of a payment, which the coins chosen tell when they are
 -- given
-paymentNetworkOption :: Args (Maybe Network)
+paymentNetworkOption :: Args (Maybe AnyNetwork)
 paymentNetworkOption =
   networkOptionWith "The payment spends the coins of the active portfolio on this network. Without it, the network is that of the coins and addresses that --coin and --spend-from name, or else the default-network of the configuration file, or btc. With --coin or --spend-from, you need it only to tell apart the test networks, which share their keys."
 

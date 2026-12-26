@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -11,7 +12,7 @@ module Haskoin.Wallet.Workflow.PaymentSpec (spec) where
 
 import Control.Monad (forM_, void)
 import Control.Monad.IO.Class (liftIO)
-import qualified Data.Aeson as Json
+import qualified Data.Bytewise.Json as Json
 import Data.IORef (modifyIORef, newIORef, readIORef, writeIORef)
 import Data.List (isSuffixOf, sort)
 import qualified Data.Map.Strict as Map
@@ -19,13 +20,14 @@ import Data.Maybe (isJust)
 import qualified Data.Text as Text
 import Data.Text.Encoding (encodeUtf8)
 import qualified Database.Persist as P
-import Haskoin
+import Haskoin hiding (network)
 import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Database (DBRawTx, DBTxInfo, EntityField (DBTxInfoBlob), runDBWith)
 import Haskoin.Wallet.Database.Coin (CoinLock (..), LeftReason (..))
-import Haskoin.Wallet.Database.Portfolio (Place (..), PortfolioRef (..))
+import Haskoin.Wallet.Database.Portfolio (Place (..), PortfolioRef (..), placedAt)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.HwTestUtils
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Store (PublishFailure (..), Store (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.FeeRates (FeeRates (..))
@@ -306,7 +308,7 @@ storeCheckSpec = do
 -- | A payment of 50000 satoshis from another wallet to the first
 -- receiving address of the bip44 account of portfolio1 of the test wallet
 -- on btc, 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo
-portfolio1Payment :: Tx
+portfolio1Payment :: Tx 'Btc
 portfolio1Payment = fundingTx 1 [(account1Addr, 50000)]
 
 receivingSpec :: Spec
@@ -316,8 +318,8 @@ receivingSpec = do
       withChain paidChain $ \home _ -> do
         newTestPortfolio home
         _ <- answer home ["receive"] []
-        (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
-        (spendableOn btc <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
 
     -- 50000 satoshis are 0.0005 bitcoins and 500 bits
     it "is shown by portfolios in bitcoins, or in the unit of --unit" $
@@ -351,13 +353,13 @@ receivingSpec = do
       withChain paidChain $ \home _ -> do
         synced home
         setUnit home "bit"
-        (spendableOn btc <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
 
     it "is answered in JSON with --json given before the command" $
       withChain paidChain $ \home _ -> do
         synced home
         run <- hw home ["--json", "portfolios"] []
-        (spendableOn btc <$> Json.eitherDecodeStrict (encodeUtf8 (runOut run))) `shouldBe` Right (Right [(mainPortfolioRef, 50000)])
+        (spendableOn (AnyNetwork btc) <$> Json.eitherDecodeStrict (encodeUtf8 (runOut run))) `shouldBe` Right (Right [(mainPortfolioRef, 50000)])
 
     it "is listed by txs, with its confirmations" $
       withChain paidChain $ \home _ -> do
@@ -374,9 +376,9 @@ receivingSpec = do
       withChain (Chain 800002 [(payment, Nothing)]) $ \home chain -> do
         synced home
         (coinsShown <$> hwJson home ["coins"] []) `shouldReturn` Right [(OutPoint (txHash payment) 0, 50000, 0, Nothing, False)]
-        (spendableOn btc <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(mainPortfolioRef, 0)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(mainPortfolioRef, 0)]
         modifyIORef chain mine
-        (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
         (coinsShown <$> hwJson home ["coins"] []) `shouldReturn` Right [(OutPoint (txHash payment) 0, 50000, 1, Nothing, True)]
 
   -- Only this wallet can replace the payment, which spends the coin of
@@ -389,7 +391,7 @@ receivingSpec = do
         nosig <- nosigOf =<< txOf =<< answer home ["preparetx", fixedTo account1Addr "0.0003", "--fee-rate", "10"] []
         _ <- answer home ["signtx", nosig] seedOnce
         _ <- answer home ["broadcast", nosig, "--yes"] []
-        (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(PortfolioRef 0 0, 17740), (PortfolioRef 0 1, 30000)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["sync"] []) `shouldReturn` Right [(PortfolioRef 0 0, 17740), (PortfolioRef 0 1, 30000)]
         switchTo home 0 1
         prepared <- txOf =<< answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] []
         spentFromWallet prepared `shouldBe` Map.fromList [(account1Addr, 30000)]
@@ -748,7 +750,7 @@ receivingSpec = do
       it "keeps the payment pending, and its coin held, until the user deletes it" $
         withChainNotPublishingAgain refusal paidChain $ \home chain -> do
           _ <- forgotten home chain
-          (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 0)]
+          (spendableOn (AnyNetwork btc) <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 0)]
 
       it "says how to delete the payment, to free its coin" $
         withChainNotPublishingAgain refusal paidChain $ \home chain -> do
@@ -772,7 +774,7 @@ receivingSpec = do
           txid <- forgotten home chain
           _ <- answer home ["sync"] []
           _ <- answer home ["deletetx", txid, "--yes"] []
-          (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
+          (spendableOn (AnyNetwork btc) <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
 
 -- | Drop every raw transaction from the database of a home, as a database
 -- that lost them
@@ -893,7 +895,7 @@ droppedSpec = do
     it "leaves the portfolio nothing to spend" $
       withChainNotPublishingAgain refusal paidChain $ \home chain -> do
         _ <- forgottenPayment home chain
-        (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 0)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 0)]
 
     -- Other nodes may still hold it: whoever has the payment can send it
     it "is deleted by deletetx after a question that says it was sent, and that it may still be confirmed" $
@@ -909,7 +911,7 @@ droppedSpec = do
         txid <- forgottenPayment home chain
         _ <- answer home ["sync"] []
         _ <- answer home ["deletetx", txid, "--yes"] []
-        (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
 
   -- portfolio0 pays 30000 to the first receiving address of portfolio1.
   -- The payment spends a coin of portfolio0 alone, so portfolio0 sends it
@@ -929,7 +931,7 @@ droppedSpec = do
         _ <- forgottenTransfer home chain
         listed <- hwJson home ["pendingtxs"] []
         case listed of
-          ResponsePendingTxs _ held -> [(place, pendingState info) | (place, info) <- held] `shouldBe` [(mainPlace, Just (True, True))]
+          ResponsePendingTxs _ held -> [(placedAt value, pendingState (placedInfo value)) | value <- held] `shouldBe` [(mainPlace, Just (True, True))]
           other -> expectationFailure ("Not the pending transactions: " <> show other)
 
     it "is dead in the history of the portfolio that was paid" $
@@ -1327,14 +1329,14 @@ highFeeSpec =
         (errorOf <$> hwJson home ["send", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "high", "--yes"] seedOnce)
           `shouldReturn` Right "The high rate recent blocks paid, 118 satoshis per virtual byte, is above 100, the most that --yes takes from the server. To pay it, give the number: --fee-rate 118"
         (txsOf <$> hwJson home ["pendingtxs"] []) `shouldReturn` Right []
-        (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
 
     it "makes sendall --fee-rate high --yes send nothing" $
       withChain feesChain $ \home _ -> do
         synced home
         (errorOf <$> hwJson home ["sendall", textOf (otherAddr 0), "--fee-rate", "high", "--yes"] seedOnce)
           `shouldReturn` Right "The high rate recent blocks paid, 118 satoshis per virtual byte, is above 100, the most that --yes takes from the server. To pay it, give the number: --fee-rate 118"
-        (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 50000)]
 
     -- The payment sent pays 10 satoshis a byte
     it "makes bumpfee --fee-rate high --yes replace nothing" $
@@ -1466,7 +1468,7 @@ coinControlSpec =
         _ <- answer home ["receive", "--network", "bch"] []
         _ <- answer home ["sync"] []
         prepared <- answer home ["preparetx", cashFixedTo (otherAddr 0) "0.0002", "--spend-from", "1EsbiWQZvECGZzzRFgH38ZsQTyx5TRAZXQ", "--fee-rate", "10"] []
-        placeOf prepared `shouldBe` Right (Place mainPortfolioRef bch)
+        placeOf prepared `shouldBe` Right (Place mainPortfolioRef (AnyNetwork bch))
         paidToOthers <$> txOf prepared `shouldReturn` Map.fromList [(otherAddr 0, 20000)]
 
     it "spends the coins chosen that can be spent, and lists the others with why" $
@@ -1591,7 +1593,7 @@ coinControlSpec =
         _ <- answer home ["receive", "--network", "bch"] []
         _ <- answer home ["sync"] []
         prepared <- answer home ["preparetx", cashFixedTo (otherAddr 0) "0.0002", "--spend-from", "bip44/0/0", "--fee-rate", "10"] []
-        placeOf prepared `shouldBe` Right (Place mainPortfolioRef bch)
+        placeOf prepared `shouldBe` Right (Place mainPortfolioRef (AnyNetwork bch))
 
     -- The portfolio has an address at bip44/0/0 on btc and on btctest
     it "pays on the default network when the portfolio has an address at the --spend-from path on several, the default one among them" $
@@ -1599,7 +1601,7 @@ coinControlSpec =
         synced home
         _ <- answer home ["receive", "--network", "btctest"] []
         prepared <- answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--spend-from", "bip44/0/0", "--fee-rate", "10"] []
-        placeOf prepared `shouldBe` Right (Place mainPortfolioRef btc)
+        placeOf prepared `shouldBe` Right (Place mainPortfolioRef (AnyNetwork btc))
 
     it "is refused a --spend-from path the portfolio has no address at on the network of the payment" $
       withChain paidChain $ \home _ -> do
@@ -1664,7 +1666,7 @@ bothTypesSpec =
         _ <- answer home ["signtx", nosig] seedOnce
         _ <- answer home ["broadcast", nosig, "--yes"] []
         modifyIORef chain mine
-        (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 17050)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 17050)]
 
     -- 10.5 + 68 + 34 + 31 = 143.5, so 144 virtual bytes, a fee of 1440, and
     -- 30000 - 20000 - 1440 = 8560 of change, bip84 as the coin
@@ -1701,7 +1703,7 @@ bothTypesSpec =
 
 -- | A coin of 50000 satoshis at the first receiving address of the bip84
 -- account of portfolio0 on btc, bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc
-segwitPayment :: Tx
+segwitPayment :: Tx 'Btc
 segwitPayment = fundingTx 11 [(segwitExternalAddr 0, 50000)]
 
 -- The rule of the specification: the type --change-type names; else the
@@ -2057,7 +2059,7 @@ bitcoinCashSpec =
       withChain (confirmedChain cashCoinTx) $ \home _ -> do
         cashSynced home
         prepared <- answer home ["preparetx", cashFixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10"] []
-        placeOf prepared `shouldBe` Right (Place mainPortfolioRef bch)
+        placeOf prepared `shouldBe` Right (Place mainPortfolioRef (AnyNetwork bch))
         paidToWallet <$> txOf prepared `shouldReturn` Map.fromList [(cashChangeAddr, 27740)]
 
     it "sends its change to a bip44 address, though the default-type of the configuration file is bip84" $
@@ -2102,7 +2104,7 @@ bitcoinCashSpec =
         _ <- answer home ["send", cashFixedTo (otherAddr 0) "0.0002", "--network", "bch", "--fee-rate", "10"] seedOnce
         _ <- answer home ["sync"] []
         modifyIORef chain withoutMempool
-        (spendableOn bch <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 0)]
+        (spendableOn (AnyNetwork bch) <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 0)]
 
     -- The example of the CashAddr specification, in its legacy form
     -- 1BpEi6…, which is a valid address of Bitcoin too, and does not say

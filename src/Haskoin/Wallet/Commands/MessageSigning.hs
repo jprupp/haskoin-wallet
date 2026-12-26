@@ -44,6 +44,7 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Keys (PoolPath (..), pathStep, poolPathText, readingNetworks)
 import Haskoin.Wallet.Keys.MessageSigning
+import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.Util
 import System.IO (hPutStrLn, stderr)
 
@@ -70,7 +71,7 @@ cmdSignMsg cfg opts =
   runDBResponse cfg $ do
     -- Before the mnemonic is asked, not after
     for_ opts.output checkFileToWrite
-    (portfolio, acc, path, addr) <- case opts.address of
+    (portfolio, acc, path, On net addr) <- case opts.address of
       NamedByAddress typed -> do
         unless (readsAsAddress typed) $ throwError (notToSignWith typed)
         -- Without a wallet, the refusal of an address it lacks would
@@ -78,18 +79,18 @@ cmdSignMsg cfg opts =
         _ <- requireActivePortfolio
         (portfolio, accId, row) <- addressByTextOr (notHeldToSign typed) cfg opts.network typed
         acc <- getAccountById accId
-        addr <- liftEither $ textToAddrE (accountNetwork acc) typed
-        return (portfolio, acc, addrPath row, addr)
+        AnyNetwork net <- return (accountNetwork acc)
+        addr <- liftEither $ textToAddrE net typed
+        return (portfolio, acc, addrPath row, On net addr)
       NamedByPath kind addrType index -> do
         portfolio <- requireActivePortfolio
         (_, acc) <- chooseAccount cfg portfolio opts.network (Just kind)
         derived <- derivedAddressAt acc addrType index
         return (portfolio, acc, addrDeriv addrType :/ pathStep index, derived)
-    let net = accountNetwork acc
-    -- The address as hw writes it everywhere, however it was typed: with
-    -- the prefix of Bitcoin Cash, which says its network, and a bech32
-    -- address in small letters. The block is what the user hands on.
-    signer <- liftEither $ addrToTextE net addr
+    let -- The address as hw writes it everywhere, however it was typed: with
+        -- the prefix of Bitcoin Cash, which says its network, and a bech32
+        -- address in small letters. The block is what the user hands on.
+        signer = addrToText addr
     -- Read, and warned about, before the mnemonic is asked, so that the
     -- user can stop. On stderr, to keep the armored block and the --json
     -- output clean.
@@ -224,9 +225,9 @@ data CheckedMessage = CheckedMessage
 
 -- | Check a signed message as read: the reading of its message that the
 -- key of its address signed ('signedReading'), or why hw cannot check it
-checkedMessage :: Maybe Network -> ((Text, Text, NonEmpty Text), Bool) -> Either String CheckedMessage
+checkedMessage :: Maybe AnyNetwork -> ((Text, Text, NonEmpty Text), Bool) -> Either String CheckedMessage
 checkedMessage netM ((address, signature, readings), textOutside) = do
-  (net, addr) <- signerAddress netM address
+  On net addr <- signerAddress netM address
   signed <- signedReading net addr signature readings
   return (CheckedMessage address signature readings signed textOutside)
 
@@ -286,8 +287,8 @@ signedMessageAsMessage _ _ = []
 -- network of the own wallet, and hide it again, to check the proof of
 -- somebody else. For the same reason the --network of verifymsg may name
 -- a hidden network ('Haskoin.Wallet.Cli.Command.networkNamedBy').
-signerAddress :: Maybe Network -> Text -> Either String (Network, Address)
-signerAddress (Just net) typed = (net,) <$> textToAddrE net typed
+signerAddress :: Maybe AnyNetwork -> Text -> Either String (On Address)
+signerAddress (Just (AnyNetwork net)) typed = On net <$> textToAddrE net typed
 signerAddress Nothing typed = case readingNetworks typed of
   reading : _ -> Right reading
   [] -> Left (notAnAddress typed "any network")

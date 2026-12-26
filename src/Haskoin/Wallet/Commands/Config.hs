@@ -28,7 +28,6 @@ import Control.Monad.IO.Class (liftIO)
 import Data.Maybe (catMaybes, listToMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
-import Haskoin
 import Haskoin.Wallet.Amounts (unitName)
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Listing
@@ -40,6 +39,7 @@ import Haskoin.Wallet.Config.View (viewName)
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Keys
+import Haskoin.Wallet.Network (AnyNetwork, portfolioNetworks)
 import qualified Toml
 
 -- | Write keys of the configuration file of the data directory, as the
@@ -132,7 +132,7 @@ settingChanges opts =
 
 -- | Refuse two --host for one network: the user cannot mean both
 -- servers, and the second would silently win.
-checkOneHostEach :: [(Network, a)] -> Either String ()
+checkOneHostEach :: [(AnyNetwork, a)] -> Either String ()
 checkOneHostEach hosts = case [net | (net, _) <- hosts, length (filter ((== net) . fst) hosts) > 1] of
   net : _ -> Left ("The network " <> net.name <> " is given to --host twice")
   [] -> Right ()
@@ -201,7 +201,7 @@ cmdShowConfig cfg opts =
 -- which is given. A command without --network works on the default
 -- network, and would otherwise work on a network hw shows nothing of.
 -- Each refusal gives the command that does what the user meant.
-checkDefaultStaysShown :: Config -> Maybe Network -> Config -> Either String ()
+checkDefaultStaysShown :: Config -> Maybe AnyNetwork -> Config -> Either String ()
 checkDefaultStaysShown before givenM after = case givenM of
   Just net
     | not (isShown after net) ->

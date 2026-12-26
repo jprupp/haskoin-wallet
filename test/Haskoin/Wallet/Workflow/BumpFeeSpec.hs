@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -14,12 +15,13 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Text as Text
 import Haskoin
 import qualified Haskoin.Store.Data as Store (Transaction (..))
-import Haskoin.Wallet.Cli.Response (Group (..), Response (..))
+import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Database.Address (CoinBalance (..))
 import Haskoin.Wallet.Database.Coin (CoinLock (..), LeftReason (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Keys (legacyPath)
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Store (PublishFailure (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), noLabel)
@@ -48,7 +50,7 @@ sentAllOfBothTypes home = do
   signAndSend home nosig
 
 -- | The ids of the transactions a replacement replaces, as typed
-replacesOf :: TxInfo -> [String]
+replacesOf :: TxInfo 'Btc -> [String]
 replacesOf info = case txInfoStatus info of
   Pending status -> Text.unpack . txHashToHex <$> pendingReplaces status
   OnChain _ -> []
@@ -57,22 +59,22 @@ replacesOf info = case txInfoStatus info of
 -- confirmations
 historyOf :: Response -> Either String [(String, Bool, Natural)]
 historyOf (ResponseTxs groups) =
-  Right [(Text.unpack (txHashToHex (chainTxid status)), chainDead status, chainConfirmations status) | g <- groups, ListedTx info _ <- groupRows g, OnChain status <- [txInfoStatus info]]
+  Right [(Text.unpack (txHashToHex (chainTxid status)), chainDead status, chainConfirmations status) | ListedTx info _ <- listedRows groups, OnChain status <- [txInfoStatus info]]
 historyOf other = Left (show other)
 
 -- | The pending transactions of a listing
-pendingInfosOf :: Response -> Either String [TxInfo]
-pendingInfosOf (ResponsePendingTxs _ held) = Right (snd <$> held)
+pendingInfosOf :: Response -> Either String [TxInfo 'Btc]
+pendingInfosOf (ResponsePendingTxs _ held) = Right (placedInfo <$> held)
 pendingInfosOf other = Left (show other)
 
 -- | Whether each pending transaction is in conflict
-conflictsOf :: [TxInfo] -> [Bool]
+conflictsOf :: [TxInfo 'Btc] -> [Bool]
 conflictsOf infos = [pendingConflicted status | info <- infos, Pending status <- [txInfoStatus info]]
 
 -- | The nosigHashes of the pending transactions, as typed
 pendingNosigsOf :: Response -> Either String [String]
 pendingNosigsOf (ResponsePendingTxs _ held) =
-  Right [Text.unpack (txHashToHex (pendingNosigHash status)) | (_, info) <- held, Pending status <- [txInfoStatus info]]
+  Right [Text.unpack (txHashToHex (pendingNosigHash status)) | Pending status <- txInfoStatus . placedInfo <$> held]
 pendingNosigsOf other = Left (show other)
 
 -- The payment of 20000 at 10 satoshis a byte pays 2260 for its 226 bytes,
@@ -244,7 +246,7 @@ bumpFeeSpec = do
         nosig <- nosigOf =<< txOf =<< answer home ["bumpfee", stuck, "--fee-rate", "20"] []
         replacement <- signAndSend home nosig
         modifyIORef chain mine
-        (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 25480)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 25480)]
         history <- hwJson home ["txs"] []
         (filter (\(tid, _, _) -> tid `elem` [stuck, replacement]) <$> historyOf history)
           `shouldSatisfy` either (const False) (\rows -> sort rows == sort [(stuck, True, 0), (replacement, False, 1)])
@@ -398,7 +400,7 @@ bumpFeeSpec = do
     -- enough: 226 × 11 = 2486 of fee, and 50000 - 20000 - 2486 = 27514 of
     -- change.
     it "takes the fee it paid from its coins, not the fee the store reports" $
-      withChainReporting (\tx -> tx {Store.fee = 9 * tx.fee}) paidChain $ \home _ -> do
+      withChainReporting (\tx -> tx {Store.fee = Satoshi (9 * tx.fee.get)}) paidChain $ \home _ -> do
         stuck <- sentPayment home
         bumped <- txOf =<< answer home ["bumpfee", stuck, "--fee-rate", "11"] []
         (paidToWallet bumped, feeOf bumped) `shouldBe` (Map.fromList [(internalAddr 0, 27514)], 2486)
@@ -548,7 +550,7 @@ bumpFeeSpec = do
         -- reports it: the outputs of a payment are shuffled
         changeOn chain = do
           [sent] <- inMempool <$> readIORef chain
-          index <- maybe (fail "The payment has no change") return $ findIndex ((== Right (internalAddr 0)) . scriptToAddressBS btc . (.script)) sent.outputs
+          index <- maybe (fail "The payment has no change") return $ findIndex ((== Right (internalAddr 0)) . scriptToAddressBS . (.script)) sent.outputs
           return (OutPoint (txHash sent) (fromIntegral index), coinArg sent index)
     it "is locked by the replacement, and cannot be spent" $
       withChain paidChain $ \home chain -> do
@@ -559,7 +561,7 @@ bumpFeeSpec = do
     it "counts for nothing in what the portfolio can spend" $
       withChain paidChain $ \home _ -> do
         _ <- replacedPending home
-        (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 0)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 0)]
 
     -- 27740 in all, none of it spendable, all of it locked by a pending
     -- transaction
@@ -707,7 +709,7 @@ bumpFeeSpec = do
       withChain paidChain $ \home _ -> do
         (_, nosig) <- replacedPending home
         _ <- signAndSend home nosig
-        (spendableOn btc <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(mainPortfolioRef, 25480)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(mainPortfolioRef, 25480)]
 
   -- The payment spends the coin of 50000 at /0/0 and leaves 27740 of
   -- change. A send-all then spends the other coin, of 30000 at /0/1: one
@@ -750,7 +752,7 @@ bumpFeeSpec = do
         nosig <- nosigOf =<< txOf =<< answer home ["preparetx", fixedTo account1Addr "0.0002", "--fee-rate", "10"] []
         stuck <- signAndSend home nosig
         [sent] <- inMempool <$> readIORef chain
-        index <- maybe (fail "The payment does not pay portfolio1") return $ findIndex ((== Right account1Addr) . scriptToAddressBS btc . (.script)) sent.outputs
+        index <- maybe (fail "The payment does not pay portfolio1") return $ findIndex ((== Right account1Addr) . scriptToAddressBS . (.script)) sent.outputs
         let spender = spendingTx [(txHash sent, fromIntegral index)] [(otherAddr 2, 15000)]
         modifyIORef chain $ \c -> c {chainTxs = c.chainTxs <> [(spender, Nothing)]}
         _ <- answer home ["sync"] []
@@ -787,7 +789,7 @@ bumpFeeSpec = do
     -- to pay. The fees they paid, 2260 + 11300, still set what the
     -- replacement pays: 54 a byte, 14040, as above.
     it "is replaced at a rate that pays the fees both paid, not the fees the store reports" $
-      withChainReporting (\tx -> tx {Store.fee = 3 * tx.fee}) paidChain $ \home _ -> do
+      withChainReporting (\tx -> tx {Store.fee = Satoshi (3 * tx.fee.get)}) paidChain $ \home _ -> do
         stuck <- withCostlyChild home
         bumped <- txOf =<< answer home ["bumpfee", stuck, "--fee-rate", "54"] ["y"]
         feeOf bumped `shouldBe` 14040

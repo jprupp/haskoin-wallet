@@ -19,10 +19,11 @@ import Haskoin.Wallet.Cli.PrettyPrinter.Base (columns, counted, flow, neutralAmo
 import Haskoin.Wallet.Cli.PrettyPrinter.Payment (dustCoinsSaid, dustReportWith)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (SeenFrom (..))
 import Haskoin.Wallet.Cli.PrettyPrinter.Transaction (txAnswerDoc)
+import Haskoin.Wallet.Cli.Response (Swept (..))
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.Portfolio
-import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.Tx.Dust (DustReport (..), SizedCoin (..))
 import Haskoin.Wallet.Tx.Sweep (UnsweptCoin (..), UnsweptReason (..))
 import Haskoin.Wallet.Util
@@ -35,29 +36,30 @@ import Prettyprinter (Doc, indent, vcat)
 -- the coins that hold tokens, and the coins worth less than their fee
 -- ('unsweptDoc'). The user gave them to be swept: without a word, a sweep
 -- that left one out reads as one that swept it.
-sweepDoc :: WalletNaming -> UnitChoice -> Maybe SeenFrom -> Network -> TxInfo -> [Address] -> [UnsweptCoin] -> IO (Doc Style)
-sweepDoc naming choice seenM net info empty unswept = do
-  txDoc <- txAnswerDoc naming net seenM choice info
+sweepDoc :: (HwNetwork n) => WalletNaming -> UnitChoice -> Network n -> Swept n -> Maybe PortfolioRef -> IO (Doc Style)
+sweepDoc naming choice net swept activeM = do
+  txDoc <- txAnswerDoc naming net (flip SeenFrom activeM <$> swept.sweptPortfolio) choice swept.sweptInfo
   return . vcat . intersperse mempty $
     txDoc
       : [emptyNote | not (null empty)]
-        <> [unsweptDoc net (unitOn net choice) reason left | reason <- [HoldsTokens, WorthLessThanItsFee], let left = filter ((== reason) . (.reason)) unswept, not (null left)]
+        <> [unsweptDoc (unitOn net choice) reason left | reason <- [HoldsTokens, WorthLessThanItsFee], let left = filter ((== reason) . (.reason)) swept.sweptLeft, not (null left)]
   where
+    empty = swept.sweptEmpty
     emptyNote =
       vcat $
         prose (counted (fromIntegral (length empty)) "address given holds" "addresses given hold" <> " no coin and " <> isOrAre <> " not in the sweep:")
-          : [indent 2 (text (addrToString net addr)) | addr <- empty]
+          : [indent 2 (text (addrToString addr)) | addr <- empty]
     isOrAre = if length empty == 1 then "is" else "are" :: String
 
 -- | The coins a sweep leaves at their addresses for a reason, as
 -- preparesweep names them below the sweep: each as @sweptCoinDoc@ shows
 -- it. The coins that hold tokens end with what to do with them, since no
 -- command of hw moves them.
-unsweptDoc :: Network -> AmountUnit -> UnsweptReason -> [UnsweptCoin] -> Doc Style
-unsweptDoc net unit reason unswept =
+unsweptDoc :: (HwNetwork n) => AmountUnit -> UnsweptReason -> [UnsweptCoin n] -> Doc Style
+unsweptDoc unit reason unswept =
   vcat $
     prose (counted (fromIntegral (length unswept)) one many <> " not in the sweep:")
-      : [indent 2 (sweptCoinDoc net unit left) | left <- unswept]
+      : [indent 2 (sweptCoinDoc unit left) | left <- unswept]
         <> [sentence (wordsOf "hw does not handle tokens and never spends such a coin. Move it with a wallet that handles the tokens of Bitcoin Cash.") | reason == HoldsTokens]
   where
     (one, many) = case reason of
@@ -70,11 +72,11 @@ unsweptDoc net unit reason unswept =
 -- sweep gives them. The wallet does not hold the coin, so it has no short
 -- id, no path and no time to show, as a coin of the wallet has
 -- ('Haskoin.Wallet.Cli.PrettyPrinter.Payment.reportCoinDoc').
-sweptCoinDoc :: Network -> AmountUnit -> UnsweptCoin -> Doc Style
-sweptCoinDoc net unit left =
+sweptCoinDoc :: (HwNetwork n) => AmountUnit -> UnsweptCoin n -> Doc Style
+sweptCoinDoc unit left =
   vcat
     [ text (coinText left.outpoint),
-      indent 2 (columns [flow ["at", text (addrToString net left.address)], neutralAmount unit (fromIntegral left.value)])
+      indent 2 (columns [flow ["at", text (addrToString left.address)], neutralAmount unit (fromIntegral left.value)])
     ]
 
 -- | What preparesweep says of the dust coins of a sweep, before it asks
@@ -82,13 +84,13 @@ sweptCoinDoc net unit left =
 -- 'Haskoin.Wallet.Cli.PrettyPrinter.Payment.dustReportDoc', on coins
 -- the wallet does not hold. Each is shown as the sweep names it
 -- (@sweptCoinDoc@).
-sweepDustReportDoc :: Network -> AmountUnit -> DustReport -> Doc Style
-sweepDustReportDoc net unit report =
+sweepDustReportDoc :: (HwNetwork n) => AmountUnit -> DustReport n -> Doc Style
+sweepDustReportDoc unit report =
   dustReportWith
     unit
     report
-    [ vcat (sweptCoinDoc net unit left : (indent 2 <$> said))
+    [ vcat (sweptCoinDoc unit left : (indent 2 <$> said))
     | (sized, said) <- dustCoinsSaid unit report,
       Just addr <- [sized.coin.address],
-      let left = UnsweptCoin sized.coin.outpoint addr (fromIntegral sized.coin.value) WorthLessThanItsFee
+      let left = UnsweptCoin sized.coin.outpoint addr (fromIntegral sized.coin.value.get) WorthLessThanItsFee
     ]

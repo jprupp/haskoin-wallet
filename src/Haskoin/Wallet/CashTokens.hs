@@ -37,20 +37,21 @@ where
 
 import Data.ByteString (ByteString)
 import Data.Maybe (isJust)
-import Haskoin (Network (..), hasTokenPrefix, splitTokenData)
+import Haskoin (hasTokenPrefix, splitTokenData)
+import Haskoin.Wallet.Network (NetworkRecord)
 
 -- | Whether the script field of an output of the network holds tokens: the
 -- network is one of Bitcoin Cash, and the field starts with the byte of a
 -- token prefix. The rest of the prefix is not read: a field that starts
 -- with the byte and has no valid prefix is in no block, and hw would not
 -- spend it either.
-holdsTokens :: Network -> ByteString -> Bool
+holdsTokens :: (NetworkRecord net) => net -> ByteString -> Bool
 holdsTokens net script = isJust net.cashAddrPrefix && hasTokenPrefix script
 
 -- | The script that locks a coin of the network: its script field, without
 -- the token prefix when it has one. This is the script that the address
 -- of the coin stands for. 'Nothing' for a prefix that does not read.
-lockingScript :: Network -> ByteString -> Maybe ByteString
+lockingScript :: (NetworkRecord net) => net -> ByteString -> Maybe ByteString
 lockingScript net script
   | holdsTokens net script = either (const Nothing) (Just . snd) (splitTokenData script)
   | otherwise = Just script

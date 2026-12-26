@@ -196,7 +196,7 @@ deleteContactNotice contact holderM =
 -- it may still be confirmed, and what a new payment then risks. A
 -- payment that spends one of the same coins is safe: only one of the two
 -- can confirm.
-deleteTxNotice :: PendingTx -> [String]
+deleteTxNotice :: PendingTx n -> [String]
 deleteTxNotice held =
   [ "The pending transaction " <> shortHashText (shownHash tx) <> " will be deleted from the wallet, with its label and its tags.",
     standing,

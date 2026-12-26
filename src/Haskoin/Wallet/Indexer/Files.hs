@@ -70,9 +70,9 @@ where
 import Data.Char (isControl)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Haskoin (Network (..))
 import Haskoin.Indexer.Embedded (Folders (..))
 import Haskoin.Wallet.Config (Config (..))
+import Haskoin.Wallet.Network (NetworkRecord)
 import System.FilePath ((</>))
 
 {- Folders and files -}
@@ -89,7 +89,7 @@ programsFolder cfg = indexerRoot cfg </> "programs"
 -- | The folders of the indexer of a network: its index in
 -- ~\/.hw\/indexer\/NET, the data folder of its node inside, and the
 -- programs of the nodes, which the networks share
-indexerFolders :: Config -> Network -> Folders
+indexerFolders :: (NetworkRecord net) => Config -> net -> Folders
 indexerFolders cfg net =
   Folders
     { index = folder,
@@ -102,14 +102,14 @@ indexerFolders cfg net =
 -- | The file of the accounts that the indexer of a network follows,
 -- beside its index. Its name starts with hw, since the folder is the
 -- indexer's, which keeps its own files there.
-accountsFile :: Config -> Network -> FilePath
+accountsFile :: (NetworkRecord net) => Config -> net -> FilePath
 accountsFile cfg net = (indexerFolders cfg net).index </> "hw-accounts"
 
 {- The accounts -}
 
 -- | The file of the accounts of a network, given the descriptor of each:
 -- a line that says what the file is, then a descriptor a line
-accountsFileText :: Network -> [Text] -> Text
+accountsFileText :: (NetworkRecord net) => net -> [Text] -> Text
 accountsFileText net descriptors =
   Text.unlines (("# The accounts that the indexer of hw follows on " <> Text.pack net.name <> ". hw writes this file.") : descriptors)
 
@@ -121,17 +121,17 @@ accountsOfFile text = [line | line <- Text.strip <$> Text.lines text, not (Text.
 {- The service -}
 
 -- | The name of the service of systemd that runs the indexer of a network
-serviceName :: Network -> String
+serviceName :: (NetworkRecord net) => net -> String
 serviceName net = "hw-indexer-" <> net.name <> ".service"
 
 -- | What runindexer is given to run the indexer of a network, after the
 -- path of hw
-runIndexerArguments :: Network -> [String]
+runIndexerArguments :: (NetworkRecord net) => net -> [String]
 runIndexerArguments net = ["runindexer", "--network", net.name]
 
 -- | The words that tell the user how to start a new first sync, which the
 -- indexer puts in every sentence that names that remedy
-newSyncAdvice :: Network -> Text
+newSyncAdvice :: (NetworkRecord net) => net -> Text
 newSyncAdvice net = "run hw resyncindexer --network " <> Text.pack net.name
 
 -- | The exit code of runindexer on a failure that comes again at each
@@ -173,7 +173,7 @@ serviceRefusal hw
 --   a person ends with 'needsPersonExit', which is not tried again.
 -- * __WantedBy=default.target__: the service starts with the systemd of
 --   the user, at login, or at boot when the user has lingering on.
-unitText :: FilePath -> Maybe String -> Network -> Text
+unitText :: (NetworkRecord net) => FilePath -> Maybe String -> net -> Text
 unitText hw pathM net =
   Text.unlines $
     [ "[Unit]",

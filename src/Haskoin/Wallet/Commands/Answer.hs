@@ -48,6 +48,7 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Network (AnyNetwork, HwNetwork, On (..))
 import Haskoin.Wallet.Tags (ShownTag (..))
 
 -- | A portfolio as the answers show it, with what its coins are worth
@@ -68,7 +69,7 @@ viewOfPortfolio cfg portfolio = do
 -- network: those where it has addresses or coins ('networkInUse'). Its
 -- database may hold them from the days the network was shown, or from a
 -- wallet file.
-hiddenUse :: Config -> PortfolioView -> [Network]
+hiddenUse :: Config -> PortfolioView -> [AnyNetwork]
 hiddenUse cfg view = [networkViewNetwork net | net <- viewNetworks view, not (isShown cfg (networkViewNetwork net)), networkInUse net]
 
 -- | What hw knows of the funds of an address of a pool, given whether
@@ -125,8 +126,9 @@ retaggedAnswer retag followedM accId addr = do
 addressShown :: DBAddress -> ExceptT String (DB IO) (DBAddress, AddressFunds, [ShownTag])
 addressShown addr = do
   acc <- getAccountById (dBAddressAccount addr)
-  everSynced <- lift $ poolEverSynced (accountPool acc)
-  totals <- coinTotalsAtAddresses (accountNetwork acc) (dBAddressAccount addr) [dBAddressAddress addr]
+  On net pool <- return (accountPool acc)
+  everSynced <- lift $ poolEverSynced pool
+  totals <- coinTotalsAtAddresses net (dBAddressAccount addr) [dBAddressAddress addr]
   tags <- lift $ addressTags addr
   return (addr, fundsAt everSynced totals addr, tags)
 
@@ -135,8 +137,11 @@ addressShown addr = do
 -- found it from the transaction. A transaction in preparation says which
 -- of its outputs a recovery from the mnemonic would not find
 -- ('fillPastGap').
-txAnswer :: Config -> Pool -> TxInfo -> ExceptT String (DB IO) Response
-txAnswer cfg pool info = ResponseTx <$> poolPlace pool <*> fillPastGap (configGap cfg) pool info <*> activePortfolioRef
+txAnswer :: (HwNetwork n) => Config -> Pool n -> TxInfo n -> ExceptT String (DB IO) Response
+txAnswer cfg pool info = do
+  place <- poolPlace pool
+  filled <- fillPastGap (configGap cfg) pool info
+  ResponseTx (On pool.poolNetwork (Placed (placePortfolio place) filled)) <$> activePortfolioRef
 
 -- | The portfolio of a place, with the active portfolio, as the view of a
 -- transaction names them: what signtx and broadcast show before they ask
@@ -168,7 +173,7 @@ data SectionSync = SectionSync
 
 -- | How the section of the accounts of a portfolio on a network stands
 -- with the sync
-sectionSync :: Portfolio -> Network -> [(DBAccountId, DBAccount)] -> ExceptT String (DB IO) SectionSync
+sectionSync :: Portfolio -> Network n -> [(DBAccountId, DBAccount)] -> ExceptT String (DB IO) SectionSync
 sectionSync portfolio net accounts = do
   everSynced <- lift $ poolEverSynced (portfolioPool portfolio net)
   return (SectionSync everSynced (not everSynced && any (hasAddresses . snd) accounts))
@@ -177,7 +182,7 @@ sectionSync portfolio net accounts = do
 
 -- | The group of a listing for the accounts of a portfolio on a network,
 -- given how its section stands with the sync
-groupOf :: Portfolio -> Network -> [(DBAccountId, DBAccount)] -> SectionSync -> [row] -> Group row
+groupOf :: Portfolio -> AnyNetwork -> [(DBAccountId, DBAccount)] -> SectionSync -> [row] -> Group row
 groupOf portfolio net accounts state = Group (portfolioPlace portfolio net) (accountCounts . snd <$> accounts) state.sectionEverSynced
 
 -- | The answer of a section of a listing: its rows in their group, or an
@@ -192,7 +197,7 @@ grouped state answer group rows
 -- | The answer showing a coin, with the account that holds it. The account
 -- may be of another portfolio than the active one: show, lockcoin and
 -- unlockcoin find the coin in every portfolio.
-coinAnswer :: (Network, DBCoin) -> (Place, JsonCoin) -> ExceptT String (DB IO) Response
-coinAnswer (_, row) (_, coin) = do
-  ref <- accountRefOf =<< getAccountById (dBCoinAccount row)
-  ResponseCoin ref coin <$> activePortfolioRef
+coinAnswer :: (AnyNetwork, DBCoin) -> On (Placed JsonCoin) -> ExceptT String (DB IO) Response
+coinAnswer (_, row) coin = do
+  account <- getAccountById (dBCoinAccount row)
+  ResponseCoin (accountKind account) coin <$> activePortfolioRef

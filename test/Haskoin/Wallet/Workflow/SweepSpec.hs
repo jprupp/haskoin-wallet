@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -13,15 +14,17 @@ module Haskoin.Wallet.Workflow.SweepSpec (spec) where
 import qualified Data.ByteString as BS
 import Data.IORef (modifyIORef, readIORef)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (isNothing)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (encodeUtf8)
 import Haskoin
-import Haskoin.Wallet.Cli.Response (Response (..))
+import Haskoin.Wallet.Cli.Response (Response (..), Swept (..))
 import Haskoin.Wallet.Database.Portfolio (Place (..), PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo (TxInfo (..), TxSummary (..), TxType (..))
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Keys (legacyPath)
+import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.Sync (nothingToSyncAfter)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.SignData (TxFile (..), TxSignData (..), noLabel)
@@ -46,7 +49,7 @@ spec = do
 
 -- | A coin of 20000 satoshis at the first address of the second wallet,
 -- another old wallet
-otherOldCoin :: Tx
+otherOldCoin :: Tx 'Btc
 otherOldCoin = fundingTx 11 [(externalAddr2, 20000)]
 
 -- | A chain whose block 800000 holds the coins of both old wallets
@@ -55,7 +58,7 @@ twoOldWalletsChain = Chain 800002 [(oldCoin, Just 800000), (otherOldCoin, Just 8
 
 -- | Two small coins of the second old wallet, at its first address: 600
 -- and 900 satoshis
-smallOldCoins :: Tx
+smallOldCoins :: Tx 'Btc
 smallOldCoins = fundingTx 12 [(externalAddr2, 600), (externalAddr2, 900)]
 
 -- | A chain whose block 800000 holds the coin of 30000 of the old key and
@@ -84,7 +87,7 @@ sweepSpec =
         published <- inMempool <$> readIORef chain
         (spendsAndPays <$> published) `shouldBe` [([OutPoint (txHash oldCoin) 0], [(28080, Right (externalAddr 0))])]
         modifyIORef chain mine
-        (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 28080)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["sync"] []) `shouldReturn` Right [(mainPortfolioRef, 28080)]
 
     -- The keys are typed on the terminal, as secret as a mnemonic
     it "is shown by signsweep before it asks for the private keys" $
@@ -130,7 +133,7 @@ sweepSpec =
         newTestPortfolio home
         _ <- answer home ["receive"] []
         prepared <- answer home ["preparesweep", "--sweep-from", textOf wikiAddr, "--sweep-from", "1ExqWGU8LFmemQzHVq6DszGDa3j2K1CsR2", "--sweep-to", textOf (externalAddr 0), "--fee-rate", "10"] []
-        prepared `shouldSatisfy` \case ResponseSweep _ _ _ empty _ _ -> empty == [externalAddr2]; _ -> False
+        prepared `shouldSatisfy` \case ResponseSweep swept _ -> sweptEmpty (valueOn btc swept) == [externalAddr2]; _ -> False
 
     it "says nothing of addresses without a coin when every address given holds one" $
       withChain oldKeyChain $ \home _ -> do
@@ -289,7 +292,7 @@ sweepSpec =
         sent <- answer home ["broadcast", "--input", home </> "signed.psbt", "--yes"] []
         published <- inMempool <$> readIORef chain
         (spendsAndPays <$> published) `shouldBe` [([OutPoint (txHash oldCoin) 0], [(28080, Right (otherAddr 0))])]
-        ((\tx -> ResponseSentTx btc (txHash tx) nothingToSyncAfter) <$> published) `shouldBe` [sent]
+        ((\tx -> ResponseSentTx (AnyNetwork btc) (txHash tx) nothingToSyncAfter) <$> published) `shouldBe` [sent]
 
     -- The keys would be typed for nothing
     it "is refused an --output file that exists, before the keys are typed" $
@@ -395,7 +398,7 @@ sweepSpec =
         switchTo home 0 0
         keys <- writeKeyFile home
         (placeOf <$> hwJson home ["preparesweep", "--key-file", keys, "--sweep-to", "1ExqWGU8LFmemQzHVq6DszGDa3j2K1CsR2", "--fee-rate", "10"] [])
-          `shouldReturn` Right (Place (PortfolioRef 1 0) btc)
+          `shouldReturn` Right (Place (PortfolioRef 1 0) (AnyNetwork btc))
 
     -- The bip84 output of 31 bytes in place of a legacy one of 34: one
     -- input and one output make 10 + 148 + 31 = 189 bytes, a fee of 1890,
@@ -415,7 +418,7 @@ sweepSpec =
       withChain oldKeyChain $ \home chain -> do
         keys <- writeKeyFile home
         prepared <- answer home (outsideSweep home keys) []
-        prepared `shouldSatisfy` \case ResponseSweep Nothing net _ _ _ _ -> net == btc; _ -> False
+        prepared `shouldSatisfy` \case ResponseSweep (On net swept) _ -> isNothing (sweptPortfolio swept) && AnyNetwork net == AnyNetwork btc; _ -> False
         signed <- txOf =<< answer home ["signsweep", "--input", home </> "sweep.json", "--output", home </> "signed.psbt", "--key-file", keys] []
         pendingState signed `shouldBe` Just (True, False)
         _ <- answer home ["broadcast", "--input", home </> "signed.psbt", "--yes"] []
@@ -453,7 +456,7 @@ sweepSpec =
         _ <- answer home ["receive", "--network", "bch"] []
         keys <- writeKeyFile home
         (placeOf <$> hwJson home ["preparesweep", "--key-file", keys, "--sweep-to", "qzvzk6v4gdxt705vcmt3nxwwl7j3pfzercknlz3k4u", "--fee-rate", "10"] [])
-          `shouldReturn` Right (Place mainPortfolioRef bch)
+          `shouldReturn` Right (Place mainPortfolioRef (AnyNetwork bch))
 
     -- 1EsbiWQZvECGZzzRFgH38ZsQTyx5TRAZXQ is the same address in the
     -- legacy form, which Bitcoin reads too. hw knows the sweep is of
@@ -481,7 +484,7 @@ sweepSpec =
         keys <- writeKeyFile home
         _ <- answer home (outsideSweep home keys) []
         reviewed <- answer home ["show", home </> "sweep.json"] []
-        reviewed `shouldSatisfy` \case ResponseOutsideTx net _ -> net == btc; _ -> False
+        reviewed `shouldSatisfy` \case ResponseOutsideTx (On net _) -> AnyNetwork net == AnyNetwork btc; _ -> False
         (paidToOthers <$> txOf reviewed) `shouldReturn` Map.fromList [(otherAddr 0, 28080)]
 
     -- The coin of 30000 pays 28080 and 1920 of fee, on 192 bytes: 10
@@ -556,7 +559,7 @@ sweepSpec =
         written <- readTxFile (home </> "sweep.json")
         writeOtherWalletTxFile (home </> "other.psbt") (txFileData written)
         signed <- answer home ["signsweep", "--input", home </> "other.psbt", "--output", home </> "signed.psbt", "--key-file", keys] []
-        signed `shouldSatisfy` \case ResponseOutsideTx net _ -> net == btc; _ -> False
+        signed `shouldSatisfy` \case ResponseOutsideTx (On net _) -> AnyNetwork net == AnyNetwork btc; _ -> False
         pendingState <$> txOf signed `shouldReturn` Just (True, False)
 
     -- portfolio0 and portfolio1 of the test wallet, each with the first
@@ -629,7 +632,7 @@ sweepSpec =
         sharedAddr <- receiveWith home ["--network", "btctest"]
         _ <- answer home ["receive", "--network", "btctest4"] []
         (placeOf <$> hwJson home ["preparesweep", "--coin", coinArg oldCoin 0, "--sweep-to", sharedAddr, "--network", "btctest4", "--fee-rate", "10"] [])
-          `shouldReturn` Right (Place mainPortfolioRef btcTest4)
+          `shouldReturn` Right (Place mainPortfolioRef (AnyNetwork btcTest4))
 
     -- The default network chose between them before, without a word: a
     -- sweep on the wrong one takes the coins of another chain
@@ -794,7 +797,7 @@ dustSweepSpec =
         newTestPortfolio home
         _ <- answer home ["receive"] []
         prepared <- answer home (sweepOfBoth <> ["--leave-dust"]) []
-        unsweptOf prepared
+        unsweptOf btc prepared
           `shouldBe` [ UnsweptCoin (OutPoint (txHash smallOldCoins) 1) externalAddr2 900 WorthLessThanItsFee,
                        UnsweptCoin (OutPoint (txHash smallOldCoins) 0) externalAddr2 600 WorthLessThanItsFee
                      ]
@@ -838,8 +841,6 @@ dustSweepSpec =
     -- The sweep of both addresses of the old wallet to the wallet
     sweepOfBoth =
       ["preparesweep", "--sweep-from", textOf wikiAddr, "--sweep-from", Text.unpack externalAddr2Text, "--sweep-to", textOf (externalAddr 0), "--fee-rate", "10"]
-    -- The coins a sweep just prepared leaves at their addresses
-    unsweptOf = \case ResponseSweep _ _ _ _ unswept _ -> unswept; _ -> []
 
 -- A sweep is signed with private keys from outside the wallet. The user has
 -- none for an address of the wallet, so a sweep of one could not be signed

@@ -17,13 +17,12 @@ import Control.Applicative (Alternative (..), optional)
 import Control.Monad (when)
 import Data.List (intercalate)
 import Data.String.Conversions (cs)
-import Haskoin
 import Haskoin.Wallet.Cli.Command (Command (..), SetConfig (..), ShowConfig (..))
 import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Options (everyNetwork, networkOptionWith, orderFlags, readNetwork, typeOptionWith, viewFlags)
 import Haskoin.Wallet.Config (NetworkHost, holdsUser, hostOfText, localHostWord, localRefusal, noHostWord, offlineHostWord, userRefusal)
 import Haskoin.Wallet.Indexer.Address (runsIndexer)
-import Haskoin.Wallet.Keys (portfolioNetworks)
+import Haskoin.Wallet.Network (AnyNetwork, portfolioNetworks)
 import Haskoin.Wallet.Testnet3 (isDeprecatedNetwork)
 import Text.RawString.QQ (r)
 
@@ -170,7 +169,7 @@ deprecatedNetworks = intercalate " and " names <> (if length names == 1 then " i
 -- the word for the indexer of hw, for no server or for a hidden network.
 -- The equals sign tells the two apart where a colon could not, since an
 -- address has colons.
-hostOption :: Args (Network, NetworkHost)
+hostOption :: Args (AnyNetwork, NetworkHost)
 hostOption =
   option (eitherReader readNetworkHost) $
     long "host"
@@ -183,7 +182,7 @@ hostOption =
 -- hw is refused on a network it does not run on ('localRefusal'), and an
 -- address that holds a user or a password without the address, so that
 -- the refusal shows no password ('holdsUser').
-readNetworkHost :: String -> Either String (Network, NetworkHost)
+readNetworkHost :: String -> Either String (AnyNetwork, NetworkHost)
 readNetworkHost typed = case break (== '=') typed of
   (name, '=' : address) -> do
     net <- readNetwork name
@@ -195,7 +194,7 @@ readNetworkHost typed = case break (== '=') typed of
   where
     notAHost net address =
       show address <> " is no address of a server: it must start with http:// or https://, as in http://localhost:3000/. Give " <> localWords net <> cs offlineHostWord <> " for no server, or " <> cs noHostWord <> " to hide the network."
-    localWords :: Network -> String
+    localWords :: AnyNetwork -> String
     localWords net
       | runsIndexer net = cs localHostWord <> " for the indexer of hw, "
       | otherwise = ""

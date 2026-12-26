@@ -8,7 +8,7 @@
 module Haskoin.Wallet.Keys.DescriptorSpec (spec) where
 
 import Control.Monad.IO.Class (liftIO)
-import qualified Data.Aeson as Json
+import qualified Data.Bytewise.Json as Json
 import Data.Text (Text)
 import Haskoin
 import Haskoin.Wallet.Database.Account (accountDescriptorText)

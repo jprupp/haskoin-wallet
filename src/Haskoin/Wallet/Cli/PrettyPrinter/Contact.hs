@@ -22,7 +22,6 @@ where
 import Data.String.Conversions (cs)
 import qualified Data.Text as Text
 import Data.Time (ZonedTime, utcToLocalZonedTime)
-import Haskoin
 import Haskoin.Wallet.Cli.PrettyPrinter.Base (columns, counted, endingWith, field, flow, labelWord, prose, secondText, sentence, styled, tagMarks, text, wordsIn, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (portfolioWords)
 import Haskoin.Wallet.Cli.PrettyPrinter.Table (Column (..), Side (..), column, tableLine, tagsCell, tagsColumn, widestCell)
@@ -31,6 +30,7 @@ import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Contacts (Contact (..), Holder (..), inFours)
 import Haskoin.Wallet.Database.Portfolio (WalletNaming)
 import Haskoin.Wallet.Keys (poolPathText)
+import Haskoin.Wallet.Network (AnyNetwork)
 import Numeric.Natural (Natural)
 import Prettyprinter (Doc, annotate, hsep, indent, pretty, punctuate, vcat, (<+>))
 
@@ -98,7 +98,7 @@ compactContactDoc contact heldM =
 -- groups of four, the address of the wallet it is now, in the words
 -- given, if a wallet holds it (@heldWords@), its network when given, and
 -- when it was added. A listing gives no network: its sections say it.
-verboseContactDoc :: Maybe Network -> ZonedTime -> Contact -> Maybe [Doc Style] -> Doc Style
+verboseContactDoc :: Maybe AnyNetwork -> ZonedTime -> Contact -> Maybe [Doc Style] -> Doc Style
 verboseContactDoc netM added contact heldM =
   vcat $
     contactLine contact
@@ -113,7 +113,7 @@ verboseContactDoc netM added contact heldM =
 -- what newcontact answers, and label, tag, untag and show for an address
 -- of the address book. No wallet holds the address of such a contact:
 -- these commands take an address a wallet holds for that of the wallet.
-contactAnswerDoc :: Network -> Contact -> IO (Doc Style)
+contactAnswerDoc :: AnyNetwork -> Contact -> IO (Doc Style)
 contactAnswerDoc net contact = do
   added <- utcToLocalZonedTime (contactCreated contact)
   return (verboseContactDoc (Just net) added contact Nothing)
@@ -155,7 +155,7 @@ heldText naming holder =
 -- have some. A last sentence says that the tags of such a contact still
 -- count, when one has tags: the user then knows why tags and a filter of
 -- txs may count a contact that no view shows.
-heldContactsDoc :: WalletNaming -> [(Network, [(Contact, Holder)])] -> Doc Style
+heldContactsDoc :: WalletNaming -> [(AnyNetwork, [(Contact, Holder)])] -> Doc Style
 heldContactsDoc naming groups =
   vcat $
     prose heading

@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | Which output of a payment is its change, and which outputs to the
@@ -20,12 +21,12 @@ spec = do
 -- The payment of spendSummary spends the coin at /0/0, pays 40000 to
 -- another wallet and sends 9000 to /1/0. Each test gives it other outputs
 -- to the portfolio.
-paying :: [(Address, MyOutputs)] -> TxSummary
+paying :: [(Address 'Btc, MyOutputs)] -> TxSummary 'Btc
 paying outputs = spendSummary {summaryMyOutputs = Map.fromList outputs}
 
 -- The transaction of internalSummary spends the coin at /0/0 and pays
 -- addresses of the portfolio alone. Each test gives it its outputs.
-moving :: [(Address, MyOutputs)] -> TxSummary
+moving :: [(Address 'Btc, MyOutputs)] -> TxSummary 'Btc
 moving outputs = internalSummary {summaryMyOutputs = Map.fromList outputs}
 
 changeSpec :: Spec

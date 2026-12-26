@@ -17,11 +17,11 @@ module Haskoin.Wallet.Cli.Parser.Indexer
   )
 where
 
-import Haskoin (Network)
 import Haskoin.Wallet.Cli.Command (Command (..))
 import Haskoin.Wallet.Cli.Completion (indexerNetworkNames)
 import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Options (defaultNetworkWords, deleteYesOption, networkOptionWithOffering, yesOption)
+import Haskoin.Wallet.Network (AnyNetwork)
 import Text.RawString.QQ (r)
 
 -- | startindexer, which sets up the indexer of a network and starts it
@@ -192,5 +192,5 @@ comes again at each start until you act: its last line says what to do.
 -- | The network of a command of the indexer, when given: the shell offers
 -- the networks hw shows that the indexer runs on, since the commands
 -- refuse the others
-indexerNetworkOption :: Args (Maybe Network)
+indexerNetworkOption :: Args (Maybe AnyNetwork)
 indexerNetworkOption = networkOptionWithOffering indexerNetworkNames defaultNetworkWords

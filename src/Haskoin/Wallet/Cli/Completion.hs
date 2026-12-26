@@ -1,6 +1,8 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 
 -- | What the shell completes from the wallet: the indexes of the wallets
 -- and of their portfolios, the hashes of the pending transactions at each
@@ -90,7 +92,7 @@ import Data.Maybe (fromMaybe, listToMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Haskoin (ChainFamily (..), Network (..), OutPoint (..), Tx, TxHash, allNets, txHash, txHashToHex)
+import Haskoin (ChainFamily (..), OutPoint (..), Tx, TxHash, allNets, txHash, txHashToHex)
 import Haskoin.Wallet.Cli.Parser.Completion (completionParts)
 import Haskoin.Wallet.Config (Config (..), configAsItIs, databaseFile, isShown)
 import Haskoin.Wallet.Database (DB, DBAccount, DBAccountId, Pool (..), runDBReadOnly)
@@ -105,7 +107,8 @@ import Haskoin.Wallet.Database.RawTx (lookupRawTx)
 import Haskoin.Wallet.Database.Tag (tagsStarting)
 import Haskoin.Wallet.Database.TxInfo (mempoolSummaries, ownTransaction, txidsStarting)
 import Haskoin.Wallet.Indexer.Address (runsIndexer)
-import Haskoin.Wallet.Keys (AccountKind, indexFits, kindNamed, networkNamed, portfolioNetworks)
+import Haskoin.Wallet.Keys (AccountKind, indexFits, kindNamed)
+import Haskoin.Wallet.Network (AnyNetwork, HwNetwork, On (..), networkNamed, onNetwork, portfolioNetworks, withAnyNetwork)
 import Haskoin.Wallet.ShortId (ShortId, pickCoin, pickHash, shortCoinText, shortHashText, shortIdDigits, shortIdOf, walletTxsNamed)
 import Haskoin.Wallet.Tx.BumpFee (marksReplaceable)
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), isSigned, shownHash)
@@ -167,7 +170,7 @@ portfolioIndexes = do
 -- a value is offered from, each when its option was typed
 data Typed = Typed
   { typedWallet :: !(Maybe Natural),
-    typedNetwork :: !(Maybe Network),
+    typedNetwork :: !(Maybe AnyNetwork),
     typedKind :: !(Maybe AccountKind)
   }
   deriving (Eq, Show)
@@ -258,14 +261,14 @@ indexerNetworkNames = networkNamesWhere (\cfg net -> isShown cfg net && runsInde
 -- | The names of the networks of a portfolio that pass the test of the
 -- configuration, in their order. The configuration is read as it is: a
 -- completion writes no file.
-networkNamesWhere :: (Config -> Network -> Bool) -> IO [String]
+networkNamesWhere :: (Config -> AnyNetwork -> Bool) -> IO [String]
 networkNamesWhere keep = handleAny (const (return [])) $ do
   dir <- D.getAppUserDataDirectory "hw"
   configM <- configAsItIs dir
   return [net.name | Just cfg <- [configM], net <- portfolioNetworks, keep cfg net]
 
 -- | The pools of accounts, each once
-poolsOf :: [(DBAccountId, DBAccount)] -> [Pool]
+poolsOf :: [(DBAccountId, DBAccount)] -> [On Pool]
 poolsOf accounts = nub (accountPool . snd <$> accounts)
 
 {- The pending transactions -}
@@ -293,21 +296,21 @@ pendingHashes = shownHashesOf (const True)
 -- does not read is left out. A hash goes by its short id or in full
 -- (@offeredHash@), as the five commands look a short id up among the
 -- pending transactions ('pendingLookup').
-shownHashesOf :: (PendingTx -> Bool) -> String -> IO [String]
+shownHashesOf :: (forall n. PendingTx n -> Bool) -> String -> IO [String]
 shownHashesOf keep typed = readForCompletion $ \cfg -> do
   held <- shownPending cfg
-  let found = [hash | p <- held, keep p, let hash = shownHash (txOf p), typed `isPrefixOf` hexOf hash]
+  let found = [hash | On _ p <- held, keep p, let hash = shownHash (txOf p), typed `isPrefixOf` hexOf hash]
   mapM (offeredHash pendingLookup typed) (fewEnough found)
 
 -- | The pending transactions of every portfolio on the networks hw shows,
 -- as pendingtxs lists them. A row that does not read is left out.
-shownPending :: Config -> DB IO [PendingTx]
+shownPending :: Config -> DB IO [On PendingTx]
 shownPending cfg = do
   held <- rights . map fromRow <$> pendingRows Nothing Nothing Nothing
-  return [p | p <- held, isShown cfg p.pendingTxPool.poolNetwork]
+  return [p | p <- held, isShown cfg (onNetwork p)]
 
 -- | The transaction a pending transaction holds
-txOf :: PendingTx -> Tx
+txOf :: PendingTx n -> Tx n
 txOf = txSignDataTx . pendingTxData
 
 hexOf :: TxHash -> String
@@ -330,13 +333,13 @@ idsToBump typed = do
   options <- typedOptions
   readForCompletion $ \cfg -> do
     accounts <- accountsTyped cfg EveryPortfolio options
-    found <- forM [pool | pool <- poolsOf accounts, pool.poolNetwork.chain == Bitcoin] $ \pool ->
+    found <- forM [pool | pool@(On net _) <- poolsOf accounts, net.chain == Bitcoin] $ \(On _ pool) ->
       fromRight [] <$> runExceptT (replaceableOf pool)
     let matching = nub [tid | tid <- concat found, typed `isPrefixOf` hexOf tid]
     mapM (offeredHash walletLookup typed) (fewEnough matching)
 
 -- | The transactions of the pool bumpfee replaces, by their ids
-replaceableOf :: Pool -> ExceptT String (DB IO) [TxHash]
+replaceableOf :: forall n. (HwNetwork n) => Pool n -> ExceptT String (DB IO) [TxHash]
 replaceableOf pool = do
   held <- pendingTxs pool
   let replaced = concatMap (txSignDataReplaces . pendingTxData) held
@@ -344,7 +347,7 @@ replaceableOf pool = do
       sentIds = [txHash tx | tx <- sent, txHash tx `notElem` replaced]
   inMempool <- mempoolSummaries pool (Just askedFor)
   own <- forM [tid | (tid, summary) <- inMempool, ownTransaction summary, tid `notElem` replaced, tid `notElem` sentIds] $ \tid -> do
-    rawM <- lookupRawTx tid
+    rawM <- lookupRawTx tid :: ExceptT String (DB IO) (Maybe (Tx n))
     return [tid | maybe True marksReplaceable rawM]
   return (sentIds <> concat own)
 
@@ -378,7 +381,7 @@ txidsOfHistory looked options typed
   | not (all isHexDigit typed) = return []
   | otherwise = readForCompletion $ \cfg -> do
       accounts <- accountsTyped cfg looked options
-      history <- concat <$> sequence [txidsStarting pool typed askedFor | pool <- poolsOf accounts]
+      history <- concat <$> sequence [txidsStarting pool typed askedFor | On _ pool <- poolsOf accounts]
       mapM (offeredHash walletLookup typed) (fewEnough (nub history))
 
 {- The coins -}
@@ -412,12 +415,13 @@ listedCoins = coinsWhere ActivePortfolioOnly (const True)
 -- test: the database gives some of the coins of an account that has
 -- more, and counting what passes the test among those would offer a part
 -- of the matches as if they were all.
-coinsWhere :: Looked -> (JsonCoin -> Bool) -> String -> IO [String]
+coinsWhere :: Looked -> (forall n. JsonCoin n -> Bool) -> String -> IO [String]
 coinsWhere looked keep typed = do
   options <- typedOptions
   readForCompletion $ \cfg -> do
-    coins <- nubBy ((==) `on` jsonCoinOutpoint) <$> walletCoinsStarting cfg looked options typed
-    mapM (offeredCoin typed) [jsonCoinOutpoint coin | coin <- fewEnough coins, keep coin]
+    coins <- walletCoinsStarting cfg looked options typed
+    let once = nubBy ((==) `on` fst) [(jsonCoinOutpoint coin, keep coin) | On _ coin <- coins]
+    mapM (offeredCoin typed) [outpoint | (outpoint, True) <- fewEnough once]
 
 -- | The coins of the accounts the options name in the portfolios looked
 -- in, that start with the word typed, in the form typed ('coinAsTyped'):
@@ -427,13 +431,14 @@ coinsWhere looked keep typed = do
 -- those. Whether a coin is locked, and whether it can be spent now, are
 -- those of the listing. The caller counts the coins of all the accounts
 -- against 'offeredAtMost'.
-walletCoinsStarting :: Config -> Looked -> Typed -> String -> DB IO [JsonCoin]
+walletCoinsStarting :: Config -> Looked -> Typed -> String -> DB IO [On JsonCoin]
 walletCoinsStarting cfg looked options typed = do
   accounts <- accountsTyped cfg looked options
-  fmap concat . forM accounts $ \(accId, acc) -> do
-    rows <- coinsStarting accId (takeWhile isHexDigit (take 64 typed)) askedFor
-    listed <- fromRight [] <$> runExceptT (spendingOf (accountNetwork acc) >>= \rules -> mapM (toJsonCoin rules (accountPool acc)) rows)
-    return [coin | coin <- listed, typed `isPrefixOf` coinAsTyped typed (jsonCoinOutpoint coin)]
+  fmap concat . forM accounts $ \(accId, acc) -> case accountPool acc of
+    On net pool -> do
+      rows <- coinsStarting accId (takeWhile isHexDigit (take 64 typed)) askedFor
+      listed <- fromRight [] <$> runExceptT (spendingOf net >>= \rules -> mapM (toJsonCoin rules pool) rows)
+      return [On net coin | coin <- listed, typed `isPrefixOf` coinAsTyped typed (jsonCoinOutpoint coin)]
 
 -- | A coin in the form of the word typed: by the short id typed when the
 -- word starts with a short id and a colon, as in a1075db5:, so that the
@@ -523,15 +528,15 @@ addressAndTxTargets cfg options chains typed = do
   held <- shownPending cfg
   let pending =
         [ hash
-        | p <- held,
-          maybe True (== p.pendingTxPool.poolNetwork) options.typedNetwork,
+        | held'@(On _ p) <- held,
+          maybe True (== onNetwork held') options.typedNetwork,
           let hash = shownHash (txOf p),
           typed `isPrefixOf` hexOf hash
         ]
   -- A word that is no hexadecimal number starts no txid
   history <-
     if all isHexDigit typed
-      then concat <$> sequence [txidsStarting pool typed askedFor | pool <- poolsOf accounts]
+      then concat <$> sequence [txidsStarting pool typed askedFor | On _ pool <- poolsOf accounts]
       else return []
   return (map TargetAddress (offeredAddresses typed (addresses <> contacts)) <> map TargetTx (pending <> history))
 
@@ -558,7 +563,7 @@ shownTargets typed = do
       if startsLikeCoin typed
         then walletCoinsStarting cfg EveryPortfolio options typed
         else return []
-    offeredTargets typed (targets <> map (TargetCoin . jsonCoinOutpoint) coins)
+    offeredTargets typed (targets <> [TargetCoin (jsonCoinOutpoint coin) | On _ coin <- coins])
 
 -- | What label and show are offered, before it is written as the shell
 -- offers it: an address, written already ('offeredAddresses'), a
@@ -701,7 +706,7 @@ addressesToSpendFrom typed = do
       then return []
       else do
         found <- forM candidates $ \(accId, acc, addrs) -> do
-          totals <- fromRight Map.empty <$> runExceptT (coinTotalsAtAddresses (accountNetwork acc) accId addrs)
+          totals <- fromRight Map.empty <$> withAnyNetwork (accountNetwork acc) (\net -> runExceptT (coinTotalsAtAddresses net accId addrs))
           return (Map.keys (Map.filter ((> 0) . coinsSpendable) totals))
         return $ fewEnough (nub (offeredAddresses typed (concat found)))
 
@@ -727,7 +732,7 @@ bookAddressesStarting cfg options typed =
 
 -- | The networks the contacts are offered from: those hw shows, or the
 -- one --network names among them
-bookNetworks :: Config -> Typed -> [Network]
+bookNetworks :: Config -> Typed -> [AnyNetwork]
 bookNetworks cfg options = [net | net <- portfolioNetworks, isShown cfg net, maybe True (== net) options.typedNetwork]
 
 -- | The contacts of the address book, for deletecontact and the --after

@@ -38,8 +38,8 @@ import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.PendingTx
-import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Network (On (..), onNetwork)
 import Haskoin.Wallet.ShortId
 
 -- | The pending transaction a command names, by its nosigHash or its txid
@@ -53,15 +53,15 @@ pendingHashOf = fullHashOf noPendingTx pendingNamed pendingHashesWith
 -- signtx, signsweep and broadcast all take a pending transaction by its
 -- hash, and none of them works on a hidden network. A hash that names
 -- none is refused by name ('namingPending').
-pendingTxNamed :: Config -> HashRef -> ExceptT String (DB IO) PendingTx
+pendingTxNamed :: Config -> HashRef -> ExceptT String (DB IO) (On PendingTx)
 pendingTxNamed cfg named = pendingTxNamedOr (noLongerPending named) cfg named
 
 -- | 'pendingTxNamed', with the refusal of a transaction of the history,
 -- which broadcast words for a payment sent
-pendingTxNamedOr :: String -> Config -> HashRef -> ExceptT String (DB IO) PendingTx
+pendingTxNamedOr :: String -> Config -> HashRef -> ExceptT String (DB IO) (On PendingTx)
 pendingTxNamedOr inHistory cfg named = do
   held <- namingPending inHistory none named (requirePendingTx =<< pendingHashOf named)
-  _ <- shownAmong cfg ("The pending transaction " <> hashRefText named) (.poolNetwork) [held.pendingTxPool]
+  _ <- shownAmong cfg ("The pending transaction " <> hashRefText named) onNetwork [held]
   return held
   where
     none = "The wallet has no pending transaction " <> hashRefText named <> ": hw pendingtxs lists them"
@@ -138,8 +138,8 @@ goneCoin cfg named@(CoinRef ref index) = do
   txids <- case ref of
     FullHash hash -> return [hash]
     ShortHash short -> lift (walletTxidsWith short)
-  pools <- onShownNetworks cfg (.poolNetwork) <$> lift allPools
-  fates <- forM [(pool, OutPoint txid index) | txid <- txids, pool <- pools] $ \(pool, outpoint) ->
+  pools <- onShownNetworks cfg onNetwork <$> lift allPools
+  fates <- forM [(pool, OutPoint txid index) | txid <- txids, pool <- pools] $ \(On _ pool, outpoint) ->
     fmap ((,) outpoint) <$> coinFate pool outpoint
   return $ case nub (catMaybes fates) of
     [(_, SpentBy spender)] ->
@@ -150,5 +150,5 @@ goneCoin cfg named@(CoinRef ref index) = do
 
 -- | The views of a transaction the user named, among those of every
 -- portfolio that holds it: those on the networks hw shows ('shownAmong')
-shownViews :: Config -> HashRef -> [(Pool, Place, TxInfo)] -> ExceptT String (DB IO) [(Pool, Place, TxInfo)]
-shownViews cfg named = shownAmong cfg ("The transaction " <> hashRefText named) (\(pool, _, _) -> pool.poolNetwork)
+shownViews :: Config -> HashRef -> [On PoolView] -> ExceptT String (DB IO) [On PoolView]
+shownViews cfg named = shownAmong cfg ("The transaction " <> hashRefText named) onNetwork

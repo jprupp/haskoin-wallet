@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -53,7 +54,7 @@ spec = do
 -- | The stuck payment that bumpfee replaces: a payment of the portfolio of
 -- 2260 of fee for its 226 bytes, which spends the coin of 50000 at /0/0
 -- of its bip44 account
-stuckSummary :: TxSummary
+stuckSummary :: TxSummary 'Btc
 stuckSummary =
   TxSummary
     { summaryType = TxOutgoing,
@@ -74,7 +75,7 @@ stuckSummary =
     }
 
 -- | The payment, its inputs marked replaceable or final
-payment :: Bool -> Sent
+payment :: Bool -> Sent 'Btc
 payment marked =
   Sent
     { sentTx = (if marked then builtTx 0 else spendingTx) [(fakeTxHash 1, 0)] [(otherAddr 0, 20000), (internalAddr 0, 27740)],
@@ -100,11 +101,11 @@ replaceableSpec =
     -- BIP 125: a transaction signals that it may be replaced when one of
     -- its inputs has a sequence below 0xfffffffe
     it "is marked replaceable by an input of the sequence 0xfffffffd, the highest that signals" $
-      marksReplaceable (withSequences [0xfffffffd]) `shouldBe` True
+      marksReplaceable (withSequences [Sequence 0xfffffffd]) `shouldBe` True
     it "is not marked replaceable by inputs of the sequence 0xfffffffe, which enables the lock time alone" $
-      marksReplaceable (withSequences [0xfffffffe, 0xfffffffe]) `shouldBe` False
+      marksReplaceable (withSequences [Sequence 0xfffffffe, Sequence 0xfffffffe]) `shouldBe` False
     it "is marked replaceable by one input that signals among final ones" $
-      marksReplaceable (withSequences [0xffffffff, 0xfffffffd, 0xffffffff]) `shouldBe` True
+      marksReplaceable (withSequences (Sequence <$> [0xffffffff, 0xfffffffd, 0xffffffff])) `shouldBe` True
 
     it "is not one that spends a coin of another wallet" $ do
       let received = (payment True) {sentSummary = stuckSummary {summaryOtherInputs = Map.fromList [(otherAddr 1, 30000)]}}
@@ -154,7 +155,7 @@ feeSpec =
       checkBumpFee (plan 2260) (paid 2485 226)
         `shouldBe` Left "The replacement pays 2485 satoshis of fee, and must pay 2486: the fees of the transactions it replaces, and its own 226 virtual bytes. Give a --fee-rate of at least 11"
   where
-    plan :: Natural -> BumpPlan
+    plan :: Natural -> BumpPlan 'Btc
     plan fees = BumpPlan Bip44 [] [] Map.empty [] Map.empty Nothing fees [] ""
     paid fee size = stuckSummary {summaryFee = fee, summarySize = size}
 
@@ -162,14 +163,14 @@ feeSpec =
 
 -- | A confirmed coin of the bip44 account of the portfolio: the first
 -- output of a fake transaction, at the external address of the given index
-coinAt :: Word8 -> Int -> Natural -> Store.Unspent
+coinAt :: Word8 -> Int -> Natural -> Store.Unspent 'Btc
 coinAt w i = storeCoin (fakeTxHash w, 0) (Just 800000) (externalAddr i)
 
 -- | The plan of a send-all of the coin of 50000 at /0/0 to three addresses
 -- of other wallets, 30000, 10000 and 7400: one input and three outputs,
 -- 260 bytes, which paid 2600 of fee at 10 satoshis a byte. There is no
 -- change, and no coin left in the portfolio.
-sendAllPlan :: BumpPlan
+sendAllPlan :: BumpPlan 'Btc
 sendAllPlan =
   BumpPlan
     { planDefaultKind = Bip44,
@@ -186,24 +187,24 @@ sendAllPlan =
 
 -- | The plan of a send-all of the same coin to one address, 48080: 192
 -- bytes, which paid 1920
-oneRecipientPlan :: BumpPlan
+oneRecipientPlan :: BumpPlan 'Btc
 oneRecipientPlan = sendAllPlan {planRecipients = [(otherAddr 0, 48080)], planFees = 1920}
 
 -- | The plan of the payment of 20000 of 'stuckSummary', with its change
 -- of 27740 at /1/0
-paymentPlan :: BumpPlan
+paymentPlan :: BumpPlan 'Btc
 paymentPlan = sendAllPlan {planRecipients = [(otherAddr 0, 20000)], planChange = Just (internalAddr 0, legacyPath (Deriv :/ idx 1 :/ idx 0)), planFees = 2260}
 
 -- | A way the recipients of 'sendAllPlan' pay what is missing: who, how
 -- much, and what each of the three is left with
-way :: PaidBy -> Natural -> (Natural, Natural, Natural) -> Reduction
+way :: PaidBy -> Natural -> (Natural, Natural, Natural) -> Reduction 'Btc
 way paidBy missing (first, second, third) =
   Reduction paidBy missing [(otherAddr 0, 30000, first), (otherAddr 1, 10000, second), (otherAddr 2, 7400, third)]
 
 -- | The ways at 11 satoshis a byte: the 260 bytes pay 2860, and 47400 +
 -- 2860 - 50000 = 260 are missing. Alone, a recipient pays all of it.
 -- Together, each pays 86, and the first the 2 left over.
-waysAt11 :: [Reduction]
+waysAt11 :: [Reduction 'Btc]
 waysAt11 =
   [ way (OneRecipient 0) 260 (29740, 10000, 7400),
     way (OneRecipient 1) 260 (30000, 9740, 7400),
@@ -214,13 +215,13 @@ waysAt11 =
 -- | The ways at 100 satoshis a byte: 26000 of fee, 23400 missing. Only the
 -- first recipient has that much. Together, each would pay 7800, more than
 -- the third receives.
-waysAt100 :: [Reduction]
+waysAt100 :: [Reduction 'Btc]
 waysAt100 = [way (OneRecipient 0) 23400 (6600, 10000, 7400)]
 
 -- | The one way of the lone recipient of 'oneRecipientPlan' at 20 satoshis
 -- a byte: the 192 bytes pay 3840, and 48080 + 3840 - 50000 = 1920 are
 -- missing
-loneWayAt20 :: Reduction
+loneWayAt20 :: Reduction 'Btc
 loneWayAt20 = Reduction AllRecipients 1920 [(otherAddr 0, 48080, 46160)]
 
 reductionSpec :: Spec
@@ -320,7 +321,7 @@ noDraw = mkStdGen 0
 
 -- | Confirmed coins of 30000 and of 200000 at /0/1 of the bip44 account,
 -- which a replacement can add
-addedCoin30000, addedCoin200000 :: (Store.Unspent, Address, PoolPath)
+addedCoin30000, addedCoin200000 :: (Store.Unspent 'Btc, Address 'Btc, PoolPath)
 addedCoin30000 = (coinAt 3 1 30000, externalAddr 1, legacyPath (Deriv :/ idx 0 :/ idx 1))
 addedCoin200000 = (coinAt 4 1 200000, externalAddr 1, legacyPath (Deriv :/ idx 0 :/ idx 1))
 
@@ -328,7 +329,7 @@ addedCoin200000 = (coinAt 4 1 200000, externalAddr 1, legacyPath (Deriv :/ idx 0
 -- 11 satoshis a byte in equal shares: 260 / 3 is 86 each, and the first
 -- also pays the 2 left over. 30000 - 88 = 29912, 10000 - 86 = 9914, and
 -- 7400 - 86 = 7314.
-sharedAt11 :: Reduction
+sharedAt11 :: Reduction 'Btc
 sharedAt11 = way AllRecipients 260 (29912, 9914, 7314)
 
 recipientsPaySpec :: Spec
@@ -393,12 +394,12 @@ recipientsPaySpec =
 -- data, 28: 292 virtual bytes, which paid 2920 at 10 satoshis a byte.
 
 -- | The transactions the two coins come from
-legacyFunding, segwitFunding :: Tx
+legacyFunding, segwitFunding :: Tx 'Btc
 legacyFunding = fundingWorth [30000]
 segwitFunding = segwitFundingWorth [20000]
 
 -- | The stuck payment of both coins, as the network has it
-stuckOfBothTypes :: IO Sent
+stuckOfBothTypes :: IO (Sent 'Btc)
 stuckOfBothTypes = do
   let tx = builtTx 0 [(txHash legacyFunding, 0), (txHash segwitFunding, 0)] [(otherAddr 0, 40000), (segwitInternalAddr 0, 7080)]
       parents = [legacyFunding, segwitFunding]
@@ -410,7 +411,7 @@ stuckOfBothTypes = do
 -- address of each of its two accounts and the first change address of the
 -- bip84 one, and the two funding transactions in its history, in block
 -- 800000
-poolOfBothTypes :: ExceptT String (DB IO) Pool
+poolOfBothTypes :: ExceptT String (DB IO) (Pool 'Btc)
 poolOfBothTypes = do
   pool <- testPool
   (legacyId, _) <- testNewAcc
@@ -426,7 +427,7 @@ poolOfBothTypes = do
 
 -- | The plan of the replacement of the stuck payment in that portfolio,
 -- with the configuration given
-planOfBothTypes :: Config -> ExceptT String (DB IO) (Pool, BumpPlan)
+planOfBothTypes :: Config -> ExceptT String (DB IO) (Pool 'Btc, BumpPlan 'Btc)
 planOfBothTypes cfg = do
   pool <- poolOfBothTypes
   stuck <- liftIO $ stuckOfBothTypes
@@ -435,8 +436,8 @@ planOfBothTypes cfg = do
 
 -- | The outputs of a transaction of Bitcoin as addresses and amounts, by
 -- amount, since the builder shuffles them
-paidTo :: TxSignData -> [(Address, Word64)]
-paidTo tsd = sortOn snd [(forceRight (scriptToAddressBS btc out.script), out.value) | out <- tsd.txSignDataTx.outputs]
+paidTo :: TxSignData 'Btc -> [(Address 'Btc, Word64)]
+paidTo tsd = sortOn snd [(forceRight (scriptToAddressBS out.script), out.value.get) | out <- tsd.txSignDataTx.outputs]
 
 bothTypesSpec :: Spec
 bothTypesSpec =
@@ -446,7 +447,7 @@ bothTypesSpec =
         (_, plan) <- planOfBothTypes def
         liftIO $ do
           [(coin.outpoint, coin.value) | coin <- plan.planCoins]
-            `shouldBe` [(OutPoint (txHash legacyFunding) 0, 30000), (OutPoint (txHash segwitFunding) 0, 20000)]
+            `shouldBe` [(OutPoint (txHash legacyFunding) 0, Satoshi 30000), (OutPoint (txHash segwitFunding) 0, Satoshi 20000)]
           plan.planCoinPaths
             `shouldBe` Map.fromList [(externalAddr 0, legacyPath (Deriv :/ idx 0 :/ idx 0)), (segwitExternalAddr 0, segwitPath (Deriv :/ idx 0 :/ idx 0))]
 
@@ -523,7 +524,7 @@ bothTypesSpec =
   where
     -- The coin of 30000 at the first receiving address of the bip84
     -- account, confirmed
-    addedSegwit :: (Store.Unspent, Address, PoolPath)
+    addedSegwit :: (Store.Unspent 'Btc, Address 'Btc, PoolPath)
     addedSegwit =
       ( storeCoin (txHash (segwitFundingWorth [30000]), 0) (Just 800000) (segwitExternalAddr 0) 30000,
         segwitExternalAddr 0,
@@ -535,7 +536,7 @@ reducedDocSpec =
   describe "What bumpfee says before it asks which recipient pays" $ do
     -- In satoshis, as --unit sat asks
     it "numbers the recipients, each with what it receives, then what it would receive paying alone and paying its share when all can" $ do
-      renderedLines (reducedDoc btc UnitSatoshi 11 Nothing waysAt11)
+      renderedLines (reducedDoc UnitSatoshi 11 Nothing waysAt11)
         `shouldBe` [ "The coins of the transaction cannot pay its fee at 11 sat/vB, and no coin of the portfolio is added. The 260 sats missing can come out of what the recipients receive, one of them paying it alone, or all of them in equal shares:",
                      "",
                      "  1  1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  30000 sats",
@@ -550,7 +551,7 @@ reducedDocSpec =
       reducedQuestion waysAt11 `shouldBe` "Who pays it? Type 1, 2, 3 or all, or no"
 
     it "tells which recipients cannot pay alone, and offers no share when all cannot" $ do
-      renderedLines (reducedDoc btc UnitSatoshi 100 Nothing waysAt100)
+      renderedLines (reducedDoc UnitSatoshi 100 Nothing waysAt100)
         `shouldBe` [ "The coins of the transaction cannot pay its fee at 100 sat/vB, and no coin of the portfolio is added. The 23400 sats missing can come out of what the recipients receive, one of them paying it alone:",
                      "",
                      "  1  1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  30000 sats",
@@ -566,7 +567,7 @@ reducedDocSpec =
 
     -- In bitcoins, the unit by default: 1920 satoshis are 0.00001920 btc
     it "tells a lone recipient what it would receive, and asks yes or no" $ do
-      renderedLines (reducedDoc btc UnitBitcoin 20 Nothing [loneWayAt20])
+      renderedLines (reducedDoc UnitBitcoin 20 Nothing [loneWayAt20])
         `shouldBe` [ "The coins of the transaction cannot pay its fee at 20 sat/vB, and no coin of the portfolio is added. The recipient can pay the 0.00001920 btc missing out of what it receives:",
                      "",
                      "  1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00048080 btc",
@@ -579,7 +580,7 @@ sharedDocSpec =
   describe "What bumpfee says when the recipients pay in equal shares without a question" $ do
     -- In satoshis, as --unit sat asks
     it "names each recipient with what it receives and what it receives paying its share, numbering none" $
-      renderedLines (sharedDoc RecipientsPay btc UnitSatoshi 11 Nothing sharedAt11)
+      renderedLines (sharedDoc RecipientsPay UnitSatoshi 11 Nothing sharedAt11)
         `shouldBe` [ "As --recipients-pay asks, the recipients pay the 260 sats the higher fee adds at 11 sat/vB, in equal shares, out of what they receive:",
                      "",
                      "  1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  30000 sats",
@@ -594,7 +595,7 @@ sharedDocSpec =
 
     -- In bitcoins, the unit by default: 1920 satoshis are 0.00001920 btc
     it "tells a lone recipient that it pays it all" $
-      renderedLines (sharedDoc RecipientsPay btc UnitBitcoin 20 Nothing loneWayAt20)
+      renderedLines (sharedDoc RecipientsPay UnitBitcoin 20 Nothing loneWayAt20)
         `shouldBe` [ "As --recipients-pay asks, the recipient pays the 0.00001920 btc the higher fee adds at 20 sat/vB, out of what it receives:",
                      "",
                      "  1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00048080 btc",
@@ -605,15 +606,15 @@ sharedDocSpec =
     -- that locks them: bumpfee adds none of them, and says that they are
     -- there
     it "says what the portfolio holds and cannot spend now, when no coin is added" $
-      take 1 (renderedLines (reducedDoc btc UnitBitcoin 20 (Just (HeldBack 3 180000000)) [loneWayAt20]))
+      take 1 (renderedLines (reducedDoc UnitBitcoin 20 (Just (HeldBack 3 180000000)) [loneWayAt20]))
         `shouldBe` ["The coins of the transaction cannot pay its fee at 20 sat/vB, and no coin of the portfolio is added: it holds 1.80000000 btc more, in 3 coins it cannot spend now, and hw coins says why. The recipient can pay the 0.00001920 btc missing out of what it receives:"]
 
     it "says the same of one coin when --yes had the recipients pay" $
-      take 1 (renderedLines (sharedDoc SenderPays btc UnitSatoshi 11 (Just (HeldBack 1 30000)) sharedAt11))
+      take 1 (renderedLines (sharedDoc SenderPays UnitSatoshi 11 (Just (HeldBack 1 30000)) sharedAt11))
         `shouldBe` ["The coins of the transaction cannot pay its fee at 11 sat/vB, and no coin of the portfolio is added: it holds 30000 sats more, in 1 coin it cannot spend now, and hw coins says why. With --yes, the recipients pay the 260 sats missing in equal shares, out of what they receive:"]
 
     -- Without --recipients-pay, the sender pays: --yes took the shares
     -- because nothing else could pay what is missing
     it "says that --yes had the recipients pay in equal shares what the coins cannot" $
-      take 1 (renderedLines (sharedDoc SenderPays btc UnitSatoshi 11 Nothing sharedAt11))
+      take 1 (renderedLines (sharedDoc SenderPays UnitSatoshi 11 Nothing sharedAt11))
         `shouldBe` ["The coins of the transaction cannot pay its fee at 11 sat/vB, and no coin of the portfolio is added. With --yes, the recipients pay the 260 sats missing in equal shares, out of what they receive:"]

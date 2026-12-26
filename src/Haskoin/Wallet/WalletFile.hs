@@ -2,7 +2,10 @@
 {-# LANGUAGE MultiWayIf #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TupleSections #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | Wallets and their labels as a BIP 329 file ("Haskoin.Wallet.WalletFile.Bip329"),
 -- which exportwallet writes and importwallet reads.
@@ -202,17 +205,17 @@ import Control.Monad
 import Control.Monad.Except
 import Control.Monad.IO.Class (MonadIO (liftIO))
 import Control.Monad.Reader (MonadTrans (lift))
-import Data.Aeson ((.!=), (.:), (.:?), (.=))
-import qualified Data.Aeson as Json
-import Data.Aeson.Types (Pair, Parser)
 import Data.Bifunctor (first)
 import Data.Bits (clearBit, testBit)
+import Data.Bytewise.Json (Pair, Parser, (.!=), (.:), (.:?), (.=))
+import qualified Data.Bytewise.Json as Json
 import Data.Containers.ListUtils (nubOrdOn)
 import Data.Either (rights)
 import Data.List (genericLength, intercalate, nub, nubBy, partition, sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, listToMaybe, mapMaybe, maybeToList)
+import Data.Proxy (Proxy (..))
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.String.Conversions (cs)
@@ -235,12 +238,13 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag (ChainAddress (..), TagSettings (..), accountAddressTags, chainAddressOf, ensureTag, heldTag, noTagFilter, poolTxTags, setTagColor, setTagLocksCoins, tagChainAddress, tagSettings, tagTx, txTags)
 import Haskoin.Wallet.Database.TxInfo (TxInfo (..), TxSummary (..), allPools, liveSummary, txInfoKey)
 import Haskoin.Wallet.Database.TxLabel (poolTxLabels, setTxLabel, txLabel)
-import Haskoin.Wallet.Keys (AccountKind (..), accountDeriv, checkKindOnNetwork, kindName, kindOfPurpose, kindPurpose, networkNamed, portfolioAccounts, portfolioNetworks, sameKey, xPubIndex)
+import Haskoin.Wallet.Keys (AccountKind (..), accountDeriv, checkKindOnNetwork, kindName, kindOfPurpose, kindPurpose, portfolioAccounts, sameKey, xPubIndex)
 import Haskoin.Wallet.Keys.Descriptor
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), networkNamed, portfolioNetworks, withAnyNetwork)
 import Haskoin.Wallet.PayeeAddress (payeeAddress)
 import Haskoin.Wallet.Tags (ShownTag (..), Tag, TagColor, colorName, readTag, readTagColor, tagText)
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), isSigned, nosigHash)
-import Haskoin.Wallet.Util (addrToTextE, visibleText)
+import Haskoin.Wallet.Util (visibleText)
 import Haskoin.Wallet.WalletFile.Bip329
 import Numeric.Natural (Natural)
 
@@ -272,7 +276,12 @@ walletRecords portfolios =
 -- transactions have, and a file of one portfolio names no tag of
 -- another.
 accountRecords :: (MonadUnliftIO m) => Portfolio -> Bool -> (DBAccountId, DBAccount) -> ExceptT String (DB m) [Record]
-accountRecords portfolio withTransactions (accId, acc) = do
+accountRecords portfolio withTransactions held@(_, acc) = case accountPool acc of
+  On _ pool -> poolAccountRecords pool portfolio withTransactions held
+
+-- | The records of an account ('accountRecords'), given its pool
+poolAccountRecords :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Portfolio -> Bool -> (DBAccountId, DBAccount) -> ExceptT String (DB m) [Record]
+poolAccountRecords pool portfolio withTransactions (accId, acc) = do
   heightM <- bestHeight net
   settings <- lift tagSettings
   labelled <- lift $ labelledAddresses accId
@@ -324,8 +333,7 @@ accountRecords portfolio withTransactions (accId, acc) = do
         }
   return $ keyRecord : addressRecords settings labelled tagged <> chainRecords <> pendingRecords <> coinRecords
   where
-    net = accountNetwork acc
-    pool = accountPool acc
+    net = pool.poolNetwork
     kind = accountKind acc
     origin = originText (accountOrigin kind (portfolioFingerprint portfolio) (accountPath portfolio acc))
     -- Every record names the account it is of: its origin, and its
@@ -998,7 +1006,7 @@ originAccountIndex origin = case pathToList (originPath origin) of
 -- what places the account in a portfolio of a wallet
 data WalletKey = WalletKey
   { walletKeyRecord :: !Record,
-    walletKeyNetwork :: !Network,
+    walletKeyNetwork :: !AnyNetwork,
     walletKeyKind :: !AccountKind,
     -- | The index of the portfolio: the last step of the path of the key
     walletKeyIndex :: !Natural,
@@ -1028,7 +1036,7 @@ readWalletKey r = do
     Left "The key is a private key. hw takes the public key of an account, and no file of a wallet should hold a private one"
   netName <- maybe (Left noNetworkKey) Right (recordNetwork r)
   net <- maybe (Left ("Unknown network " <> visibleText netName)) Right (networkNamed (cs netName))
-  xpub <- maybe (Left (keyNotRead net keyText)) Right (xPubImport net keyText)
+  xpub <- maybe (Left (keyNotRead net keyText)) Right (withAnyNetwork net (`xPubImport` keyText))
   unless (xpub.depth == 3 && testBit xpub.index 31) $
     Left "The key is not that of an account, three hardened steps below the master key"
   purposeKindM <- forM (recordPurpose r) $ \purpose ->
@@ -1051,7 +1059,7 @@ readWalletKey r = do
     -- A key whose checksum fails was damaged: a character of the file was
     -- changed, or the line was cut. A key that passes it is whole, and is
     -- the key of another network.
-    keyNotRead :: Network -> Text -> Text
+    keyNotRead :: AnyNetwork -> Text -> Text
     keyNotRead net keyText
       | keyChecksumHolds keyText = "The key does not read as a key of " <> cs net.name
       | otherwise = "The key does not read: its checksum is wrong, as when a character of the key was changed, added or lost"
@@ -1250,7 +1258,8 @@ importPortfolio (walletId, wallet) newWallet index keys = do
     Just (portfolioKey, row) -> do
       let portfolio = Portfolio portfolioKey row walletId wallet
       outcomes <- forM keys $ \key -> do
-        (_, acc) <- poolAccountOf (portfolioPool portfolio key.walletKeyNetwork) key.walletKeyKind
+        (_, acc) <- case key.walletKeyNetwork of
+          AnyNetwork net -> poolAccountOf (portfolioPool portfolio net) key.walletKeyKind
         unless (accountXPubKey acc == key.walletKeyXPub) $
           throwError $
             "The "
@@ -1275,7 +1284,7 @@ importPortfolio (walletId, wallet) newWallet index keys = do
 -- two keys is refused, and so is a portfolio the file does not give every
 -- account of: hw creates a portfolio whole or not at all. The text names
 -- the portfolio, for the refusals.
-wholePortfolioKeys :: String -> [WalletKey] -> Either String [(Network, AccountKind, XPubKey)]
+wholePortfolioKeys :: String -> [WalletKey] -> Either String [(AnyNetwork, AccountKind, XPubKey)]
 wholePortfolioKeys place keys = do
   found <- forM portfolioAccounts $ \(net, kind) ->
     case nubBy sameKey [key.walletKeyXPub | key <- keys, key.walletKeyNetwork == net, key.walletKeyKind == kind] of
@@ -1369,10 +1378,10 @@ importRecord accounts lockedBefore report (number, r) =
   case recordType r of
     AddrRecord
       | isContactRecord r -> importContactRecord accounts report r
-      | otherwise -> labelAddressRecord accounts report r (\acc -> textToAddr (accountNetwork acc) (recordRef r))
+      | otherwise -> labelAddressRecord accounts report r (\acc -> withAnyNetwork (accountNetwork acc) (\net -> On net <$> textToAddr (recordRef r)))
     PubkeyRecord
       | isJust (publicKeyOf (recordRef r)) ->
-          labelAddressRecord accounts report r (\acc -> publicKeyAddress (accountKind acc) (recordRef r))
+          labelAddressRecord accounts report r (\acc -> withAnyNetwork (accountNetwork acc) (\net -> On net <$> publicKeyAddress (accountKind acc) (recordRef r)))
       | otherwise -> return (leftAside, [])
     TxRecord ->
       case hexToTxHash (recordRef r) of
@@ -1420,9 +1429,9 @@ importContactRecord :: (MonadUnliftIO m) => [(Portfolio, DBAccountId, DBAccount)
 importContactRecord accounts report r =
   case named of
     Nothing -> return (report {reportNotKept = reportNotKept report + 1}, [])
-    Just (net, addr) -> do
-      address <- liftEither (contactText net addr)
-      held <- lift $ forM [(accId, acc) | (_, accId, acc) <- accounts, accountNetwork acc == net] (storedAmong [addr])
+    Just (On net addr) -> do
+      let address = contactText addr
+      held <- lift $ forM [(accId, acc) | (_, accId, acc) <- accounts, accountNetwork acc == AnyNetwork net] (storedAmong [addr])
       if any (not . null) held
         then return (report {reportContactsOwn = reportContactsOwn report + 1}, [])
         else do
@@ -1444,9 +1453,8 @@ importContactRecord accounts report r =
             )
   where
     named = do
-      net <- networkNamed . cs =<< recordNetwork r
-      addr <- payeeAddress net (recordRef r)
-      return (net, addr)
+      AnyNetwork net <- networkNamed . cs =<< recordNetwork r
+      On net <$> payeeAddress net (recordRef r)
 
 -- | A public key written in hexadecimal, compressed or not. None for a
 -- key of another kind, such as an x-only key.
@@ -1458,12 +1466,12 @@ publicKeyOf hex = do
 -- | The address of a public key written in hexadecimal in an account of
 -- the kind: its P2PKH address in a BIP44 account, compressed or not, its
 -- P2WPKH address in a BIP84 one, which an uncompressed key does not have
-publicKeyAddress :: AccountKind -> Text -> Maybe Address
+publicKeyAddress :: forall n. (HwNetwork n) => AccountKind -> Text -> Maybe (Address n)
 publicKeyAddress kind hex = do
   key <- publicKeyOf hex
   case kind of
     Bip44 -> Just (pubKeyAddr key)
-    Bip84 -> pubKeyWitnessAddr key
+    Bip84 -> onChain (Proxy @n) (pubKeyWitnessAddr <$> toCompressed key) Nothing
 
 -- | Label and tag the address of a record, read in each account as the
 -- function gives it: see 'placeAddress'. A record with neither a label
@@ -1485,7 +1493,7 @@ publicKeyAddress kind hex = do
 -- left for a second import, since hw generates no change address on the
 -- word of a file: the sync then found the change of the savings with no
 -- tag on its address, and any payment could spend it.
-labelAddressRecord :: (MonadUnliftIO m) => [(Portfolio, DBAccountId, DBAccount)] -> ImportReport -> Record -> (DBAccount -> Maybe Address) -> ExceptT String (DB m) Imported
+labelAddressRecord :: (MonadUnliftIO m) => [(Portfolio, DBAccountId, DBAccount)] -> ImportReport -> Record -> (DBAccount -> Maybe (On Address)) -> ExceptT String (DB m) Imported
 labelAddressRecord accounts report r readOn =
   case (recordLabel r, recordTagsRead r) of
     (Nothing, []) -> return (report, [])
@@ -1553,10 +1561,10 @@ data Placement
 -- account, its chain and its index, which is what its tags need. Its key
 -- path is checked first: the account derives one address at that path,
 -- and it must be the address of the record.
-placeAddress :: (MonadUnliftIO m) => [(DBAccountId, DBAccount)] -> (DBAccount -> Maybe Address) -> Maybe SoftPath -> ExceptT String (DB m) Placement
+placeAddress :: (MonadUnliftIO m) => [(DBAccountId, DBAccount)] -> (DBAccount -> Maybe (On Address)) -> Maybe SoftPath -> ExceptT String (DB m) Placement
 placeAddress accounts readIn keypathM = do
   heldM <- firstJust accounts $ \held@(accId, acc) -> do
-    rows <- lift $ storedAmong (maybeToList (readIn acc)) held
+    rows <- lift $ maybe (return []) (\(On _ addr) -> storedAmong [addr] held) (readIn acc)
     return $ PlacedAt accId <$> listToMaybe rows
   case (heldM, chainIndex =<< keypathM) of
     (Just placed, _) -> return placed
@@ -1566,12 +1574,12 @@ placeAddress accounts readIn keypathM = do
     derived addrType index (accId, acc) =
       case readIn acc of
         Nothing -> return Nothing
-        Just addr -> do
+        Just (On _ addr) -> do
           if deriveChainAddress (accountKind acc) (accountXPubKey acc) (addrDeriv addrType) index /= Just addr
             then return Nothing
             else do
-              text <- liftEither $ addrToTextE (accountNetwork acc) addr
-              let place = ChainAddress accId (isInternal addrType) (fromIntegral index) text
+              let text = addrToText addr
+                  place = ChainAddress accId (isInternal addrType) (fromIntegral index) text
               case addrType of
                 AddrInternal -> return (Just (PlacedOnChangeChain place))
                 AddrExternal -> do
@@ -1617,18 +1625,20 @@ labelTxRecord accounts report r tid =
     (labelM, tags) -> do
       pendingM <- findPendingTx tid
       case pendingM of
-        Just held | maybe (onNetwork held.pendingTxPool) (held.pendingTxPool `elem`) named -> do
-          lift $ forM_ labelM $ \label ->
-            when (takesLabel label (txSignDataLabel held.pendingTxData)) (setPendingTxLabel held label)
-          lift $ tagTx held.pendingTxPool (nosigHash (txSignDataTx held.pendingTxData)) tags
-          lift $ takeTagSettings r
-          return (set labelM tags [txSignDataLabel held.pendingTxData])
+        Just (On net held)
+          | let onPool = On net held.pendingTxPool,
+            maybe (onRecordNetwork onPool) (onPool `elem`) named -> do
+              lift $ forM_ labelM $ \label ->
+                when (takesLabel label (txSignDataLabel held.pendingTxData)) (setPendingTxLabel held label)
+              lift $ tagTx held.pendingTxPool (nosigHash (txSignDataTx held.pendingTxData)) tags
+              lift $ takeTagSettings r
+              return (set labelM tags [txSignDataLabel held.pendingTxData])
         _ -> case named of
           Just [] -> return (unlessNothingSet report {reportOtherAccounts = reportOtherAccounts report + 1}, [])
           Just ofRecord -> setIn ofRecord labelM tags
           Nothing -> do
-            pools <- filter onNetwork <$> lift allPools
-            holders <- filterM (\pool -> lift (isJust <$> P.get (txInfoKey pool tid))) pools
+            pools <- filter onRecordNetwork <$> lift allPools
+            holders <- filterM (\(On _ pool) -> lift (isJust <$> P.get (txInfoKey pool tid))) pools
             if null holders
               then return (unlessNothingSet report {reportTxsMissing = reportTxsMissing report + 1}, [])
               else setIn holders labelM tags
@@ -1643,7 +1653,8 @@ labelTxRecord accounts report r tid =
       Just _ -> nub . map (\(_, _, acc) -> accountPool acc) <$> accountsOfRecord accounts r
     -- Whether a pool is on the network the record names, any pool when
     -- it names none
-    onNetwork pool = maybe True (== poolNetworkName pool) (recordNetwork r)
+    onRecordNetwork :: On Pool -> Bool
+    onRecordNetwork (On _ pool) = maybe True (== poolNetworkName pool) (recordNetwork r)
     -- The report once the label and the tags were set in the portfolios
     -- that held these labels, one for each, with the labels kept
     set labelM tags held =
@@ -1658,7 +1669,7 @@ labelTxRecord accounts report r tid =
         n = genericLength held
         kept = maybe [] (`keptAgainst` held) labelM
     setIn pools labelM tags = do
-      held <- forM pools $ \pool -> lift $ do
+      held <- forM pools $ \(On _ pool) -> lift $ do
         old <- txLabel pool tid
         forM_ labelM $ \label -> when (takesLabel label old) (setTxLabel pool tid label)
         tagTx pool tid tags

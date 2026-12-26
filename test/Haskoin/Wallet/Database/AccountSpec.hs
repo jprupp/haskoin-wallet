@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE QuasiQuotes #-}
@@ -16,7 +17,7 @@ import Control.Monad (replicateM_, void)
 import Control.Monad.Except (ExceptT, runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans (lift)
-import Data.Aeson (eitherDecode, toJSON)
+import Data.Bytewise.Json (eitherDecode, toJSON)
 import Data.Default (def)
 import Data.Either (isLeft)
 import Data.List (sortOn)
@@ -28,7 +29,7 @@ import Data.Word (Word64, Word8)
 import qualified Database.Persist as P
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), testIdentity)
+import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), defaultIdentityTests, testIdentity)
 import Haskoin.Wallet.Amounts (AmountUnit (..), UnitChoice (..))
 import Haskoin.Wallet.Arbitrary (arbitraryAccountKeys, arbitraryNetworkView, arbitraryPortfolioView)
 import Haskoin.Wallet.Cli.Listing (Paging (..))
@@ -46,6 +47,7 @@ import Haskoin.Wallet.Database.Tag (noTagFilter)
 import Haskoin.Wallet.Database.TxInfo (markTxInfoDead, repsertSummary)
 import Haskoin.Wallet.Database.TxLabel (setTxLabel)
 import Haskoin.Wallet.Keys
+import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Numeric.Natural (Natural)
@@ -69,7 +71,7 @@ spec = do
   -- A portfolio as portfolios shows it, and its parts, read back as they
   -- were written
   testIdentity
-    def
+    defaultIdentityTests
       { jsonTests = [JsonBox arbitraryPortfolioView, JsonBox arbitraryNetworkView, JsonBox (arbitraryAccountKeys btc)]
       }
 
@@ -77,7 +79,7 @@ spec = do
 
 -- | The key of an account of a seed, at an index that has one, as the
 -- indexes of these tests all have
-keyOf :: PublicSeed -> AccountKind -> Network -> Natural -> IO XPubKey
+keyOf :: PublicSeed -> AccountKind -> AnyNetwork -> Natural -> IO XPubKey
 keyOf seed kind net index = maybe (fail "The child key at this index is invalid") return (seedAccountKey seed kind net index)
 
 -- | The key of an account written with another child number, as a file of
@@ -94,19 +96,19 @@ accountPaths portfolio =
 
 -- | The account a command works on, by the name of its network and its
 -- purpose
-chosenAccount :: Config -> Portfolio -> Maybe Network -> Maybe AccountKind -> ExceptT String (DB IO) (Text, Int)
+chosenAccount :: Config -> Portfolio -> Maybe AnyNetwork -> Maybe AccountKind -> ExceptT String (DB IO) (Text, Int)
 chosenAccount cfg portfolio netM kindM = (\(_, acc) -> (dBAccountNetwork acc, dBAccountPurpose acc)) <$> chooseAccount cfg portfolio netM kindM
 
 -- | The keys of the twelve accounts of a portfolio of a seed, at an index
 -- that has them, as the indexes of these tests all have, with the key of
 -- one account replaced when given: the input of a portfolio created from
 -- the keys of a file
-portfolioKeysOf :: PublicSeed -> Natural -> IO [(Network, AccountKind, XPubKey)]
+portfolioKeysOf :: PublicSeed -> Natural -> IO [(AnyNetwork, AccountKind, XPubKey)]
 portfolioKeysOf seed index = maybe (fail "The seed has no keys at this index") return (seedPortfolioKeys seed index)
 
 -- | The keys given, with the key of the account of the network and the
 -- type replaced
-withKeyOf :: Network -> AccountKind -> XPubKey -> [(Network, AccountKind, XPubKey)] -> [(Network, AccountKind, XPubKey)]
+withKeyOf :: AnyNetwork -> AccountKind -> XPubKey -> [(AnyNetwork, AccountKind, XPubKey)] -> [(AnyNetwork, AccountKind, XPubKey)]
 withKeyOf net kind key keys = [(n, k, if n == net && k == kind then key else old) | (n, k, old) <- keys]
 
 -- | The indexes of the portfolios of the database, each with the index of
@@ -118,7 +120,7 @@ portfoliosHeld = map (\p -> (walletIndex p.portfolioWallet, portfolioIndex p.por
 -- receiving address of its bip44 account, a coin at the address given,
 -- and a summary, a label, a pending transaction and a synced block around
 -- the transaction of the number
-filled :: Portfolio -> Address -> Word8 -> ExceptT String (DB IO) ()
+filled :: Portfolio -> Address 'Btc -> Word8 -> ExceptT String (DB IO) ()
 filled portfolio addr n = do
   let pool = portfolioPool portfolio btc
   (accId, _) <- accountOf portfolio btc Bip44
@@ -242,8 +244,8 @@ creatingSpec = do
         liftIO $ do
           accountKind acc `shouldBe` Bip84
           dBAccountPurpose acc `shouldBe` 84
-          accountPool acc `shouldBe` Pool portfolio.portfolioId btc
-          accountRef portfolio acc `shouldBe` AccountRef (Place (PortfolioRef 0 0) btc) Bip84
+          accountPool acc `shouldBe` On btc (Pool portfolio.portfolioId btc)
+          accountRef portfolio acc `shouldBe` AccountRef (Place (PortfolioRef 0 0) (AnyNetwork btc)) Bip84
 
     -- Every portfolio is dated as it is created, with its accounts
     it "dates the portfolio at the moment it is created" $
@@ -276,7 +278,7 @@ creatingSpec = do
       inDatabaseE $ do
         first <- testPortfolio
         keys <- liftIO $ portfolioKeysOf testSeed 1
-        let onCash = [(if (net, kind) == (btc, Bip84) then bch else net, kind, key) | (net, kind, key) <- keys]
+        let onCash = [(if (net, kind) == (AnyNetwork btc, Bip84) then AnyNetwork bch else net, kind, key) | (net, kind, key) <- keys]
         lift $
           dbShouldFailWith "portfolio1 of wallet0 cannot be created without a key for each of its twelve accounts, one for every network and type" $
             createPortfolioWith (first.portfolioWalletId, first.portfolioWallet) 1 "" onCash
@@ -285,17 +287,17 @@ creatingSpec = do
       inDatabaseE $ do
         first <- testPortfolio
         keys <- liftIO $ portfolioKeysOf testSeed 1
-        key <- liftIO $ keyOf testSeed Bip44 btc 0
+        key <- liftIO $ keyOf testSeed Bip44 (AnyNetwork btc) 0
         lift $
           dbShouldFailWith "portfolio0 of wallet0 already has this key on btc" $
-            createPortfolioWith (first.portfolioWalletId, first.portfolioWallet) 1 "" (withKeyOf btc Bip44 key keys)
+            createPortfolioWith (first.portfolioWalletId, first.portfolioWallet) 1 "" (withKeyOf (AnyNetwork btc) Bip44 key keys)
 
     it "creates nothing when it refuses a key an account of the network holds" $
       inDatabaseE $ do
         first <- testPortfolio
         keys <- liftIO $ portfolioKeysOf testSeed 1
-        key <- liftIO $ keyOf testSeed Bip44 btc 0
-        lift $ dbShouldFailWith "portfolio0 of wallet0 already has this key on btc" $ createPortfolioWith (first.portfolioWalletId, first.portfolioWallet) 1 "" (withKeyOf btc Bip44 key keys)
+        key <- liftIO $ keyOf testSeed Bip44 (AnyNetwork btc) 0
+        lift $ dbShouldFailWith "portfolio0 of wallet0 already has this key on btc" $ createPortfolioWith (first.portfolioWalletId, first.portfolioWallet) 1 "" (withKeyOf (AnyNetwork btc) Bip44 key keys)
         portfoliosHeld `dbShouldBeE` [(0, 0)]
 
     -- The key of account 0 written with the child number 5', which is
@@ -304,10 +306,10 @@ creatingSpec = do
       inDatabaseE $ do
         first <- testPortfolio
         keys <- liftIO $ portfolioKeysOf testSeed 5
-        key <- liftIO $ keyOf testSeed Bip44 btc 0
+        key <- liftIO $ keyOf testSeed Bip44 (AnyNetwork btc) 0
         lift $
           dbShouldFailWith "portfolio0 of wallet0 already has this key on btc" $
-            createPortfolioWith (first.portfolioWalletId, first.portfolioWallet) 5 "" (withKeyOf btc Bip44 (renumbered 0x80000005 key) keys)
+            createPortfolioWith (first.portfolioWalletId, first.portfolioWallet) 5 "" (withKeyOf (AnyNetwork btc) Bip44 (renumbered 0x80000005 key) keys)
 
 {- The index of the next portfolio -}
 
@@ -396,7 +398,7 @@ testNetworksSpec =
       inDatabaseE $ do
         portfolio <- testPortfolio
         held <- accountOf portfolio btcTestnet3 Bip44
-        key <- liftIO $ keyOf testSeed Bip44 btcTestnet3 0
+        key <- liftIO $ keyOf testSeed Bip44 (AnyNetwork btcTestnet3) 0
         lift (accountWithKey btcTestnet3 (renumbered 0x80000005 key)) `dbShouldBeE` Just held
 
     -- The keys of portfolio 0 of the test mnemonic, but on btctest4 that
@@ -406,30 +408,30 @@ testNetworksSpec =
       inDatabaseE $ do
         held <- lift $ insertWallet testFingerprint
         keys <- liftIO $ portfolioKeysOf testSeed 0
-        key <- liftIO $ keyOf testSeed2 Bip44 btcTest4 0
+        key <- liftIO $ keyOf testSeed2 Bip44 (AnyNetwork btcTest4) 0
         lift $
           dbShouldFailWith "The bip44 account /44'/1'/0' of portfolio0 of wallet0 has one key on btctest and would get another on btctest4: the networks of one path share its key" $
-            createPortfolioWith held 0 "" (withKeyOf btcTest4 Bip44 key keys)
+            createPortfolioWith held 0 "" (withKeyOf (AnyNetwork btcTest4) Bip44 key keys)
 
     -- The test networks of Bitcoin Cash have the coin type 1 too
     it "refuse a bip44 key on bchtest3 other than the one of btctest, since they share the path" $
       inDatabaseE $ do
         held <- lift $ insertWallet testFingerprint
         keys <- liftIO $ portfolioKeysOf testSeed 0
-        key <- liftIO $ keyOf testSeed2 Bip44 bchTest3 0
+        key <- liftIO $ keyOf testSeed2 Bip44 (AnyNetwork bchTest3) 0
         lift $
           dbShouldFailWith "The bip44 account /44'/1'/0' of portfolio0 of wallet0 has one key on btctest and would get another on bchtest3: the networks of one path share its key" $
-            createPortfolioWith held 0 "" (withKeyOf bchTest3 Bip44 key keys)
+            createPortfolioWith held 0 "" (withKeyOf (AnyNetwork bchTest3) Bip44 key keys)
 
     -- btctest comes first of the three test networks of Bitcoin
     it "refuse a bip84 key on btcreg other than the one of btctest, naming the path and the networks" $
       inDatabaseE $ do
         held <- lift $ insertWallet testFingerprint
         keys <- liftIO $ portfolioKeysOf testSeed 0
-        key <- liftIO $ keyOf testSeed2 Bip84 btcRegTest 0
+        key <- liftIO $ keyOf testSeed2 Bip84 (AnyNetwork btcRegTest) 0
         lift $
           dbShouldFailWith "The bip84 account /84'/1'/0' of portfolio0 of wallet0 has one key on btctest and would get another on btcreg: the networks of one path share its key" $
-            createPortfolioWith held 0 "" (withKeyOf btcRegTest Bip84 key keys)
+            createPortfolioWith held 0 "" (withKeyOf (AnyNetwork btcRegTest) Bip84 key keys)
 
 {- The account and the pool a command works on -}
 
@@ -444,7 +446,7 @@ choosingSpec = do
     it "is on the network --network names" $
       inDatabaseE $ do
         portfolio <- testPortfolio
-        chosenAccount def portfolio (Just bch) Nothing `dbShouldBeE` ("bch", 44)
+        chosenAccount def portfolio (Just (AnyNetwork bch)) Nothing `dbShouldBeE` ("bch", 44)
 
     it "is of the type --type names" $
       inDatabaseE $ do
@@ -454,7 +456,7 @@ choosingSpec = do
     it "is on the network the key default-network names" $
       inDatabaseE $ do
         portfolio <- testPortfolio
-        chosenAccount (showingEveryNetwork def) {configDefaultNetwork = btcTest4} portfolio Nothing Nothing `dbShouldBeE` ("btctest4", 44)
+        chosenAccount (showingEveryNetwork def) {configDefaultNetwork = AnyNetwork btcTest4} portfolio Nothing Nothing `dbShouldBeE` ("btctest4", 44)
 
     it "is of the type the key default-type names" $
       inDatabaseE $ do
@@ -464,7 +466,7 @@ choosingSpec = do
     it "takes --network over the key default-network" $
       inDatabaseE $ do
         portfolio <- testPortfolio
-        chosenAccount (showingEveryNetwork def) {configDefaultNetwork = btcTest4} portfolio (Just btc) Nothing `dbShouldBeE` ("btc", 44)
+        chosenAccount (showingEveryNetwork def) {configDefaultNetwork = AnyNetwork btcTest4} portfolio (Just (AnyNetwork btc)) Nothing `dbShouldBeE` ("btc", 44)
 
     it "takes --type over the key default-type" $
       inDatabaseE $ do
@@ -474,14 +476,14 @@ choosingSpec = do
     it "is the bip44 account on a network of Bitcoin Cash though the default type is bip84" $
       inDatabaseE $ do
         portfolio <- testPortfolio
-        chosenAccount (configWith "default-type = \"bip84\"") portfolio (Just bch) Nothing `dbShouldBeE` ("bch", 44)
+        chosenAccount (configWith "default-type = \"bip84\"") portfolio (Just (AnyNetwork bch)) Nothing `dbShouldBeE` ("bch", 44)
 
     it "refuses --type bip84 on a network of Bitcoin Cash" $
       inDatabaseE $ do
         portfolio <- testPortfolio
         lift $
           dbShouldFailWith "A bip84 account needs SegWit, which bch does not have" $
-            chosenAccount def portfolio (Just bch) (Just Bip84)
+            chosenAccount def portfolio (Just (AnyNetwork bch)) (Just Bip84)
 
   describe "The type of account of a command on a network" $ do
     it "is bip44 unless the configuration or --type say otherwise" $
@@ -489,11 +491,11 @@ choosingSpec = do
 
     it "ignores a bip84 default on every network of Bitcoin Cash, and is bip44 there" $ do
       let segwitByDefault = configWith "default-type = \"bip84\""
-      (defaultKindOn segwitByDefault <$> [bch, bchTest3, bchTest4, bchRegTest]) `shouldBe` [Bip44, Bip44, Bip44, Bip44]
+      (defaultKindOn segwitByDefault <$> [AnyNetwork bch, AnyNetwork bchTest3, AnyNetwork bchTest4, AnyNetwork bchRegTest]) `shouldBe` [Bip44, Bip44, Bip44, Bip44]
 
     it "follows a bip84 default on every network of Bitcoin" $ do
       let segwitByDefault = configWith "default-type = \"bip84\""
-      (defaultKindOn segwitByDefault <$> [btc, btcTestnet3, btcTest4, btcRegTest]) `shouldBe` [Bip84, Bip84, Bip84, Bip84]
+      (defaultKindOn segwitByDefault <$> [AnyNetwork btc, AnyNetwork btcTestnet3, AnyNetwork btcTest4, AnyNetwork btcRegTest]) `shouldBe` [Bip84, Bip84, Bip84, Bip84]
 
     it "refuses an explicit bip84 on every network of Bitcoin Cash" $ do
       chooseKind def bch (Just Bip84) `shouldBe` Left "A bip84 account needs SegWit, which bch does not have"
@@ -592,7 +594,7 @@ listingSpec =
     it "gives a whole portfolio a pool on each of its eight networks, Bitcoin and Bitcoin Cash first" $
       inDatabaseE $ do
         portfolio <- testPortfolio
-        (map poolNetworkName <$> lift (portfolioPools portfolio.portfolioId))
+        (map (\(On _ pool) -> poolNetworkName pool) <$> lift (portfolioPools portfolio.portfolioId))
           `dbShouldBeE` ["btc", "bch", "btctest", "btctest4", "btcreg", "bchtest3", "bchtest4", "bchreg"]
 
     it "finds every pool of the database on a network, each once though it has two accounts there" $
@@ -621,7 +623,7 @@ listingSpec =
         portfolio <- nextPortfolioOf testMnemonic
         (_, acc) <- accountOf portfolio bch Bip44
         portfolioOfAccount acc `dbShouldBeE` portfolio
-        accountRefOf acc `dbShouldBeE` AccountRef (Place (PortfolioRef 0 1) bch) Bip44
+        accountRefOf acc `dbShouldBeE` AccountRef (Place (PortfolioRef 0 1) (AnyNetwork bch)) Bip44
 
 {- Deleting -}
 
@@ -733,7 +735,7 @@ activitySpec =
         portfolio <- testPortfolio
         (accId, _) <- accountOf portfolio bch Bip44
         _ <- genExtAddress def accId ""
-        updateAddressBalances bch accId [paidOnce bchExternalAddr 1000]
+        lift $ updateAddressBalances accId [paidOnce bchExternalAddr 1000]
         lift (portfolioHasActivity portfolio.portfolioId) `dbShouldBeE` True
 
     it "is true once it has a coin" $
@@ -797,9 +799,9 @@ balanceSpec =
           _ <- genExtAddress def accId ""
           _ <- refreshCoins btc accId (const seenTime) [externalAddr 0] [storeCoin (fakeTxHash 1, 0) (Just 800000) (externalAddr 0) 50000]
           -- The sync that brought the coin finished, at its block
-          lift $ updateSyncedBlock (accountPool acc) (SyncedBlock (fakeBlockHash 1) 800000) (SyncedBlock (fakeBlockHash 0) 799900)
+          lift $ updateSyncedBlock (valueOn btc (accountPool acc)) (SyncedBlock (fakeBlockHash 1) 800000) (SyncedBlock (fakeBlockHash 0) 799900)
         -- Newest first: the second address holds nothing
-        addressFunds <$> commandResponse wallet (DefaultUnit UnitBitcoin) (CommandAddresses (Target (Just btc) (Just Bip44)) False noTagFilter (OnScreen Nothing) (Paging Nothing Nothing Nothing))
+        addressFunds <$> commandResponse wallet (DefaultUnit UnitBitcoin) (CommandAddresses (Target (Just (AnyNetwork btc)) (Just Bip44)) False noTagFilter (OnScreen Nothing) (Paging Nothing Nothing Nothing))
           `shouldReturn` Right [("1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", Holds (CoinTotals 0 0)), ("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", Holds (CoinTotals 50000 50000))]
 
     it "add up those of its addresses" $
@@ -835,7 +837,7 @@ addressFunds other = Left (show other)
 {- A portfolio as portfolios shows it -}
 
 -- | The figures of a view on a network
-figuresOn :: Network -> PortfolioView -> [NetworkView]
+figuresOn :: AnyNetwork -> PortfolioView -> [NetworkView]
 figuresOn net view = [figures | figures <- viewNetworks view, networkViewNetwork figures == net]
 
 -- | The view of portfolio 0 of the test wallet as the database has it
@@ -857,8 +859,8 @@ paidOnBothTypes = do
   replicateM_ 2 $ genExtAddress def legacyId ""
   _ <- nextChangeAddress def legacyId []
   _ <- genExtAddress def segwitId ""
-  updateAddressBalances btc legacyId [Store.Balance (externalAddr 0) 5000 300 2 3 9000]
-  updateAddressBalances btc segwitId [Store.Balance (segwitExternalAddr 0) 7000 0 1 1 7000]
+  lift $ updateAddressBalances legacyId [Store.Balance (externalAddr 0) (Satoshi 5000) (Satoshi 300) 2 3 (Satoshi 9000)]
+  lift $ updateAddressBalances segwitId [Store.Balance (segwitExternalAddr 0) (Satoshi 7000) (Satoshi 0) 1 1 (Satoshi 7000)]
   void $ lift $ updateAccountBalances legacyId
   void $ lift $ updateAccountBalances segwitId
 
@@ -877,28 +879,28 @@ viewSpec =
         paidOnBothTypes
         view <- viewNow
         -- 5000 + 7000 = 12000 confirmed, 300 + 0 unconfirmed
-        liftIO $ [(networkViewConfirmed figures, networkViewUnconfirmed figures) | figures <- figuresOn btc view] `shouldBe` [(12000, 300)]
+        liftIO $ [(networkViewConfirmed figures, networkViewUnconfirmed figures) | figures <- figuresOn (AnyNetwork btc) view] `shouldBe` [(12000, 300)]
 
     it "counts the coins of the bip44 and of the bip84 account on btc together" $
       inDatabaseE $ do
         paidOnBothTypes
         view <- viewNow
         -- 2 + 1 = 3
-        liftIO $ (networkViewCoins <$> figuresOn btc view) `shouldBe` [3]
+        liftIO $ (networkViewCoins <$> figuresOn (AnyNetwork btc) view) `shouldBe` [3]
 
     it "counts the addresses of the bip44 and of the bip84 account on btc together, receiving and change ones" $
       inDatabaseE $ do
         paidOnBothTypes
         view <- viewNow
         -- 2 receiving + 1 change of the bip44 account, 1 receiving of the bip84 one
-        liftIO $ (networkViewAddresses <$> figuresOn btc view) `shouldBe` [4]
+        liftIO $ (networkViewAddresses <$> figuresOn (AnyNetwork btc) view) `shouldBe` [4]
 
     it "keeps the figures of each network apart: what btc holds is not on bch" $
       inDatabaseE $ do
         paidOnBothTypes
         view <- viewNow
         liftIO $
-          [(networkViewConfirmed figures, networkViewUnconfirmed figures, networkViewCoins figures, networkViewAddresses figures) | figures <- figuresOn bch view]
+          [(networkViewConfirmed figures, networkViewUnconfirmed figures, networkViewCoins figures, networkViewAddresses figures) | figures <- figuresOn (AnyNetwork bch) view]
             `shouldBe` [(0, 0, 0, 0)]
 
     -- A sync ends with the block it synced to. The portfolio syncs on
@@ -910,15 +912,15 @@ viewSpec =
         lift $ updateSyncedBlock (portfolioPool portfolio btc) (SyncedBlock (fakeBlockHash 1) 800000) (SyncedBlock (fakeBlockHash 0) 799900)
         later <- viewNow
         liftIO $
-          (networkViewSynced <$> figuresOn btc earlier, networkViewSynced <$> figuresOn btc later, networkViewSynced <$> figuresOn bch later)
+          (networkViewSynced <$> figuresOn (AnyNetwork btc) earlier, networkViewSynced <$> figuresOn (AnyNetwork btc) later, networkViewSynced <$> figuresOn (AnyNetwork bch) later)
             `shouldBe` ([False], [True], [False])
 
     it "has both types on btc, and bip44 alone on bch" $
       inDatabaseE $ do
         view <- viewNow
         liftIO $ do
-          [keysKind <$> networkViewAccounts figures | figures <- figuresOn btc view] `shouldBe` [[Bip44, Bip84]]
-          [keysKind <$> networkViewAccounts figures | figures <- figuresOn bch view] `shouldBe` [[Bip44]]
+          [keysKind <$> networkViewAccounts figures | figures <- figuresOn (AnyNetwork btc) view] `shouldBe` [[Bip44, Bip84]]
+          [keysKind <$> networkViewAccounts figures | figures <- figuresOn (AnyNetwork bch) view] `shouldBe` [[Bip44]]
 
     -- A confirmed coin of 50000 at the first bip44 address and one of
     -- 30000 at the first bip84 address
@@ -932,8 +934,8 @@ viewSpec =
         view <- portfolioView portfolio coinTotals
         -- 50000 + 30000 = 80000
         liftIO $ do
-          (networkViewSpendable <$> figuresOn btc view) `shouldBe` [80000]
-          (networkViewSpendable <$> figuresOn bch view) `shouldBe` [0]
+          (networkViewSpendable <$> figuresOn (AnyNetwork btc) view) `shouldBe` [80000]
+          (networkViewSpendable <$> figuresOn (AnyNetwork bch) view) `shouldBe` [0]
 
     -- The descriptors and the zpub are those of test/data/descriptors,
     -- their checksums computed apart from hw. SLIP-132 gives a bip44
@@ -942,7 +944,7 @@ viewSpec =
       inDatabaseE $ do
         view <- viewNow
         liftIO $
-          concatMap networkViewAccounts (figuresOn btc view)
+          concatMap networkViewAccounts (figuresOn (AnyNetwork btc) view)
             `shouldBe` [ AccountKeys
                            Bip44
                            (Deriv :| idx 44 :| idx 0 :| idx 0)
@@ -999,7 +1001,7 @@ fixtureView =
       viewCreated = fixtureTime,
       viewNetworks =
         [ NetworkView
-            { networkViewNetwork = btc,
+            { networkViewNetwork = AnyNetwork btc,
               networkViewSynced = True,
               networkViewConfirmed = 5000,
               networkViewUnconfirmed = 300,

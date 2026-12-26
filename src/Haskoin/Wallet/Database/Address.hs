@@ -1,7 +1,10 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TupleSections #-}
+{-# LANGUAGE TypeApplications #-}
 {-# OPTIONS_GHC -fno-warn-orphans #-}
 
 -- | The addresses of an account: external ones to receive with and internal
@@ -40,9 +43,8 @@ import Control.Monad
 import Control.Monad.Except
 import Control.Monad.IO.Class (MonadIO (liftIO))
 import Control.Monad.Reader (MonadTrans (lift))
-import Data.Aeson
-import Data.Aeson.Types (Pair, Parser)
-import qualified Data.Aeson.Types as Json
+import Data.Bytewise.Json (FromJSON (..), Pair, Parser, ToJSON (..), object, withObject, (.!=), (.:), (.:?), (.=))
+import qualified Data.Bytewise.Json as Json
 import Data.Char (isDigit)
 import Data.List (genericTake, intercalate, nub)
 import Data.List.Split (chunksOf)
@@ -64,8 +66,9 @@ import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Portfolio (Portfolio (..), portfolioText)
 import Haskoin.Wallet.Database.Tag (TagFilter (..), addressKept, isTagFiltered, noTagFilter)
 import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), addressKind, checkKindOnNetwork, keyAddress, kindName, kindNamed, kindNames, pathStep, poolPathText, readingNetworks)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), withAnyNetwork)
 import Haskoin.Wallet.Tags (ShownTag, Tag, tagText)
-import Haskoin.Wallet.Util (addrToTextE, jsonTime, liftMaybe, readNatural, rowLimit, textToAddrE)
+import Haskoin.Wallet.Util (jsonTime, liftMaybe, readNatural, rowLimit, textToAddrE)
 import Numeric.Natural (Natural)
 
 {- The two chains -}
@@ -139,7 +142,7 @@ data AddressFunds
 -- t'AddressFunds'). When it is false, every balance is zero and says
 -- nothing of the chain: a script must read the key before the amounts.
 -- The amounts stay, so that the object has the same keys either way.
-addressWithFunds :: Network -> DBAddress -> AddressFunds -> [ShownTag] -> Json.Value
+addressWithFunds :: AnyNetwork -> DBAddress -> AddressFunds -> [ShownTag] -> Json.Value
 addressWithFunds net addr funds tags =
   object (addressTypePairs net addr <> addressPairs addr ["total" .= totals.coinsTotal, "spendable" .= totals.coinsSpendable] <> ["synced" .= synced, "tags" .= tags])
   where
@@ -170,7 +173,7 @@ parseAddressTags = withObject "DBAddress" (\o -> o .:? "tags" .!= [])
 -- the unspendable values, and the parts of the unspendable one, as
 -- balances --verbose shows them. The type of its account comes with its
 -- path ('addressTypePairs'), and its tags under "tags".
-addressWithCoinBalance :: Network -> DBAddress -> CoinBalance -> [ShownTag] -> Json.Value
+addressWithCoinBalance :: AnyNetwork -> DBAddress -> CoinBalance -> [ShownTag] -> Json.Value
 addressWithCoinBalance net addr balance tags =
   object $
     ["tags" .= tags]
@@ -214,7 +217,7 @@ parseAddressWithCoinBalance value = do
 -- the same way. None for an address that does not read on the network,
 -- which hw never stores. The row does not keep the type, so a row read
 -- back from JSON ignores it.
-addressTypePairs :: Network -> DBAddress -> [Pair]
+addressTypePairs :: AnyNetwork -> DBAddress -> [Pair]
 addressTypePairs net addr = ["type" .= pathKind path | Just path <- [addrPoolPath net addr]]
 
 -- | The keys of an address, with more balances than those it stores when
@@ -398,10 +401,9 @@ appendAddress :: (MonadUnliftIO m) => DBAccountId -> AddrType -> ExceptT String 
 appendAddress accId addrType = do
   acc <- getAccountById accId
   let next = dBAccountCount addrType acc
-  let addrM = deriveChainAddress (accountKind acc) (accountXPubKey acc) (addrDeriv addrType) (fromIntegral next)
   lift $ P.update accId [dBAccountField addrType P.=. next + 1]
-  case addrM of
-    Just addr -> insertAddress (accountNetwork acc) accId addrType next addr
+  case derivedAddress acc addrType (fromIntegral next) of
+    Just (On _ addr) -> insertAddress accId addrType next addr
     Nothing -> appendAddress accId addrType
 
 -- | Refuse to generate past the gap of BIP44: no more than the gap of unused
@@ -442,7 +444,7 @@ checkGap cfg accId addrType = do
 -- the option, the command of a refusal on bch showed the address of btc
 -- at that path, which a payer of Bitcoin Cash can pay too, under a key
 -- that the account of bch never looks at.
-gapReached :: Network -> AddrType -> Network -> AccountKind -> Natural -> Natural -> String
+gapReached :: AnyNetwork -> AddrType -> AnyNetwork -> AccountKind -> Natural -> Natural -> String
 gapReached defaultNet addrType net kind gap used = case addrType of
   AddrExternal
     | gap == 1 -> "The receiving address " <> pathAt used <> " of " <> net.name <> " awaits a payment. Give it out again with " <> showCommand (pathAt used) <> ", or raise gap in the configuration file"
@@ -510,10 +512,10 @@ highestUsedWhere accId addrType kept = do
   return $ fromIntegral <$> resM
 
 -- | Store an address of a chain, at its index, without a label or balances
-insertAddress :: (MonadUnliftIO m) => Network -> DBAccountId -> AddrType -> Int -> Address -> ExceptT String (DB m) DBAddress
-insertAddress net accId addrType index addr = do
+insertAddress :: (MonadUnliftIO m, HwNetwork n) => DBAccountId -> AddrType -> Int -> Address n -> ExceptT String (DB m) DBAddress
+insertAddress accId addrType index addr = do
   time <- liftIO getCurrentTime
-  addrT <- liftEither $ addrToTextE net addr
+  let addrT = addrToText addr
   let row = DBAddress accId (isInternal addrType) index addrT "" 0 0 0 0 0 time
   lift $ P.insert_ row
   return row
@@ -543,21 +545,20 @@ changeTakesNoLabel = "A change address takes no label. Only a receiving address 
 
 -- | Store the balances the store reports for addresses of the account. A
 -- balance of an address of another account changes nothing.
-updateAddressBalances :: (MonadUnliftIO m) => Network -> DBAccountId -> [Store.Balance] -> ExceptT String (DB m) ()
-updateAddressBalances net accId storeBals =
-  forM_ storeBals $ \s -> do
-    addrT <- liftEither $ addrToTextE net s.address
-    lift . update $ \a -> do
+updateAddressBalances :: (MonadUnliftIO m, HwNetwork n) => DBAccountId -> [Store.Balance n] -> DB m ()
+updateAddressBalances accId storeBals =
+  forM_ storeBals $ \s ->
+    update $ \a -> do
       set
         a
-        [ DBAddressBalanceConfirmed =. val s.confirmed,
-          DBAddressBalanceUnconfirmed =. val s.unconfirmed,
+        [ DBAddressBalanceConfirmed =. val s.confirmed.get,
+          DBAddressBalanceUnconfirmed =. val s.unconfirmed.get,
           DBAddressBalanceCoins =. val s.utxo,
           DBAddressBalanceTxs =. val s.txs,
-          DBAddressBalanceReceived =. val s.received
+          DBAddressBalanceReceived =. val s.received.get
         ]
       where_ $
-        a ^. DBAddressAddress ==. val addrT
+        a ^. DBAddressAddress ==. val (addrToText s.address)
           &&. a ^. DBAddressAccount ==. val accId
 
 -- | Every row of an address the user typed, however it is written, each
@@ -580,12 +581,12 @@ findAddressByText addrTxt = do
 -- --network, with the networks named: hw does not guess which chain an
 -- address is meant on. An address the wallet has on hidden networks alone
 -- is refused, with the way to show its network ('chooseOnNetwork').
-addressByText :: (MonadUnliftIO m) => Config -> Maybe Network -> Text -> ExceptT String (DB m) (Portfolio, DBAccountId, DBAddress)
+addressByText :: (MonadUnliftIO m) => Config -> Maybe AnyNetwork -> Text -> ExceptT String (DB m) (Portfolio, DBAccountId, DBAddress)
 addressByText cfg netM addrTxt = addressByTextOr ("The wallet has no address " <> cs addrTxt) cfg netM addrTxt
 
 -- | 'addressByText', with the refusal of an address the wallet does not
 -- have given: a command can say there what the user may do instead
-addressByTextOr :: (MonadUnliftIO m) => String -> Config -> Maybe Network -> Text -> ExceptT String (DB m) (Portfolio, DBAccountId, DBAddress)
+addressByTextOr :: (MonadUnliftIO m) => String -> Config -> Maybe AnyNetwork -> Text -> ExceptT String (DB m) (Portfolio, DBAccountId, DBAddress)
 addressByTextOr notHeld cfg netM addrTxt = do
   found <- lift $ findAddressByText addrTxt
   onNetworks <- forM found $ \row@(_, accId, _) -> (row,) . accountNetwork <$> getAccountById accId
@@ -611,7 +612,7 @@ addressByTextOr notHeld cfg netM addrTxt = do
 -- default network, as for an address ('chooseOnNetwork'). A type given
 -- that the network given does not have is refused, as 'chooseKind'
 -- refuses it.
-heldAddressAt :: (MonadUnliftIO m) => Config -> Portfolio -> Maybe Network -> Maybe AccountKind -> AddrType -> KeyIndex -> ExceptT String (DB m) (DBAccountId, DBAddress)
+heldAddressAt :: (MonadUnliftIO m) => Config -> Portfolio -> Maybe AnyNetwork -> Maybe AccountKind -> AddrType -> KeyIndex -> ExceptT String (DB m) (DBAccountId, DBAddress)
 heldAddressAt cfg portfolio netM kindM addrType index = do
   forM_ ((,) <$> netM <*> kindM) $ \(net, kind) -> liftEither (checkKindOnNetwork net kind)
   found <- lift $ rowsAtPath cfg portfolio kindM addrType index
@@ -637,7 +638,7 @@ heldAddressAt cfg portfolio netM kindM addrType index = do
 -- an address there. The account is of the type given, or else of the
 -- default type of its network ('defaultKindOn'), so that a path without
 -- its type, as in \/0\/3, is of the account receive gives out addresses of.
-rowsAtPath :: (MonadUnliftIO m) => Config -> Portfolio -> Maybe AccountKind -> AddrType -> KeyIndex -> DB m [((DBAccountId, DBAddress), Network)]
+rowsAtPath :: (MonadUnliftIO m) => Config -> Portfolio -> Maybe AccountKind -> AddrType -> KeyIndex -> DB m [((DBAccountId, DBAddress), AnyNetwork)]
 rowsAtPath cfg portfolio kindM addrType index = do
   accounts <- portfolioAccountRows portfolio.portfolioId
   fmap catMaybes . forM accounts $ \(accId, acc) -> do
@@ -702,7 +703,7 @@ addressNamedText = \case
 -- | The address of a pool that the user named, when the pool holds it. An
 -- address is read on the network of the pool, and found whatever its
 -- form ('inPool'). A path is that of the account of its type in the pool.
-poolAddressNamed :: (MonadUnliftIO m) => Pool -> AddressNamed -> ExceptT String (DB m) (Maybe Address)
+poolAddressNamed :: (MonadUnliftIO m, HwNetwork n) => Pool n -> AddressNamed -> ExceptT String (DB m) (Maybe (Address n))
 poolAddressNamed pool = \case
   NamedByAddress typed -> do
     addr <- liftEither $ textToAddrE pool.poolNetwork typed
@@ -719,13 +720,13 @@ data NetworkMiss
   = -- | No row was found, on any network
     FoundNowhere
   | -- | The rows are on the networks listed, which are all hidden
-    OnHiddenNetworks ![Network]
+    OnHiddenNetworks ![AnyNetwork]
   | -- | No row is on the --network given. The rows are on the networks
     -- listed.
-    NotOnGivenNetwork !Network ![Network]
+    NotOnGivenNetwork !AnyNetwork ![AnyNetwork]
   | -- | The rows are on the networks listed, and none of them is the
     -- default network
-    OnSeveralNetworks ![Network]
+    OnSeveralNetworks ![AnyNetwork]
 
 -- | The one row a command means among those found, each on its network.
 -- Only the rows on the networks hw shows count: a hidden network is no
@@ -739,7 +740,7 @@ data NetworkMiss
 -- the rows found on hidden networks alone, which the caller refuses with
 -- the way to show one ('onHiddenNetworks'). The caller says what was not
 -- found, in its own words.
-chooseOnNetwork :: Config -> Maybe Network -> [(row, Network)] -> Either NetworkMiss row
+chooseOnNetwork :: Config -> Maybe AnyNetwork -> [(row, AnyNetwork)] -> Either NetworkMiss row
 chooseOnNetwork cfg netM everywhere =
   case (netM, found) of
     (_, [])
@@ -756,7 +757,7 @@ chooseOnNetwork cfg netM everywhere =
 -- | The refusal of an address the user typed that the wallet has on
 -- several networks, when nothing says which one is meant: the test
 -- networks share their keys, and hw does not guess the chain
-onSeveralNetworks :: Text -> [Network] -> String
+onSeveralNetworks :: Text -> [AnyNetwork] -> String
 onSeveralNetworks addrTxt networks =
   "The address " <> cs addrTxt <> " is on " <> networksText (nub networks) <> ": give the --network"
 
@@ -782,7 +783,7 @@ afterAnAddress text
 -- and the listing would go on in the first section each time. So an
 -- address that several sections hold is refused, and the user is asked
 -- for --network, as 'addressByText' asks for it.
-sectionOfAddress :: Text -> [(Network, Maybe row)] -> Either String (Maybe (Int, row))
+sectionOfAddress :: Text -> [(AnyNetwork, Maybe row)] -> Either String (Maybe (Int, row))
 sectionOfAddress addrTxt sections =
   case [(i, net, row) | (i, (net, Just row)) <- zip [0 ..] sections] of
     [] -> Right Nothing
@@ -792,10 +793,11 @@ sectionOfAddress addrTxt sections =
 -- | The accounts that have some of the addresses each account reads on its
 -- network, each once, with their portfolios: the addresses of a text that
 -- reads differently on each network, such as a recipient with its amount
-accountsHolding :: (MonadUnliftIO m) => (Network -> [Address]) -> ExceptT String (DB m) [(Portfolio, DBAccountId, DBAccount)]
+accountsHolding :: (MonadUnliftIO m) => (forall n. (HwNetwork n) => Network n -> [Address n]) -> ExceptT String (DB m) [(Portfolio, DBAccountId, DBAccount)]
 accountsHolding readOn = lift $ filterM holds =<< getAccounts
   where
-    holds (_, accId, acc) = not . null <$> storedAmong (readOn (accountNetwork acc)) (accId, acc)
+    holds (_, accId, acc) = withAnyNetwork (accountNetwork acc) $ \net ->
+      not . null <$> storedAmong (readOn net) (accId, acc)
 
 -- | The addresses among those given that the wallet holds on the network,
 -- each once, in the order given, with the pool that holds it: an address
@@ -803,12 +805,12 @@ accountsHolding readOn = lift $ filterM holds =<< getAccounts
 -- on another network is another address, which the wallet may not have:
 -- a legacy address of Bitcoin reads on Bitcoin Cash too, where the
 -- accounts of the wallet have other keys.
-heldOnNetwork :: (MonadUnliftIO m) => Network -> [Address] -> DB m [(Address, Pool)]
+heldOnNetwork :: (MonadUnliftIO m, HwNetwork n) => Network n -> [Address n] -> DB m [(Address n, Pool n)]
 heldOnNetwork net addrs = do
   pools <- poolsOnNetwork net
   holders <- forM pools $ \pool -> do
     rows <- fmap concat . mapM (storedAmong addrs) =<< poolAccounts pool
-    return [(addr, pool) | row <- rows, Just addr <- [textToAddr net (dBAddressAddress row)]]
+    return [(addr, pool) | row <- rows, Just addr <- [textToAddr (dBAddressAddress row)]]
   let holderOf = Map.fromList (concat holders)
   return [(addr, pool) | addr <- nub addrs, Just pool <- [Map.lookup addr holderOf]]
 
@@ -825,15 +827,15 @@ heldOnNetwork net addrs = do
 -- Each account kept on the network is asked for the addresses, with one
 -- query for each account, so a caller that knows which portfolios cannot
 -- hold them leaves those out.
-heldRowsOnNetwork :: (MonadUnliftIO m) => (Portfolio -> Bool) -> Network -> [Address] -> DB m (Map Address (Portfolio, DBAddress))
+heldRowsOnNetwork :: (MonadUnliftIO m, HwNetwork n) => (Portfolio -> Bool) -> Network n -> [Address n] -> DB m (Map (Address n) (Portfolio, DBAddress))
 heldRowsOnNetwork keeps net addrs
   | null addrs = return Map.empty
   | otherwise = do
       accounts <- getAccounts
-      found <- forM [(portfolio, (accId, acc)) | (portfolio, accId, acc) <- accounts, keeps portfolio, accountNetwork acc == net] $
+      found <- forM [(portfolio, (accId, acc)) | (portfolio, accId, acc) <- accounts, keeps portfolio, accountNetwork acc == AnyNetwork net] $
         \(portfolio, account) -> do
           rows <- storedAmong addrs account
-          return [(addr, (portfolio, row)) | row <- rows, Just addr <- [textToAddr net (dBAddressAddress row)]]
+          return [(addr, (portfolio, row)) | row <- rows, Just addr <- [textToAddr (dBAddressAddress row)]]
       return $ Map.fromList (concat found)
 
 -- | The addresses of the account among the given ones. The account reads
@@ -841,22 +843,22 @@ heldRowsOnNetwork keeps net addrs
 -- text: a Bitcoin Cash address is found written without its prefix, or in
 -- the legacy form of Bitcoin, as well as in the form hw stores.
 addressesAmong :: (MonadUnliftIO m) => [Text] -> (DBAccountId, DBAccount) -> DB m [DBAddress]
-addressesAmong addrs held@(_, acc) = storedAmong (mapMaybe (textToAddr (accountNetwork acc)) addrs) held
+addressesAmong addrs held@(_, acc) = withAnyNetwork (accountNetwork acc) $ \(_ :: Network n) ->
+  storedAmong (mapMaybe (textToAddr @n) addrs) held
 
 -- | The addresses of the account among the given addresses of its network.
 -- They are looked for 'inListBatch' at a time: the sync asks about every
 -- address of a pool whose balance changed, every one on its first sync,
 -- and SQLite takes no more than 32766 of them in one query.
-storedAmong :: (MonadUnliftIO m) => [Address] -> (DBAccountId, DBAccount) -> DB m [DBAddress]
+storedAmong :: (MonadUnliftIO m, HwNetwork n) => [Address n] -> (DBAccountId, DBAccount) -> DB m [DBAddress]
 storedAmong = storedAmongBy inListBatch
 
 -- | 'storedAmong', looking for the given number of addresses in each
 -- query
-storedAmongBy :: (MonadUnliftIO m) => Natural -> [Address] -> (DBAccountId, DBAccount) -> DB m [DBAddress]
-storedAmongBy batch addrs (accId, acc) = do
-  let net = accountNetwork acc
-      -- The text hw stores for each address
-      stored = mapMaybe (addrToText net) addrs
+storedAmongBy :: (MonadUnliftIO m, HwNetwork n) => Natural -> [Address n] -> (DBAccountId, DBAccount) -> DB m [DBAddress]
+storedAmongBy batch addrs (accId, _) = do
+  -- The text hw stores for each address
+  let stored = addrToText <$> addrs
   fmap concat . forM (chunksOf (fromIntegral (max 1 batch)) stored) $ \some -> do
     rows <- select . from $ \a -> do
       where_ $
@@ -987,7 +989,7 @@ taggedAddressesQuery order accId addrType tags afterM countM =
 
 -- | The row of an address of the account on the chain, the one --after
 -- names, or why there is none
-listedAddress :: (MonadUnliftIO m) => Network -> DBAccountId -> AddrType -> Text -> ExceptT String (DB m) DBAddress
+listedAddress :: (MonadUnliftIO m, HwNetwork n) => Network n -> DBAccountId -> AddrType -> Text -> ExceptT String (DB m) DBAddress
 listedAddress net accId addrType text = do
   _ <- liftEither $ textToAddrE net text
   rowM <- lift $ P.getBy (UniqueAddress accId text)
@@ -1001,7 +1003,7 @@ listedAddress net accId addrType text = do
       AddrInternal -> "change"
 
 -- | Every address of the account, with its derivation path and its balance
-allAddressesMap :: (MonadUnliftIO m) => Network -> DBAccountId -> ExceptT String (DB m) (Map Address SoftPath, Map Address AddressBalance)
+allAddressesMap :: (MonadUnliftIO m, HwNetwork n) => Network n -> DBAccountId -> ExceptT String (DB m) (Map (Address n) SoftPath, Map (Address n) AddressBalance)
 allAddressesMap net accId = do
   rows <- lift . select . from $ \a -> do
     where_ $
@@ -1015,12 +1017,11 @@ allAddressesMap net accId = do
 
 -- | The derivation path of an address of the account, or Nothing for an
 -- address that is not the account's
-addressPath :: (MonadUnliftIO m) => Network -> DBAccountId -> Address -> ExceptT String (DB m) (Maybe SoftPath)
-addressPath net accId addr = do
-  addrT <- liftEither $ addrToTextE net addr
-  rowM <- lift . selectOne . from $ \a -> do
+addressPath :: (MonadUnliftIO m, HwNetwork n) => DBAccountId -> Address n -> DB m (Maybe SoftPath)
+addressPath accId addr = do
+  rowM <- selectOne . from $ \a -> do
     where_ $
-      a ^. DBAddressAddress ==. val addrT
+      a ^. DBAddressAddress ==. val (addrToText addr)
         &&. a ^. DBAddressAccount ==. val accId
     return (a ^. DBAddressInternal, a ^. DBAddressIndex)
   return $ (\(Value internal, Value index) -> chainPath internal index) <$> rowM
@@ -1031,7 +1032,7 @@ addressPath net accId addr = do
 -- the addresses of each account of the portfolio on the network, of
 -- either kind. A summary of a transaction is made against all of them, so
 -- that it tells what the transaction means to the portfolio.
-poolAddressesMap :: (MonadUnliftIO m) => Pool -> ExceptT String (DB m) (Map Address PoolPath, Map Address AddressBalance)
+poolAddressesMap :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT String (DB m) (Map (Address n) PoolPath, Map (Address n) AddressBalance)
 poolAddressesMap pool = do
   accounts <- lift $ poolAccounts pool
   maps <- forM accounts $ \(accId, acc) -> do
@@ -1041,31 +1042,28 @@ poolAddressesMap pool = do
 
 -- | The path in the pool of an address of one of its accounts, with that
 -- account, or Nothing for an address that is not the pool's
-poolAddressPath :: (MonadUnliftIO m) => Pool -> Address -> ExceptT String (DB m) (Maybe (DBAccountId, PoolPath))
-poolAddressPath pool addr = do
-  accounts <- lift $ poolAccounts pool
+poolAddressPath :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Address n -> ExceptT String (DB m) (Maybe (DBAccountId, PoolPath))
+poolAddressPath pool addr = lift $ do
+  accounts <- poolAccounts pool
   found <- forM accounts $ \(accId, acc) ->
-    fmap (\path -> (accId, PoolPath (accountKind acc) path)) <$> addressPath pool.poolNetwork accId addr
+    fmap (\path -> (accId, PoolPath (accountKind acc) path)) <$> addressPath accId addr
   return (listToMaybe (catMaybes found))
 
 -- | The addresses that belong to the pool, with their paths in it
-poolPaths :: (MonadUnliftIO m) => Pool -> [Address] -> ExceptT String (DB m) (Map Address PoolPath)
+poolPaths :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [Address n] -> ExceptT String (DB m) (Map (Address n) PoolPath)
 poolPaths pool addrs = Map.fromList . catMaybes <$> mapM pathOf (nub addrs)
   where
     pathOf addr = fmap (\(_, path) -> (addr, path)) <$> poolAddressPath pool addr
 
 -- | The row of an address of the pool, if one of its accounts has it
-poolAddressRow :: (MonadUnliftIO m) => Pool -> Address -> DB m (Maybe DBAddress)
-poolAddressRow pool addr =
-  case addrToText pool.poolNetwork addr of
-    Nothing -> return Nothing
-    Just addrT -> do
-      accounts <- poolAccounts pool
-      rows <- forM accounts $ \(accId, _) -> P.getBy (UniqueAddress accId addrT)
-      return (entityVal <$> listToMaybe (catMaybes rows))
+poolAddressRow :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Address n -> DB m (Maybe DBAddress)
+poolAddressRow pool addr = do
+  accounts <- poolAccounts pool
+  rows <- forM accounts $ \(accId, _) -> P.getBy (UniqueAddress accId (addrToText addr))
+  return (entityVal <$> listToMaybe (catMaybes rows))
 
 -- | Whether an address is one of the pool
-inPool :: (MonadUnliftIO m) => Pool -> Address -> DB m Bool
+inPool :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Address n -> DB m Bool
 inPool pool addr = isJust <$> poolAddressRow pool addr
 
 {- Derivation paths -}
@@ -1180,14 +1178,14 @@ addrPath addr = chainPath (dBAddressInternal addr) (dBAddressIndex addr)
 -- one form ('addressKind'), and hw reads it so rather than look up the
 -- account. Nothing for an address that does not read on the network given,
 -- which hw never stores.
-addrPoolPath :: Network -> DBAddress -> Maybe PoolPath
-addrPoolPath net addr = do
-  address <- textToAddr net (dBAddressAddress addr)
+addrPoolPath :: AnyNetwork -> DBAddress -> Maybe PoolPath
+addrPoolPath (AnyNetwork (_ :: Network n)) addr = do
+  address <- textToAddr @n (dBAddressAddress addr)
   kind <- addressKind address
   return (PoolPath kind (addrPath addr))
 
 -- | The address of a row with its derivation path
-fromDBAddr :: Network -> DBAddress -> Either String (Address, SoftPath)
+fromDBAddr :: (HwNetwork n) => Network n -> DBAddress -> Either String (Address n, SoftPath)
 fromDBAddr net row = (,addrPath row) <$> textToAddrE net (dBAddressAddress row)
 
 -- | The address the public key of an account derives at an index of one
@@ -1196,9 +1194,9 @@ fromDBAddr net row = (,addrPath row) <$> textToAddrE net (dBAddressAddress row)
 -- that never gave the address out, such as the offline one. An index
 -- whose child key is invalid has no address, as BIP32 says, and is
 -- refused.
-derivedAddressAt :: (Monad m) => DBAccount -> AddrType -> KeyIndex -> ExceptT String m Address
+derivedAddressAt :: (Monad m) => DBAccount -> AddrType -> KeyIndex -> ExceptT String m (On Address)
 derivedAddressAt acc addrType index =
-  liftMaybe invalidIndex (deriveChainAddress kind (accountXPubKey acc) (addrDeriv addrType) index)
+  liftMaybe invalidIndex (derivedAddress acc addrType index)
   where
     kind = accountKind acc
     invalidIndex =
@@ -1206,11 +1204,18 @@ derivedAddressAt acc addrType index =
         <> chainPathText (Just kind) addrType index
         <> ": the key at that index is invalid, and the chain skips it"
 
+-- | The address the public key of an account derives at an index of one
+-- of its chains, on the network of the account, or Nothing when the
+-- child key at that index is invalid ('deriveChainAddress')
+derivedAddress :: DBAccount -> AddrType -> KeyIndex -> Maybe (On Address)
+derivedAddress acc addrType index = case accountNetwork acc of
+  AnyNetwork net -> On net <$> deriveChainAddress (accountKind acc) (accountXPubKey acc) (addrDeriv addrType) index
+
 -- | The address of a chain of an account of the kind at an index, or
 -- Nothing when the child key at that index is invalid, where BIP32 says
 -- to skip the index
-deriveChainAddress :: AccountKind -> XPubKey -> SoftPath -> KeyIndex -> Maybe Address
-deriveChainAddress kind = deriveChainAddressBy (Just . keyAddress kind)
+deriveChainAddress :: (HwNetwork n) => AccountKind -> XPubKey -> SoftPath -> KeyIndex -> Maybe (Address n)
+deriveChainAddress kind = deriveChainAddressBy (keyAddress kind)
 
 -- | 'deriveChainAddress', with the address of a key given by the function:
 -- for the accounts hw does not hold, whose addresses are of no kind of
@@ -1221,7 +1226,7 @@ deriveChainAddress kind = deriveChainAddressBy (Just . keyAddress kind)
 -- database, so the derivation gives an error value, as haskoin-core's
 -- 'derivePubPath' does. An index of 2^31 or more has no address either:
 -- it is no step of a path.
-deriveChainAddressBy :: (XPubKey -> Maybe Address) -> XPubKey -> SoftPath -> KeyIndex -> Maybe Address
+deriveChainAddressBy :: (XPubKey -> Maybe (Address n)) -> XPubKey -> SoftPath -> KeyIndex -> Maybe (Address n)
 deriveChainAddressBy addressOf pub chain i = do
   step <- pathIndex i
   addressOf =<< eitherToMaybe (derivePubPath (chain :/ step) pub)
@@ -1229,11 +1234,11 @@ deriveChainAddressBy addressOf pub chain i = do
 -- | The addresses of a chain of the public key of an account of the kind
 -- from an index, as many as asked, with their indices; an index with an
 -- invalid child key is left out
-chainAddresses :: AccountKind -> XPubKey -> SoftPath -> Natural -> Natural -> [(Address, KeyIndex)]
-chainAddresses kind = chainAddressesBy (Just . keyAddress kind)
+chainAddresses :: (HwNetwork n) => AccountKind -> XPubKey -> SoftPath -> Natural -> Natural -> [(Address n, KeyIndex)]
+chainAddresses kind = chainAddressesBy (keyAddress kind)
 
 -- | 'chainAddresses', with the address of a key given by the function
-chainAddressesBy :: (XPubKey -> Maybe Address) -> XPubKey -> SoftPath -> Natural -> Natural -> [(Address, KeyIndex)]
+chainAddressesBy :: (XPubKey -> Maybe (Address n)) -> XPubKey -> SoftPath -> Natural -> Natural -> [(Address n, KeyIndex)]
 chainAddressesBy addressOf pub chain firstIndex howMany =
   [ (addr, i)
   | i <- genericTake howMany [fromIntegral firstIndex ..],

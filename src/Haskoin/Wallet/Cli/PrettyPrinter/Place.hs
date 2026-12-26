@@ -30,7 +30,6 @@ module Haskoin.Wallet.Cli.PrettyPrinter.Place
 where
 
 import Data.String.Conversions (cs)
-import Haskoin
 import Haskoin.Wallet.Cli.PrettyPrinter.Base (columns, field, flow, proseIn, text, withStyle)
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Database.Portfolio

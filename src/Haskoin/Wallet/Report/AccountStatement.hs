@@ -1,3 +1,4 @@
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -178,12 +179,14 @@ import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (Day, LocalTime (..), TimeZone, ZonedTime (..), defaultTimeLocale, formatTime)
+import Data.Type.Equality ((:~:) (..))
 import Haskoin
 import Haskoin.Wallet.Amounts (showCoins)
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), WalletNaming (..), portfolioRefName)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Export.Journal (paymentReceived, paymentSent, saysWhatItDid, transactionName)
 import Haskoin.Wallet.Export.TxSelection (TxSelection (..), keepsTx)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), sameNetwork)
 import Haskoin.Wallet.Report.Layout
 import Haskoin.Wallet.Report.Price (priceText, valueAt, valueText)
 import Haskoin.Wallet.Report.Statement
@@ -232,7 +235,7 @@ data AccountStatement = AccountStatement
 
 -- | What happened to the portfolios on a network over the period
 data AssetActivity = AssetActivity
-  { activityNetwork :: !Network,
+  { activityNetwork :: !AnyNetwork,
     -- | The block the last sync reached. Nothing for a network that was
     -- never synced.
     activitySynced :: !(Maybe BlockNamed),
@@ -359,11 +362,11 @@ assetTransactions asset = length (nubOrd [lineTxid line | activity <- activityPo
 -- was last synced on that day or before ('refuseStale'). Any statement
 -- is refused when the history takes the balance of a portfolio below
 -- zero, which a sound history never does.
-accountStatement :: StatementScope -> ZoneAt -> PeriodStart -> StatementDate -> [(Network, Maybe SyncedTo)] -> [PortfolioHistory] -> Either String AccountStatement
+accountStatement :: StatementScope -> ZoneAt -> PeriodStart -> StatementDate -> [(AnyNetwork, Maybe SyncedTo)] -> [PortfolioHistory] -> Either String AccountStatement
 accountStatement asked zoneAt start@(PeriodStart firstDay startZone) end networks histories = do
   mapM_ (uncurry (refuseStale zoneAt end)) networks
-  assets <- forM networks $ \(net, synced) -> do
-    let onNetwork shown = [(history, transactions) | history <- shown, (poolNet, transactions) <- historyPools history, poolNet == net]
+  assets <- forM networks $ \(AnyNetwork net, synced) -> do
+    let onNetwork shown = [(history, transactions) | history <- shown, On poolNet (PoolHistory transactions) <- historyPools history, Just Refl <- [sameNetwork poolNet net]]
         everyPool = onNetwork histories
         everyTransaction = concatMap (map listedTxInfo . snd) everyPool
         -- The opening balance is the balance at the end of the day
@@ -377,7 +380,7 @@ accountStatement asked zoneAt start@(PeriodStart firstDay startZone) end network
       portfolioActivity zoneAt naming net seenBy openingBlock lastBlock history transactions
     return
       AssetActivity
-        { activityNetwork = net,
+        { activityNetwork = AnyNetwork net,
           activitySynced = syncedBlock zoneAt <$> synced,
           activityOpeningBlock = countedBlock zoneAt synced everyTransaction <$> openingBlock,
           activityLastBlock = countedBlock zoneAt synced everyTransaction <$> lastBlock,
@@ -414,7 +417,7 @@ accountStatement asked zoneAt start@(PeriodStart firstDay startZone) end network
 -- up to the last block of the opening balance add up to the opening
 -- balance. Those above it, up to the last block counted, are the lines,
 -- each with the balance after it.
-portfolioActivity :: ZoneAt -> WalletNaming -> Network -> Map.Map TxHash [(PortfolioRef, TxInfo)] -> Maybe BlockHeight -> Maybe BlockHeight -> PortfolioHistory -> [ListedTx] -> Either String PortfolioActivity
+portfolioActivity :: (HwNetwork n) => ZoneAt -> WalletNaming -> Network n -> Map.Map TxHash [(PortfolioRef, TxInfo n)] -> Maybe BlockHeight -> Maybe BlockHeight -> PortfolioHistory -> [ListedTx n] -> Either String PortfolioActivity
 portfolioActivity zoneAt naming net seenBy openingBlock lastBlock history transactions = do
   unless (all (>= 0) (opening : balances)) . Left $
     "The transactions of "
@@ -489,7 +492,7 @@ data Transfer = Transfer
 -- the fee at most: nothing went to others. A line that gained money is
 -- one when the portfolios together gained nothing: nothing came from
 -- others.
-transferOf :: WalletNaming -> TxSummary -> [(PortfolioRef, TxInfo)] -> Maybe Transfer
+transferOf :: WalletNaming -> TxSummary n -> [(PortfolioRef, TxInfo n)] -> Maybe Transfer
 transferOf naming summary others
   | null otherSide = Nothing
   | otherwise =
@@ -566,7 +569,7 @@ accountsValued valuation statement = do
 -- | The blocks a statement names whose hash it does not know yet, each
 -- with its network: the last block of the opening balances and the last
 -- block counted. They are what the command asks the server.
-accountBlocksUnnamed :: AccountStatement -> [(Network, BlockHeight)]
+accountBlocksUnnamed :: AccountStatement -> [(AnyNetwork, BlockHeight)]
 accountBlocksUnnamed statement =
   [ (activityNetwork asset, height)
   | asset <- accountsAssets statement,
@@ -577,7 +580,7 @@ accountBlocksUnnamed statement =
 -- | The statement with the hashes given for the blocks it names, each
 -- for a network and a height. A block whose hash the statement already
 -- knows keeps it, and one no hash is given for stays without.
-namingAccountBlocks :: [(Network, BlockHeight, BlockHash)] -> AccountStatement -> AccountStatement
+namingAccountBlocks :: [(AnyNetwork, BlockHeight, BlockHash)] -> AccountStatement -> AccountStatement
 namingAccountBlocks hashes statement = statement {accountsAssets = named <$> accountsAssets statement}
   where
     named asset =

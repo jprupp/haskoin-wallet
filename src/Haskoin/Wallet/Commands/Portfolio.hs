@@ -58,6 +58,7 @@ import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Keys.Entropy
 import Haskoin.Wallet.Keys.Shares (genShares, thresholdNeedsShares)
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Report.MnemonicSheet (SheetKind (..), SheetWallet (..), sheetKindOf, sheetOptions, sheetPdf, walletSheetFile)
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Sync
@@ -305,10 +306,10 @@ cmdRecover :: Config -> Recover -> IO Response
 cmdRecover cfg opts =
   withStatusLine $ \line ->
     runDBResponse cfg $ do
-      storeOn <- liftIO $ webStores cfg
+      stores <- liftIO $ webStores cfg
       let watch = terminalWatcher line
       -- An offline computer hears it before the mnemonic is typed
-      served <- liftIO $ servedNetworks (networkHost cfg) (checkingHealth (watch.status "recover") storeOn) (shownNetworks cfg)
+      served <- liftIO $ servedNetworks (networkHost cfg) (checkingHealth (watch.status "recover") stores) (shownNetworks cfg)
       liftEither $ first (indexerRecovery cfg served) (requireSomeNetwork served)
       -- The question for the mnemonic starts on a clean line
       liftIO $ eraseStatus line
@@ -317,14 +318,14 @@ cmdRecover cfg opts =
       -- Typed once: a mistyped mnemonic finds no paid portfolio
       secret <- askSeedSecret terminal
       seed <- liftEither $ secretSeed secret
-      recovered <- recoverSeed cfg storeOn searched seed opts.portfolioGap watch
+      recovered <- recoverSeed cfg stores searched seed opts.portfolioGap watch
       -- The networks whose store has not failed yet
       let upAfter failed = [net | net <- searched, net `notElem` (fst <$> failed)]
           failedInRecovery = recoveredDown recovered
       -- The funds at other paths, on each network whose store is still up
       let kindsOn = recoverForeignKinds cfg opts.bitcoinAccounts
-      fundsSearched <- forM (upAfter failedInRecovery) $ \net ->
-        storeFailureApart (storeOn net) $ \store -> map (net,) <$> foreignFunds cfg store (fst (kindsOn net)) net seed opts.portfolioGap watch
+      fundsSearched <- forM (upAfter failedInRecovery) $ \named@(AnyNetwork net) ->
+        storeFailureApart (storeOn stores net) $ \store -> map (named,) <$> foreignFunds cfg store (fst (kindsOn named)) net seed opts.portfolioGap watch
       let elsewhere = concat [funds | Right funds <- fundsSearched]
           failed = failedInRecovery <> [(net, failure) | (net, Left failure) <- zip (upAfter failedInRecovery) fundsSearched]
           -- Told only of a network searched in full: one left out says why

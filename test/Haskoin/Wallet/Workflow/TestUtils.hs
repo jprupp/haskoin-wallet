@@ -1,6 +1,9 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | What the tests of whole workflows share. Each spec of this directory
 -- runs the hw binary of this build in a home of its own, with the mnemonic
@@ -125,8 +128,12 @@ module Haskoin.Wallet.Workflow.TestUtils
     coinLabelsShown,
     coinNetworksOf,
     coinPathsOf,
+    coinRowsOf,
     leftOf,
+    unsweptOf,
     txOf,
+    placedInfo,
+    listedRows,
     syncedAfterOf,
     txsOf,
     txRow,
@@ -203,22 +210,23 @@ import qualified Data.Text as Text
 import Data.Time (UTCTime)
 import Data.Word (Word64, Word8)
 import Haskoin
-import Haskoin.Wallet.Cli.Response (Group (..), Response (..), groupAccountRef)
+import Haskoin.Wallet.Cli.Response (Group (..), GroupOf (..), Prepared (..), Response (..), Swept (..), groupAccountRef)
 import Haskoin.Wallet.Database (DBAddress (..))
 import Haskoin.Wallet.Database.Account (AccountKeys (..), NetworkView (..), PortfolioView (..))
 import Haskoin.Wallet.Database.Address (AddressFunds)
 import Haskoin.Wallet.Database.Coin (CoinLock (..), JsonCoin (..), LeftCoin (..), LeftReason (..))
-import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), PortfolioRef (..), WalletShown (..), accountRefNetwork)
+import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Placed (..), PortfolioRef (..), WalletShown (..), placedAt)
 import Haskoin.Wallet.Database.Tag (TagUse (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Keys (AccountKind (..), MnemonicPass (..), PoolPath, foreignKindName)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
 import Haskoin.Wallet.Sync (ForeignFunds (..), SyncAfter (..), SyncRes (..), foreignPath)
 import Haskoin.Wallet.Tags (ShownTag (..), colorName, tagText)
 import Haskoin.Wallet.TestUtils
-import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Tx.PsbtFile (FileAccount (..), hwIdentifier, networkField, psbtTxFile, txFilePsbt)
 import Haskoin.Wallet.Tx.SignData (TxFile (..), TxSignData)
+import Haskoin.Wallet.Tx.Sweep (UnsweptCoin)
 import Haskoin.Wallet.WalletFile (AccountImport (..), ImportReport (..), PortfolioImport (..), WalletImport (..))
 import Numeric.Natural (Natural)
 import System.FilePath ((</>))
@@ -256,8 +264,8 @@ sharesForNew = testShares <> [testSharesPassphrase, testSharesPassphrase]
 
 -- | The first receiving address of the bip44 account of portfolio0 of
 -- that backup on testnet
-sharesTestnetAddr :: Address
-sharesTestnetAddr = fromMaybe (error "sharesTestnetAddr") (textToAddr btcTestnet3 =<< listToMaybe testSharesTestnetAddrs)
+sharesTestnetAddr :: Address 'BtcTest
+sharesTestnetAddr = fromMaybe (error "sharesTestnetAddr") (textToAddr =<< listToMaybe testSharesTestnetAddrs)
 
 {- Running a command -}
 
@@ -458,18 +466,18 @@ data PayWith = WithSend | WithThreeCommands
 -- for the questions of the options, such as the fee rate, before the
 -- mnemonic. broadcast takes --yes: send asks no question of its own
 -- either.
-paidWith :: PayWith -> FilePath -> [String] -> [Text] -> IO TxInfo
+paidWith :: PayWith -> FilePath -> [String] -> [Text] -> IO (TxInfo 'Btc)
 paidWith = paidThrough "send" "preparetx"
 
 -- | Send all the coins of a home, one way or the other, with the options
 -- of preparesendall given, as 'paidWith' makes a payment: sendall alone,
 -- or preparesendall, signtx and broadcast.
-paidAllWith :: PayWith -> FilePath -> [String] -> [Text] -> IO TxInfo
+paidAllWith :: PayWith -> FilePath -> [String] -> [Text] -> IO (TxInfo 'Btc)
 paidAllWith = paidThrough "sendall" "preparesendall"
 
 -- | Make a payment with the one command named first, or with the command
 -- named second, which prepares it, then signtx and broadcast
-paidThrough :: String -> String -> PayWith -> FilePath -> [String] -> [Text] -> IO TxInfo
+paidThrough :: String -> String -> PayWith -> FilePath -> [String] -> [Text] -> IO (TxInfo 'Btc)
 paidThrough inOne _ WithSend home options typed = txOf =<< answer home (inOne : options) (typed <> seedOnce)
 paidThrough _ preparing WithThreeCommands home options typed = do
   nosig <- nosigOf =<< txOf =<< answer home (preparing : options) typed
@@ -483,7 +491,7 @@ paidThrough _ preparing WithThreeCommands home options typed = do
 -- lines are what the user types for the questions of the options. sweep
 -- asks one question more, whether to sign and send, which gets a yes.
 -- broadcast takes --yes.
-sweptWith :: PayWith -> FilePath -> FilePath -> [String] -> [Text] -> IO TxInfo
+sweptWith :: PayWith -> FilePath -> FilePath -> [String] -> [Text] -> IO (TxInfo 'Btc)
 sweptWith WithSend home keys options typed = txOf =<< answer home (["sweep", "--key-file", keys] <> options) (typed <> ["y"])
 sweptWith WithThreeCommands home keys options typed = do
   nosig <- nosigOf =<< txOf =<< answer home (["preparesweep", "--key-file", keys] <> options) typed
@@ -492,15 +500,15 @@ sweptWith WithThreeCommands home keys options typed = do
 
 -- | The pending transactions of a home, in its active portfolio, as
 -- pendingtxs lists them
-pendingTxsOf :: FilePath -> IO [TxInfo]
+pendingTxsOf :: FilePath -> IO [TxInfo 'Btc]
 pendingTxsOf home = do
   listed <- hwJson home ["pendingtxs"] []
   case listed of
-    ResponsePendingTxs _ held -> return (snd <$> held)
+    ResponsePendingTxs _ held -> return (placedInfo <$> held)
     other -> fail $ "Not the pending transactions: " <> show other
 
 -- | The one pending transaction of a home, in its active portfolio
-onePendingTx :: FilePath -> IO TxInfo
+onePendingTx :: FilePath -> IO (TxInfo 'Btc)
 onePendingTx home = do
   held <- pendingTxsOf home
   case held of
@@ -510,11 +518,11 @@ onePendingTx home = do
 -- | The latest transaction of the history of a home, in its active
 -- portfolio: the one txs lists first. A payment just sent is there,
 -- since the command that sends syncs the wallet.
-latestTx :: FilePath -> IO TxInfo
+latestTx :: FilePath -> IO (TxInfo 'Btc)
 latestTx home = do
   listed <- hwJson home ["txs"] []
   case listed of
-    ResponseTxs (g : _) | (latest : _) <- groupRows g -> return (listedTxInfo latest)
+    ResponseTxs (On _ (GroupOf g) : _) | (latest : _) <- groupRows g -> return (infoOnBitcoin (listedTxInfo latest))
     other -> fail $ "No transaction in the history: " <> show other
 
 -- | Whether the one pending transaction of a home is signed, and online
@@ -522,30 +530,30 @@ onePendingState :: FilePath -> IO (Maybe (Bool, Bool))
 onePendingState home = pendingState <$> onePendingTx home
 
 -- | The text of an address of the tests on Bitcoin
-textOf :: Address -> String
-textOf = maybe (error "textOf") Text.unpack . addrToText btc
+textOf :: Address 'Btc -> String
+textOf = Text.unpack . addrToText
 
 -- | An address and its amount, as preparetx and preparesendall take them:
 -- ADDRESS:AMOUNT
-fixedTo :: Address -> String -> String
+fixedTo :: Address 'Btc -> String -> String
 fixedTo addr amount = textOf addr <> ":" <> amount
 
 -- | The text of an address of the tests on Bitcoin Cash, in the CashAddr
 -- form: the form a recipient there must have
-cashTextOf :: Address -> String
-cashTextOf = maybe (error "cashTextOf") Text.unpack . addrToText bch
+cashTextOf :: Address n -> String
+cashTextOf = Text.unpack . addrToText @'Bch . keyHashOn
 
 -- | An address of Bitcoin Cash and its amount, as 'fixedTo' writes those
 -- of Bitcoin
-cashFixedTo :: Address -> String -> String
+cashFixedTo :: Address n -> String -> String
 cashFixedTo addr amount = cashTextOf addr <> ":" <> amount
 
 -- | A transaction by its txid in full, as typed
-txidArg :: Tx -> String
+txidArg :: Tx n -> String
 txidArg tx = Text.unpack (txHashToHex (txHash tx))
 
 -- | A coin of a transaction, as --coin takes it
-coinArg :: Tx -> Int -> String
+coinArg :: Tx n -> Int -> String
 coinArg tx i = txidArg tx <> ":" <> show i
 
 -- | The short id of a hash as typed: its first 8 digits, as the listings
@@ -555,7 +563,7 @@ shortOf = take 8
 
 -- | A coin of a transaction by the short id of its txid, as coins shows it
 -- and --coin takes it
-shortCoinArg :: Tx -> Int -> String
+shortCoinArg :: Tx n -> Int -> String
 shortCoinArg tx i = shortOf (coinArg tx i) <> ":" <> show i
 
 {- Reading an answer -}
@@ -641,7 +649,7 @@ printedSentence sentence run = sentence `Text.isInfixOf` unwrapped (runOut run <
 -- | Where portfolio1 of wallet0 is on btc, as the answers name it:
 -- 'mainPlace' is portfolio0 there
 portfolio1Place :: Place
-portfolio1Place = Place (PortfolioRef 0 1) btc
+portfolio1Place = Place (PortfolioRef 0 1) (AnyNetwork btc)
 
 -- | The portfolios an answer shows, as portfolios lists them, or as
 -- newportfolio leaves them, or switch makes active: each by its wallet
@@ -673,7 +681,7 @@ networksShownOf response = do
 -- | What each portfolio of an answer can spend now on the network: from
 -- the figures portfolios shows, or from what sync and recover synced. A
 -- portfolio without an account on the network is left out.
-spendableOn :: Network -> Response -> Either String [(PortfolioRef, Word64)]
+spendableOn :: AnyNetwork -> Response -> Either String [(PortfolioRef, Word64)]
 spendableOn net = \case
   ResponseSync results _ _ _ _ -> Right (fromSyncs results)
   ResponseRecover _ _ _ _ results _ _ _ _ _ _ -> Right (fromSyncs results)
@@ -841,10 +849,10 @@ placeOf :: Response -> Either String Place
 placeOf = \case
   ResponseAddress ref _ _ _ _ _ _ -> Right (accountRefPlace ref)
   ResponseDerivedAddr ref _ _ -> Right (accountRefPlace ref)
-  ResponseTx place _ _ -> Right place
-  ResponseSentPending place _ _ _ -> Right place
-  ResponsePrepared place _ _ _ -> Right place
-  ResponseSweep (Just place) _ _ _ _ _ -> Right place
+  ResponseTx held _ -> Right (placedAt held)
+  ResponseSentPending held _ _ -> Right (placedAt held)
+  ResponsePrepared (On net prepared) _ -> Right (Place (preparedPortfolio prepared) (AnyNetwork net))
+  ResponseSweep (On net Swept {sweptPortfolio = Just ref}) _ -> Right (Place ref (AnyNetwork net))
   other -> Left (show other)
 
 -- | The account of the address an answer shows: its portfolio, its
@@ -886,58 +894,83 @@ cutAddressOf other = Left (show other)
 -- sees it: where, and what the transaction adds to the portfolio there,
 -- or takes from it when negative
 heldTxsOf :: Response -> Either String [(Place, Integer)]
-heldTxsOf (ResponseHeldTxs held _) = Right [(place, summaryAmount (txInfoSummary info)) | (place, info) <- held]
+heldTxsOf (ResponseHeldTxs held _) = Right [(placedAt value, summaryAmount (txInfoSummary (placedInfo value))) | value <- held]
 heldTxsOf other = Left (show other)
 
 -- | The coins of an answer, the sections of a listing one after the
 -- other: outpoint, value, confirmations, lock, and whether the builder may
 -- spend it now
 coinsShown :: Response -> Either String [(OutPoint, Word64, Natural, Maybe CoinLock, Bool)]
-coinsShown response = fmap (\c -> (c.jsonCoinOutpoint, c.jsonCoinValue, c.jsonCoinConfirmations, c.jsonCoinLock, c.jsonCoinSpendable)) <$> coinRowsOf response
+coinsShown = coinRowsOf (\c -> (c.jsonCoinOutpoint, c.jsonCoinValue, c.jsonCoinConfirmations, c.jsonCoinLock, c.jsonCoinSpendable))
 
 -- | The coins of an answer with the label each shows, that of the
 -- transaction that paid it
 coinLabelsShown :: Response -> Either String [(OutPoint, Text)]
-coinLabelsShown response = fmap (\c -> (c.jsonCoinOutpoint, c.jsonCoinTxLabel)) <$> coinRowsOf response
+coinLabelsShown = coinRowsOf (\c -> (c.jsonCoinOutpoint, c.jsonCoinTxLabel))
 
 -- | The coins of an answer, each with the network of its section
 coinNetworksOf :: Response -> Either String [(String, OutPoint)]
-coinNetworksOf (ResponseCoins groups) = Right [((placeNetwork (groupPlace g)).name, c.jsonCoinOutpoint) | g <- groups, c <- groupRows g]
-coinNetworksOf (ResponseCoin ref c _) = Right [((accountRefNetwork ref).name, c.jsonCoinOutpoint)]
+coinNetworksOf (ResponseCoins groups) = Right [(net.name, c.jsonCoinOutpoint) | On net (GroupOf g) <- groups, c <- groupRows g]
+coinNetworksOf (ResponseCoin _ (On net c) _) = Right [(net.name, (placedValue c).jsonCoinOutpoint)]
 coinNetworksOf other = Left (show other)
 
 -- | The coins of an answer, each with the path of its address in the
 -- portfolio, which names the type of its account
 coinPathsOf :: Response -> Either String [(OutPoint, Maybe PoolPath)]
-coinPathsOf response = fmap (\c -> (c.jsonCoinOutpoint, c.jsonCoinPath)) <$> coinRowsOf response
+coinPathsOf = coinRowsOf (\c -> (c.jsonCoinOutpoint, c.jsonCoinPath))
 
--- | The rows of an answer of coins, every section together
-coinRowsOf :: Response -> Either String [JsonCoin]
-coinRowsOf (ResponseCoins groups) = Right (concatMap groupRows groups)
-coinRowsOf (ResponseCoin _ coin _) = Right [coin]
-coinRowsOf other = Left (show other)
+-- | What the function reads of each row of an answer of coins, every
+-- section together
+coinRowsOf :: (forall n. JsonCoin n -> r) -> Response -> Either String [r]
+coinRowsOf field (ResponseCoins groups) = Right [field coin | On _ (GroupOf g) <- groups, coin <- groupRows g]
+coinRowsOf field (ResponseCoin _ (On _ coin) _) = Right [field (placedValue coin)]
+coinRowsOf _ other = Left (show other)
 
 -- | The coins preparetx or preparesendall leaves in the portfolio, as its
 -- answer lists them: outpoint, value and why
 leftOf :: Response -> Either String [(OutPoint, Word64, LeftReason)]
-leftOf (ResponsePrepared _ _ left _) = Right [(jsonCoinOutpoint c.leftCoin, jsonCoinValue c.leftCoin, c.leftCoinReason) | c <- left]
+leftOf (ResponsePrepared (On _ prepared) _) = Right [(jsonCoinOutpoint c.leftCoin, jsonCoinValue c.leftCoin, c.leftCoinReason) | c <- preparedLeft prepared]
 leftOf other = Left (show other)
 
--- | The transaction of an answer, of a portfolio or outside the wallet
-txOf :: Response -> IO TxInfo
-txOf (ResponseTx _ info _) = return info
-txOf (ResponseSentPending _ info _ _) = return info
-txOf (ResponsePrepared _ info _ _) = return info
-txOf (ResponseSweep _ _ info _ _ _) = return info
-txOf (ResponseOutsideTx _ info) = return info
+-- | The coins a sweep just prepared leaves at their addresses, on the
+-- network of the sweep: none in another answer
+unsweptOf :: (HwNetwork n) => Network n -> Response -> [UnsweptCoin n]
+unsweptOf net = \case
+  ResponseSweep swept _ -> sweptLeft (valueOn net swept)
+  _ -> []
+
+-- | The transaction of an answer, of a portfolio or outside the wallet,
+-- on any network ('infoOnBitcoin')
+txOf :: Response -> IO (TxInfo 'Btc)
+txOf (ResponseTx held _) = return (placedInfo held)
+txOf (ResponseSentPending held _ _) = return (placedInfo held)
+txOf (ResponsePrepared (On _ prepared) _) = return (infoOnBitcoin (preparedInfo prepared))
+txOf (ResponseSweep (On _ swept) _) = return (infoOnBitcoin (sweptInfo swept))
+txOf (ResponseOutsideTx (On _ info)) = return (infoOnBitcoin info)
 txOf other = fail $ "Not a transaction: " <> show other
+
+-- | A transaction of an answer with its addresses as those of the same
+-- hashes on Bitcoin ('asBitcoin'), so that a spec compares them with the
+-- addresses of the test wallet whatever the network of the answer. A spec
+-- checks that network apart, with 'placeOf' or on the text hw prints.
+infoOnBitcoin :: TxInfo n -> TxInfo 'Btc
+infoOnBitcoin = infoWithAddresses asBitcoin
+
+-- | The same, of a transaction of a portfolio
+placedInfo :: On (Placed TxInfo) -> TxInfo 'Btc
+placedInfo (On _ held) = infoOnBitcoin (placedValue held)
+
+-- | The rows of an answer that lists transactions, the sections one after
+-- the other
+listedRows :: [On (GroupOf ListedTx)] -> [ListedTx 'Btc]
+listedRows groups = [listed {listedTxInfo = infoOnBitcoin (listedTxInfo listed)} | On _ (GroupOf g) <- groups, listed <- groupRows g]
 
 -- | The sync that followed the sending of an answer: each portfolio
 -- synced with what it can spend, and why the sync did not go through,
 -- when it did not
 syncedAfterOf :: Response -> Either String ([(PortfolioRef, Word64)], Maybe Text)
 syncedAfterOf = \case
-  ResponseSentPending _ _ after _ -> Right (shown after)
+  ResponseSentPending _ after _ -> Right (shown after)
   ResponseSentTx _ _ after -> Right (shown after)
   other -> Left (show other)
   where
@@ -947,12 +980,12 @@ syncedAfterOf = \case
 -- | The transactions of an answer, the sections of a listing one after the
 -- other: type, amount, and confirmations once on the chain
 txsOf :: Response -> Either String [(TxType, Integer, Maybe Natural)]
-txsOf (ResponseTxs groups) = Right [txRow (listedTxInfo listed) | g <- groups, listed <- groupRows g]
-txsOf (ResponsePendingTxs _ held) = Right (txRow . snd <$> held)
+txsOf (ResponseTxs groups) = Right (txRow . listedTxInfo <$> listedRows groups)
+txsOf (ResponsePendingTxs _ held) = Right (txRow . placedInfo <$> held)
 txsOf other = Left (show other)
 
 -- | A transaction as 'txsOf' gives it
-txRow :: TxInfo -> (TxType, Integer, Maybe Natural)
+txRow :: TxInfo 'Btc -> (TxType, Integer, Maybe Natural)
 txRow i = (summaryType (txInfoSummary i), summaryAmount (txInfoSummary i), confirmations (txInfoStatus i))
   where
     confirmations (OnChain status) = Just (chainConfirmations status)
@@ -964,21 +997,21 @@ namesOf = map (tagText . shownTag)
 
 -- | The tags of a transaction, its own and not those of its addresses, as
 -- an answer shows them: in the order of the alphabet
-ownTagsOf :: TxInfo -> [Text]
+ownTagsOf :: TxInfo 'Btc -> [Text]
 ownTagsOf = namesOf . txOwnTags . txInfoTags
 
 -- | The tags of an address of the wallet a transaction spends from or
 -- pays, as an answer shows them beside it: none for an address without
 -- tags
-addressTagsIn :: TxInfo -> Address -> [Text]
+addressTagsIn :: TxInfo 'Btc -> Address 'Btc -> [Text]
 addressTagsIn info addr = namesOf (Map.findWithDefault [] addr (txAddressTags (txInfoTags info)))
 
 -- | The tags of each transaction of an answer, its own
 txTagsOf :: Response -> Either String [[Text]]
 txTagsOf = \case
-  ResponseTxs groups -> Right [ownTagsOf (listedTxInfo listed) | g <- groups, listed <- groupRows g]
-  ResponsePendingTxs _ held -> Right (ownTagsOf . snd <$> held)
-  ResponseLabelledTxs _ held _ -> Right (ownTagsOf . snd <$> held)
+  ResponseTxs groups -> Right (ownTagsOf . listedTxInfo <$> listedRows groups)
+  ResponsePendingTxs _ held -> Right (ownTagsOf . placedInfo <$> held)
+  ResponseLabelledTxs _ held _ -> Right (ownTagsOf . placedInfo <$> held)
   other -> Left (show other)
 
 -- | The tags an answer of tags lists: each with the name of its colour,
@@ -997,7 +1030,7 @@ tagLocksOf other = Left (show other)
 -- | The balance of its portfolio on its network after each transaction
 -- txs lists
 txBalancesOf :: Response -> Either String [Maybe Integer]
-txBalancesOf (ResponseTxs groups) = Right [listedTxBalance listed | g <- groups, listed <- groupRows g]
+txBalancesOf (ResponseTxs groups) = Right (listedTxBalance <$> listedRows groups)
 txBalancesOf other = Left (show other)
 
 -- | The transactions of a listing that are dead, replaced or dropped from
@@ -1005,98 +1038,98 @@ txBalancesOf other = Left (show other)
 -- the other
 deadTxsOf :: Response -> Either String [TxHash]
 deadTxsOf (ResponseTxs groups) =
-  Right [chainTxid status | g <- groups, listed <- groupRows g, OnChain status <- [txInfoStatus (listedTxInfo listed)], chainDead status]
+  Right [chainTxid status | listed <- listedRows groups, OnChain status <- [txInfoStatus (listedTxInfo listed)], chainDead status]
 deadTxsOf other = Left (show other)
 
 -- | The id of a signed transaction, as typed
-txidOf :: TxInfo -> IO String
+txidOf :: TxInfo 'Btc -> IO String
 txidOf info = case txInfoStatus info of
   Pending status | Just tid <- pendingTxid status -> return $ Text.unpack (txHashToHex tid)
   OnChain status -> return $ Text.unpack (txHashToHex (chainTxid status))
   _ -> fail "The transaction is not signed"
 
 -- | The fee of a transaction
-feeOf :: TxInfo -> Natural
+feeOf :: TxInfo 'Btc -> Natural
 feeOf = summaryFee . txInfoSummary
 
 -- | The state of a transaction in preparation: signed, and online
-pendingState :: TxInfo -> Maybe (Bool, Bool)
+pendingState :: TxInfo 'Btc -> Maybe (Bool, Bool)
 pendingState info = case txInfoStatus info of
   Pending status -> Just (pendingSigned status, pendingOnline status)
   OnChain _ -> Nothing
 
 -- | When the wallet started holding a transaction in preparation, or none
 -- for one it does not hold
-createdOf :: TxInfo -> Maybe UTCTime
+createdOf :: TxInfo 'Btc -> Maybe UTCTime
 createdOf info = case txInfoStatus info of
   Pending status -> pendingCreated status
   OnChain _ -> Nothing
 
 -- | The nosigHash of a transaction in preparation, as typed
-nosigOf :: TxInfo -> IO String
+nosigOf :: TxInfo 'Btc -> IO String
 nosigOf info = case txInfoStatus info of
   Pending status -> return $ Text.unpack (txHashToHex (pendingNosigHash status))
   OnChain _ -> fail "The transaction is not in preparation"
 
 -- | What a transaction pays to the outputs of other wallets
-paidToOthers :: TxInfo -> Map.Map Address Natural
+paidToOthers :: TxInfo 'Btc -> Map.Map (Address 'Btc) Natural
 paidToOthers = summaryOtherOutputs . txInfoSummary
 
 -- | What a transaction pays to the outputs of the portfolio
-paidToWallet :: TxInfo -> Map.Map Address Natural
+paidToWallet :: TxInfo 'Btc -> Map.Map (Address 'Btc) Natural
 paidToWallet = fmap myOutputsValue . summaryMyOutputs . txInfoSummary
 
 -- | What a transaction spends from the portfolio, by address
-spentFromWallet :: TxInfo -> Map.Map Address Natural
+spentFromWallet :: TxInfo 'Btc -> Map.Map (Address 'Btc) Natural
 spentFromWallet = fmap myInputsValue . summaryMyInputs . txInfoSummary
 
 -- | The paths of the portfolio's addresses in a transaction, those it
 -- spends from and those it pays, each with the type of its account
-walletPathsOf :: TxInfo -> Map.Map Address PoolPath
+walletPathsOf :: TxInfo 'Btc -> Map.Map (Address 'Btc) PoolPath
 walletPathsOf info = Map.union (myInputsPath <$> summaryMyInputs summary) (myOutputsPath <$> summaryMyOutputs summary)
   where
     summary = txInfoSummary info
 
 -- | The labels of the portfolio's addresses in a transaction, those it
 -- spends from and those it pays, by address
-addressLabelsOf :: TxInfo -> Map.Map Address Text
+addressLabelsOf :: TxInfo 'Btc -> Map.Map (Address 'Btc) Text
 addressLabelsOf info = Map.union (myInputsLabel <$> summaryMyInputs summary) (myOutputsLabel <$> summaryMyOutputs summary)
   where
     summary = txInfoSummary info
 
 -- | What a transaction spends and pays: its outpoints, and its outputs by
 -- amount, with their addresses
-spendsAndPays :: Tx -> ([OutPoint], [(Word64, Either String Address)])
-spendsAndPays tx = ((.outpoint) <$> tx.inputs, sortOn fst [(out.value, scriptToAddressBS btc out.script) | out <- tx.outputs])
+spendsAndPays :: Tx 'Btc -> ([OutPoint], [(Word64, Either String (Address 'Btc))])
+spendsAndPays tx = ((.outpoint) <$> tx.inputs, sortOn fst [(out.value.get, scriptToAddressBS out.script) | out <- tx.outputs])
 
 -- | The two accounts of portfolio0 of the test wallet on Bitcoin, and the
 -- first account of the second wallet, as the derivation records of their
 -- files name their keys
 mainFileAccount, segwitFileAccount, otherFileAccount :: FileAccount
-mainFileAccount = FileAccount testAccountPub Bip44 "m/44'/0'/0'" testFingerprint btc
-segwitFileAccount = FileAccount testSegwitAccountPub Bip84 "m/84'/0'/0'" testFingerprint btc
-otherFileAccount = FileAccount (fromMaybe (error "otherFileAccount") (xPubImport btc testAccountXPub2)) Bip44 "m/44'/0'/0'" testFingerprint2 btc
+mainFileAccount = FileAccount testAccountPub Bip44 "m/44'/0'/0'" testFingerprint (AnyNetwork btc)
+segwitFileAccount = FileAccount testSegwitAccountPub Bip84 "m/84'/0'/0'" testFingerprint (AnyNetwork btc)
+otherFileAccount = FileAccount (fromMaybe (error "otherFileAccount") (xPubImport btc testAccountXPub2)) Bip44 "m/44'/0'/0'" testFingerprint2 (AnyNetwork btc)
 
 -- | The transaction file at the path, as hw wrote it: a PSBT, read with
 -- the paths of portfolio0 of the test wallet on Bitcoin, both of its
 -- accounts, or of the second wallet's
-readTxFile :: FilePath -> IO TxFile
+readTxFile :: FilePath -> IO (TxFile 'Btc)
 readTxFile file = do
   bytes <- BS.readFile file
   either (\reason -> fail ("Not a transaction file: " <> file <> ": " <> reason)) return $
-    psbtTxFile Nothing [[mainFileAccount, segwitFileAccount], [otherFileAccount]] =<< decodePsbt bytes
+    fmap (valueOn btc) . psbtTxFile @'Btc Nothing [[mainFileAccount, segwitFileAccount], [otherFileAccount]] =<< decodePsbt bytes
 
 -- | Write the signing data of a transaction at the path, as hw writes a
 -- file: a PSBT on Bitcoin, with the keys of the two accounts of
 -- portfolio0 of the test wallet in its derivation records, and without
 -- labels
-writeTxFile :: FilePath -> TxSignData -> IO ()
+writeTxFile :: FilePath -> TxSignData 'Btc -> IO ()
 writeTxFile file tsd = BS.writeFile file . encodePsbt =<< psbtOnBitcoin tsd
 
 -- | Write the signing data of a transaction at the path as a file of
 -- another wallet names it: the PSBT of 'writeTxFile' without the field of
 -- hw that names the network
-writeOtherWalletTxFile :: FilePath -> TxSignData -> IO ()
+writeOtherWalletTxFile :: FilePath -> TxSignData 'Btc -> IO ()
 writeOtherWalletTxFile file tsd = do
   psbt <- psbtOnBitcoin tsd
   let globals = Map.delete (proprietaryKey (Proprietary hwIdentifier networkField BS.empty)) psbt.globals
@@ -1104,14 +1137,14 @@ writeOtherWalletTxFile file tsd = do
 
 -- | The PSBT of the signing data on Bitcoin, with the keys of the two
 -- accounts of portfolio0 of the test wallet, as 'writeTxFile' writes it
-psbtOnBitcoin :: TxSignData -> IO Psbt
+psbtOnBitcoin :: TxSignData 'Btc -> IO (Psbt 'Btc)
 psbtOnBitcoin tsd = expectRight (txFilePsbt [mainFileAccount, segwitFileAccount] (TxFile (Just btc) tsd Map.empty Map.empty))
 
 {- Payments and chains -}
 
 -- | A payment of 50000 satoshis from another wallet to the first receiving
 -- address of the bip44 account of portfolio0 of the test wallet on btc
-payment :: Tx
+payment :: Tx 'Btc
 payment = fundingTx 1 [(externalAddr 0, 50000)]
 
 -- | What the payment of 20000 satoshis to the other wallet spends and
@@ -1119,7 +1152,7 @@ payment = fundingTx 1 [(externalAddr 0, 50000)]
 -- the payment to the wallet, and 27740 of change. The transaction of one
 -- input and two outputs is 226 bytes, so the fee is 2260, and the change
 -- 50000 - 20000 - 2260 = 27740.
-paymentSent :: ([OutPoint], [(Word64, Either String Address)])
+paymentSent :: ([OutPoint], [(Word64, Either String (Address 'Btc))])
 paymentSent = ([OutPoint (txHash payment) 0], [(20000, Right (otherAddr 0)), (27740, Right (internalAddr 0))])
 
 -- | A chain whose block 800000 holds the payment, two blocks below its best
@@ -1143,7 +1176,7 @@ coinsAtManyAddresses = Chain 800002 [(fundingTx 1 [(externalAddr i, 5000) | i <-
 -- 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU, and 9000 of change to the first
 -- change address of the account, 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn.
 -- The fee is 50000 - 40000 - 9000 = 1000.
-paymentSpent :: Tx
+paymentSpent :: Tx 'Btc
 paymentSpent = spendingTx [(txHash payment, 0)] [(otherAddr 0, 40000), (internalAddr 0, 9000)]
 
 -- | The paid chain with that payment of the wallet in block 800001, one
@@ -1154,7 +1187,7 @@ spentChain = Chain 800002 [(payment, Just 800000), (paymentSpent, Just 800001)]
 -- | The same payment of portfolio0, with its 40000 going to the first
 -- receiving address of portfolio1 of the same wallet,
 -- 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo
-paymentToPortfolio1 :: Tx
+paymentToPortfolio1 :: Tx 'Btc
 paymentToPortfolio1 = spendingTx [(txHash payment, 0)] [(account1Addr, 40000), (internalAddr 0, 9000)]
 
 -- | The paid chain with that payment between the two portfolios in
@@ -1184,8 +1217,8 @@ feesChain =
     twoOutputs = fundingTx 2 [(otherAddr 1, 60000), (otherAddr 1, 70000)]
 
 -- | A chain whose block 800000 pays 50000 to the address
-chainPaying :: Address -> Chain
-chainPaying addr = Chain 800002 [(fundingTx 1 [(addr, 50000)], Just 800000)]
+chainPaying :: Address n -> Chain
+chainPaying addr = confirmedChain (fundingTx 1 [(addr, 50000)])
 
 -- | A chain whose block 800000 holds two payments whose txids share their
 -- short id, 61ecd188. One pays 42720 satoshis to the first receiving
@@ -1207,7 +1240,7 @@ shortIdClashChain =
 
 -- | A payment of 30000 satoshis from another wallet to the second
 -- receiving address of the same account
-newerPayment :: Tx
+newerPayment :: Tx 'Btc
 newerPayment = fundingTx 10 [(externalAddr 1, 30000)]
 
 -- | The paid chain with the newer payment in its best block, 800002: the
@@ -1217,53 +1250,53 @@ olderAndNewerChain = Chain 800002 [(payment, Just 800000), (newerPayment, Just 8
 
 -- | Coins of 50000 and 30000 satoshis at the first receiving address of
 -- the same account
-twoCoinsTx :: Tx
+twoCoinsTx :: Tx 'Btc
 twoCoinsTx = fundingTx 5 [(externalAddr 0, 50000), (externalAddr 0, 30000)]
 
 -- | The same coins, and dust coins of 1200, 900 and 546 satoshis
-dustCoinsTx :: Tx
+dustCoinsTx :: Tx 'Btc
 dustCoinsTx = fundingTx 6 [(externalAddr 0, 50000), (externalAddr 0, 30000), (externalAddr 0, 1200), (externalAddr 0, 900), (externalAddr 0, 546)]
 
 -- | Coins of 50000 satoshis at the first receiving address of the same
 -- account, and 30000 at the second
-twoAddressesTx :: Tx
+twoAddressesTx :: Tx 'Btc
 twoAddressesTx = fundingTx 7 [(externalAddr 0, 50000), (externalAddr 1, 30000)]
 
 -- | Coins of both types of portfolio0 of the test wallet on btc: 50000
 -- satoshis at the first receiving address of its bip44 account, output 0,
 -- and 30000 at the first receiving address of its bip84 account,
 -- bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc, output 1
-bothTypesTx :: Tx
+bothTypesTx :: Tx 'Btc
 bothTypesTx = fundingTx 12 [(externalAddr 0, 50000), (segwitExternalAddr 0, 30000)]
 
 -- | A payment from another wallet to two portfolios of the test wallet: 50000
 -- satoshis to the first receiving address of the bip44 account of
 -- portfolio0 on btc, and 30000 to that of portfolio1,
 -- 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo
-twoPortfoliosTx :: Tx
+twoPortfoliosTx :: Tx 'Btc
 twoPortfoliosTx = fundingTx 3 [(externalAddr 0, 50000), (account1Addr, 30000)]
 
 -- | A coin of 50000 satoshis at the first receiving address of the bip44
 -- account of portfolio0 of the test wallet on Bitcoin Cash
-cashCoinTx :: Tx
-cashCoinTx = fundingTx 8 [(bchExternalAddr, 50000)]
+cashCoinTx :: Tx 'Btc
+cashCoinTx = retypedTx (fundingTx 8 [(bchExternalAddr, 50000)])
 
 -- | The first change address of the bip44 account of portfolio0 of the
 -- test wallet on Bitcoin Cash, m/44'/145'/0'/1/0, in the legacy form,
 -- derived apart from hw (see TEST-CHANGES, the transaction modules)
-cashChangeAddr :: Address
+cashChangeAddr :: Address 'Btc
 cashChangeAddr = testAddress "1Eb2U8LPm71fMhgL5EF2fg4UktNkuGY6ia"
 
 -- | A coin of 50000 satoshis at the first receiving address of the bip44
 -- account of portfolio0 on the test networks of Bitcoin,
 -- mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih, which btctest and btctest4 share
-testnetCoinTx :: Tx
-testnetCoinTx = fundingTx 13 [(testnetExternalAddr, 50000)]
+testnetCoinTx :: Tx 'Btc
+testnetCoinTx = retypedTx (fundingTx 13 [(testnetExternalAddr, 50000)])
 
 -- | A chain whose block 800000 holds the transaction, two blocks below its
 -- best
-confirmedChain :: Tx -> Chain
-confirmedChain tx = Chain 800002 [(tx, Just 800000)]
+confirmedChain :: Tx n -> Chain
+confirmedChain tx = Chain 800002 [(retypedTx tx, Just 800000)]
 
 -- | The key of the Bitcoin wiki's "Wallet import format" page, in WIF for
 -- its compressed public key, and the address of that key, computed with
@@ -1271,13 +1304,13 @@ confirmedChain tx = Chain 800002 [(tx, Just 800000)]
 wikiKeyWif :: Text
 wikiKeyWif = "KwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98617"
 
-wikiAddr :: Address
+wikiAddr :: Address 'Btc
 wikiAddr = testAddress "1LoVGDgRs9hTfTNJNuXKSpywcbdvwRXpmK"
 
 -- | A transaction that pays the address of the wiki key twice: 50000
 -- satoshis in output 0, and 30000 satoshis that hold tokens of Bitcoin
 -- Cash in output 1
-keyTokenFunding :: Tx
+keyTokenFunding :: Tx 'Btc
 keyTokenFunding = holdingTokens 1 $ fundingTx 9 [(wikiAddr, 50000), (wikiAddr, 30000)]
 
 -- | The key of the number 1, in WIF for its compressed public key, and
@@ -1302,11 +1335,11 @@ showsPartOf shown secrets = or [part `Text.isInfixOf` shown | secret <- secrets,
   where
     parts secret = [Text.take 8 (Text.drop from secret) | from <- [0 .. Text.length secret - 8]]
 
-otherKeyAddr :: Address
+otherKeyAddr :: Address 'Btc
 otherKeyAddr = testAddress "1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH"
 
 -- | A coin of 30000 satoshis at the address of the key
-oldCoin :: Tx
+oldCoin :: Tx 'Btc
 oldCoin = fundingTx 2 [(wikiAddr, 30000)]
 
 -- | A chain whose block 800000 holds the coin of the key
@@ -1315,7 +1348,7 @@ oldKeyChain = Chain 800002 [(oldCoin, Just 800000)]
 
 -- | The address of the uncompressed public key of the same key, as an old
 -- paper wallet has it, computed the same way
-wikiUncompressedAddr :: Address
+wikiUncompressedAddr :: Address 'Btc
 wikiUncompressedAddr = testAddress "1GAehh7TsJAHuUAeKZcXf5CnwuGuGgyX2S"
 
 -- | A chain whose block 800000 holds a coin of 30000 satoshis at the

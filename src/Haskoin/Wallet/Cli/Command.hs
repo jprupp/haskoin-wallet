@@ -2,6 +2,7 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE NoFieldSelectors #-}
 
 -- | What the user asks of hw: a 'Command' with its options. The command line
@@ -25,7 +26,7 @@ import Data.String.Conversions (cs)
 import Data.Text (Text)
 import Data.Time (Day)
 import Data.Word (Word32)
-import Haskoin
+import Haskoin hiding (network)
 import Haskoin.Wallet.Amounts (AmountUnit)
 import Haskoin.Wallet.Cli.Listing (ListingOrder (..), Paging (..))
 import Haskoin.Wallet.Config (NetworkHost)
@@ -33,6 +34,7 @@ import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Database.Address (AddrType, AddressNamed, readAddressNamed, readTypedChainPath)
 import Haskoin.Wallet.Database.Tag (TagFilter (..), TxTagFilter (..), isTagFiltered)
 import Haskoin.Wallet.Keys (AccountKind (..), KeySource (..))
+import Haskoin.Wallet.Network (AnyNetwork)
 import Haskoin.Wallet.Report.Price (Price)
 import Haskoin.Wallet.ShortId (CoinRef (..), HashRef (..), readHashRef)
 import Haskoin.Wallet.Sync (SyncMode (..))
@@ -106,15 +108,15 @@ data Command
   | -- | The one network to list the contacts of, or every one, which
     -- contacts to keep by their tags, how to show each contact or the
     -- CSV file to write them to, and the page
-    CommandContacts !(Maybe Network) !TagFilter !ListingOutput !(Paging Text)
+    CommandContacts !(Maybe AnyNetwork) !TagFilter !ListingOutput !(Paging Text)
   | -- | The contact to delete from the address book, by its address,
     -- its network when the address book has the address on several, and
     -- whether --yes answers the question
-    CommandDeleteContact !Text !(Maybe Network) !Bool
+    CommandDeleteContact !Text !(Maybe AnyNetwork) !Bool
   | -- | The one network to list, or every one, which transactions to
     -- keep by their tags, how to show each transaction or the CSV file
     -- to write them to, and the page
-    CommandTxs !(Maybe Network) !TxTagFilter !ListingOutput !(Paging HashRef)
+    CommandTxs !(Maybe AnyNetwork) !TxTagFilter !ListingOutput !(Paging HashRef)
   | CommandPrepareTx !PrepareTx
   | -- | The payment to prepare, sign and send in one command, with the
     -- options of preparetx. It writes no file, so the options name no
@@ -128,7 +130,7 @@ data Command
   | -- | The one network to list, or every one, which transactions to
     -- keep by their tags, how to show each transaction or the CSV file
     -- to write them to, and the page
-    CommandPendingTxs !(Maybe Network) !TxTagFilter !ListingOutput !(Paging HashRef)
+    CommandPendingTxs !(Maybe AnyNetwork) !TxTagFilter !ListingOutput !(Paging HashRef)
   | -- | The transaction file
     CommandImportTx !FilePath
   | -- | The pending transaction, by either of its hashes, in full or by
@@ -139,7 +141,7 @@ data Command
     CommandDeleteTx !HashRef !Bool
   | -- | What to sign
     CommandSignTx !Signing
-  | CommandFees !(Maybe Network)
+  | CommandFees !(Maybe AnyNetwork)
   | CommandSignMsg !SignMsg
   | CommandVerifyMsg !VerifyMsg
   | -- | Where to look, whether the locked coins only, which coins to
@@ -147,32 +149,32 @@ data Command
     -- CSV file to write them to, and the page
     CommandCoins !Target !Bool !TagFilter !ListingOutput !(Paging CoinRef)
   | -- | The coin, and its network when the wallet has it on several
-    CommandLockCoin !CoinRef !(Maybe Network)
-  | CommandUnlockCoin !CoinRef !(Maybe Network)
+    CommandLockCoin !CoinRef !(Maybe AnyNetwork)
+  | CommandUnlockCoin !CoinRef !(Maybe AnyNetwork)
   | -- | A pending transaction, by its txid or its nosigHash, in full or by
     -- its short id, or the file of a signed one, whether to send it without asking, and the network
     -- of a file that names none and that the wallet does not hold
-    CommandBroadcast !(Maybe HashRef) !(Maybe FilePath) !Bool !(Maybe Network)
+    CommandBroadcast !(Maybe HashRef) !(Maybe FilePath) !Bool !(Maybe AnyNetwork)
   | CommandBumpFee !BumpFee
   | -- | The one network to sync, or every one, and whether to sync from
     -- the start. Every portfolio is synced.
-    CommandSync !(Maybe Network) !SyncMode
+    CommandSync !(Maybe AnyNetwork) !SyncMode
   | -- | The network of the indexer of hw to set up and start, and whether
     -- --yes answers the question of its set-up
-    CommandStartIndexer !(Maybe Network) !Bool
+    CommandStartIndexer !(Maybe AnyNetwork) !Bool
   | -- | The network of the indexer of hw to stop
-    CommandStopIndexer !(Maybe Network)
+    CommandStopIndexer !(Maybe AnyNetwork)
   | -- | The network of the indexer of hw to tell the state of, or every
     -- network that has one
-    CommandIndexerStatus !(Maybe Network)
+    CommandIndexerStatus !(Maybe AnyNetwork)
   | -- | The network of the indexer of hw to read the chain again, and
     -- whether --yes answers the question
-    CommandResyncIndexer !(Maybe Network) !Bool
+    CommandResyncIndexer !(Maybe AnyNetwork) !Bool
   | -- | The network of the indexer of hw to delete, and whether --yes
     -- answers the question
-    CommandDeleteIndexer !(Maybe Network) !Bool
+    CommandDeleteIndexer !(Maybe AnyNetwork) !Bool
   | -- | The network of the indexer of hw to run in the foreground
-    CommandRunIndexer !(Maybe Network)
+    CommandRunIndexer !(Maybe AnyNetwork)
   | -- | The file of the copy, or none for the user-backups directory of hw
     CommandBackup !(Maybe FilePath)
   | CommandShowBackups
@@ -197,7 +199,7 @@ data Command
   | -- | What to sign, the file of the private keys, typed on the terminal
     -- without one, and the network of a file that names none and involves
     -- no portfolio
-    CommandSignSweep !Signing !(Maybe KeySource) !(Maybe Network)
+    CommandSignSweep !Signing !(Maybe KeySource) !(Maybe AnyNetwork)
   deriving (Eq, Show)
 
 -- | The options of report: the PDF file to write, which report it holds,
@@ -230,7 +232,7 @@ data ReportOptions = ReportOptions
     -- | Who holds the wallets, to name on the report (--holder)
     holder :: !(Maybe Text),
     -- | The price of a coin of a network, for each --price
-    prices :: ![(Network, Price)],
+    prices :: ![(AnyNetwork, Price)],
     -- | The currency of the prices (--currency), which goes with them
     currency :: !(Maybe Text),
     -- | Where the prices come from, to say on the report
@@ -276,7 +278,7 @@ data ReportKind
 -- the whole portfolio. The portfolio is the active one, which no option
 -- names ("Haskoin.Wallet.Database.Portfolio").
 data Target = Target
-  { network :: !(Maybe Network),
+  { network :: !(Maybe AnyNetwork),
     kind :: !(Maybe AccountKind)
   }
   deriving (Eq, Show)
@@ -341,7 +343,7 @@ namesFirstStep = \case
 -- command shows a network and makes it the default. verifymsg is not
 -- asked either: its --network says how to read the address of somebody
 -- else, and the command reads nothing of the wallet.
-networkNamedBy :: Command -> Maybe Network
+networkNamedBy :: Command -> Maybe AnyNetwork
 networkNamedBy = \case
   CommandReceive opts -> opts.target.network
   CommandShow target _ _ -> target.network
@@ -581,7 +583,7 @@ newtype CheckMnemonic = CheckMnemonic
 -- the requests at once and the gap. No command takes them as an option
 -- for one run, so no option of setconfig names them.
 data SetConfig = SetConfig
-  { network :: !(Maybe Network),
+  { network :: !(Maybe AnyNetwork),
     kind :: !(Maybe AccountKind),
     -- | The unit of the amounts. --unit goes with every command, so the
     -- parser of setconfig does not read it.
@@ -603,7 +605,7 @@ data SetConfig = SetConfig
     -- | The keys of networks to set, one for each --host: a network with
     -- whether hw shows it from now on, and the server it asks about its
     -- chain
-    hosts :: ![(Network, NetworkHost)],
+    hosts :: ![(AnyNetwork, NetworkHost)],
     -- | How many requests go to a server at once
     parallelRequests :: !(Maybe Natural),
     -- | The gap of BIP44
@@ -755,7 +757,7 @@ data NewContact = NewContact
     -- | Its tags (--tag), as receive gives a new address its tags
     tags :: ![Tag],
     -- | The network of the contact, when the address reads on several
-    network :: !(Maybe Network)
+    network :: !(Maybe AnyNetwork)
   }
   deriving (Eq, Show)
 
@@ -848,7 +850,10 @@ readLabelled word
 -- another wallet. hw does not guess that such a word is a mistyped
 -- address: no rule tells one from any other word.
 readsAsAddress :: Text -> Bool
-readsAsAddress typed = any (\net -> isJust (textToAddr net typed)) allNets
+readsAsAddress typed = any readsOn allNets
+  where
+    readsOn :: SomeNetwork -> Bool
+    readsOn (SomeNetwork (_ :: Network n)) = isJust (textToAddr typed :: Maybe (Address n))
 
 -- | What a word typed for label or tag names, when it has the shape of
 -- something they work on: a path, a hash, or an address of one of the
@@ -967,7 +972,7 @@ data PrepareTx = PrepareTx
     -- is refused ("Haskoin.Wallet.Tx.Recipient").
     repeatAddress :: !Bool,
     -- | The network of the payment, which the active portfolio pays from
-    network :: !(Maybe Network),
+    network :: !(Maybe AnyNetwork),
     -- | The fee rate: a whole number of satoshis per virtual byte or a level of the
     -- rates recent blocks paid, or none to ask the user from those rates
     feeRate :: !(Maybe FeeRateChoice),
@@ -1048,7 +1053,7 @@ data PrepareSendAll = PrepareSendAll
     -- each (--repeat-address), as for preparetx
     repeatAddress :: !Bool,
     -- | The network of the payment, which the active portfolio pays from
-    network :: !(Maybe Network),
+    network :: !(Maybe AnyNetwork),
     -- | The fee rate: a whole number of satoshis per virtual byte or a level of the
     -- rates recent blocks paid, or none to ask the user from those rates
     feeRate :: !(Maybe FeeRateChoice),
@@ -1111,7 +1116,7 @@ data SignMsg = SignMsg
     output :: !(Maybe FilePath),
     -- | The network of an address or a path the wallet has on several
     -- networks
-    network :: !(Maybe Network)
+    network :: !(Maybe AnyNetwork)
   }
   deriving (Eq, Show)
 
@@ -1128,7 +1133,7 @@ data VerifyMsg = VerifyMsg
   { source :: !SignedMessageSource,
     -- | The network the address is read on, when given. Without it, any
     -- network hw shows that reads the address, which gives the same answer.
-    network :: !(Maybe Network)
+    network :: !(Maybe AnyNetwork)
   }
   deriving (Eq, Show)
 
@@ -1136,7 +1141,7 @@ data VerifyMsg = VerifyMsg
 -- address to sweep from, no coin and no --output file
 data PrepareSweep = PrepareSweep
   { -- | The network of a sweep that pays no portfolio of the wallet
-    network :: !(Maybe Network),
+    network :: !(Maybe AnyNetwork),
     -- | The private keys of the addresses swept, if at hand. sweep always
     -- reads them: on the terminal when no source is given.
     keys :: !(Maybe KeySource),

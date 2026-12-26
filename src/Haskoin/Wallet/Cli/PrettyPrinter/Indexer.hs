@@ -15,13 +15,13 @@ where
 import Data.List (intersperse)
 import Data.String.Conversions (cs)
 import qualified Data.Text as Text
-import Haskoin (Network (..))
 import Haskoin.Wallet.Cli.Layout (columns, prose, proseIn, spaced)
 import Haskoin.Wallet.Cli.PrettyPrinter.Base (field, styled, text)
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (hwLine, metavarWord, optionWord, shellWord)
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Config (NetworkHost (..), Server (..), localHostWord)
 import Haskoin.Wallet.Indexer.Answer
+import Haskoin.Wallet.Network (AnyNetwork)
 import Prettyprinter (Doc, align, annotate, hsep, indent, vcat)
 
 -- | The answer of a command of the indexer
@@ -57,7 +57,7 @@ indexerAnswerDoc = \case
 
 -- | How the indexer runs, once started: the service, or the command line
 -- the user runs where no systemd of the user is
-runnerDoc :: Network -> Runner -> Doc Style
+runnerDoc :: AnyNetwork -> Runner -> Doc Style
 runnerDoc net = \case
   AsService ->
     vcat
@@ -72,7 +72,7 @@ runnerDoc net = \case
 
 -- | How hw comes to ask the indexer about the network, given the key of
 -- the network now: another server, or none
-switchDoc :: Network -> NetworkHost -> Doc Style
+switchDoc :: AnyNetwork -> NetworkHost -> Doc Style
 switchDoc net asked =
   vcat
     [ prose $ case asked of

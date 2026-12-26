@@ -24,6 +24,7 @@ import Haskoin.Wallet.Config
 import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.FileIO (checkDirectoryLink)
 import Haskoin.Wallet.Keys (AccountKind (..))
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.TestUtils (configIn, configWith, inScratchDirectory, kycTag, rentTag)
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import System.Directory (createDirectory, createDirectoryLink, createFileLink, doesDirectoryExist, doesFileExist, doesPathExist)
@@ -63,7 +64,7 @@ newFileSpec =
     -- A server sees the addresses hw asks it about. The file proposes the
     -- public server on four lines, and each is a comment.
     it "names no server that hw asks: no network has a server until the user gives it one" $
-      (\(cfg, _) -> networkHost cfg <$> [btc, bch, btcTestnet3, btcTest4, btcRegTest, bchTest3, bchTest4, bchRegTest]) <$> configOfText newFile
+      (\(cfg, _) -> networkHost cfg <$> [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTestnet3, AnyNetwork btcTest4, AnyNetwork btcRegTest, AnyNetwork bchTest3, AnyNetwork bchTest4, AnyNetwork bchRegTest]) <$> configOfText newFile
         `shouldBe` Right [Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing]
 
     -- The lines of the file that show a setting, with the # before each
@@ -75,14 +76,14 @@ newFileSpec =
         `shouldBe` Right
           ( def
               { configHosts =
-                  [ (btc, ServedBy (ServerAt "https://api.haskoin.com/btc/")),
-                    (bch, ServedBy (ServerAt "https://api.haskoin.com/bch/")),
-                    (btcTestnet3, HiddenNetwork),
-                    (btcTest4, ServedBy (ServerAt "https://api.haskoin.com/btctest4/")),
-                    (btcRegTest, HiddenNetwork),
-                    (bchTest3, HiddenNetwork),
-                    (bchTest4, ServedBy (ServerAt "https://api.haskoin.com/bchtest4/")),
-                    (bchRegTest, HiddenNetwork)
+                  [ (AnyNetwork btc, ServedBy (ServerAt "https://api.haskoin.com/btc/")),
+                    (AnyNetwork bch, ServedBy (ServerAt "https://api.haskoin.com/bch/")),
+                    (AnyNetwork btcTestnet3, HiddenNetwork),
+                    (AnyNetwork btcTest4, ServedBy (ServerAt "https://api.haskoin.com/btctest4/")),
+                    (AnyNetwork btcRegTest, HiddenNetwork),
+                    (AnyNetwork bchTest3, HiddenNetwork),
+                    (AnyNetwork bchTest4, ServedBy (ServerAt "https://api.haskoin.com/bchtest4/")),
+                    (AnyNetwork bchRegTest, HiddenNetwork)
                   ]
               },
             []
@@ -373,13 +374,13 @@ defaultsSpec :: Spec
 defaultsSpec =
   describe "Where a command works without an option" $ do
     it "is on btc in a file without the key default-network" $
-      configDefaultNetwork <$> decodeConfig "" `shouldBe` Right btc
+      configDefaultNetwork <$> decodeConfig "" `shouldBe` Right (AnyNetwork btc)
 
     it "is in the bip44 account in a file without the key default-type" $
       configDefaultType <$> decodeConfig "" `shouldBe` Right Bip44
 
     it "is on the network the key default-network names" $
-      configDefaultNetwork <$> decodeConfig "default-network = \"bch\"" `shouldBe` Right bch
+      configDefaultNetwork <$> decodeConfig "default-network = \"bch\"" `shouldBe` Right (AnyNetwork bch)
 
     it "is in the account of the type the key default-type names" $
       configDefaultType <$> decodeConfig "default-type = \"bip84\"" `shouldBe` Right Bip84
@@ -403,10 +404,10 @@ defaultsSpec =
         `shouldBe` Left "at line 1: the key \"default-type\" must be a type of address: \"bip44\", \"bip84\""
 
     it "is on the network --network names, whatever the default network" $
-      commandNetwork (configWith "default-network = \"bch\"") (Just btcTestnet3) `shouldBe` btcTestnet3
+      commandNetwork (configWith "default-network = \"bch\"") (Just (AnyNetwork btcTestnet3)) `shouldBe` (AnyNetwork btcTestnet3)
 
     it "is on the default network without --network" $
-      commandNetwork (configWith "default-network = \"bch\"") Nothing `shouldBe` bch
+      commandNetwork (configWith "default-network = \"bch\"") Nothing `shouldBe` (AnyNetwork bch)
 
 -- | The networks hw shows: those whose key names a server, the indexer of
 -- hw or offline. The others are hidden: left out of every answer, and no
@@ -419,10 +420,10 @@ shownNetworksSpec =
 
     it "are those whose key names a server, the indexer of hw or offline" $
       shownNetworks <$> decodeConfig "host-btc = \"https://api.haskoin.com/btc/\"\nhost-bch = \"local\"\nhost-btctest4 = \"offline\""
-        `shouldBe` Right [btc, bch, btcTest4]
+        `shouldBe` Right [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTest4]
 
     it "leave out a network whose key is none, as one without a key" $
-      shownNetworks <$> decodeConfig "host-btc = \"offline\"\nhost-bch = \"none\"" `shouldBe` Right [btc]
+      shownNetworks <$> decodeConfig "host-btc = \"offline\"\nhost-bch = \"none\"" `shouldBe` Right [AnyNetwork btc]
 
     -- The computer that signs offline shows its networks
     it "include a network whose key is the word offline, in any case" $
@@ -455,39 +456,39 @@ shownNetworksSpec =
 
     it "may leave out btc, when the default network is another one they include" $
       fst <$> configOfFile "default-network = \"bch\"\nhost-bch = \"offline\"\n"
-        `shouldBe` Right (withNetworkHost bch OfflineNetwork def) {configDefaultNetwork = bch}
+        `shouldBe` Right (withNetworkHost bch OfflineNetwork def) {configDefaultNetwork = AnyNetwork bch}
 
     it "include a network whose key shows it, and no other" $ do
       let cfg = configWith "host-btc = \"offline\"\nhost-btctest4 = \"offline\""
-      (isShown cfg <$> [btc, bch, btcTestnet3, btcTest4]) `shouldBe` [True, False, False, True]
+      (isShown cfg <$> [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTestnet3, AnyNetwork btcTest4]) `shouldBe` [True, False, False, True]
 
     -- Each element is given with its network: a number here
     it "keep what is on one of them, in its order, and leave out the rest" $ do
       let cfg = configWith "host-btc = \"offline\"\nhost-btctest4 = \"offline\""
-      onShownNetworks cfg snd [(1 :: Int, btcTest4), (2, bch), (3, btc), (4, btcTestnet3)] `shouldBe` [(1, btcTest4), (3, btc)]
+      onShownNetworks cfg snd [(1 :: Int, AnyNetwork btcTest4), (2, AnyNetwork bch), (3, AnyNetwork btc), (4, AnyNetwork btcTestnet3)] `shouldBe` [(1, AnyNetwork btcTest4), (3, AnyNetwork btc)]
 
     it "are named in the order of the networks of a portfolio, each once" $
-      inPortfolioOrder [btcRegTest, bchTest3, btc, btcTest4, btc] `shouldBe` [btc, btcTest4, btcRegTest, bchTest3]
+      inPortfolioOrder [AnyNetwork btcRegTest, AnyNetwork bchTest3, AnyNetwork btc, AnyNetwork btcTest4, AnyNetwork btc] `shouldBe` [AnyNetwork btc, AnyNetwork btcTest4, AnyNetwork btcRegTest, AnyNetwork bchTest3]
 
     it "do not include a hidden network named with --network, which is refused with the networks shown and the command that shows it" $
       hiddenNetworkRefusal (configWith "host-btc = \"offline\"\nhost-bch = \"offline\"") btcTest4
         `shouldBe` "The network btctest4 is hidden. hw shows btc and bch. To show btctest4 too, run this command, with the address of its haskoin-store for URL, local for the indexer of hw, or offline to work on it without a server:\n  hw setconfig --host btctest4=URL"
 
     it "do not include what the wallet has on one hidden network, which is refused with the command that shows the network" $
-      onHiddenNetworks "The coin a1075db5:1" [btcTest4]
+      onHiddenNetworks "The coin a1075db5:1" [AnyNetwork btcTest4]
         `shouldBe` "The coin a1075db5:1 is on btctest4, which is hidden. To show btctest4, run this command, with the address of its haskoin-store for URL, local for the indexer of hw, or offline to work on it without a server:\n  hw setconfig --host btctest4=URL"
 
     -- The test networks share their keys: one address is on several. The
     -- first in the order of a portfolio is the one offered. The indexer of
     -- hw does not run on btctest.
     it "do not include what the wallet has on several hidden networks, which are all named" $
-      onHiddenNetworks "The address mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih" [btcTest4, btcTestnet3]
+      onHiddenNetworks "The address mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih" [AnyNetwork btcTest4, AnyNetwork btcTestnet3]
         `shouldBe` "The address mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih is on btctest and btctest4, which are hidden. To show one of them, such as btctest, run this command, with the address of its haskoin-store for URL, or offline to work on it without a server:\n  hw setconfig --host btctest=URL"
 
     it "are named as a sentence names them" $ do
       networksText [btc] `shouldBe` "btc"
-      networksText [btc, bch] `shouldBe` "btc and bch"
-      networksText [btc, bch, btcTestnet3] `shouldBe` "btc, bch and btctest"
+      networksText [AnyNetwork btc, AnyNetwork bch] `shouldBe` "btc and bch"
+      networksText [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTestnet3] `shouldBe` "btc, bch and btctest"
 
 -- | Whether two addresses of the file name one server: two stores there
 -- fail together when it cannot be reached, and it learns the addresses
@@ -804,7 +805,7 @@ firstFileSpec =
   describe "The first configuration file of a data directory" $ do
     it "reads as the configuration the user chose" $
       (configOfText =<< newConfigFileWith chosenKeys)
-        `shouldBe` Right ((withNetworkHost btc OfflineNetwork (withNetworkHost btcTest4 OfflineNetwork def)) {configDefaultNetwork = btcTest4, configDefaultType = Bip84}, [])
+        `shouldBe` Right ((withNetworkHost btc OfflineNetwork (withNetworkHost btcTest4 OfflineNetwork def)) {configDefaultNetwork = AnyNetwork btcTest4, configDefaultType = Bip84}, [])
 
     it "sets each choice on a line below the comment that shows the default of its key" $
       (Text.lines <$> newConfigFileWith [("default-type", "bip84")])
@@ -822,7 +823,7 @@ firstFileSpec =
         written <- runExceptT $ writeFirstConfig (dir </> ".hw") chosenKeys
         written `shouldBe` Right (dir </> ".hw" </> "config.toml")
         cfg <- runExceptT $ readConfig (dir </> ".hw")
-        (configDefaultNetwork . fst <$> cfg) `shouldBe` Right btcTest4
+        (configDefaultNetwork . fst <$> cfg) `shouldBe` Right (AnyNetwork btcTest4)
 
     -- The file may hold what the user wrote in it
     it "is not written over a configuration file that is there" $
@@ -884,7 +885,7 @@ changeSpec =
         changed <- runExceptT $ setConfigKeys dir (btcAndBchKeys <> [("default-type", "bip84"), ("default-network", "bch")])
         changed `shouldBe` Right ()
         cfg <- runExceptT $ readConfig dir
-        cfg `shouldBe` Right ((configIn dir) {configDefaultType = Bip84, configDefaultNetwork = bch}, [])
+        cfg `shouldBe` Right ((configIn dir) {configDefaultType = Bip84, configDefaultNetwork = AnyNetwork bch}, [])
 
     -- The file sets a gap of 30 with a comment, and has a mistyped key
     it "leaves every other character of the file as it is: the comments, and the keys hw does not know" $

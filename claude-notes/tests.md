@@ -13,7 +13,6 @@ are in the working notes of `CLAUDE.md`.
 - Not on a run of `hwOnScreen`, whose lines end with `\r\n`: compare the words
   there, `Text.unwords (Text.words (runOut run))`.
 - A secret asked on a terminal, a paste, a signal, a stop: `claude-notes/terminal.md`.
-
 - A `~/.hw` a test makes itself is 755 under the umask 022, and every
   command then warns on stderr that others may open it (`directoryModeWarning`,
   `Config.hs`). `useStoreOf` makes it 700: do the same before comparing stderr.
@@ -80,24 +79,26 @@ are in the working notes of `CLAUDE.md`.
   runs containers" (`NoChains`, `onChains`): run the named group with `--match`,
   or `Regtest --jobs 4`. Only no Podman, testbed on Docker or `HW_NO_REGTEST`
   leaves them pending.
-- The same, with "pasta failed ... Address already in use" (three whole runs
-  of December 2026): Podman picked the host port when it made the pod, and
-  another process took it before the pod started. testbed retries no such pod.
-  Run the group again.
+- The same, with "pasta failed ... Address already in use": another process
+  took the host port between the making of the pod and its start. testbed
+  retries no such pod. Run the group again.
 - `startAgain` starts again only a chain marked changed (`touch`): by `rpc`
   not in `readOnly`, a container replaced, stopped or started, an `hw` run
   naming its network (`hwRunsFile`), or a non-empty node mempool. A new helper
   that changes a chain another way must `touch` it, or the next test inherits it.
 - Every regtest container runs a program of haskoin-store's flake at
-  `storeCommit` (`RegtestPrograms.hs`), through testbed's `Flake`. A
-  container that the harness starts itself (`runContainer`) mounts the Nix
-  volume and runs the program as entry point, as testbed does: never an
-  `entrypoint` of the spec. Its base is BusyBox: a tool is called by its Nix path.
+  `storeCommit` (`RegtestPrograms.hs`), through testbed's `Flake`. One that the
+  harness starts itself (`runContainer`) mounts the Nix volume and runs the
+  program as entry point, never an `entrypoint` of the spec. Its base is
+  BusyBox: a tool is called by its Nix path.
   Why a run left the regtests pending: `regtest/README.md` › Run the tests.
-- Regtests fail in CI alone with a `FlakeError`: the cache lacks a program
-  of `storeCommit`, and the local Nix volume hides it. The store needs builds
-  allowed (`callCabal2nix` during evaluation). Check a commit in a fresh
-  Nix container: `regtest/README.md` › Change the commit.
+- The first regtest after a change of `storeCommit` takes ten minutes more when
+  the cache lacks the store (a commit that is no release): Nix compiles it once,
+  with its test suite, which fails in Podman for the commits `storeCommit` names.
+- Regtests fail in CI alone with a `FlakeError`: the cache lacks a program of
+  `storeCommit`, which the local Nix volume hides, or a timed test of the store
+  failed as it compiled. Check a commit in a fresh Nix container:
+  `regtest/README.md` › Change the commit.
 - `regtestOf` fetches every program once, in one thread. A first `realise`
   while another thread starts a container leaks testbed's Nix lock into that
   container's `conmon` before testbed `2321f23`: every run then hung, idle
@@ -106,11 +107,14 @@ are in the working notes of `CLAUDE.md`.
   until it follows its node: wait for it to go, as `startStoreWith` does.
 - Each regtest store has its own URL, with no `/NET/` path. A test server in
   front of one gives its address a `/NET/` part: `awayOnce` drops one segment.
-- A port podman published, with nothing behind it in the container: a request
-  sent under 1 ms after the connection gets a reset, and a later one a plain
-  close. A regtest of it takes both sentences of `unreachableStore`.
-- A sync just after `forgetMempool`, `restartNode` or `startService` refused
-  ("not following its node yet: it is checking"): a store image before
-  haskoin-store 25100169 passed `waitSynced` a moment before its check. The
-  stores pinned since then carry the fix. Such syncs still go
-  through `syncedOn`, so that a refusal fails in the store's words.
+- A port podman published, with nothing behind it: a request sent under 1 ms
+  after the connection gets a reset, a later one a plain close. A regtest of it
+  takes both sentences of `unreachableStore`.
+- `restoring` and `rebuilding` in the health of Store 4 are up to one second old
+  (`newsAge`). A helper that replaces blocks or starts a store calls
+  `mempoolMayFallShort`: `waitSynced` then trusts the store only once it has said
+  that its mempool is short, or one second after it was first in step.
+- A sync after a reorganisation, or after a node or a store started again: call
+  `syncedOn`, so that a refusal fails in the store's words.
+- After a node stops, the store says `zmq` false and a check owed for about a
+  second, with `rpc` still true: `waitForNodeLost` waits for `rpc` false.

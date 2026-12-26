@@ -1,6 +1,10 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE FlexibleContexts #-}
+{-# LANGUAGE KindSignatures #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE StandaloneDeriving #-}
+{-# LANGUAGE UndecidableInstances #-}
 
 -- | The wallets and their portfolios.
 --
@@ -38,8 +42,8 @@ import Control.Monad (unless, when)
 import Control.Monad.Except
 import Control.Monad.IO.Class (MonadIO (liftIO))
 import Control.Monad.Reader (MonadTrans (lift))
-import Data.Aeson
-import Data.Aeson.Types (Pair, Parser)
+import Data.Bytewise.Json (FromJSON (..), Object, Pair, Parser, ToJSON (..), object, withObject, (.:), (.=))
+import Data.Kind (Type)
 import Data.Maybe (isJust, isNothing, listToMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
@@ -47,7 +51,8 @@ import Data.Time (UTCTime, getCurrentTime)
 import qualified Database.Persist as P
 import Haskoin
 import Haskoin.Wallet.Database
-import Haskoin.Wallet.Keys (AccountKind, accountDeriv, indexFits, kindName, networkNamed)
+import Haskoin.Wallet.Keys (AccountKind, accountDeriv, indexFits, kindName)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), networkNamed)
 import Haskoin.Wallet.Util (jsonTime, liftMaybe)
 import Numeric.Natural (Natural)
 
@@ -88,9 +93,27 @@ data PortfolioRef = PortfolioRef
 -- transactions are
 data Place = Place
   { placePortfolio :: !PortfolioRef,
-    placeNetwork :: !Network
+    placeNetwork :: !AnyNetwork
   }
   deriving (Eq, Show)
+
+-- | A value of a portfolio that is typed by its network, such as the
+-- summary of a transaction (@f@ is the type without its network): the
+-- portfolio and the value. With its network, as an @On (Placed f)@, it is
+-- a value at a t'Place': what a listing over several portfolios and
+-- networks holds, with the network named once ('placedAt').
+data Placed (f :: Net -> Type) (n :: Net) = Placed
+  { placedPortfolio :: !PortfolioRef,
+    placedValue :: !(f n)
+  }
+
+deriving instance (Eq (f n)) => Eq (Placed f n)
+
+deriving instance (Show (f n)) => Show (Placed f n)
+
+-- | The portfolio and the network of a value
+placedAt :: On (Placed f) -> Place
+placedAt (On net placed) = Place placed.placedPortfolio (AnyNetwork net)
 
 -- | An account of a portfolio, as the answers name it: by the portfolio,
 -- the network and the kind. Its path follows from the three
@@ -140,7 +163,7 @@ portfolioRefName naming ref = case naming of
     name = portfolioName (refPortfolio ref)
 
 -- | The network of an account an answer names
-accountRefNetwork :: AccountRef -> Network
+accountRefNetwork :: AccountRef -> AnyNetwork
 accountRefNetwork = placeNetwork . accountRefPlace
 
 -- | The path of an account an answer names, m\/purpose'\/coin'\/index': the
@@ -352,11 +375,11 @@ portfolioFingerprint :: Portfolio -> Fingerprint
 portfolioFingerprint = walletFingerprint . (.portfolioWallet)
 
 -- | What the portfolio holds on a network
-portfolioPool :: Portfolio -> Network -> Pool
+portfolioPool :: Portfolio -> Network n -> Pool n
 portfolioPool portfolio = Pool portfolio.portfolioId
 
 -- | How the answers name what the portfolio holds on a network
-portfolioPlace :: Portfolio -> Network -> Place
+portfolioPlace :: Portfolio -> AnyNetwork -> Place
 portfolioPlace portfolio = Place (portfolioRef portfolio)
 
 -- | The portfolio of a key, with its wallet
@@ -380,8 +403,8 @@ walletPortfolios (walletId, wallet) =
   map (\(key, row) -> Portfolio key row walletId wallet) <$> getPortfolios walletId
 
 -- | How the answers name the place of a pool
-poolPlace :: (MonadUnliftIO m) => Pool -> ExceptT String (DB m) Place
-poolPlace pool = (`portfolioPlace` pool.poolNetwork) <$> getPortfolio pool.poolPortfolio
+poolPlace :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT String (DB m) Place
+poolPlace pool = (`portfolioPlace` AnyNetwork pool.poolNetwork) <$> getPortfolio pool.poolPortfolio
 
 {- The active portfolio -}
 

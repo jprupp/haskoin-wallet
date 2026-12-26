@@ -75,7 +75,8 @@ import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Completion (completeFile)
 import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Database.Tag (TagFilter (..), TxTagFilter (..))
-import Haskoin.Wallet.Keys (AccountKind (..), indexFits, kindNamed, kindNames, networkNamed, portfolioNetworks)
+import Haskoin.Wallet.Keys (AccountKind (..), indexFits, kindNamed, kindNames)
+import Haskoin.Wallet.Network (AnyNetwork, networkNamed, portfolioNetworks)
 import Haskoin.Wallet.ShortId (CoinRef (..), HashRef (..), readHashRef)
 import Haskoin.Wallet.Tags (Tag, readTag)
 import Haskoin.Wallet.Tx.CoinSelection (FeePayer (..))
@@ -88,7 +89,7 @@ import Numeric.Natural (Natural)
 
 -- | The network, when given. Without it, a command that needs one takes the
 -- default-network of the configuration file, or btc.
-networkMaybeOption :: Args (Maybe Network)
+networkMaybeOption :: Args (Maybe AnyNetwork)
 networkMaybeOption = networkOptionWith defaultNetworkWords
 
 -- | What the help of --network says of a command run without it, which
@@ -99,7 +100,7 @@ defaultNetworkWords = "Without it, the default-network of the configuration file
 -- | The network of a transaction file, when given. A file hw wrote names
 -- its network. A file of another wallet names none, and is read on this
 -- network.
-fileNetworkOption :: Args (Maybe Network)
+fileNetworkOption :: Args (Maybe AnyNetwork)
 fileNetworkOption =
   networkOptionWith "For a file that names no network, such as a file of another wallet. Without it, the default-network of the configuration file, or btc."
 
@@ -108,7 +109,7 @@ fileNetworkOption =
 -- networks share their keys, and a portfolio has an address at the same
 -- path on each network it gave one out on
 -- ('Haskoin.Wallet.Database.Address.chooseOnNetwork')
-namedAddressNetworkOption :: Args (Maybe Network)
+namedAddressNetworkOption :: Args (Maybe AnyNetwork)
 namedAddressNetworkOption =
   networkOptionWith "With an address or a path, the network to find it on. It is needed only when the wallet has the address on several networks. Without it, the only network that has it, or else the default network."
 
@@ -119,22 +120,22 @@ namedAddressNetworkOption =
 -- ('shownNetworkNames'). A hidden network reads here as any other, and is
 -- refused once the configuration is read
 -- ('Haskoin.Wallet.Config.hiddenNetworkRefusal').
-networkOptionWith :: String -> Args (Maybe Network)
+networkOptionWith :: String -> Args (Maybe AnyNetwork)
 networkOptionWith = networkOptionWithOffering shownNetworkNames
 
 -- | 'networkOptionWith', with the networks the shell offers, for a command
 -- that refuses some of those hw shows
-networkOptionWithOffering :: IO [String] -> String -> Args (Maybe Network)
+networkOptionWithOffering :: IO [String] -> String -> Args (Maybe AnyNetwork)
 networkOptionWithOffering offered without =
   networkOptionOffering offered ("The network. It is one of the networks hw shows: btc and bch, and those that setconfig --show-network added. " <> without)
 
 -- | The network, when given, with the whole help of the option
-networkOptionSaying :: String -> Args (Maybe Network)
+networkOptionSaying :: String -> Args (Maybe AnyNetwork)
 networkOptionSaying = networkOptionOffering shownNetworkNames
 
 -- | The network, when given, with the networks the shell offers and the
 -- whole help of the option
-networkOptionOffering :: IO [String] -> String -> Args (Maybe Network)
+networkOptionOffering :: IO [String] -> String -> Args (Maybe AnyNetwork)
 networkOptionOffering offered said =
   optional . option (eitherReader readNetwork) $
     short 'n'
@@ -145,7 +146,7 @@ networkOptionOffering offered said =
 
 -- | The network of a name typed, or the names a network has. Capitals
 -- count as small letters, as in a unit: --network BTC is btc.
-readNetwork :: String -> Either String Network
+readNetwork :: String -> Either String AnyNetwork
 readNetwork typed = maybe (Left ("Invalid network name. Select one of the following: " <> everyNetwork)) Right (networkNamed (map toLower typed))
 
 -- | The names of every network of a portfolio, as the help of

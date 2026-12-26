@@ -1,7 +1,11 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DuplicateRecordFields #-}
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TupleSections #-}
 
 -- | Helpers shared by the test modules. The QuickCheck generators are in
@@ -14,9 +18,9 @@ import Control.Monad (forM, unless, void)
 import Control.Monad.Except (ExceptT, throwError)
 import Control.Monad.Trans (lift, liftIO)
 import Control.Monad.Trans.Except (runExceptT)
-import Data.Aeson (FromJSON (..), eitherDecodeFileStrict, encode, object, withObject, (.!=), (.:), (.:?), (.=))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
+import Data.Bytewise.Json (FromJSON (..), eitherDecodeFileStrict, encode, object, withObject, (.!=), (.:), (.:?), (.=))
 import Data.Default (def)
 import Data.Either (fromRight)
 import Data.IORef (IORef, modifyIORef, newIORef, readIORef, writeIORef)
@@ -24,11 +28,11 @@ import Data.Int (Int64)
 import Data.List (find, genericTake, isSuffixOf, sort, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
-import qualified Data.Serialize as S
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (LocalTime (..), TimeOfDay (..), TimeZone (..), UTCTime (UTCTime), ZonedTime, fromGregorian, utcToZonedTime)
+import Data.Type.Equality ((:~:) (..))
 import Data.Word (Word32, Word64, Word8)
 import qualified Database.Persist as P
 import Database.Persist.Sql (Migration, PersistValue, Single (..), rawQuery, rawSql, runMigrationQuiet, toSqlKey)
@@ -39,24 +43,24 @@ import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Cli.Parser (Command, program)
 import Haskoin.Wallet.Cli.Parser.Refusal (refusalSentence)
 import Haskoin.Wallet.Cli.Parser.Run (Parsed (..), parseArguments, refusalOfArguments)
-import Haskoin.Wallet.Cli.Response (AccountCounts (..), BackupFiles (..), Group (..), Response (..))
+import Haskoin.Wallet.Cli.Response (AccountCounts (..), BackupFiles (..), Group (..), GroupOf (..), Prepared (..), Response (..))
 import Haskoin.Wallet.Cli.Style (Output (..), Style, putDoc, renderPlain, renderWithin)
 import Haskoin.Wallet.Config (Config (..), NetworkHost (..), Server (..), configOfText)
 import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database (DB, DBAccount (..), DBAccountId, DBAddress (..), DBPendingTx (..), DBVersion (..), DBWallet (..), DBWalletId, Pool (..), hashBytes, migrateAll, poolNetworkName)
 import Haskoin.Wallet.Database.Account (AccountKeys (..), NetworkView (..), PortfolioView (..), createPortfolio, nextPortfolioIndex, poolAccountOf, seedWallet)
-import Haskoin.Wallet.Database.Coin (JsonCoin (..))
-import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Portfolio (..), PortfolioRef (..), PortfolioShown (..), WalletShown (..), getWallets, insertWallet, portfolioAt, portfolioPool, walletIndex)
-import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), HeldElsewhere (..), MyInputs (..), MyOutputs (..), PendingStatus (..), TxInfo (..), TxStatus (..), TxSummary (..), TxType (..), noTxTags, pendingSigned, summaryFeeRate)
+import Haskoin.Wallet.Database.Coin (JsonCoin (..), LeftCoin)
+import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Placed (..), Portfolio (..), PortfolioRef (..), PortfolioShown (..), WalletShown (..), getWallets, insertWallet, placedAt, portfolioAt, portfolioPool, walletIndex)
+import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), HeldElsewhere (..), MyInputs (..), MyOutputs (..), PendingStatus (..), TxInfo (..), TxStatus (..), TxSummary (..), TxTags (..), TxType (..), noTxTags, pendingSigned, summaryFeeRate)
 import Haskoin.Wallet.Export.Sheet (Cell (..), Sheet (..))
-import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), MnemonicPass (..), PoolPath (..), PublicSeed (..), SeedSecret (..), foreignAddress, keyAddress, kindNamed, legacyPath, pathStep, portfolioNetworks, seedOf, signingKey)
+import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), MnemonicPass (..), PoolPath (..), PublicSeed (..), SeedSecret (..), foreignAddress, keyAddress, kindNamed, legacyPath, pathStep, seedOf, signingKey)
 import Haskoin.Wallet.Keys.Entropy (Sources (..), systemEntropy)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, NetworkRecord, On (..), networkNamed, portfolioNetworks, sameNetwork)
 import Haskoin.Wallet.ShortId (ShortId, readShortId)
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Sync (ScanQuestion, SyncRes (..), Watcher (Watcher))
 import Haskoin.Wallet.Sync.Status (Status, Step, noStatus)
 import Haskoin.Wallet.Tags (Tag, readTag)
-import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), noLabel, nosigHash)
 import Haskoin.Wallet.Tx.Signing (signWalletTx)
 import Haskoin.Wallet.Tx.Size (paidRateText)
@@ -145,7 +149,7 @@ configIn dir = newConfig {configDataDirectory = dir}
 -- hidden, and the defaults of hw for everything else. The defaults alone
 -- ('def') show no network, as an empty file does.
 newConfig :: Config
-newConfig = def {configHosts = [(net, if net `elem` [btc, bch] then OfflineNetwork else HiddenNetwork) | net <- portfolioNetworks]}
+newConfig = def {configHosts = [(net, if net `elem` [AnyNetwork btc, AnyNetwork bch] then OfflineNetwork else HiddenNetwork) | net <- portfolioNetworks]}
 
 -- | The configuration with every network of a portfolio shown, where a
 -- new configuration shows btc and bch alone: for the tests that work on
@@ -157,7 +161,7 @@ showingEveryNetwork = showingNetworks portfolioNetworks
 -- | The configuration with these networks shown alone, and the others
 -- hidden. A network shown keeps its server, and a hidden one is shown
 -- offline.
-showingNetworks :: [Network] -> Config -> Config
+showingNetworks :: [AnyNetwork] -> Config -> Config
 showingNetworks shown cfg = cfg {configHosts = [(net, shownAs net host) | (net, host) <- configHosts cfg]}
   where
     shownAs net host
@@ -396,17 +400,17 @@ walletOfSeed seed =
   maybe (lift (insertWallet (seedFingerprint seed))) return =<< seedWallet seed
 
 -- | The account of a kind of a portfolio on a network
-accountOf :: Portfolio -> Network -> AccountKind -> ExceptT String (DB IO) (DBAccountId, DBAccount)
+accountOf :: (HwNetwork n) => Portfolio -> Network n -> AccountKind -> ExceptT String (DB IO) (DBAccountId, DBAccount)
 accountOf portfolio net = poolAccountOf (portfolioPool portfolio net)
 
 -- | The BIP44 account of portfolio 0 of a seed on a network, the portfolio
 -- created when missing
-newAccountOf :: MnemonicPass -> Network -> ExceptT String (DB IO) (DBAccountId, DBAccount)
+newAccountOf :: (HwNetwork n) => MnemonicPass -> Network n -> ExceptT String (DB IO) (DBAccountId, DBAccount)
 newAccountOf = newAccountOfKind Bip44
 
 -- | The account of a kind of portfolio 0 of a seed on a network, the
 -- portfolio created when missing
-newAccountOfKind :: AccountKind -> MnemonicPass -> Network -> ExceptT String (DB IO) (DBAccountId, DBAccount)
+newAccountOfKind :: (HwNetwork n) => AccountKind -> MnemonicPass -> Network n -> ExceptT String (DB IO) (DBAccountId, DBAccount)
 newAccountOfKind kind mnem net = do
   portfolio <- portfolioOf mnem
   accountOf portfolio net kind
@@ -433,12 +437,12 @@ cafePassphrase = "caf\233"
 cafeFingerprint :: Text
 cafeFingerprint = "a3a04db1"
 
-cafeAddr :: Address
+cafeAddr :: Address 'Btc
 cafeAddr = testAddress "1MNgmi8rv8tie1QdPowAu1ywKiNAbL2RPj"
 
 -- | The first receiving address of accounts 1 and 2 of the test seed on
 -- Bitcoin; that of account 0 is externalAddr 0
-account1Addr, account2Addr :: Address
+account1Addr, account2Addr :: Address 'Btc
 account1Addr = testAddress "17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo"
 account2Addr = testAddress "1CtzLtfkTFgv6tHN4zBHWHtrtCeBdD1KNt"
 
@@ -448,13 +452,13 @@ account2Addr = testAddress "1CtzLtfkTFgv6tHN4zBHWHtrtCeBdD1KNt"
 -- derived, since they are too many to write out: a store or a chain that
 -- pays them has more paid accounts than a search finds before it asks
 -- whether to go on.
-firstAddrsOfAccounts :: Natural -> [Address]
-firstAddrsOfAccounts = firstAddrsBy (seedAccountKey testSeed Bip44 btc) (Just . keyAddress Bip44)
+firstAddrsOfAccounts :: Natural -> [Address 'Btc]
+firstAddrsOfAccounts = firstAddrsBy (seedAccountKey testSeed Bip44 btc) (keyAddress Bip44)
 
 -- | The same for the bip49 accounts of the test seed, which hw does not
 -- hold. The first two are wrappedExternalAddr 0 and wrappedAccount1Addr.
-firstAddrsOfWrappedAccounts :: Natural -> [Address]
-firstAddrsOfWrappedAccounts = firstAddrsBy (seedForeignKey testSeed Bip49 btc) (foreignAddress Bip49 btc)
+firstAddrsOfWrappedAccounts :: Natural -> [Address 'Btc]
+firstAddrsOfWrappedAccounts = firstAddrsBy (seedForeignKey testSeed Bip49 btc) (foreignAddress Bip49)
 
 -- | The key a derivation gives: these tests derive from keys and paths that
 -- are valid, so a refusal is a bug of the test, and fails by its reason
@@ -475,7 +479,7 @@ masterOf = derived "masterOf" . makeXPrvKey
 
 -- | The address at /0/0 of each of the first accounts, as many as asked,
 -- the key of an account and the address of a key given by the functions
-firstAddrsBy :: (Natural -> Maybe XPubKey) -> (XPubKey -> Maybe Address) -> Natural -> [Address]
+firstAddrsBy :: (Natural -> Maybe XPubKey) -> (XPubKey -> Maybe (Address 'Btc)) -> Natural -> [Address 'Btc]
 firstAddrsBy keyOfAccount addressOf count =
   [ fromMaybe (error "firstAddrsBy: no address for the key") (addressOf =<< eitherToMaybe (derivePubPath (Deriv :/ idx 0 :/ idx 0 :: SoftPath) key))
   | index <- genericTake count [0 ..],
@@ -488,7 +492,7 @@ testPortfolio :: ExceptT String (DB IO) Portfolio
 testPortfolio = portfolioOf testMnemonic
 
 -- | What portfolio 0 of the test wallet holds on Bitcoin: its pool there
-testPool :: ExceptT String (DB IO) Pool
+testPool :: ExceptT String (DB IO) (Pool 'Btc)
 testPool = (`portfolioPool` btc) <$> testPortfolio
 
 -- | The BIP44 account of portfolio 0 of the test wallet on Bitcoin,
@@ -531,7 +535,7 @@ mainPortfolioRef :: PortfolioRef
 mainPortfolioRef = PortfolioRef 0 0
 
 mainPlace :: Place
-mainPlace = Place mainPortfolioRef btc
+mainPlace = Place mainPortfolioRef (AnyNetwork btc)
 
 -- | How the answers name the two accounts of that place
 mainAccountRef, segwitAccountRef :: AccountRef
@@ -549,6 +553,21 @@ mainGroup = Group mainPlace [AccountCounts Bip44 12 3] True
 -- addresses, and has no row
 notSyncedGroup :: Group row
 notSyncedGroup = Group mainPlace [AccountCounts Bip44 12 3] False []
+
+-- | A group of transactions or of coins on Bitcoin, as the answers of
+-- listings hold it: with the network that types its rows
+onBtc :: Group (f 'Btc) -> On (GroupOf f)
+onBtc = On btc . GroupOf
+
+-- | A transaction or a coin that portfolio 0 holds on Bitcoin, at
+-- 'mainPlace', as the answers hold it
+atMainPlace :: f 'Btc -> On (Placed f)
+atMainPlace = On btc . Placed mainPortfolioRef
+
+-- | A payment just prepared in portfolio 0 on Bitcoin, with the coins it
+-- leaves aside, as its answer holds it
+preparedAtMainPlace :: TxInfo 'Btc -> [LeftCoin 'Btc] -> On Prepared
+preparedAtMainPlace info left = On btc (Prepared mainPortfolioRef info left)
 
 -- | Portfolio 0 of wallet 0 as portfolios shows it, with the two accounts
 -- above on Bitcoin and no other: the active portfolio, described as
@@ -571,7 +590,7 @@ mainPortfolioView =
       viewCreated = seenTime,
       viewNetworks =
         [ NetworkView
-            { networkViewNetwork = btc,
+            { networkViewNetwork = AnyNetwork btc,
               networkViewSynced = True,
               networkViewConfirmed = 5000000,
               networkViewUnconfirmed = 100000,
@@ -607,15 +626,15 @@ unusedAddressRow = DBAddress (toSqlKey 1) False 1 (externalAddrsText !! 1) "" 0 
 -- | The coin of 50000 at the first receiving address, /0/0, as coins
 -- lists it: in block 800000, 3 confirmations deep, free and spendable,
 -- paid by a transaction the store saw at 'seenTime'
-spendableCoinRow :: JsonCoin
+spendableCoinRow :: JsonCoin 'Btc
 spendableCoinRow = JsonCoin (OutPoint (fakeTxHash 1) 0) (externalAddr 0) 50000 (Store.BlockRef 800000 1) 3 Nothing Nothing True False "" "" [] False (Just (legacyPath (Deriv :/ idx 0 :/ idx 0))) (Just seenTime)
 
 -- | A coin of the store as coins lists it, at the path given: 3
 -- confirmations deep, free and spendable, without labels. Its time is
 -- unknown, so that the clock of the computer plays no part in its views.
-coinViewAt :: PoolPath -> Store.Unspent -> JsonCoin
+coinViewAt :: PoolPath -> Store.Unspent 'Btc -> JsonCoin 'Btc
 coinViewAt path coin =
-  JsonCoin coin.outpoint (fromMaybe (error "coinViewAt: a coin without an address") coin.address) coin.value coin.block 3 Nothing Nothing True False "" "" [] False (Just path) Nothing
+  JsonCoin coin.outpoint (fromMaybe (error "coinViewAt: a coin without an address") coin.address) coin.value.get coin.block 3 Nothing Nothing True False "" "" [] False (Just path) Nothing
 
 -- | A sync of portfolio 0 on Bitcoin that found nothing new, at block
 -- 800002: it holds 0.05 btc confirmed and 0.001 btc unconfirmed in 3
@@ -643,13 +662,13 @@ shownPortfolio = PortfolioShown 0 True "" seenTime
 
 -- | The fee rate of a summary, as every view writes the number: "10" for
 -- a whole rate, "8.6" for 8.61
-feeRateText :: TxSummary -> String
+feeRateText :: TxSummary 'Btc -> String
 feeRateText = paidRateText . summaryFeeRate
 
 -- | What the payment means to the account: 226 bytes, so 4.4 satoshis per
 -- byte of fee (1000 / 226 = 4.42). It is in version 1 with a final input,
 -- as 'spendingTx' and 'storeTx' write a transaction.
-paymentSummary :: TxSummary
+paymentSummary :: TxSummary 'Btc
 paymentSummary =
   TxSummary
     { summaryType = TxIncoming,
@@ -670,7 +689,7 @@ paymentSummary =
     }
 
 -- | What spending it means to the account: the 40000 and the fee leave
-spendSummary :: TxSummary
+spendSummary :: TxSummary 'Btc
 spendSummary =
   TxSummary
     { summaryType = TxOutgoing,
@@ -692,7 +711,7 @@ spendSummary =
 
 -- | The spending, with its 40000 paid to
 -- 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU in two outputs: 25000, then 15000
-twoOutputsSummary :: TxSummary
+twoOutputsSummary :: TxSummary 'Btc
 twoOutputsSummary = spendSummary {summaryRepeatedOutputs = Map.fromList [(otherAddr 0, [25000, 15000])]}
 
 -- | A payment that pays the portfolio a part of what it spends, as a sweep
@@ -700,7 +719,7 @@ twoOutputsSummary = spendSummary {summaryRepeatedOutputs = Map.fromList [(otherA
 -- 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU, 20000 go to /0/0 of the portfolio,
 -- 30000 to 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ of another wallet and 1000
 -- to the fee
-splitSummary :: TxSummary
+splitSummary :: TxSummary 'Btc
 splitSummary =
   paymentSummary
     { summaryAmount = 20000,
@@ -711,7 +730,7 @@ splitSummary =
 -- | A transaction between addresses of other wallets, as a sweep that
 -- pays no portfolio is: the 51000 at 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU
 -- pay 50000 to 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ and 1000 of fee
-externalSummary :: TxSummary
+externalSummary :: TxSummary 'Btc
 externalSummary =
   paymentSummary
     { summaryType = TxExternal,
@@ -723,7 +742,7 @@ externalSummary =
 -- | A transaction in preparation, not signed, with the nosigHash
 -- 00…07: one the wallet holds since 'seenTime', or one read from a file,
 -- which has no time
-txHeldPending, txOfFile :: TxSummary -> TxInfo
+txHeldPending, txOfFile :: TxSummary 'Btc -> TxInfo 'Btc
 txHeldPending summary = TxInfo summary (Pending (PendingStatus (fakeTxHash 7) Nothing False False (Just seenTime) [])) "" Map.empty Map.empty noTxTags Map.empty [] []
 txOfFile summary = TxInfo summary (Pending (PendingStatus (fakeTxHash 7) Nothing False False Nothing [])) "" Map.empty Map.empty noTxTags Map.empty [] []
 
@@ -736,13 +755,13 @@ rentTag = forceRight (readTag "rent")
 salaryTag = forceRight (readTag "salary")
 
 -- | The summaries once the receiving address is labelled "Rent"
-paymentToRent, spendFromRent :: TxSummary
+paymentToRent, spendFromRent :: TxSummary 'Btc
 paymentToRent = paymentSummary {summaryMyOutputs = Map.fromList [(externalAddr 0, MyOutputs 50000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "Rent")]}
 spendFromRent = spendSummary {summaryMyInputs = Map.fromList [(externalAddr 0, MyInputs 50000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "Rent" [OutPoint (fakeTxHash 1) 0])]}
 
 -- | A transaction on the chain: its summary, the last byte of its txid,
 -- its block, its confirmations, whether it is dead, and its label
-txOnChain :: TxSummary -> Word8 -> Store.BlockRef -> Natural -> Bool -> Text -> TxInfo
+txOnChain :: TxSummary n -> Word8 -> Store.BlockRef -> Natural -> Bool -> Text -> TxInfo n
 txOnChain summary txid block confirmations dead label =
   TxInfo summary (OnChain (ChainStatus (fakeTxHash txid) block (Just seenTime) confirmations dead [])) label Map.empty Map.empty noTxTags Map.empty [] []
 
@@ -751,7 +770,7 @@ txOnChain summary txid block confirmations dead label =
 -- 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU and 30000 to
 -- 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ, with 9000 of change to /1/0. 100000
 -- - 60000 - 30000 - 9000 = 1000 of fee, so 91000 leave the portfolio.
-batchSummary :: TxSummary
+batchSummary :: TxSummary 'Btc
 batchSummary =
   spendSummary
     { summaryAmount = -91000,
@@ -769,7 +788,7 @@ batchSummary =
 -- to /0/1 of the portfolio, a receiving address the user named as a
 -- recipient, and 9000 of change to /1/0. 50000 - 10000 - 30000 - 9000 =
 -- 1000 of fee, so 10000 + 1000 = 11000 leave the portfolio.
-selfPaidSummary :: TxSummary
+selfPaidSummary :: TxSummary 'Btc
 selfPaidSummary =
   spendSummary
     { summaryAmount = -11000,
@@ -779,7 +798,7 @@ selfPaidSummary =
 
 -- | A transaction between the addresses of the portfolio: /0/0 pays 40000
 -- to /0/1 and 9000 to /1/0, and the portfolio loses the fee of 1000
-internalSummary :: TxSummary
+internalSummary :: TxSummary 'Btc
 internalSummary =
   spendSummary
     { summaryType = TxInternal,
@@ -791,7 +810,7 @@ internalSummary =
 -- | The payment of 'spendSummary', confirmed, whose 40000 go to an address
 -- of portfolio1 of the same wallet: /0/4 of its bip44 account, labelled
 -- "Holidays" there
-paidToPortfolio1 :: TxInfo
+paidToPortfolio1 :: TxInfo 'Btc
 paidToPortfolio1 =
   TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 2 False [])) "" Map.empty (Map.fromList [(otherAddr 0, HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ idx 0 :/ idx 4)) "Holidays")]) noTxTags Map.empty [] []
 
@@ -804,7 +823,7 @@ landlordContact = Contact "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" "Landlord" [] see
 
 -- | A transaction whose addresses of others include the contact given,
 -- at the address of the landlord
-withContact :: Contact -> TxInfo -> TxInfo
+withContact :: Contact -> TxInfo 'Btc -> TxInfo 'Btc
 withContact contact info = info {txInfoContacts = Map.fromList [(otherAddr 0, contact)]}
 
 -- | The contact of the dentist, at 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ,
@@ -814,7 +833,7 @@ dentistContact = Contact "1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ" "Dentist" [] seenT
 
 -- | The batch payment, which pays 60000 to the address of the landlord
 -- and 30000 to the address of the dentist, with the contacts given
-batchWith :: [Contact] -> TxInfo
+batchWith :: [Contact] -> TxInfo 'Btc
 batchWith contacts =
   (txOnChain batchSummary 2 (Store.BlockRef 800001 1) 2 False "")
     { txInfoContacts = Map.fromList [(testAddress (contactAddress contact), contact) | contact <- contacts]
@@ -824,7 +843,7 @@ batchWith contacts =
 -- it, when its 40000 go to the address /0/4 of the bip44 account of
 -- portfolio1: portfolio1 gains 40000. The coin spent and the change of
 -- 9000 are of portfolio0, so they are of others to portfolio1.
-spendSeenByPortfolio1 :: TxSummary
+spendSeenByPortfolio1 :: TxSummary 'Btc
 spendSeenByPortfolio1 =
   paymentSummary
     { summaryAmount = 40000,
@@ -837,7 +856,7 @@ spendSeenByPortfolio1 =
 -- it, when its 60000 go to the address /0/4 of the bip44 account of
 -- portfolio1: portfolio1 gains 60000. The 30000 go to another wallet,
 -- and the three coins spent and the change of 9000 are of portfolio0.
-batchSeenByPortfolio1 :: TxSummary
+batchSeenByPortfolio1 :: TxSummary 'Btc
 batchSeenByPortfolio1 =
   spendSeenByPortfolio1
     { summaryAmount = 60000,
@@ -848,18 +867,69 @@ batchSeenByPortfolio1 =
 
 -- | The state of a transaction in preparation: its nosigHash, and whether
 -- it is signed, sent and in conflict. Nothing for a transaction on the chain.
-pendingFlags :: TxInfo -> Maybe (TxHash, Bool, Bool, Bool)
+pendingFlags :: TxInfo n -> Maybe (TxHash, Bool, Bool, Bool)
 pendingFlags info =
   case txInfoStatus info of
     Pending p -> Just (pendingNosigHash p, pendingSigned p, pendingOnline p, pendingConflicted p)
     OnChain _ -> Nothing
 
 -- | The chain status of a listed transaction, which is always on the chain
-chainOf :: TxInfo -> ChainStatus
+chainOf :: TxInfo n -> ChainStatus
 chainOf info =
   case txInfoStatus info of
     OnChain status -> status
     Pending _ -> error "A listed transaction is on the chain"
+
+-- | A transaction as an answer shows it, on another network: the same but
+-- for its addresses, each made one of that network by the function given
+infoWithAddresses :: (Address a -> Address b) -> TxInfo a -> TxInfo b
+infoWithAddresses there info =
+  TxInfo
+    { txInfoSummary = summaryWithAddresses there (txInfoSummary info),
+      txInfoStatus = txInfoStatus info,
+      txInfoLabel = txInfoLabel info,
+      txInfoInputLabels = txInfoInputLabels info,
+      txInfoElsewhere = Map.mapKeys there (txInfoElsewhere info),
+      txInfoTags = tags {txAddressTags = Map.mapKeys there (txAddressTags tags)},
+      txInfoContacts = Map.mapKeys there (txInfoContacts info),
+      txInfoPastGap = txInfoPastGap info,
+      txInfoRivals = txInfoRivals info
+    }
+  where
+    tags = txInfoTags info
+
+-- | The summary of a transaction on another network, as
+-- 'infoWithAddresses'
+summaryWithAddresses :: (Address a -> Address b) -> TxSummary a -> TxSummary b
+summaryWithAddresses there summary =
+  TxSummary
+    { summaryType = summaryType summary,
+      summaryAmount = summaryAmount summary,
+      summaryFee = summaryFee summary,
+      summaryChangeInFee = summaryChangeInFee summary,
+      summarySize = summarySize summary,
+      summaryLockTime = summaryLockTime summary,
+      summaryVersion = summaryVersion summary,
+      summarySequences = summarySequences summary,
+      summaryMyOutputs = Map.mapKeys there (summaryMyOutputs summary),
+      summaryOtherOutputs = Map.mapKeys there (summaryOtherOutputs summary),
+      summaryRepeatedOutputs = Map.mapKeys there (summaryRepeatedOutputs summary),
+      summaryNonStdOutputs = [Store.StoreOutput value script spender (there <$> addrM) | Store.StoreOutput value script spender addrM <- summaryNonStdOutputs summary],
+      summaryMyInputs = Map.mapKeys there (summaryMyInputs summary),
+      summaryOtherInputs = Map.mapKeys there (summaryOtherInputs summary),
+      summaryNonStdInputs = [Store.StoreInput coin sequenceNo script spent value witness (there <$> addrM) | Store.StoreInput coin sequenceNo script spent value witness addrM <- summaryNonStdInputs summary]
+    }
+
+-- | A summary with P2PKH addresses alone, on another network with the same
+-- key hashes: for the tests that show one story on Bitcoin and on Bitcoin
+-- Cash
+summaryOn :: TxSummary a -> TxSummary b
+summaryOn = summaryWithAddresses keyHashOn
+
+-- | A transaction with P2PKH addresses alone, on another network, as
+-- 'summaryOn'
+infoOn :: TxInfo a -> TxInfo b
+infoOn = infoWithAddresses keyHashOn
 
 {- Test vector files -}
 
@@ -937,9 +1007,25 @@ reportSetupError (Right problems) = problems
 {- Networks and keys in test vectors -}
 
 -- | Read a network by its haskoin name (btc, btctest, bch, bchtest3...)
-parseNetwork :: (MonadFail m) => String -> m Network
+parseNetwork :: (MonadFail m) => String -> m AnyNetwork
 parseNetwork name =
-  maybe (fail $ "Unknown network: " <> name) return (netByName name)
+  maybe (fail $ "Unknown network: " <> name) return (networkNamed name)
+
+-- | A value that the test knows to be on the network, such as the pool of
+-- an account of that network
+valueOn :: (HwNetwork n) => Network n -> On f -> f n
+valueOn net (On other value) = case sameNetwork net other of
+  Just Refl -> value
+  Nothing -> error ("The value is on " <> other.name <> ", not on " <> net.name)
+
+-- | A value of a portfolio on Bitcoin, with its place
+placedOnBtc :: On (Placed f) -> (Place, f 'Btc)
+placedOnBtc value = (placedAt value, placedValue (valueOn btc value))
+
+-- | The address of a text on the network of a vector, where nothing else
+-- names it
+addressOn :: (HwNetwork n) => Network n -> Text -> Maybe (Address n)
+addressOn _ = textToAddr
 
 -- | How a private key is specified in a test vector. In JSON, one of:
 --
@@ -976,7 +1062,7 @@ instance FromJSON KeySpec where
         _ -> fail "Invalid key specification"
 
 -- | The private key of a key specification
-vectorKey :: Network -> KeySpec -> Either String SecKey
+vectorKey :: Network n -> KeySpec -> Either String SecKey
 vectorKey net =
   \case
     KeyWif wif -> (.key) <$> maybeToEither "Invalid WIF" (fromWif net wif)
@@ -1013,7 +1099,7 @@ accountSpecKind :: AccountSpec -> AccountKind
 accountSpecKind (AccountSpec kind _ _ _) = kind
 
 -- | The account private key of an account specification
-accountSigningKey :: Network -> AccountSpec -> Either String XPrvKey
+accountSigningKey :: (NetworkRecord net) => net -> AccountSpec -> Either String XPrvKey
 accountSigningKey net (AccountSpec kind mnem pass acc) =
   signingKey kind net (MnemonicPass mnem pass) acc
 
@@ -1042,33 +1128,39 @@ b2d4f6a8Txid = typedTxid "b2d4f6a8c0ffee0000000000000000000000000000000000000000
 -- | A transaction hash that exists nowhere: one byte, then zeros
 fakeTxHash :: Word8 -> TxHash
 fakeTxHash w =
-  either (error "fakeTxHash") id $ S.decode $ w `BS.cons` BS.replicate 31 0x00
+  either (error "fakeTxHash") id $ decodeSerial $ w `BS.cons` BS.replicate 31 0x00
 
 -- | A block hash that exists nowhere: one byte, then zeros
 fakeBlockHash :: Word8 -> BlockHash
 fakeBlockHash w =
-  either (error "fakeBlockHash") id $ S.decode $ w `BS.cons` BS.replicate 31 0x00
+  either (error "fakeBlockHash") id $ decodeSerial $ w `BS.cons` BS.replicate 31 0x00
 
 -- | An unsigned transaction spending the given outputs and paying the given
 -- amounts to the given addresses (version 1, final sequence, no lock time)
-spendingTx :: [(TxHash, Word32)] -> [(Address, Natural)] -> Tx
+spendingTx :: [(TxHash, Word32)] -> [(Address n, Natural)] -> Tx n
 spendingTx spent paid =
-  Tx 1 [TxIn (OutPoint h i) BS.empty maxBound | (h, i) <- spent] (payment <$> paid) [] 0
+  Tx 1 [TxIn (OutPoint h i) BS.empty finalSequence | (h, i) <- spent] (payment <$> paid) [] noLockTime
   where
-    payment (addr, amount) = TxOut (fromIntegral amount) (addressScript addr)
+    payment (addr, amount) = TxOut (Satoshi (fromIntegral amount)) (addressScript addr)
 
 -- | A transaction as hw builds it on Bitcoin, spending the outpoints and
 -- paying the addresses: as 'spendingTx', in version 2, with the lock time
 -- given and every input marked replaceable by the sequence 0xfffffffd of
 -- BIP 125 (see "Haskoin.Wallet.Tx.LockTime")
-builtTx :: Word32 -> [(TxHash, Word32)] -> [(Address, Natural)] -> Tx
+builtTx :: Word32 -> [(TxHash, Word32)] -> [(Address n, Natural)] -> Tx n
 builtTx lockTime spent paid =
-  Tx 2 [TxIn (OutPoint h i) BS.empty 0xfffffffd | (h, i) <- spent] (payment <$> paid) [] lockTime
+  Tx 2 [TxIn (OutPoint h i) BS.empty (Sequence 0xfffffffd) | (h, i) <- spent] (payment <$> paid) [] (LockTime lockTime)
   where
-    payment (addr, amount) = TxOut (fromIntegral amount) (addressScript addr)
+    payment (addr, amount) = TxOut (Satoshi (fromIntegral amount)) (addressScript addr)
+
+-- | The same transaction on another network, with its bytes and its id.
+-- The chain of the fake store holds the transactions of every network as
+-- those of one ("Haskoin.Wallet.HwTestUtils").
+retypedTx :: Tx a -> Tx b
+retypedTx (Tx version inputs outputs witness locktime) = Tx version inputs outputs witness locktime
 
 -- | A transaction funded by a fake outpoint, paying the given addresses
-fundingTx :: Word8 -> [(Address, Natural)] -> Tx
+fundingTx :: Word8 -> [(Address n, Natural)] -> Tx n
 fundingTx w = spendingTx [(fakeTxHash w, 0)]
 
 -- | The token prefix of an output of Bitcoin Cash that holds 100 fungible
@@ -1079,7 +1171,7 @@ tokenPrefix :: BS.ByteString
 tokenPrefix = BS.concat [BS.singleton 0xef, BS.replicate 32 0x11, BS.pack [0x10, 0x64]]
 
 -- | A transaction with those tokens on the output of the given index
-holdingTokens :: Int -> Tx -> Tx
+holdingTokens :: Int -> Tx n -> Tx n
 holdingTokens n tx = Tx tx.version tx.inputs (zipWith withPrefix [0 ..] tx.outputs) tx.witness tx.locktime
   where
     withPrefix i out = if i == n then TxOut out.value (tokenPrefix <> out.script) else out
@@ -1087,24 +1179,24 @@ holdingTokens n tx = Tx tx.version tx.inputs (zipWith withPrefix [0 ..] tx.outpu
 -- | A transaction from another wallet that pays the first address of the
 -- test portfolio on Bitcoin Cash twice: 50000 satoshis in output 0, and
 -- 30000 satoshis that hold tokens in output 1
-tokenFunding :: Tx
+tokenFunding :: Tx 'Bch
 tokenFunding = holdingTokens 1 $ fundingTx 8 [(bchExternalAddr, 50000), (bchExternalAddr, 30000)]
 
 -- | A payment of 30000 satoshis to externalAddr 0 from another wallet,
 -- which spends a coin of that wallet and gives 69000 back to it. While no
 -- block holds it, its sender can replace it.
-unsettledPayment :: Tx
+unsettledPayment :: Tx 'Btc
 unsettledPayment = fundingTx 9 [(externalAddr 0, 30000), (otherAddr 0, 69000)]
 
 -- | That payment as its sender replaces it to raise the fee: it spends
 -- the same coin and pays externalAddr 0 the same 30000, and the sender
 -- takes 1000 less back. It has another txid.
-raisedFeePayment :: Tx
+raisedFeePayment :: Tx 'Btc
 raisedFeePayment = fundingTx 9 [(externalAddr 0, 30000), (otherAddr 0, 68000)]
 
 -- | A pending transaction of a pool as its row holds it: unsigned,
 -- without derivation paths or label, holding the coins its inputs spend
-pendingRow :: Pool -> Tx -> DBPendingTx
+pendingRow :: Pool n -> Tx n -> DBPendingTx
 pendingRow pool tx =
   DBPendingTx
     { dBPendingTxPortfolio = pool.poolPortfolio,
@@ -1118,12 +1210,12 @@ pendingRow pool tx =
     }
 
 -- | A coin as the store reports it: at the given block height, or unconfirmed
-storeCoin :: (TxHash, Word32) -> Maybe Natural -> Address -> Natural -> Store.Unspent
+storeCoin :: (TxHash, Word32) -> Maybe Natural -> Address n -> Natural -> Store.Unspent n
 storeCoin (h, i) heightM addr amount =
   Store.Unspent
     { Store.block = maybe (Store.MemRef 0) (\height -> Store.BlockRef (fromIntegral height) 0) heightM,
       Store.outpoint = OutPoint h i,
-      Store.value = fromIntegral amount,
+      Store.value = Satoshi (fromIntegral amount),
       Store.script = addressScript addr,
       Store.address = Just addr
     }
@@ -1131,12 +1223,12 @@ storeCoin (h, i) heightM addr amount =
 -- | A coin of Bitcoin Cash that holds tokens, as haskoin-store 2.0.0
 -- reports it: at the address of its locking script, with the token prefix
 -- still before that script
-storeTokenCoin :: (TxHash, Word32) -> Maybe Natural -> Address -> Natural -> Store.Unspent
+storeTokenCoin :: (TxHash, Word32) -> Maybe Natural -> Address n -> Natural -> Store.Unspent n
 storeTokenCoin (h, i) heightM addr amount =
   Store.Unspent
     { Store.block = maybe (Store.MemRef 0) (\height -> Store.BlockRef (fromIntegral height) 0) heightM,
       Store.outpoint = OutPoint h i,
-      Store.value = fromIntegral amount,
+      Store.value = Satoshi (fromIntegral amount),
       Store.script = tokenPrefix <> addressScript addr,
       Store.address = Just addr
     }
@@ -1145,53 +1237,52 @@ storeTokenCoin (h, i) heightM addr amount =
 -- portfolio on Bitcoin Cash, as the store reports them at height 800000:
 -- 50000 satoshis in output 0, and 30000 satoshis that hold tokens in
 -- output 1
-plainCashCoin, tokenCoin :: Store.Unspent
+plainCashCoin, tokenCoin :: Store.Unspent 'Bch
 plainCashCoin = storeCoin (txHash tokenFunding, 0) (Just 800000) bchExternalAddr 50000
 tokenCoin = storeTokenCoin (txHash tokenFunding, 1) (Just 800000) bchExternalAddr 30000
 
 -- | All the coins of a transaction, unconfirmed, as the store reports them.
--- The address of each is read as on Bitcoin, which has every kind of
--- address the tests pay.
-coinsOf :: Tx -> [Store.Unspent]
+-- The address of each is read on the network of the transaction.
+coinsOf :: (HwNetwork n) => Tx n -> [Store.Unspent n]
 coinsOf tx =
   [ Store.Unspent
       { Store.block = Store.MemRef 0,
         Store.outpoint = OutPoint (txHash tx) i,
         Store.value = out.value,
         Store.script = out.script,
-        Store.address = either (const Nothing) Just (scriptToAddressBS btc out.script)
+        Store.address = either (const Nothing) Just (scriptToAddressBS out.script)
       }
   | (i, out) <- zip [0 ..] tx.outputs
   ]
 
 -- | The transaction funding coins worth the given amounts, on the external
 -- addresses /0/0, /0/1, ... of the test wallet
-fundingWorth :: [Natural] -> Tx
+fundingWorth :: [Natural] -> Tx 'Btc
 fundingWorth values = fundingTx 1 $ zip (externalAddr <$> [0 ..]) values
 
 -- | The coins of 'fundingWorth', as the store reports them
-coinsWorth :: [Natural] -> [Store.Unspent]
+coinsWorth :: [Natural] -> [Store.Unspent 'Btc]
 coinsWorth = coinsOf . fundingWorth
 
 -- | The transaction funding coins worth the given amounts, on the receiving
 -- addresses /0/0, /0/1, ... of the BIP84 account of the test wallet: what
 -- 'fundingWorth' is for its BIP44 account
-segwitFundingWorth :: [Natural] -> Tx
+segwitFundingWorth :: [Natural] -> Tx 'Btc
 segwitFundingWorth values = fundingTx 2 $ zip (segwitExternalAddr <$> [0 ..]) values
 
 -- | The coins of 'segwitFundingWorth', as the store reports them: P2WPKH
 -- coins, where those of 'coinsWorth' are P2PKH
-segwitCoinsWorth :: [Natural] -> [Store.Unspent]
+segwitCoinsWorth :: [Natural] -> [Store.Unspent 'Btc]
 segwitCoinsWorth = coinsOf . segwitFundingWorth
 
 -- | The output script paying an address
-addressScript :: Address -> BS.ByteString
+addressScript :: Address n -> BS.ByteString
 addressScript addr =
   maybe (error "addressScript: unsupported address") encodeSerial (addressToOutput addr)
 
 -- | The transaction with its outputs sorted by amount: the builders shuffle
 -- them and the tests do not pin that order
-sortedOutputs :: Tx -> Tx
+sortedOutputs :: Tx n -> Tx n
 sortedOutputs (Tx version inputs outputs witness locktime) =
   Tx version inputs (sortOn (.value) outputs) witness locktime
 
@@ -1318,7 +1409,7 @@ segwitPath = PoolPath Bip84
 
 -- | The receiving address /0/i and the change address /1/i of the BIP84
 -- account
-segwitExternalAddr, segwitInternalAddr :: Int -> Address
+segwitExternalAddr, segwitInternalAddr :: Int -> Address 'Btc
 segwitExternalAddr i = testAddress (segwitExternalAddrsText !! i)
 segwitInternalAddr i = testAddress (segwitInternalAddrsText !! i)
 
@@ -1365,12 +1456,12 @@ wrappedInternalAddrsText =
 
 -- | The receiving address /0/i and the change address /1/i of the BIP49
 -- account 0
-wrappedExternalAddr, wrappedInternalAddr :: Int -> Address
+wrappedExternalAddr, wrappedInternalAddr :: Int -> Address 'Btc
 wrappedExternalAddr i = testAddress (wrappedExternalAddrsText !! i)
 wrappedInternalAddr i = testAddress (wrappedInternalAddrsText !! i)
 
 -- | The first receiving address of the BIP49 account 1, m/49'/0'/1'/0/0
-wrappedAccount1Addr :: Address
+wrappedAccount1Addr :: Address 'Btc
 wrappedAccount1Addr = testAddress "3FQUvWTfeMUcqxfNTxGqL2aJsNBadyhd3Q"
 
 testTaprootAccountXPub :: Text
@@ -1399,7 +1490,7 @@ taprootInternalAddrsText =
 
 -- | The receiving address /0/i and the change address /1/i of the BIP86
 -- account 0
-taprootExternalAddr, taprootInternalAddr :: Int -> Address
+taprootExternalAddr, taprootInternalAddr :: Int -> Address 'Btc
 taprootExternalAddr i = testAddress (taprootExternalAddrsText !! i)
 taprootInternalAddr i = testAddress (taprootInternalAddrsText !! i)
 
@@ -1413,7 +1504,7 @@ taprootInternalKey = (prvAt ("m/86'/0'/0'/0/0" :: DerivPath) testMasterKey).key
 -- 'taprootExternalAddr' 0 signs the coin there: by the key path, with
 -- the sighash given, the signature alone in the witness of the input.
 -- The outputs spent are those of every input, in order.
-signedByTaprootKey :: [TxOut] -> Int -> SigHash -> Tx -> Tx
+signedByTaprootKey :: [TxOut] -> Int -> SigHash -> Tx 'Btc -> Tx 'Btc
 signedByTaprootKey spent i sighash tx = forceRight $ do
   outputKey <- maybe (Left "signedByTaprootKey: no output key") Right (taprootOutputSecKey taprootInternalKey Nothing)
   signTaprootInput tx spent i sighash outputKey
@@ -1423,7 +1514,7 @@ testAccountKey = fromMaybe (error "testAccountKey") $ xPrvImport btc testAccount
 
 -- | The signing data signed with the account keys of the test wallet, for
 -- the fixtures that need a transaction with real signatures
-signedByWallet :: TxSignData -> TxSignData
+signedByWallet :: TxSignData 'Btc -> TxSignData 'Btc
 signedByWallet tsd = fst $ forceRight $ signWalletTx btc tsd testPoolPrvKeys
 
 testAccountPub :: XPubKey
@@ -1522,12 +1613,12 @@ internalAddrsText =
     "13b1QVnWFRwCrjvhthj4JabpnJ4nyxbBqm"
   ]
 
-externalAddrs, internalAddrs :: [Address]
+externalAddrs, internalAddrs :: [Address 'Btc]
 externalAddrs = testAddress <$> externalAddrsText
 internalAddrs = testAddress <$> internalAddrsText
 
 -- | Addresses of other wallets
-otherAddrs :: [Address]
+otherAddrs :: [Address 'Btc]
 otherAddrs =
   testAddress
     <$> [ "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU",
@@ -1544,17 +1635,36 @@ otherAddrs =
 
 -- | The external address /0/i, the internal address /1/i, and the i-th
 -- address of another wallet
-externalAddr, internalAddr, otherAddr :: Int -> Address
+externalAddr, internalAddr, otherAddr :: Int -> Address 'Btc
 externalAddr i = externalAddrs !! i
 internalAddr i = internalAddrs !! i
 otherAddr i = otherAddrs !! i
 
-testAddress :: Text -> Address
-testAddress = fromMaybe (error "testAddress") . textToAddr btc
+-- | The address of the same key hash on another network: externalAddr 0,
+-- for instance, as a P2PKH address of Bitcoin Cash. The tests that hold
+-- the funds of one key on several networks take it.
+keyHashOn :: Address a -> Address b
+keyHashOn (PubKeyAddress hash) = PubKeyAddress hash
+keyHashOn _ = error "keyHashOn: not a P2PKH address"
+
+-- | The address of Bitcoin with the same hash as an address of any
+-- network. The specs of whole commands compare the addresses of an answer
+-- on any network with those of the test wallet, which are of Bitcoin.
+asBitcoin :: Address n -> Address 'Btc
+asBitcoin = \case
+  PubKeyAddress hash -> PubKeyAddress hash
+  ScriptAddress hash -> ScriptAddress hash
+  WitnessPubKeyAddress hash -> WitnessPubKeyAddress hash
+  WitnessScriptAddress hash -> WitnessScriptAddress hash
+  WitnessAddress version bytes | Just addr <- witnessAddress version bytes -> addr
+  _ -> error "asBitcoin: an address that Bitcoin Cash alone has"
+
+testAddress :: Text -> Address 'Btc
+testAddress = fromMaybe (error "testAddress") . textToAddr
 
 -- | A SegWit address, which Bitcoin writes and Bitcoin Cash cannot: the
 -- P2WPKH example of BIP 173
-segwitAddr :: Address
+segwitAddr :: Address 'Btc
 segwitAddr = testAddress "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
 
 -- | The key of the first account of the test wallet at /2/7, and its
@@ -1565,7 +1675,7 @@ segwitAddr = testAddress "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
 keyAt27 :: PublicKey
 keyAt27 = forceRight (decodeSerial (hexBytes "0355d0e6bcc6e5ebd257b97ea27942a1676b3ac61dedb4e2ce20adb8b84afd4160"))
 
-addrAt27 :: Address
+addrAt27 :: Address 'Btc
 addrAt27 = testAddress "1K7GH8Bg5VrS8boE37csWFPKjbvG9GCiaK"
 
 -- | A second wallet, with its fingerprint and the keys of its account 0
@@ -1611,7 +1721,7 @@ helloSignedBlock message =
     "-----END BITCOIN SIGNATURE-----"
   ]
 
-externalAddr2 :: Address
+externalAddr2 :: Address 'Btc
 externalAddr2 = testAddress externalAddr2Text
 
 -- | The test wallet on Bitcoin Cash: the public key of its account 0,
@@ -1633,21 +1743,21 @@ testAccountXPubTest = "tpubDCEeDpHvZZ49SMZ4VkifyjwqyJjKVFkbJHzhxZJiQgcMa2vnQnMhy
 testnetExternalAddrText :: Text
 testnetExternalAddrText = "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih"
 
-testnetExternalAddr :: Address
-testnetExternalAddr = fromMaybe (error "testnetExternalAddr") (textToAddr btcTestnet3 testnetExternalAddrText)
+testnetExternalAddr :: Address 'BtcTest
+testnetExternalAddr = fromMaybe (error "testnetExternalAddr") (textToAddr testnetExternalAddrText)
 
 bchExternalAddrText :: Text
 bchExternalAddrText = "bitcoincash:qzvzk6v4gdxt705vcmt3nxwwl7j3pfzercknlz3k4u"
 
-bchExternalAddr :: Address
-bchExternalAddr = fromMaybe (error "bchExternalAddr") (textToAddr bch bchExternalAddrText)
+bchExternalAddr :: Address 'Bch
+bchExternalAddr = fromMaybe (error "bchExternalAddr") (textToAddr bchExternalAddrText)
 
 -- | A P2PKH address of Bitcoin Cash testnet, whose prefix bchtest is
 -- shorter than bitcoincash: the receiving address /0/0 of m/44'/1'/0' of
 -- the seed "abandon ... about" with the passphrase TREZOR, from the
 -- vectors of test/data/message-signing
-bchTestAddr :: Address
-bchTestAddr = fromMaybe (error "bchTestAddr") (textToAddr bchTest3 bchTestAddrText)
+bchTestAddr :: Address 'BchTest3
+bchTestAddr = fromMaybe (error "bchTestAddr") (textToAddr bchTestAddrText)
 
 -- | The text of 'bchTestAddr'. It reads on bchtest3 and on bchtest4, which
 -- share the prefix bchtest, and on no other network.
@@ -1686,31 +1796,31 @@ notingSteps steps name step = modifyIORef steps (<> [(name, step)])
 
 -- | What the store answers: every list is complete, as the real store's
 -- are when asked for everything
-data FakeStore = FakeStore
-  { fakeBest :: Store.BlockData,
+data FakeStore n = FakeStore
+  { fakeBest :: Store.BlockData n,
     -- | The blocks at each height, for the reorganisation check. Below
     -- the lowest of them, and below the best block, the chain has one
     -- block at each height, the same in every store ('deepBlock').
-    fakeBlocks :: [Store.BlockData],
+    fakeBlocks :: [Store.BlockData n],
     -- | The latest blocks, newest first, for the fee rates
-    fakeLatestBlocks :: [Store.BlockData],
+    fakeLatestBlocks :: [Store.BlockData n],
     -- | The transactions of the latest blocks, by block hash
-    fakeBlockTxs :: [(BlockHash, [Store.Transaction])],
+    fakeBlockTxs :: [(BlockHash, [Store.Transaction n])],
     -- | Addresses not listed have an empty balance
-    fakeBalances :: [Store.Balance],
+    fakeBalances :: [Store.Balance n],
     -- | The transactions of each address, newest first
-    fakeTxRefs :: [(Address, [Store.TxRef])],
-    fakeTransactions :: [Store.Transaction],
-    fakeUnspents :: [Store.Unspent],
+    fakeTxRefs :: [(Address n, [Store.TxRef])],
+    fakeTransactions :: [Store.Transaction n],
+    fakeUnspents :: [Store.Unspent n],
     -- | Raw transactions by the id the store knows them under. Most stores
     -- here list their payments under made-up ids rather than the hashes
     -- of these raw transactions, which the sync only notices when it
     -- checks which raw transactions it has: 'realPaymentStore' is the one
     -- to use for that.
-    fakeRawTransactions :: [(TxHash, Tx)]
+    fakeRawTransactions :: [(TxHash, Tx n)]
   }
 
-toStore :: FakeStore -> Store
+toStore :: FakeStore n -> Store n
 toStore fake =
   Store
     { storeHealth = return (),
@@ -1720,7 +1830,7 @@ toStore fake =
       storeLatestBlocks = return fake.fakeLatestBlocks,
       storeBlockTransactions = \hash -> return $ fromMaybe [] (lookup hash fake.fakeBlockTxs),
       storeBalances = \addrs ->
-        return [fromMaybe (Store.Balance a 0 0 0 0 0) (find ((== a) . (.address)) fake.fakeBalances) | a <- addrs],
+        return [fromMaybe (Store.Balance a (Satoshi 0) (Satoshi 0) 0 0 mempty) (find ((== a) . (.address)) fake.fakeBalances) | a <- addrs],
       storeAddressTxs = \addr count ->
         return $ take (fromIntegral count) $ fromMaybe [] $ lookup addr fake.fakeTxRefs,
       storeTransactions = \tids ->
@@ -1736,13 +1846,36 @@ toStore fake =
   where
     lowest = minimum (fake.fakeBest.height : ((.height) <$> fake.fakeBlocks))
 
+-- | The stores of hw, where the network of the store given has it and
+-- every other network has the one of the stores given: a command reaches
+-- its store through its network
+storeAmong :: (HwNetwork a) => Network a -> Store a -> Stores -> Stores
+storeAmong at store others = Stores $ \net -> case sameNetwork net at of
+  Just Refl -> store
+  Nothing -> storeOn others net
+
+-- | The stores of hw, the same fake one on every network: it holds nothing
+-- typed by a network, as 'emptyStore'
+sameStores :: (forall n. (HwNetwork n) => Store n) -> Stores
+sameStores store = Stores (const store)
+
+-- | The stores of hw for a test on one network: the store given there, and
+-- an empty one on every other
+storesOf :: (HwNetwork n) => Network n -> FakeStore n -> Stores
+storesOf net fake = storeAmong net (toStore fake) (sameStores (toStore emptyStore))
+
+-- | The stores of hw for a test on Bitcoin: the store given there, and an
+-- empty one on every other network
+btcStores :: Store 'Btc -> Stores
+btcStores store = storeAmong btc store (sameStores (toStore emptyStore))
+
 -- | The block every fake store has at a height below the blocks it
 -- lists: the chain all of them share, far below their best block
-deepBlock :: BlockHeight -> Store.BlockData
+deepBlock :: BlockHeight -> Store.BlockData n
 deepBlock height = blockAt height 0
 
 -- | A store with nothing in it: no transactions, no coins, no balances
-emptyStore :: FakeStore
+emptyStore :: FakeStore n
 emptyStore =
   FakeStore
     { fakeBest = blockAt 800002 1,
@@ -1756,25 +1889,23 @@ emptyStore =
       fakeRawTransactions = []
     }
 
-{- Health reports of Haskoin Store 3 -}
+{- Health reports of Haskoin Store 4 -}
 
 -- | The health report of a store that is well, on a network named by its
 -- code: the checks that a store of a fleet's keeper makes, each passing.
 -- Its node answers and sends its messages, its index is at the best header
--- of the node, which came a minute ago, its database takes writes at full
--- speed, and its mempool holds its node's.
+-- of the node, which came a minute ago, and its mempool holds its node's.
 wellReport :: Text -> Store.Health
-wellReport net = storeReport net nodeWell blocksWell databaseWell mempoolWell fleetWell
+wellReport net = storeReport net nodeWell blocksWell mempoolWell fleetWell
 
--- | The health report of a store whose five checks are as given, with the
+-- | The health report of a store whose four checks are as given, with the
 -- check of its service in front, in the order a store makes them
-storeReport :: Text -> Store.NodeHealth -> Store.BlocksHealth -> Store.DatabaseHealth -> Store.MempoolHealth -> Store.FleetHealth -> Store.Health
-storeReport net node blocks database mempool fleet =
+storeReport :: Text -> Store.NodeHealth -> Store.BlocksHealth -> Store.MempoolHealth -> Store.FleetHealth -> Store.Health
+storeReport net node blocks mempool fleet =
   Store.healthOf
-    [ Store.serviceCheck (Store.ServiceHealth "3.0.0" net 1700000000),
+    [ Store.serviceCheck (Store.ServiceHealth "4.0.0" net 1700000000),
       Store.nodeCheck node,
       Store.blocksCheck blocks,
-      Store.databaseCheck database,
       Store.mempoolCheck mempool,
       Store.fleetCheck fleet
     ]
@@ -1788,11 +1919,6 @@ nodeWell = Store.NodeHealth True True True Nothing Nothing False
 -- where 3 blocks of lag and 4 hours are allowed
 blocksWell :: Store.BlocksHealth
 blocksWell = Store.BlocksHealth (Just 800000) 800000 3 60 (Just 14400)
-
--- | Writes at full speed, with 11.8 GB of files and nothing else in hand
-databaseWell :: Store.DatabaseHealth
-databaseWell =
-  Store.DatabaseHealth (Just Store.WritesFlowing) (Just 0) (Just 0) (Just 0) (Just 0) (Just 0) (Just 11840220544) (Just 11208732114) (Just 0)
 
 -- | The shared mempool holds the node's, has held it once, and nothing is
 -- on its way
@@ -1813,10 +1939,6 @@ nodeWith rpc zmq = Store.NodeHealth rpc zmq True Nothing Nothing False
 -- the given seconds old, with its index at 800000
 blocksWith :: BlockHeight -> Int64 -> Store.BlocksHealth
 blocksWith headers age = Store.BlocksHealth (Just headers) 800000 3 age (Just 14400)
-
--- | The database of a store in the given state of its writes
-databaseWith :: Store.DatabaseWrites -> Store.DatabaseHealth
-databaseWith writes = Store.DatabaseHealth (Just writes) (Just 0) (Just 0) (Just 0) (Just 0) (Just 0) (Just 11840220544) (Just 11208732114) (Just 0)
 
 -- | The mempool of a store: synced, primed, restoring, dirty, the
 -- transactions known, held and waiting, and the seconds since the latest
@@ -1860,39 +1982,39 @@ healthAnswer :: Store.Health -> Text
 healthAnswer = cs . encode
 
 -- | The store, failing its health check: it is there, and down
-unhealthy :: Store -> Store
+unhealthy :: Store n -> Store n
 unhealthy store = store {storeHealth = throwError (Unhealthy "The store is down")}
 
 -- | The store of a network without a server: its health check says so,
 -- which is no failure
-withoutServer :: Store -> Store
+withoutServer :: Store n -> Store n
 withoutServer store = store {storeHealth = throwError (NoServer "The network has no server")}
 
 -- | The store of bch at the public server, which hw could not reach: its
 -- health check says so, as the check of every other network at that
 -- server would
-unreachableHost :: Store -> Store
+unreachableHost :: Store n -> Store n
 unreachableHost store = store {storeHealth = throwError (Unreachable "https://api.haskoin.com/bch/" "the connection timed out")}
 
 -- | The store, answering that it did not publish any transaction handed to
 -- it, with the message given: what a haskoin-store answers when it can
 -- tell that no node will take one
-refusingToPublish :: String -> Store -> Store
+refusingToPublish :: String -> Store n -> Store n
 refusingToPublish message store = store {storePublish = \_ -> throwError (NotPublished message)}
 
 -- | The store, never handed the transaction, with the message given: a
 -- store that hw could not reach, for instance
-failingToPublish :: String -> Store -> Store
+failingToPublish :: String -> Store n -> Store n
 failingToPublish message store = store {storePublish = \_ -> throwError (PublishFailed message)}
 
 -- | The store, which may have taken a transaction handed to it and gave
 -- no answer that says so, with the message given: a store that did not
 -- answer in time, for instance
-maybePublishing :: String -> Store -> Store
+maybePublishing :: String -> Store n -> Store n
 maybePublishing message store = store {storePublish = \_ -> throwError (MaybePublished message)}
 
 -- | The store, noting every transaction handed to it for the network
-notingPublished :: IORef [Tx] -> Store -> Store
+notingPublished :: IORef [Tx n] -> Store n -> Store n
 notingPublished published store =
   store
     { storePublish = \tx -> do
@@ -1906,7 +2028,7 @@ notingPublished published store =
 -- this, a store of the tests says that it took a transaction and never
 -- lists it, as a store does when its node refused the transaction in
 -- silence.
-takingPublished :: IORef [Tx] -> Store -> Store
+takingPublished :: IORef [Tx n] -> Store n -> Store n
 takingPublished published store =
   (notingPublished published store)
     { storeTransactions = \tids -> do
@@ -1916,7 +2038,7 @@ takingPublished published store =
     }
 
 -- | The store, noting every list of raw transactions it is asked for
-notingRawRequests :: IORef [[TxHash]] -> Store -> Store
+notingRawRequests :: IORef [[TxHash]] -> Store n -> Store n
 notingRawRequests asked store =
   store
     { storeRawTransactions = \tids -> do
@@ -1925,7 +2047,7 @@ notingRawRequests asked store =
     }
 
 -- | The store, noting every list of transactions it is asked for
-notingTxRequests :: IORef [[TxHash]] -> Store -> Store
+notingTxRequests :: IORef [[TxHash]] -> Store n -> Store n
 notingTxRequests asked store =
   store
     { storeTransactions = \tids -> do
@@ -1934,7 +2056,7 @@ notingTxRequests asked store =
     }
 
 -- | The store, noting every list of addresses whose coins it is asked for
-notingUnspentRequests :: IORef [[Address]] -> Store -> Store
+notingUnspentRequests :: IORef [[Address n]] -> Store n -> Store n
 notingUnspentRequests asked store =
   store
     { storeUnspents = \addrs -> do
@@ -1943,7 +2065,7 @@ notingUnspentRequests asked store =
     }
 
 -- | The store, noting the heights of every question about its blocks
-notingBlockRequests :: IORef [[BlockHeight]] -> Store -> Store
+notingBlockRequests :: IORef [[BlockHeight]] -> Store n -> Store n
 notingBlockRequests asked store =
   store
     { storeBlocksAtHeights = \heights -> do
@@ -1952,7 +2074,7 @@ notingBlockRequests asked store =
     }
 
 -- | The store, noting every list of addresses whose balances it is asked for
-notingBalanceRequests :: IORef [[Address]] -> Store -> Store
+notingBalanceRequests :: IORef [[Address n]] -> Store n -> Store n
 notingBalanceRequests asked store =
   store
     { storeBalances = \addrs -> do
@@ -1961,12 +2083,12 @@ notingBalanceRequests asked store =
     }
 
 -- | A block of the main chain, whose hash depends on the nonce
-blockAt :: BlockHeight -> Word32 -> Store.BlockData
+blockAt :: BlockHeight -> Word32 -> Store.BlockData n
 blockAt height nonce = blockMinedAt height nonce 1700000000 0
 
 -- | A block of the main chain, whose hash depends on the nonce, mined at
 -- the Unix time, holding transactions paying the fees in all
-blockMinedAt :: BlockHeight -> Word32 -> Word32 -> Word64 -> Store.BlockData
+blockMinedAt :: BlockHeight -> Word32 -> Word32 -> Word64 -> Store.BlockData n
 blockMinedAt height nonce time fees =
   Store.BlockData
     height
@@ -1976,55 +2098,55 @@ blockMinedAt height nonce time fees =
     1000
     4000
     []
-    0
-    fees
-    0
+    (Satoshi 0)
+    (Satoshi fees)
+    (Satoshi 0)
 
 -- | The balance of an address paid once, holding the amount in one
 -- confirmed coin
-paidOnce :: Address -> Word64 -> Store.Balance
-paidOnce addr amount = Store.Balance addr amount 0 1 1 amount
+paidOnce :: Address n -> Word64 -> Store.Balance n
+paidOnce addr amount = Store.Balance addr (Satoshi amount) (Satoshi 0) 1 1 (Satoshi amount)
 
 -- | The balance of an address paid once, by a transaction still in the
 -- mempool
-paidInMempool :: Address -> Word64 -> Store.Balance
-paidInMempool addr amount = Store.Balance addr 0 amount 1 1 amount
+paidInMempool :: Address n -> Word64 -> Store.Balance n
+paidInMempool addr amount = Store.Balance addr (Satoshi 0) (Satoshi amount) 1 1 (Satoshi amount)
 
 -- | The balance of an address that received the amount once and spent it
 -- all: two transactions, nothing left
-emptied :: Address -> Word64 -> Store.Balance
-emptied addr amount = Store.Balance addr 0 0 0 2 amount
+emptied :: Address n -> Word64 -> Store.Balance n
+emptied addr amount = Store.Balance addr (Satoshi 0) (Satoshi 0) 0 2 (Satoshi amount)
 
 -- | A transaction of the store paying an amount to one of our addresses,
 -- funded by somebody else, with a fee of 1000
-incomingTx :: TxHash -> Store.BlockRef -> Address -> Word64 -> Store.Transaction
+incomingTx :: TxHash -> Store.BlockRef -> Address n -> Word64 -> Store.Transaction n
 incomingTx tid block addr amount = payoutTx tid block [(addr, amount)]
 
 -- | A transaction of the store paying several addresses, funded by somebody
 -- else, with a fee of 1000
-payoutTx :: TxHash -> Store.BlockRef -> [(Address, Word64)] -> Store.Transaction
+payoutTx :: TxHash -> Store.BlockRef -> [(Address n, Word64)] -> Store.Transaction n
 payoutTx tid block paid =
-  storeTx tid block [inputFrom (fakeTxHash 0xee, 0) (otherAddr 0) (sum (snd <$> paid) + 1000)] (uncurry outputTo <$> paid) 1000
+  storeTx tid block [inputFrom (fakeTxHash 0xee, 0) (keyHashOn (otherAddr 0)) (sum (snd <$> paid) + 1000)] (uncurry outputTo <$> paid) 1000
 
 -- | A transaction of the store spending one coin of ours, paying the given
 -- addresses with a fee of 1000
-spendingStoreTx :: TxHash -> Store.BlockRef -> (TxHash, Word32) -> Address -> [(Address, Word64)] -> Store.Transaction
+spendingStoreTx :: TxHash -> Store.BlockRef -> (TxHash, Word32) -> Address n -> [(Address n, Word64)] -> Store.Transaction n
 spendingStoreTx tid block spent from paid =
   storeTx tid block [inputFrom spent from (sum (snd <$> paid) + 1000)] (uncurry outputTo <$> paid) 1000
 
 -- | A transaction of the store with the given inputs, outputs and fee,
 -- 226 bytes long, at the given block, with no lock time, in version 1 as
 -- 'spendingTx' is
-storeTx :: TxHash -> Store.BlockRef -> [Store.StoreInput] -> [Store.StoreOutput] -> Word64 -> Store.Transaction
+storeTx :: TxHash -> Store.BlockRef -> [Store.StoreInput n] -> [Store.StoreOutput n] -> Word64 -> Store.Transaction n
 storeTx = storeTxLockedAt 0
 
 -- | 'storeTx', with the lock time given
-storeTxLockedAt :: Word32 -> TxHash -> Store.BlockRef -> [Store.StoreInput] -> [Store.StoreOutput] -> Word64 -> Store.Transaction
+storeTxLockedAt :: Word32 -> TxHash -> Store.BlockRef -> [Store.StoreInput n] -> [Store.StoreOutput n] -> Word64 -> Store.Transaction n
 storeTxLockedAt lockTime tid block inputs outputs fee =
   Store.Transaction
     { Store.block = block,
       Store.version = 1,
-      Store.locktime = lockTime,
+      Store.locktime = LockTime lockTime,
       Store.inputs = inputs,
       Store.outputs = outputs,
       Store.deleted = False,
@@ -2033,35 +2155,35 @@ storeTxLockedAt lockTime tid block inputs outputs fee =
       Store.txid = tid,
       Store.size = 226,
       Store.weight = 904,
-      Store.fee = fee
+      Store.fee = Satoshi fee
     }
 
 -- | An input of the store spending the coin of an address, worth the
 -- amount, with the final sequence, as 'spendingTx' writes it
-inputFrom :: (TxHash, Word32) -> Address -> Word64 -> Store.StoreInput
+inputFrom :: (TxHash, Word32) -> Address n -> Word64 -> Store.StoreInput n
 inputFrom (spentHash, spentIndex) from amount =
-  Store.StoreInput (OutPoint spentHash spentIndex) 0xffffffff BS.empty (addressScript from) amount [] (Just from)
+  Store.StoreInput (OutPoint spentHash spentIndex) finalSequence BS.empty (addressScript from) (Satoshi amount) [] (Just from)
 
 -- | An output of the store paying an address
-outputTo :: Address -> Word64 -> Store.StoreOutput
-outputTo to amount = Store.StoreOutput amount (addressScript to) Nothing (Just to)
+outputTo :: Address n -> Word64 -> Store.StoreOutput n
+outputTo to amount = Store.StoreOutput (Satoshi amount) (addressScript to) Nothing (Just to)
 
 -- | The same transaction with another time, in seconds since 1970: the
 -- store first saw it then, or took it from a block of that time. The
 -- transactions above all have the time 1700000000, 'seenTime'.
-seenAt :: Word64 -> Store.Transaction -> Store.Transaction
+seenAt :: Word64 -> Store.Transaction n -> Store.Transaction n
 seenAt time (Store.Transaction b v l i o d r _ x s w f) =
   Store.Transaction b v l i o d r time x s w f
 
 -- | The same transaction, replaced or dropped: the store keeps it, marked
 -- as deleted
-replaced :: Store.Transaction -> Store.Transaction
+replaced :: Store.Transaction n -> Store.Transaction n
 replaced (Store.Transaction b v l i o _ r t x s w f) =
   Store.Transaction b v l i o True r t x s w f
 
 -- | The same transaction with one of its outputs spent, as the store
 -- reports it: by the given input of another transaction
-withSpender :: Word32 -> (TxHash, Word32) -> Store.Transaction -> Store.Transaction
+withSpender :: Word32 -> (TxHash, Word32) -> Store.Transaction n -> Store.Transaction n
 withSpender index (spender, input) (Store.Transaction b v l i outputs d r t x s w f) =
   Store.Transaction b v l i (zipWith mark [0 ..] outputs) d r t x s w f
   where

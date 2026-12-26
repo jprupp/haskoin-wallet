@@ -3,7 +3,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | Live regtest chains for the tests of @Haskoin.Wallet.Regtest@: a
--- Bitcoin Core and a Bitcoin Cash Node, a haskoin-store 3 for each, and the
+-- Bitcoin Core and a Bitcoin Cash Node, a haskoin-store 4 for each, and the
 -- Valkey of both stores, each in a container of one Podman pod. Each
 -- container runs a program of the Nix flake of haskoin-store
 -- ("Haskoin.Wallet.RegtestPrograms"). The tests run the hw of the build
@@ -44,6 +44,9 @@
 --   chain it saw first until another has more work ('takeOff');
 -- * the store learns of a block and of a transaction a moment after its
 --   node, so every change waits for the store ('waitSynced');
+-- * the store says up to a second late that a reorganisation or its own
+--   start left its mempool short, so the wait after either takes only
+--   what the store says after it ('mempoolMayFallShort');
 -- * the wallet of a node puts its own transactions back in its mempool at
 --   start, so a transaction a node must forget pays an address outside it
 --   ('forgetMempool', 'outsideAddress').
@@ -161,15 +164,15 @@ where
 import Control.Concurrent (threadDelay)
 import Control.Exception (Exception, Handler (..), SomeException, bracket, catches, throwIO, try)
 import Control.Monad (filterM, forM_, unless, void, when)
-import qualified Data.Aeson as Json
-import qualified Data.Aeson.Key as Key
-import qualified Data.Aeson.KeyMap as KeyMap
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Char8 as Char8
+import qualified Data.Bytewise.Json as Json
+import qualified Data.Bytewise.Json.KeyMap as KeyMap
 import Data.Char (isSpace)
 import Data.Foldable (toList)
-import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
+import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
+import Data.Int (Int64)
 import Data.List (dropWhileEnd, isPrefixOf, sort, stripPrefix)
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -179,8 +182,8 @@ import qualified Data.Text.IO as Text
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Word (Word64)
 import GHC.Clock (getMonotonicTime)
-import Haskoin (Network (..), OutPoint (..), txHashToHex)
-import Haskoin.Wallet.Cli.Response (Group (..), Response (..))
+import Haskoin (OutPoint (..), txHashToHex)
+import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Database.Coin (CoinLock)
 import Haskoin.Wallet.Database.Portfolio (Place (..))
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), ListedTx (..), PendingStatus (..), TxInfo (..), TxStatus (..), TxSummary (..), TxType, pendingShownHash, pendingSigned)
@@ -189,7 +192,7 @@ import Haskoin.Wallet.Keys (MnemonicPass)
 import Haskoin.Wallet.RegtestPrograms (cashNodeImage, coreImage, storeImage, valkeyImage)
 import Haskoin.Wallet.Sync (SyncRes (..))
 import Haskoin.Wallet.TestUtils (testMnemonic, testMnemonic2)
-import Haskoin.Wallet.Workflow.TestUtils (answer, coinsShown, newPortfolioOf, nosigOf, receiveWith, seedOnceOf, txOf, txidOf)
+import Haskoin.Wallet.Workflow.TestUtils (answer, coinsShown, listedRows, newPortfolioOf, nosigOf, placedInfo, receiveWith, seedOnceOf, txOf, txidOf)
 import Network.HTTP.Client (HttpException, Manager, ManagerSettings (managerIdleConnectionCount), RequestBody (RequestBodyLBS), applyBasicAuth, defaultManagerSettings, httpLbs, method, newManager, parseRequest, requestBody, requestHeaders, responseBody, responseHeaders, responseStatus)
 import Network.HTTP.Types (hContentType, statusCode, statusIsSuccessful)
 import Network.Socket (Family (AF_UNIX), SockAddr (SockAddrUnix), SocketType (Stream), close, connect, defaultProtocol, socket)
@@ -259,6 +262,10 @@ data Regtest = Regtest
     -- | The chains that have started at least once. A chain that is not
     -- here has no containers to remove and no keys in Valkey.
     regtestStarted :: IORef [Chain],
+    -- | The chains whose store may begin to lack transactions of its
+    -- mempool, and say so up to a second late ('mempoolMayFallShort'):
+    -- 'waitSynced' looks at the store of these a second time
+    regtestLateNews :: IORef [Chain],
     -- | The socket of Valkey on this computer, to empty its keys
     regtestValkey :: FilePath
   }
@@ -352,6 +359,7 @@ startAgain chains = do
       createDirectoryIfMissing True (regtestFolder chains </> nodeFolder chain)
       runContainer chains (nodeContainer chain epoch [])
       nodeStarted chains chain
+      mempoolMayFallShort chains chain
       runContainer chains (storeContainer chain Nothing defaultTxAge)
       waitSynced chains chain
 
@@ -437,7 +445,7 @@ regtestPodSpec =
 -- both.
 --
 -- It evicts the keys that expire, the least used first (@volatile-lru@):
--- a haskoin-store 3.0.0 refuses to start on a Redis that never evicts,
+-- haskoin-store refuses to start on a Redis that never evicts,
 -- whose cache of extended keys would grow without end.
 valkeyContainer :: ContainerSpec
 valkeyContainer =
@@ -512,9 +520,9 @@ nodeContainer chain time more =
 -- The store is the program @haskoin-store@ of the flake, run as root of
 -- its container as the node is. It trusts its node: it reads the chain over the RPC of
 -- the node and from its block files, and hears of each change over
--- ZeroMQ. It has no prices, which would ask a server on the Internet, and
--- a small cache of blocks. Its Haskell runtime takes two cores and a small
--- allocation area: by itself it takes every core, and 64 MiB for each.
+-- ZeroMQ. It has no prices, which would ask a server on the Internet. Its
+-- Haskell runtime takes two cores and a small allocation area: by itself
+-- it takes every core, and 64 MiB for each.
 storeContainer :: Chain -> Maybe Int -> Int -> ContainerSpec
 storeContainer chain blockAge txAge =
   (container (storeName chain) storeImage)
@@ -535,9 +543,7 @@ storeContainer chain blockAge txAge =
           "unix:" <> socketInside "redis",
           "--tx-timeout",
           show txAge,
-          "--no-blockchain-info",
-          "--block-cache-mb",
-          "16"
+          "--no-blockchain-info"
         ]
           <> concat [["--block-timeout", show limit] | Just limit <- [blockAge]]
           <> ["+RTS", "-N2", "-A8m", "-RTS"],
@@ -593,6 +599,7 @@ regtestOf running = do
   images <- newIORef []
   touched <- newIORef [Btc, Bch]
   started <- newIORef []
+  late <- newIORef []
   writeFile (folder </> hwRunsFile) ""
   let chains =
         Regtest
@@ -605,6 +612,7 @@ regtestOf running = do
             regtestImages = images,
             regtestTouched = touched,
             regtestStarted = started,
+            regtestLateNews = late,
             regtestValkey = valkeySocket
           }
   -- Fetch every program now, in this one thread, before any test: the
@@ -791,7 +799,7 @@ readOnly = ["getbestblockhash", "getblockchaininfo", "getblockcount", "getblockh
 
 -- | A field of a JSON object
 field :: Text -> Json.Value -> Maybe Json.Value
-field key (Json.Object object) = KeyMap.lookup (Key.fromText key) object
+field key (Json.Object object) = KeyMap.lookup (key) object
 field _ _ = Nothing
 
 -- | A JSON text
@@ -804,12 +812,17 @@ textsOf :: Json.Value -> [Text]
 textsOf (Json.Array items) = textOf <$> toList items
 textsOf _ = []
 
+-- | A whole number of an answer of a node: a height, a size, or an amount
+-- in satoshis
+wholeNumber :: Json.Number -> Maybe Integer
+wholeNumber n = toInteger <$> (Json.toBoundedInteger n :: Maybe Int64)
+
 -- | The height of the best block of the node of a chain
 heightOf :: Regtest -> Chain -> IO Integer
 heightOf chains chain = do
   count <- rpc chains chain "getblockcount" []
   case count of
-    Json.Number n -> return (round n)
+    Json.Number n | Just height <- wholeNumber n -> return height
     other -> ioError (userError ("Not a height: " <> show other))
 
 -- | The ids of the transactions in the mempool of the node of a chain
@@ -900,7 +913,8 @@ nodeFeeOf chains chain txid = do
         Btc -> "vsize"
         Bch -> "size"
   case (field "base" =<< field "fees" entry, field sizeKey entry) of
-    (Just (Json.Number fee), Just (Json.Number size)) -> return (round (fee * 100000000), round size)
+    (Just (Json.Number fee), Just (Json.Number size))
+      | Just satoshis <- wholeNumber (fee * 100000000), Just bytes <- wholeNumber size -> return (satoshis, bytes)
     _ -> ioError (userError ("The node of " <> chainName chain <> " gave no fee and size for " <> Text.unpack txid <> ": " <> show entry))
 
 -- | The bytes of a transaction that the node of a chain has in its
@@ -919,7 +933,7 @@ lockTimeOf :: Regtest -> Chain -> Text -> IO Integer
 lockTimeOf chains chain txid = do
   decoded <- rpc chains chain "getrawtransaction" [Json.String txid, Json.Bool True]
   case field "locktime" decoded of
-    Just (Json.Number lockTime) -> return (round lockTime)
+    Just (Json.Number lockTime) | Just height <- wholeNumber lockTime -> return height
     _ -> ioError (userError ("The node of " <> chainName chain <> " gave no lock time for " <> Text.unpack txid))
 
 -- | Mine blocks on a chain, paid to the wallet of its node, and wait for
@@ -1002,7 +1016,7 @@ payFromNode chains chain address satoshis = do
 payTokensFromNode :: Regtest -> Text -> Word64 -> IO String
 payTokensFromNode chains address satoshis = do
   held <- rpc chains Bch "listunspent" []
-  (spent, coinValue) <- case [(txid, value) | coin <- toList' held, Just (Json.String txid) <- [field "txid" coin], field "vout" coin == Just (Json.Number 0), Just (Json.Number value) <- [field "amount" coin]] of
+  (spent, coinSatoshis) <- case [(txid, sats) | coin <- toList' held, Just (Json.String txid) <- [field "txid" coin], field "vout" coin == Just (Json.Number 0), Just (Json.Number value) <- [field "amount" coin], Just sats <- [wholeNumber (value * 100000000)]] of
     first : _ -> return first
     [] -> ioError (userError "The wallet of the node of bch holds no coin that can start a category of tokens: mine 101 blocks first")
   change <- minerAddress chains Bch
@@ -1010,8 +1024,8 @@ payTokensFromNode chains address satoshis = do
       inputs = [Json.object ["txid" Json..= spent, "vout" Json..= (0 :: Int)]]
       tokens = Json.object ["category" Json..= spent, "amount" Json..= (100 :: Int)]
       outputs =
-        [ Json.object [Key.fromText address Json..= Json.object ["amount" Json..= bch (fromIntegral satoshis), "tokenData" Json..= tokens]],
-          Json.object [Key.fromText change Json..= bch (round (coinValue * 100000000) - fromIntegral satoshis - 1000)]
+        [ Json.object [address Json..= Json.object ["amount" Json..= bch (fromIntegral satoshis), "tokenData" Json..= tokens]],
+          Json.object [change Json..= bch (coinSatoshis - fromIntegral satoshis - 1000)]
         ]
   raw <- rpc chains Bch "createrawtransaction" [Json.toJSON inputs, Json.toJSON outputs]
   signed <- rpc chains Bch "signrawtransactionwithwallet" [raw]
@@ -1050,9 +1064,12 @@ raiseFeeFromNode chains txid = do
 -- shows one with more work. So mine more blocks afterwards than were
 -- taken off, and nothing waits for the store here. Take off fewer than
 -- 50: 'mineTo' waits for the store after each 50 blocks, and the store
--- is not on the chain of its node until that chain is the longer.
+-- is not on the chain of its node until that chain is the longer. The
+-- wait that then finds the store on the new chain looks at it twice
+-- ('mempoolMayFallShort').
 takeOff :: Regtest -> Chain -> Int -> IO Text
 takeOff chains chain count = do
+  mempoolMayFallShort chains chain
   height <- heightOf chains chain
   lowest <- textOf <$> rpc chains chain "getblockhash" [Json.Number (fromIntegral (height - fromIntegral count + 1))]
   void $ rpc chains chain "invalidateblock" [Json.String lowest]
@@ -1061,6 +1078,7 @@ takeOff chains chain count = do
 -- | Give a node back the blocks 'takeOff' took off, from the lowest one
 giveBack :: Regtest -> Chain -> Text -> IO ()
 giveBack chains chain lowest = do
+  mempoolMayFallShort chains chain
   void $ rpc chains chain "reconsiderblock" [Json.String lowest]
 
 -- | Make the node of a chain forget its mempool: it stops, its file of
@@ -1113,43 +1131,92 @@ nodeStarted chains chain = do
 
 -- | Wait until the store of a chain has the best block of its node, holds
 -- the mempool of its node and no more, says it is healthy, and says that
--- its mempool is synced: a minute at most. hw refuses a store whose
--- mempool is not synced ('Haskoin.Wallet.Store.mempoolLoading').
+-- its mempool has every transaction of its node: a minute at most. hw
+-- refuses a store that says less of its mempool
+-- ('Haskoin.Wallet.Store.mempoolLoading').
+--
+-- After a change that may leave the mempool of the store short for a
+-- moment ('mempoolMayFallShort'), the store is in step only once what it
+-- says is news from after the change: it has said that its mempool is
+-- short, or 'newsAge' has passed since it was first found in step.
 waitSynced :: Regtest -> Chain -> IO ()
 waitSynced chains chain = do
-  inStep <- waitFor 10000 60 (null <$> behind)
-  unless inStep $ do
-    why <- behind
-    ioError (userError ("The store of " <> chainName chain <> " is not in step with its node after a minute: " <> unwords why))
+  saidShort <- newIORef False
+  let health = do
+        answered <- fromStore "health"
+        when (saysShort answered) $ writeIORef saidShort True
+        return answered
+      inStepWithinAMinute = do
+        inStep <- waitFor 10000 60 (null <$> behind health)
+        unless inStep $ do
+          why <- behind health
+          ioError (userError ("The store of " <> chainName chain <> " is not in step with its node after a minute: " <> unwords why))
+  inStepWithinAMinute
+  late <- atomicModifyIORef' (regtestLateNews chains) (\noted -> (filter (/= chain) noted, chain `elem` noted))
+  when late $ do
+    _ <- waitFor 10000 newsAge (health >> readIORef saidShort)
+    inStepWithinAMinute
   where
     -- What the store is behind in, each as a few words: nothing when it
     -- is in step. The store is also asked for each transaction of the
     -- mempool of its node by its id, which it answers from its database:
     -- its list of the mempool may be ahead of that by a moment, and a
     -- wallet that synced in that moment saw the transaction dead.
-    behind = do
+    behind askHealth = do
       best <- textOf <$> rpc chains chain "getbestblockhash" []
       pool <- mempoolOf chains chain
       storeBest <- fromStore "block/best?notx=true"
       storePool <- fromStore "mempool"
       held <- if null pool then return (Just (Json.Array mempty)) else fromStore ("transactions?txids=" <> Text.unpack (Text.intercalate "," pool))
-      health <- fromStore "health"
+      health <- askHealth
       let live = [textOf txid | Just (Json.Array txs) <- [held], tx <- toList txs, field "deleted" tx /= Just (Json.Bool True), Just txid <- [field "txid" tx]]
           missing = filter (`notElem` live) pool
           listed = sort [txidIn tx | Just (Json.Array txs) <- [storePool], tx <- toList txs]
-          checks = [check | Just (Json.Array all') <- [field "checks" =<< health], check <- toList all']
-          mempoolCheck = [check | check <- checks, field "type" check == Just (Json.String "mempool")]
-          mempoolSynced = [() | check <- mempoolCheck, (field "synced" =<< field "data" check) == Just (Json.Bool True), (field "primed" =<< field "data" check) == Just (Json.Bool True)]
+          mempoolRead = [() | check <- checksOf "mempool" health, all (says check) ["synced", "primed"], not (says check "dirty")]
       return $
         ["its best block is " <> maybe "unknown" show (field "hash" =<< storeBest) <> " and the node has " <> Text.unpack best <> "." | (field "hash" =<< storeBest) /= Just (Json.String best)]
           <> ["its mempool lists " <> show listed <> " and the node has " <> show (sort pool) <> "." | listed /= sort pool]
           <> ["it has no transaction " <> Text.unpack (Text.intercalate ", " missing) <> "." | not (null missing)]
           <> ["its health check says " <> maybe "nothing" (show . Json.encode) health <> "." | (field "ok" =<< health) /= Just (Json.Bool True)]
-          <> ["its mempool is not synced: " <> show (Json.encode mempoolCheck) <> "." | null mempoolSynced]
+          <> ["its mempool lacks transactions: " <> show (Json.encode (checksOf "mempool" health <> checksOf "fleet" health)) <> "." | null mempoolRead || saysShort health]
+    -- Whether a store says that its mempool is short of what a change
+    -- took out: a reorganisation, or a start of the mempool that the
+    -- stores of a fleet share
+    saysShort health = or [says check key | (kind, key) <- [("mempool", "restoring"), ("fleet", "rebuilding")], check <- checksOf kind health]
+    checksOf kind health = [check | Just (Json.Array checks) <- [field "checks" =<< health], check <- toList checks, field "type" check == Just (Json.String kind)]
+    says check key = (field key =<< field "data" check) == Just (Json.Bool True)
     -- An entry of the mempool of a store, as a txid or as an object
     -- with one
     txidIn tx = maybe (textOf tx) textOf (field "txid" tx)
     fromStore = storeJson chains chain
+
+-- | Note that the store of a chain may begin to lack transactions of its
+-- mempool: it starts, and fills the mempool that the stores of a fleet
+-- share from nothing (@rebuilding@ of its check @fleet@), or its node
+-- replaces blocks, which takes transactions out of that mempool until the
+-- store has read the mempool of its node again (@restoring@ of its check
+-- @mempool@). hw refuses a store that says either.
+--
+-- A Haskoin Store 4 says both from a view of the shared mempool that it
+-- keeps in memory, 'newsAge' old at most, where a Haskoin Store 3 asked
+-- Valkey for each answer. So for a moment after the change the store has
+-- the block of its node and still says that it lacks nothing, and for a
+-- moment more it says that it lacks something when it no longer does. A
+-- sync in the second moment is refused, and one in the first may read a
+-- mempool without what the change took out. 'waitSynced' therefore takes
+-- the word of the store of a chain noted here only when it is news from
+-- after the change. The word that its mempool is short is such news, and
+-- so is all the store says after that word. A store that never says so,
+-- because its mempool was whole again before it looked, is asked again
+-- 'newsAge' after it was first found in step.
+mempoolMayFallShort :: Regtest -> Chain -> IO ()
+mempoolMayFallShort chains chain = atomicModifyIORef' (regtestLateNews chains) (\noted -> (chain : noted, ()))
+
+-- | The age, in seconds, past which a Haskoin Store 4 no longer answers
+-- from its view of the shared mempool: the freshness window of
+-- @docs\/design\/pool-view-cache.md@ of haskoin-store
+newsAge :: Int
+newsAge = 1
 
 -- | The JSON answer of the store of a chain to the path given, after its
 -- address: nothing while the store does not answer, as when it is
@@ -1176,6 +1243,7 @@ stopService = stopContainer
 startService :: Regtest -> Chain -> IO ()
 startService chains chain = do
   touch chains chain
+  mempoolMayFallShort chains chain
   void $ podmanChecked ["start", containerName (regtestPod chains) (storeName chain)]
   waitSynced chains chain
 
@@ -1189,6 +1257,7 @@ startService chains chain = do
 startStoreWith :: Regtest -> Chain -> Maybe Int -> Int -> IO ()
 startStoreWith chains chain blockAge txAge = do
   stopContainer chains (storeName chain)
+  mempoolMayFallShort chains chain
   replace chains (storeContainer chain blockAge txAge)
   up <- waitFor 100000 60 (ready <$> storeJson chains chain "health")
   unless up $ ioError (userError ("The store of " <> chainName chain <> " was not ready again within a minute"))
@@ -1205,14 +1274,20 @@ startStoreWith chains chain blockAge txAge = do
           && and [(field "headers" =<< field "data" check) `notElem` [Nothing, Just Json.Null] | check <- toList checks, field "type" check == Just (Json.String "blocks")]
       _ -> False
 
--- | Wait until the store of a chain says that it lost its node: its check
--- of the node fails. A minute at most.
+-- | Wait until the store of a chain says that its node does not answer:
+-- @rpc@ of its check of the node is false. A minute at most.
+--
+-- A store first notices that the messages of its node stopped, and fails
+-- the check for that alone: it then says that it owes a check of its
+-- chain, as after a start, and still that its node answers. It learns
+-- that the node does not answer from the question that each request of
+-- its health makes it ask the node, so the next request says so.
 waitForNodeLost :: Regtest -> Chain -> IO ()
 waitForNodeLost chains chain = do
   told <- waitFor 100000 60 $ do
     health <- storeJson chains chain "health"
-    return $ or [field "ok" check == Just (Json.Bool False) | Just (Json.Array checks) <- [field "checks" =<< health], check <- toList checks, field "type" check == Just (Json.String "node")]
-  unless told $ ioError (userError ("The store of " <> chainName chain <> " did not say within a minute that it lost its node"))
+    return $ or [(field "rpc" =<< field "data" check) == Just (Json.Bool False) | Just (Json.Array checks) <- [field "checks" =<< health], check <- toList checks, field "type" check == Just (Json.String "node")]
+  unless told $ ioError (userError ("The store of " <> chainName chain <> " did not say within a minute that its node does not answer"))
 
 -- | Run an action, and give its exception if it throws one
 attempt :: IO a -> IO (Either SomeException a)
@@ -1430,7 +1505,7 @@ txsOn :: FilePath -> Chain -> IO [(TxType, Integer, Maybe Natural)]
 txsOn home chain = do
   listed <- hwJson home ["txs", "--network", networkOf chain] []
   case listed of
-    ResponseTxs groups -> return [row (listedTxInfo tx) | group <- groups, tx <- groupRows group]
+    ResponseTxs groups -> return (row . listedTxInfo <$> listedRows groups)
     other -> fail ("Not a listing of transactions: " <> show other)
   where
     row info = (summaryType (txInfoSummary info), summaryAmount (txInfoSummary info), confirmationsOf (txInfoStatus info))
@@ -1447,7 +1522,7 @@ deadOn home chain = do
   listed <- hwJson home ["txs", "--network", networkOf chain] []
   case listed of
     ResponseTxs groups ->
-      return [(typed (chainTxid status), typed <$> chainReplacedBy status) | group <- groups, tx <- groupRows group, OnChain status <- [txInfoStatus (listedTxInfo tx)], chainDead status]
+      return [(typed (chainTxid status), typed <$> chainReplacedBy status) | tx <- listedRows groups, OnChain status <- [txInfoStatus (listedTxInfo tx)], chainDead status]
     other -> fail ("Not a listing of transactions: " <> show other)
   where
     typed = Text.unpack . txHashToHex
@@ -1479,7 +1554,7 @@ pendingOf :: FilePath -> IO [(String, Bool, Bool, Bool)]
 pendingOf home = do
   listed <- hwJson home ["pendingtxs"] []
   case listed of
-    ResponsePendingTxs _ held -> return [state status | (_, info) <- held, Pending status <- [txInfoStatus info]]
+    ResponsePendingTxs _ held -> return [state status | Pending status <- txInfoStatus . placedInfo <$> held]
     other -> fail ("Not the pending transactions: " <> show other)
   where
     state status = (Text.unpack (txHashToHex (pendingShownHash status)), pendingSigned status, pendingOnline status, pendingConflicted status)

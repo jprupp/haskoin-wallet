@@ -1,12 +1,13 @@
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | QuickCheck generators for the wallet types, used by the property tests.
 -- Generators for haskoin-core types come from "Haskoin.Util.Arbitrary".
 module Haskoin.Wallet.Arbitrary where
 
 import qualified Data.Map.Strict as Map
-import Data.Maybe
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import Data.Time (UTCTime)
@@ -26,12 +27,13 @@ import Haskoin.Wallet.Database.Backup (BackupsShown (..), CopiesShown (..))
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.File (DatabaseShown (..))
 import Haskoin.Wallet.Database.PendingTx (Retag (..))
-import Haskoin.Wallet.Database.Portfolio (AccountRef (..), ActiveAfter (..), Place (..), PortfolioRef (..), PortfolioShown (..), WalletShown (..))
+import Haskoin.Wallet.Database.Portfolio (AccountRef (..), ActiveAfter (..), Place (..), Placed (..), PortfolioRef (..), PortfolioShown (..), WalletShown (..))
 import Haskoin.Wallet.Database.Tag (TagUse (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Indexer.Address (indexerNetworks)
 import Haskoin.Wallet.Indexer.Answer (IndexShown (..), IndexerAnswer (..), IndexerStatus (..), Runner (..), ServiceShown (..), SyncShown (..))
-import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), accountDeriv, networkKinds, portfolioNetworks)
+import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), accountDeriv, networkKinds)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), portfolioNetworks)
 import Haskoin.Wallet.Sync
 import Haskoin.Wallet.Tags (ShownTag (..), Tag, readTag, tagColors)
 import Haskoin.Wallet.Tx.FeeRates (FeeRates (..))
@@ -62,7 +64,7 @@ arbitraryBlockRef =
     a = Store.BlockRef <$> arbitraryPositive <*> arbitraryPositive
     b = Store.MemRef <$> arbitrary
 
-arbitraryDBAccount :: Network -> Gen DBAccount
+arbitraryDBAccount :: (HwNetwork n) => Network n -> Gen DBAccount
 arbitraryDBAccount net =
   DBAccount
     <$> (toSqlKey <$> arbitraryPositive)
@@ -89,11 +91,11 @@ arbitraryPortfolioRef = PortfolioRef <$> index <*> index
     index = fromIntegral <$> choose (0, 0x7fffffff :: Integer)
 
 -- | A portfolio on the network
-arbitraryPlace :: Network -> Gen Place
-arbitraryPlace net = (`Place` net) <$> arbitraryPortfolioRef
+arbitraryPlace :: (HwNetwork n) => Network n -> Gen Place
+arbitraryPlace net = (`Place` AnyNetwork net) <$> arbitraryPortfolioRef
 
 -- | An account of a portfolio on the network, of a type the network has
-arbitraryAccountRef :: Network -> Gen AccountRef
+arbitraryAccountRef :: (HwNetwork n) => Network n -> Gen AccountRef
 arbitraryAccountRef net = AccountRef <$> arbitraryPlace net <*> elements (networkKinds net)
 
 -- | The path of an address in a pool: the type of its account, and its
@@ -116,8 +118,8 @@ arbitraryPortfolioView =
 
 arbitraryNetworkView :: Gen NetworkView
 arbitraryNetworkView = do
-  net <- arbitraryNetwork
-  NetworkView net
+  named@(AnyNetwork net) <- arbitraryNetwork
+  NetworkView named
     <$> arbitrary
     <*> arbitraryPositive
     <*> arbitraryPositive
@@ -127,7 +129,7 @@ arbitraryNetworkView = do
     <*> arbitraryNatural
     <*> resize 2 (listOf (arbitraryAccountKeys net))
 
-arbitraryAccountKeys :: Network -> Gen AccountKeys
+arbitraryAccountKeys :: (HwNetwork n) => Network n -> Gen AccountKeys
 arbitraryAccountKeys net = do
   kind <- arbitraryKind
   index <- choose (0, 1000 :: Integer)
@@ -137,7 +139,7 @@ arbitraryAccountKeys net = do
     <*> arbitraryMaybe arbitraryText
 
 -- | A group of a listing on the network, with its accounts and a few rows
-arbitraryGroup :: Network -> Gen row -> Gen (Group row)
+arbitraryGroup :: (HwNetwork n) => Network n -> Gen row -> Gen (Group row)
 arbitraryGroup net row =
   Group
     <$> arbitraryPlace net
@@ -150,13 +152,17 @@ arbitraryGroup net row =
 arbitraryChainPath :: Gen SoftPath
 arbitraryChainPath = chainPath <$> arbitrary <*> choose (0, 0x7fffffff)
 
-arbitraryDBAddress :: Network -> Gen DBAddress
+-- | The text of an address of the network
+arbitraryAddressText :: forall n. (HwNetwork n) => Network n -> Gen Text
+arbitraryAddressText _ = addrToText <$> arbitraryAddress @n
+
+arbitraryDBAddress :: (HwNetwork n) => Network n -> Gen DBAddress
 arbitraryDBAddress net =
   DBAddress
     <$> (toSqlKey <$> arbitraryPositive)
     <*> arbitrary
     <*> arbitraryPositive
-    <*> (fromJust . addrToText net <$> arbitraryAddress net)
+    <*> arbitraryAddressText net
     <*> arbitraryText
     <*> arbitraryPositive
     <*> arbitraryPositive
@@ -187,11 +193,11 @@ arbitraryAddressBalance =
     <*> arbitraryPositive
     <*> arbitraryPositive
 
-arbitraryJsonCoin :: Network -> Gen JsonCoin
-arbitraryJsonCoin net =
+arbitraryJsonCoin :: (HwNetwork n) => Gen (JsonCoin n)
+arbitraryJsonCoin =
   JsonCoin
     <$> arbitraryOutPoint
-    <*> arbitraryAddress net
+    <*> arbitraryAddress
     <*> arbitraryPositive
     <*> arbitraryBlockRef
     <*> arbitraryNatural
@@ -223,7 +229,7 @@ arbitraryShownTags = resize 3 (listOf arbitraryShownTag)
 
 -- | The change addresses of the network that followed an address tag or
 -- untag was given with --with-change, which may be none
-arbitraryChangeFollowed :: Network -> Gen ChangeFollowed
+arbitraryChangeFollowed :: (HwNetwork n) => Network n -> Gen ChangeFollowed
 arbitraryChangeFollowed net = do
   retag <- elements [AddTags, RemoveTags]
   rows <- resize 3 (listOf shown)
@@ -253,28 +259,28 @@ arbitraryTagUse = TagUse <$> arbitraryShownTag <*> arbitraryNatural <*> arbitrar
 
 -- | The tags of a transaction: its own, those of some addresses of the
 -- network, and those a listing was asked to keep
-arbitraryTxTags :: Network -> Gen TxTags
-arbitraryTxTags net =
+arbitraryTxTags :: (HwNetwork n) => Gen (TxTags n)
+arbitraryTxTags =
   TxTags
     <$> arbitraryShownTags
-    <*> (Map.fromList <$> resize 3 (listOf ((,) <$> arbitraryAddress net <*> arbitraryShownTags)))
+    <*> (Map.fromList <$> resize 3 (listOf ((,) <$> arbitraryAddress <*> arbitraryShownTags)))
     <*> resize 3 (listOf arbitraryTag)
 
 arbitraryCoinLock :: Gen CoinLock
 arbitraryCoinLock = elements [LockedByTokens, LockedByTransaction, LockedByReplacement, LockedByUser, LockedByTag]
 
-arbitraryLeftCoin :: Network -> Gen LeftCoin
-arbitraryLeftCoin net = LeftCoin <$> arbitraryJsonCoin net <*> elements leftReasons <*> resize 2 (listOf arbitraryTag)
+arbitraryLeftCoin :: (HwNetwork n) => Gen (LeftCoin n)
+arbitraryLeftCoin = LeftCoin <$> arbitraryJsonCoin <*> elements leftReasons <*> resize 2 (listOf arbitraryTag)
 
 -- | The labels of a few transactions, by id
 arbitraryTxidLabels :: Gen (Map.Map TxHash Text)
 arbitraryTxidLabels = Map.fromList <$> resize 3 (listOf ((,) <$> arbitraryTxHash <*> arbitraryText))
 
-arbitraryTxSignData :: Network -> Gen TxSignData
-arbitraryTxSignData net =
+arbitraryTxSignData :: (HwNetwork n) => Gen (TxSignData n)
+arbitraryTxSignData =
   TxSignData
-    <$> arbitraryTx net
-    <*> resize 10 (listOf (arbitraryTx net))
+    <$> arbitraryTx
+    <*> resize 10 (listOf arbitraryTx)
     <*> resize 10 (listOf arbitraryPoolPath)
     <*> resize 10 (listOf arbitraryPoolPath)
     <*> arbitraryMaybe arbitraryNatural
@@ -300,37 +306,37 @@ arbitraryMyInputs =
 arbitraryTxType :: Gen TxType
 arbitraryTxType = oneof [pure TxOutgoing, pure TxInternal, pure TxIncoming, pure TxExternal]
 
-arbitraryStoreOutput :: Network -> Gen Store.StoreOutput
-arbitraryStoreOutput net =
+arbitraryStoreOutput :: (HwNetwork n) => Gen (Store.StoreOutput n)
+arbitraryStoreOutput =
   Store.StoreOutput
-    <$> arbitrary
+    <$> (Satoshi <$> arbitrary)
     <*> arbitraryBS1
     <*> arbitraryMaybe arbitrarySpender
-    <*> arbitraryMaybe (arbitraryAddress net)
+    <*> arbitraryMaybe arbitraryAddress
 
 arbitrarySpender :: Gen Store.Spender
 arbitrarySpender = Store.Spender <$> arbitraryTxHash <*> arbitrary
 
-arbitraryStoreInput :: Network -> Gen Store.StoreInput
-arbitraryStoreInput net =
+arbitraryStoreInput :: (HwNetwork n) => Gen (Store.StoreInput n)
+arbitraryStoreInput =
   oneof
     [ Store.StoreCoinbase
         <$> arbitraryOutPoint
-        <*> arbitrary
+        <*> arbitrarySequence
         <*> arbitraryBS1
         <*> listOf arbitraryBS1,
       Store.StoreInput
         <$> arbitraryOutPoint
-        <*> arbitrary
+        <*> arbitrarySequence
         <*> arbitraryBS1
         <*> arbitraryBS1
-        <*> arbitrary
+        <*> (Satoshi <$> arbitrary)
         <*> listOf arbitraryBS1
-        <*> arbitraryMaybe (arbitraryAddress net)
+        <*> arbitraryMaybe arbitraryAddress
     ]
 
-arbitraryTxSummary :: Network -> Gen TxSummary
-arbitraryTxSummary net =
+arbitraryTxSummary :: (HwNetwork n) => Gen (TxSummary n)
+arbitraryTxSummary =
   TxSummary
     <$> arbitraryTxType
     <*> arbitrary
@@ -343,12 +349,12 @@ arbitraryTxSummary net =
     <*> addressMap arbitraryMyOutputs
     <*> addressMap arbitraryNatural
     <*> addressMap (resize 3 (listOf arbitraryNatural))
-    <*> resize 10 (listOf $ arbitraryStoreOutput net)
+    <*> resize 10 (listOf arbitraryStoreOutput)
     <*> addressMap arbitraryMyInputs
     <*> addressMap arbitraryNatural
-    <*> resize 10 (listOf $ arbitraryStoreInput net)
+    <*> resize 10 (listOf arbitraryStoreInput)
   where
-    addressMap gen = Map.fromList <$> resize 10 (listOf $ (,) <$> arbitraryAddress net <*> gen)
+    addressMap gen = Map.fromList <$> resize 10 (listOf $ (,) <$> arbitraryAddress <*> gen)
 
 arbitraryTxStatus :: Gen TxStatus
 arbitraryTxStatus =
@@ -357,8 +363,8 @@ arbitraryTxStatus =
       Pending <$> (PendingStatus <$> arbitraryTxHash <*> arbitraryMaybe arbitraryTxHash <*> arbitrary <*> arbitrary <*> arbitraryMaybe arbitraryUTCTime <*> resize 3 (listOf arbitraryTxHash))
     ]
 
-arbitraryTxInfo :: Network -> Gen TxInfo
-arbitraryTxInfo net = TxInfo <$> arbitraryTxSummary net <*> arbitraryTxStatus <*> arbitraryText <*> arbitraryTxidLabels <*> arbitraryElsewhere net <*> arbitraryTxTags net <*> arbitraryContacts net <*> resize 2 (listOf arbitraryPastGap) <*> resize 2 (listOf arbitraryRival)
+arbitraryTxInfo :: (HwNetwork n) => Gen (TxInfo n)
+arbitraryTxInfo = TxInfo <$> arbitraryTxSummary <*> arbitraryTxStatus <*> arbitraryText <*> arbitraryTxidLabels <*> arbitraryElsewhere <*> arbitraryTxTags <*> arbitraryContacts <*> resize 2 (listOf arbitraryPastGap) <*> resize 2 (listOf arbitraryRival)
 
 -- | A pending transaction that holds a coin another transaction spends
 arbitraryRival :: Gen Rival
@@ -369,10 +375,10 @@ arbitraryPastGap :: Gen PastGap
 arbitraryPastGap = PastGap <$> arbitraryPoolPath <*> oneof [pure Nothing, Just <$> arbitrarySoftPath] <*> arbitraryNatural
 
 -- | A contact of the address book on the network, as an answer shows it
-arbitraryContact :: Network -> Gen Contact
+arbitraryContact :: (HwNetwork n) => Network n -> Gen Contact
 arbitraryContact net =
   Contact
-    <$> (fromJust . addrToText net <$> arbitraryAddress net)
+    <$> arbitraryAddressText net
     <*> arbitraryText
     <*> arbitraryShownTags
     <*> arbitraryUTCTime
@@ -382,22 +388,22 @@ arbitraryHolder :: Gen Holder
 arbitraryHolder = Holder <$> arbitraryPortfolioRef <*> arbitraryPoolPath
 
 -- | Addresses of the network that are contacts of the address book
-arbitraryContacts :: Network -> Gen (Map.Map Address Contact)
-arbitraryContacts net = Map.fromList <$> resize 3 (listOf ((,) <$> arbitraryAddress net <*> arbitraryContact net))
+arbitraryContacts :: forall n. (HwNetwork n) => Gen (Map.Map (Address n) Contact)
+arbitraryContacts = Map.fromList <$> resize 3 (listOf ((,) <$> arbitraryAddress <*> arbitraryContact (network @n)))
 
 -- | Addresses of the network that another portfolio holds, each with its
 -- portfolio, its path there and its label there
-arbitraryElsewhere :: Network -> Gen (Map.Map Address HeldElsewhere)
-arbitraryElsewhere net =
-  Map.fromList <$> resize 3 (listOf ((,) <$> arbitraryAddress net <*> (HeldElsewhere <$> arbitraryPortfolioRef <*> arbitraryPoolPath <*> arbitraryText)))
+arbitraryElsewhere :: (HwNetwork n) => Gen (Map.Map (Address n) HeldElsewhere)
+arbitraryElsewhere =
+  Map.fromList <$> resize 3 (listOf ((,) <$> arbitraryAddress <*> (HeldElsewhere <$> arbitraryPortfolioRef <*> arbitraryPoolPath <*> arbitraryText)))
 
 -- | Some coins a sweep leaves for a reason. A sweep names the coins that
 -- hold tokens before the dust coins, and its JSON keeps each kind in a
 -- list of its own.
-unswept :: Network -> UnsweptReason -> Gen [UnsweptCoin]
-unswept net why = resize 3 (listOf (UnsweptCoin <$> arbitraryOutPoint <*> arbitraryAddress net <*> arbitraryNatural <*> pure why))
+unswept :: (HwNetwork n) => UnsweptReason -> Gen [UnsweptCoin n]
+unswept why = resize 3 (listOf (UnsweptCoin <$> arbitraryOutPoint <*> arbitraryAddress <*> arbitraryNatural <*> pure why))
 
-arbitrarySyncRes :: Network -> Gen SyncRes
+arbitrarySyncRes :: (HwNetwork n) => Network n -> Gen SyncRes
 arbitrarySyncRes net =
   SyncRes
     <$> arbitraryPlace net
@@ -427,12 +433,12 @@ arbitraryNewSecret =
     ]
 
 -- | A transaction with the place of the portfolio that holds it
-arbitraryHeldTx :: Network -> Gen (Place, TxInfo)
-arbitraryHeldTx net = (,) <$> arbitraryPlace net <*> arbitraryTxInfo net
+arbitraryHeldTx :: (HwNetwork n) => Network n -> Gen (On (Placed TxInfo))
+arbitraryHeldTx net = On net <$> (Placed <$> arbitraryPortfolioRef <*> arbitraryTxInfo)
 
 -- | A network of hw. The generator of haskoin-core also draws networks
 -- that hw does not know, such as @bchchip@, which no answer of hw holds.
-arbitraryNetwork :: Gen Network
+arbitraryNetwork :: Gen AnyNetwork
 arbitraryNetwork = elements portfolioNetworks
 
 -- | A time at a whole second, from 1970 to 2106: what a timestamp of 32
@@ -441,7 +447,7 @@ arbitraryUTCTime :: Gen UTCTime
 arbitraryUTCTime = posixSecondsToUTCTime . fromIntegral <$> (arbitrary :: Gen Word32)
 
 -- | A network left out, with the failure of its store
-arbitraryFailedNetwork :: Gen (Network, Text)
+arbitraryFailedNetwork :: Gen (AnyNetwork, Text)
 arbitraryFailedNetwork = (,) <$> arbitraryNetwork <*> arbitraryText
 
 -- | What showconfig says of the active portfolio: nothing, the
@@ -483,7 +489,7 @@ arbitraryIndexerAnswer =
         <*> arbitraryMaybe (oneof [SyncRuns <$> arbitraryMaybe arbitrary <*> arbitraryMaybe arbitrary, SyncEnded <$> arbitrary])
         <*> (toInteger <$> chooseInt (0, 1000))
 
-arbitraryResponse :: Network -> Gen Response
+arbitraryResponse :: (HwNetwork n) => Network n -> Gen Response
 arbitraryResponse net =
   oneof
     [ ResponseError <$> arbitraryText,
@@ -520,35 +526,36 @@ arbitraryResponse net =
       ResponseTagRenamed <$> arbitraryTag <*> arbitraryTagUse,
       ResponseTagMerged <$> arbitraryTag <*> arbitraryTagUse,
       ResponseTagDeleted <$> arbitraryTagUse,
-      ResponseContact net <$> arbitraryContact net,
-      ResponseContacts <$> resize 3 (listOf ((,) net <$> resize 5 (listOf ((,) <$> arbitraryContact net <*> arbitraryMaybe arbitraryHolder)))),
-      ResponseContactDeleted net <$> arbitraryContact net,
+      ResponseContact (AnyNetwork net) <$> arbitraryContact net,
+      ResponseContacts <$> resize 3 (listOf ((,) (AnyNetwork net) <$> resize 5 (listOf ((,) <$> arbitraryContact net <*> arbitraryMaybe arbitraryHolder)))),
+      ResponseContactDeleted (AnyNetwork net) <$> arbitraryContact net,
       ResponseDerivedAddr
         <$> arbitraryAccountRef net
         <*> arbitraryChainPath
-        <*> (fromJust . addrToText net <$> arbitraryAddress net),
+        <*> arbitraryAddressText net,
       -- The JSON leaves out how the screen names the wallets, and reads
       -- back as naming none
       ResponsePendingTxs Nothing <$> resize 10 (listOf (arbitraryHeldTx net)),
       ResponseTxs
-        <$> resize 3 (listOf $ arbitraryGroup net (ListedTx <$> arbitraryTxInfo net <*> arbitraryMaybe arbitrary)),
-      ResponseTx <$> arbitraryPlace net <*> arbitraryTxInfo net <*> pure Nothing,
-      ResponseSentPending <$> arbitraryPlace net <*> arbitraryTxInfo net <*> arbitrarySyncAfter net <*> pure Nothing,
+        <$> resize 3 (listOf $ On net . GroupOf <$> arbitraryGroup net (ListedTx <$> arbitraryTxInfo <*> arbitraryMaybe arbitrary)),
+      ResponseTx <$> arbitraryHeldTx net <*> pure Nothing,
+      ResponseSentPending <$> arbitraryHeldTx net <*> arbitrarySyncAfter net <*> pure Nothing,
       ResponseLabelledTxs <$> elements [TxLabelled, TxTagged, TxUntagged] <*> resize 3 (listOf (arbitraryHeldTx net)) <*> pure Nothing,
       ResponseHeldTxs <$> resize 3 (listOf (arbitraryHeldTx net)) <*> pure Nothing,
       ResponsePrepared
-        <$> arbitraryPlace net
-        <*> arbitraryTxInfo net
-        <*> resize 20 (listOf (arbitraryLeftCoin net))
+        <$> (On net <$> (Prepared <$> arbitraryPortfolioRef <*> arbitraryTxInfo <*> resize 20 (listOf arbitraryLeftCoin)))
         <*> pure Nothing,
       ResponseSweep
-        <$> arbitraryMaybe (arbitraryPlace net)
-        <*> pure net
-        <*> arbitraryTxInfo net
-        <*> resize 5 (listOf (arbitraryAddress net))
-        <*> ((<>) <$> unswept net HoldsTokens <*> unswept net WorthLessThanItsFee)
+        <$> ( On net
+                <$> ( Swept
+                        <$> arbitraryMaybe arbitraryPortfolioRef
+                        <*> arbitraryTxInfo
+                        <*> resize 5 (listOf arbitraryAddress)
+                        <*> ((<>) <$> unswept HoldsTokens <*> unswept WorthLessThanItsFee)
+                    )
+            )
         <*> pure Nothing,
-      ResponseOutsideTx net <$> arbitraryTxInfo net,
+      ResponseOutsideTx . On net <$> arbitraryTxInfo,
       ResponseSentTx <$> arbitraryNetwork <*> arbitraryTxHash <*> arbitrarySyncAfter net,
       ResponseDeleteTx
         <$> arbitraryTxHash
@@ -556,13 +563,13 @@ arbitraryResponse net =
         <*> arbitraryNatural
         <*> arbitraryNatural,
       ResponseCoins
-        <$> resize 3 (listOf $ arbitraryGroup net (arbitraryJsonCoin net)),
-      ResponseCoin <$> arbitraryAccountRef net <*> arbitraryJsonCoin net <*> pure Nothing,
+        <$> resize 3 (listOf $ On net . GroupOf <$> arbitraryGroup net arbitraryJsonCoin),
+      ResponseCoin <$> elements (networkKinds net) <*> (On net <$> (Placed <$> arbitraryPortfolioRef <*> arbitraryJsonCoin)) <*> pure Nothing,
       ResponseSync
         <$> (resize 10 $ listOf $ arbitrarySyncRes net)
         <*> (resize 3 $ listOf arbitraryNetwork)
         <*> (resize 3 $ listOf arbitraryFailedNetwork)
-        <*> resize 2 (listOf ((,) net <$> resize 3 (listOf ((,) <$> arbitraryContact net <*> arbitraryHolder))))
+        <*> resize 2 (listOf ((,) (AnyNetwork net) <$> resize 3 (listOf ((,) <$> arbitraryContact net <*> arbitraryHolder))))
         <*> resize 3 (listOf arbitraryWalletShown),
       ResponseRecover
         <$> (resize 2 $ listOf arbitraryNetwork)
@@ -576,12 +583,12 @@ arbitraryResponse net =
         <*> (resize 3 $ listOf arbitraryFailedNetwork)
         <*> arbitraryMaybe arbitraryActiveAfter
         <*> arbitraryMaybe arbitraryText,
-      ResponseFees net <$> arbitraryFeeRates
+      ResponseFees (AnyNetwork net) <$> arbitraryFeeRates
     ]
 
 -- | The sync that follows a sending: the syncs of a few portfolios, and
 -- a failure or none
-arbitrarySyncAfter :: Network -> Gen SyncAfter
+arbitrarySyncAfter :: (HwNetwork n) => Network n -> Gen SyncAfter
 arbitrarySyncAfter net = SyncAfter <$> resize 3 (listOf (arbitrarySyncRes net)) <*> arbitraryMaybe arbitraryText
 
 -- | The active portfolio after a command that may create portfolios, and
@@ -599,7 +606,7 @@ arbitraryForeignFunds =
     <*> arbitraryPositive
 
 -- | What importwallet did with a file
-arbitraryImportReport :: Network -> Gen ImportReport
+arbitraryImportReport :: (HwNetwork n) => Network n -> Gen ImportReport
 arbitraryImportReport net =
   ImportReport
     <$> resize 3 (listOf arbitraryWalletImport)
@@ -651,7 +658,7 @@ arbitraryFileRecord :: Gen FileRecord
 arbitraryFileRecord = FileRecord <$> arbitraryRecord <*> resize 2 (listOf arbitraryText) <*> elements [FateSet, FateNotInWallet, FateOtherAccount, FateOwnAddress, FateKept]
 
 -- | What became of an account a file names
-arbitraryAccountImport :: Network -> Gen AccountImport
+arbitraryAccountImport :: (HwNetwork n) => Network n -> Gen AccountImport
 arbitraryAccountImport net =
   oneof
     [ AccountAdded <$> arbitraryAccountRef net,
@@ -661,7 +668,7 @@ arbitraryAccountImport net =
 
 -- | A file of a wallet as show shows it. The accounts of its report are
 -- those its records are under, as its JSON gives them once.
-arbitraryFileShown :: Network -> Gen FileShown
+arbitraryFileShown :: (HwNetwork n) => Network n -> Gen FileShown
 arbitraryFileShown net = do
   report <- arbitraryImportReport net
   records <- vectorOf (length (reportAccounts report)) (resize 5 (listOf arbitraryFileRecord))

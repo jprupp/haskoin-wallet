@@ -38,9 +38,9 @@ import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.IO as Text
-import Haskoin (Network)
 import Haskoin.Wallet.FileIO (replaceTextFile)
 import Haskoin.Wallet.Indexer.Files (serviceName, unitText)
+import Haskoin.Wallet.Network (NetworkRecord)
 import System.Directory (XdgDirectory (..), canonicalizePath, createDirectoryIfMissing, doesFileExist, doesPathExist, findExecutable, getXdgDirectory, makeAbsolute, removeFile)
 import System.Environment (getExecutablePath, lookupEnv)
 import System.Exit (ExitCode (..))
@@ -63,7 +63,7 @@ hasUserManager = do
 
 -- | The file of the unit of the indexer of a network, in the folder of the
 -- units of the user: ~\/.config\/systemd\/user
-unitFile :: Network -> IO FilePath
+unitFile :: (NetworkRecord net) => net -> IO FilePath
 unitFile net = (</> serviceName net) <$> getXdgDirectory XdgConfig "systemd/user"
 
 -- | What systemd says of the service of the indexer of a network
@@ -78,7 +78,7 @@ data ServiceState
   deriving (Eq, Show)
 
 -- | The state of the service of the indexer of a network
-serviceState :: Network -> IO ServiceState
+serviceState :: (NetworkRecord net) => net -> IO ServiceState
 serviceState net = do
   there <- doesFileExist =<< unitFile net
   if not there
@@ -98,7 +98,7 @@ serviceState net = do
 -- The unit gives the service the PATH of the command: systemd starts it
 -- with a PATH of its own, without ~\/.local\/bin for instance, and the
 -- indexer looks for its node on the PATH first.
-installService :: FilePath -> Network -> IO (Either String ())
+installService :: (NetworkRecord net) => FilePath -> net -> IO (Either String ())
 installService hw net = do
   file <- unitFile net
   path <- lookupEnv "PATH"
@@ -123,26 +123,26 @@ hwPath = do
 
 -- | Stop the service of the indexer of a network, which waits until its
 -- node stopped, and keep it from starting with the systemd of the user
-stopService :: Network -> IO (Either String ())
+stopService :: (NetworkRecord net) => net -> IO (Either String ())
 stopService net = systemctl ["disable", "--now", serviceName net]
 
 -- | Start the service of the indexer of a network again, and wait until
 -- it started, which waits until its node stopped: a new start reads the
 -- accounts and the mark of a new sync again. Without waiting, the call
 -- returns at once, and the restart goes on.
-restartService :: Bool -> Network -> IO (Either String ())
+restartService :: (NetworkRecord net) => Bool -> net -> IO (Either String ())
 restartService waiting net = systemctl (["--no-block" | not waiting] <> ["restart", serviceName net])
 
 -- | Forget that the service of the indexer of a network failed: systemd
 -- refuses a start, for half an hour, of a service that hit its limit of
 -- starts (StartLimitBurst of 'Haskoin.Wallet.Indexer.Files.unitText'),
 -- even a start that the user asks for
-resetFailed :: Network -> IO (Either String ())
+resetFailed :: (NetworkRecord net) => net -> IO (Either String ())
 resetFailed net = systemctl ["reset-failed", serviceName net]
 
 -- | Delete the unit of the indexer of a network, once its service is
 -- stopped ('stopService'), and have systemd forget it
-removeUnit :: Network -> IO (Either String ())
+removeUnit :: (NetworkRecord net) => net -> IO (Either String ())
 removeUnit net = do
   file <- unitFile net
   there <- doesFileExist file
@@ -153,7 +153,7 @@ removeUnit net = do
 -- | The last lines the indexer of a network wrote, as the journal of the
 -- user keeps them, at most the number given: nothing when the journal
 -- cannot be read
-lastLines :: Int -> Network -> IO [Text]
+lastLines :: (NetworkRecord net) => Int -> net -> IO [Text]
 lastLines count net = do
   (code, said, _) <- readProcessWithExitCode "journalctl" ["--user", "--unit", serviceName net, "--lines", show count, "--output", "cat", "--no-pager"] ""
   return (if code == ExitSuccess then filter (not . Text.null) (Text.lines (Text.pack said)) else [])

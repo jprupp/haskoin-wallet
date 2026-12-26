@@ -75,14 +75,15 @@ stack install
 The first `stack build` downloads the compiler and compiles every package
 that `hw` uses, so it takes much longer than the next ones.
 
-`stack test` runs most tests against a fake haskoin-store server that the
-tests provide, and needs nothing else. Some tests run `hw` against real nodes
-and real haskoin-store servers, on regtest chains of Bitcoin and Bitcoin Cash
-in containers. They cover what a fake server cannot show: reorganizations,
+`stack test` runs most tests against a fake haskoin-store server that the tests
+provide, and needs nothing else. Some tests run `hw` against real nodes and
+real haskoin-store servers, on regtest chains of Bitcoin and Bitcoin Cash in
+containers. They cover what a fake server cannot show: reorganizations,
 replaced payments, and what the server answers about a transaction that every
-node refuses. These tests need [podman], which pulls their published images
-the first time. Without it, `stack test` skips them and reports them as
-pending, with the reason. See [regtest/README.md](../regtest/README.md).
+node refuses. These tests need [podman]. The first run fetches their programs,
+and may compile the server, which takes ten minutes or more. Without podman,
+`stack test` skips them and reports them as pending, with the reason. See
+[regtest/README.md](../regtest/README.md).
 
 ## Put `hw` on your `PATH`
 

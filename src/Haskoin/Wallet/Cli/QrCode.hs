@@ -15,7 +15,7 @@ import Codec.QRCode (ErrorLevel (L), TextEncoding (Iso8859_1OrUtf8WithoutECI), d
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Haskoin (Network (..))
+import Haskoin.Wallet.Network (NetworkRecord)
 
 {- What a code holds -}
 
@@ -28,7 +28,7 @@ import Haskoin (Network (..))
 -- allows it, since uppercase takes the smaller alphanumeric mode. A Base58
 -- address is case sensitive and stays as it is. A cash address is a URI as
 -- it stands: its prefix is its scheme.
-paymentUri :: Network -> Text -> Text
+paymentUri :: (NetworkRecord net) => net -> Text -> Text
 paymentUri net address
   | isJust net.cashAddrPrefix = Text.toUpper address
   | isBech32 = Text.toUpper bitcoinUri

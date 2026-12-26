@@ -80,18 +80,15 @@ module Haskoin.Wallet.WalletFile.Bip329
 where
 
 import Control.Monad (guard)
-import Data.Aeson ((.:), (.:?), (.=))
-import qualified Data.Aeson as Json
-import qualified Data.Aeson.Encoding as Encoding
-import Data.Aeson.Types (Parser)
-import qualified Data.Aeson.Types as Json
 import Data.Bifunctor (first)
+import Data.Bytewise.Json (Parser, (.:), (.:?), (.=))
+import qualified Data.Bytewise.Json as Json
 import Data.Map.Strict (Map)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (encodeUtf8)
-import Data.Time (UTCTime)
+import Data.Time (UTCTime, defaultTimeLocale, formatTime)
 import Data.Word (Word32)
 import Haskoin
 import Haskoin.Wallet.Util (readNatural, withoutByteOrderMark)
@@ -292,13 +289,13 @@ spendableParser value = case value of
 -- the reference first, then the fields it has, in one compact JSON object.
 -- Text is written as it is, in UTF-8, as the BIP asks.
 recordLine :: Record -> Text
-recordLine = cs . Encoding.encodingToLazyByteString . Encoding.pairs . mconcat . recordFields
+recordLine = cs . Json.encodingToLazyByteString . Json.pairs . mconcat . recordFields
 
 -- | The fields of a record, in the order its line writes them: the type
 -- and the reference, then the fields it has. A field the record does not
 -- have is left out, not written as null. The line of a file and the JSON
 -- of a record are both made of them, so that the two never differ.
-recordFields :: (Json.KeyValue e kv) => Record -> [kv]
+recordFields :: (Json.KeyValue kv) => Record -> [kv]
 recordFields r =
   ["type" .= recordTypeName (recordType r), "ref" .= recordRef r]
     <> given "label" (recordLabel r)
@@ -315,16 +312,23 @@ recordFields r =
     <> given "tagcolors" (recordTagColors r)
     <> given "taglocks" (recordTagLocks r)
     <> given "contact" (recordContact r)
-    <> given "added" (recordAdded r)
+    <> given "added" (addedJson <$> recordAdded r)
   where
-    given :: (Json.KeyValue e kv, Json.ToJSON a) => Json.Key -> Maybe a -> [kv]
+    given :: (Json.KeyValue kv, Json.ToJSON a) => Json.Key -> Maybe a -> [kv]
     given key = maybe [] (\value -> [key .= value])
+
+-- | The date a contact was added as its record writes it: text in UTC with
+-- all the precision the time has, from no decimal of the second to twelve,
+-- as in 2026-11-14T09:05:33.482913604Z. A file that hw wrote and reads
+-- back then dates the contact as it was dated.
+addedJson :: UTCTime -> Json.Value
+addedJson = Json.String . Text.pack . formatTime defaultTimeLocale "%0Y-%m-%dT%H:%M:%S%QZ"
 
 -- | A record in JSON is the object of its line, so that the --json answer
 -- of show gives the records of a file as the file has them
 instance Json.ToJSON Record where
   toJSON = Json.object . recordFields
-  toEncoding = Encoding.pairs . mconcat . recordFields
+  toEncoding = Json.pairs . mconcat . recordFields
 
 -- | A record of a type the BIP defines, as its line or its JSON writes it
 instance Json.FromJSON Record where

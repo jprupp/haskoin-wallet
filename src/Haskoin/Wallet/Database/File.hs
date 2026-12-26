@@ -114,11 +114,10 @@ where
 import Control.Exception (SomeException, displayException, fromException)
 import Control.Monad.Except (ExceptT, runExceptT, throwError)
 import Control.Monad.Trans (lift)
-import Data.Aeson ((.:), (.=))
-import Data.Aeson.Types (Object, Pair, Parser)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
+import Data.Bytewise.Json (Object, Pair, Parser, (.:), (.=))
 import Data.String.Conversions (cs)
 import Database.Sqlite (Error (..), SqliteException (..))
 import Haskoin.Wallet.Database

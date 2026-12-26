@@ -1,6 +1,8 @@
 {-# LANGUAGE DisambiguateRecordFields #-}
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TupleSections #-}
 
 -- | Replacing a stuck transaction of a portfolio with one that pays a
@@ -73,12 +75,13 @@ import Data.Functor.Identity (Identity (..))
 import Data.List (find, inits, intercalate, sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (catMaybes, fromMaybe, isJust, listToMaybe, mapMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust, listToMaybe, mapMaybe, maybeToList)
 import Data.Ord (Down (..))
 import qualified Data.Set as Set
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
+import Data.Type.Equality ((:~:) (..))
 import Data.Word (Word32)
 import qualified Database.Persist as P
 import Haskoin
@@ -94,6 +97,7 @@ import Haskoin.Wallet.Database.RawTx (lookupRawTx)
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), MyInputs (..), TxInfo (..), TxStatus (..), TxSummary (..), allPools, liveSummary, ownTransaction, storedTxInfo, txInfoBlockRefs, txInfoKey)
 import Haskoin.Wallet.Database.TxLabel (txLabel)
 import Haskoin.Wallet.Keys (AccountKind, PoolPath (..))
+import Haskoin.Wallet.Network (HwNetwork, On (..), sameNetwork)
 import Haskoin.Wallet.Store (Store, fromStore, rawTransactions, refusedAnswer)
 import Haskoin.Wallet.Tx.Building (BuiltTx (..), ChosenPayment (..), CoinControl (..), WalletCoins (..), assemblePayment, changeKindRule, choosePayment, recipientsPayFee)
 import Haskoin.Wallet.Tx.Change (changeAmong)
@@ -110,41 +114,42 @@ import System.Random (StdGen)
 
 -- | A transaction of the portfolio on the network and not yet in a block,
 -- with what replacing it needs
-data Sent = Sent
-  { sentTx :: !Tx,
-    sentSummary :: !TxSummary,
+data Sent n = Sent
+  { sentTx :: !(Tx n),
+    sentSummary :: !(TxSummary n),
     -- | The transactions its coins come from
-    sentParents :: ![Tx],
+    sentParents :: ![Tx n],
     -- | The label the user gave it, or none
     sentLabel :: !Text
   }
   deriving (Eq, Show)
 
 -- | The id of a transaction on the network
-sentId :: Sent -> TxHash
+sentId :: Sent n -> TxHash
 sentId s = txHash s.sentTx
 
 -- | The pools that hold a transaction, by its id or, while it is pending,
 -- its nosigHash: among their pending transactions, or in their history
-transactionPools :: (MonadUnliftIO m) => TxHash -> ExceptT String (DB m) [Pool]
+transactionPools :: forall m. (MonadUnliftIO m) => TxHash -> ExceptT String (DB m) [On Pool]
 transactionPools tid = do
   byNosig <- lookupPendingTx tid
   pools <- lift allPools
   filterM (holds byNosig) pools
   where
-    holds byNosig pool = do
+    holds :: Maybe (On PendingTx) -> On Pool -> ExceptT String (DB m) Bool
+    holds byNosig held@(On _ pool) = do
       pending <- sentPending pool tid
       replacement <- pendingReplacementOf pool tid
       inHistory <- lift $ isJust <$> P.get (txInfoKey pool tid)
-      return $ isJust pending || isJust replacement || inHistory || ((pendingTxPool <$> byNosig) == Just pool)
+      return $ isJust pending || isJust replacement || inHistory || ([On net p.pendingTxPool | Just (On net p) <- [byNosig]] == [held])
 
 -- | The signed pending transaction of the pool with the id, sent or not
-sentPending :: (MonadUnliftIO m) => Pool -> TxHash -> ExceptT String (DB m) (Maybe PendingTx)
+sentPending :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT String (DB m) (Maybe (PendingTx n))
 sentPending pool tid = find (signedWithId tid) <$> pendingTxs pool
 
 -- | The pending transaction of the pool that replaces the transaction,
 -- if any
-pendingReplacementOf :: (MonadUnliftIO m) => Pool -> TxHash -> ExceptT String (DB m) (Maybe PendingTx)
+pendingReplacementOf :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT String (DB m) (Maybe (PendingTx n))
 pendingReplacementOf pool tid = find names <$> pendingTxs pool
   where
     names p = tid `elem` txSignDataReplaces (pendingTxData p)
@@ -159,7 +164,7 @@ pendingReplacementOf pool tid = find names <$> pendingTxs pool
 -- the refusal still names the replacement ('replacedRefusal'). The user
 -- often types the txid of the stuck payment again, from the history of
 -- the shell.
-stuckTransaction :: (MonadUnliftIO m) => Store -> Pool -> TxHash -> ExceptT String (DB m) Sent
+stuckTransaction :: (MonadUnliftIO m, HwNetwork n) => Store n -> Pool n -> TxHash -> ExceptT String (DB m) (Sent n)
 stuckTransaction store pool tid = do
   replacementM <- pendingReplacementOf pool tid
   forM_ replacementM $ \r ->
@@ -169,7 +174,7 @@ stuckTransaction store pool tid = do
         else "A replacement of the transaction is pending: " <> hex (shownHash (txSignDataTx r.pendingTxData)) <> ". Send it, or delete it with deletetx"
   byNosig <- lookupPendingTx tid
   bySignedId <- sentPending pool tid
-  case catMaybes [byNosig, bySignedId] of
+  case [p | Just (On net p) <- [byNosig], Just Refl <- [sameNetwork net pool.poolNetwork]] <> maybeToList bySignedId of
     p : _
       | p.pendingTxOnline -> pendingSent p
       | otherwise -> throwError "The transaction is not sent yet: delete it with deletetx, and prepare it again at the fee rate you want"
@@ -207,7 +212,7 @@ replacedRefusal replacements = "The transaction was replaced by " <> intercalate
 
 -- | A pending transaction the user sent, as bumpfee replaces it, with the
 -- label of its signing data
-pendingSent :: (MonadUnliftIO m) => PendingTx -> ExceptT String (DB m) Sent
+pendingSent :: (MonadUnliftIO m, HwNetwork n) => PendingTx n -> ExceptT String (DB m) (Sent n)
 pendingSent p = do
   keys <- lift $ poolKeys p.pendingTxPool
   info <- liftEither $ parseTxSignData p.pendingTxPool.poolNetwork keys p.pendingTxData
@@ -227,7 +232,7 @@ pendingSent p = do
 -- the coins it spends ('signaturesHold'), whether it comes from the store
 -- now or an earlier sync kept what the store gave: a raw transaction the
 -- wallet made itself passes.
-historySent :: (MonadUnliftIO m) => Store -> Pool -> TxHash -> TxSummary -> ExceptT String (DB m) Sent
+historySent :: (MonadUnliftIO m, HwNetwork n) => Store n -> Pool n -> TxHash -> TxSummary n -> ExceptT String (DB m) (Sent n)
 historySent store pool tid summary = do
   raw <- runIdentity <$> rawTxs store (Identity tid)
   parents <- rawTxs store $ nubOrd [input.outpoint.hash | input <- raw.inputs]
@@ -239,21 +244,21 @@ historySent store pool tid summary = do
 
 -- | The fee a transaction pays: what the coins it spends are worth, read
 -- in the transactions they come from, less what it pays
-paidFee :: Tx -> [Tx] -> Either String Natural
+paidFee :: Tx n -> [Tx n] -> Either String Natural
 paidFee transaction parents = do
   spent <- forM transaction.inputs $ \input ->
     maybe (Left ("The coin " <> coinText input.outpoint <> " is missing")) Right (Map.lookup input.outpoint values)
   maybe (Left ("The transaction " <> hex (txHash transaction) <> " pays more than its coins")) Right $
-    sum spent `safeSubtract` sum [fromIntegral out.value | out <- transaction.outputs]
+    sum spent `safeSubtract` sum [fromIntegral out.value.get | out <- transaction.outputs]
   where
-    values = Map.fromList [(OutPoint (txHash parent) index, fromIntegral out.value :: Natural) | parent <- parents, (index, out) <- zip [0 ..] parent.outputs]
+    values = Map.fromList [(OutPoint (txHash parent) index, fromIntegral out.value.get :: Natural) | parent <- parents, (index, out) <- zip [0 ..] parent.outputs]
 
 -- | The raw transactions with the ids, in their places: those the wallet
 -- keeps, and the others from the store, which hash to their ids
 -- ('rawTransactions'), all asked in one question. Each place holds the
 -- raw transaction kept (Left) or the id to ask (Right), and the store
 -- fills the Right ones: t'Compose' traverses those alone.
-rawTxs :: (Traversable t, MonadUnliftIO m) => Store -> t TxHash -> ExceptT String (DB m) (t Tx)
+rawTxs :: (Traversable t, MonadUnliftIO m, HwNetwork n) => Store n -> t TxHash -> ExceptT String (DB m) (t (Tx n))
 rawTxs store tids = do
   places <- mapM (\tid -> maybe (Right tid) Left <$> lookupRawTx tid) tids
   filled <- fromStore $ rawTransactions store (Compose places)
@@ -266,7 +271,7 @@ rawTxs store tids = do
 -- confirms one of them: the store replaces only the transactions marked
 -- so. Once it replaces any, as Bitcoin Core does, the check of the mark
 -- can go.
-checkReplaceable :: Sent -> Either String ()
+checkReplaceable :: Sent n -> Either String ()
 checkReplaceable s = do
   unless (ownTransaction s.sentSummary) $ Left notOwnPayment
   unless (marksReplaceable s.sentTx) $
@@ -274,8 +279,8 @@ checkReplaceable s = do
 
 -- | Whether a transaction marks itself replaceable (BIP 125): an input of
 -- it has a sequence below 0xfffffffe
-marksReplaceable :: Tx -> Bool
-marksReplaceable transaction = any ((< 0xfffffffe) . (.sequence)) transaction.inputs
+marksReplaceable :: Tx n -> Bool
+marksReplaceable transaction = any ((< 0xfffffffe) . (.sequence.get)) transaction.inputs
 
 -- | The refusal of a transaction that spends coins of another wallet: a
 -- payment the portfolio receives, or a sweep
@@ -284,13 +289,13 @@ notOwnPayment = "Only a payment from the coins of the portfolio can be replaced:
 
 -- | The lowest fee rate, in satoshis per virtual byte, of a replacement of
 -- the transaction: above the rate it pays
-minimumRate :: Sent -> Natural
+minimumRate :: Sent n -> Natural
 minimumRate s = s.sentSummary.summaryFee `div` s.sentSummary.summarySize + 1
 
 -- | The transactions of a pool that spend an output of the given ones:
 -- its pending ones, and those of its history not yet in a block, each with
 -- its summary
-spendersIn :: (MonadUnliftIO m) => Pool -> [TxHash] -> ExceptT String (DB m) ([PendingTx], [(TxHash, TxSummary)])
+spendersIn :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [TxHash] -> ExceptT String (DB m) ([PendingTx n], [(TxHash, TxSummary n)])
 spendersIn pool tids = do
   held <- pendingTxs pool
   let spendsOne :: [OutPoint] -> Bool
@@ -309,7 +314,7 @@ spendersIn pool tids = do
 -- and those that spend theirs, which replacing these removes: sent and
 -- still pending, or in the history and not yet in a block. One prepared
 -- and not sent is refused: it would be left spending a coin that is gone.
-spendingChildren :: (MonadUnliftIO m) => Store -> Pool -> [Sent] -> ExceptT String (DB m) [Sent]
+spendingChildren :: (MonadUnliftIO m, HwNetwork n) => Store n -> Pool n -> [Sent n] -> ExceptT String (DB m) [Sent n]
 spendingChildren store pool parents = go (sentId <$> parents) []
   where
     go [] found = return found
@@ -334,7 +339,7 @@ spendingChildren store pool parents = go (sentId <$> parents) []
 -- builds such a transaction itself: deletetx frees the way while it is
 -- pending, and once it is sent, the payment is replaced from neither
 -- portfolio.
-refuseSpentElsewhere :: (MonadUnliftIO m) => Pool -> [Sent] -> ExceptT String (DB m) ()
+refuseSpentElsewhere :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [Sent n] -> ExceptT String (DB m) ()
 refuseSpentElsewhere pool sents = do
   others <- filter (/= pool) <$> lift (poolsOnNetwork pool.poolNetwork)
   forM_ others $ \other -> do
@@ -356,16 +361,16 @@ refuseSpentElsewhere pool sents = do
 -- with the transactions they come from and the paths of their addresses;
 -- what they pay, but their change and what one of them pays another; the
 -- address of their change, if any; the fees they paid; and their labels.
-data BumpPlan = BumpPlan
+data BumpPlan n = BumpPlan
   { -- | The type new change takes when the coins of the replacement are of
     -- both types: the default type of the configuration on the network
     planDefaultKind :: !AccountKind,
-    planCoins :: ![Store.Unspent],
-    planParents :: ![Tx],
-    planCoinPaths :: !(Map Address PoolPath),
-    planRecipients :: ![(Address, Natural)],
-    planRecipientPaths :: !(Map Address PoolPath),
-    planChange :: !(Maybe (Address, PoolPath)),
+    planCoins :: ![Store.Unspent n],
+    planParents :: ![Tx n],
+    planCoinPaths :: !(Map (Address n) PoolPath),
+    planRecipients :: ![(Address n, Natural)],
+    planRecipientPaths :: !(Map (Address n) PoolPath),
+    planChange :: !(Maybe (Address n, PoolPath)),
     planFees :: !Natural,
     planReplaces :: ![TxHash],
     -- | The label of the replacement: see 'replacementLabel'
@@ -391,7 +396,7 @@ data BumpPlan = BumpPlan
 -- The change is looked for among what a transaction pays that no other
 -- transaction replaced spends: change that a child spends is gone from
 -- the replacement, which pays the recipients of both.
-bumpPlan :: (MonadUnliftIO m) => Config -> Pool -> [Sent] -> ExceptT String (DB m) BumpPlan
+bumpPlan :: forall m n. (MonadUnliftIO m, HwNetwork n) => Config -> Pool n -> [Sent n] -> ExceptT String (DB m) (BumpPlan n)
 bumpPlan cfg pool sents = do
   let net = pool.poolNetwork
       replaced = Set.fromList (sentId <$> sents)
@@ -406,18 +411,18 @@ bumpPlan cfg pool sents = do
   paid <-
     liftEither $
       sequence
-        [ (,,) s <$> addressOf out <*> pure (fromIntegral out.value)
+        [ (,,) s <$> addressOf out <*> pure (fromIntegral out.value.get)
         | s <- sents,
           (index, out) <- zip [0 ..] s.sentTx.outputs,
           OutPoint (sentId s) index `Set.notMember` within
         ]
   paths <- poolPaths pool [addr | (_, addr, _) <- paid]
-  let changeOf :: Sent -> Maybe (Address, PoolPath)
+  let changeOf :: Sent n -> Maybe (Address n, PoolPath)
       changeOf s =
         changeAmong
           s.sentSummary
           [(addr, path) | (paying, addr, _) <- paid, sentId paying == sentId s, Just path <- [Map.lookup addr paths]]
-      isChange :: Sent -> Address -> Bool
+      isChange :: Sent n -> Address n -> Bool
       isChange s addr = (fst <$> changeOf s) == Just addr
   return
     BumpPlan
@@ -433,21 +438,21 @@ bumpPlan cfg pool sents = do
         planLabel = replacementLabel sents
       }
   where
-    addressOf :: TxOut -> Either String Address
-    addressOf out = either (const $ Left "A transaction replaced pays an output without an address") Right (scriptToAddressBS pool.poolNetwork out.script)
+    addressOf :: TxOut -> Either String (Address n)
+    addressOf out = either (const $ Left "A transaction replaced pays an output without an address") Right (scriptToAddressBS out.script)
 
 -- | The label of a replacement: the labels of the transactions it
 -- replaces, the stuck one first, each label once, a semicolon between
 -- them. The replacement pays the recipients of all of them.
-replacementLabel :: [Sent] -> Text
+replacementLabel :: [Sent n] -> Text
 replacementLabel sents = Text.intercalate "; " (nubOrd [s.sentLabel | s <- sents, not (Text.null s.sentLabel)])
 
 -- | The coin of an output of a transaction of the wallet, in the block of
 -- that transaction
-coinOf :: (MonadUnliftIO m) => Pool -> OutPoint -> Tx -> ExceptT String (DB m) Store.Unspent
+coinOf :: (MonadUnliftIO m, HwNetwork n) => Pool n -> OutPoint -> Tx n -> ExceptT String (DB m) (Store.Unspent n)
 coinOf pool outpoint parent = do
   out <- liftMaybe ("The coin " <> coinText outpoint <> " is missing") (listToMaybe (drop (fromIntegral outpoint.index) parent.outputs))
-  addr <- liftEither $ either (const $ Left ("The coin " <> coinText outpoint <> " pays no address")) Right (scriptToAddressBS pool.poolNetwork out.script)
+  addr <- liftEither $ either (const $ Left ("The coin " <> coinText outpoint <> " pays no address")) Right (scriptToAddressBS out.script)
   live <- liveSummary pool outpoint.hash
   (block, _) <- liftMaybe ("The transaction of the coin " <> coinText outpoint <> " is not in the history: sync first") live
   return
@@ -460,7 +465,7 @@ coinOf pool outpoint parent = do
       }
 
 -- | The coins of the plan and the coins added, as the builder takes them
-walletCoinsOf :: BumpPlan -> [(Store.Unspent, Address, PoolPath)] -> WalletCoins
+walletCoinsOf :: BumpPlan n -> [(Store.Unspent n, Address n, PoolPath)] -> WalletCoins n
 walletCoinsOf plan added =
   WalletCoins
     { coins = plan.planCoins <> [coin | (coin, _, _) <- added],
@@ -472,7 +477,7 @@ walletCoinsOf plan added =
 -- and the coins added. Its change is of the type of the change address of
 -- the plan, when the transactions replaced had change, or else of the
 -- type its coins call for ('changeKindRule').
-chooseBump :: StdGen -> BumpPlan -> [(Store.Unspent, Address, PoolPath)] -> Natural -> Either String ChosenPayment
+chooseBump :: StdGen -> BumpPlan n -> [(Store.Unspent n, Address n, PoolPath)] -> Natural -> Either String (ChosenPayment n)
 chooseBump gen plan added feeByte =
   choosePayment gen LargestFirst found plan.planRecipients feeByte SenderPays (SpendChosen ((.outpoint) <$> found.coins)) (bumpChangeKind plan found.coins)
   where
@@ -481,12 +486,12 @@ chooseBump gen plan added feeByte =
 -- | The type of the change of a replacement that spends the coins given:
 -- that of the change address of the plan, or else the type the coins call
 -- for ('changeKindRule')
-bumpChangeKind :: BumpPlan -> [Store.Unspent] -> AccountKind
+bumpChangeKind :: BumpPlan n -> [Store.Unspent n] -> AccountKind
 bumpChangeKind plan spent = maybe (changeKindRule plan.planDefaultKind spent) (pathKind . snd) plan.planChange
 
 -- | The coins a replacement spends that the transactions it replaces did
 -- not: those added to pay its fee
-addedCoins :: BumpPlan -> TxSignData -> [OutPoint]
+addedCoins :: BumpPlan n -> TxSignData n -> [OutPoint]
 addedCoins plan tsd =
   [input.outpoint | input <- (txSignDataTx tsd).inputs, input.outpoint `notElem` planned]
   where
@@ -495,7 +500,7 @@ addedCoins plan tsd =
 -- | The coins to add for the replacement to pay its recipients and its fee:
 -- the largest first, as few as do, among the candidates. None when the
 -- coins of the plan do. Nothing when even all the candidates do not.
-coinsToAdd :: StdGen -> BumpPlan -> [(Store.Unspent, Address, PoolPath)] -> Natural -> Maybe [(Store.Unspent, Address, PoolPath)]
+coinsToAdd :: StdGen -> BumpPlan n -> [(Store.Unspent n, Address n, PoolPath)] -> Natural -> Maybe [(Store.Unspent n, Address n, PoolPath)]
 coinsToAdd gen plan candidates feeByte
   | covers [] = Just []
   | otherwise = find covers (drop 1 (inits (sortOn (\(coin, _, _) -> Down coin.value) candidates)))
@@ -521,13 +526,13 @@ data PaidBy
 -- and the replacement spends those coins in full, with no change
 -- ('reductions'). With --recipients-pay, they pay what the higher fee
 -- adds, and the change keeps its amount ('sharedReduction').
-data Reduction = Reduction
+data Reduction n = Reduction
   { reductionPaidBy :: !PaidBy,
     -- | What the recipients pay together, in satoshis
     reductionMissing :: !Natural,
     -- | Each recipient, with what the transactions replaced pay it and what
     -- the replacement pays it
-    reductionRecipients :: ![(Address, Natural, Natural)]
+    reductionRecipients :: ![(Address n, Natural, Natural)]
   }
   deriving (Eq, Show)
 
@@ -537,7 +542,7 @@ data Reduction = Reduction
 -- below the dust limit of its output ('outputDustLimit'). A lone
 -- recipient has one way. Refused when the coins pay the fee as they are,
 -- or when no way is left.
-reductions :: BumpPlan -> Natural -> Either String [Reduction]
+reductions :: BumpPlan n -> Natural -> Either String [Reduction n]
 reductions plan feeByte = do
   missing <- missingFee plan feeByte
   let ways = mapMaybe (reductionBy plan missing) ([OneRecipient i | several, i <- [0 .. count - 1]] <> [AllRecipients])
@@ -560,7 +565,7 @@ reductions plan feeByte = do
 -- recipient pays it all. Refused when the shares would leave a recipient
 -- below the dust limit of its output, and, as 'checkBumpFee' refuses the
 -- replacement, when the rate pays too little.
-sharedReduction :: BumpPlan -> Natural -> Either String Reduction
+sharedReduction :: BumpPlan n -> Natural -> Either String (Reduction n)
 sharedReduction plan feeByte = do
   increase <- feeIncrease plan feeByte
   maybe (Left (cannot increase)) Right (reductionBy plan increase AllRecipients)
@@ -575,7 +580,7 @@ sharedReduction plan feeByte = do
 -- transactions it replaces, when it keeps their change: it spends the
 -- same coins, and pays the same outputs. Refused, as 'checkBumpFee'
 -- refuses the replacement, when that is too little.
-feeIncrease :: BumpPlan -> Natural -> Either String Natural
+feeIncrease :: BumpPlan n -> Natural -> Either String Natural
 feeIncrease plan feeByte = do
   checkReplacementFee plan fee size
   return (fee - plan.planFees)
@@ -591,29 +596,29 @@ feeIncrease plan feeByte = do
 
 -- | The change of the transactions the plan replaces, in all: what their
 -- coins hold beyond what they pay their recipients and their fees
-keptChange :: BumpPlan -> Natural
+keptChange :: BumpPlan n -> Natural
 keptChange plan = fromMaybe 0 (total `safeSubtract` (amount + plan.planFees))
   where
-    total = sum [fromIntegral coin.value | coin <- plan.planCoins]
+    total = sum [fromIntegral coin.value.get | coin <- plan.planCoins]
     amount = sum (snd <$> plan.planRecipients)
 
 -- | What the coins of the plan cannot pay of the amounts and the fee at
 -- the rate, when the replacement spends them in full, with no change: its
 -- fee is then that of a send-all. Refused when they pay it all.
-missingFee :: BumpPlan -> Natural -> Either String Natural
+missingFee :: BumpPlan n -> Natural -> Either String Natural
 missingFee plan feeByte = do
   when (total >= amount + fee) $
     Left "The coins of the transaction pay its fee: the recipients have nothing to pay"
   return (amount + fee - total)
   where
-    total = sum [fromIntegral coin.value | coin <- plan.planCoins]
+    total = sum [fromIntegral coin.value.get | coin <- plan.planCoins]
     amount = sum (snd <$> plan.planRecipients)
     fee = sendAllFee feeByte plan.planCoins (fst <$> plan.planRecipients)
 
 -- | What each recipient of the plan gets when they pay the missing amount
 -- the way given, when that leaves none of them below the dust limit of its
 -- output
-reductionBy :: BumpPlan -> Natural -> PaidBy -> Maybe Reduction
+reductionBy :: BumpPlan n -> Natural -> PaidBy -> Maybe (Reduction n)
 reductionBy plan missing paidBy = do
   after <- case paidBy of
     OneRecipient i -> sequence [(addr,) <$> (if j == i then value `safeSubtract` missing else Just value) | (j, (addr, value)) <- zip [0 ..] recipients]
@@ -629,12 +634,12 @@ reductionBy plan missing paidBy = do
     recipients = plan.planRecipients
 
 -- | The dust limit of the output paying a recipient
-recipientDustLimit :: Address -> Natural
+recipientDustLimit :: Address n -> Natural
 recipientDustLimit addr = outputDustLimit (recipientOutputKind addr)
 
 -- | The dust limit of the recipients of the plan, as a refusal names it:
 -- one number when their outputs are of one kind
-dustLimitText :: BumpPlan -> String
+dustLimitText :: BumpPlan n -> String
 dustLimitText plan = case nubOrd (recipientDustLimit . fst <$> plan.planRecipients) of
   [limit] -> "the dust limit of " <> show limit <> " satoshis"
   _ -> "the dust limit of its output"
@@ -643,14 +648,14 @@ dustLimitText plan = case nubOrd (recipientDustLimit . fst <$> plan.planRecipien
 
 -- | What pays the fee of the replacement, beyond the fees of the
 -- transactions replaced
-data Funding
+data Funding n
   = -- | Their change, which nothing needs to be asked about
     ChangePays
   | -- | Confirmed coins of the portfolio, added as the user agrees
-    CoinsAdded ![(Store.Unspent, Address, PoolPath)]
+    CoinsAdded ![(Store.Unspent n, Address n, PoolPath)]
   | -- | The recipients, out of what they receive, one way, as the user
     -- agrees
-    RecipientsReduced !Reduction
+    RecipientsReduced !(Reduction n)
   deriving (Eq, Show)
 
 -- | The fundings of the replacement at the fee rate, in the order bumpfee
@@ -669,7 +674,7 @@ data Funding
 -- When the shares cannot pay, the refusal says what pays without the
 -- option, or, when nothing would pay either, gives the refusal of the
 -- sender paying. A rate too low for any replacement is refused as it is.
-fundings :: StdGen -> BumpPlan -> [(Store.Unspent, Address, PoolPath)] -> Natural -> FeePayer -> Either String [Funding]
+fundings :: (HwNetwork n) => StdGen -> BumpPlan n -> [(Store.Unspent n, Address n, PoolPath)] -> Natural -> FeePayer -> Either String [Funding n]
 fundings gen plan candidates feeByte payer = case payer of
   SenderPays ->
     case (coinsToAdd gen plan candidates feeByte, reductions plan feeByte) of
@@ -701,17 +706,18 @@ fundings gen plan candidates feeByte payer = case payer of
 -- change goes to the change address of the plan, or to a new change
 -- address when the transactions replaced had no change.
 buildBump ::
-  (MonadUnliftIO m) =>
+  forall m n.
+  (MonadUnliftIO m, HwNetwork n) =>
   Config ->
-  Pool ->
+  Pool n ->
   StdGen ->
-  BumpPlan ->
-  Funding ->
+  BumpPlan n ->
+  Funding n ->
   -- | Fee per virtual byte
   Natural ->
   -- | Lock time
   Word32 ->
-  ExceptT String (DB m) TxSignData
+  ExceptT String (DB m) (TxSignData n)
 buildBump cfg pool gen plan funding feeByte lockTime = do
   let (funded, added) = case funding of
         ChangePays -> (plan, [])
@@ -728,13 +734,13 @@ buildBump cfg pool gen plan funding feeByte lockTime = do
   return $ TxSignData built.tx (nubOrd (plan.planParents <> addedParents)) built.inputPaths built.outputPaths (Just feeByte) Nothing plan.planReplaces plan.planLabel
   where
     -- A new change address of the pool, of the type the fee was counted for
-    newChange :: (MonadUnliftIO m) => AccountKind -> ExceptT String (DB m) (Address, PoolPath)
+    newChange :: (MonadUnliftIO m) => AccountKind -> ExceptT String (DB m) (Address n, PoolPath)
     newChange kind = do
       row <- changeAddress cfg pool kind
       (addr, path) <- liftEither $ fromDBAddr pool.poolNetwork row
       return (addr, PoolPath kind path)
     -- The plan with the recipients paid what the reduction leaves them
-    reducedPlan :: Reduction -> BumpPlan
+    reducedPlan :: Reduction n -> BumpPlan n
     reducedPlan reduction = plan {planRecipients = [(addr, after) | (addr, _, after) <- reduction.reductionRecipients]}
 
 -- | The satoshis per virtual byte a replacement pays for its own size,
@@ -746,12 +752,12 @@ incrementalRate = 1
 
 -- | Refuse a replacement the network would not take: it pays the fees of
 -- the transactions it replaces, and its own size at 'incrementalRate'
-checkBumpFee :: BumpPlan -> TxSummary -> Either String ()
+checkBumpFee :: BumpPlan n -> TxSummary n -> Either String ()
 checkBumpFee plan summary = checkReplacementFee plan summary.summaryFee summary.summarySize
 
 -- | 'checkBumpFee' for a replacement of the given fee and virtual size,
 -- before it is built
-checkReplacementFee :: BumpPlan -> Natural -> Natural -> Either String ()
+checkReplacementFee :: BumpPlan n -> Natural -> Natural -> Either String ()
 checkReplacementFee plan fee size =
   when (fee < needed) $
     Left $
@@ -769,19 +775,19 @@ checkReplacementFee plan fee size =
 {- What bumpfee asks -}
 
 -- | The question after 'Haskoin.Wallet.Cli.PrettyPrinter.BumpFee.childrenDoc'
-childrenQuestion :: [Sent] -> String
+childrenQuestion :: [Sent n] -> String
 childrenQuestion [_] = "Replace both with one transaction that pays the recipients of both?"
 childrenQuestion _ = "Replace them all with one transaction that pays all their recipients?"
 
 -- | The question after 'Haskoin.Wallet.Cli.PrettyPrinter.BumpFee.addedCoinsDoc'
-addedQuestion :: [(Store.Unspent, Address, PoolPath)] -> String
+addedQuestion :: [(Store.Unspent n, Address n, PoolPath)] -> String
 addedQuestion [_] = "Add it?"
 addedQuestion _ = "Add them?"
 
 -- | The question after 'Haskoin.Wallet.Cli.PrettyPrinter.BumpFee.reducedDoc':
 -- whether the lone recipient pays, or which of several does, by the names
 -- of the ways
-reducedQuestion :: [Reduction] -> String
+reducedQuestion :: [Reduction n] -> String
 reducedQuestion ways = case ways of
   way : _ | length way.reductionRecipients == 1 -> "Reduce what it receives?"
   _ -> "Who pays it? Type " <> offered <> ", or no"
@@ -792,16 +798,16 @@ reducedQuestion ways = case ways of
 
 -- | The name of a way, as the question offers it: the number of the
 -- recipient paying alone, from 1, or all
-wayName :: Reduction -> String
+wayName :: Reduction n -> String
 wayName way = case way.reductionPaidBy of
   OneRecipient i -> show (i + 1)
   AllRecipients -> "all"
 
 -- | The answers that pick a way among several: its name, or the address of
 -- the recipient paying alone
-reductionAnswers :: Network -> Reduction -> [Text]
-reductionAnswers net way =
-  cs (wayName way) : [cs (addrToString net addr) | OneRecipient i <- [way.reductionPaidBy], (addr, _, _) <- take 1 (drop i way.reductionRecipients)]
+reductionAnswers :: (HwNetwork n) => Reduction n -> [Text]
+reductionAnswers way =
+  cs (wayName way) : [cs (addrToString addr) | OneRecipient i <- [way.reductionPaidBy], (addr, _, _) <- take 1 (drop i way.reductionRecipients)]
 
 -- | A transaction id as hw writes it
 hex :: TxHash -> String

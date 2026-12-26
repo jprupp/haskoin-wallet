@@ -1,7 +1,12 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE FlexibleContexts #-}
+{-# LANGUAGE KindSignatures #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE QuantifiedConstraints #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE StandaloneDeriving #-}
 
 -- | The answer of hw to a command, which the pretty printer shows to the
 -- user and --json writes for scripts. In JSON, an answer is an object that
@@ -41,6 +46,9 @@ module Haskoin.Wallet.Cli.Response
     JournalSwitch (..),
     BackupFiles (..),
     Group (..),
+    GroupOf (..),
+    Prepared (..),
+    Swept (..),
     ChangeFollowed (..),
     ChangeStop (..),
     AccountCounts (..),
@@ -53,11 +61,11 @@ where
 
 import Control.Applicative ((<|>))
 import Control.Monad (forM)
-import Data.Aeson
-import qualified Data.Aeson.Key as Key
-import qualified Data.Aeson.KeyMap as KeyMap
-import Data.Aeson.Types (Pair, Parser)
-import Data.Maybe (isJust, mapMaybe)
+import Data.Bytewise.Json (FromJSON (..), Object, Pair, Parser, ToJSON (..), Value (..), object, withObject, (.!=), (.:), (.:!), (.:?), (.=))
+import qualified Data.Bytewise.Json as Json
+import qualified Data.Bytewise.Json.KeyMap as KeyMap
+import Data.Kind (Type)
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import Haskoin
 import Haskoin.Wallet.Config.TomlEdit (tomlValue)
@@ -69,17 +77,18 @@ import Haskoin.Wallet.Database.Backup (BackupsShown, backupsShownPairs, parseBac
 import Haskoin.Wallet.Database.Coin (JsonCoin, LeftCoin)
 import Haskoin.Wallet.Database.File (DatabaseShown, databaseShownPairs, parseDatabaseShown)
 import Haskoin.Wallet.Database.PendingTx (Retag (..))
-import Haskoin.Wallet.Database.Portfolio (AccountRef (..), ActiveAfter, Place (..), PortfolioRef (..), WalletShown, accountRefNetwork, parsePlace, parsePortfolioRef, placePairs, portfolioRefPairs)
+import Haskoin.Wallet.Database.Portfolio (AccountRef (..), ActiveAfter, Place (..), Placed (..), PortfolioRef (..), WalletShown, accountRefNetwork, parsePlace, parsePortfolioRef, placePairs, placedAt, portfolioRefPairs)
 import Haskoin.Wallet.Database.Tag (TagUse)
 import Haskoin.Wallet.Database.TxInfo (ListedTx, TxInfo)
 import Haskoin.Wallet.Indexer.Answer (IndexerAnswer, indexerAnswerPairs, parseIndexerAnswer)
 import Haskoin.Wallet.Keys (AccountKind, foreignKindName, foreignKindNamed)
-import qualified Haskoin.Wallet.Keys as Keys
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
+import qualified Haskoin.Wallet.Network as Network
 import Haskoin.Wallet.Sync (ForeignFunds (..), SyncAfter (..), SyncRes (..), foreignPath)
 import Haskoin.Wallet.Tags (ShownTag, Tag)
 import Haskoin.Wallet.Tx.FeeRates (FeeRates)
 import Haskoin.Wallet.Tx.Sweep (UnsweptCoin (..), UnsweptReason (..))
-import Haskoin.Wallet.Util (addressJson, hidingSecrets)
+import Haskoin.Wallet.Util (hidingSecrets)
 import Haskoin.Wallet.WalletFile (FileShown, ImportReport, fileShownPairs, parseFileShown, parseReport, reportPairs)
 import Numeric.Natural (Natural)
 import qualified Toml
@@ -203,7 +212,7 @@ data ChangeStop = ChangeStop
 -- it did not take under "tags", the payment under "txid", and the
 -- address the payment also spends from under "spentfrom", null for a
 -- coin that is not of the portfolio.
-changeFollowedPairs :: Network -> ChangeFollowed -> [Pair]
+changeFollowedPairs :: AnyNetwork -> ChangeFollowed -> [Pair]
 changeFollowedPairs net followed =
   (changeFollowedKey followed.followedRetag .= map shown followed.followedRows)
     : ["changenottagged" .= map stopValue followed.followedStops | followed.followedRetag == AddTags]
@@ -218,7 +227,7 @@ changeFollowedPairs net followed =
         ]
 
 -- | The key of 'changeFollowedPairs' for what the command did
-changeFollowedKey :: Retag -> Key.Key
+changeFollowedKey :: Retag -> Json.Key
 changeFollowedKey = \case
   AddTags -> "changetagged"
   RemoveTags -> "changeuntagged"
@@ -286,7 +295,7 @@ data Group row = Group
   deriving (Eq, Show)
 
 -- | The network of a group
-groupNetwork :: Group row -> Network
+groupNetwork :: Group row -> AnyNetwork
 groupNetwork = placeNetwork . groupPlace
 
 -- | The account of a group of addresses, which covers one
@@ -294,6 +303,37 @@ groupAccountRef :: Group row -> Maybe AccountRef
 groupAccountRef g = case groupAccounts g of
   [only] -> Just (AccountRef (groupPlace g) (countsKind only))
   _ -> Nothing
+
+-- | A group of a listing whose rows are values of its network:
+-- transactions, coins. The network of its place is the one of the rows.
+newtype GroupOf (f :: Net -> Type) (n :: Net) = GroupOf (Group (f n))
+
+deriving instance (Eq (f n)) => Eq (GroupOf f n)
+
+deriving instance (Show (f n)) => Show (GroupOf f n)
+
+-- | A transaction just prepared in a portfolio, on its network
+data Prepared n = Prepared
+  { preparedPortfolio :: !PortfolioRef,
+    preparedInfo :: !(TxInfo n),
+    -- | The coins the payment leaves aside: worth less than their fee, or
+    -- with tokens
+    preparedLeft :: ![LeftCoin n]
+  }
+  deriving (Eq, Show)
+
+-- | A sweep just prepared, on its network
+data Swept n = Swept
+  { -- | The portfolio that takes the funds. None when they go to
+    -- addresses outside the wallet
+    sweptPortfolio :: !(Maybe PortfolioRef),
+    sweptInfo :: !(TxInfo n),
+    -- | The addresses to sweep that hold nothing
+    sweptEmpty :: ![Address n],
+    -- | The coins left in place
+    sweptLeft :: ![UnsweptCoin n]
+  }
+  deriving (Eq, Show)
 
 -- | The answer of a command: what it did, or why it did nothing, with
 -- where it is. Each answer reads back from its JSON.
@@ -395,65 +435,65 @@ data Response
     -- it either. JSON gives it as "cutaddress", since it is no address.
     ResponseDerivedAddr !AccountRef !SoftPath !Text
   | -- | Transactions, grouped by network, as the portfolio sees them
-    ResponseTxs ![Group ListedTx]
+    ResponseTxs ![On (GroupOf ListedTx)]
   | -- | Pending transactions, each with where it is, and the active
     -- portfolio. The listing covers every portfolio, and the screen names
     -- the portfolio after the paths of a transaction of another one than
     -- the active one.
-    ResponsePendingTxs !(Maybe PortfolioRef) ![(Place, TxInfo)]
+    ResponsePendingTxs !(Maybe PortfolioRef) ![On (Placed TxInfo)]
   | -- | A transaction of a portfolio on a network, and the active
     -- portfolio, which may be another one: a transfer between two
     -- portfolios is of the one that pays it
-    ResponseTx !Place !TxInfo !(Maybe PortfolioRef)
+    ResponseTx !(On (Placed TxInfo)) !(Maybe PortfolioRef)
   | -- | A transaction just labelled, tagged or untagged, which says
     -- which, as each portfolio that holds it sees it: the portfolio of a
     -- pending one, or every portfolio whose history has it. Then the active
     -- portfolio, which may be none of them.
-    ResponseLabelledTxs !TxEdit ![(Place, TxInfo)] !(Maybe PortfolioRef)
+    ResponseLabelledTxs !TxEdit ![On (Placed TxInfo)] !(Maybe PortfolioRef)
   | -- | A transaction as each portfolio that holds it sees it, as show
     -- answers: the portfolio of a pending one, or every portfolio whose
     -- history has it, such as both ends of a payment between two
     -- portfolios. Then the active portfolio, which may be none of them.
-    ResponseHeldTxs ![(Place, TxInfo)] !(Maybe PortfolioRef)
+    ResponseHeldTxs ![On (Placed TxInfo)] !(Maybe PortfolioRef)
   | -- | A transaction just prepared by preparetx, preparesendall or
     -- bumpfee, with the coins it leaves in the portfolio and why: the
     -- coins that coin control chose and could not spend, and for a
     -- send-all every coin it does not send. Then the active portfolio. A
     -- replacement is of the portfolio of the transaction it replaces,
     -- which may be another one.
-    ResponsePrepared !Place !TxInfo ![LeftCoin] !(Maybe PortfolioRef)
+    ResponsePrepared !(On Prepared) !(Maybe PortfolioRef)
   | -- | A sweep just prepared by preparesweep, on its network: of the
     -- portfolio it pays, if it pays one, with the active portfolio, which
     -- may be another one. Then the addresses given to sweep from that
     -- hold no coin, and the coins worth less than their fee that the sweep
     -- does not take. The sweep leaves them out, and the user who gave them
     -- would otherwise believe that they were swept.
-    ResponseSweep !(Maybe Place) !Network !TxInfo ![Address] ![UnsweptCoin] !(Maybe PortfolioRef)
+    ResponseSweep !(On Swept) !(Maybe PortfolioRef)
   | -- | A transaction outside the wallet, a sweep between outside
     -- addresses, on its network
-    ResponseOutsideTx !Network !TxInfo
+    ResponseOutsideTx !(On TxInfo)
   | -- | A pending transaction of the wallet as it was sent, where it
     -- was, and what the sync that follows a sending did. In JSON it is
     -- the answer of a transaction (the constructor 'ResponseTx'), with
     -- the fields of the sync added: a script that read the transaction
     -- of broadcast still reads it.
-    ResponseSentPending !Place !TxInfo !SyncAfter !(Maybe PortfolioRef)
+    ResponseSentPending !(On (Placed TxInfo)) !SyncAfter !(Maybe PortfolioRef)
   | -- | A transaction the wallet does not hold, sent on its network, and
     -- what the sync that follows a sending did. Such a transaction may
     -- still spend coins of a portfolio, as a payment prepared on another
     -- computer does.
-    ResponseSentTx !Network !TxHash !SyncAfter
+    ResponseSentTx !AnyNetwork !TxHash !SyncAfter
   | -- | A pending transaction deleted, by its nosigHash and its id if it
     -- was signed, with the number of coins and of addresses it held
     ResponseDeleteTx !TxHash !(Maybe TxHash) !Natural !Natural
   | -- | Coins, grouped by network
-    ResponseCoins ![Group JsonCoin]
+    ResponseCoins ![On (GroupOf JsonCoin)]
   | -- | One coin with every detail, with the account that holds it, as
     -- show, lockcoin and unlockcoin answer, and the active portfolio,
     -- which may be another one: a coin tells where it is. It is an answer
     -- of its own, rather than a listing of one coin, so that it says its
     -- account, as the answer of an address does.
-    ResponseCoin !AccountRef !JsonCoin !(Maybe PortfolioRef)
+    ResponseCoin !AccountKind !(On (Placed JsonCoin)) !(Maybe PortfolioRef)
   | -- | A signed message, its signature in base64, and the address that
     -- signed it
     ResponseSignMsg !Text !Text !Text
@@ -471,7 +511,7 @@ data Response
     -- active portfolio alone, so new transactions in another portfolio
     -- need a switch first. pendingtxs lists every portfolio, so a pending
     -- transaction in conflict needs none.
-    ResponseSync ![SyncRes] ![Network] ![(Network, Text)] ![(Network, [(Contact, Holder)])] ![WalletShown]
+    ResponseSync ![SyncRes] ![AnyNetwork] ![(AnyNetwork, Text)] ![(AnyNetwork, [(Contact, Holder)])] ![WalletShown]
   | -- | What recover found of a seed. In order: the networks searched;
     -- the gap of portfolios the search ended on; the wallet of the seed
     -- with its portfolios, if it has one now; the indexes of the portfolios created; the sync
@@ -484,9 +524,9 @@ data Response
     -- of its store; the active portfolio after it, if the database has
     -- one; and what to check when nothing at all was found of a secret
     -- that takes a passphrase.
-    ResponseRecover ![Network] !Natural !(Maybe WalletShown) ![Natural] ![SyncRes] ![(Network, ForeignFunds)] !Bool ![Network] ![(Network, Text)] !(Maybe ActiveAfter) !(Maybe Text)
+    ResponseRecover ![AnyNetwork] !Natural !(Maybe WalletShown) ![Natural] ![SyncRes] ![(AnyNetwork, ForeignFunds)] !Bool ![AnyNetwork] ![(AnyNetwork, Text)] !(Maybe ActiveAfter) !(Maybe Text)
   | -- | The fee rates recent blocks paid, on the network asked
-    ResponseFees !Network !FeeRates
+    ResponseFees !AnyNetwork !FeeRates
   | -- | Tags of the database, each with its colour and with how many
     -- addresses and transactions have it: what tags lists, and what tag
     -- answers when it only colours a tag
@@ -508,13 +548,13 @@ data Response
   | -- | A contact of the address book on its network, as it is now: what
     -- newcontact answers, and label, tag, untag and show for an address
     -- of the address book
-    ResponseContact !Network !Contact
+    ResponseContact !AnyNetwork !Contact
   | -- | The contacts of the address book, grouped by network, in the
     -- order contacts lists them, each with the address of the wallet it
     -- is, when a wallet of the database came to hold its address
-    ResponseContacts ![(Network, [(Contact, Maybe Holder)])]
+    ResponseContacts ![(AnyNetwork, [(Contact, Maybe Holder)])]
   | -- | A contact deleted from the address book, as it was
-    ResponseContactDeleted !Network !Contact
+    ResponseContactDeleted !AnyNetwork !Contact
   deriving (Eq, Show)
 
 -- | Two answers of one listing as one: the groups of the second after
@@ -622,7 +662,7 @@ groupPairs g = placePairs (groupPlace g) <> ["accounts" .= groupAccounts g, "syn
 
 -- | A group back from its keys, with its rows read by the function given
 -- its network
-parseGroup :: (Network -> Object -> Parser [row]) -> Object -> Parser (Group row)
+parseGroup :: (AnyNetwork -> Object -> Parser [row]) -> Object -> Parser (Group row)
 parseGroup rowsOf o = do
   place <- parsePlace o
   Group place <$> o .: "accounts" <*> o .: "synced" <*> rowsOf (placeNetwork place) o
@@ -701,31 +741,30 @@ instance ToJSON Response where
     ResponseDerivedAddr ref path cut ->
       typed "derivedaddr" ["account" .= ref, "derivation" .= path, "cutaddress" .= cut]
     ResponseTxs groups ->
-      typed "txs" ["groups" .= [object (groupPairs g <> ["txs" .= (marshalValue (placeNetwork (groupPlace g)) <$> groupRows g)]) | g <- groups]]
+      typed "txs" ["groups" .= [object (groupPairs g <> ["txs" .= groupRows g]) | On _ (GroupOf g) <- groups]]
     -- The active portfolio is left out, as in the answers about one thing
     ResponsePendingTxs _ held -> typed "pendingtxs" ["txs" .= (heldTxJson <$> held)]
     -- The active portfolio is left out of the answers about one thing:
     -- see the module header
-    ResponseTx place info _ -> typed "tx" (placePairs place <> ["tx" .= marshalValue (placeNetwork place) info])
-    ResponseSentPending place info after _ ->
-      typed "tx" (placePairs place <> ["tx" .= marshalValue (placeNetwork place) info] <> syncAfterPairs after)
+    ResponseTx placed _ -> typed "tx" (placedTxPairs placed)
+    ResponseSentPending placed after _ -> typed "tx" (placedTxPairs placed <> syncAfterPairs after)
     ResponseLabelledTxs edit held _ -> typed "labelledtxs" ["edit" .= txEditText edit, "txs" .= (heldTxJson <$> held)]
     ResponseHeldTxs held _ -> typed "heldtxs" ["txs" .= (heldTxJson <$> held)]
-    ResponsePrepared place info left _ ->
-      typed "prepared" (placePairs place <> ["tx" .= marshalValue (placeNetwork place) info, "left" .= (marshalValue (placeNetwork place) <$> left)])
+    ResponsePrepared (On net prepared) _ ->
+      typed "prepared" (placePairs (Place prepared.preparedPortfolio (AnyNetwork net)) <> ["tx" .= prepared.preparedInfo, "left" .= prepared.preparedLeft])
     -- A sweep that pays no portfolio names its network alone
-    ResponseSweep placeM net info empty unswept _ ->
+    ResponseSweep (On net swept) _ ->
       typed "sweep" $
-        maybe ["network" .= net.name] placePairs placeM
-          <> ["tx" .= marshalValue net info, "emptyaddrs" .= mapMaybe (addrToText net) empty, "dustcoins" .= (unsweptJson net <$> leftFor WorthLessThanItsFee unswept), "tokencoins" .= (unsweptJson net <$> leftFor HoldsTokens unswept)]
-    ResponseOutsideTx net info -> typed "outsidetx" ["network" .= net.name, "tx" .= marshalValue net info]
+        maybe ["network" .= net.name] (\ref -> placePairs (Place ref (AnyNetwork net))) swept.sweptPortfolio
+          <> ["tx" .= swept.sweptInfo, "emptyaddrs" .= (addrToText <$> swept.sweptEmpty), "dustcoins" .= (unsweptJson <$> leftFor WorthLessThanItsFee swept.sweptLeft), "tokencoins" .= (unsweptJson <$> leftFor HoldsTokens swept.sweptLeft)]
+    ResponseOutsideTx (On net info) -> typed "outsidetx" ["network" .= net.name, "tx" .= info]
     ResponseSentTx net txid after -> typed "senttx" (["network" .= net.name, "txid" .= txid] <> syncAfterPairs after)
     ResponseDeleteTx nosigH txidM coins addrs ->
       typed "deletetx" ["nosighash" .= nosigH, "txid" .= txidM, "freedcoins" .= coins, "freedaddrs" .= addrs]
     ResponseCoins groups ->
-      typed "coins" ["groups" .= [object (groupPairs g <> ["coins" .= (marshalValue (placeNetwork (groupPlace g)) <$> groupRows g)]) | g <- groups]]
-    ResponseCoin ref coin _ ->
-      typed "coin" ["account" .= ref, "coin" .= marshalValue (accountRefNetwork ref) coin]
+      typed "coins" ["groups" .= [object (groupPairs g <> ["coins" .= groupRows g]) | On _ (GroupOf g) <- groups]]
+    ResponseCoin kind coin@(On _ placed) _ ->
+      typed "coin" ["account" .= AccountRef (placedAt coin) kind, "coin" .= placed.placedValue]
     ResponseSignMsg message signature addr ->
       typed "signmsg" ["message" .= message, "signature" .= signature, "address" .= addr]
     ResponseVerifyMsg message signature addr valid ->
@@ -794,42 +833,40 @@ instance FromJSON Response where
       "addresses" -> ResponseAddresses <$> (mapM (withObject "group" (parseGroup (\_ g -> mapM parseAddressWithFunds =<< g .: "addresses"))) =<< o .: "groups")
       "balances" -> ResponseBalances <$> (mapM balanceGroup =<< o .: "groups")
       "derivedaddr" -> ResponseDerivedAddr <$> o .: "account" <*> o .: "derivation" <*> o .: "cutaddress"
-      "txs" -> ResponseTxs <$> (mapM (marshalled "txs") =<< o .: "groups")
+      "txs" -> ResponseTxs <$> (mapM (groupOf "txs") =<< o .: "groups")
       "tx" -> do
-        place <- parsePlace o
-        info <- unmarshalValue (placeNetwork place) =<< o .: "tx"
+        placed <- placedTx o
         -- A transaction just sent comes with the sync that followed
         afterM <- parseSyncAfter o
         return $ case afterM of
-          Just after -> ResponseSentPending place info after activeLeftOut
-          Nothing -> ResponseTx place info activeLeftOut
+          Just after -> ResponseSentPending placed after activeLeftOut
+          Nothing -> ResponseTx placed activeLeftOut
       "pendingtxs" -> ResponsePendingTxs activeLeftOut <$> (mapM heldTx =<< o .: "txs")
       "labelledtxs" -> ResponseLabelledTxs <$> (parseTxEdit =<< o .: "edit") <*> (mapM heldTx =<< o .: "txs") <*> pure activeLeftOut
       "heldtxs" -> (`ResponseHeldTxs` activeLeftOut) <$> (mapM heldTx =<< o .: "txs")
       "prepared" -> do
-        place <- parsePlace o
-        info <- unmarshalValue (placeNetwork place) =<< o .: "tx"
-        left <- mapM (unmarshalValue (placeNetwork place)) =<< o .: "left"
-        return (ResponsePrepared place info left activeLeftOut)
+        Place ref (AnyNetwork net) <- parsePlace o
+        prepared <- Prepared ref <$> o .: "tx" <*> o .: "left"
+        return (ResponsePrepared (On net prepared) activeLeftOut)
       "sweep" -> do
-        net <- network o
+        AnyNetwork net <- namedNetwork o
         portfolioM <- o .:? "portfolio" :: Parser (Maybe Value)
         placeM <- traverse (const (parsePlace o)) portfolioM
-        info <- unmarshalValue net =<< o .: "tx"
-        empty <- mapM (maybe (fail "Invalid address") return . textToAddr net) =<< o .: "emptyaddrs"
-        dust <- mapM (parseUnswept net WorthLessThanItsFee) =<< o .: "dustcoins"
-        withTokens <- mapM (parseUnswept net HoldsTokens) =<< o .: "tokencoins"
-        return (ResponseSweep placeM net info empty (withTokens <> dust) activeLeftOut)
+        info <- o .: "tx"
+        empty <- mapM (maybe (fail "Invalid address") return . textToAddr) =<< o .: "emptyaddrs"
+        dust <- mapM (parseUnswept WorthLessThanItsFee) =<< o .: "dustcoins"
+        withTokens <- mapM (parseUnswept HoldsTokens) =<< o .: "tokencoins"
+        return (ResponseSweep (On net (Swept (placePortfolio <$> placeM) info empty (withTokens <> dust))) activeLeftOut)
       "outsidetx" -> do
-        net <- network o
-        ResponseOutsideTx net <$> (unmarshalValue net =<< o .: "tx")
-      "senttx" -> ResponseSentTx <$> network o <*> o .: "txid" <*> (maybe (fail "No sync after the sending") return =<< parseSyncAfter o)
+        AnyNetwork net <- namedNetwork o
+        ResponseOutsideTx . On net <$> o .: "tx"
+      "senttx" -> ResponseSentTx <$> namedNetwork o <*> o .: "txid" <*> (maybe (fail "No sync after the sending") return =<< parseSyncAfter o)
       "deletetx" -> ResponseDeleteTx <$> o .: "nosighash" <*> o .:? "txid" <*> o .: "freedcoins" <*> o .: "freedaddrs"
-      "coins" -> ResponseCoins <$> (mapM (marshalled "coins") =<< o .: "groups")
+      "coins" -> ResponseCoins <$> (mapM (groupOf "coins") =<< o .: "groups")
       "coin" -> do
-        ref <- o .: "account"
-        coin <- unmarshalValue (accountRefNetwork ref) =<< o .: "coin"
-        return (ResponseCoin ref coin activeLeftOut)
+        AccountRef (Place ref (AnyNetwork net)) ofKind <- o .: "account"
+        coin <- o .: "coin"
+        return (ResponseCoin ofKind (On net (Placed ref coin)) activeLeftOut)
       "signmsg" -> ResponseSignMsg <$> o .: "message" <*> o .: "signature" <*> o .: "address"
       "verifymsg" -> ResponseVerifyMsg <$> o .: "message" <*> o .: "signature" <*> o .: "address" <*> o .: "valid"
       "sync" ->
@@ -852,20 +889,20 @@ instance FromJSON Response where
           <*> (mapM parseFailedNetwork =<< o .: "notsearched")
           <*> o .:? "activeportfolio"
           <*> o .:? "hint"
-      "fees" -> ResponseFees <$> network o <*> o .: "feerates"
+      "fees" -> ResponseFees <$> namedNetwork o <*> o .: "feerates"
       "tags" -> ResponseTags <$> o .: "tags"
       "tagrenamed" -> ResponseTagRenamed <$> o .: "from" <*> o .: "tag"
       "tagmerged" -> ResponseTagMerged <$> o .: "from" <*> o .: "tag"
       "tagdeleted" -> ResponseTagDeleted <$> o .: "tag"
-      "contact" -> ResponseContact <$> network o <*> o .: "contact"
+      "contact" -> ResponseContact <$> namedNetwork o <*> o .: "contact"
       "contacts" -> ResponseContacts <$> (mapM parseContactGroup =<< o .: "groups")
-      "contactdeleted" -> ResponseContactDeleted <$> network o <*> o .: "contact"
+      "contactdeleted" -> ResponseContactDeleted <$> namedNetwork o <*> o .: "contact"
       _ -> fail "Invalid JSON response type"
     where
       -- The JSON of an answer about one thing leaves out the active
       -- portfolio: see the module header
       activeLeftOut = Nothing
-      network o = networkNamed =<< o .: "network"
+      namedNetwork o = networkNamed =<< o .: "network"
       -- The contacts of a network that the wallet holds: each has the
       -- address of the wallet it is
       heldGroup entry = do
@@ -874,12 +911,7 @@ instance FromJSON Response where
       keyValue :: Value -> Parser (Text, Toml.Value)
       keyValue = withObject "setting" $ \entry -> (,) <$> entry .: "key" <*> (settingOfJson =<< entry .: "value")
       -- A transaction with where it is, which names its network
-      heldTx = withObject "transaction of a portfolio" $ \entry -> do
-        place <- parsePlace entry
-        (,) place <$> (unmarshalValue (placeNetwork place) =<< entry .: "tx")
-      -- A group of a listing whose rows are read on its network
-      marshalled :: (MarshalJSON Network row) => Data.Aeson.Key -> Value -> Parser (Group row)
-      marshalled key = withObject "group of a listing" (parseGroup (\net g -> mapM (unmarshalValue net) =<< g .: key))
+      heldTx = withObject "transaction of a portfolio" placedTx
       balanceGroup = withObject "balances of a network" $ \entry ->
         (,)
           <$> parseGroup (\_ g -> mapM parseAddressWithCoinBalance =<< g .: "addresses") entry
@@ -888,7 +920,7 @@ instance FromJSON Response where
 -- | The contacts of a network in the JSON of an answer: the name of the
 -- network, then each contact, with the address of the wallet it is under
 -- the key ownaddress, when a wallet of the database holds its address
-contactGroupJson :: (Network, [(Contact, Maybe Holder)]) -> Value
+contactGroupJson :: (AnyNetwork, [(Contact, Maybe Holder)]) -> Value
 contactGroupJson (net, contacts) = object ["network" .= net.name, "contacts" .= (listed <$> contacts)]
   where
     listed (contact, holderM) = case (toJSON contact, holderM) of
@@ -896,38 +928,58 @@ contactGroupJson (net, contacts) = object ["network" .= net.name, "contacts" .= 
       (plain, _) -> plain
 
 -- | The contacts of a network back from 'contactGroupJson'
-parseContactGroup :: Value -> Parser (Network, [(Contact, Maybe Holder)])
+parseContactGroup :: Value -> Parser (AnyNetwork, [(Contact, Maybe Holder)])
 parseContactGroup = withObject "contacts of a network" $ \entry ->
   (,) <$> (networkNamed =<< entry .: "network") <*> (mapM listed =<< entry .: "contacts")
   where
     listed = withObject "contact" $ \fields -> (,) <$> parseJSON (Object fields) <*> fields .:? "ownaddress"
 
 -- | The network of a name in JSON
-networkNamed :: String -> Parser Network
-networkNamed = maybe (fail "Unknown network") return . Keys.networkNamed
+networkNamed :: String -> Parser AnyNetwork
+networkNamed = maybe (fail "Unknown network") return . Network.networkNamed
 
 -- | A transaction with where it is in JSON, in a list of transactions of
 -- several portfolios
-heldTxJson :: (Place, TxInfo) -> Value
-heldTxJson (place, info) = object (placePairs place <> ["tx" .= marshalValue (placeNetwork place) info])
+heldTxJson :: On (Placed TxInfo) -> Value
+heldTxJson = object . placedTxPairs
+
+-- | The fields of a transaction of a portfolio: its place, and the
+-- transaction under "tx"
+placedTxPairs :: On (Placed TxInfo) -> [Pair]
+placedTxPairs held@(On _ placed) = placePairs (placedAt held) <> ["tx" .= placed.placedValue]
+
+-- | A transaction of a portfolio back from the fields 'placedTxPairs'
+-- writes: the network of its place says how its addresses read
+placedTx :: Object -> Parser (On (Placed TxInfo))
+placedTx o = do
+  Place ref (AnyNetwork net) <- parsePlace o
+  On net . Placed ref <$> o .: "tx"
+
+-- | A group of a listing back from its JSON, with its rows under the key:
+-- the network of its place says how the rows read
+groupOf :: (forall n. (HwNetwork n) => FromJSON (f n)) => Json.Key -> Value -> Parser (On (GroupOf f))
+groupOf key = withObject "group of a listing" $ \g -> do
+  place@(Place _ (AnyNetwork net)) <- parsePlace g
+  group <- Group place <$> g .: "accounts" <*> g .: "synced" <*> g .: key
+  return (On net (GroupOf group))
 
 -- | A coin a sweep leaves in JSON, with the keys a coin of the wallet has
 -- for them: its outpoint, its address in the text of the network, and its
 -- value. Why the sweep leaves it is told by the list it is in: the dust
 -- coins under "dustcoins", the coins that hold tokens under "tokencoins".
-unsweptJson :: Network -> UnsweptCoin -> Value
-unsweptJson net left =
-  object ["outpoint" .= left.outpoint, "address" .= addressJson net left.address, "value" .= left.value]
+unsweptJson :: (HwNetwork n) => UnsweptCoin n -> Value
+unsweptJson left =
+  object ["outpoint" .= left.outpoint, "address" .= left.address, "value" .= left.value]
 
 -- | The coins a sweep leaves for a reason, in their order
-leftFor :: UnsweptReason -> [UnsweptCoin] -> [UnsweptCoin]
+leftFor :: UnsweptReason -> [UnsweptCoin n] -> [UnsweptCoin n]
 leftFor reason = filter ((== reason) . (.reason))
 
 -- | Read a coin a sweep leaves for a reason back from 'unsweptJson'
-parseUnswept :: Network -> UnsweptReason -> Value -> Parser UnsweptCoin
-parseUnswept net reason =
+parseUnswept :: (HwNetwork n) => UnsweptReason -> Value -> Parser (UnsweptCoin n)
+parseUnswept reason =
   withObject "UnsweptCoin" $ \o ->
-    UnsweptCoin <$> o .: "outpoint" <*> (addrFromJSON net =<< o .: "address") <*> o .: "value" <*> pure reason
+    UnsweptCoin <$> o .: "outpoint" <*> o .: "address" <*> o .: "value" <*> pure reason
 
 -- | The sync that follows a sending in JSON: \"synced\", the sync of
 -- each portfolio as sync writes one, and \"syncerror\", why the sync did
@@ -1009,11 +1061,11 @@ notPublished :: Value -> Parser (TxHash, String)
 notPublished = withObject "transaction not published" $ \o -> (,) <$> o .: "txid" <*> o .: "reason"
 
 -- | A network that was left out in JSON, with the failure of its store
-failedNetworkJson :: (Network, Text) -> Value
+failedNetworkJson :: (AnyNetwork, Text) -> Value
 failedNetworkJson (net, failure) = object ["network" .= net.name, "error" .= failure]
 
 -- | A network left out back from its JSON, as 'failedNetworkJson' writes it
-parseFailedNetwork :: Value -> Parser (Network, Text)
+parseFailedNetwork :: Value -> Parser (AnyNetwork, Text)
 parseFailedNetwork = withObject "network left out" $ \o -> (,) <$> (networkNamed =<< o .: "network") <*> o .: "error"
 
 -- | The funds of a seed at an account hw does not hold, in JSON: the
@@ -1021,7 +1073,7 @@ parseFailedNetwork = withObject "network left out" $ \o -> (,) <$> (networkNamed
 -- index, how many of its addresses were used, and what they hold in
 -- satoshis. The network is needed to read the path: m\/44'\/0' is an
 -- account of Bitcoin on Bitcoin Cash too.
-foreignFundsJson :: Network -> ForeignFunds -> Value
+foreignFundsJson :: AnyNetwork -> ForeignFunds -> Value
 foreignFundsJson net funds =
   object
     [ "network" .= net.name,
@@ -1034,7 +1086,7 @@ foreignFundsJson net funds =
 
 -- | The funds back from their JSON, with their network: the path follows
 -- from the network, the kind and the index, so it is not read
-parseForeignFunds :: Value -> Parser (Network, ForeignFunds)
+parseForeignFunds :: Value -> Parser (AnyNetwork, ForeignFunds)
 parseForeignFunds =
   withObject "unspendable" $ \o -> do
     net <- networkNamed =<< o .: "network"

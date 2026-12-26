@@ -52,6 +52,7 @@ import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Keys (kindName)
+import Haskoin.Wallet.Network (AnyNetwork)
 import Numeric.Natural (Natural)
 import Prettyprinter (Doc, hsep, indent, pageWidth, pretty, vcat, (<+>))
 
@@ -466,7 +467,7 @@ activeDoc active
 
 -- | What recover found, above the syncs of the portfolios: the portfolios
 -- it created, or that the search found none
-recoveredDoc :: [Network] -> Natural -> Maybe Natural -> [Natural] -> Doc Style
+recoveredDoc :: [AnyNetwork] -> Natural -> Maybe Natural -> [Natural] -> Doc Style
 recoveredDoc searched gap walletM created =
   case walletM of
     Nothing -> prose ("No portfolio of the mnemonic was paid on " <> orList ((.name) <$> searched) <> ". " <> ended)

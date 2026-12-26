@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | The recipients as the user types them, ADDRESS:AMOUNT for preparetx,
@@ -40,11 +41,11 @@ recipientSpec =
 
     it "is a Bitcoin Cash address with its prefix and its colon" $
       readRecipient bch UnitBitcoinCash "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a"
-        `shouldBe` Right (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu", Remainder)
+        `shouldBe` Right (keyHashOn (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu"), Remainder)
 
     it "is a Bitcoin Cash address with its prefix, and its amount after the last colon" $
       readRecipient bch UnitBitcoinCash "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a:0.001"
-        `shouldBe` Right (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu", Fixed 100000)
+        `shouldBe` Right (keyHashOn (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu"), Fixed 100000)
 
     it "is refused when it is not an address" $
       readRecipient btc UnitBitcoin "nonsense" `shouldBe` Left "The address nonsense is not valid on btc"
@@ -65,7 +66,7 @@ recipientSpec =
 
     it "takes bch after its amount on Bitcoin Cash" $
       readRecipient bch UnitSatoshi "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a:0.001bch"
-        `shouldBe` Right (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu", Fixed 100000)
+        `shouldBe` Right (keyHashOn (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu"), Fixed 100000)
 
     -- A legacy address reads on both chains, so the address does not
     -- tell that the user means the other coin: the unit does
@@ -134,11 +135,11 @@ legacyFormSpec =
 
     it "is a recipient on Bitcoin, where it is the form of an address" $
       readRecipient btc UnitBitcoin "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu"
-        `shouldBe` Right (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu", Remainder)
+        `shouldBe` Right (keyHashOn (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu"), Remainder)
 
     it "does not stop the recipients that are all in the CashAddr form" $
       readPayments bch UnitBitcoinCash ["bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a:0.001", "qr95sy3j9xwd2ap32xkykttr4cvcu7as4y0qverfuy:0.002"]
-        `shouldBe` Right [(testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu", 100000), (testAddress "1KXrWXciRDZUpQwQmuM1DbwsKDLYAYsVLR", 200000)]
+        `shouldBe` Right [(keyHashOn (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu"), 100000), (keyHashOn (testAddress "1KXrWXciRDZUpQwQmuM1DbwsKDLYAYsVLR"), 200000)]
 
 paymentSpec :: Spec
 paymentSpec =
@@ -152,7 +153,7 @@ paymentSpec =
 
     it "is a Bitcoin Cash address with its prefix, and its amount" $
       readPayment bch UnitBitcoinCash "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a:0.001"
-        `shouldBe` Right (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu", 100000)
+        `shouldBe` Right (keyHashOn (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu"), 100000)
 
     -- As the recipients were typed before, the amount in a word of its own
     it "is refused without an amount, with how to write one" $
@@ -169,27 +170,27 @@ addressSpec :: Spec
 addressSpec =
   describe "The address of a recipient as typed" $ do
     it "is the address alone" $
-      recipientAddress btc "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" `shouldBe` Just (otherAddr 0)
+      recipientAddress "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" `shouldBe` Just (otherAddr 0)
 
     it "is the address before the amount" $
-      recipientAddress btc "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU:0.0003" `shouldBe` Just (otherAddr 0)
+      recipientAddress "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU:0.0003" `shouldBe` Just (otherAddr 0)
 
     it "is the address before an amount that does not read" $
-      recipientAddress btc "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU:1,5" `shouldBe` Just (otherAddr 0)
+      recipientAddress "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU:1,5" `shouldBe` Just (otherAddr 0)
 
     it "is a Bitcoin Cash address with its prefix, an amount after it or not" $ do
-      recipientAddress bch "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a" `shouldBe` Just (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu")
-      recipientAddress bch "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a:0.001" `shouldBe` Just (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu")
+      recipientAddress "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a" `shouldBe` Just (keyHashOn (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu") :: Address 'Bch)
+      recipientAddress "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a:0.001" `shouldBe` Just (keyHashOn (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu") :: Address 'Bch)
 
     -- The look for the portfolio a sweep pays must find an address of the
     -- wallet on Bitcoin Cash in its legacy form too: the sweep is then
     -- known to be on Bitcoin Cash, and refuses the form there
     it "is a Bitcoin Cash address in its legacy form, which only a recipient that is paid refuses" $
-      recipientAddress bch "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu:0.001" `shouldBe` Just (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu")
+      recipientAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu:0.001" `shouldBe` Just (keyHashOn (testAddress "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu") :: Address 'Bch)
 
     it "is none when the text has no address" $ do
-      recipientAddress btc "nonsense" `shouldBe` Nothing
-      recipientAddress btc "nonsense:0.001" `shouldBe` Nothing
+      recipientAddress "nonsense" `shouldBe` (Nothing :: Maybe (Address 'Btc))
+      recipientAddress "nonsense:0.001" `shouldBe` (Nothing :: Maybe (Address 'Btc))
 
 -- The address book has two labels, "Landlord" and "Rent: flat"
 labelSpec :: Spec
@@ -298,36 +299,36 @@ repeatSpec :: Spec
 repeatSpec =
   describe "An address that a transaction would pay in several outputs" $ do
     it "is refused when the recipients name it twice, with the option that takes it" $
-      checkPaidOnce btc False [(otherAddr 0, Fixed 30000), (otherAddr 1, Fixed 20000), (otherAddr 0, Remainder)]
+      checkPaidOnce False [(otherAddr 0, Fixed 30000), (otherAddr 1, Fixed 20000), (otherAddr 0, Remainder)]
         `shouldBe` Left "The address 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU is given more than once. To pay it in several outputs, each a coin of its own, add --repeat-address. Otherwise, give it once."
 
     it "is taken twice among the recipients with --repeat-address" $
-      checkPaidOnce btc True [(otherAddr 0, Fixed 30000), (otherAddr 1, Fixed 20000), (otherAddr 0, Remainder)]
+      checkPaidOnce True [(otherAddr 0, Fixed 30000), (otherAddr 1, Fixed 20000), (otherAddr 0, Remainder)]
         `shouldBe` Right ()
 
     it "is not looked for among recipients that all differ" $
-      checkPaidOnce btc False [(otherAddr 0, Fixed 30000), (otherAddr 1, Fixed 30000), (otherAddr 2, Remainder)]
+      checkPaidOnce False [(otherAddr 0, Fixed 30000), (otherAddr 1, Fixed 30000), (otherAddr 2, Remainder)]
         `shouldBe` Right ()
 
     -- The example of the CashAddr specification, typed with its prefix,
     -- then without it
     it "is one address of Bitcoin Cash, whether typed with its prefix or without it" $ do
       let typed = mapM (readRecipient bch UnitBitcoinCash) ["bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a", "qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a"]
-      (checkPaidOnce bch False =<< typed)
+      (checkPaidOnce False =<< typed)
         `shouldBe` Left "The address bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a is given more than once. To pay it in several outputs, each a coin of its own, add --repeat-address. Otherwise, give it once."
 
     it "is refused when the change goes to it and the payment pays it too" $
-      checkChangeApart btc False [(externalAddr 0, 20000 :: Natural)] (Just (externalAddr 0))
+      checkChangeApart False [(externalAddr 0, 20000 :: Natural)] (Just (externalAddr 0))
         `shouldBe` Left "The change goes to the address 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj, which the payment also pays. To pay it in several outputs, each a coin of its own, add --repeat-address."
 
     it "takes the change and a payment with --repeat-address" $
-      checkChangeApart btc True [(externalAddr 0, 20000 :: Natural)] (Just (externalAddr 0))
+      checkChangeApart True [(externalAddr 0, 20000 :: Natural)] (Just (externalAddr 0))
         `shouldBe` Right ()
 
     it "is not refused for change that goes to another address than those the payment pays" $
-      checkChangeApart btc False [(otherAddr 0, 20000 :: Natural)] (Just (internalAddr 0))
+      checkChangeApart False [(otherAddr 0, 20000 :: Natural)] (Just (internalAddr 0))
         `shouldBe` Right ()
 
     it "is not refused for a payment without change" $
-      checkChangeApart btc False [(externalAddr 0, 20000 :: Natural)] Nothing
+      checkChangeApart False [(externalAddr 0, 20000 :: Natural)] Nothing
         `shouldBe` Right ()

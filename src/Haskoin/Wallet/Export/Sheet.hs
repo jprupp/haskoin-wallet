@@ -1,7 +1,11 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TupleSections #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | A listing as a sheet of a spreadsheet. A sheet is a row of headings,
 -- then a row for each element. --csv writes the sheet of a listing to a
@@ -163,15 +167,16 @@ import qualified Data.Text as Text
 import Data.Time (LocalTime, UTCTime, getTimeZone, utc, utcToLocalTime)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.Cli.Response (Group (..), Response (..))
+import Haskoin.Wallet.Cli.Response (Group (..), GroupOf (..), Response (..))
 import Haskoin.Wallet.Contacts (Contact (..), inFours)
 import Haskoin.Wallet.Database (DBAddress (..))
 import Haskoin.Wallet.Database.Account (AccountKeys (..), CoinTotals (..), NetworkView (..), PortfolioView (..))
 import Haskoin.Wallet.Database.Address (AddressFunds (..), CoinBalance (..), addrPoolPath, coinBalanceNotSpendableYet, isIntPath)
 import Haskoin.Wallet.Database.Coin (JsonCoin (..), LockWords (..), coinStateText, coinText)
-import Haskoin.Wallet.Database.Portfolio (Place (..), PortfolioRef (..), portfolioName, walletName)
+import Haskoin.Wallet.Database.Portfolio (Place (..), Placed (..), PortfolioRef (..), placedAt, portfolioName, walletName)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), kindName, poolPathText)
+import Haskoin.Wallet.Network (AnyNetwork, HwNetwork, On (..))
 import Haskoin.Wallet.ShortId (shortCoinText, shortHashText)
 import Haskoin.Wallet.Tags (ShownTag, shownTagsText)
 import Haskoin.Wallet.Tx.Addresses (HeldAddress (..), TxAddress (..), eachOutput, paidTo, spentFrom)
@@ -232,6 +237,16 @@ sheetOf columns elements =
       sheetRows = [[cell element | Column _ cell <- columns] | element <- elements]
     }
 
+-- | The sheet of elements that may be of several networks, a row for each,
+-- under the columns of its network. The headings name no network, so those
+-- of one network are those of all.
+sheetOn :: (forall n. (HwNetwork n) => [Column (f n)]) -> [On f] -> Sheet
+sheetOn columns elements =
+  Sheet
+    { sheetHeadings = sheetHeadings (sheetOf (columns @'Btc) []),
+      sheetRows = [cells | On _ element <- elements, cells <- sheetRows (sheetOf columns [element])]
+    }
+
 -- | The columns of the elements that hold what the columns given read:
 -- columns shared by two listings whose elements differ
 through :: (element -> part) -> [Column part] -> [Column element]
@@ -253,9 +268,9 @@ listingSheet zoneAt = \case
   ResponsePortfolios portfolios -> Just (sheetOf (portfolioColumns zoneAt) (concatMap portfolioRows portfolios))
   ResponseAddresses groups -> Just (sheetOf (addressColumns zoneAt) (concatMap inPlace groups))
   ResponseBalances groups -> Just (sheetOf (balanceColumns zoneAt) (concatMap (inPlace . fst) groups))
-  ResponseCoins groups -> Just (sheetOf (coinColumns zoneAt) (concatMap inPlace groups))
-  ResponseTxs groups -> Just (sheetOf (txColumns zoneAt) (concatMap inPlace groups))
-  ResponsePendingTxs _ held -> Just (sheetOf (pendingColumns zoneAt) held)
+  ResponseCoins groups -> Just (sheetOn (coinColumns zoneAt) (concatMap placedRows groups))
+  ResponseTxs groups -> Just (sheetOn (txColumns zoneAt) (concatMap placedRows groups))
+  ResponsePendingTxs _ held -> Just (sheetOn (pendingColumns zoneAt) held)
   ResponseContacts groups -> Just (sheetOf (contactColumns zoneAt) [(net, contact) | (net, contacts) <- groups, (contact, _) <- contacts])
   _ -> Nothing
 
@@ -266,14 +281,28 @@ listingSheet zoneAt = \case
 -- read in for its local columns.
 txAddressSheet :: ZoneAt -> Response -> Maybe Sheet
 txAddressSheet zoneAt = \case
-  ResponseTxs groups -> Just (sheetOf (txAddressRowColumns zoneAt) (concatMap (txAddressRows . fmap listedTxInfo) (concatMap inPlace groups)))
-  ResponsePendingTxs _ held -> Just (sheetOf (pendingAddressRowColumns zoneAt) (concatMap txAddressRows held))
+  ResponseTxs groups -> Just (sheetOn (txAddressRowColumns zoneAt) [On net row | On net listed <- concatMap placedRows groups, row <- txAddressRows (placedInfo listed)])
+  ResponsePendingTxs _ held -> Just (sheetOn (pendingAddressRowColumns zoneAt) [On net row | On net placed <- held, row <- txAddressRows placed])
   _ -> Nothing
 
 -- | The rows of a group of an answer, each with the portfolio and the
 -- network of the group
 inPlace :: Group row -> [(Place, row)]
 inPlace g = (groupPlace g,) <$> groupRows g
+
+-- | The rows of a group whose rows are values of its network, each with
+-- its portfolio
+placedRows :: On (GroupOf f) -> [On (Placed f)]
+placedRows (On net (GroupOf g)) = On net . Placed (placePortfolio (groupPlace g)) <$> groupRows g
+
+-- | The portfolio and the network of a row, which its type names
+placeOfRow :: forall f n. (HwNetwork n) => Placed f n -> Place
+placeOfRow placed = placedAt (On (network @n) placed)
+
+-- | A transaction of txs without the balance after it, as the columns that
+-- txs and pendingtxs share read it
+placedInfo :: Placed ListedTx n -> Placed TxInfo n
+placedInfo (Placed ref listed) = Placed ref (listedTxInfo listed)
 
 -- | A sheet of an answer, its local times on the clock of this computer.
 -- The function given makes the sheet with the zones it is given.
@@ -339,8 +368,8 @@ pathCell :: PoolPath -> Cell
 pathCell = TextCell . poolPathText
 
 -- | An address in full in a cell, as the network writes it
-addressCell :: Network -> Address -> Cell
-addressCell net addr = maybe EmptyCell TextCell (addrToText net addr)
+addressCell :: (HwNetwork n) => Address n -> Cell
+addressCell = TextCell . addrToText
 
 -- | A hash in a cell, in hexadecimal, as the commands take it
 hashCell :: TxHash -> Cell
@@ -573,11 +602,11 @@ balanceColumns zoneAt =
 -- The txid is in the name of the coin already. It has columns of its own
 -- so that a coin is matched with its row in the sheet of the
 -- transactions. That sheet names each transaction by its txid.
-coinColumns :: ZoneAt -> [Column (Place, JsonCoin)]
+coinColumns :: (HwNetwork n) => ZoneAt -> [Column (Placed JsonCoin n)]
 coinColumns zoneAt =
-  through fst placeColumns
+  through placeOfRow placeColumns
     <> through
-      snd
+      placedValue
       ( [ typeColumn (maybe [] (pure . pathKind) . jsonCoinPath),
           Column "Coin" (TextCell . cs . coinText . jsonCoinOutpoint),
           Column "Short coin" (TextCell . cs . shortCoinText . jsonCoinOutpoint),
@@ -594,18 +623,15 @@ coinColumns zoneAt =
                -- the pending transactions, where the hash finds its row.
                Column "Locked by" (maybe EmptyCell hashCell . jsonCoinLockedBy),
                Column "Confirmations" (countCell . jsonCoinConfirmations),
-               Column "Block" (blockCell . jsonCoinBlock)
+               Column "Block" (blockCell . jsonCoinBlock),
+               Column "Address" (addressCell . jsonCoinAddress),
+               Column "Path" (maybe EmptyCell pathCell . jsonCoinPath),
+               chainColumn jsonCoinChange,
+               Column "Address label" (textCell . jsonCoinAddressLabel),
+               Column "Address tags" (tagsCell . jsonCoinAddressTags),
+               Column "Transaction label" (textCell . jsonCoinTxLabel)
              ]
       )
-    <> [Column "Address" (\(place, coin) -> addressCell (placeNetwork place) (jsonCoinAddress coin))]
-    <> through
-      snd
-      [ Column "Path" (maybe EmptyCell pathCell . jsonCoinPath),
-        chainColumn jsonCoinChange,
-        Column "Address label" (textCell . jsonCoinAddressLabel),
-        Column "Address tags" (tagsCell . jsonCoinAddressTags),
-        Column "Transaction label" (textCell . jsonCoinTxLabel)
-      ]
 
 {- Transactions -}
 
@@ -621,18 +647,18 @@ coinColumns zoneAt =
 -- short id, its time, its direction, what it adds or takes, its fee, the
 -- balance, where it stands, what replaced it, its label, its addresses
 -- and its lock time.
-txColumns :: ZoneAt -> [Column (Place, ListedTx)]
+txColumns :: forall n. (HwNetwork n) => ZoneAt -> [Column (Placed ListedTx n)]
 txColumns zoneAt =
-  through held (txAccountColumns <> txidColumns)
-    <> timeColumns zoneAt "Time" (txTime . listedTxInfo . snd)
-    <> through held amountColumns
-    <> [Column "Balance (sats)" (maybe EmptyCell SatoshiCell . listedTxBalance . snd)]
+  through placedInfo (txAccountColumns <> txidColumns)
+    <> timeColumns zoneAt "Time" (txTime . listedTxInfo . placedValue)
+    <> through placedInfo amountColumns
+    <> [Column "Balance (sats)" (maybe EmptyCell SatoshiCell . listedTxBalance . placedValue)]
     <> through
-      held
+      placedInfo
       ( [ statusColumn,
-          Column "Confirmations" $ onChain (countCell . chainConfirmations),
-          Column "Block" $ onChain (blockCell . chainBlock),
-          Column "Replaced by" $ onChain (hashesCell . chainReplacedBy),
+          Column "Confirmations" $ ofChain (countCell . chainConfirmations),
+          Column "Block" $ ofChain (blockCell . chainBlock),
+          Column "Replaced by" $ ofChain (hashesCell . chainReplacedBy),
           txLabelColumn,
           txTagsColumn
         ]
@@ -640,10 +666,10 @@ txColumns zoneAt =
           <> [lockTimeColumn]
       )
   where
-    held = fmap listedTxInfo
     -- A cell of what the chain says of a transaction. txs lists no
     -- transaction in preparation, whose cell would be empty.
-    onChain cell (_, info) = case txInfoStatus info of
+    ofChain :: (ChainStatus -> Cell) -> Placed TxInfo n -> Cell
+    ofChain cell (Placed _ info) = case txInfoStatus info of
       OnChain status -> cell status
       Pending _ -> EmptyCell
 
@@ -654,13 +680,13 @@ txColumns zoneAt =
 -- addresses, its lock time, and when the wallet started holding it. The
 -- nosigHash comes first. It names the transaction before and after it is
 -- signed, and the txid is empty until then.
-pendingColumns :: ZoneAt -> [Column (Place, TxInfo)]
+pendingColumns :: (HwNetwork n) => ZoneAt -> [Column (Placed TxInfo n)]
 pendingColumns zoneAt =
   txAccountColumns
     <> nosigHashColumns
     <> txidColumns
     <> amountColumns
-    <> [ Column "Change in fee (sats)" $ \(_, info) -> maybe EmptyCell satoshiCell (summaryChangeInFee (txInfoSummary info)),
+    <> [ Column "Change in fee (sats)" $ \(Placed _ info) -> maybe EmptyCell satoshiCell (summaryChangeInFee (txInfoSummary info)),
          statusColumn,
          Column "Replaces" $ inPreparation (hashesCell . pendingReplaces),
          txLabelColumn,
@@ -668,18 +694,18 @@ pendingColumns zoneAt =
        ]
     <> mainAddressColumns
     <> [lockTimeColumn]
-    <> timeColumns zoneAt "Created" (txTime . snd)
+    <> timeColumns zoneAt "Created" (txTime . placedValue)
 
 -- | A cell of what the wallet keeps of a transaction in preparation.
 -- pendingtxs lists no other, whose cell would be empty.
-inPreparation :: (PendingStatus -> Cell) -> (Place, TxInfo) -> Cell
-inPreparation cell (_, info) = case txInfoStatus info of
+inPreparation :: (PendingStatus -> Cell) -> Placed TxInfo n -> Cell
+inPreparation cell (Placed _ info) = case txInfoStatus info of
   Pending status -> cell status
   OnChain _ -> EmptyCell
 
 -- | The columns of the nosigHash of a transaction in preparation, in
 -- full then by its short id
-nosigHashColumns :: [Column (Place, TxInfo)]
+nosigHashColumns :: [Column (Placed TxInfo n)]
 nosigHashColumns =
   [ Column "Nosighash" $ inPreparation (hashCell . pendingNosigHash),
     Column "Short nosighash" $ inPreparation (shortHashCell . pendingNosigHash)
@@ -688,26 +714,26 @@ nosigHashColumns =
 -- | The first four columns of a sheet of transactions. They give where
 -- the transaction is, and the types of the accounts of the portfolio it
 -- involves, those it spends from and those it pays.
-txAccountColumns :: [Column (Place, TxInfo)]
-txAccountColumns = through fst placeColumns <> [typeColumn (summaryKinds . txInfoSummary . snd)]
+txAccountColumns :: (HwNetwork n) => [Column (Placed TxInfo n)]
+txAccountColumns = through placeOfRow placeColumns <> [typeColumn (summaryKinds . txInfoSummary . placedValue)]
 
 -- | The columns of the txid of a transaction, in full then by its short
 -- id, both empty for one in preparation not signed yet
-txidColumns :: [Column (Place, TxInfo)]
+txidColumns :: [Column (Placed TxInfo n)]
 txidColumns =
-  [ Column "Txid" $ \(_, info) -> maybe EmptyCell hashCell (txInfoHash info),
-    Column "Short txid" $ \(_, info) -> maybe EmptyCell shortHashCell (txInfoHash info)
+  [ Column "Txid" $ \(Placed _ info) -> maybe EmptyCell hashCell (txInfoHash info),
+    Column "Short txid" $ \(Placed _ info) -> maybe EmptyCell shortHashCell (txInfoHash info)
   ]
 
 -- | The columns of what a transaction adds to the portfolio or takes
 -- from it. They give its direction, its amount, fee included, its fee,
 -- its fee rate and its size. The rate is counted on that size. The fee
 -- of a payment received is the fee its payer paid.
-amountColumns :: [Column (Place, TxInfo)]
+amountColumns :: [Column (Placed TxInfo n)]
 amountColumns =
   directionColumn
     : through
-      (txInfoSummary . snd)
+      (txInfoSummary . placedValue)
       [ Column "Amount (sats)" (SatoshiCell . summaryAmount),
         Column "Fee (sats)" (satoshiCell . summaryFee),
         Column "Fee rate (sat/vB)" (RateCell . summaryFeeRate),
@@ -716,12 +742,12 @@ amountColumns =
 
 -- | The column of the direction of a transaction: Incoming, Outgoing or
 -- Internal, as the screen names its type
-directionColumn :: Column (Place, TxInfo)
-directionColumn = Column "Direction" $ \(_, info) -> TextCell (cs (typeWord (summaryType (txInfoSummary info))))
+directionColumn :: Column (Placed TxInfo n)
+directionColumn = Column "Direction" $ \(Placed _ info) -> TextCell (cs (typeWord (summaryType (txInfoSummary info))))
 
 -- | The column of where a transaction stands ('statusText')
-statusColumn :: Column (Place, TxInfo)
-statusColumn = Column "Status" $ \(_, info) -> TextCell (statusText (txInfoStatus info))
+statusColumn :: Column (Placed TxInfo n)
+statusColumn = Column "Status" $ \(Placed _ info) -> TextCell (statusText (txInfoStatus info))
 
 -- | Where a transaction stands, in words. One on the chain is confirmed,
 -- unconfirmed, or dead. A dead one was replaced or dropped, and never
@@ -736,20 +762,20 @@ statusText = \case
   Pending status -> cs (pendingStatusText status)
 
 -- | The column of the label of a transaction
-txLabelColumn :: Column (Place, TxInfo)
-txLabelColumn = Column "Transaction label" $ \(_, info) -> textCell (txInfoLabel info)
+txLabelColumn :: Column (Placed TxInfo n)
+txLabelColumn = Column "Transaction label" $ \(Placed _ info) -> textCell (txInfoLabel info)
 
 -- | The column of the tags of a transaction, right after its label
-txTagsColumn :: Column (Place, TxInfo)
-txTagsColumn = Column "Transaction tags" $ \(_, info) -> tagsCell (txOwnTags (txInfoTags info))
+txTagsColumn :: Column (Placed TxInfo n)
+txTagsColumn = Column "Transaction tags" $ \(Placed _ info) -> tagsCell (txOwnTags (txInfoTags info))
 
 -- | The column of the lock time of a transaction, as the transaction
 -- holds it. It is the block the transaction waits for, or a Unix time
 -- from 500,000,000 up. The cell is empty for a transaction that has
 -- none. The lock time says the least of a transaction, so it comes after
 -- its addresses.
-lockTimeColumn :: Column (Place, TxInfo)
-lockTimeColumn = Column "Lock time" $ \(_, info) -> case summaryLockTime (txInfoSummary info) of
+lockTimeColumn :: Column (Placed TxInfo n)
+lockTimeColumn = Column "Lock time" $ \(Placed _ info) -> case summaryLockTime (txInfoSummary info) of
   0 -> EmptyCell
   lockTime -> countCell lockTime
 
@@ -758,13 +784,13 @@ lockTimeColumn = Column "Lock time" $ \(_, info) -> case summaryLockTime (txInfo
 -- | The addresses of a transaction, by what it does with them, as its
 -- verbose view lists them under From, To and Change. In each list the
 -- address of the largest value comes first.
-data TxAddresses = TxAddresses
+data TxAddresses n = TxAddresses
   { -- | The addresses it spends from
-    spentAddresses :: ![TxAddress],
+    spentAddresses :: ![TxAddress n],
     -- | The addresses it pays
-    paidAddresses :: ![TxAddress],
+    paidAddresses :: ![TxAddress n],
     -- | The addresses it sends its change to
-    changeAddresses :: ![TxAddress]
+    changeAddresses :: ![TxAddress n]
   }
 
 -- | The addresses of a transaction ('spentFrom', 'paidTo'), under each
@@ -786,7 +812,7 @@ data TxAddresses = TxAddresses
 -- transaction between the addresses of the portfolio has its change by
 -- the same rule. A payment the portfolio receives has no change here,
 -- since the change of the payer is nothing to the portfolio.
-txAddresses :: TxInfo -> TxAddresses
+txAddresses :: TxInfo n -> TxAddresses n
 txAddresses info = TxAddresses (ranked (spentFrom info)) (ranked to) (ranked change)
   where
     (to, change) = paidTo info
@@ -799,17 +825,17 @@ txAddresses info = TxAddresses (ranked (spentFrom info)) (ranked to) (ranked cha
 -- its change, and the count of the addresses those leave out. A contact
 -- comes before the others under its role ('txAddresses'). The sheet
 -- of the addresses has a row for each of them all ('txAddressSheet').
-mainAddressColumns :: [Column (Place, TxInfo)]
+mainAddressColumns :: (HwNetwork n) => [Column (Placed TxInfo n)]
 mainAddressColumns =
   mainAddressOf "From" True spentAddresses
     <> mainAddressOf "To" True paidAddresses
     -- A change address has no label, and is no contact. It may have tags.
     <> mainAddressOf "Change" False changeAddresses
-    <> [Column "Other addresses" $ \(_, info) -> countCell (unnamedAddresses (txAddresses info))]
+    <> [Column "Other addresses" $ \(Placed _ info) -> countCell (unnamedAddresses (txAddresses info))]
 
 -- | How many addresses of a transaction its row does not name: all of
 -- each role but the first
-unnamedAddresses :: TxAddresses -> Int
+unnamedAddresses :: TxAddresses n -> Int
 unnamedAddresses addresses = sum [length (drop 1 (role addresses)) | role <- [spentAddresses, paidAddresses, changeAddresses]]
 
 -- | The columns of the first address of a role, under the name given,
@@ -831,19 +857,21 @@ unnamedAddresses addresses = sum [length (drop 1 (role addresses)) | role <- [sp
 -- the sheet of the addresses ('contactNameColumns'). In the columns of
 -- the label and the tags of an address of the portfolio, a contact would
 -- read as an address of the wallet.
-mainAddressOf :: Text -> Bool -> (TxAddresses -> [TxAddress]) -> [Column (Place, TxInfo)]
+mainAddressOf :: forall n. (HwNetwork n) => Text -> Bool -> (TxAddresses n -> [TxAddress n]) -> [Column (Placed TxInfo n)]
 mainAddressOf name labelled role =
-  [ Column (name <> " address") $ \(place, info) -> maybe EmptyCell (addressCell (placeNetwork place) . txAddress) (mainOf info),
-    Column (name <> " path") $ \(_, info) -> maybe EmptyCell (pathCell . heldPath) (ownOf info)
+  [ Column (name <> " address") $ \(Placed _ info) -> maybe EmptyCell (addressCell . txAddress) (mainOf info),
+    Column (name <> " path") $ \(Placed _ info) -> maybe EmptyCell (pathCell . heldPath) (ownOf info)
   ]
-    <> [Column (name <> " label") $ \(_, info) -> maybe EmptyCell (textCell . heldLabel) (ownOf info) | labelled]
-    <> [Column (name <> " tags") $ \(_, info) -> maybe EmptyCell (tagsCell . txAddressShownTags) (mainOf info)]
-    <> (if labelled then ofRole (throughMaybe (txAddressContact <=< mainOf . snd) contactNameColumns) else [])
-    <> [Column (name <> " value (sats)") $ \(_, info) -> maybe EmptyCell satoshiCell (txAddressValue =<< mainOf info)]
+    <> [Column (name <> " label") $ \(Placed _ info) -> maybe EmptyCell (textCell . heldLabel) (ownOf info) | labelled]
+    <> [Column (name <> " tags") $ \(Placed _ info) -> maybe EmptyCell (tagsCell . txAddressShownTags) (mainOf info)]
+    <> (if labelled then ofRole (throughMaybe (txAddressContact <=< mainOf . placedValue) contactNameColumns) else [])
+    <> [Column (name <> " value (sats)") $ \(Placed _ info) -> maybe EmptyCell satoshiCell (txAddressValue =<< mainOf info)]
   where
+    mainOf :: TxInfo n -> Maybe (TxAddress n)
     mainOf = listToMaybe . role . txAddresses
     -- Where the address is, when it is of the portfolio of the
     -- transaction
+    ownOf :: TxInfo n -> Maybe HeldAddress
     ownOf info = mfilter (isNothing . heldIn) (txAddressHeld =<< mainOf info)
     -- Columns of the role, by the name of the role: Contact label is
     -- From contact label in the columns of From
@@ -853,13 +881,13 @@ mainAddressOf name labelled role =
 
 -- | An address of a transaction, as a row of the sheet of the addresses
 -- of transactions
-data TxAddressRow = TxAddressRow
-  { -- | The portfolio and the network of the transaction
-    rowPlace :: !Place,
-    rowTx :: !TxInfo,
+data TxAddressRow n = TxAddressRow
+  { -- | The transaction, with its portfolio, as the columns of a
+    -- transaction read it
+    rowTx :: !(Placed TxInfo n),
     -- | What the transaction does with the address: from, to or change
     rowRole :: !Text,
-    rowAddress :: !TxAddress
+    rowAddress :: !(TxAddress n)
   }
 
 -- | The rows of a transaction in the sheet of the addresses: one for each
@@ -870,9 +898,9 @@ data TxAddressRow = TxAddressRow
 -- row for each output, one after the other, with what that output pays
 -- ('eachOutput'), as the verbose view has a line for each. An input or an
 -- output that has no address, such as a note in the chain, has no row.
-txAddressRows :: (Place, TxInfo) -> [TxAddressRow]
-txAddressRows (place, info) =
-  [ TxAddressRow place info role address
+txAddressRows :: Placed TxInfo n -> [TxAddressRow n]
+txAddressRows placed =
+  [ TxAddressRow placed role address
   | (role, addresses) <-
       [ ("from", spentAddresses found),
         ("to", concatMap (eachOutput info) (paidAddresses found)),
@@ -881,15 +909,11 @@ txAddressRows (place, info) =
     address <- addresses
   ]
   where
+    info = placedValue placed
     found = txAddresses info
 
--- | The transaction of a row, with where it is, as the columns of a
--- transaction read it
-rowTxInPlace :: TxAddressRow -> (Place, TxInfo)
-rowTxInPlace row = (rowPlace row, rowTx row)
-
 -- | Where the address of a row is in the wallet, when the wallet holds it
-rowHeld :: TxAddressRow -> Maybe HeldAddress
+rowHeld :: TxAddressRow n -> Maybe HeldAddress
 rowHeld = txAddressHeld . rowAddress
 
 -- | The first four columns of a sheet of the addresses of transactions.
@@ -897,8 +921,8 @@ rowHeld = txAddressHeld . rowAddress
 -- account that holds the address, as in the sheet of the addresses. It
 -- goes with the path of the row. It is empty for an address of another
 -- wallet.
-txAddressAccountColumns :: [Column TxAddressRow]
-txAddressAccountColumns = through rowPlace placeColumns <> [typeColumn (maybe [] (pure . pathKind . heldPath) . rowHeld)]
+txAddressAccountColumns :: (HwNetwork n) => [Column (TxAddressRow n)]
+txAddressAccountColumns = through (placeOfRow . rowTx) placeColumns <> [typeColumn (maybe [] (pure . pathKind . heldPath) . rowHeld)]
 
 -- | The columns of the address of a row: what the transaction does with
 -- it, its value there, the address in full, then its path, its chain,
@@ -922,11 +946,11 @@ txAddressAccountColumns = through rowPlace placeColumns <> [typeColumn (maybe []
 -- to or from a contact, or the contacts of a tag, without looking each
 -- address up in the sheet of the address book. They are empty for an
 -- address of the wallet, which the address book never names.
-txAddressOwnColumns :: [Column TxAddressRow]
+txAddressOwnColumns :: (HwNetwork n) => [Column (TxAddressRow n)]
 txAddressOwnColumns =
   [ Column "Role" (TextCell . rowRole),
     Column "Value (sats)" (maybe EmptyCell satoshiCell . txAddressValue . rowAddress),
-    Column "Address" (\row -> addressCell (placeNetwork (rowPlace row)) (txAddress (rowAddress row))),
+    Column "Address" (addressCell . txAddress . rowAddress),
     Column "Path" (maybe EmptyCell (pathCell . heldPath) . rowHeld),
     Column "Chain" (maybe EmptyCell (TextCell . chainWord . isIntPath . pathInAccount . heldPath) . rowHeld),
     Column "Address label" (maybe EmptyCell (textCell . heldLabel) . rowHeld),
@@ -938,7 +962,7 @@ txAddressOwnColumns =
   where
     -- The portfolio that holds the address: another one when the address
     -- says so, or else the portfolio of the transaction
-    holder row = fromMaybe (placePortfolio (rowPlace row)) . heldIn <$> rowHeld row
+    holder row = fromMaybe (placedPortfolio (rowTx row)) . heldIn <$> rowHeld row
 
 -- | The columns of the addresses of the transactions of txs. Each row
 -- starts as the row of its transaction does, so that the two are
@@ -950,27 +974,27 @@ txAddressOwnColumns =
 -- transaction. A spreadsheet joins two sheets poorly, and its user
 -- filters these rows by date, or leaves the dead transactions out,
 -- without looking anything up.
-txAddressRowColumns :: ZoneAt -> [Column TxAddressRow]
+txAddressRowColumns :: (HwNetwork n) => ZoneAt -> [Column (TxAddressRow n)]
 txAddressRowColumns zoneAt =
   txAddressAccountColumns
-    <> through rowTxInPlace txidColumns
-    <> timeColumns zoneAt "Time" (txTime . rowTx)
-    <> through rowTxInPlace [directionColumn, statusColumn]
+    <> through rowTx txidColumns
+    <> timeColumns zoneAt "Time" (txTime . placedValue . rowTx)
+    <> through rowTx [directionColumn, statusColumn]
     <> txAddressOwnColumns
-    <> through rowTxInPlace [txLabelColumn, txTagsColumn]
+    <> through rowTx [txLabelColumn, txTagsColumn]
 
 -- | The columns of the addresses of the pending transactions: those of
 -- 'txAddressRowColumns' that apply, in the same order. The nosigHash
 -- comes before the txid, as in the sheet of the pending transactions. A
 -- pending transaction has no time on the chain, and when the wallet
 -- started holding it comes last.
-pendingAddressRowColumns :: ZoneAt -> [Column TxAddressRow]
+pendingAddressRowColumns :: (HwNetwork n) => ZoneAt -> [Column (TxAddressRow n)]
 pendingAddressRowColumns zoneAt =
   txAddressAccountColumns
-    <> through rowTxInPlace (nosigHashColumns <> txidColumns <> [directionColumn, statusColumn])
+    <> through rowTx (nosigHashColumns <> txidColumns <> [directionColumn, statusColumn])
     <> txAddressOwnColumns
-    <> through rowTxInPlace [txLabelColumn, txTagsColumn]
-    <> timeColumns zoneAt "Created" (txTime . rowTx)
+    <> through rowTx [txLabelColumn, txTagsColumn]
+    <> timeColumns zoneAt "Created" (txTime . placedValue . rowTx)
 
 {- The address book -}
 
@@ -988,7 +1012,7 @@ pendingAddressRowColumns zoneAt =
 --
 -- The label and the tags are under Contact label and Contact tags
 -- ('contactNameColumns').
-contactColumns :: ZoneAt -> [Column (Network, Contact)]
+contactColumns :: ZoneAt -> [Column (AnyNetwork, Contact)]
 contactColumns zoneAt =
   [ Column "Network" (\(net, _) -> TextCell (cs net.name)),
     Column "Address" (TextCell . contactAddress . snd),

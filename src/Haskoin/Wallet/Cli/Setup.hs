@@ -103,7 +103,6 @@ import Data.Default (def)
 import Data.Maybe (fromMaybe, maybeToList)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Haskoin (Network)
 import Haskoin.Wallet.Cli.Layout (flow, sentence, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (hwLine, metavarWord, optionWord)
 import Haskoin.Wallet.Cli.PrettyPrinter.Config (keyRowsDoc)
@@ -116,6 +115,7 @@ import Haskoin.Wallet.Config
 import Haskoin.Wallet.Config.TomlEdit (tomlValue)
 import Haskoin.Wallet.Indexer.Address (runsIndexer)
 import Haskoin.Wallet.Keys (AccountKind, kindName)
+import Haskoin.Wallet.Network (AnyNetwork)
 import Prettyprinter
 import System.Environment (getArgs)
 import System.IO (stdout)
@@ -212,7 +212,7 @@ introDoc =
 -- | What the user chose in the setup
 data Choices = Choices
   { -- | The default network, one of those shown
-    chosenNetwork :: !Network,
+    chosenNetwork :: !AnyNetwork,
     -- | The default type of address
     chosenType :: !AccountKind,
     -- | Whether hw keeps a journal for ledger
@@ -220,7 +220,7 @@ data Choices = Choices
     -- | The key of each network the user chose to show, in the order of
     -- the networks of a portfolio: the address of its server, the indexer
     -- of hw, or offline for a network the user gave no server
-    chosenHosts :: ![(Network, NetworkHost)]
+    chosenHosts :: ![(AnyNetwork, NetworkHost)]
   }
   deriving (Eq, Show)
 
@@ -304,7 +304,7 @@ journalNote journal =
 -- network, and hw asks no server about it until it has one. The address
 -- is for the user to fill in: URL stands for it. A user who gave each
 -- network a server, as most do with Enter, has no such step.
-nextSteps :: [Network] -> [Network] -> [(String, Doc Style)]
+nextSteps :: [AnyNetwork] -> [AnyNetwork] -> [(String, Doc Style)]
 nextSteps withIndexer withoutServer =
   [ ("Next, create a wallet, with a new mnemonic to write down", hwLine "newportfolio" []),
     ("Or create the wallet of a mnemonic you have already", hwLine "newportfolio" [optionWord "--existing"])

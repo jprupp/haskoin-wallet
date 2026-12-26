@@ -1,6 +1,8 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE QuasiQuotes #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | The transaction summaries: what a transaction of the store means to a
 -- portfolio on its network, a pool, how hw writes a transaction as JSON,
@@ -15,17 +17,14 @@ import Conduit (liftIO)
 import Control.Monad (forM, forM_, void)
 import Control.Monad.Except (ExceptT)
 import Control.Monad.Trans (lift)
-import Data.Aeson (Object, Value (Array, Null, Object), eitherDecode, encode, object, toJSON, (.=))
-import qualified Data.Aeson.KeyMap as KeyMap
-import Data.Aeson.Types (parseEither)
 import qualified Data.ByteString as BS
-import Data.Default (def)
+import Data.Bytewise.Json (Object, Value (Array, Null, Object), decode, eitherDecode, encode, object, parseEither, parseJSON, toJSON, (.=))
+import qualified Data.Bytewise.Json.KeyMap as KeyMap
 import Data.Foldable (toList)
 import Data.List (sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (listToMaybe)
-import qualified Data.Serialize as S
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import Data.Time (UTCTime (..), fromGregorian)
@@ -33,7 +32,7 @@ import Data.Word (Word64)
 import qualified Database.Persist as P
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), MarshalJsonBox (..), testIdentity)
+import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), defaultIdentityTests, testIdentity)
 import Haskoin.Wallet.Arbitrary (arbitraryMyInputs, arbitraryMyOutputs, arbitraryTxInfo, arbitraryTxSummary, arbitraryTxType)
 import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database
@@ -46,6 +45,7 @@ import Haskoin.Wallet.Database.Tag (tagTx)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Database.TxLabel (setTxLabel)
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), legacyPath)
+import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.Tags (ShownTag (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
@@ -70,9 +70,8 @@ spec = do
   -- A transaction, its summary and the parts of the summary read back as
   -- they were written
   testIdentity
-    def
-      { jsonTests = [JsonBox arbitraryTxType, JsonBox arbitraryMyOutputs, JsonBox arbitraryMyInputs],
-        marshalJsonTests = [MarshalJsonBox ((,) btc <$> arbitraryTxSummary btc), MarshalJsonBox ((,) btc <$> arbitraryTxInfo btc)]
+    defaultIdentityTests
+      { jsonTests = [JsonBox arbitraryTxType, JsonBox arbitraryMyOutputs, JsonBox arbitraryMyInputs, JsonBox (arbitraryTxSummary @'Btc), JsonBox (arbitraryTxInfo @'Btc)]
       }
 
 {- The story -}
@@ -80,48 +79,48 @@ spec = do
 -- | The addresses of the pool with their paths, as the sync hands them
 -- to the summary: the first receiving and the first change address of its
 -- bip44 account
-ourPaths :: Map Address PoolPath
+ourPaths :: Map (Address 'Btc) PoolPath
 ourPaths = Map.fromList [(externalAddr 0, legacyPath (Deriv :/ idx 0 :/ idx 0)), (internalAddr 0, legacyPath (Deriv :/ idx 1 :/ idx 0))]
 
 -- | The same addresses with the first receiving address of the bip84
 -- account of the pool
-bothTypesPaths :: Map Address PoolPath
+bothTypesPaths :: Map (Address 'Btc) PoolPath
 bothTypesPaths = Map.insert (segwitExternalAddr 0) (PoolPath Bip84 (Deriv :/ idx 0 :/ idx 0)) ourPaths
 
 -- | The payment: 50000 to the first receiving address, transaction 1
-paymentAt :: Store.BlockRef -> Store.Transaction
+paymentAt :: Store.BlockRef -> Store.Transaction 'Btc
 paymentAt ref = incomingTx (fakeTxHash 1) ref (externalAddr 0) 50000
 
 -- | The payment, at block 800000
-payment :: Store.Transaction
+payment :: Store.Transaction 'Btc
 payment = paymentAt (Store.BlockRef 800000 1)
 
 -- | The payment spent, transaction 2: 40000 to an outside address, 9000 of
 -- change to the first change address, 1000 of fee
-spendAt :: Store.BlockRef -> Store.Transaction
+spendAt :: Store.BlockRef -> Store.Transaction 'Btc
 spendAt ref = spendingStoreTx (fakeTxHash 2) ref (fakeTxHash 1, 0) (externalAddr 0) [(otherAddr 0, 40000), (internalAddr 0, 9000)]
 
 -- | The spending, at block 800001
-spend :: Store.Transaction
+spend :: Store.Transaction 'Btc
 spend = spendAt (Store.BlockRef 800001 1)
 
 -- | A payment between two portfolios of the wallet, transaction 2: the
 -- coin of the payment, of portfolio 0, pays 40000 to the first receiving
 -- address of portfolio 1, with 9000 of change to the first change address
 -- of portfolio 0 and 1000 of fee
-betweenPortfolios :: Store.Transaction
+betweenPortfolios :: Store.Transaction 'Btc
 betweenPortfolios = spendingStoreTx (fakeTxHash 2) (Store.BlockRef 800001 1) (fakeTxHash 1, 0) (externalAddr 0) [(account1Addr, 40000), (internalAddr 0, 9000)]
 
 -- | The replacement of the spending, transaction 3. It spends the coin of
 -- the payment too, and pays the same 40000 to the outside address, with
 -- 7000 of change to the first change address and 3000 of fee.
-replacementAt :: Store.BlockRef -> Store.Transaction
+replacementAt :: Store.BlockRef -> Store.Transaction 'Btc
 replacementAt ref =
   storeTx (fakeTxHash 3) ref [inputFrom (fakeTxHash 1, 0) (externalAddr 0) 50000] [outputTo (otherAddr 0) 40000, outputTo (internalAddr 0) 7000] 3000
 
 -- | A payment that spends the change of the spending, transaction 4:
 -- 8000 to an outside address, and 1000 of fee
-spendOfChange :: Store.Transaction
+spendOfChange :: Store.Transaction 'Btc
 spendOfChange = spendingStoreTx (fakeTxHash 4) (Store.MemRef 1700000300) (fakeTxHash 2, 1) (internalAddr 0) [(otherAddr 1, 8000)]
 
 -- What the payment and the spending mean to the portfolio are
@@ -130,38 +129,38 @@ spendOfChange = spendingStoreTx (fakeTxHash 4) (Store.MemRef 1700000300) (fakeTx
 {- Helpers -}
 
 -- | The summary of a transaction of the store, as the sync builds it
-summarized :: Store.Transaction -> TxSummary
-summarized = storeSummary btc ourPaths
+summarized :: Store.Transaction 'Btc -> TxSummary 'Btc
+summarized = storeSummary ourPaths
 
 -- | Store the summary of a transaction for the pool, as the sync does
-record :: Pool -> Store.Transaction -> ExceptT String (DB IO) Bool
+record :: Pool 'Btc -> Store.Transaction 'Btc -> ExceptT String (DB IO) Bool
 record pool tx = lift $ repsertSummary pool tx.txid tx.block (storeTime tx.timestamp) summary (rawToKeep tx.block summary (Store.transactionData tx))
   where
     summary = summarized tx
 
 -- | The id of each listed transaction, in the order of the listing: those
 -- after the transaction given, or from the top, up to the count
-listedIds :: Pool -> Maybe TxHash -> Maybe Natural -> ExceptT String (DB IO) [TxHash]
+listedIds :: (HwNetwork n) => Pool n -> Maybe TxHash -> Maybe Natural -> ExceptT String (DB IO) [TxHash]
 listedIds pool afterM countM = map (chainTxid . chainOf) <$> txsAfter pool afterM countM
 
 -- | The balance txs goes on from after a transaction: the balance before
 -- that transaction
-balanceBefore :: Pool -> TxHash -> ExceptT String (DB IO) Integer
+balanceBefore :: Pool 'Btc -> TxHash -> ExceptT String (DB IO) Integer
 balanceBefore pool tid = txsCursorBalance <$> txsCursorAt UsualOrder pool tid
 
 -- | The block and the confirmations of each listed transaction
-listedBlocks :: Pool -> ExceptT String (DB IO) [(Store.BlockRef, Natural)]
+listedBlocks :: Pool 'Btc -> ExceptT String (DB IO) [(Store.BlockRef, Natural)]
 listedBlocks pool = do
   infos <- txsAfter pool Nothing Nothing
   return [(chainBlock (chainOf info), chainConfirmations (chainOf info)) | info <- infos]
 
 -- | Whether each listed transaction is dead
-listedDead :: Pool -> ExceptT String (DB IO) [Bool]
+listedDead :: Pool 'Btc -> ExceptT String (DB IO) [Bool]
 listedDead pool = map (chainDead . chainOf) <$> txsAfter pool Nothing Nothing
 
 -- | The labels of the portfolio's inputs and of its outputs in each listed
 -- transaction
-listedLabels :: Pool -> ExceptT String (DB IO) [([Text], [Text])]
+listedLabels :: Pool 'Btc -> ExceptT String (DB IO) [([Text], [Text])]
 listedLabels pool = do
   infos <- txsAfter pool Nothing Nothing
   return
@@ -171,29 +170,29 @@ listedLabels pool = do
     ]
 
 -- | The balance after each listed transaction
-listedBalances :: Pool -> Maybe TxsCursor -> ExceptT String (DB IO) [Maybe Integer]
+listedBalances :: Pool 'Btc -> Maybe TxsCursor -> ExceptT String (DB IO) [Maybe Integer]
 listedBalances pool afterM = map (listedTxBalance . fst) <$> listedTxsAfter UsualOrder pool afterM Nothing
 
 -- | The id of each transaction as `txs --reverse` lists them: those after
 -- the transaction given, or from the oldest, up to the count
-reversedIds :: Pool -> Maybe TxHash -> Maybe Natural -> ExceptT String (DB IO) [TxHash]
+reversedIds :: Pool 'Btc -> Maybe TxHash -> Maybe Natural -> ExceptT String (DB IO) [TxHash]
 reversedIds pool afterM countM = do
   cursorM <- forM afterM $ txsCursorAt ReverseOrder pool
   map (chainTxid . chainOf . listedTxInfo . fst) <$> listedTxsAfter ReverseOrder pool cursorM countM
 
 -- | The balance after each transaction, as `txs --reverse` lists them:
 -- those after the cursor, or from the oldest
-reversedBalances :: Pool -> Maybe TxsCursor -> ExceptT String (DB IO) [Maybe Integer]
+reversedBalances :: Pool 'Btc -> Maybe TxsCursor -> ExceptT String (DB IO) [Maybe Integer]
 reversedBalances pool afterM = map (listedTxBalance . fst) <$> listedTxsAfter ReverseOrder pool afterM Nothing
 
 -- | Give the bip44 account of the pool these confirmed and unconfirmed
 -- balances, as a sync does
-holding :: Pool -> Word64 -> Word64 -> ExceptT String (DB IO) ()
+holding :: Pool 'Btc -> Word64 -> Word64 -> ExceptT String (DB IO) ()
 holding pool = holdingIn pool Bip44
 
 -- | Give the account of a type of the pool these confirmed and unconfirmed
 -- balances, as a sync does
-holdingIn :: Pool -> AccountKind -> Word64 -> Word64 -> ExceptT String (DB IO) ()
+holdingIn :: Pool 'Btc -> AccountKind -> Word64 -> Word64 -> ExceptT String (DB IO) ()
 holdingIn pool kind confirmed unconfirmed = do
   (accId, _) <- poolAccountOf pool kind
   lift $ P.update accId [DBAccountBalanceConfirmed P.=. confirmed, DBAccountBalanceUnconfirmed P.=. unconfirmed]
@@ -211,7 +210,7 @@ highestAb = typedTxid "ab000000fffffffffffffffffffffffffffffffffffffffffffffffff
 nextAb = typedTxid "ab00000100000000000000000000000000000000000000000000000000000000"
 
 -- | The row of a transaction of the pool
-storedRow :: Pool -> TxHash -> DB IO (Maybe DBTxInfo)
+storedRow :: Pool 'Btc -> TxHash -> DB IO (Maybe DBTxInfo)
 storedRow pool tid = P.get (txInfoKey pool tid)
 
 summarySpec :: Spec
@@ -233,25 +232,25 @@ summarySpec =
     -- the same portfolio, less the fee of 1000
     it "describes a payment from a bip44 address to a bip84 address of the same portfolio as internal, costing the fee" $ do
       let transfer = spendingStoreTx (fakeTxHash 3) (Store.BlockRef 800001 2) (fakeTxHash 1, 0) (externalAddr 0) [(segwitExternalAddr 0, 49000)]
-          summary = storeSummary btc bothTypesPaths transfer
+          summary = storeSummary bothTypesPaths transfer
       (summaryType summary, summaryAmount summary, summaryFee summary) `shouldBe` (TxInternal, -1000, 1000)
 
     it "gives each address of the portfolio in a transaction the type of its account" $ do
       let transfer = spendingStoreTx (fakeTxHash 3) (Store.BlockRef 800001 2) (fakeTxHash 1, 0) (externalAddr 0) [(segwitExternalAddr 0, 49000)]
-          summary = storeSummary btc bothTypesPaths transfer
+          summary = storeSummary bothTypesPaths transfer
       (myInputsPath <$> summaryMyInputs summary) `shouldBe` Map.fromList [(externalAddr 0, PoolPath Bip44 (Deriv :/ idx 0 :/ idx 0))]
       (myOutputsPath <$> summaryMyOutputs summary) `shouldBe` Map.fromList [(segwitExternalAddr 0, PoolPath Bip84 (Deriv :/ idx 0 :/ idx 0))]
 
     -- Portfolio 0 spends its coin of 50000: 40000 to the first receiving
     -- address of portfolio 1, 9000 of change, 1000 of fee
     it "describes a payment from portfolio 0 to portfolio 1 as outgoing in portfolio 0" $ do
-      let summary = storeSummary btc ourPaths betweenPortfolios
+      let summary = storeSummary ourPaths betweenPortfolios
       -- 40000 paid + 1000 of fee = 41000
       (summaryType summary, summaryAmount summary) `shouldBe` (TxOutgoing, -41000)
       summaryOtherOutputs summary `shouldBe` Map.fromList [(account1Addr, 40000)]
 
     it "describes the same payment as incoming in portfolio 1" $ do
-      let summary = storeSummary btc (Map.fromList [(account1Addr, legacyPath (Deriv :/ idx 0 :/ idx 0))]) betweenPortfolios
+      let summary = storeSummary (Map.fromList [(account1Addr, legacyPath (Deriv :/ idx 0 :/ idx 0))]) betweenPortfolios
       (summaryType summary, summaryAmount summary) `shouldBe` (TxIncoming, 40000)
       summaryOtherInputs summary `shouldBe` Map.fromList [(externalAddr 0, 50000)]
 
@@ -259,8 +258,8 @@ summarySpec =
       summaryKinds paymentSummary `shouldBe` [Bip44]
       summaryKinds spendSummary `shouldBe` [Bip44]
       let transfer = spendingStoreTx (fakeTxHash 3) (Store.BlockRef 800001 2) (fakeTxHash 1, 0) (externalAddr 0) [(segwitExternalAddr 0, 49000)]
-      summaryKinds (storeSummary btc bothTypesPaths transfer) `shouldBe` [Bip44, Bip84]
-      summaryKinds (storeSummary btc Map.empty payment) `shouldBe` []
+      summaryKinds (storeSummary bothTypesPaths transfer) `shouldBe` [Bip44, Bip84]
+      summaryKinds (storeSummary Map.empty payment) `shouldBe` []
 
     it "tells an incoming transaction from an outgoing one from an internal transfer by what the portfolio loses" $ do
       txType True 50000 1000 `shouldBe` TxIncoming
@@ -274,7 +273,7 @@ summarySpec =
     -- The coin of 50000 at /0/0 is spent whole as fee, beside an output
     -- of 0 that pays no address, as a wallet that gets rid of dust writes
     it "calls a transaction of the store that leaves a coin of the portfolio whole to the miners outgoing" $ do
-      let opReturn = Store.StoreOutput 0 (BS.pack [0x6a, 0x04, 0x74, 0x65, 0x73, 0x74]) Nothing Nothing
+      let opReturn = Store.StoreOutput (Satoshi 0) (BS.pack [0x6a, 0x04, 0x74, 0x65, 0x73, 0x74]) Nothing Nothing
           burnt = summarized $ storeTx (fakeTxHash 8) (Store.BlockRef 800001 1) [inputFrom (fakeTxHash 1, 0) (externalAddr 0) 50000] [opReturn] 50000
       (summaryType burnt, summaryAmount burnt) `shouldBe` (TxOutgoing, -50000)
 
@@ -331,8 +330,8 @@ summarySpec =
     it "sets apart the coinbase input and an output that pays no address" $ do
       -- A mined reward paid to the account, with the OP_RETURN output
       -- miners add. A coinbase transaction pays no fee.
-      let coinbase = Store.StoreCoinbase nullOutPoint 0xffffffff BS.empty []
-          opReturn = Store.StoreOutput 0 (BS.pack [0x6a, 0x04, 0x74, 0x65, 0x73, 0x74]) Nothing Nothing
+      let coinbase = Store.StoreCoinbase nullOutPoint (Sequence 0xffffffff) BS.empty []
+          opReturn = Store.StoreOutput (Satoshi 0) (BS.pack [0x6a, 0x04, 0x74, 0x65, 0x73, 0x74]) Nothing Nothing
           reward = storeTx (fakeTxHash 7) (Store.BlockRef 800002 0) [coinbase] [outputTo (externalAddr 0) 625000000, opReturn] 0
           summary = summarized reward
       (summaryType summary, summaryAmount summary, summaryFee summary, feeRateText summary) `shouldBe` (TxIncoming, 625000000, 0, "0")
@@ -347,46 +346,49 @@ summarySpec =
 
     it "carries the version of the transaction and the sequence of each input, in their order, as the store reports them" $ do
       let coin n = OutPoint (fakeTxHash 0xee) n
-          spending inputSeq n = Store.StoreInput (coin n) inputSeq BS.empty (addressScript (otherAddr 0)) 25500 [] (Just (otherAddr 0))
+          spending inputSeq n = Store.StoreInput (coin n) inputSeq BS.empty (addressScript (otherAddr 0)) (Satoshi 25500) [] (Just (otherAddr 0))
           inVersion2 (Store.Transaction b _ l i o d rbf t x s w f) = Store.Transaction b 2 l i o d rbf t x s w f
-          sent = inVersion2 (storeTx (fakeTxHash 1) (Store.BlockRef 800000 1) [spending 1000 0, spending 0xfffffffd 1] [outputTo (externalAddr 0) 50000] 1000)
+          sent = inVersion2 (storeTx (fakeTxHash 1) (Store.BlockRef 800000 1) [spending (Sequence 1000) 0, spending (Sequence 0xfffffffd) 1] [outputTo (externalAddr 0) 50000] 1000)
       (summaryVersion (summarized sent), summarySequences (summarized sent)) `shouldBe` (2, [1000, 0xfffffffd])
 
     it "sees an address the portfolio does not have as an outsider's" $ do
-      let summary = storeSummary btc Map.empty payment
+      let summary = storeSummary Map.empty payment
       involvesWallet summary `shouldBe` False
       summaryAmount summary `shouldBe` 0
       summaryOtherOutputs summary `shouldBe` Map.fromList [(externalAddr 0, 50000)]
       involvesWallet paymentSummary `shouldBe` True
 
     it "sets apart an output at an address the network cannot write, a SegWit one on Bitcoin Cash, keeping no address for it" $ do
-      -- The store names the address whatever the network; the summary only
-      -- keeps what the network can write, since that is what it stores.
+      -- Bitcoin Cash has no address for the script, so the store names none.
       -- The output is kept as one that pays no address.
-      let paid = outputTo segwitAddr 30000
-          tx = storeTx (fakeTxHash 9) (Store.BlockRef 800000 4) [inputFrom (fakeTxHash 0xee, 0) (otherAddr 0) 31000] [paid] 1000
-          onBch = storeSummary bch Map.empty tx
+      let txPaying from to = storeTx (fakeTxHash 9) (Store.BlockRef 800000 4) [inputFrom (fakeTxHash 0xee, 0) from 31000] [to] 1000
+          onBch = storeSummary Map.empty (txPaying (keyHashOn (otherAddr 0)) toSegwitOnBch)
       summaryOtherOutputs onBch `shouldBe` Map.empty
-      summaryNonStdOutputs onBch `shouldBe` [Store.StoreOutput 30000 (addressScript segwitAddr) Nothing Nothing]
-      summaryOtherOutputs (storeSummary btc Map.empty tx) `shouldBe` Map.fromList [(segwitAddr, 30000)]
+      summaryNonStdOutputs onBch `shouldBe` [Store.StoreOutput (Satoshi 30000) (addressScript segwitAddr) Nothing Nothing]
+      summaryOtherOutputs (storeSummary Map.empty (txPaying (otherAddr 0) (outputTo segwitAddr 30000))) `shouldBe` Map.fromList [(segwitAddr, 30000)]
 
     it "sets apart an input from an address the network cannot write, keeping no address for it" $ do
-      let spent = inputFrom (fakeTxHash 0xee, 0) segwitAddr 31000
-          tx = storeTx (fakeTxHash 9) (Store.BlockRef 800000 4) [spent] [outputTo (otherAddr 0) 30000] 1000
-          onBch = storeSummary bch Map.empty tx
+      let tx = storeTx (fakeTxHash 9) (Store.BlockRef 800000 4) [fromSegwitOnBch] [outputTo (keyHashOn (otherAddr 0)) 30000] 1000
+          onBch = storeSummary Map.empty tx
       summaryOtherInputs onBch `shouldBe` Map.empty
-      summaryNonStdInputs onBch `shouldBe` [Store.StoreInput (OutPoint (fakeTxHash 0xee) 0) 0xffffffff BS.empty (addressScript segwitAddr) 31000 [] Nothing]
+      summaryNonStdInputs onBch `shouldBe` [Store.StoreInput (OutPoint (fakeTxHash 0xee) 0) (Sequence 0xffffffff) BS.empty (addressScript segwitAddr) (Satoshi 31000) [] Nothing]
 
-    -- The JSON of a summary writes every address it holds on its network,
-    -- which has no text for a SegWit address on Bitcoin Cash
+    -- Bitcoin Cash has no address for a SegWit script
     it "writes the summary of such a transaction in JSON, the output and the input without an address" $ do
-      let tx = storeTx (fakeTxHash 9) (Store.BlockRef 800000 4) [inputFrom (fakeTxHash 0xee, 0) segwitAddr 31000] [outputTo segwitAddr 30000] 1000
-          json = encode (marshalValue bch (storeSummary bch Map.empty tx))
+      let tx = storeTx (fakeTxHash 9) (Store.BlockRef 800000 4) [fromSegwitOnBch] [toSegwitOnBch] 1000
+          json = encode (toJSON (storeSummary Map.empty tx))
           addressesOf key = case eitherDecode json of
             Right (Object o) | Just (Array items) <- KeyMap.lookup key o -> [KeyMap.lookup "address" item | Object item <- toList items]
             _ -> []
       addressesOf "nonstdoutputs" `shouldBe` [Just Null]
       addressesOf "nonstdinputs" `shouldBe` [Just Null]
+  where
+    -- An output that pays a SegWit script on Bitcoin Cash, and an input
+    -- that spends one, as the store reports them: without an address
+    toSegwitOnBch :: Store.StoreOutput 'Bch
+    toSegwitOnBch = Store.StoreOutput (Satoshi 30000) (addressScript segwitAddr) Nothing Nothing
+    fromSegwitOnBch :: Store.StoreInput 'Bch
+    fromSegwitOnBch = Store.StoreInput (OutPoint (fakeTxHash 0xee) 0) finalSequence BS.empty (addressScript segwitAddr) (Satoshi 31000) [] Nothing
 
 statusSpec :: Spec
 statusSpec =
@@ -464,33 +466,33 @@ jsonSpec =
               "pastgap": [],
               "rivals": []
             }|]
-      eitherDecode (cs json) `shouldBe` Right (marshalValue btc info)
-      unmarshalJSON btc (cs json) `shouldBe` Just info
+      eitherDecode (cs json) `shouldBe` Right (toJSON info)
+      decode (cs json) `shouldBe` Just info
 
     -- The total of the address stays under otheroutputs, for a script
     -- that reads that key alone
     it "writes what each output pays an address paid in several outputs under repeatedoutputs, in the order of the transaction" $ do
       let info = TxInfo twoOutputsSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty [] []
-          written = eitherDecode (marshalJSON btc info) :: Either String Object
+          written = eitherDecode (encode info) :: Either String Object
       (KeyMap.lookup "repeatedoutputs" <$> written)
         `shouldBe` Right (Just (object ["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" .= [25000 :: Int, 15000]]))
       (KeyMap.lookup "otheroutputs" <$> written)
         `shouldBe` Right (Just (object ["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" .= (40000 :: Int)]))
-      unmarshalJSON btc (marshalJSON btc info) `shouldBe` Just info
+      decode (encode info) `shouldBe` Just info
 
     -- Stored before hw kept the time, until the next sync
     it "writes a transaction on the chain without its time as null" $ do
       let info = TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) Nothing 3 False [])) "" Map.empty Map.empty noTxTags Map.empty [] []
-      unmarshalJSON btc (marshalJSON btc info) `shouldBe` Just info
-      let written = eitherDecode (marshalJSON btc info) :: Either String Object
+      decode (encode info) `shouldBe` Just info
+      let written = eitherDecode (encode info) :: Either String Object
       (KeyMap.lookup "time" <$> written) `shouldBe` Right (Just Null)
 
     it "writes the transactions that replaced a dead transaction under replacedby, each by its txid in full" $ do
       let info = TxInfo spendSummary (OnChain (ChainStatus (fakeTxHash 2) (Store.MemRef 1700000000) (Just seenTime) 0 True [a1075db5First])) "" Map.empty Map.empty noTxTags Map.empty [] []
-          written = eitherDecode (marshalJSON btc info) :: Either String Object
+          written = eitherDecode (encode info) :: Either String Object
       (KeyMap.lookup "replacedby" <$> written)
         `shouldBe` Right (Just (toJSON ["a1075db5c0ffee00000000000000000000000000000000000000000000000001" :: Text]))
-      unmarshalJSON btc (marshalJSON btc info) `shouldBe` Just info
+      decode (encode info) `shouldBe` Just info
 
     it "writes a transaction in preparation with its state, and the block of one that is nowhere yet" $ do
       let info = TxInfo paymentSummary (Pending (PendingStatus (fakeTxHash 7) (Just (fakeTxHash 1)) True False (Just seenTime) [])) "" Map.empty Map.empty noTxTags Map.empty [] []
@@ -539,12 +541,12 @@ jsonSpec =
               "pastgap": [],
               "rivals": []
             }|]
-      eitherDecode (cs json) `shouldBe` Right (marshalValue btc info)
-      unmarshalJSON btc (cs json) `shouldBe` Just info
+      eitherDecode (cs json) `shouldBe` Right (toJSON info)
+      decode (cs json) `shouldBe` Just info
 
     it "writes the outputs that a recovery would not find under pastgap, each with its path, the last address in use before it and the gap" $ do
       let info = (txHeldPending spendSummary) {txInfoPastGap = [PastGap (legacyPath (Deriv :/ idx 1 :/ idx 30)) (Just (Deriv :/ idx 1 :/ idx 2)) 20, PastGap (segwitPath (Deriv :/ idx 0 :/ idx 25)) Nothing 20]}
-          written = eitherDecode (marshalJSON btc info) :: Either String Object
+          written = eitherDecode (encode info) :: Either String Object
       (KeyMap.lookup "pastgap" <$> written)
         `shouldBe` Right
           ( Just
@@ -554,7 +556,7 @@ jsonSpec =
                   ]
               )
           )
-      unmarshalJSON btc (marshalJSON btc info) `shouldBe` Just info
+      decode (encode info) `shouldBe` Just info
 
     -- The first is of the portfolio of the view, and the second of the
     -- portfolio 1 of the first wallet
@@ -582,25 +584,25 @@ jsonSpec =
                    "sent": true
                  }
                ]|]
-      (KeyMap.lookup "rivals" <$> (eitherDecode (marshalJSON btc info) :: Either String Object))
+      (KeyMap.lookup "rivals" <$> (eitherDecode (encode info) :: Either String Object))
         `shouldBe` (Just <$> eitherDecode (cs (expected :: String)))
-      unmarshalJSON btc (marshalJSON btc info) `shouldBe` Just info
+      decode (encode info) `shouldBe` Just info
 
     -- The network is that of the pool the transaction is shown for
     it "writes the network of a transaction among its keys" $ do
       let info = TxInfo paymentSummary (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty [] []
-      (KeyMap.lookup "network" <$> (eitherDecode (marshalJSON bch info) :: Either String Object)) `shouldBe` Right (Just "bch")
-      (KeyMap.lookup "network" <$> (eitherDecode (marshalJSON btcTest4 info) :: Either String Object)) `shouldBe` Right (Just "btctest4")
+      (KeyMap.lookup "network" <$> (eitherDecode (encode (infoOn info :: TxInfo 'Bch)) :: Either String Object)) `shouldBe` Right (Just "bch")
+      (KeyMap.lookup "network" <$> (eitherDecode (encode (infoOn info :: TxInfo 'BtcTest4)) :: Either String Object)) `shouldBe` Right (Just "btctest4")
 
     it "writes the types of the portfolio's addresses a transaction involves among its keys, both for one between a bip44 and a bip84 address" $ do
       let transfer = spendingStoreTx (fakeTxHash 3) (Store.BlockRef 800001 2) (fakeTxHash 1, 0) (externalAddr 0) [(segwitExternalAddr 0, 49000)]
-          info = TxInfo (storeSummary btc bothTypesPaths transfer) (OnChain (ChainStatus (fakeTxHash 3) (Store.BlockRef 800001 2) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty [] []
-      (KeyMap.lookup "types" <$> (eitherDecode (marshalJSON btc info) :: Either String Object)) `shouldBe` Right (Just (toJSON ["bip44" :: Text, "bip84"]))
-      unmarshalJSON btc (marshalJSON btc info) `shouldBe` Just info
+          info = TxInfo (storeSummary bothTypesPaths transfer) (OnChain (ChainStatus (fakeTxHash 3) (Store.BlockRef 800001 2) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty [] []
+      (KeyMap.lookup "types" <$> (eitherDecode (encode info) :: Either String Object)) `shouldBe` Right (Just (toJSON ["bip44" :: Text, "bip84"]))
+      decode (encode info) `shouldBe` Just info
 
     it "writes no type for a transaction that involves no address of the portfolio" $ do
-      let info = TxInfo (storeSummary btc Map.empty payment) (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty [] []
-      (KeyMap.lookup "types" <$> (eitherDecode (marshalJSON btc info) :: Either String Object)) `shouldBe` Right (Just (toJSON ([] :: [Text])))
+      let info = TxInfo (storeSummary Map.empty payment) (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty [] []
+      (KeyMap.lookup "types" <$> (eitherDecode (encode info) :: Either String Object)) `shouldBe` Right (Just (toJSON ([] :: [Text])))
 
     it "writes an address of a bip84 account of the portfolio with its type, and reads it back" $ do
       let output = MyOutputs 49000 (PoolPath Bip84 (Deriv :/ idx 0 :/ idx 0)) ""
@@ -622,35 +624,35 @@ jsonSpec =
       let toPortfolio1 = spendSummary {summaryOtherOutputs = Map.fromList [(account1Addr, 40000)]}
           held = Map.fromList [(account1Addr, HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ idx 0 :/ idx 0)) "Savings")]
           info = TxInfo toPortfolio1 (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 3 False [])) "" Map.empty held noTxTags Map.empty [] []
-          written = eitherDecode (marshalJSON btc info) :: Either String Object
+          written = eitherDecode (encode info) :: Either String Object
           json :: String
           json = "{\"17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo\": {\"wallet\": 0, \"portfolio\": 1, \"path\": \"/0/0\", \"type\": \"bip44\", \"label\": \"Savings\"}}"
           outputs :: String
           outputs = "{\"17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo\": 40000}"
       (KeyMap.lookup "otherportfolios" <$> written) `shouldBe` (Just <$> eitherDecode (cs json))
       (KeyMap.lookup "otheroutputs" <$> written) `shouldBe` (Just <$> eitherDecode (cs outputs))
-      unmarshalJSON btc (marshalJSON btc info) `shouldBe` Just info
+      decode (encode info) `shouldBe` Just info
 
     it "writes the label of a transaction among its other keys" $ do
       let info = TxInfo paymentSummary (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "Salary" Map.empty Map.empty noTxTags Map.empty [] []
-      (KeyMap.lookup "label" <$> (eitherDecode (marshalJSON btc info) :: Either String Object)) `shouldBe` Right (Just "Salary")
-      unmarshalJSON btc (marshalJSON btc info) `shouldBe` Just info
+      (KeyMap.lookup "label" <$> (eitherDecode (encode info) :: Either String Object)) `shouldBe` Right (Just "Salary")
+      decode (encode info) `shouldBe` Just info
 
     -- As hw wrote it before transactions had labels
     it "reads a transaction written without a label as one without a label" $ do
       let info = TxInfo paymentSummary (OnChain (ChainStatus (fakeTxHash 1) (Store.BlockRef 800000 1) (Just seenTime) 3 False [])) "" Map.empty Map.empty noTxTags Map.empty [] []
-      (unmarshalJSON btc . encode . Object . KeyMap.delete "label" <$> eitherDecode (marshalJSON btc info)) `shouldBe` Right (Just info)
+      (decode . encode . Object . KeyMap.delete "label" <$> eitherDecode (encode info)) `shouldBe` Right (Just info)
 
     -- One the wallet does not hold, read from a file, has none
     it "writes no creation time for a transaction in preparation that has none as null" $ do
       let info = TxInfo paymentSummary (Pending (PendingStatus (fakeTxHash 7) Nothing False False Nothing [])) "" Map.empty Map.empty noTxTags Map.empty [] []
-      unmarshalJSON btc (marshalJSON btc info) `shouldBe` Just info
-      (KeyMap.lookup "created" <$> (pendingOf =<< eitherDecode (marshalJSON btc info))) `shouldBe` Right (Just Null)
+      decode (encode info) `shouldBe` Just info
+      (KeyMap.lookup "created" <$> (pendingOf =<< eitherDecode (encode info))) `shouldBe` Right (Just Null)
 
     -- As hw wrote it before it kept the time
     it "reads a transaction in preparation without its creation time" $ do
       let info = TxInfo paymentSummary (Pending (PendingStatus (fakeTxHash 7) Nothing False False Nothing [])) "" Map.empty Map.empty noTxTags Map.empty [] []
-      (unmarshalJSON btc . encode . Object . withoutCreated <$> eitherDecode (marshalJSON btc info)) `shouldBe` Right (Just info)
+      (decode . encode . Object . withoutCreated <$> eitherDecode (encode info)) `shouldBe` Right (Just info)
 
     -- A database made before the fee rate had a decimal holds the rate cut
     -- to a whole number. The rate is the fee over the size, whatever was
@@ -663,8 +665,8 @@ jsonSpec =
               "myoutputs": {"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj": {"value": 50000, "path": "/0/0", "type": "bip44", "label": ""}},
               "otheroutputs": {}, "nonstdoutputs": [], "myinputs": {}, "otherinputs": {"1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU": 51000}, "nonstdinputs": []
             }|]
-          parsed :: Either String TxSummary
-          parsed = parseEither (unmarshalValue btc) =<< eitherDecode (cs json)
+          parsed :: Either String (TxSummary 'Btc)
+          parsed = parseEither parseJSON =<< eitherDecode (cs json)
       parsed `shouldBe` Right paymentSummary
       (feeRateText <$> parsed) `shouldBe` Right "4.4"
 
@@ -676,8 +678,8 @@ jsonSpec =
               "myoutputs": {"nonsense": {"value": 50000, "path": "/0/0", "type": "bip44", "label": ""}},
               "otheroutputs": {}, "nonstdoutputs": [], "myinputs": {}, "otherinputs": {}, "nonstdinputs": []
             }|]
-          parsed :: Either String TxSummary
-          parsed = parseEither (unmarshalValue btc) =<< eitherDecode (cs json)
+          parsed :: Either String (TxSummary 'Btc)
+          parsed = parseEither parseJSON =<< eitherDecode (cs json)
       parsed `shouldBe` Left "Error in $: Invalid address nonsense"
 
 storingSpec :: Spec
@@ -689,10 +691,10 @@ storingSpec =
         record pool payment `dbShouldBeE` True
         row <- lift (storedRow pool (fakeTxHash 1)) >>= liftMaybe "The summary is not stored"
         liftIO $ do
-          dBTxInfoBlockRef row `shouldBe` S.encode (Store.BlockRef 800000 1)
+          dBTxInfoBlockRef row `shouldBe` encodeSerial (Store.BlockRef 800000 1)
           dBTxInfoDead row `shouldBe` False
         record pool (paymentAt (Store.MemRef 1700000000)) `dbShouldBeE` True
-        (fmap dBTxInfoBlockRef <$> lift (storedRow pool (fakeTxHash 1))) `dbShouldBeE` Just (S.encode (Store.MemRef 1700000000))
+        (fmap dBTxInfoBlockRef <$> lift (storedRow pool (fakeTxHash 1))) `dbShouldBeE` Just (encodeSerial (Store.MemRef 1700000000))
 
     -- 01 for a block, then 0xffffffff - 800000 = 0xfff3caff and
     -- 0xffffffff - 1 = 0xfffffffe
@@ -744,8 +746,8 @@ storingSpec =
     it "stores an input and an output without an address with their scripts, in hexadecimal" $
       inDatabaseE $ do
         pool <- testPool
-        let noAddressIn = Store.StoreInput (OutPoint (fakeTxHash 9) 0) 0xffffffff BS.empty (hexBytes "51") 1500 [] Nothing
-            noAddressOut = Store.StoreOutput 0 (hexBytes "6a026877") Nothing Nothing
+        let noAddressIn = Store.StoreInput (OutPoint (fakeTxHash 9) 0) (Sequence 0xffffffff) BS.empty (hexBytes "51") (Satoshi 1500) [] Nothing
+            noAddressOut = Store.StoreOutput (Satoshi 0) (hexBytes "6a026877") Nothing Nothing
         _ <- record pool (storeTx (fakeTxHash 5) (Store.BlockRef 800000 2) [noAddressIn] [outputTo (externalAddr 0) 1000, noAddressOut] 500)
         (fmap dBTxInfoBlob <$> lift (storedRow pool (fakeTxHash 5)))
           `dbShouldBeE` Just
@@ -822,7 +824,7 @@ storingSpec =
     it "keeps the transaction as the bytes the network has, its witness among them" $
       inDatabaseE $ do
         pool <- testPool
-        tx <- liftMaybe "The vector is no transaction" (eitherToMaybe (S.decode (hexBytes trezorNativeTx)))
+        tx <- liftMaybe "The vector is no transaction" (eitherToMaybe (decodeSerial (hexBytes trezorNativeTx)))
         _ <- lift $ repsertSummary pool (fakeTxHash 2) (Store.MemRef 1700000100) seenTime spendSummary (Just tx)
         (fmap dBTxInfoRawTx <$> lift (storedRow pool (fakeTxHash 2))) `dbShouldBeE` Just (Just (hexBytes trezorNativeTx))
 
@@ -1230,7 +1232,7 @@ listingSpec =
     it "refuses a stored summary that does not decode, naming the transaction" $
       inDatabaseE $ do
         pool <- testPool
-        lift $ P.insert_ $ DBTxInfo pool.poolPortfolio "btc" (hashBytes (fakeTxHash 9)) (S.encode (Store.BlockRef 800000 1)) (standingBytes (InBlock 800000 1 0)) seenTime 0 "nonsense" False fixtureTime Nothing
+        lift $ P.insert_ $ DBTxInfo pool.poolPortfolio "btc" (hashBytes (fakeTxHash 9)) (encodeSerial (Store.BlockRef 800000 1)) (standingBytes (InBlock 800000 1 0)) seenTime 0 "nonsense" False fixtureTime Nothing
         lift $
           dbShouldFailWith "The stored summary of transaction 0000000000000000000000000000000000000000000000000000000000000009 does not decode" $
             txsAfter pool Nothing Nothing
@@ -1351,7 +1353,7 @@ listingSpec =
         -- A payment to the second wallet's first address
         let otherPaths = Map.fromList [(externalAddr2, legacyPath (Deriv :/ idx 0 :/ idx 0))]
             otherPayment = incomingTx (fakeTxHash 8) (Store.BlockRef 800000 2) externalAddr2 70000
-        _ <- lift $ repsertSummary otherPool (fakeTxHash 8) (Store.BlockRef 800000 2) seenTime (storeSummary btc otherPaths otherPayment) Nothing
+        _ <- lift $ repsertSummary otherPool (fakeTxHash 8) (Store.BlockRef 800000 2) seenTime (storeSummary otherPaths otherPayment) Nothing
         listedIds pool Nothing Nothing `dbShouldBeE` [fakeTxHash 1]
         listedIds otherPool Nothing Nothing `dbShouldBeE` [fakeTxHash 8]
 
@@ -1428,7 +1430,7 @@ elsewhereSpec =
         (accId, _) <- newAccountOf testMnemonic btcTestnet3
         _ <- genExtAddress cfg accId ""
         portfolio2 <- portfolioOf testMnemonic2
-        lift (heldElsewhere (portfolioPool portfolio2 btcTest4) [testnetExternalAddr]) `dbShouldBeE` Map.empty
+        lift (heldElsewhere (portfolioPool portfolio2 btcTest4) [keyHashOn testnetExternalAddr]) `dbShouldBeE` Map.empty
         lift (heldElsewhere (portfolioPool portfolio2 btcTestnet3) [testnetExternalAddr])
           `dbShouldBeE` Map.fromList [(testnetExternalAddr, HeldElsewhere (PortfolioRef 0 0) (legacyPath (Deriv :/ idx 0 :/ idx 0)) "")]
 
@@ -1451,7 +1453,7 @@ elsewhereSpec =
         portfolio1 <- nextPortfolioOf testMnemonic
         let pool1 = portfolioPool portfolio1 btc
             tx = betweenPortfolios
-            received = storeSummary btc (Map.fromList [(account1Addr, legacyPath (Deriv :/ idx 0 :/ idx 0))]) tx
+            received = storeSummary (Map.fromList [(account1Addr, legacyPath (Deriv :/ idx 0 :/ idx 0))]) tx
         _ <- lift $ repsertSummary pool1 tx.txid tx.block (storeTime tx.timestamp) received Nothing
         (fmap txInfoElsewhere <$> storedTxInfo pool1 (fakeTxHash 2))
           `dbShouldBeE` Just (Map.fromList [(externalAddr 0, HeldElsewhere (PortfolioRef 0 0) (legacyPath (Deriv :/ idx 0 :/ idx 0)) "Rent")])

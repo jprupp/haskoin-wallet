@@ -52,6 +52,7 @@ import Haskoin.Wallet.Database.Contact
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
+import Haskoin.Wallet.Network (On (..), onNetwork)
 import Haskoin.Wallet.Tags (ShownTag (..), Tag, readTag, tagText)
 
 -- | Put tags on what the first word names, besides the tags it has: an
@@ -205,7 +206,7 @@ retagNamed cfg retag word typedTags withChange target = do
       -- it.
       _ <- shownViews cfg hashNamed =<< transactionViews hash
       views <- retagTransaction retag hash tags
-      ResponseLabelledTxs edit (onShownNetworks cfg (placeNetwork . fst) views) <$> activePortfolioRef
+      ResponseLabelledTxs edit (onShownNetworks cfg onNetwork views) <$> activePortfolioRef
   where
     -- A tag typed twice is typed once: untag would otherwise look for
     -- it again once it is off, and say that the address does not have it
@@ -234,7 +235,7 @@ retagNamed cfg retag word typedTags withChange target = do
       followedM <-
         if withChange
           then do
-            pool <- accountPool <$> getAccountById accId
+            On _ pool <- accountPool <$> getAccountById accId
             Just <$> retagChangeChain retag pool row tags
           else return Nothing
       onContact <- tagsOfContactAt accId row missing

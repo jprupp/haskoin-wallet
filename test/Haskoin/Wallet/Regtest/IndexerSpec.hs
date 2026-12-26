@@ -12,7 +12,7 @@
 module Haskoin.Wallet.Regtest.IndexerSpec (spec) where
 
 import Control.Monad (void)
-import qualified Data.Aeson as Json
+import qualified Data.Bytewise.Json as Json
 import qualified Data.Text as Text
 import qualified Data.Text.IO as Text.IO
 import Haskoin.Wallet.Cli.Response (Response (..))

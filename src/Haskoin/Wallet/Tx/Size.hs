@@ -59,11 +59,11 @@ module Haskoin.Wallet.Tx.Size
 where
 
 import Control.Monad (when)
-import qualified Data.Aeson as Json
 import qualified Data.ByteString as BS
+import qualified Data.Bytewise.Json as Json
 import Data.Ratio ((%))
 import Data.Word (Word64)
-import Haskoin (Address, InputKind (..), OutputKind (..), ScriptOutput (..), Tx, addressToOutput, decodeSerial, dustThreshold, encodeSerial, guessTxSize, guessTxWeight, inputWeight, maxStandardTxWeight, outputSize, txVirtualSize)
+import Haskoin (Address, InputKind (..), OutputKind (..), Satoshi (..), ScriptOutput (..), Tx, addressToOutput, decodeSerial, dustThreshold, encodeSerial, guessTxSize, guessTxWeight, inputWeight, maxStandardTxWeight, outputSize, txVirtualSize)
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Keys (AccountKind (..))
 import Numeric.Natural (Natural)
@@ -132,7 +132,7 @@ scriptOutputKind script = case decodeSerial script :: Either String ScriptOutput
 
 -- | The kind of the output paying a recipient. An address that cannot be
 -- paid is counted as P2PKH: the builder refuses it further down.
-recipientOutputKind :: Address -> OutputKind
+recipientOutputKind :: Address n -> OutputKind
 recipientOutputKind addr =
   maybe OutputPKHash (scriptOutputKind . encodeSerial) (addressToOutput addr)
 
@@ -156,7 +156,7 @@ accountOutputSize = fromIntegral . outputSize . accountOutputKind
 -- nodes relay keeps the whole transaction from spreading, and a higher
 -- limit would only send more change to the fee.
 outputDustLimit :: OutputKind -> Natural
-outputDustLimit = fromIntegral . dustThreshold
+outputDustLimit = fromIntegral . (.get) . dustThreshold
 
 {- Transactions -}
 
@@ -262,14 +262,14 @@ checkStandardSize inputs outputs =
 -- count four, those of the witnesses one, and the weight is taken in
 -- quarters, rounded up. A transaction without a witness is serialized
 -- without the marker and flag bytes, so its virtual size is its size.
-signedTxSize :: Tx -> Natural
+signedTxSize :: Tx n -> Natural
 signedTxSize = fromIntegral . txVirtualSize
 
 -- | The virtual size of a transaction as the store reports it, from the
 -- weight the store gives it. The sum is taken past the 32 bits of the
 -- weight: in them, the three largest weights wrapped around to a size of
 -- 0.
-storeTxSize :: Store.Transaction -> Natural
+storeTxSize :: Store.Transaction n -> Natural
 storeTxSize tx = (fromIntegral tx.weight + 3) `div` 4
 
 -- | A number of witness bytes in virtual bytes: a quarter, rounded up

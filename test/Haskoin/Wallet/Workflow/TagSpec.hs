@@ -13,15 +13,14 @@
 module Haskoin.Wallet.Workflow.TagSpec (spec) where
 
 import Control.Monad (forM_, void)
-import qualified Data.Aeson as Json
-import qualified Data.Aeson.Types as Json (parseEither)
+import qualified Data.Bytewise.Json as Json
 import Data.IORef (IORef, modifyIORef, readIORef)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word64)
 import Haskoin
-import Haskoin.Wallet.Cli.Response (ChangeFollowed (..), ChangeStop (..), Group (..), Response (..))
+import Haskoin.Wallet.Cli.Response (ChangeFollowed (..), ChangeStop (..), Group (..), GroupOf (..), Response (..))
 import Haskoin.Wallet.Database (DBAddress (..))
 import Haskoin.Wallet.Database.Address (CoinBalance (..))
 import Haskoin.Wallet.Database.Coin (CoinLock (..), JsonCoin (..), LeftReason (..))
@@ -29,6 +28,7 @@ import Haskoin.Wallet.Database.PendingTx (Retag (..))
 import Haskoin.Wallet.Database.Tag (TagUse (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.HwTestUtils
+import Haskoin.Wallet.Network (On (..))
 import Haskoin.Wallet.Tags (ShownTag (..), colorName, tagText)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.WalletFile (ImportReport (..))
@@ -104,18 +104,18 @@ balancesOf other = Left (show other)
 
 -- | The coins of an answer, each with the tags of its address
 coinTagsOf :: Response -> Either String [(Word64, [Text])]
-coinTagsOf (ResponseCoins groups) = Right [(jsonCoinValue coin, namesOf (jsonCoinAddressTags coin)) | g <- groups, coin <- groupRows g]
+coinTagsOf (ResponseCoins groups) = Right [(jsonCoinValue coin, namesOf (jsonCoinAddressTags coin)) | On _ (GroupOf g) <- groups, coin <- groupRows g]
 coinTagsOf other = Left (show other)
 
 -- | The amount of each transaction txs lists, with the balance after it
 amountsOf :: Response -> Either String [(Integer, Maybe Integer)]
 amountsOf (ResponseTxs groups) =
-  Right [(summaryAmount (txInfoSummary (listedTxInfo listed)), listedTxBalance listed) | g <- groups, listed <- groupRows g]
+  Right [(summaryAmount (txInfoSummary (listedTxInfo listed)), listedTxBalance listed) | listed <- listedRows groups]
 amountsOf other = Left (show other)
 
 -- | The label of each transaction txs lists
 labelsOf :: Response -> Either String [Text]
-labelsOf (ResponseTxs groups) = Right [txInfoLabel (listedTxInfo listed) | g <- groups, listed <- groupRows g]
+labelsOf (ResponseTxs groups) = Right [txInfoLabel (listedTxInfo listed) | listed <- listedRows groups]
 labelsOf other = Left (show other)
 
 -- | The first receiving address of the home, and the second one

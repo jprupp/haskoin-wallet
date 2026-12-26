@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -16,17 +17,16 @@ module Haskoin.Wallet.WalletFileSpec (spec) where
 import Control.Monad.Except (ExceptT, runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans (lift)
-import qualified Data.Aeson as Json
+import qualified Data.Bytewise.Json as Json
 import Data.Default (def)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
-import qualified Data.Serialize as S
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (UTCTime (..), fromGregorian)
 import qualified Database.Persist as P
-import Haskoin
+import Haskoin hiding (network)
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database
@@ -39,6 +39,7 @@ import Haskoin.Wallet.Database.Tag (TagSettings (..), accountAddressTags, lockin
 import Haskoin.Wallet.Database.TxInfo (repsertSummary)
 import Haskoin.Wallet.Database.TxLabel (setTxLabel, txLabel)
 import Haskoin.Wallet.Keys (AccountKind (..), PublicSeed (..), seedPortfolioKeys)
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Tags (ShownTag (..), TagColor (..), colorName, readTagColor, tagText)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
@@ -150,13 +151,13 @@ testWalletFile =
 portfolioFileOf :: PublicSeed -> Natural -> IO Text
 portfolioFileOf seed index = do
   keys <- maybe (fail "portfolioFileOf: the seed has no keys at this index") return (seedPortfolioKeys seed index)
-  return $ Text.concat [keyLine (xPubExport net key) (origin net kind) (cs net.name) (purpose kind) | (net, kind, key) <- keys]
+  return $ Text.concat [keyLine (xPubExport typed key) (origin net kind) (cs net.name) (purpose kind) | (net@(AnyNetwork typed), kind, key) <- keys]
   where
     purpose Bip44 = "44"
     purpose Bip84 = "84"
     scripts Bip44 = "pkh"
     scripts Bip84 = "wpkh"
-    origin :: Network -> AccountKind -> Text
+    origin :: AnyNetwork -> AccountKind -> Text
     origin net kind =
       scripts kind <> "([" <> fingerprintToText (seedFingerprint seed) <> "/" <> purpose kind <> "'/" <> cs (show net.bip44Coin) <> "'/" <> cs (show index) <> "'])"
 
@@ -175,25 +176,25 @@ mainKeyStart = "xpub6CHK45s4..."
 
 -- | How an answer names an account: the index of its wallet, that of its
 -- portfolio, its network and its type
-accountAt :: Natural -> Natural -> Network -> AccountKind -> AccountRef
+accountAt :: Natural -> Natural -> AnyNetwork -> AccountKind -> AccountRef
 accountAt wallet portfolio net = AccountRef (Place (PortfolioRef wallet portfolio) net)
 
 -- | The twelve accounts of a whole portfolio as the answers name them, in
 -- the order of the keys of 'testWalletFile'
 twelveAccounts :: Natural -> Natural -> [AccountRef]
 twelveAccounts wallet portfolio =
-  [ accountAt wallet portfolio btc Bip44,
-    accountAt wallet portfolio btc Bip84,
-    accountAt wallet portfolio bch Bip44,
-    accountAt wallet portfolio btcTestnet3 Bip44,
-    accountAt wallet portfolio btcTestnet3 Bip84,
-    accountAt wallet portfolio btcTest4 Bip44,
-    accountAt wallet portfolio btcTest4 Bip84,
-    accountAt wallet portfolio btcRegTest Bip44,
-    accountAt wallet portfolio btcRegTest Bip84,
-    accountAt wallet portfolio bchTest3 Bip44,
-    accountAt wallet portfolio bchTest4 Bip44,
-    accountAt wallet portfolio bchRegTest Bip44
+  [ accountAt wallet portfolio (AnyNetwork btc) Bip44,
+    accountAt wallet portfolio (AnyNetwork btc) Bip84,
+    accountAt wallet portfolio (AnyNetwork bch) Bip44,
+    accountAt wallet portfolio (AnyNetwork btcTestnet3) Bip44,
+    accountAt wallet portfolio (AnyNetwork btcTestnet3) Bip84,
+    accountAt wallet portfolio (AnyNetwork btcTest4) Bip44,
+    accountAt wallet portfolio (AnyNetwork btcTest4) Bip84,
+    accountAt wallet portfolio (AnyNetwork btcRegTest) Bip44,
+    accountAt wallet portfolio (AnyNetwork btcRegTest) Bip84,
+    accountAt wallet portfolio (AnyNetwork bchTest3) Bip44,
+    accountAt wallet portfolio (AnyNetwork bchTest4) Bip44,
+    accountAt wallet portfolio (AnyNetwork bchRegTest) Bip44
   ]
 
 -- | The twelve accounts of a whole portfolio as 'accountsStored' reads
@@ -216,7 +217,7 @@ twelveStored wallet portfolio =
 
 -- | The payment of 50000 stored in the pool, in block 800000, and the
 -- best block of Bitcoin at the height given
-paymentStored :: Pool -> BlockHeight -> DB IO ()
+paymentStored :: Pool 'Btc -> BlockHeight -> DB IO ()
 paymentStored pool best = do
   _ <- repsertSummary pool (fakeTxHash 1) (Store.BlockRef 800000 1) seenTime paymentSummary Nothing
   updateBest btc (fakeBlockHash 2) best 1700000000
@@ -229,7 +230,7 @@ paymentCoin = OutPoint (fakeTxHash 1) 0
 -- locked by the user or not
 coinStoredAt :: Text -> DBAccountId -> Bool -> DB IO ()
 coinStoredAt addr accId locked =
-  P.insert_ $ DBCoin accId (outpointBytes paymentCoin) addr 50000 (S.encode (Store.BlockRef 800000 1)) seenTime locked False fixtureTime
+  P.insert_ $ DBCoin accId (outpointBytes paymentCoin) addr 50000 (encodeSerial (Store.BlockRef 800000 1)) seenTime locked False fixtureTime
 
 -- | The coin of the payment stored in the account, at the first receiving
 -- address of the test wallet
@@ -450,7 +451,7 @@ importKeySpec =
         report <- importFile wholeFile mainKeyLine
         liftIO $ do
           reportWallets report `shouldBe` [WalletImport 0 testFingerprint False Nothing [PortfolioImport 0 False Nothing]]
-          reportAccounts report `shouldBe` [AccountHeld (accountAt 0 0 btc Bip44)]
+          reportAccounts report `shouldBe` [AccountHeld (accountAt 0 0 (AnyNetwork btc) Bip44)]
 
     it "gives each account of a portfolio the import creates the key of the file" $
       inDatabaseE $ do
@@ -463,13 +464,13 @@ importKeySpec =
         _ <- testPortfolio
         _ <- nextPortfolioOf testMnemonic
         report <- importFile wholeFile secondKeyLine
-        liftIO $ reportAccounts report `shouldBe` [AccountHeld (accountAt 0 1 btc Bip44)]
+        liftIO $ reportAccounts report `shouldBe` [AccountHeld (accountAt 0 1 (AnyNetwork btc) Bip44)]
 
     it "is of the bip84 account when its origin is wpkh" $
       inDatabaseE $ do
         _ <- testPortfolio
         report <- importFile wholeFile ("{\"type\":\"xpub\",\"ref\":\"" <> testSegwitAccountXPub <> "\",\"origin\":\"wpkh([bc560f95/84'/0'/0'])\",\"network\":\"btc\"}\n")
-        liftIO $ reportAccounts report `shouldBe` [AccountHeld (accountAt 0 0 btc Bip84)]
+        liftIO $ reportAccounts report `shouldBe` [AccountHeld (accountAt 0 0 (AnyNetwork btc) Bip84)]
 
     -- The zpub of the bip84 section of the Coldcard file of
     -- test/data/descriptors, which some wallets write for the key of a
@@ -477,7 +478,7 @@ importKeySpec =
     it "gives a bip84 account the key of a zpub of SLIP-132, stored as its xpub" $
       inDatabaseE $ do
         report <- importFile wholeFile (Text.replace testSegwitAccountXPub testSegwitAccountZPub testWalletFile)
-        liftIO $ take 2 (reportAccounts report) `shouldBe` [AccountAdded (accountAt 0 0 btc Bip44), AccountAdded (accountAt 0 0 btc Bip84)]
+        liftIO $ take 2 (reportAccounts report) `shouldBe` [AccountAdded (accountAt 0 0 (AnyNetwork btc) Bip44), AccountAdded (accountAt 0 0 (AnyNetwork btc) Bip84)]
         lift bitcoinKeysStored `dbShouldBeE` [testAccountXPub, testSegwitAccountXPub]
 
     it "gives a new portfolio its label as its description, and a new wallet the description under the key wallet" $
@@ -709,7 +710,7 @@ importKeySpec =
         _ <- testPortfolio
         report <- importFile wholeFile ("{\"type\":\"xpub\",\"ref\":\"" <> testAccountXPub <> "\",\"network\":\"btc\",\"purpose\":44}\n")
         liftIO $ do
-          reportAccounts report `shouldBe` [AccountHeld (accountAt 0 0 btc Bip44)]
+          reportAccounts report `shouldBe` [AccountHeld (accountAt 0 0 (AnyNetwork btc) Bip44)]
           reportWallets report `shouldBe` [WalletImport 0 testFingerprint False Nothing [PortfolioImport 0 False Nothing]]
 
 {- Importing a file into the database -}
@@ -1755,7 +1756,7 @@ importAddressSpec = do
     it "keeps the tags of a receiving address over a thousand past the last used one, and generates none" $
       inDatabaseE $ do
         (accId, _) <- mainWithAddress
-        updateAddressBalances btc accId [paidOnce (externalAddr 0) 1000]
+        lift $ updateAddressBalances accId [paidOnce (externalAddr 0) 1000]
         report <- importFile wholeFile "{\"type\":\"addr\",\"ref\":\"1BUtUkmTvZHpz7wPeEJNTX4VLTgLNxKNt2\",\"tags\":[\"kyc\"],\"keypath\":\"/0/1001\"}\n"
         liftIO $ report `shouldBe` nothingDone {reportAddressTags = 1}
         lift (accountAddressTags accId) `dbShouldBeE` [((False, 1001, "1BUtUkmTvZHpz7wPeEJNTX4VLTgLNxKNt2"), [kycTag])]
@@ -1766,7 +1767,7 @@ importAddressSpec = do
     it "keeps the tags of such a receiving address, and counts its label among those not in the wallet" $
       inDatabaseE $ do
         (accId, _) <- mainWithAddress
-        updateAddressBalances btc accId [paidOnce (externalAddr 0) 1000]
+        lift $ updateAddressBalances accId [paidOnce (externalAddr 0) 1000]
         report <- importFile wholeFile "{\"type\":\"addr\",\"ref\":\"1BUtUkmTvZHpz7wPeEJNTX4VLTgLNxKNt2\",\"label\":\"Far\",\"tags\":[\"kyc\"],\"keypath\":\"/0/1001\"}\n"
         liftIO $ report `shouldBe` nothingDone {reportAddressTags = 1, reportAddressesMissing = 1, reportAddressesTooFar = 1}
 
@@ -1774,7 +1775,7 @@ importAddressSpec = do
     it "derives an address up to a thousand past the last used one of its chain" $
       inDatabaseE $ do
         (accId, _) <- mainWithAddress
-        updateAddressBalances btc accId [paidOnce (externalAddr 0) 1000]
+        lift $ updateAddressBalances accId [paidOnce (externalAddr 0) 1000]
         report <- importFile wholeFile "{\"type\":\"addr\",\"ref\":\"1KANnCm9fYm1z6A8o7hPMjsBCqgFWt9v8N\",\"label\":\"Far\",\"keypath\":\"/0/1000\"}\n"
         liftIO $ report `shouldBe` nothingDone {reportAddressLabels = 1}
         acc <- getAccountById accId
@@ -1784,7 +1785,7 @@ importAddressSpec = do
     it "does not derive an address over a thousand past the last used one, and counts it among those not in the wallet" $
       inDatabaseE $ do
         (accId, _) <- mainWithAddress
-        updateAddressBalances btc accId [paidOnce (externalAddr 0) 1000]
+        lift $ updateAddressBalances accId [paidOnce (externalAddr 0) 1000]
         report <- importFile wholeFile "{\"type\":\"addr\",\"ref\":\"1BUtUkmTvZHpz7wPeEJNTX4VLTgLNxKNt2\",\"label\":\"Far\",\"keypath\":\"/0/1001\"}\n"
         liftIO $ report `shouldBe` nothingDone {reportAddressesMissing = 1, reportAddressesTooFar = 1}
         acc <- getAccountById accId
@@ -1955,7 +1956,7 @@ importTxSpec =
     it "does not label a transaction a portfolio has on another network than the one its record names" $
       inDatabaseE $ do
         portfolio <- testPortfolio
-        _ <- lift $ repsertSummary (portfolioPool portfolio bch) (fakeTxHash 1) (Store.BlockRef 800000 1) seenTime paymentSummary Nothing
+        _ <- lift $ repsertSummary (portfolioPool portfolio bch) (fakeTxHash 1) (Store.BlockRef 800000 1) seenTime (summaryOn paymentSummary) Nothing
         report <- importFile wholeFile ("{\"type\":\"tx\",\"ref\":\"" <> paymentTxid <> "\",\"label\":\"Salary\",\"network\":\"btc\"}\n")
         liftIO $ report `shouldBe` nothingDone {reportTxsMissing = 1}
         lift (txLabel (portfolioPool portfolio bch) (fakeTxHash 1)) `dbShouldBeE` ""
@@ -2543,7 +2544,7 @@ reportJsonSpec =
           )
 
     it "writes an account the wallet had already as held" $
-      Json.object (reportPairs nothingDone {reportAccounts = [AccountHeld (accountAt 0 1 bch Bip44)]})
+      Json.object (reportPairs nothingDone {reportAccounts = [AccountHeld (accountAt 0 1 (AnyNetwork bch) Bip44)]})
         `shouldBe` fromMaybe
           (error "The expected JSON does not read")
           ( Json.decode
@@ -2556,7 +2557,7 @@ reportJsonSpec =
     report =
       nothingDone
         { reportWallets = [WalletImport 0 testFingerprint True (Just (LabelImport "steel backup" Nothing)) [PortfolioImport 0 True (Just (LabelImport "savings" Nothing))]],
-          reportAccounts = [AccountAdded (accountAt 0 0 btc Bip44), AccountLeftAside "xpub6CQF8An9..." "Unknown network nowhere"],
+          reportAccounts = [AccountAdded (accountAt 0 0 (AnyNetwork btc) Bip44), AccountLeftAside "xpub6CQF8An9..." "Unknown network nowhere"],
           reportWalletLabels = 1,
           reportPortfolioLabels = 1,
           reportAddressLabels = 1,

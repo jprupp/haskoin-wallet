@@ -103,7 +103,8 @@ Read a file before any work on what its line names.
 - `claude-notes/transaction-files.md`: reading, signing, sending a transaction file.
 - `claude-notes/sweeps.md`: `sweep`, `preparesweep`, `signsweep`.
 - `claude-notes/wallet-files.md`: `importwallet`, `exportwallet`, BIP 329 records.
-- `claude-notes/database.md`: schema changes, new queries.
+- `claude-notes/networks.md`: code that holds a network, an address, a transaction; JSON.
+- `claude-notes/database.md`: schema changes, the bytes of a row, new queries.
 - `claude-notes/coins.md`: coins in `sync`, `lockcoin`, replaced payments.
 - `claude-notes/listings.md`: section titles, empty listings, pager, `--after`.
 - `claude-notes/address-gap.md`: the gap of `receive`, the address scan of `sync`/`recover`.
@@ -141,7 +142,7 @@ Read a file before any work on what its line names.
 - A new record with a field named like a common variable (`coin`, `value`):
   give its module `NoFieldSelectors`, or each module that imports it warns of
   shadowing. The fields still read with a dot.
-- A network by its name: `networkNamed` (`Keys.hs`), never `netByName` of
+- A network by its name: `networkNamed` (`Network.hs`), never `netByName` of
   haskoin-core, which also reads `bchchip`, a network with no portfolio.
 - Testnet3: `btcTest` of haskoin-core warns as deprecated. Use `btcTestnet3` of
   `Haskoin.Wallet.Testnet3`, in tests too. Bitcoin Cash's is `bchTest3`, not deprecated.
@@ -172,7 +173,7 @@ Read a file before any work on what its line names.
   (`test-jobs` of `haskell-dev.toml`): the longest share is a group of
   `Regtest.Pending` or `.Reorg` (60 to 100 seconds).
 - A test to write or debug, a regtest that fails: `claude-notes/tests.md`.
-- A time in a JSON answer goes through `jsonTime` (`Util.hs`), never `.=`.
+- A time in a JSON answer goes through `jsonTime` (`Util.hs`): `.=` alone does not compile.
 - A link in a Haddock comment: `'name'` when the module imports or exports the
   name, `'Module.name'` for an exported name of another module, `@name@` otherwise.
 - A type named like its constructor is `t'Name'`, read after a space only: write

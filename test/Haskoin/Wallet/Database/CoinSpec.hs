@@ -1,7 +1,10 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DisambiguateRecordFields #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE QuasiQuotes #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | The coins of the accounts: the unspent outputs the store lists at
 -- their addresses, kept in step by the sync, listed by coins with their
@@ -21,15 +24,13 @@ module Haskoin.Wallet.Database.CoinSpec (spec) where
 import Control.Monad (void)
 import Control.Monad.Except (ExceptT)
 import Control.Monad.Trans (lift, liftIO)
-import Data.Aeson (eitherDecode)
-import qualified Data.Aeson as Json
 import qualified Data.ByteString as BS
-import Data.Default (def)
+import Data.Bytewise.Json (decode, eitherDecode)
+import qualified Data.Bytewise.Json as Json
 import Data.List (sort, sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromJust, listToMaybe)
-import qualified Data.Serialize as S
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import Data.Time (UTCTime (..), addUTCTime, fromGregorian)
@@ -37,7 +38,7 @@ import Data.Word (Word32, Word64, Word8)
 import qualified Database.Persist as P
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), MarshalJsonBox (..), testIdentity)
+import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), defaultIdentityTests, testIdentity)
 import Haskoin.Wallet.Arbitrary (arbitraryCoinLock, arbitraryJsonCoin)
 import Haskoin.Wallet.Config (Config (..))
 import Haskoin.Wallet.Database
@@ -45,12 +46,13 @@ import Haskoin.Wallet.Database.Account (CoinTotals (..), accountPool, getAccount
 import Haskoin.Wallet.Database.Address (AddrType (..), CoinBalance (..), addrPath, extendChainTo, pathText)
 import Haskoin.Wallet.Database.BestBlock (updateBest)
 import Haskoin.Wallet.Database.Coin
-import Haskoin.Wallet.Database.Portfolio (Place (..), portfolioPool)
+import Haskoin.Wallet.Database.Portfolio (Place (..), Placed (..), placedAt, portfolioPool)
 import Haskoin.Wallet.Database.RawTx (insertRawTx)
 import Haskoin.Wallet.Database.Tag (noTagFilter)
 import Haskoin.Wallet.Database.TxInfo (repsertSummary, storeSummary, storeTime)
 import Haskoin.Wallet.Database.TxLabel (setTxLabel)
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), legacyPath)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Util (liftMaybe)
@@ -79,9 +81,8 @@ spec = do
   chosenSpec
   -- A coin and its lock read back as they were written
   testIdentity
-    def
-      { jsonTests = [JsonBox arbitraryCoinLock],
-        marshalJsonTests = [MarshalJsonBox ((,) btc <$> arbitraryJsonCoin btc)]
+    defaultIdentityTests
+      { jsonTests = [JsonBox arbitraryCoinLock, JsonBox (arbitraryJsonCoin @'Btc)]
       }
 
 {- Fixtures -}
@@ -92,8 +93,15 @@ account = fst <$> testNewAcc
 
 -- | The pool an account is a part of: what its portfolio holds on its
 -- network
-poolOf :: DBAccountId -> ExceptT String (DB IO) Pool
-poolOf accId = accountPool <$> getAccountById accId
+poolOf :: DBAccountId -> ExceptT String (DB IO) (Pool 'Btc)
+poolOf accId = valueOn btc . accountPool <$> getAccountById accId
+
+-- | A question about the pool of an account of any network, for the
+-- helpers that both Bitcoin and Bitcoin Cash share
+withPoolOf :: DBAccountId -> (forall n. (HwNetwork n) => Pool n -> ExceptT String (DB IO) a) -> ExceptT String (DB IO) a
+withPoolOf accId question = do
+  On _ pool <- accountPool <$> getAccountById accId
+  question pool
 
 -- | The bip44 account on Bitcoin of another portfolio of the wallet:
 -- portfolio 1 of the test seed, whose first receiving address is
@@ -105,13 +113,13 @@ otherAccount = do
   fst <$> accountOf second btc Bip44
 
 -- | The address of the other portfolio these tests use, with its path
-otherAccountPaths :: Map Address SoftPath
+otherAccountPaths :: Map (Address 'Btc) SoftPath
 otherAccountPaths = Map.fromList [(account1Addr, Deriv :/ idx 0 :/ idx 0)]
 
 -- | The addresses of the account these tests use, with their derivation
 -- paths: the first two receiving addresses and the first two change
 -- addresses
-accountPaths :: Map Address SoftPath
+accountPaths :: Map (Address 'Btc) SoftPath
 accountPaths =
   Map.fromList
     [ (externalAddr 0, Deriv :/ idx 0 :/ idx 0),
@@ -122,31 +130,31 @@ accountPaths =
 
 -- | 50000 paid to the first receiving address by transaction 1, waiting in
 -- the mempool
-payment :: Store.Unspent
+payment :: Store.Unspent 'Btc
 payment = storeCoin (fakeTxHash 1, 0) Nothing (externalAddr 0) 50000
 
 -- | The same coin, confirmed at height 800000
-confirmedPayment :: Store.Unspent
+confirmedPayment :: Store.Unspent 'Btc
 confirmedPayment = storeCoin (fakeTxHash 1, 0) (Just 800000) (externalAddr 0) 50000
 
 -- | 20000 paid to the second receiving address by transaction 2, at height
 -- 800001
-secondPayment :: Store.Unspent
+secondPayment :: Store.Unspent 'Btc
 secondPayment = storeCoin (fakeTxHash 2, 0) (Just 800001) (externalAddr 1) 20000
 
 -- | 30000 paid to the second receiving address by transaction 3, waiting in
 -- the mempool
-thirdPayment :: Store.Unspent
+thirdPayment :: Store.Unspent 'Btc
 thirdPayment = storeCoin (fakeTxHash 3, 0) Nothing (externalAddr 1) 30000
 
 -- | 1000 at an output whose script pays no address, a bare script that
 -- anyone can spend: the store lists it without an address
-unaddressed :: Store.Unspent
+unaddressed :: Store.Unspent 'Btc
 unaddressed =
   Store.Unspent
     { Store.block = Store.MemRef 0,
       Store.outpoint = OutPoint (fakeTxHash 7) 0,
-      Store.value = 1000,
+      Store.value = Satoshi 1000,
       Store.script = BS.pack [0x51],
       Store.address = Nothing
     }
@@ -164,7 +172,7 @@ threeCoins accId = void $ refresh accId [confirmedPayment, secondPayment, thirdP
 
 -- | Refresh the coins of the addresses of these tests with what the store
 -- lists, as the sync does when their balances changed
-refresh :: DBAccountId -> [Store.Unspent] -> ExceptT String (DB IO) Refreshed
+refresh :: DBAccountId -> [Store.Unspent 'Btc] -> ExceptT String (DB IO) Refreshed
 refresh accId = refreshCoins btc accId (const seenTime) (Map.keys accountPaths)
 
 -- | What a refresh changed: how many coins, and the outpoints of those it
@@ -181,7 +189,7 @@ storedAt addr = lift $ map P.entityVal <$> P.selectList [DBCoinAddress P.==. add
 
 -- | The coins of an account as coins lists them when narrowed to its
 -- type: those after the coin given, or the first ones, up to the count
-accountCoins :: DBAccountId -> CoinFilter -> Maybe (Store.BlockRef, OutPoint) -> Maybe Natural -> ExceptT String (DB IO) [JsonCoin]
+accountCoins :: DBAccountId -> CoinFilter -> Maybe (Store.BlockRef, OutPoint) -> Maybe Natural -> ExceptT String (DB IO) [JsonCoin 'Btc]
 accountCoins accId shown afterM countM = do
   pool <- poolOf accId
   coinsAfter pool [accId] shown afterM countM
@@ -189,19 +197,20 @@ accountCoins accId shown afterM countM = do
 -- | The coins of the account as coins lists them: outpoint, confirmations
 -- and lock
 listed :: DBAccountId -> Maybe (Store.BlockRef, OutPoint) -> Maybe Natural -> ExceptT String (DB IO) [(OutPoint, Natural, Maybe CoinLock)]
-listed accId afterM countM = map (\c -> (jsonCoinOutpoint c, jsonCoinConfirmations c, jsonCoinLock c)) <$> accountCoins accId AllCoins afterM countM
+listed accId afterM countM = withPoolOf accId $ \pool ->
+  map (\c -> (jsonCoinOutpoint c, jsonCoinConfirmations c, jsonCoinLock c)) <$> coinsAfter pool [accId] AllCoins afterM countM
 
 -- | The outpoints of the coins of the account as `coins --reverse` lists
 -- them: those after the coin given, or the first ones, up to the count
 listedReversed :: DBAccountId -> Maybe (Store.BlockRef, OutPoint) -> Maybe Natural -> ExceptT String (DB IO) [OutPoint]
-listedReversed accId afterM countM = do
-  pool <- poolOf accId
+listedReversed accId afterM countM = withPoolOf accId $ \pool ->
   map (jsonCoinOutpoint . fst) <$> listedCoinsAfter ReverseOrder pool [accId] AllCoins noTagFilter afterM countM
 
 -- | The coins of the account as coins lists them, and whether each can be
 -- spent now
 spendableFlags :: DBAccountId -> ExceptT String (DB IO) [(OutPoint, Bool)]
-spendableFlags accId = map (\c -> (jsonCoinOutpoint c, jsonCoinSpendable c)) <$> accountCoins accId AllCoins Nothing Nothing
+spendableFlags accId = withPoolOf accId $ \pool ->
+  map (\c -> (jsonCoinOutpoint c, jsonCoinSpendable c)) <$> coinsAfter pool [accId] AllCoins Nothing Nothing
 
 -- | The coins of the account as coins lists them: the confirmations of
 -- each, and whether it is a coinbase coin that has not matured
@@ -210,7 +219,7 @@ confirmedAndImmature accId = map (\c -> (jsonCoinConfirmations c, jsonCoinImmatu
 
 -- | The coins of the pool of an account that are offered to the builder
 -- at a number of confirmations, as the store last reported them
-offered :: DBAccountId -> Natural -> ExceptT String (DB IO) [Store.Unspent]
+offered :: DBAccountId -> Natural -> ExceptT String (DB IO) [Store.Unspent 'Btc]
 offered accId minConf = do
   pool <- poolOf accId
   spendableCoins pool minConf
@@ -218,26 +227,25 @@ offered accId minConf = do
 -- | The outpoints of the coins of the pool of an account offered to the
 -- builder at a number of confirmations
 spendable :: DBAccountId -> Natural -> ExceptT String (DB IO) [OutPoint]
-spendable accId minConf = sort . map (.outpoint) <$> offered accId minConf
+spendable accId minConf = withPoolOf accId $ \pool -> sort . map (.outpoint) <$> spendableCoins pool minConf
 
 -- | The outpoints of the coins of the pool of an account the builder may
 -- not spend at a number of confirmations, each with why
 unspendable :: DBAccountId -> Natural -> ExceptT String (DB IO) [(OutPoint, LeftReason)]
-unspendable accId minConf = do
-  pool <- poolOf accId
+unspendable accId minConf = withPoolOf accId $ \pool ->
   sortOn fst . map (\(coin, lock) -> (coin.outpoint, lock)) <$> unspendableCoins pool minConf
 
 -- | What the pool of an account can spend now
 spendableOf :: DBAccountId -> ExceptT String (DB IO) Word64
-spendableOf accId = coinsSpendable <$> (coinTotals =<< poolOf accId)
+spendableOf accId = coinsSpendable <$> withPoolOf accId coinTotals
 
 -- | Lock the coin the user names, as lockcoin does without --network
-lockNamed :: OutPoint -> ExceptT String (DB IO) (Place, JsonCoin)
-lockNamed outpoint = lockCoin =<< walletCoin newConfig Nothing outpoint
+lockNamed :: OutPoint -> ExceptT String (DB IO) (Place, JsonCoin 'Btc)
+lockNamed outpoint = fmap placedOnBtc . lockCoin =<< walletCoin newConfig Nothing outpoint
 
 -- | Unlock the coin the user names, as unlockcoin does without --network
-unlockNamed :: OutPoint -> ExceptT String (DB IO) (Place, JsonCoin)
-unlockNamed outpoint = unlockCoin =<< walletCoin newConfig Nothing outpoint
+unlockNamed :: OutPoint -> ExceptT String (DB IO) (Place, JsonCoin 'Btc)
+unlockNamed outpoint = fmap placedOnBtc . unlockCoin =<< walletCoin newConfig Nothing outpoint
 
 -- | Label a transaction of the pool of an account
 labelTx :: DBAccountId -> TxHash -> Text -> ExceptT String (DB IO) ()
@@ -252,9 +260,8 @@ bestAt height = lift $ updateBest btc (fakeBlockHash 1) height 1700000000
 -- | A pending transaction of the pool of an account spending the first
 -- payment
 spendingFirst :: DBAccountId -> ExceptT String (DB IO) ()
-spendingFirst accId = do
-  pool <- poolOf accId
-  lift $ P.insert_ $ pendingRow pool (spendingTx [(fakeTxHash 1, 0)] [(otherAddr 0, 49000)])
+spendingFirst accId = withPoolOf accId $ \pool ->
+  lift $ P.insert_ $ pendingRow pool (spendingTx [(fakeTxHash 1, 0)] [(keyHashOn (otherAddr 0), 49000)])
 
 -- | A pending transaction of the portfolio on Bitcoin Cash spending the
 -- outpoint of the first payment: from before the fork, the same
@@ -269,19 +276,19 @@ spendingFirstOnCash = do
 -- that spoil one of its columns
 paymentRow :: DBAccountId -> DBCoin
 paymentRow accId =
-  DBCoin accId (outpointBytes firstCoin) "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj" 50000 (S.encode (Store.BlockRef 800000 0)) seenTime False False fixtureTime
+  DBCoin accId (outpointBytes firstCoin) "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj" 50000 (encodeSerial (Store.BlockRef 800000 0)) seenTime False False fixtureTime
 
 -- | The confirmed payment, its script written in other bytes: the
 -- 20-byte hash of the first receiving address pushed with OP_PUSHDATA1
 -- (4c 14) instead of the one-byte push (14). The script means the same and
 -- reads as the same address, but it is not standard: only a miner can put
 -- it in a block, and a signature over the standard script does not spend it.
-oddlyWrittenPayment :: Store.Unspent
+oddlyWrittenPayment :: Store.Unspent 'Btc
 oddlyWrittenPayment =
   Store.Unspent
     { Store.block = Store.BlockRef 800000 0,
       Store.outpoint = firstCoin,
-      Store.value = 50000,
+      Store.value = Satoshi 50000,
       Store.script = fromJust (decodeHex "76a94c14c80d55223e2f1061363add2a7b0363c285bf298d88ac"),
       Store.address = Just (externalAddr 0)
     }
@@ -290,68 +297,68 @@ oddlyWrittenPayment =
 
 -- | Store the summary of a transaction of the store for the pool of the
 -- account of these tests, as the sync does
-summarise :: DBAccountId -> Store.Transaction -> ExceptT String (DB IO) ()
+summarise :: DBAccountId -> Store.Transaction 'Btc -> ExceptT String (DB IO) ()
 summarise = summariseFor accountPaths
 
 -- | Store the summary of a transaction of the store for the pool of an
 -- account, as the sync does, the addresses of the pool given with their
 -- paths: those of its bip44 account
-summariseFor :: Map Address SoftPath -> DBAccountId -> Store.Transaction -> ExceptT String (DB IO) ()
+summariseFor :: Map (Address 'Btc) SoftPath -> DBAccountId -> Store.Transaction 'Btc -> ExceptT String (DB IO) ()
 summariseFor paths accId tx = do
   pool <- poolOf accId
-  void $ lift $ repsertSummary pool tx.txid tx.block (storeTime tx.timestamp) (storeSummary btc (Map.map legacyPath paths) tx) Nothing
+  void $ lift $ repsertSummary pool tx.txid tx.block (storeTime tx.timestamp) (storeSummary (Map.map legacyPath paths) tx) Nothing
 
 -- | Transaction 1 confirmed at 800000: someone else pays the first payment
-firstPaymentTx :: Store.Transaction
+firstPaymentTx :: Store.Transaction 'Btc
 firstPaymentTx = spendingStoreTx (fakeTxHash 1) (Store.BlockRef 800000 0) (fakeTxHash 21, 0) (otherAddr 1) [(externalAddr 0, 50000)]
 
 -- | Transaction 3 in the mempool: someone else pays the third payment
-thirdPaymentTx :: Store.Transaction
+thirdPaymentTx :: Store.Transaction 'Btc
 thirdPaymentTx = spendingStoreTx (fakeTxHash 3) (Store.MemRef 0) (fakeTxHash 23, 0) (otherAddr 1) [(externalAddr 1, 30000)]
 
 -- | Transaction 8 in the mempool: the account pays 30000 from the confirmed
 -- first payment, with 19000 of change at the first change address
-ownPaymentTx :: Store.Transaction
+ownPaymentTx :: Store.Transaction 'Btc
 ownPaymentTx = spendingStoreTx (fakeTxHash 8) (Store.MemRef 0) (fakeTxHash 1, 0) (externalAddr 0) [(otherAddr 0, 30000), (internalAddr 0, 19000)]
 
 -- | The change of transaction 8
-ownChange :: Store.Unspent
+ownChange :: Store.Unspent 'Btc
 ownChange = storeCoin (fakeTxHash 8, 1) Nothing (internalAddr 0) 19000
 
 -- | Transaction 9 in the mempool: the account pays 20000 from the
 -- unconfirmed third payment, with 9000 of change at the second change
 -- address
-paymentOnThirdTx :: Store.Transaction
+paymentOnThirdTx :: Store.Transaction 'Btc
 paymentOnThirdTx = spendingStoreTx (fakeTxHash 9) (Store.MemRef 0) (fakeTxHash 3, 0) (externalAddr 1) [(otherAddr 0, 20000), (internalAddr 1, 9000)]
 
 -- | The change of transaction 9
-changeOnThird :: Store.Unspent
+changeOnThird :: Store.Unspent 'Btc
 changeOnThird = storeCoin (fakeTxHash 9, 1) Nothing (internalAddr 1) 9000
 
 -- | Transaction 10 in the mempool: the account pays 30000 to the other
 -- account from the confirmed first payment, with 19000 of change at the
 -- first change address
-paymentToOtherTx :: Store.Transaction
+paymentToOtherTx :: Store.Transaction 'Btc
 paymentToOtherTx = spendingStoreTx (fakeTxHash 10) (Store.MemRef 0) (fakeTxHash 1, 0) (externalAddr 0) [(account1Addr, 30000), (internalAddr 0, 19000)]
 
 -- | The coin of the other account from transaction 10
-paidToOther :: Store.Unspent
+paidToOther :: Store.Unspent 'Btc
 paidToOther = storeCoin (fakeTxHash 10, 0) Nothing account1Addr 30000
 
 -- | Transaction 11 in the mempool: the account pays 20000 to the other
 -- account from the unconfirmed third payment, with 9000 of change at the
 -- second change address
-paymentToOtherOnThirdTx :: Store.Transaction
+paymentToOtherOnThirdTx :: Store.Transaction 'Btc
 paymentToOtherOnThirdTx = spendingStoreTx (fakeTxHash 11) (Store.MemRef 0) (fakeTxHash 3, 0) (externalAddr 1) [(account1Addr, 20000), (internalAddr 1, 9000)]
 
 -- | The coin of the other account from transaction 11
-paidToOtherOnThird :: Store.Unspent
+paidToOtherOnThird :: Store.Unspent 'Btc
 paidToOtherOnThird = storeCoin (fakeTxHash 11, 0) Nothing account1Addr 20000
 
 -- | Transaction 12 in the mempool: the account and someone else pay the
 -- other account 69000 together, 50000 from the confirmed first payment and
 -- 20000 from a coin of theirs, with a fee of 1000
-jointPaymentToOtherTx :: Store.Transaction
+jointPaymentToOtherTx :: Store.Transaction 'Btc
 jointPaymentToOtherTx =
   storeTx
     (fakeTxHash 12)
@@ -361,15 +368,15 @@ jointPaymentToOtherTx =
     1000
 
 -- | The coin of the other account from transaction 12
-jointlyPaidToOther :: Store.Unspent
+jointlyPaidToOther :: Store.Unspent 'Btc
 jointlyPaidToOther = storeCoin (fakeTxHash 12, 0) Nothing account1Addr 69000
 
 -- | The coinbase of block 800000, paying the reward of 312500000 to the
 -- first receiving address. Its single input spends nothing and carries the
 -- height of the block, as BIP34 asks.
-coinbase :: Tx
+coinbase :: Tx 'Btc
 coinbase =
-  Tx 1 [TxIn nullOutPoint (BS.pack [0x03, 0x00, 0x35, 0x0c]) maxBound] [TxOut 312500000 (addressScript (externalAddr 0))] [] 0
+  Tx 1 [TxIn nullOutPoint (BS.pack [0x03, 0x00, 0x35, 0x0c]) finalSequence] [TxOut (Satoshi 312500000) (addressScript (externalAddr 0))] [] (LockTime 0)
 
 {- Refreshing -}
 
@@ -382,7 +389,7 @@ refreshingSpec =
         (changes <$> refresh accId [payment]) `dbShouldBeE` (1, [firstCoin], [])
         rows <- storedAt "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"
         liftIO $ do
-          map (\c -> (dBCoinAccount c, dBCoinValue c, S.decode (dBCoinBlockRef c))) rows `shouldBe` [(accId, 50000, Right (Store.MemRef 0))]
+          map (\c -> (dBCoinAccount c, dBCoinValue c, decodeSerial (dBCoinBlockRef c))) rows `shouldBe` [(accId, 50000, Right (Store.MemRef 0))]
 
     -- 01 for a block, 0xffffffff - 800000 = 0xfff3caff, then 0xffffffff -
     -- 0 = 0xffffffff
@@ -435,7 +442,7 @@ refreshingSpec =
         _ <- refresh accId [payment]
         (changes <$> refresh accId [confirmedPayment]) `dbShouldBeE` (1, [], [])
         rows <- storedAt "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"
-        liftIO $ map (S.decode . dBCoinBlockRef) rows `shouldBe` [Right (Store.BlockRef 800000 0)]
+        liftIO $ map (decodeSerial . dBCoinBlockRef) rows `shouldBe` [Right (Store.BlockRef 800000 0)]
         offered accId 0 `dbShouldBeE` [confirmedPayment]
 
     it "deletes a coin the store no longer lists, as once it is spent" $
@@ -470,11 +477,6 @@ refreshingSpec =
       inDatabaseE $ do
         accId <- account
         (changes <$> refresh accId [oddlyWrittenPayment]) `dbShouldBeE` (0, [], [])
-
-    it "refuses an address its network cannot write" $
-      inDatabaseE $ do
-        (accId, _) <- testNewAccBch
-        lift $ dbShouldFailWith "The coins of an address of another network cannot be refreshed" $ refreshCoins bch accId (const seenTime) [segwitAddr] []
 
 {- Listing -}
 
@@ -751,7 +753,8 @@ listingSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAccBch
         _ <- refreshCoins bch accId (const seenTime) [bchExternalAddr] [storeCoin (fakeTxHash 5, 0) (Just 800000) bchExternalAddr 10000]
-        (map jsonCoinAddress <$> accountCoins accId AllCoins Nothing Nothing) `dbShouldBeE` [bchExternalAddr]
+        pool <- valueOn bch . accountPool <$> getAccountById accId
+        (map jsonCoinAddress <$> coinsAfter pool [accId] AllCoins Nothing Nothing) `dbShouldBeE` [bchExternalAddr]
 
     it "refuses a stored coin whose address does not read, rather than leaving it out" $
       inDatabaseE $ do
@@ -1094,7 +1097,7 @@ balancePathsReversed :: DBAccountId -> Maybe (DBAddress, CoinBalance) -> Maybe N
 balancePathsReversed accId afterM countM = map (pathText . addrPath . fst) <$> coinBalancesAfter ReverseOrder btc [accId] noTagFilter afterM countM
 
 -- | A confirmed coin of a value at an address, paid by a transaction
-paidAt :: Word8 -> Address -> Natural -> Store.Unspent
+paidAt :: Word8 -> Address 'Btc -> Natural -> Store.Unspent 'Btc
 paidAt tx addr = storeCoin (fakeTxHash tx, 0) (Just 800000) addr
 
 coinBalanceSpec :: Spec
@@ -1441,14 +1444,14 @@ tokensSpec =
         _ <- cashAccountWithTokens
         lift $
           dbShouldFailWith "The coin holds tokens (CashTokens), and hw never spends such a coin: it needs no lock" $
-            lockCoin =<< walletCoin newConfig (Just bch) withTokens
+            lockCoin =<< walletCoin newConfig (Just (AnyNetwork bch)) withTokens
 
     it "is refused by unlockcoin, which says nothing unlocks it" $
       inDatabaseE $ do
         _ <- cashAccountWithTokens
         lift $
           dbShouldFailWith "The coin holds tokens (CashTokens), and nothing unlocks it: hw does not handle tokens and never spends such a coin. Move it with a wallet that handles the tokens of Bitcoin Cash" $
-            unlockCoin =<< walletCoin newConfig (Just bch) withTokens
+            unlockCoin =<< walletCoin newConfig (Just (AnyNetwork bch)) withTokens
 
     -- A row from a build that did not know tokens, or one gone wrong, says
     -- the coin holds none
@@ -1567,6 +1570,7 @@ sharedKeySpec :: Spec
 sharedKeySpec =
   describe "A coin that two test networks sharing a key both report" $ do
     let reported = storeCoin (fakeTxHash 1, 0) (Just 800000) testnetExternalAddr 50000
+        reported4 = storeCoin (fakeTxHash 1, 0) (Just 800000) (keyHashOn testnetExternalAddr) 50000
         -- hw shows every network here, but for the tests of the hidden ones
         shown = showingEveryNetwork newConfig
         onBothTestnets = do
@@ -1574,10 +1578,10 @@ sharedKeySpec =
           (testnet3Id, _) <- accountOf portfolio btcTestnet3 Bip44
           (testnet4Id, _) <- accountOf portfolio btcTest4 Bip44
           _ <- refreshCoins btcTestnet3 testnet3Id (const seenTime) [testnetExternalAddr] [reported]
-          _ <- refreshCoins btcTest4 testnet4Id (const seenTime) [testnetExternalAddr] [reported]
+          _ <- refreshCoins btcTest4 testnet4Id (const seenTime) [keyHashOn testnetExternalAddr] [reported4]
           return (testnet3Id, testnet4Id)
         -- The network and the account of the row a command takes
-        taken :: (Network, DBCoin) -> (String, DBAccountId)
+        taken :: (AnyNetwork, DBCoin) -> (String, DBAccountId)
         taken (net, row) = (net.name, dBCoinAccount row)
     it "is kept in a row for each account, under the same outpoint" $
       inDatabaseE $ do
@@ -1600,17 +1604,17 @@ sharedKeySpec =
     it "names the row on the --network when a command names the coin" $
       inDatabaseE $ do
         (_, testnet4Id) <- onBothTestnets
-        (taken <$> walletCoin shown (Just btcTest4) firstCoin) `dbShouldBeE` ("btctest4", testnet4Id)
+        (taken <$> walletCoin shown (Just (AnyNetwork btcTest4)) firstCoin) `dbShouldBeE` ("btctest4", testnet4Id)
 
     it "names the row on the default network without --network" $
       inDatabaseE $ do
         (testnet3Id, _) <- onBothTestnets
-        (taken <$> walletCoin shown {configDefaultNetwork = btcTestnet3} Nothing firstCoin) `dbShouldBeE` ("btctest", testnet3Id)
+        (taken <$> walletCoin shown {configDefaultNetwork = AnyNetwork btcTestnet3} Nothing firstCoin) `dbShouldBeE` ("btctest", testnet3Id)
 
     it "takes --network over the default network" $
       inDatabaseE $ do
         (_, testnet4Id) <- onBothTestnets
-        (taken <$> walletCoin shown {configDefaultNetwork = btcTestnet3} (Just btcTest4) firstCoin) `dbShouldBeE` ("btctest4", testnet4Id)
+        (taken <$> walletCoin shown {configDefaultNetwork = AnyNetwork btcTestnet3} (Just (AnyNetwork btcTest4)) firstCoin) `dbShouldBeE` ("btctest4", testnet4Id)
 
     -- The default network is btc, where the coin is not
     it "is refused without --network when the default network has no row of it, naming the networks that have" $
@@ -1625,7 +1629,7 @@ sharedKeySpec =
         _ <- onBothTestnets
         lift $
           dbShouldFailWith "The coin 0000000000000000000000000000000000000000000000000000000000000001:0 is on btctest and btctest4, not on the --network btc" $
-            walletCoin shown (Just btc) firstCoin
+            walletCoin shown (Just (AnyNetwork btc)) firstCoin
 
     -- The coin is on btctest alone, and the default network is btc
     it "names its one row without --network when one network alone has it, whatever the default network" $
@@ -1640,7 +1644,7 @@ sharedKeySpec =
     it "names its row on the one network hw shows that has it, without --network, though a hidden network has it too" $
       inDatabaseE $ do
         (_, testnet4Id) <- onBothTestnets
-        (taken <$> walletCoin (showingNetworks [btc, bch, btcTest4] newConfig) Nothing firstCoin) `dbShouldBeE` ("btctest4", testnet4Id)
+        (taken <$> walletCoin (showingNetworks [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTest4] newConfig) Nothing firstCoin) `dbShouldBeE` ("btctest4", testnet4Id)
 
     -- The configuration shows btc and bch
     it "is refused when the networks that have it are all hidden, naming them, with the command that shows one" $
@@ -1653,7 +1657,7 @@ sharedKeySpec =
     it "is locked by the user on the network named alone" $
       inDatabaseE $ do
         (testnet3Id, testnet4Id) <- onBothTestnets
-        _ <- lockCoin =<< walletCoin shown (Just btcTest4) firstCoin
+        _ <- lockCoin =<< walletCoin shown (Just (AnyNetwork btcTest4)) firstCoin
         (map coinOutpoint <$> lift (userLockedCoins testnet4Id)) `dbShouldBeE` [Right firstCoin]
         lift (userLockedCoins testnet3Id) `dbShouldBeE` []
 
@@ -1661,15 +1665,15 @@ sharedKeySpec =
       inDatabaseE $ do
         _ <- onBothTestnets
         portfolio <- testPortfolio
-        _ <- lockCoin =<< walletCoin shown (Just btcTest4) firstCoin
+        _ <- lockCoin =<< walletCoin shown (Just (AnyNetwork btcTest4)) firstCoin
         (map (.outpoint) <$> spendableCoins (portfolioPool portfolio btcTest4) 1) `dbShouldBeE` []
         (map (.outpoint) <$> spendableCoins (portfolioPool portfolio btcTestnet3) 1) `dbShouldBeE` [firstCoin]
 
     it "is shown where it is: in the portfolio, on the network of its row" $
       inDatabaseE $ do
         _ <- onBothTestnets
-        (place, coin) <- shownCoin =<< walletCoin shown (Just btcTest4) firstCoin
-        liftIO $ (placeNetwork place).name `shouldBe` "btctest4"
+        held@(On _ (Placed _ coin)) <- shownCoin =<< walletCoin shown (Just (AnyNetwork btcTest4)) firstCoin
+        liftIO $ (placeNetwork (placedAt held)).name `shouldBe` "btctest4"
         liftIO $ (jsonCoinOutpoint coin, jsonCoinValue coin) `shouldBe` (firstCoin, 50000)
 
 {- The life of a coin -}
@@ -1789,12 +1793,6 @@ rowSpec =
       Map.map (map (.outpoint) . Map.elems) (groupCoins btc [oddlyWrittenPayment, secondPayment])
         `shouldBe` Map.fromList [("1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", [secondCoin])]
 
-    it "is left out of the groups when the network cannot write its address" $ do
-      let segwit = storeCoin (fakeTxHash 6, 0) Nothing segwitAddr 1000
-          cash = storeCoin (fakeTxHash 5, 0) Nothing bchExternalAddr 1000
-      Map.map (map (.outpoint) . Map.elems) (groupCoins bch [segwit, cash])
-        `shouldBe` Map.fromList [(bchExternalAddrText, [OutPoint (fakeTxHash 5) 0])]
-
 {- JSON -}
 
 jsonSpec :: Spec
@@ -1822,8 +1820,8 @@ jsonSpec =
               "type": "bip44",
               "time": "2023-11-14T22:13:20Z"
             }|]
-      eitherDecode (cs json) `shouldBe` Right (marshalValue btc coin)
-      unmarshalJSON btc (cs json) `shouldBe` Just coin
+      eitherDecode (cs json) `shouldBe` Right (Json.toJSON coin)
+      decode (cs json) `shouldBe` Just coin
 
     it "writes a coinbase coin with 99 confirmations as immature and not spendable, and reads it back" $ do
       let coin = JsonCoin firstCoin (externalAddr 0) 312500000 (Store.BlockRef 800000 0) 99 Nothing Nothing False True "" "" [] False (Just (legacyPath (Deriv :/ idx 0 :/ idx 0))) (Just seenTime)
@@ -1847,8 +1845,8 @@ jsonSpec =
               "type": "bip44",
               "time": "2023-11-14T22:13:20Z"
             }|]
-      eitherDecode (cs json) `shouldBe` Right (marshalValue btc coin)
-      unmarshalJSON btc (cs json) `shouldBe` Just coin
+      eitherDecode (cs json) `shouldBe` Right (Json.toJSON coin)
+      decode (cs json) `shouldBe` Just coin
 
     -- The pending transaction a1075db5 spends the coin
     it "writes an unconfirmed and locked coin of Bitcoin Cash with its cash address, and the pending transaction that locks it" $ do
@@ -1873,8 +1871,8 @@ jsonSpec =
               "type": "bip44",
               "time": null
             }|]
-      eitherDecode (cs json) `shouldBe` Right (marshalValue bch coin)
-      unmarshalJSON bch (cs json) `shouldBe` Just coin
+      eitherDecode (cs json) `shouldBe` Right (Json.toJSON coin)
+      decode (cs json) `shouldBe` Just coin
 
     it "names the lock of a pending replacement, and reads it back" $ do
       Json.toJSON LockedByReplacement `shouldBe` Json.String "replacement"
@@ -1884,7 +1882,7 @@ jsonSpec =
 
 -- | A confirmed coin of the test wallet: an output of a fake transaction, at
 -- the external address of the same index
-unspentAt :: Word8 -> Word32 -> Natural -> Store.Unspent
+unspentAt :: Word8 -> Word32 -> Natural -> Store.Unspent 'Btc
 unspentAt w i = storeCoin (fakeTxHash w, i) (Just 800000) (externalAddr (fromIntegral i))
 
 leftSpec :: Spec
@@ -1995,8 +1993,8 @@ leftSpec =
               "reason": "dust",
               "lockingtags": []
             }|]
-      eitherDecode (cs json) `shouldBe` Right (marshalValue btc left)
-      unmarshalJSON btc (cs json) `shouldBe` Just left
+      eitherDecode (cs json) `shouldBe` Right (Json.toJSON left)
+      decode (cs json) `shouldBe` Just left
 
     it "name each reason in JSON" $
       (Json.toJSON <$> [WorthLessThanFee, Locked LockedByUser, Locked LockedByTag, Locked LockedByTransaction, Locked LockedByReplacement, NotSpendableYet, NotGiven])

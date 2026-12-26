@@ -1,4 +1,7 @@
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TupleSections #-}
 
 -- | The pending transactions of a portfolio on a network, a pool, from
@@ -43,26 +46,26 @@ import Control.Monad
 import Control.Monad.Except
 import Control.Monad.IO.Class (MonadIO (liftIO))
 import Control.Monad.Reader (MonadTrans (lift))
-import qualified Data.Aeson as Json
 import qualified Data.ByteString as BS
+import qualified Data.Bytewise.Json as Json
 import Data.Containers.ListUtils (nubOrd, nubOrdOn)
 import Data.List (find, nub, sort)
 import Data.List.NonEmpty (NonEmpty)
 import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Map.Strict as Map
 import Data.Maybe (catMaybes, fromMaybe, isJust, listToMaybe, mapMaybe)
-import qualified Data.Serialize as S
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (UTCTime, getCurrentTime)
+import Data.Type.Equality ((:~:) (..))
 import Database.Esqueleto.Legacy as E
 import qualified Database.Persist as P
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.Config (Config, commandNetwork, configDefaultNetwork, isShown, networksText, onHiddenNetworks, onShownNetworks)
+import Haskoin.Wallet.Config (Config, configDefaultNetwork, isShown, networksText, onHiddenNetworks, onShownNetworks)
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
@@ -71,7 +74,8 @@ import Haskoin.Wallet.Database.RawTx
 import Haskoin.Wallet.Database.Tag (addressTagsAmong, clearAddressTags, copyTxTags, deleteTxTags, lockingTags, moveTxTags, setAddressTags, sharedAddressTags, tagTx, untagTx)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Database.TxLabel (setTxLabel, txLabel)
-import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), networkNamed, poolPathText)
+import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), poolPathText)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), networkNamed, onNetwork, sameNetwork)
 import Haskoin.Wallet.ShortId (ShortId, shortCoinText, shortHashText, startsWith)
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Tags (ShownTag (..), Tag, readTag, tagText, tagsText)
@@ -83,18 +87,18 @@ import Numeric.Natural (Natural)
 {- What a transaction touches -}
 
 -- | What a transaction of the wallet touches, read from its summary
-data Touched = Touched
+data Touched n = Touched
   { -- | The coins it spends
     coinsSpent :: ![OutPoint],
     -- | Its internal addresses, where its change goes, and their paths
-    changeAddresses :: ![Address],
+    changeAddresses :: ![Address n],
     changePaths :: ![PoolPath]
   }
 
 -- | What the transaction of a summary touches. Its change addresses are
 -- the internal addresses it pays, and no other: change that goes back to
 -- a receiving address is not among them.
-touchedBy :: TxSummary -> Touched
+touchedBy :: TxSummary n -> Touched n
 touchedBy summary =
   Touched
     { coinsSpent = concatMap myInputsOutpoints (Map.elems summary.summaryMyInputs),
@@ -107,11 +111,11 @@ touchedBy summary =
 {- Pending transactions in the database -}
 
 -- | A pending transaction as the database holds it
-data PendingTx = PendingTx
+data PendingTx n = PendingTx
   { pendingTxKey :: !DBPendingTxId,
     -- | The portfolio and the network it is of
-    pendingTxPool :: !Pool,
-    pendingTxData :: !TxSignData,
+    pendingTxPool :: !(Pool n),
+    pendingTxData :: !(TxSignData n),
     -- | Sent to the network by the user
     pendingTxOnline :: !Bool,
     -- | A coin it spends was spent by another transaction, or is gone, as
@@ -127,10 +131,17 @@ data PendingTx = PendingTx
 
 -- | A row read back. A row whose signing data does not decode is an error,
 -- never a transaction that is not there.
-fromRow :: Entity DBPendingTx -> Either String PendingTx
-fromRow (Entity key row) = do
-  tsd <- Json.eitherDecode $ BS.fromStrict $ dBPendingTxBlob row
-  net <- maybeToEither "A pending transaction names a network hw does not know" $ networkNamed (cs (dBPendingTxNetwork row))
+fromRow :: Entity DBPendingTx -> Either String (On PendingTx)
+fromRow entity@(Entity _ row) = do
+  AnyNetwork net <- maybeToEither "A pending transaction names a network hw does not know" $ networkNamed (cs (dBPendingTxNetwork row))
+  On net <$> fromRowOn net entity
+
+-- | The pending transaction of a row of the network given: the network
+-- of the pool the row was asked for, or the one the row names
+-- ('fromRow')
+fromRowOn :: (HwNetwork n) => Network n -> Entity DBPendingTx -> Either String (PendingTx n)
+fromRowOn net (Entity key row) = do
+  tsd <- Json.eitherDecodeStrict' (dBPendingTxBlob row)
   opened <- mapM readTag (Text.words (dBPendingTxOpenedTags row))
   return
     PendingTx
@@ -144,15 +155,15 @@ fromRow (Entity key row) = do
       }
 
 -- | The signing data as a row stores it
-blob :: TxSignData -> BS.ByteString
-blob = BS.toStrict . Json.encode
+blob :: TxSignData n -> BS.ByteString
+blob = Json.encodeStrict . Json.toJSON
 
 -- | The answer to a hash that is not among the pending transactions
 noPendingTx :: String
 noPendingTx = "The pending transaction does not exist"
 
 -- | The pending transaction with the given nosigHash, if there is one
-lookupPendingTx :: (MonadUnliftIO m) => TxHash -> ExceptT String (DB m) (Maybe PendingTx)
+lookupPendingTx :: (MonadUnliftIO m) => TxHash -> ExceptT String (DB m) (Maybe (On PendingTx))
 lookupPendingTx pendingHash = do
   rowM <- lift $ P.getEntity $ DBPendingTxKey $ hashBytes pendingHash
   liftEither $ mapM fromRow rowM
@@ -161,23 +172,23 @@ lookupPendingTx pendingHash = do
 -- nosigHash, or by its id once it is signed, as hw shows it then. The rows
 -- are keyed by the nosigHash. An id is looked for among all the rows, which
 -- are few: the sync retires a transaction once the network lists it.
-findPendingTx :: (MonadUnliftIO m) => TxHash -> ExceptT String (DB m) (Maybe PendingTx)
+findPendingTx :: (MonadUnliftIO m) => TxHash -> ExceptT String (DB m) (Maybe (On PendingTx))
 findPendingTx named = do
   byNosig <- lookupPendingTx named
   case byNosig of
     Just held -> return (Just held)
     Nothing -> do
       held <- liftEither . mapM fromRow =<< lift (pendingRows Nothing Nothing Nothing)
-      return $ find (signedWithId named) held
+      return $ find (\(On _ p) -> signedWithId named p) held
 
 -- | The pending transaction a command names, which must exist: by its
 -- nosigHash, or by its id once it is signed
-requirePendingTx :: (MonadUnliftIO m) => TxHash -> ExceptT String (DB m) PendingTx
+requirePendingTx :: (MonadUnliftIO m) => TxHash -> ExceptT String (DB m) (On PendingTx)
 requirePendingTx named = findPendingTx named >>= liftMaybe noPendingTx
 
 -- | Whether the pending transaction is signed and has the id. An unsigned
 -- transaction has no id yet: the hash of its bytes changes once signed.
-signedWithId :: TxHash -> PendingTx -> Bool
+signedWithId :: TxHash -> PendingTx n -> Bool
 signedWithId tid p = isSigned tx && txHash tx == tid
   where
     tx = txSignDataTx p.pendingTxData
@@ -189,9 +200,9 @@ signedWithId tid p = isSigned tx && txHash tx == tid
 pendingHashesWith :: (MonadUnliftIO m) => ShortId -> ExceptT String (DB m) [TxHash]
 pendingHashesWith short = do
   held <- liftEither . mapM fromRow =<< lift (pendingRows Nothing Nothing Nothing)
-  return $ filter (startsWith short) (concatMap hashesOf held)
+  return $ filter (startsWith short) (concatMap (\(On _ p) -> hashesOf p) held)
   where
-    hashesOf :: PendingTx -> [TxHash]
+    hashesOf :: PendingTx n -> [TxHash]
     hashesOf p =
       let tx = txSignDataTx p.pendingTxData
        in nosigHash tx : [txHash tx | isSigned tx]
@@ -209,7 +220,7 @@ walletHashesWith short = (<>) <$> pendingHashesWith short <*> lift (walletTxidsW
 -- created at the same time by their nosigHashes, so that the order is
 -- settled: those after the transaction given, by when it was created and
 -- its nosigHash, or the first ones, up to the count, or all of them
-pendingRows :: (MonadUnliftIO m) => Maybe [Pool] -> Maybe (UTCTime, TxHash) -> Maybe Natural -> DB m [Entity DBPendingTx]
+pendingRows :: (MonadUnliftIO m) => Maybe [On Pool] -> Maybe (UTCTime, TxHash) -> Maybe Natural -> DB m [Entity DBPendingTx]
 pendingRows poolsM afterM countM =
   select . from $ \p -> do
     forM_ poolsM $ \pools ->
@@ -222,48 +233,56 @@ pendingRows poolsM afterM countM =
     forM_ countM $ limit . rowLimit
     return p
   where
-    inPool' p pool =
+    inPool' p (On _ pool) =
       p ^. DBPendingTxPortfolio ==. val pool.poolPortfolio
         &&. p ^. DBPendingTxNetwork ==. val (poolNetworkName pool)
 
 -- | The pending transactions of a pool, newest first
-pendingTxs :: (MonadUnliftIO m) => Pool -> ExceptT String (DB m) [PendingTx]
-pendingTxs pool = liftEither . mapM fromRow =<< lift (pendingRows (Just [pool]) Nothing Nothing)
+pendingTxs :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT String (DB m) [PendingTx n]
+pendingTxs pool = poolPendingTxs pool Nothing Nothing
+
+-- | The pending transactions of a pool, newest first, after a cursor and
+-- up to a count when they are given ('pendingRows')
+poolPendingTxs :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe (UTCTime, TxHash) -> Maybe Natural -> ExceptT String (DB m) [PendingTx n]
+poolPendingTxs pool afterM countM =
+  liftEither . mapM (fromRowOn pool.poolNetwork) =<< lift (pendingRows (Just [On pool.poolNetwork pool]) afterM countM)
 
 -- | The pending transactions of a pool as summaries, newest first: those
 -- after the transaction given, or the first ones, up to the count, or all
 -- of them
-pendingTxsAfter :: (MonadUnliftIO m) => Pool -> Maybe (UTCTime, TxHash) -> Maybe Natural -> ExceptT String (DB m) [TxInfo]
-pendingTxsAfter pool afterM countM = map snd <$> pendingAfter (Just [pool]) afterM countM
+pendingTxsAfter :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe (UTCTime, TxHash) -> Maybe Natural -> ExceptT String (DB m) [TxInfo n]
+pendingTxsAfter pool afterM countM = mapM pendingSummary =<< poolPendingTxs pool afterM countM
 
 -- | The pending transactions of the pools, or of every pool, newest
 -- first, each as a summary with where it is: those after the transaction
 -- given, or the first ones, up to the count, or all of them
-pendingAfter :: (MonadUnliftIO m) => Maybe [Pool] -> Maybe (UTCTime, TxHash) -> Maybe Natural -> ExceptT String (DB m) [(Place, TxInfo)]
+pendingAfter :: (MonadUnliftIO m) => Maybe [On Pool] -> Maybe (UTCTime, TxHash) -> Maybe Natural -> ExceptT String (DB m) [On (Placed TxInfo)]
 pendingAfter poolsM afterM countM = do
   held <- liftEither . mapM fromRow =<< lift (pendingRows poolsM afterM countM)
-  forM held $ \p -> (,) <$> poolPlace p.pendingTxPool <*> pendingSummary p
+  forM held $ \(On net p) -> do
+    place <- poolPlace p.pendingTxPool
+    On net . Placed place.placePortfolio <$> pendingSummary p
 
 -- | Where the listing goes on after the pending transaction --after names,
 -- by either of its hashes: when it was created, and its nosigHash, which
 -- orders the transactions created at the same time. Or why the pools, or
 -- any pool, do not hold it.
-pendingCursor :: (MonadUnliftIO m) => Maybe [Pool] -> TxHash -> ExceptT String (DB m) (UTCTime, TxHash)
+pendingCursor :: (MonadUnliftIO m) => Maybe [On Pool] -> TxHash -> ExceptT String (DB m) (UTCTime, TxHash)
 pendingCursor poolsM named = do
-  p <- requirePendingTx named
+  On net p <- requirePendingTx named
   case poolsM of
-    Just pools | p.pendingTxPool `notElem` pools -> throwError "The pending transaction is not among those listed"
+    Just pools | On net p.pendingTxPool `notElem` pools -> throwError "The pending transaction is not among those listed"
     _ -> return (p.pendingTxCreated, nosigHash (txSignDataTx p.pendingTxData))
 
 -- | The kind and the public key of each account of a pool, as the
 -- summaries and the signers take the accounts
-poolKeys :: (MonadUnliftIO m) => Pool -> DB m [(AccountKind, XPubKey)]
+poolKeys :: (MonadUnliftIO m) => Pool n -> DB m [(AccountKind, XPubKey)]
 poolKeys pool = map (\(_, acc) -> (accountKind acc, accountXPubKey acc)) <$> poolAccounts pool
 
 -- | The transaction of the signing data as the pool sees it: parsed
 -- against the keys of its accounts, with its labels as the wallet has
 -- them, and the addresses of other portfolios it pays ('fillTxInfo')
-txInfoOf :: (MonadUnliftIO m) => Pool -> TxSignData -> ExceptT String (DB m) TxInfo
+txInfoOf :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxSignData n -> ExceptT String (DB m) (TxInfo n)
 txInfoOf pool tsd = do
   keys <- lift $ poolKeys pool
   info <- liftEither $ parseTxSignData pool.poolNetwork keys tsd
@@ -271,7 +290,7 @@ txInfoOf pool tsd = do
 
 -- | The summary of a pending transaction: the transaction as its portfolio
 -- sees it, with its status as held
-pendingSummary :: (MonadUnliftIO m) => PendingTx -> ExceptT String (DB m) TxInfo
+pendingSummary :: (MonadUnliftIO m, HwNetwork n) => PendingTx n -> ExceptT String (DB m) (TxInfo n)
 pendingSummary p = do
   info <- txInfoOf p.pendingTxPool p.pendingTxData
   return info {txInfoStatus = heldStatus p info.txInfoStatus}
@@ -281,7 +300,7 @@ pendingSummary p = do
 -- found it in conflict, and when it was created. The signing data
 -- describes a transaction in preparation; one on the chain is not held and
 -- is left as it is.
-heldStatus :: PendingTx -> TxStatus -> TxStatus
+heldStatus :: PendingTx n -> TxStatus -> TxStatus
 heldStatus p (Pending status) =
   Pending
     status
@@ -289,7 +308,7 @@ heldStatus p (Pending status) =
         pendingConflicted = p.pendingTxConflicted,
         pendingCreated = Just p.pendingTxCreated
       }
-heldStatus _ onChain = onChain
+heldStatus _ confirmed = confirmed
 
 -- | A transaction of a pool that was read from a file, with the status
 -- the wallet holds it with when it holds it as pending in that pool
@@ -302,11 +321,11 @@ heldStatus _ onChain = onChain
 -- so that "from a file" means the same in each: show, signtx and
 -- signsweep. broadcast sends a transaction that the wallet holds as the
 -- pending transaction it is ('pendingSummary').
-asHeldIn :: (MonadUnliftIO m) => Pool -> TxSignData -> TxInfo -> ExceptT String (DB m) TxInfo
+asHeldIn :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxSignData n -> TxInfo n -> ExceptT String (DB m) (TxInfo n)
 asHeldIn pool tsd info = do
   heldM <- lookupPendingTx (nosigHash (txSignDataTx tsd))
   return $ case heldM of
-    Just held | held.pendingTxPool == pool -> info {txInfoStatus = heldStatus held info.txInfoStatus}
+    Just (On net held) | On net held.pendingTxPool == On pool.poolNetwork pool -> info {txInfoStatus = heldStatus held info.txInfoStatus}
     _ -> info
 
 -- | The coins a pending transaction spends. It locks them
@@ -314,7 +333,7 @@ asHeldIn pool tsd info = do
 -- pending: nothing else records the lock. The transaction of one
 -- portfolio can spend the coin of another, a sweep of its addresses for
 -- instance, and the coin is then locked in both.
-pendingInputs :: PendingTx -> [OutPoint]
+pendingInputs :: PendingTx n -> [OutPoint]
 pendingInputs p = (.outpoint) <$> (txSignDataTx p.pendingTxData).inputs
 
 -- | The coins of the wallet on a network that a pending replacement
@@ -340,12 +359,12 @@ pendingInputs p = (.outpoint) <$> (txSignDataTx p.pendingTxData).inputs
 -- transactions each time, as those they spend are. The coins of a
 -- transaction are read from the key of the coins, which starts with the
 -- id of the transaction.
-replacedOutpoints :: (MonadUnliftIO m) => Network -> ExceptT String (DB m) (Set OutPoint)
+replacedOutpoints :: (MonadUnliftIO m, HwNetwork n) => Network n -> ExceptT String (DB m) (Set OutPoint)
 replacedOutpoints net = replacedCoins net =<< pendingOn net
 
 -- | The coins of the wallet on a network that the given pending
 -- transactions remove once they are sent ('replacedOutpoints')
-replacedCoins :: (MonadUnliftIO m) => Network -> [PendingTx] -> ExceptT String (DB m) (Set OutPoint)
+replacedCoins :: (MonadUnliftIO m) => Network n -> [PendingTx n] -> ExceptT String (DB m) (Set OutPoint)
 replacedCoins net held =
   case nubOrd (concatMap (.pendingTxData.txSignDataReplaces) held) of
     [] -> return Set.empty
@@ -354,7 +373,7 @@ replacedCoins net held =
       rows <- lift $ concat <$> mapM (coinsOf accounts) replaced
       coins <- forM rows $ \(P.Entity _ row) -> liftEither $ do
         outpoint <- bytesToOutpoint (dBCoinOutpoint row)
-        block <- S.decode (dBCoinBlockRef row)
+        block <- decodeSerial (dBCoinBlockRef row)
         return (outpoint, block)
       return $ Set.fromList [outpoint | (outpoint, block) <- coins, not (Store.confirmed block)]
   where
@@ -380,7 +399,7 @@ replacedCoins net held =
 -- (@tellingHeldBack@ of "Haskoin.Wallet.Commands"): the coins of the
 -- other pending transactions wait for the user, who signs, sends or
 -- deletes those, and no sync frees them.
-sentHolds :: (MonadUnliftIO m) => Network -> ExceptT String (DB m) [(PendingTx, Set OutPoint)]
+sentHolds :: (MonadUnliftIO m, HwNetwork n) => Network n -> ExceptT String (DB m) [(PendingTx n, Set OutPoint)]
 sentHolds net = do
   sent <- filter (\p -> p.pendingTxOnline && not p.pendingTxConflicted) <$> pendingOn net
   forM sent $ \p -> do
@@ -397,7 +416,7 @@ sentHolds net = do
 -- a pending transaction" alone left the user to read every pending
 -- transaction for the one to sign, send or delete. The pending
 -- transactions are read once for all the coins of a listing.
-pendingHolds :: (MonadUnliftIO m) => Network -> ExceptT String (DB m) (Map.Map OutPoint (CoinHold, PendingTx))
+pendingHolds :: (MonadUnliftIO m, HwNetwork n) => Network n -> ExceptT String (DB m) (Map.Map OutPoint (CoinHold, PendingTx n))
 pendingHolds net = Map.map named <$> pendingHolders net
   where
     named holders = case NonEmpty.head holders of
@@ -418,7 +437,7 @@ pendingHolds net = Map.map named <$> pendingHolders net
 -- The network keeps the chains apart: a transaction from before the
 -- Bitcoin Cash fork has the same id on both, and spending its coin on one
 -- chain leaves it free on the other.
-pendingHolders :: (MonadUnliftIO m) => Network -> ExceptT String (DB m) (Map.Map OutPoint (NonEmpty (CoinHold, PendingTx)))
+pendingHolders :: (MonadUnliftIO m, HwNetwork n) => Network n -> ExceptT String (DB m) (Map.Map OutPoint (NonEmpty (CoinHold, PendingTx n)))
 pendingHolders net = do
   held <- pendingOn net
   replaced <- forM held $ \p -> Map.fromSet (const (pure (ReplacesItsPayment, p))) <$> replacedCoins net [p]
@@ -428,36 +447,36 @@ pendingHolders net = do
 -- | The pending replacement that holds a coin on a network, if there is
 -- one: the one that replaces the transaction the coin comes from
 -- ('replacedOutpoints')
-pendingReplacer :: (MonadUnliftIO m) => Network -> OutPoint -> ExceptT String (DB m) (Maybe PendingTx)
+pendingReplacer :: (MonadUnliftIO m, HwNetwork n) => Network n -> OutPoint -> ExceptT String (DB m) (Maybe (PendingTx n))
 pendingReplacer net outpoint =
   find ((outpoint.hash `elem`) . (.pendingTxData.txSignDataReplaces)) <$> pendingOn net
 
 -- | The pending transactions of the wallet on a network, of every
 -- portfolio
-pendingOn :: (MonadUnliftIO m) => Network -> ExceptT String (DB m) [PendingTx]
-pendingOn net = liftEither . mapM fromRow =<< lift (P.selectList [DBPendingTxNetwork P.==. cs net.name] [])
+pendingOn :: (MonadUnliftIO m, HwNetwork n) => Network n -> ExceptT String (DB m) [PendingTx n]
+pendingOn net = liftEither . mapM (fromRowOn net) =<< lift (P.selectList [DBPendingTxNetwork P.==. cs net.name] [])
 
 -- | The pending transaction that spends a coin on a network, if there is
 -- one: the one that locks it
-pendingSpender :: (MonadUnliftIO m) => Network -> OutPoint -> ExceptT String (DB m) (Maybe PendingTx)
+pendingSpender :: (MonadUnliftIO m, HwNetwork n) => Network n -> OutPoint -> ExceptT String (DB m) (Maybe (PendingTx n))
 pendingSpender net outpoint =
   find (any ((== outpoint) . (.outpoint)) . (.inputs) . txSignDataTx . (.pendingTxData)) <$> pendingOn net
 
 -- | A pending transaction as a message names it: by the short id of the
 -- hash pendingtxs shows for it, which the commands take
-pendingShortId :: PendingTx -> String
+pendingShortId :: PendingTx n -> String
 pendingShortId = shortHashText . pendingTxShownHash
 
 -- | The hash pendingtxs shows for a pending transaction, and the commands
 -- take: its nosigHash until it is signed, then its id ('shownHash')
-pendingTxShownHash :: PendingTx -> TxHash
+pendingTxShownHash :: PendingTx n -> TxHash
 pendingTxShownHash p = shownHash (txSignDataTx p.pendingTxData)
 
 -- | The coins of the wallet on a network that the user locked with
 -- lockcoin: no pending transaction may spend them, as the builder may not.
 -- The coin table is read here, as in 'coinExists', for the import to
 -- refuse them.
-userLockedOutpoints :: (MonadUnliftIO m) => Network -> ExceptT String (DB m) (Set OutPoint)
+userLockedOutpoints :: (MonadUnliftIO m) => Network n -> ExceptT String (DB m) (Set OutPoint)
 userLockedOutpoints net = do
   accounts <- lift $ accountsOnNetwork net
   rows <- lift $ P.selectList [DBCoinAccount P.<-. accounts, DBCoinLockedByUser P.==. True] []
@@ -475,12 +494,12 @@ userLockedOutpoints net = do
 -- and the coins of each address from the index of the coins by account
 -- and address. With no locking tag, which is the usual case, nothing is
 -- read but the tags.
-tagLockedOutpoints :: (MonadUnliftIO m) => [Tag] -> Network -> ExceptT String (DB m) (Set OutPoint)
+tagLockedOutpoints :: (MonadUnliftIO m) => [Tag] -> Network n -> ExceptT String (DB m) (Set OutPoint)
 tagLockedOutpoints opened net = Map.keysSet <$> tagLocks opened net
 
 -- | The coins 'tagLockedOutpoints' gives, each with the tags that lock
 -- it, in the order of the alphabet: what a refusal names
-tagLocks :: (MonadUnliftIO m) => [Tag] -> Network -> ExceptT String (DB m) (Map.Map OutPoint [Tag])
+tagLocks :: (MonadUnliftIO m) => [Tag] -> Network n -> ExceptT String (DB m) (Map.Map OutPoint [Tag])
 tagLocks opened net = do
   closed <- lift $ filter (`notElem` opened) <$> lockingTags
   if null closed
@@ -512,7 +531,7 @@ data UserLocks = UserLocks
 
 -- | The locks the user put on the coins of the wallet on a network, read
 -- once for every transaction to check against them
-userLocks :: (MonadUnliftIO m) => Network -> ExceptT String (DB m) UserLocks
+userLocks :: (MonadUnliftIO m) => Network n -> ExceptT String (DB m) UserLocks
 userLocks net = UserLocks <$> userLockedOutpoints net <*> tagLocks [] net
 
 -- | The first coin a transaction spends that a lock of the user holds
@@ -520,7 +539,7 @@ userLocks net = UserLocks <$> userLockedOutpoints net <*> tagLocks [] net
 -- --spend-from-tag. lockcoin holds a coin against every transaction. A
 -- tag holds it against a transaction that did not name it, and an
 -- address with two tags that lock needs both named.
-lockedCoinOf :: UserLocks -> [Tag] -> Tx -> Maybe (OutPoint, UserLock)
+lockedCoinOf :: UserLocks -> [Tag] -> Tx n -> Maybe (OutPoint, UserLock)
 lockedCoinOf locks opened tx = listToMaybe (mapMaybe (held . (.outpoint)) tx.inputs)
   where
     held outpoint
@@ -561,32 +580,32 @@ lockedCoinRefusal (outpoint, lock) =
 -- named, which the wallet kept with it. A file the wallet does not hold
 -- names no tag, as importtx reads it. A computer that holds no coin, an
 -- offline signer, has no lock to ask about, and signs.
-refuseLockedCoins :: (MonadUnliftIO m) => Network -> Tx -> ExceptT String (DB m) ()
+refuseLockedCoins :: (MonadUnliftIO m) => Network n -> Tx n -> ExceptT String (DB m) ()
 refuseLockedCoins net tx = do
   heldM <- lookupPendingTx (nosigHash tx)
   locks <- userLocks net
-  forM_ (lockedCoinOf locks (maybe [] (.pendingTxOpened) heldM) tx) (throwError . lockedCoinRefusal)
+  forM_ (lockedCoinOf locks (maybe [] (\(On _ held) -> held.pendingTxOpened) heldM) tx) (throwError . lockedCoinRefusal)
 
 -- | The pending transactions of the wallet that 'refuseLockedCoins'
 -- refuses now, each with the first locked coin it spends. A command that
 -- locks coins compares them before and after, to tell the user which
 -- transactions it stopped.
-stoppedPendingTxs :: (MonadUnliftIO m) => ExceptT String (DB m) [(PendingTx, OutPoint)]
+stoppedPendingTxs :: (MonadUnliftIO m) => ExceptT String (DB m) [(On PendingTx, OutPoint)]
 stoppedPendingTxs = do
   held <- liftEither . mapM fromRow =<< lift (pendingRows Nothing Nothing Nothing)
-  fmap concat . forM (nubOrdOn (.name) [p.pendingTxPool.poolNetwork | p <- held]) $ \net -> do
+  fmap concat . forM (nubOrdOn (.name) [AnyNetwork net | On net _ <- held]) $ \(AnyNetwork net) -> do
     locks <- userLocks net
     return
-      [ (p, outpoint)
-      | p <- held,
-        p.pendingTxPool.poolNetwork == net,
+      [ (stopped, outpoint)
+      | stopped@(On heldNet p) <- held,
+        AnyNetwork heldNet == AnyNetwork net,
         Just (outpoint, _) <- [lockedCoinOf locks p.pendingTxOpened (txSignDataTx p.pendingTxData)]
       ]
 
 -- | The change addresses the pending transactions of a pool pay, as
 -- paths: held as long as a transaction is pending, like the coins it
 -- spends
-reservedChangePaths :: (MonadUnliftIO m) => Pool -> ExceptT String (DB m) [PoolPath]
+reservedChangePaths :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT String (DB m) [PoolPath]
 reservedChangePaths pool = do
   held <- pendingTxs pool
   return $ nub [path | p <- held, path <- p.pendingTxData.txSignDataOutputPaths, isIntPath (pathInAccount path)]
@@ -596,7 +615,7 @@ reservedChangePaths pool = do
 -- transaction has used and no pending transaction pays, or the next one
 -- of the chain. A pool has a change chain for each of its accounts, and
 -- the builder says which type the change takes.
-changeAddress :: (MonadUnliftIO m) => Config -> Pool -> AccountKind -> ExceptT String (DB m) DBAddress
+changeAddress :: (MonadUnliftIO m, HwNetwork n) => Config -> Pool n -> AccountKind -> ExceptT String (DB m) DBAddress
 changeAddress cfg pool kind = do
   (accId, _) <- poolAccountOf pool kind
   reserved <- reservedChangePaths pool
@@ -606,7 +625,7 @@ changeAddress cfg pool kind = do
 -- before the Bitcoin Cash fork has the same id on both chains. The coin
 -- table is read here rather than through "Haskoin.Wallet.Database.Coin", which needs
 -- this module for the locks.
-coinExists :: (MonadUnliftIO m) => Network -> OutPoint -> DB m Bool
+coinExists :: (MonadUnliftIO m) => Network n -> OutPoint -> DB m Bool
 coinExists net outpoint = do
   accounts <- accountsOnNetwork net
   (> 0) <$> P.count [DBCoinOutpoint P.==. outpointBytes outpoint, DBCoinAccount P.<-. accounts]
@@ -622,7 +641,7 @@ coinExists net outpoint = do
 -- and those outside the wallet, a sweep's for instance, alike. A coin spent
 -- by one of the given transactions, those a replacement replaces while
 -- they are not in a block, is no conflict either.
-conflictedInputs :: [Store.Transaction] -> Set TxHash -> Tx -> [OutPoint]
+conflictedInputs :: [Store.Transaction n] -> Set TxHash -> Tx n -> [OutPoint]
 conflictedInputs parents replaced tx = filter inConflict ((.outpoint) <$> tx.inputs)
   where
     known = Map.fromList [(parent.txid, parent) | parent <- parents]
@@ -644,7 +663,7 @@ conflictedInputs parents replaced tx = filter inConflict ((.outpoint) <$> tx.inp
 -- very transaction under another id, its signatures changed: a miner can
 -- re-encode them, and another signer makes others. The sync tells by the
 -- nosigHash.
-rivalSpenders :: [Store.Transaction] -> Tx -> [TxHash]
+rivalSpenders :: [Store.Transaction n] -> Tx n -> [TxHash]
 rivalSpenders parents tx = nubOrd (mapMaybe rival ((.outpoint) <$> tx.inputs))
   where
     live = Map.fromList [(parent.txid, parent) | parent <- parents, not parent.deleted]
@@ -657,7 +676,7 @@ rivalSpenders parents tx = nubOrd (mapMaybe rival ((.outpoint) <$> tx.inputs))
       return spender.txid
 
 -- | Record whether a pending transaction is in conflict, as the sync found it
-setPendingTxConflicted :: (MonadUnliftIO m) => PendingTx -> Bool -> DB m ()
+setPendingTxConflicted :: (MonadUnliftIO m) => PendingTx n -> Bool -> DB m ()
 setPendingTxConflicted p conflicted = P.update p.pendingTxKey [DBPendingTxConflicted P.=. conflicted]
 
 {- Importing -}
@@ -675,7 +694,7 @@ data Imported
 
 -- | Store a transaction of the pool as pending, which locks the coins it
 -- spends and holds its change address: 'importedTx', without what it did.
-importPendingTx :: (MonadUnliftIO m) => Pool -> TxSignData -> ExceptT String (DB m) TxHash
+importPendingTx :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxSignData n -> ExceptT String (DB m) TxHash
 importPendingTx pool tsd = fst <$> importedTx pool tsd
 
 -- | Store a transaction of the pool as pending, and say what that did. A
@@ -692,7 +711,7 @@ importPendingTx pool tsd = fst <$> importedTx pool tsd
 -- sweep is the version the wallet holds. Before, both were refused with
 -- \"The transaction already exists\", which read as if the network had the
 -- transaction.
-importedTx :: (MonadUnliftIO m) => Pool -> TxSignData -> ExceptT String (DB m) (TxHash, Imported)
+importedTx :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxSignData n -> ExceptT String (DB m) (TxHash, Imported)
 importedTx pool tsd = do
   heldM <- heldInPool pool pendingHash
   let imported = maybe tsd (`heldVersion` tsd) heldM
@@ -717,7 +736,7 @@ importedTx pool tsd = do
 -- payment cannot be built twice, since the first one holds its coins. A
 -- sweep can: its coins are outside the wallet, and the same command gives
 -- the same sweep.
-importPreparedTx :: (MonadUnliftIO m) => Pool -> Maybe Address -> [Tag] -> TxSignData -> ExceptT String (DB m) TxHash
+importPreparedTx :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe (Address n) -> [Tag] -> TxSignData n -> ExceptT String (DB m) TxHash
 importPreparedTx pool changeBackM opened tsd = do
   heldM <- heldInPool pool pendingHash
   info <- checkedForPool pool tsd
@@ -727,22 +746,29 @@ importPreparedTx pool changeBackM opened tsd = do
   where
     pendingHash = nosigHash (txSignDataTx tsd)
 
+-- | The pending transaction with the nosigHash, which the pool must hold:
+-- on the network of the pool, for a command that just stored it there
+requireInPool :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT String (DB m) (PendingTx n)
+requireInPool pool pendingHash = heldInPool pool pendingHash >>= liftMaybe noPendingTx
+
 -- | The pending transaction with the nosigHash, which the pool must hold
 -- when the wallet holds it: one of another pool is refused, with where it
 -- is
-heldInPool :: (MonadUnliftIO m) => Pool -> TxHash -> ExceptT String (DB m) (Maybe PendingTx)
+heldInPool :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT String (DB m) (Maybe (PendingTx n))
 heldInPool pool pendingHash = do
   heldM <- lookupPendingTx pendingHash
-  forM_ heldM $ \held ->
-    when (held.pendingTxPool /= pool) $ do
-      place <- poolPlace held.pendingTxPool
-      throwError ("The transaction is pending in " <> placeText place)
-  return heldM
+  case heldM of
+    Nothing -> return Nothing
+    Just (On net held)
+      | Just Refl <- sameNetwork net pool.poolNetwork, held.pendingTxPool == pool -> return (Just held)
+      | otherwise -> do
+          place <- poolPlace held.pendingTxPool
+          throwError ("The transaction is pending in " <> placeText place)
 
 -- | The transaction as the pool sees it, once it may become pending
 -- there: no output path of its is beyond the furthest index hw pays
 -- ('checkOutputReach'), and its signatures are valid when it is signed
-checkedForPool :: (MonadUnliftIO m) => Pool -> TxSignData -> ExceptT String (DB m) TxInfo
+checkedForPool :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxSignData n -> ExceptT String (DB m) (TxInfo n)
 checkedForPool pool tsd = do
   let net = pool.poolNetwork
   accounts <- lift $ poolAccounts pool
@@ -761,7 +787,7 @@ checkedForPool pool tsd = do
 -- The user who prepares a sweep again, for another fee rate, is told how
 -- to delete the first one. Before, the answer was \"The transaction
 -- already exists\", which named no transaction and no command.
-builtAlready :: TxSummary -> PendingTx -> String
+builtAlready :: TxSummary n -> PendingTx n -> String
 builtAlready summary held
   | held.pendingTxOnline = holds <> ", which was sent"
   | otherwise = holds <> ". hw " <> nextCommand <> " it, and hw deletetx " <> short <> " deletes it"
@@ -791,7 +817,7 @@ placeText place =
 -- wallet prepared carries none of hw's fields: the wallet knows them. The
 -- label held stays, as the user may have changed it since the file was
 -- written.
-heldVersion :: PendingTx -> TxSignData -> TxSignData
+heldVersion :: PendingTx n -> TxSignData n -> TxSignData n
 heldVersion held tsd =
   held.pendingTxData
     { txSignDataTx = tsd.txSignDataTx,
@@ -809,7 +835,7 @@ heldVersion held tsd =
 -- holds the transaction signed and is given it unsigned: the wallet has
 -- all that the file brings. A transaction that was sent keeps the
 -- signatures the network has, so another signature of it is refused.
-replaceVersion :: (MonadUnliftIO m) => PendingTx -> TxSignData -> ExceptT String (DB m) Imported
+replaceVersion :: (MonadUnliftIO m) => PendingTx n -> TxSignData n -> ExceptT String (DB m) Imported
 replaceVersion held tsd
   | heldTx == tx || (isSigned heldTx && not (isSigned tx)) = return HeldAlready
   | held.pendingTxOnline =
@@ -843,7 +869,7 @@ replaceVersion held tsd
 -- are kept with the transaction, for signtx and broadcast to ask again
 -- ('refuseLockedCoins'). A replacement keeps the coins of the
 -- transaction it replaces, which had them by the same rule.
-insertPendingTx :: (MonadUnliftIO m) => Pool -> Maybe Address -> [Tag] -> TxSignData -> TxSummary -> Replaced -> ExceptT String (DB m) ()
+insertPendingTx :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe (Address n) -> [Tag] -> TxSignData n -> TxSummary n -> Replaced n -> ExceptT String (DB m) ()
 insertPendingTx pool changeBackM opened tsd summary replaced = do
   let net = pool.poolNetwork
   -- A pending transaction is retired when the sync sees it under one of
@@ -890,7 +916,7 @@ insertPendingTx pool changeBackM opened tsd summary replaced = do
   generatePaidAddresses pool summary
   let takenChange = [(addr, path) | (addr, path) <- zip touched.changeAddresses touched.changePaths, Just addr /= changeBackM]
   accounts <- lift $ map fst <$> poolAccounts pool
-  used <- lift . usedAddresses accounts =<< liftEither (mapM (addrToTextE net) (filter (`notElem` replaced.replacedPaid) (fst <$> takenChange)))
+  used <- lift $ usedAddresses accounts (addrToText <$> filter (`notElem` replaced.replacedPaid) (fst <$> takenChange))
   reserved <- filter (`notElem` pathsOfReplaced) <$> reservedChangePaths pool
   unless (null used && all ((`notElem` reserved) . snd) takenChange) $
     throwError "Some of the internal output addresses are not free"
@@ -911,7 +937,7 @@ insertPendingTx pool changeBackM opened tsd summary replaced = do
 -- Before, the answer was \"A coin referenced by the transaction is
 -- locked\". It named no coin and no transaction, and \"locked\" sent the
 -- user to unlockcoin, which frees the lock of lockcoin alone.
-heldCoinRefusal :: (MonadUnliftIO m) => Pool -> CoinHold -> OutPoint -> PendingTx -> ExceptT String (DB m) String
+heldCoinRefusal :: (MonadUnliftIO m, HwNetwork n) => Pool n -> CoinHold -> OutPoint -> PendingTx n -> ExceptT String (DB m) String
 heldCoinRefusal pool hold outpoint holder = do
   inWallet <- lift $ coinExists pool.poolNetwork outpoint
   place <- poolPlace holder.pendingTxPool
@@ -927,7 +953,7 @@ heldCoinRefusal pool hold outpoint holder = do
 
 -- | The refusal of a transaction the history of the pool holds: the
 -- network has it already, so there is nothing to import
-inHistoryRefusal :: (MonadUnliftIO m) => Pool -> TxHash -> ExceptT String (DB m) String
+inHistoryRefusal :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT String (DB m) String
 inHistoryRefusal pool txid = do
   place <- poolPlace pool
   return $
@@ -960,7 +986,7 @@ inHistoryRefusal pool txid = do
 -- is spent, and gave no next step. A coin the history knows is named by
 -- its short id, which show takes. A coin it does not know is named in
 -- full, since a short id would name nothing here.
-missingCoinRefusal :: (MonadUnliftIO m) => Pool -> Tx -> OutPoint -> ExceptT String (DB m) String
+missingCoinRefusal :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Tx n -> OutPoint -> ExceptT String (DB m) String
 missingCoinRefusal pool tx outpoint = do
   sentM <- lift $ P.get (txInfoKey pool (txHash tx))
   case sentM of
@@ -1001,7 +1027,7 @@ missingCoinRefusal pool tx outpoint = do
 -- chain is refused, as importwallet leaves it ('withinScanLimit'). The
 -- limit of signtx does not do here ('checkOutputReach'): it is a million
 -- addresses, and a file would have hw generate them all.
-generatePaidAddresses :: (MonadUnliftIO m) => Pool -> TxSummary -> ExceptT String (DB m) ()
+generatePaidAddresses :: (MonadUnliftIO m) => Pool n -> TxSummary n -> ExceptT String (DB m) ()
 generatePaidAddresses pool summary = do
   accounts <- lift $ poolAccounts pool
   forM_ (myOutputsPath <$> Map.elems summary.summaryMyOutputs) $ \path -> do
@@ -1059,7 +1085,7 @@ tooFarToGenerate path =
 -- whose coins share no tag gives its change none, and the command says
 -- so: the user asked for a tagged change, and the change of a tag that
 -- locks its coins would otherwise be free without a word.
-changeTakesTags :: (MonadUnliftIO m) => Pool -> TxSummary -> DB m [(Address, [Tag])]
+changeTakesTags :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxSummary n -> DB m [(Address n, [Tag])]
 changeTakesTags pool summary = do
   shared <- spentTags pool summary
   forM (touchedBy summary).changeAddresses $ \addr -> do
@@ -1069,14 +1095,14 @@ changeTakesTags pool summary = do
 -- | The tags every coin a transaction spends has: those that all the
 -- addresses of the pool it spends from share. A transaction that also
 -- spends a coin of others shares none, since that coin has no tag.
-spentTags :: (MonadUnliftIO m) => Pool -> TxSummary -> DB m [Tag]
+spentTags :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxSummary n -> DB m [Tag]
 spentTags pool summary
   | Map.null summary.summaryOtherInputs = sharedTagsAt pool (Map.keys summary.summaryMyInputs)
   | otherwise = return []
 
 -- | The tags that the addresses share, which must all be of the pool:
 -- none otherwise
-sharedTagsAt :: (MonadUnliftIO m) => Pool -> [Address] -> DB m [Tag]
+sharedTagsAt :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [Address n] -> DB m [Tag]
 sharedTagsAt pool addrs = maybe (return []) sharedAddressTags . sequence =<< mapM (poolAddressRow pool) addrs
 
 -- | Take the tags off the change addresses a deleted pending transaction
@@ -1088,7 +1114,7 @@ sharedTagsAt pool addrs = maybe (return []) sharedAddressTags . sequence =<< map
 -- is new again.
 -- An address that is still held, as the change address a replacement
 -- shares with the transaction it replaces, keeps its tags.
-untagFreedChange :: (MonadUnliftIO m) => Pool -> Touched -> ExceptT String (DB m) ()
+untagFreedChange :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Touched n -> ExceptT String (DB m) ()
 untagFreedChange pool touched = do
   reserved <- reservedChangePaths pool
   forM_ (zip touched.changeAddresses touched.changePaths) $ \(addr, path) ->
@@ -1104,10 +1130,10 @@ untagFreedChange pool touched = do
 -- block: pending and sent, or on the network. One the network dropped,
 -- whose summary the sync marked dead, holds nothing any more. A
 -- transaction that replaces none holds nothing either.
-data Replaced = Replaced
+data Replaced n = Replaced
   { replacedSpent :: !(Set OutPoint),
-    replacedPaid :: ![Address],
-    replacedRows :: ![PendingTx]
+    replacedPaid :: ![Address n],
+    replacedRows :: ![PendingTx n]
   }
 
 -- | What the transactions the signing data replaces hold in the pool.
@@ -1123,7 +1149,7 @@ data Replaced = Replaced
 --
 -- On Bitcoin Cash, a transaction that names any is refused, as bumpfee
 -- is: a node there keeps the first transaction it sees.
-replacedBy :: (MonadUnliftIO m) => Pool -> TxSignData -> ExceptT String (DB m) Replaced
+replacedBy :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxSignData n -> ExceptT String (DB m) (Replaced n)
 replacedBy pool tsd = do
   unless (null tsd.txSignDataReplaces || pool.poolNetwork.chain == Bitcoin) $
     throwError "The transaction says that it replaces another one, but Bitcoin Cash replaces no transaction: its nodes keep the first one they see"
@@ -1157,7 +1183,7 @@ replacedBy pool tsd = do
         replacedRows = [row | (_, _, Just row) <- named]
       }
   where
-    spentOf :: TxSummary -> [OutPoint]
+    spentOf :: TxSummary n -> [OutPoint]
     spentOf summary = concatMap (.myInputsOutpoints) (Map.elems summary.summaryMyInputs)
 
 -- | The transactions that a transaction does not replace, among those it
@@ -1175,7 +1201,7 @@ replacedBy pool tsd = do
 -- that the wallet can replace spends one, and the output that a child
 -- spends is a coin of the pool too. One that only pays the pool spends
 -- none: its sender alone replaces it.
-notReplaced :: Tx -> [(TxHash, Set OutPoint)] -> [TxHash]
+notReplaced :: Tx n -> [(TxHash, Set OutPoint)] -> [TxHash]
 notReplaced tx named = [tid | (tid, _) <- named, tid `Set.notMember` withChildren rivals]
   where
     spent = Set.fromList ((.outpoint) <$> tx.inputs)
@@ -1193,7 +1219,7 @@ notReplaced tx named = [tid | (tid, _) <- named, tid `Set.notMember` withChildre
 -- those it gives back lose their tags ('untagFreedChange'). Returns
 -- how many coins of the wallet, of any portfolio, it was holding and how
 -- many change addresses it paid.
-removePendingTx :: (MonadUnliftIO m) => PendingTx -> ExceptT String (DB m) (Natural, Natural)
+removePendingTx :: (MonadUnliftIO m, HwNetwork n) => PendingTx n -> ExceptT String (DB m) (Natural, Natural)
 removePendingTx held = do
   let pool = held.pendingTxPool
   keys <- lift $ poolKeys pool
@@ -1225,7 +1251,7 @@ removePendingTx held = do
 -- afterwards does. The rows of a label and of a tag name the transaction
 -- by its id, so they are written whether the sync of the other portfolio
 -- has stored the transaction yet or not.
-retirePendingTx :: (MonadUnliftIO m) => PendingTx -> TxHash -> DB m ()
+retirePendingTx :: (MonadUnliftIO m, HwNetwork n) => PendingTx n -> TxHash -> DB m ()
 retirePendingTx p networkId = do
   let label = p.pendingTxData.txSignDataLabel
       pool = p.pendingTxPool
@@ -1240,27 +1266,27 @@ retirePendingTx p networkId = do
 -- | The pools of the other portfolios of the database that a transaction
 -- of a pool pays, on its network: those that have one of the addresses
 -- its outputs pay
-paidPools :: (MonadUnliftIO m) => Pool -> Tx -> DB m [Pool]
+paidPools :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Tx n -> DB m [Pool n]
 paidPools pool tx =
   nubOrdOn (.poolPortfolio) . filter ((/= pool.poolPortfolio) . (.poolPortfolio)) <$> poolsPaidBy pool.poolNetwork tx
 
 -- | Whether a pending transaction pays an address of the pool: its
 -- change, or a payment to the portfolio itself
-paysPool :: (MonadUnliftIO m) => Pool -> PendingTx -> DB m Bool
+paysPool :: (MonadUnliftIO m, HwNetwork n) => Pool n -> PendingTx n -> DB m Bool
 paysPool pool p =
   any ((== pool.poolPortfolio) . (.poolPortfolio)) <$> poolsPaidBy pool.poolNetwork (txSignDataTx p.pendingTxData)
 
 -- | The pool of each address of the database that the outputs of a
 -- transaction pay on a network
-poolsPaidBy :: (MonadUnliftIO m) => Network -> Tx -> DB m [Pool]
+poolsPaidBy :: (MonadUnliftIO m, HwNetwork n) => Network n -> Tx n -> DB m [Pool n]
 poolsPaidBy net tx =
-  map snd <$> heldOnNetwork net [addr | out <- tx.outputs, Right addr <- [scriptToAddressBS net out.script]]
+  map snd <$> heldOnNetwork net [addr | out <- tx.outputs, Right addr <- [scriptToAddressBS out.script]]
 
 {- A payment that the store stopped listing -}
 
 -- | The ids of the transactions a transaction spends from, each once, in
 -- the order of its inputs
-parentIds :: Tx -> [TxHash]
+parentIds :: Tx n -> [TxHash]
 parentIds tx = nubOrd [input.outpoint.hash | input <- tx.inputs]
 
 -- | The transactions that a payment the store stopped listing spends
@@ -1282,13 +1308,13 @@ parentIds tx = nubOrd [input.outpoint.hash | input <- tx.inputs]
 -- instance, and the store lists neither yet. Sent again, the payment
 -- would compete with the one the user chose. The held transaction keeps
 -- the coins.
-droppedParents :: [Store.Transaction] -> [Tx] -> Tx -> Maybe [Tx]
+droppedParents :: [Store.Transaction n] -> [Tx n] -> Tx n -> Maybe [Tx n]
 droppedParents listed held tx
   | null (conflictedInputs listed Set.empty tx) && not (any spendsItsCoin held) = mapM (`Map.lookup` known) (parentIds tx)
   | otherwise = Nothing
   where
     spent = Set.fromList ((.outpoint) <$> tx.inputs)
-    spendsItsCoin :: Tx -> Bool
+    spendsItsCoin :: Tx n -> Bool
     spendsItsCoin other = any ((`Set.member` spent) . (.outpoint)) other.inputs
     -- Of two entries with one key, the later one stays: the wallet's copy
     known =
@@ -1336,7 +1362,7 @@ droppedParents listed held tx
 -- ('insertPendingTx'): no lock stops a transaction that was sent. Without
 -- them, broadcast would refuse a payment that the sync sends again
 -- anyway.
-pendingAgain :: (MonadUnliftIO m) => Pool -> DroppedPayment -> [Tx] -> ExceptT String (DB m) Bool
+pendingAgain :: (MonadUnliftIO m, HwNetwork n) => Pool n -> DroppedPayment n -> [Tx n] -> ExceptT String (DB m) Bool
 pendingAgain pool dropped parents = do
   label <- lift $ txLabel pool txid
   let tsd =
@@ -1371,18 +1397,18 @@ pendingAgain pool dropped parents = do
 -- are read from the addresses and not from the coins ('tagLocks'): the
 -- sync makes a payment pending again before it stores the coins the
 -- payment gives back.
-lockTagsAt :: (MonadUnliftIO m) => Network -> [Address] -> DB m [Tag]
+lockTagsAt :: (MonadUnliftIO m, HwNetwork n) => Network n -> [Address n] -> DB m [Tag]
 lockTagsAt net addrs = do
   closed <- lockingTags
   accounts <- accountsOnNetwork net
-  tagged <- addressTagsAmong accounts (mapMaybe (addrToText net) addrs)
+  tagged <- addressTagsAmong accounts (addrToText <$> addrs)
   return $ filter (`elem` (shownTag <$> concat (Map.elems tagged))) closed
 
 {- Labels -}
 
 -- | Give a pending transaction a label, in place of the one it had. An
 -- empty label removes it.
-setPendingTxLabel :: (MonadUnliftIO m) => PendingTx -> Text -> DB m ()
+setPendingTxLabel :: (MonadUnliftIO m) => PendingTx n -> Text -> DB m ()
 setPendingTxLabel p label =
   P.update p.pendingTxKey [DBPendingTxBlob P.=. blob p.pendingTxData {txSignDataLabel = label}]
 
@@ -1393,20 +1419,20 @@ setPendingTxLabel p label =
 -- portfolio whose history holds it, both ends of a payment between two
 -- portfolios for instance. Returns the transaction as each portfolio
 -- sees it.
-labelTransaction :: (MonadUnliftIO m) => TxHash -> Text -> ExceptT String (DB m) [(Place, TxInfo)]
+labelTransaction :: (MonadUnliftIO m) => TxHash -> Text -> ExceptT String (DB m) [On (Placed TxInfo)]
 labelTransaction named label = do
   pendingM <- findPendingTx named
   case pendingM of
-    Just held -> do
+    Just (On net held) -> do
       lift $ setPendingTxLabel held label
       place <- poolPlace held.pendingTxPool
       info <- pendingSummary held {pendingTxData = held.pendingTxData {txSignDataLabel = label}}
-      return [(place, info)]
+      return [On net (Placed place.placePortfolio info)]
     Nothing -> do
       found <- inHistories named
-      forM found $ \(pool, place, info) -> do
-        lift $ setTxLabel pool named label
-        return (place, info {txInfoLabel = label})
+      forM found $ \(On net view) -> do
+        lift $ setTxLabel view.viewPool named label
+        return (On net (Placed view.viewPlace.placePortfolio view.viewInfo {txInfoLabel = label}))
 
 -- | Put tags on a transaction of the wallet, besides those it has, or
 -- take tags off it. The transaction is found as 'labelTransaction' finds
@@ -1420,27 +1446,29 @@ labelTransaction named label = do
 -- A tag taken off must be one the transaction has, in one of the
 -- portfolios at least. Otherwise the user most likely named another
 -- transaction or mistyped the tag, and is told so.
-retagTransaction :: (MonadUnliftIO m) => Retag -> TxHash -> [Tag] -> ExceptT String (DB m) [(Place, TxInfo)]
+retagTransaction :: forall m. (MonadUnliftIO m) => Retag -> TxHash -> [Tag] -> ExceptT String (DB m) [On (Placed TxInfo)]
 retagTransaction retag named tags = do
   pendingM <- findPendingTx named
   case pendingM of
-    Just held -> do
+    Just (On net held) -> do
       let pool = held.pendingTxPool
           taggedUnder = nosigHash (txSignDataTx held.pendingTxData)
       missing <- lift $ change pool taggedUnder
       refuseTagsNowhere named tags [missing]
       place <- poolPlace pool
       info <- pendingSummary held
-      return [(place, info)]
+      return [On net (Placed place.placePortfolio info)]
     Nothing -> do
       found <- inHistories named
-      missing <- forM found $ \(pool, _, _) -> lift (change pool named)
+      missing <- forM found $ \(On _ view) -> lift (change view.viewPool named)
       refuseTagsNowhere named tags missing
       -- Read again, with the tags as they are now
-      forM found $ \(pool, place, info) -> (,) place <$> lift (fillTxInfoTags pool info)
+      forM found $ \(On net view) ->
+        On net . Placed view.viewPlace.placePortfolio <$> lift (fillTxInfoTags view.viewPool view.viewInfo)
   where
     -- The tags asked for that the transaction of the pool did not have,
     -- when they are taken off
+    change :: Pool n -> TxHash -> DB m [Tag]
     change pool hash = case retag of
       AddTags -> [] <$ tagTx pool hash tags
       RemoveTags -> untagTx pool hash tags
@@ -1466,24 +1494,32 @@ tagsNamed tags = (if length tags == 1 then "the tag " else "the tags ") <> cs (t
 -- answers. A pending transaction is named by either of its hashes, and is
 -- of one portfolio. A transaction on the network is named by its id, and
 -- is in every portfolio whose history holds it, with the amounts of each.
-transactionViews :: (MonadUnliftIO m) => TxHash -> ExceptT String (DB m) [(Pool, Place, TxInfo)]
+-- | A transaction as a pool sees it: the pool, where it is, and the
+-- summary
+data PoolView n = PoolView
+  { viewPool :: !(Pool n),
+    viewPlace :: !Place,
+    viewInfo :: !(TxInfo n)
+  }
+
+transactionViews :: (MonadUnliftIO m) => TxHash -> ExceptT String (DB m) [On PoolView]
 transactionViews named = do
   pendingM <- findPendingTx named
   case pendingM of
-    Just held -> do
+    Just (On net held) -> do
       place <- poolPlace held.pendingTxPool
       info <- pendingSummary held
-      return [(held.pendingTxPool, place, info)]
+      return [On net (PoolView held.pendingTxPool place info)]
     Nothing -> inHistories named
 
 -- | A transaction on the network, by its id, as each pool whose history
 -- holds it sees it, or why there is none
-inHistories :: (MonadUnliftIO m) => TxHash -> ExceptT String (DB m) [(Pool, Place, TxInfo)]
+inHistories :: (MonadUnliftIO m) => TxHash -> ExceptT String (DB m) [On PoolView]
 inHistories named = do
   pools <- lift allPools
-  found <- fmap catMaybes . forM pools $ \pool -> do
+  found <- fmap catMaybes . forM pools $ \(On net pool) -> do
     infoM <- storedTxInfo pool named
-    forM infoM $ \info -> (\place -> (pool, place, info)) <$> poolPlace pool
+    forM infoM $ \info -> (\place -> On net (PoolView pool place info)) <$> poolPlace pool
   when (null found) $
     throwError $
       "The wallet has no transaction " <> cs (txHashToHex named)
@@ -1513,7 +1549,7 @@ setPendingTxOnline nosigH =
 -- command says there what the wallet holds and what to do next. Only the
 -- command knows those words, and only the sending knows which failure
 -- came after the step.
-type BeforeSending m = Network -> Maybe (Pool, Place) -> TxInfo -> ExceptT String (DB m) (String -> String)
+type BeforeSending m = forall n. (HwNetwork n) => Network n -> Maybe (Pool n, Place) -> TxInfo n -> ExceptT String (DB m) (String -> String)
 
 -- | Send a pending transaction of the wallet, and wait for the store to
 -- list it. The signatures were checked when the transaction was imported.
@@ -1537,13 +1573,12 @@ type BeforeSending m = Network -> Maybe (Pool, Place) -> TxInfo -> ExceptT Strin
 -- transaction over all the same. Only a store that cannot have the
 -- transaction fails the sending ('handOver'), and nothing is recorded
 -- then.
-sendPending :: (MonadUnliftIO m) => (Network -> Store) -> BeforeSending m -> TxHash -> ExceptT String (DB m) (Place, TxInfo, Listing)
-sendPending storeOn beforeSending named = do
-  held <- requirePendingTx named
+sendPending :: (MonadUnliftIO m) => Stores -> BeforeSending m -> TxHash -> ExceptT String (DB m) (On (Placed TxInfo), Listing)
+sendPending stores beforeSending named = do
+  On net held <- requirePendingTx named
   let pool = held.pendingTxPool
-      net = pool.poolNetwork
       signedTx = txSignDataTx held.pendingTxData
-      store = storeOn net
+      store = storeOn stores net
   place <- poolPlace pool
   unless (isSigned signedTx) $ throwError "The transaction is not signed"
   -- A replacement may no longer replace anything: a transaction it
@@ -1562,11 +1597,11 @@ sendPending storeOn beforeSending named = do
   lift $ markSent signedTx
   lift $ retireReplaced replaced
   lift transactionSave
-  (place,summary,) <$> liftIO (listingOf store handed signedTx)
+  (On net (Placed place.placePortfolio summary),) <$> liftIO (listingOf store handed signedTx)
 
 -- | Mark a pending transaction of the wallet as sent, and store its raw
 -- transaction: what the wallet records once a store took it
-markSent :: (MonadUnliftIO m) => Tx -> DB m ()
+markSent :: (MonadUnliftIO m) => Tx n -> DB m ()
 markSent signedTx = do
   _ <- setPendingTxOnline (nosigHash signedTx)
   insertRawTx signedTx
@@ -1576,7 +1611,7 @@ markSent signedTx = do
 -- would send them again. Their labels stay with their ids, for the
 -- history to show them dead. Their raw transactions go with them, unless
 -- a coin of the wallet comes from one after all.
-retireReplaced :: (MonadUnliftIO m) => Replaced -> DB m ()
+retireReplaced :: (MonadUnliftIO m, HwNetwork n) => Replaced n -> DB m ()
 retireReplaced replaced = do
   forM_ replaced.replacedRows $ \p -> retirePendingTx p (txHash (txSignDataTx p.pendingTxData))
   void $ dropRawTxsWithoutCoins [txHash (txSignDataTx p.pendingTxData) | p <- replaced.replacedRows]
@@ -1642,31 +1677,33 @@ conflictRefusal short =
 -- pays is refused ('checkOutputReach'), so that a file cannot strand the
 -- change at an index no wallet looks at.
 transactionPool ::
+  forall m n.
   (MonadUnliftIO m) =>
   -- | The configuration: its default network, and the networks hw shows
   Config ->
   -- | The active portfolio, when the database has one
   Maybe DBPortfolioId ->
   -- | The network of the file, or of --network
-  Maybe Network ->
-  TxSignData ->
-  ExceptT String (DB m) (Maybe Pool, TxSignData)
+  Maybe AnyNetwork ->
+  -- | The signing data, as read on any network ('signDataOnNetwork')
+  TxSignData n ->
+  ExceptT String (DB m) (On PoolOfTx)
 transactionPool cfg activeM netM tsd = do
   forM_ netM $ \net -> unless (isShown cfg net) $ throwError (onHiddenNetworks "The transaction" [net])
   heldM <- lookupPendingTx (nosigHash (txSignDataTx tsd))
   case heldM of
-    Just held -> do
+    Just (On net held) -> do
       let pool = held.pendingTxPool
-      unless (isShown cfg pool.poolNetwork) $
-        throwError (onHiddenNetworks "The transaction" [pool.poolNetwork])
-      unless (onTxNetwork pool) $
+      unless (isShown cfg net) $
+        throwError (onHiddenNetworks "The transaction" [AnyNetwork net])
+      unless (onTxNetwork (AnyNetwork net)) $
         throwError "The transaction is pending on another network"
-      reachedPool pool =<< withWalletPaths pool tsd
+      onPool <- liftEither $ signDataOnNetwork tsd
+      On net <$> (reachedPool pool =<< withWalletPaths pool onPool)
     Nothing -> do
       pools <- candidatePools
-      parsed <- forM pools $ \pool -> (pool,) <$> involvement pool tsd
-      let involved = [(pool, completed, summary) | (pool, Just (completed, summary)) <- parsed]
-          paying = [found | found@(_, _, summary) <- involved, paysFrom summary]
+      involved <- catMaybes <$> mapM involvedIn pools
+      let paying = [found | found@(On _ view) <- involved, paysFrom view.involvedSummary]
       found <- onOneNetwork (if null paying then involved else paying)
       case found of
         [] -> do
@@ -1678,13 +1715,17 @@ transactionPool cfg activeM netM tsd = do
           when elsewhere $ throwError "The transaction involves an account of another network"
           hidden <- involvedOnHidden
           unless (null hidden) $ throwError (onHiddenNetworks "The transaction" hidden)
-          liftEither $ void (parseOutsideTxSignData (fromMaybe fallback netM) tsd)
-          return (Nothing, tsd)
-        [(pool, completed, _)] -> reachedPool pool completed
+          case fromMaybe fallback netM of
+            AnyNetwork net -> do
+              outside <- liftEither $ signDataOnNetwork tsd
+              liftEither $ void (parseOutsideTxSignData net outside)
+              return (On net (PoolOfTx Nothing outside))
+        [On net view] -> On net <$> reachedPool view.involvedPool view.involvedData
         several
-          | [(pool, completed, _)] <- [candidate | candidate@(pool, _, _) <- several, Just pool.poolPortfolio == activeM] -> reachedPool pool completed
+          | [On net view] <- [candidate | candidate@(On _ view) <- several, Just view.involvedPool.poolPortfolio == activeM] ->
+              On net <$> reachedPool view.involvedPool view.involvedData
           | otherwise -> do
-              places <- mapM (\(pool, _, _) -> poolPlace pool) several
+              places <- mapM (\(On _ view) -> poolPlace view.involvedPool) several
               throwError $
                 "The transaction "
                   <> (if null paying then "pays" else "spends from")
@@ -1693,35 +1734,41 @@ transactionPool cfg activeM netM tsd = do
                   <> ": switch to the one to use first"
   where
     fallback = configDefaultNetwork cfg
-    onTxNetwork :: Pool -> Bool
-    onTxNetwork pool = maybe True (== pool.poolNetwork) netM
+    onTxNetwork :: AnyNetwork -> Bool
+    onTxNetwork net = maybe True (== net) netM
+    -- The transaction as a pool sees it, when it involves the pool. A
+    -- network that does not read it has no pool that it involves.
+    involvedIn :: On Pool -> ExceptT String (DB m) (Maybe (On Involved))
+    involvedIn (On net pool) = case signDataOnNetwork tsd of
+      Left _ -> return Nothing
+      Right onPool -> fmap (\(completed, summary) -> On net (Involved pool completed summary)) <$> involvement pool onPool
     -- The pools of every portfolio on the networks hw shows
-    shownPools = onShownNetworks cfg (.poolNetwork) <$> lift allPools
+    shownPools = onShownNetworks cfg onNetwork <$> lift allPools
     -- The pools to try: the shown ones, on the network of the transaction
     -- when it is known
-    candidatePools = filter onTxNetwork <$> shownPools
+    candidatePools = filter (onTxNetwork . onNetwork) <$> shownPools
     -- Whether the transaction involves a pool on another network than the
     -- one named, when one is named: the pools the candidates left out
     involvedElsewhere = case netM of
       Nothing -> return False
       Just _ -> do
         pools <- shownPools
-        fmap or . forM (filter (not . onTxNetwork) pools) $ \pool -> isJust <$> involvement pool tsd
+        any isJust <$> mapM involvedIn (filter (not . onTxNetwork . onNetwork) pools)
     -- The hidden networks the transaction involves a pool on, when it
     -- names no network: it is then no transaction of somebody else
     involvedOnHidden = case netM of
       Just _ -> return []
       Nothing -> do
-        pools <- filter (not . isShown cfg . (.poolNetwork)) <$> lift allPools
-        involving <- filterM (\pool -> isJust <$> involvement pool tsd) pools
-        return (nubOrdOn (.name) ((.poolNetwork) <$> involving))
+        pools <- filter (not . isShown cfg . onNetwork) <$> lift allPools
+        involving <- catMaybes <$> mapM involvedIn pools
+        return (nubOrdOn (.name) (onNetwork <$> involving))
     -- The pools found, on one network: when they are on several, those on
     -- the default network, or a refusal when it is none of them
-    onOneNetwork :: (Monad n) => [(Pool, a, b)] -> ExceptT String n [(Pool, a, b)]
+    onOneNetwork :: [On Involved] -> ExceptT String (DB m) [On Involved]
     onOneNetwork found =
-      case nubOrdOn (.name) [poolNetwork pool | (pool, _, _) <- found] of
+      case nubOrdOn (.name) (onNetwork <$> found) of
         networks@(_ : _ : _) ->
-          case [f | f@(pool, _, _) <- found, poolNetwork pool == fallback] of
+          case filter ((== fallback) . onNetwork) found of
             [] ->
               throwError $
                 "The transaction names no network, and the test networks share their keys: it could be on "
@@ -1730,12 +1777,28 @@ transactionPool cfg activeM netM tsd = do
             onFallback -> return onFallback
         _ -> return found
 
+-- | The pool of a transaction, when the wallet has one for it, and the
+-- signing data of the transaction on the network of that pool, or on the
+-- network it is read on as a transaction outside the wallet
+data PoolOfTx n = PoolOfTx
+  { txPool :: !(Maybe (Pool n)),
+    txPoolData :: !(TxSignData n)
+  }
+
+-- | A transaction as a pool it involves sees it: its signing data with
+-- the paths of the pool, and its summary ('involvement')
+data Involved n = Involved
+  { involvedPool :: !(Pool n),
+    involvedData :: !(TxSignData n),
+    involvedSummary :: !(TxSummary n)
+  }
+
 -- | The pool of a transaction, with its signing data completed, once the
 -- paths of its outputs are checked ('checkOutputReach')
-reachedPool :: (Monad m) => Pool -> TxSignData -> ExceptT String m (Maybe Pool, TxSignData)
+reachedPool :: (Monad m) => Pool n -> TxSignData n -> ExceptT String m (PoolOfTx n)
 reachedPool pool completed = do
   liftEither $ checkOutputReach completed
-  return (Just pool, completed)
+  return (PoolOfTx (Just pool) completed)
 
 -- | The transaction as the pool sees it, when it involves the pool: its
 -- signing data with the paths of the pool's addresses filled in
@@ -1749,7 +1812,7 @@ reachedPool pool completed = do
 -- by the portfolio it pays. The transaction is then read again with only
 -- the paths the wallet knows for the pool, as for a file of another
 -- wallet, which names none of them.
-involvement :: (MonadUnliftIO m) => Pool -> TxSignData -> ExceptT String (DB m) (Maybe (TxSignData, TxSummary))
+involvement :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxSignData n -> ExceptT String (DB m) (Maybe (TxSignData n, TxSummary n))
 involvement pool tsd = do
   keys <- lift $ poolKeys pool
   let readWith signing = eitherToMaybe (txInfoSummary <$> parseTxSignData pool.poolNetwork keys signing)
@@ -1778,11 +1841,11 @@ intercalateAnd items = case reverse items of
 -- used, so it fills those paths in. An address it never generated, as
 -- on an offline computer, stays without a path. Signing data whose
 -- coins cannot be found is left as it is: parsing it says why.
-withWalletPaths :: (MonadUnliftIO m) => Pool -> TxSignData -> ExceptT String (DB m) TxSignData
+withWalletPaths :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxSignData n -> ExceptT String (DB m) (TxSignData n)
 withWalletPaths pool tsd = do
   let net = pool.poolNetwork
       spent = either (const []) (map (.address)) (spentCoins net tsd)
-      paid = [addr | out <- tsd.txSignDataTx.outputs, Right script <- [decodeSerial out.script], Just addr <- [outputAddress net script]]
+      paid = [addr | out <- tsd.txSignDataTx.outputs, Right script <- [decodeSerial out.script], Just addr <- [outputAddress script]]
   known <- poolPaths pool (spent <> paid)
   let pathsOf addrs listed = nubOrd (listed <> mapMaybe (`Map.lookup` known) addrs)
   return
@@ -1796,10 +1859,10 @@ withWalletPaths pool tsd = do
 data Sent
   = -- | A pending transaction of the wallet, marked as sent: the summary
     -- says so
-    SentPending Place TxInfo
+    SentPending !(On (Placed TxInfo))
   | -- | Nothing, once the sync after the sending is done: a transaction
     -- the wallet did not hold was handed to the store of the network
-    SentOutside Network TxHash
+    SentOutside !AnyNetwork !TxHash
   deriving (Eq, Show)
 
 -- | Send a signed transaction from a file, with the network the file is
@@ -1839,27 +1902,30 @@ data Sent
 -- ('SentOutside'), which is what the wallet is left with. When that
 -- sync fails, the transaction stays pending as sent until a sync finds
 -- it. One of no portfolio is never kept.
-sendSigned :: (MonadUnliftIO m) => Config -> (Network -> Store) -> BeforeSending m -> Maybe DBPortfolioId -> Maybe Network -> TxSignData -> ExceptT String (DB m) (Sent, Listing)
-sendSigned cfg storeOn beforeSending activeM netM tsd = do
-  let signedTx = txSignDataTx tsd
-      pendingHash = nosigHash signedTx
-  unless (isSigned signedTx) $ throwError "The transaction is not signed"
+sendSigned :: (MonadUnliftIO m) => Config -> Stores -> BeforeSending m -> Maybe DBPortfolioId -> Maybe AnyNetwork -> TxSignData n -> ExceptT String (DB m) (Sent, Listing)
+sendSigned cfg stores beforeSending activeM netM given = do
+  let pendingHash = nosigHash (txSignDataTx given)
+  unless (isSigned (txSignDataTx given)) $ throwError "The transaction is not signed"
   heldM <- lookupPendingTx pendingHash
   case heldM of
-    Just held -> do
+    Just (On net held) -> do
       let pool = held.pendingTxPool
-      forM_ netM $ \given ->
-        when (given /= pool.poolNetwork) $ throwError "The transaction is pending on another network"
-      refuseLockedCoins pool.poolNetwork signedTx
+      forM_ netM $ \named ->
+        when (named /= AnyNetwork net) $ throwError "The transaction is pending on another network"
+      tsd <- liftEither $ signDataOnNetwork given
+      refuseLockedCoins net (txSignDataTx tsd)
       -- The version of the file takes the place of the one held, when it
       -- is another one: the signed file of an offline signer
       void $ importPendingTx pool tsd
-      (place, info, listing) <- sendPending storeOn beforeSending pendingHash
-      return (SentPending place info, listing)
+      (sent, listing) <- sendPending stores beforeSending pendingHash
+      return (SentPending sent, listing)
     Nothing -> do
-      (poolM, completed) <- transactionPool cfg activeM netM tsd
-      let net = maybe (commandNetwork cfg netM) (.poolNetwork) poolM
-          outside = SentOutside net (txHash signedTx)
+      -- The network is the one of the pool, or else the one named, or
+      -- the default one
+      On net (PoolOfTx poolM completed) <- transactionPool cfg activeM netM given
+      tsd <- liftEither $ signDataOnNetwork given
+      let signedTx = txSignDataTx tsd
+          outside = SentOutside (AnyNetwork net) (txHash signedTx)
       liftEither $ verifySignedTx net tsd
       refuseLockedCoins net signedTx
       afterAgreement <- case poolM of
@@ -1867,11 +1933,11 @@ sendSigned cfg storeOn beforeSending activeM netM tsd = do
           place <- poolPlace pool
           beforeSending net (Just (pool, place)) =<< txInfoOf pool completed
         Nothing -> beforeSending net Nothing =<< liftEither (parseOutsideTxSignData net tsd)
-      handed <- withExceptT afterAgreement . fromStore $ handOver (storeOn net) signedTx
+      handed <- withExceptT afterAgreement . fromStore $ handOver (storeOn stores net) signedTx
       conflictWith net signedTx
       kept <- join <$> mapM (`keptAsSent` completed) poolM
       lift transactionSave
-      listing <- liftIO $ listingOf (storeOn net) handed signedTx
+      listing <- liftIO $ listingOf (storeOn stores net) handed signedTx
       return $ case listing of
         Listed -> (outside, listing)
         NotListed _ -> (fromMaybe outside kept, listing)
@@ -1889,7 +1955,7 @@ sendSigned cfg storeOn beforeSending activeM netM tsd = do
 -- file took the coin of stayed "signed, not sent", and broadcast then
 -- sent it as a rival of the file, with no word that the two spend one
 -- coin.
-conflictWith :: (MonadUnliftIO m) => Network -> Tx -> ExceptT String (DB m) ()
+conflictWith :: (MonadUnliftIO m, HwNetwork n) => Network n -> Tx n -> ExceptT String (DB m) ()
 conflictWith net tx = do
   held <- pendingOn net
   lift . forM_ held $ \p ->
@@ -1915,7 +1981,7 @@ conflictWith net tx = do
 -- importtx refuses ('replacedBy'). Its transaction left too, and spends
 -- coins of the portfolio: it is kept without what it says it replaces,
 -- and retires nothing.
-keptAsSent :: (MonadUnliftIO m) => Pool -> TxSignData -> ExceptT String (DB m) (Maybe Sent)
+keptAsSent :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxSignData n -> ExceptT String (DB m) (Maybe Sent)
 keptAsSent pool tsd = do
   imported <- lift . runExceptT $ importPendingTx pool tsd `catchError` withoutClaim
   case imported of
@@ -1923,10 +1989,10 @@ keptAsSent pool tsd = do
     Right pendingHash -> do
       lift $ markSent (txSignDataTx tsd)
       -- What the transaction kept says it replaces passed the import
-      kept <- requirePendingTx pendingHash
+      kept <- liftMaybe noPendingTx =<< heldInPool pool pendingHash
       lift . retireReplaced =<< replacedBy pool kept.pendingTxData
       place <- poolPlace pool
-      Just . SentPending place <$> pendingSummary kept
+      Just . SentPending . On pool.poolNetwork . Placed place.placePortfolio <$> pendingSummary kept
   where
     withoutClaim refusal
       | null tsd.txSignDataReplaces = throwError refusal
@@ -1936,8 +2002,8 @@ keptAsSent pool tsd = do
 -- the coins it held. One the user sent is abandoned only when the store
 -- does not know it: a transaction in the network's mempool or in the chain
 -- may still confirm, and the sync retires it once it is listed.
-deleteTx :: (MonadUnliftIO m) => (Network -> Store) -> TxHash -> ExceptT String (DB m) (Natural, Natural)
-deleteTx storeOn = deleteTxAfter storeOn (const (return ()))
+deleteTx :: (MonadUnliftIO m) => Stores -> TxHash -> ExceptT String (DB m) (Natural, Natural)
+deleteTx stores = deleteTxAfter stores (const (return ()))
 
 -- | Delete a pending transaction as 'deleteTx' does, after an action of
 -- the caller, which is given the transaction and stops the deletion by
@@ -1946,12 +2012,12 @@ deleteTx storeOn = deleteTxAfter storeOn (const (return ()))
 -- The action runs once the transaction may be deleted, and before
 -- anything is deleted. So a transaction the store still knows is refused
 -- without a question, and the store is asked only once.
-deleteTxAfter :: (MonadUnliftIO m) => (Network -> Store) -> (PendingTx -> ExceptT String (DB m) ()) -> TxHash -> ExceptT String (DB m) (Natural, Natural)
-deleteTxAfter storeOn beforeDeleting named = do
-  held <- requirePendingTx named
+deleteTxAfter :: (MonadUnliftIO m) => Stores -> (forall n. (HwNetwork n) => PendingTx n -> ExceptT String (DB m) ()) -> TxHash -> ExceptT String (DB m) (Natural, Natural)
+deleteTxAfter stores beforeDeleting named = do
+  On net held <- requirePendingTx named
   let txid = txHash (txSignDataTx held.pendingTxData)
   when held.pendingTxOnline $ do
-    known <- fromStore $ transactionsOf (storeOn held.pendingTxPool.poolNetwork) [txid]
+    known <- fromStore $ transactionsOf (storeOn stores net) [txid]
     when (any (\t -> t.txid == txid && not t.deleted) known) $
       throwError "The transaction is in the network's mempool or in the chain: sync retires it once it is listed"
   beforeDeleting held

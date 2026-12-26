@@ -42,6 +42,7 @@ import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Keys
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), onNetwork)
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Tags (ShownTag (..))
@@ -70,19 +71,19 @@ import Haskoin.Wallet.Util (liftMaybe)
 --
 -- The section of a network where the portfolio never synced says so
 -- (the type t'SectionSync').
-txsListing :: Config -> Portfolio -> Maybe Network -> TxTagFilter -> Paging HashRef -> ExceptT String (DB IO) Sections
+txsListing :: Config -> Portfolio -> Maybe AnyNetwork -> TxTagFilter -> Paging HashRef -> ExceptT String (DB IO) Sections
 txsListing cfg portfolio netM kept paging = do
   _ <- requireTags (kept.keptTxTags <> kept.keptAddressTags)
   pools <- listedPools cfg portfolio netM
-  sections <- forM pools $ \pool -> do
+  sections <- forM pools $ \(On net pool) -> do
     accounts <- lift $ poolAccounts pool
-    state <- sectionSync portfolio pool.poolNetwork accounts
+    state <- sectionSync portfolio net accounts
     return $ \startM ->
       Listing
         { listingStart = startM,
           listingRows = keptTxsAfter (listedOrder paging) pool kept,
           listingCursor = Right . snd,
-          listingAnswer = grouped state ResponseTxs (groupOf portfolio pool.poolNetwork accounts state) . map fst,
+          listingAnswer = grouped state ResponseTxs (On net . GroupOf . groupOf portfolio (AnyNetwork net) accounts state) . map fst,
           listingWhole = False,
           listingShownEmpty = state.sectionShownNotSynced
         }
@@ -90,7 +91,7 @@ txsListing cfg portfolio netM kept paging = do
     Nothing -> return (sections, Nothing)
     Just named -> do
       txid <- chainTxidOf named
-      cursors <- forM pools $ \pool -> lift (runExceptT (txsCursorAt (listedOrder paging) pool txid))
+      cursors <- forM pools $ \(On _ pool) -> lift (runExceptT (txsCursorAt (listedOrder paging) pool txid))
       case [(i, cursor) | (i, Right cursor) <- zip [0 :: Int ..] cursors] of
         (i, cursor) : _ -> return (drop i sections, Just cursor)
         [] -> throwError ("The transaction " <> hashRefText named <> " is not among those listed")
@@ -111,11 +112,11 @@ txsListing cfg portfolio netM kept paging = do
 --
 -- With a filter of tags, the listing keeps the pending transactions the
 -- filter keeps, as txs does (@pendingListing@).
-pendingTxsListing :: Config -> Maybe Network -> TxTagFilter -> Paging HashRef -> ExceptT String (DB IO) Sections
+pendingTxsListing :: Config -> Maybe AnyNetwork -> TxTagFilter -> Paging HashRef -> ExceptT String (DB IO) Sections
 pendingTxsListing cfg netM kept paging = do
   _ <- requireTags (kept.keptTxTags <> kept.keptAddressTags)
-  pools <- onShownNetworks cfg (.poolNetwork) <$> lift allPools
-  pendingListing (Just [pool | pool <- pools, maybe True (== pool.poolNetwork) netM]) kept paging
+  pools <- onShownNetworks cfg onNetwork <$> lift allPools
+  pendingListing (Just [pool | pool <- pools, maybe True (== onNetwork pool) netM]) kept paging
 
 -- | The pending transactions of the pools, or of every pool, in one list
 -- rather than in sections: by wallet, by portfolio and by network, in the
@@ -137,7 +138,7 @@ pendingTxsListing cfg netM kept paging = do
 -- so the filter is applied to the transactions once read, each with its
 -- tags. Each one kept is told the tags of addresses the listing keeps, for
 -- its short views to show them (the type t'TxTags').
-pendingListing :: Maybe [Pool] -> TxTagFilter -> Paging HashRef -> ExceptT String (DB IO) Sections
+pendingListing :: Maybe [On Pool] -> TxTagFilter -> Paging HashRef -> ExceptT String (DB IO) Sections
 pendingListing poolsM kept paging = do
   start <- forM paging.pagingAfter $ \named ->
     -- The refusals name the hash as typed, as those of txs --after do
@@ -149,7 +150,7 @@ pendingListing poolsM kept paging = do
       { listingStart = start,
         listingRows = \afterM countM -> do
           everyPending <- pendingAfter poolsM Nothing Nothing
-          let newestFirst = [(place, toldKept info) | (place, info) <- everyPending, keeps info]
+          let newestFirst = [On net (Placed ref (toldKept info)) | On net (Placed ref info) <- everyPending, keeps info]
               held = sortOn placeOrder $ case listedOrder paging of
                 UsualOrder -> newestFirst
                 ReverseOrder -> reverse newestFirst
@@ -165,11 +166,14 @@ pendingListing poolsM kept paging = do
   where
     -- By wallet, portfolio and network: the sort is stable, so it keeps
     -- the order of the transactions in each
-    placeOrder (place, _) = (placePortfolio place, networkRank (placeNetwork place))
-    pendingHashOfRow (_, info) = case txInfoStatus info of
+    placeOrder :: On (Placed TxInfo) -> (PortfolioRef, Int)
+    placeOrder row = let place = placedAt row in (placePortfolio place, networkRank (placeNetwork place))
+    pendingHashOfRow :: On (Placed TxInfo) -> Maybe TxHash
+    pendingHashOfRow (On _ (Placed _ info)) = case txInfoStatus info of
       Pending pending -> Just (pendingNosigHash pending)
       OnChain _ -> Nothing
     -- Whether the filter keeps a transaction, from the tags it shows
+    keeps :: TxInfo n -> Bool
     keeps info
       | not (isTxFiltered kept) = True
       | otherwise =
@@ -183,6 +187,7 @@ pendingListing poolsM kept paging = do
                 || any (any (`elem` kept.keptAddressTags) . named) tagsOfContacts
                 -- Left to sort: no tag of its own, and none of a contact
                 || (kept.keptUntaggedTxs && null (txOwnTags tags) && all null tagsOfContacts)
+    toldKept :: TxInfo n -> TxInfo n
     toldKept info = info {txInfoTags = (txInfoTags info) {txKeptAddressTags = kept.keptAddressTags}}
 
 -- | Add the transaction of a file to the pending transactions of its
@@ -201,15 +206,15 @@ pendingListing poolsM kept paging = do
 cmdImportTx :: Config -> FilePath -> IO Response
 cmdImportTx cfg file =
   runDBResponse cfg $ do
-    TxFileRead (TxFile netM tsd _ _) _ <- readTxFileIn (configDefaultNetwork cfg) file
+    On net (TxFileRead file' _) <- readTxFileIn (configDefaultNetwork cfg) file
     activeM <- lift activePortfolioId
-    (poolM, completed) <- transactionPool cfg activeM netM tsd
+    On _ (PoolOfTx poolM completed) <- transactionPool cfg activeM (AnyNetwork net <$ file'.txFileNetwork) file'.txFileData
     pool <- liftMaybe (notInWallet <> ". " <> sweepStaysInFile) poolM
     refuseListedAlready pool completed
     (pendingHash, did) <- importedTx pool completed
-    held <- requirePendingTx pendingHash
+    On _ held <- requirePendingTx pendingHash
     when (did == HeldAlready) $ liftIO $ tell terminal (heldAlreadyNotice held)
-    txAnswer cfg pool =<< pendingSummary held
+    txAnswer cfg held.pendingTxPool =<< pendingSummary held
   where
     sweepStaysInFile =
       "A sweep that pays no address of the wallet stays in its file: \
@@ -221,7 +226,7 @@ cmdImportTx cfg file =
 -- coins of the wallet was refused so before, for its coins; one that
 -- pays the wallet from outside, as the signed file of a payment the payer
 -- sent, was taken.
-refuseListedAlready :: Pool -> TxSignData -> ExceptT String (DB IO) ()
+refuseListedAlready :: (HwNetwork n) => Pool n -> TxSignData n -> ExceptT String (DB IO) ()
 refuseListedAlready pool tsd = do
   let txid = txHash (txSignDataTx tsd)
   listed <- liveSummary pool txid
@@ -229,7 +234,7 @@ refuseListedAlready pool tsd = do
 
 -- | What importtx says of a file that brings nothing new: the wallet
 -- holds the transaction, and how far along it is there
-heldAlreadyNotice :: PendingTx -> String
+heldAlreadyNotice :: PendingTx n -> String
 heldAlreadyNotice held = "The wallet holds this transaction already, " <> state <> ": nothing was changed."
   where
     state
@@ -242,7 +247,7 @@ heldAlreadyNotice held = "The wallet holds this transaction already, " <> state 
 cmdExportTx :: Config -> HashRef -> FilePath -> IO Response
 cmdExportTx cfg named file =
   runDBResponse cfg $ do
-    held <- pendingTxNamed cfg named
+    On _ held <- pendingTxNamed cfg named
     checkFileToWrite file
     let pool = held.pendingTxPool
     info <- txInfoOf pool held.pendingTxData
@@ -259,10 +264,11 @@ cmdExportTx cfg named file =
 cmdDeleteTx :: Config -> HashRef -> Bool -> IO Response
 cmdDeleteTx cfg named yes =
   runDBResponse cfg $ do
-    held <- pendingTxNamed cfg named
+    On _ held <- pendingTxNamed cfg named
     let tx = txSignDataTx held.pendingTxData
         txidM = if isSigned tx then Just (txHash tx) else Nothing
+        asking :: PendingTx n -> ExceptT String (DB IO) ()
         asking found = confirmDeletion yes (deleteTxNotice found) "Delete the pending transaction?"
-    storeOn <- liftIO $ webStores cfg
-    (coins, addrs) <- deleteTxAfter storeOn asking (nosigHash tx)
+    stores <- liftIO $ webStores cfg
+    (coins, addrs) <- deleteTxAfter stores asking (nosigHash tx)
     return $ ResponseDeleteTx (nosigHash tx) txidM coins addrs

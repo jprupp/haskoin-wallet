@@ -1,5 +1,7 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | The size of a transaction before it is signed, in virtual bytes, as
 -- haskoin-core estimates it from the kinds of its inputs and outputs: the
@@ -9,9 +11,8 @@
 -- documentation of "Haskoin.Wallet.Tx.Size".
 module Haskoin.Wallet.Tx.SizeSpec (spec) where
 
-import qualified Data.Aeson as Json
+import qualified Data.Bytewise.Json as Json
 import Data.Maybe (fromJust)
-import qualified Data.Serialize as S
 import Data.Word (Word32)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
@@ -199,11 +200,11 @@ spec = do
     -- which 114 are outside the witness, so 3 * 114 + 223 = 565 of
     -- weight, 141.25 virtual bytes, rounded up to 142
     it "is its weight in quarters, rounded up, for a SegWit transaction" $
-      signedTxSize (fromJust (eitherToMaybe (S.decode (hexBytes trezorNativeTx)))) `shouldBe` 142
+      signedTxSize (fromJust (eitherToMaybe (decodeSerial @(Tx 'Btc) (hexBytes trezorNativeTx)))) `shouldBe` 142
     -- The P2PKH payment of the Trezor signing vectors, trezor/testnet/
     -- one-two-fee: 226 bytes without a witness, so 226 virtual bytes
     it "is its size in bytes for a legacy transaction" $
-      signedTxSize (fromJust (eitherToMaybe (S.decode (hexBytes trezorLegacyTx)))) `shouldBe` 226
+      signedTxSize (fromJust (eitherToMaybe (decodeSerial @(Tx 'Btc) (hexBytes trezorLegacyTx)))) `shouldBe` 226
 
   describe "The size of a transaction the store reports" $ do
     it "is its weight in quarters, rounded up" $ do
@@ -217,7 +218,7 @@ spec = do
       storeTxSize (withWeight 4294967295 (storeTx (fakeTxHash 1) (Store.BlockRef 800000 0) [] [] 1000)) `shouldBe` 1073741824
   where
     -- The same transaction of the store with the weight given
-    withWeight :: Word32 -> Store.Transaction -> Store.Transaction
+    withWeight :: Word32 -> Store.Transaction 'Btc -> Store.Transaction 'Btc
     withWeight w (Store.Transaction b v l i o d r t x s _ f) = Store.Transaction b v l i o d r t x s w f
     sizeOf inputs outputs = txSize (replicate inputs InputPKHash) (replicate outputs OutputPKHash)
     segwitSizeOf inputs outputs = txSize (replicate inputs InputWitnessPKHash) (replicate outputs OutputWitnessPKHash)
@@ -229,8 +230,8 @@ spec = do
     -- The addresses of the swept key of "Haskoin.Wallet.Tx.SweepSpec", and
     -- the P2WSH and Taproot examples of BIP173 and BIP350
     sweptKey = (.key) . fromJust $ fromWif btc "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU7Bqcefezr"
-    keyHashAddr = fromJust $ textToAddr btc "18FtYoEJipP5bCJnjgWdeeEbxSvozSjEUA"
-    witnessAddr = fromJust $ textToAddr btc "bc1qf7vmha6hqljyhs405efn0hkwj98gz74v86kel2"
-    scriptAddr = fromJust $ textToAddr btc "3J6JzvfPtYr3GvY37YXbjuTx7ZLedG3C9p"
-    witnessScriptAddr = fromJust $ textToAddr btc "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3"
-    taprootAddr = fromJust $ textToAddr btc "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0"
+    keyHashAddr = testAddress "18FtYoEJipP5bCJnjgWdeeEbxSvozSjEUA"
+    witnessAddr = testAddress "bc1qf7vmha6hqljyhs405efn0hkwj98gz74v86kel2"
+    scriptAddr = testAddress "3J6JzvfPtYr3GvY37YXbjuTx7ZLedG3C9p"
+    witnessScriptAddr = testAddress "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3"
+    taprootAddr = testAddress "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0"

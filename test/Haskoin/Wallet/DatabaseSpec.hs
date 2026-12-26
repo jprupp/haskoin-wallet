@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | The keys of the database, hashes and outpoints as the rows store them,
@@ -6,30 +7,31 @@
 module Haskoin.Wallet.DatabaseSpec (spec) where
 
 import Conduit (runConduit, sinkList, (.|))
-import Control.Monad.Except (runExceptT)
+import Control.Monad.Except (ExceptT, runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans (lift)
+import qualified Data.Aeson as Aeson
 import qualified Data.ByteString as BS
-import Data.Default (def)
-import qualified Data.Serialize as S
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Database.Esqueleto.Legacy (renderQuerySelect, val)
+import qualified Database.Persist as P
 import Database.Persist.Sql (PersistValue (..), rawExecute, rawQuery, toSqlKey)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), testIdentity)
 import Haskoin.Wallet.Arbitrary (arbitraryKeyBytes)
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Address (AddrType (..), chainAddressesQuery, taggedAddressesQuery)
 import Haskoin.Wallet.Database.ChangeChain (txidsAtQuery)
 import Haskoin.Wallet.Database.Coin (accountCoinsQuery)
-import Haskoin.Wallet.Database.RawTx (insertRawTx, lookupRawTx)
+import Haskoin.Wallet.Database.RawTx (insertRawTx, lookupRawTx, unsoundRawTxs)
 import Haskoin.Wallet.Database.Tag (TagFilter (..), TxTagFilter (..), coinAtKept)
 import Haskoin.Wallet.Database.TxInfo (Standing (..), amountsThroughQuery, blockSummariesQuery, liveAmountsQuery, liveSummariesQuery, settledSummariesQuery, standingBytes, unconfirmedSummariesQuery)
 import Haskoin.Wallet.TestUtils
 import System.FilePath ((</>))
 import Test.Hspec
+import Test.Hspec.QuickCheck (prop)
+import Test.QuickCheck (forAll)
 
 spec :: Spec
 spec = do
@@ -38,7 +40,14 @@ spec = do
   indexesSpec
   attachedCopySpec
   -- A key reads back as it was written, in its hexadecimal form
-  testIdentity def {jsonTests = [JsonBox arbitraryKeyBytes]}
+  -- (persistent writes the keys in the JSON of aeson)
+  describe "JSON Encoding" $ do
+    prop "JSON toJSON/fromJSON identity for KeyBytes" $
+      forAll arbitraryKeyBytes $
+        \key -> Aeson.fromJSON (Aeson.toJSON key) `shouldBe` Aeson.Success key
+    prop "JSON toEncoding/fromJSON identity for KeyBytes" $
+      forAll arbitraryKeyBytes $
+        \key -> Aeson.decode (Aeson.encode key) `shouldBe` Just key
 
 keysSpec :: Spec
 keysSpec =
@@ -50,7 +59,7 @@ keysSpec =
     it "store an outpoint as its 36 serialized bytes, the hash first, and read it back" $ do
       let outpoint = OutPoint (fakeTxHash 1) 7
       BS.length (keyBytes (outpointBytes outpoint)) `shouldBe` 36
-      BS.take 32 (keyBytes (outpointBytes outpoint)) `shouldBe` S.encode (fakeTxHash 1)
+      BS.take 32 (keyBytes (outpointBytes outpoint)) `shouldBe` encodeSerial (fakeTxHash 1)
       bytesToOutpoint (outpointBytes outpoint) `shouldBe` Right outpoint
 
     it "store the txid a1075db5...01 as those bytes, in the order hw shows them, and read it from them" $ do
@@ -90,8 +99,34 @@ rawTxSpec =
       inDatabaseE $ do
         lift $ insertRawTx (txOf trezorNativeTx)
         lookupRawTx "65047a2b107d6301d72d4a1e49e7aea9cf06903fdc4ae74a4a9bba9bc1a414d2" `dbShouldBeE` Just (txOf trezorNativeTx)
+
+    -- btctest and bchtest3 have the same keys, and share the chain before
+    -- August 2017, which has SegWit transactions, and the row of one. The
+    -- literal is trezorNativeTx without its marker, its flag and its witness.
+    it "that a network with SegWit stored is read by a network of Bitcoin Cash as the same transaction, without its witness" $
+      inDatabaseE $ do
+        lift $ insertRawTx (txOf trezorNativeTx)
+        readBack <- lookupRawTx "65047a2b107d6301d72d4a1e49e7aea9cf06903fdc4ae74a4a9bba9bc1a414d2" :: ExceptT String (DB IO) (Maybe (Tx 'BchTest3))
+        liftIO $
+          (encodeHex . encodeTx <$> readBack)
+            `shouldBe` Just "01000000019e2123e595e20d6aa2c8d227b2b98c781b8b41fda635756eca0768b8ce8067b30000000000ffffffff02409c00000000000017a9147a55d61848e77ca266e79a39bfc85c580a6426c98750c3000000000000160014cd4ee15090b177f15ed0760d85956d93b5990d5f00000000"
+
+    it "that a network with SegWit stored is not to be fetched again for a network of Bitcoin Cash" $
+      inDatabase $ do
+        insertRawTx (txOf trezorNativeTx)
+        unsoundRawTxs bchTest3 ["65047a2b107d6301d72d4a1e49e7aea9cf06903fdc4ae74a4a9bba9bc1a414d2"] `dbShouldBe` []
+
+    -- The SegWit transaction without its last byte. The words are those of
+    -- haskoin-core, in the frame that its library bytewise gives an error.
+    it "that no network reads is refused for the reason of the network that asks" $
+      inDatabase $ do
+        let key = hashBytes "65047a2b107d6301d72d4a1e49e7aea9cf06903fdc4ae74a4a9bba9bc1a414d2"
+        P.insert_ (DBRawTx key (BS.dropEnd 1 (hexBytes trezorNativeTx)))
+        dbShouldFailWith "Failed reading: Witness marker and flags after the version, on a network without SegWit (decodeLegacyTx reads a transaction with no inputs and one output) (at byte 0)" $
+          (lookupRawTx "65047a2b107d6301d72d4a1e49e7aea9cf06903fdc4ae74a4a9bba9bc1a414d2" :: ExceptT String (DB IO) (Maybe (Tx 'BchTest3)))
   where
-    txOf = either error id . S.decode . hexBytes
+    txOf :: Text -> Tx 'Btc
+    txOf = either error id . decodeSerial . hexBytes
 
 -- | The rows of a copy that restoredatabase puts in place of those of
 -- the database, through the copy attached to its connection
@@ -384,7 +419,7 @@ indexesSpec =
         liftIO $ plan `shouldBe` ["SEARCH d_b_pending_tx USING INDEX d_b_pending_tx_pool (portfolio=? AND network=?)"]
 
 -- | Portfolio 1 on Bitcoin, which the queries of the summaries name
-pool :: Pool
+pool :: Pool 'Btc
 pool = Pool (toSqlKey 1) btc
 
 -- | Where a confirmed transaction at position 1 of block 800000 stands in

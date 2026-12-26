@@ -1,6 +1,8 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 
 -- | Sending a transaction: broadcast, and send and sendall, which prepare,
 -- sign and send in one command. The two take the steps of preparetx or
@@ -19,7 +21,7 @@ module Haskoin.Wallet.Commands.Send
 where
 
 import Control.Monad (forM_, unless, when)
-import Control.Monad.Except (ExceptT (..), runExceptT, throwError, withExceptT)
+import Control.Monad.Except (ExceptT (..), liftEither, runExceptT, throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Maybe (isJust, listToMaybe, maybeToList)
@@ -33,7 +35,7 @@ import Haskoin.Wallet.Cli.PrettyPrinter.Transaction (standaloneWarnings, txAnswe
 import Haskoin.Wallet.Cli.Prompt
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Answer (seenFromPlace)
-import Haskoin.Wallet.Commands.Payment (Prepared (..), preparePayment, prepareSendAll)
+import Haskoin.Wallet.Commands.Payment (PreparedTx (..), preparePayment, prepareSendAll)
 import Haskoin.Wallet.Commands.Run (keepSoFar, runDBResponse)
 import Haskoin.Wallet.Commands.Scope (shownAmong)
 import Haskoin.Wallet.Commands.ShortId (pendingTxNamedOr)
@@ -48,6 +50,7 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Rival (fillRivals)
 import Haskoin.Wallet.Database.TxInfo (allPools, liveSummary)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), onNetwork)
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Sync
@@ -63,7 +66,7 @@ import UnliftIO (withRunInIO)
 -- 'sendSigned'. The user sees the transaction and says whether to send
 -- it, unless --yes. The screen shows the transaction once: above the
 -- question, or as the answer of --yes ('txShownOf').
-cmdBroadcast :: Config -> UnitChoice -> Maybe HashRef -> Maybe FilePath -> Bool -> Maybe Network -> IO Response
+cmdBroadcast :: Config -> UnitChoice -> Maybe HashRef -> Maybe FilePath -> Bool -> Maybe AnyNetwork -> IO Response
 cmdBroadcast cfg choice namedM fileM yes givenM =
   case (namedM, fileM) of
     (Just named, Nothing) -> sending (heldTxRead <$> pendingTxNamedOr (sentAlready named) cfg named)
@@ -81,11 +84,11 @@ cmdBroadcast cfg choice namedM fileM yes givenM =
     -- sent as the file of any pending transaction is. A transaction that
     -- the history keeps as dead is sent too: the wallet does not hold it
     -- as pending, and its file is the one way to send it again.
-    notSeenYet :: TxFileRead -> ExceptT String (DB IO) TxFileRead
-    notSeenYet fileRead@(TxFileRead (TxFile _ tsd _ _) _) = do
+    notSeenYet :: On TxFileRead -> ExceptT String (DB IO) (On TxFileRead)
+    notSeenYet fileRead@(On _ (TxFileRead (TxFile _ tsd _ _) _)) = do
       let txid = txHash (txSignDataTx tsd)
       pools <- lift allPools
-      seen <- or <$> mapM (fmap isJust . (`liveSummary` txid)) pools
+      seen <- or <$> mapM (\(On _ pool) -> isJust <$> liveSummary pool txid) pools
       when seen $ throwError (sentAlready (ShortHash (shortIdOf txid)))
       return fileRead
     -- A hash of a transaction of the history: a sync has seen it on the
@@ -96,10 +99,12 @@ cmdBroadcast cfg choice namedM fileM yes givenM =
         <> hashRefText named
         <> " is not pending: it was sent, and a sync has seen it on the network, so there is nothing to send."
         <> " txs shows where it stands. A payment of Bitcoin that stays unconfirmed is replaced with bumpfee"
+    sending :: ExceptT String (DB IO) (On TxFileRead) -> IO Response
     sending readTx =
       runDBResponse cfg $ do
-        storeOn <- liftIO $ webStores cfg
-        sendTxRead cfg storeOn choice (if yes then AgreedByOption else AsksFirst) givenM =<< readTx
+        stores <- liftIO $ webStores cfg
+        On _ fileRead <- readTx
+        sendTxRead cfg stores choice (if yes then AgreedByOption else AsksFirst) givenM fileRead
 
 -- | How the user agrees to a sending, which says what the command does
 -- before the transaction leaves and what a failure of the sending says
@@ -147,45 +152,48 @@ data Agreement
 -- The labels of a file are left aside: the transaction is shown as the
 -- wallet holds it.
 sendTxRead ::
+  (HwNetwork n) =>
   Config ->
   -- | The stores of the command
-  (Network -> Store) ->
+  Stores ->
   UnitChoice ->
   -- | How the user agrees to the sending
   Agreement ->
   -- | The --network of the command, for a file that names none
-  Maybe Network ->
-  TxFileRead ->
+  Maybe AnyNetwork ->
+  TxFileRead n ->
   ExceptT String (DB IO) Response
-sendTxRead cfg storeOn choice agreement givenM (TxFileRead (TxFile netM tsd _ _) _) = do
+sendTxRead cfg stores choice agreement givenM (TxFileRead (TxFile netM tsd _ _) _) = do
   heldM <- lookupPendingTx (nosigHash signedTx)
   let held = isJust heldM
   (sent, listing) <- sayingWhatIsLeft held $ do
-    named <- fileNetwork givenM netM
+    named <- fileNetwork givenM (AnyNetwork <$> netM)
     -- A file of a hidden network, or of a transaction pending on one, is
     -- refused, as the pending transaction named by its hash is
-    _ <- shownAmong cfg "The transaction" id (maybeToList named <> [p.pendingTxPool.poolNetwork | Just p <- [heldM]])
+    _ <- shownAmong cfg "The transaction" id (maybeToList named <> map onNetwork (maybeToList heldM))
     activeM <- lift activePortfolioId
-    sendSigned cfg storeOn (beforeSending held) activeM named tsd
+    sendSigned cfg stores (beforeSending held) activeM named tsd
   case (listing, sent) of
     -- The network may have the transaction, and the command cannot say
     -- that it has: a failure, after which the wallet keeps what it
     -- recorded of the sending
     (NotListed why, _) -> keepSoFar >> throwError (why `followedBy` mayStillConfirm sent)
-    (Listed, SentPending place info) -> do
-      after <- syncAfterSending cfg storeOn (placeNetwork place) signedTx
-      ResponseSentPending place info after <$> activePortfolioRef
-    (Listed, SentOutside net txid) -> ResponseSentTx net txid <$> syncAfterSending cfg storeOn net signedTx
+    (Listed, SentPending placed) -> do
+      after <- syncAfterSending cfg stores (onNetwork placed) signedTx
+      ResponseSentPending placed after <$> activePortfolioRef
+    (Listed, SentOutside net txid) -> ResponseSentTx net txid <$> syncAfterSending cfg stores net signedTx
   where
     signedTx = txSignDataTx tsd
     -- On stderr, with the question, to keep the --json answer clean
+    beforeSending :: Bool -> BeforeSending IO
     beforeSending held net poolM info = do
       naming <- lift walletNaming
       -- With the pending transactions that hold a coin it spends, and
       -- what a recovery would miss of it, which the user reads before the
       -- transaction leaves. A user who agreed before the secret read the
       -- second in the view shown then.
-      rivalled <- fillRivals net (fst <$> poolM) tsd info
+      onNet <- liftEither $ signDataOnNetwork tsd
+      rivalled <- fillRivals net (fst <$> poolM) onNet info
       shown <- case poolM of
         Just (pool, _) | agreement /= AgreedBeforeSecret -> fillPastGap (configGap cfg) pool rivalled
         _ -> return rivalled
@@ -206,6 +214,7 @@ sendTxRead cfg storeOn choice agreement givenM (TxFileRead (TxFile netM tsd _ _)
     -- step failed, says that the signature is not lost. After a question
     -- of broadcast, only a failure that follows the yes does
     -- (@beforeSending@).
+    sayingWhatIsLeft :: Bool -> ExceptT String (DB IO) a -> ExceptT String (DB IO) a
     sayingWhatIsLeft held
       | agreement == AgreedBeforeSecret = withExceptT (`followedBy` whatIsLeft held)
       | otherwise = id
@@ -222,7 +231,7 @@ sendTxRead cfg storeOn choice agreement givenM (TxFileRead (TxFile netM tsd _ _)
     -- One from outside spends no coin of the wallet, and a sweep that is
     -- built again spends the same coins.
     mayStillConfirm = \case
-      SentPending _ _ -> ". It may still be confirmed, so do not pay again" <> sentNote signedTx
+      SentPending _ -> ". It may still be confirmed, so do not pay again" <> sentNote signedTx
       SentOutside _ _
         | agreement == AgreedBeforeSecret -> ". It may still be confirmed" <> sweepNotKept
         | otherwise -> ". It may still be confirmed, so do not pay again. " <> fileUnchanged
@@ -233,7 +242,7 @@ sendTxRead cfg storeOn choice agreement givenM (TxFileRead (TxFile netM tsd _ _)
 -- signature is not lost, and the two commands that take it from there.
 -- The transaction is named by the short id of its txid, as the next steps
 -- name one.
-keptNote :: Tx -> String
+keptNote :: Tx n -> String
 keptNote signedTx =
   ". The transaction is signed and stays pending: broadcast "
     <> short
@@ -248,7 +257,7 @@ keptNote signedTx =
 -- sent: the sync follows it from here, and deletetx gives it up, after a
 -- question that says what that may cost
 -- ('Haskoin.Wallet.Commands.Deletion.deleteTxNotice')
-sentNote :: Tx -> String
+sentNote :: Tx n -> String
 sentNote signedTx =
   ". The transaction stays pending as sent: sync looks for it and sends it again, and deletetx "
     <> shortHashText (txHash signedTx)
@@ -278,12 +287,12 @@ sweepNotKept = ". The wallet keeps nothing of a sweep that pays none of its port
 -- failure is a part of the answer. The command does not fail for it,
 -- since it did what it was asked: the payment is sent, and a failure
 -- here would tell a script, and the user, that it is not.
-syncAfterSending :: Config -> (Network -> Store) -> Network -> Tx -> ExceptT String (DB IO) SyncAfter
-syncAfterSending cfg storeOn net tx = do
+syncAfterSending :: Config -> Stores -> AnyNetwork -> Tx n -> ExceptT String (DB IO) SyncAfter
+syncAfterSending cfg stores (AnyNetwork net) tx = do
   keepSoFar
   outcome <- lift . runExceptT . undoneIfRefused $ do
-    pools <- touchedPools net tx
-    if null pools then return Nothing else Just <$> onStatusLine (syncPools cfg storeOn pools Incremental . terminalWatcher)
+    pools <- touchedPools net =<< liftEither (txOnNetwork tx)
+    if null pools then return Nothing else Just <$> onStatusLine (syncPools cfg stores (On net <$> pools) Incremental . terminalWatcher)
   return $ case outcome of
     Left failure -> SyncAfter [] (Just (cs failure))
     Right Nothing -> nothingToSyncAfter
@@ -308,7 +317,7 @@ sendNotice = "Typing the mnemonic signs this transaction and sends it to the net
 -- the options of preparetx, without an --output file.
 cmdSend :: Config -> UnitChoice -> PrepareTx -> IO Response
 cmdSend cfg choice opts =
-  prepareSignSend cfg choice ChosenNotSpent $ \storeOn -> preparePayment cfg storeOn choice opts
+  prepareSignSend cfg choice ChosenNotSpent $ \stores -> preparePayment cfg stores choice opts
 
 -- | Send all the coins of the active portfolio in one command: prepare
 -- the transaction as preparesendall does, sign it as signtx does, and
@@ -320,7 +329,7 @@ cmdSend cfg choice opts =
 -- from send in nothing but the transaction it prepares.
 cmdSendAll :: Config -> UnitChoice -> PrepareSendAll -> IO Response
 cmdSendAll cfg choice opts =
-  prepareSignSend cfg choice LeftInPortfolio $ \storeOn -> prepareSendAll cfg storeOn choice opts
+  prepareSignSend cfg choice LeftInPortfolio $ \stores -> prepareSendAll cfg stores choice opts
 
 -- | Prepare a transaction, sign it as signtx does and send it as broadcast
 -- does, in one command: all that send and sendall do. They differ only in
@@ -368,30 +377,30 @@ prepareSignSend ::
   -- command that prepares it does
   CoinsListed ->
   -- | Prepare the transaction, with the stores of the command
-  ((Network -> Store) -> ExceptT String (DB IO) Prepared) ->
+  (Stores -> ExceptT String (DB IO) (On PreparedTx)) ->
   IO Response
 prepareSignSend cfg choice listed prepare =
   runDBResponse cfg $ do
-    storeOn <- liftIO $ webStores cfg
+    stores <- liftIO $ webStores cfg
     -- As preparetx or preparesendall: the transaction is pending, and its
     -- coins are locked
-    prepared <- prepare storeOn
+    On net prepared <- prepare stores
     -- A store that is down stops the command here, before the mnemonic
-    fromStore $ checkHealth (storeOn prepared.preparedPool.poolNetwork)
+    fromStore $ checkHealth (storeOn stores net)
     -- As signtx NOSIGHASH
-    _ <- signWalletTx cfg (signingPending prepared.preparedHash) $ \_ _ -> showBeforeMnemonic prepared
+    _ <- signWalletTx cfg (signingPending prepared.preparedHash) $ \_ _ -> showBeforeMnemonic (On net prepared)
     -- As broadcast TXID --yes
-    sendJustSigned cfg storeOn choice prepared.preparedHash
+    sendJustSigned cfg stores choice prepared.preparedHash
   where
     -- The transaction as the command that prepares it answers with it,
     -- then, after a blank line, what typing the mnemonic does. On stderr,
     -- as the questions, to keep the --json answer clean.
-    showBeforeMnemonic :: Prepared -> ExceptT String (DB IO) ()
-    showBeforeMnemonic prepared = do
-      place <- poolPlace prepared.preparedPool
+    showBeforeMnemonic :: On PreparedTx -> ExceptT String (DB IO) ()
+    showBeforeMnemonic (On net prepared) = do
+      let shown = prepared.preparedShown
       activeM <- activePortfolioRef
       naming <- lift walletNaming
-      liftIO $ showBeforeQuestion (configNoPager cfg) =<< preparedDoc naming choice listed place prepared.preparedInfo prepared.preparedLeft activeM
+      liftIO $ showBeforeQuestion (configNoPager cfg) =<< preparedDoc naming choice listed net shown activeM
       liftIO $ tell terminal ("\n" <> sendNotice)
 
 -- | Send a pending transaction that the command just signed, as broadcast
@@ -403,8 +412,8 @@ prepareSignSend cfg choice listed prepare =
 -- wallet from here on, whatever comes of the sending. A sending that
 -- fails says why, then what the wallet holds and what to do with it
 -- ('sendTxRead').
-sendJustSigned :: Config -> (Network -> Store) -> UnitChoice -> TxHash -> ExceptT String (DB IO) Response
-sendJustSigned cfg storeOn choice pendingHash = do
+sendJustSigned :: Config -> Stores -> UnitChoice -> TxHash -> ExceptT String (DB IO) Response
+sendJustSigned cfg stores choice pendingHash = do
   keepSoFar
-  signed <- requirePendingTx pendingHash
-  sendTxRead cfg storeOn choice AgreedBeforeSecret Nothing (heldTxRead signed)
+  On _ signed <- heldTxRead <$> requirePendingTx pendingHash
+  sendTxRead cfg stores choice AgreedBeforeSecret Nothing signed

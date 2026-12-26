@@ -82,7 +82,7 @@ where
 
 import Conduit (MonadUnliftIO)
 import Control.Monad (forM, forM_)
-import Control.Monad.Except (ExceptT, liftEither, throwError)
+import Control.Monad.Except (ExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.List (sortOn)
@@ -103,21 +103,23 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Address (addrPoolPath, heldRowsOnNetwork)
 import Haskoin.Wallet.Database.Portfolio (portfolioRef)
 import Haskoin.Wallet.Database.Tag (TagFilter, ensureTag, keepsTagged, noTagFilter, storedTag)
+import Haskoin.Wallet.Keys (readingNetworks)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, NetworkRecord, On (..))
 import Haskoin.Wallet.Tags
-import Haskoin.Wallet.Util (addrToTextE, quotedText, rowLimit)
+import Haskoin.Wallet.Util (quotedText, rowLimit)
 import Numeric.Natural (Natural)
 
 {- Contacts -}
 
 -- | The name of a network, as the rows of the address book keep it
-networkKey :: Network -> Text
+networkKey :: (NetworkRecord net) => net -> Text
 networkKey net = cs net.name
 
 -- | The address of a contact as the address book keeps it: as hw writes
 -- it on the network. Whatever form the user typed, the same address
 -- gives the same text, which is the key of the contact.
-contactText :: Network -> Address -> Either String Text
-contactText = addrToTextE
+contactText :: (HwNetwork n) => Address n -> Text
+contactText = addrToText
 
 -- | Add an address to the address book of a network, with its label,
 -- which may be empty. An address that is a contact already is refused,
@@ -128,16 +130,16 @@ contactText = addrToTextE
 -- The caller checks that the address is of no wallet of the database
 -- ("Haskoin.Wallet.Commands"). That check needs the accounts, which this
 -- module does not read.
-addContact :: (MonadUnliftIO m) => Network -> Address -> Text -> ExceptT String (DB m) ()
+addContact :: (MonadUnliftIO m, HwNetwork n) => Network n -> Address n -> Text -> ExceptT String (DB m) ()
 addContact net addr label = addContactDated net addr label =<< liftIO getCurrentTime
 
 -- | Add an address to the address book as 'addContact' does, dated at
 -- the time given, not at this one: importwallet gives a contact it
 -- creates the date its file has for it, the day the user added the
 -- contact on the computer that wrote the file.
-addContactDated :: (MonadUnliftIO m) => Network -> Address -> Text -> UTCTime -> ExceptT String (DB m) ()
+addContactDated :: (MonadUnliftIO m, HwNetwork n) => Network n -> Address n -> Text -> UTCTime -> ExceptT String (DB m) ()
 addContactDated net addr label added = do
-  address <- liftEither (contactText net addr)
+  let address = contactText addr
   heldM <- lift $ P.get (DBContactKey (networkKey net) address)
   forM_ heldM $ \held ->
     throwError $
@@ -151,7 +153,7 @@ addContactDated net addr label added = do
 
 -- | The contact of a network at an address, by the text the address book
 -- keeps it under ('contactText'), with its tags
-contactAt :: (MonadUnliftIO m) => Network -> Text -> DB m (Maybe Contact)
+contactAt :: (MonadUnliftIO m, NetworkRecord net) => net -> Text -> DB m (Maybe Contact)
 contactAt net address = do
   rowM <- P.get (DBContactKey (networkKey net) address)
   forM rowM $ \row -> do
@@ -165,22 +167,20 @@ contactAt net address = do
 -- on the others, so the address may be a contact on several. The caller
 -- picks one as it picks an address of the wallet
 -- ('Haskoin.Wallet.Database.Address.chooseOnNetwork').
-contactsNamed :: (MonadUnliftIO m) => Text -> DB m [(Contact, Network)]
+contactsNamed :: (MonadUnliftIO m) => Text -> DB m [(Contact, AnyNetwork)]
 contactsNamed typed =
-  fmap catMaybes . forM readings $ \(net, address) ->
-    fmap (\contact -> (contact, net)) <$> contactAt net address
-  where
-    readings = [(net, address) | net <- allNets, Just addr <- [textToAddr net typed], Right address <- [contactText net addr]]
+  fmap catMaybes . forM (readingNetworks typed) $ \(On net addr) ->
+    fmap (\contact -> (contact, AnyNetwork net)) <$> contactAt net (contactText addr)
 
 -- | Set the label of a contact, or remove it with the empty text. The
 -- contact must be in the address book.
-setContactLabel :: (MonadUnliftIO m) => Network -> Text -> Text -> DB m ()
+setContactLabel :: (MonadUnliftIO m, NetworkRecord net) => net -> Text -> Text -> DB m ()
 setContactLabel net address label =
   P.update (DBContactKey (networkKey net) address) [DBContactLabel P.=. label]
 
 -- | Delete a contact from the address book, with its tags. The tags
 -- themselves stay, as they stay when an address loses them.
-deleteContact :: (MonadUnliftIO m) => Network -> Text -> DB m ()
+deleteContact :: (MonadUnliftIO m, NetworkRecord net) => net -> Text -> DB m ()
 deleteContact net address = do
   P.deleteWhere [DBContactTagNetwork P.==. networkKey net, DBContactTagAddress P.==. address]
   P.delete (DBContactKey (networkKey net) address)
@@ -190,7 +190,7 @@ deleteContact net address = do
 -- | Put tags on a contact, besides those it has. A tag it has already
 -- changes nothing. The tags are those of the database, which addresses
 -- and transactions have too: each gets its row first, as for them.
-tagContact :: (MonadUnliftIO m) => Network -> Text -> [Tag] -> DB m ()
+tagContact :: (MonadUnliftIO m, NetworkRecord net) => net -> Text -> [Tag] -> DB m ()
 tagContact net address tags =
   forM_ tags $ \tag -> do
     ensureTag tag
@@ -200,7 +200,7 @@ tagContact net address tags =
 
 -- | Take tags off a contact. Answers those it did not have, which the
 -- caller refuses, as for an address of the wallet.
-untagContact :: (MonadUnliftIO m) => Network -> Text -> [Tag] -> DB m [Tag]
+untagContact :: (MonadUnliftIO m, NetworkRecord net) => net -> Text -> [Tag] -> DB m [Tag]
 untagContact net address tags = do
   missing <- forM tags $ \tag -> do
     let key = DBContactTagKey (networkKey net) address (tagText tag)
@@ -213,7 +213,7 @@ untagContact net address tags = do
 -- | The tags of those of the contacts of a network that have some, by
 -- the text of each address, with their colours, in the order of the
 -- alphabet. A listing read whole asks 'inListBatch' addresses at a time.
-contactTagsAmong :: (MonadUnliftIO m) => Network -> [Text] -> DB m (Map Text [ShownTag])
+contactTagsAmong :: (MonadUnliftIO m, NetworkRecord net) => net -> [Text] -> DB m (Map Text [ShownTag])
 contactTagsAmong net addresses = do
   found <- forM (chunksOf (fromIntegral inListBatch) addresses) $ \some ->
     select . from $ \(t `InnerJoin` g) -> do
@@ -252,7 +252,7 @@ hasContacts = isJust <$> P.selectFirst ([] :: [P.Filter DBContact]) []
 -- those that have any one of the tags, and those without a tag when
 -- asked for, as the listings of the wallet keep the rows of a tag. Each
 -- contact comes with all of its tags, kept or not.
-networkContacts :: (MonadUnliftIO m) => Network -> TagFilter -> DB m [Contact]
+networkContacts :: (MonadUnliftIO m, NetworkRecord net) => net -> TagFilter -> DB m [Contact]
 networkContacts net kept = do
   rows <- P.selectList [DBContactNetwork P.==. networkKey net] []
   tagsBy <- contactTagsAmong net (dBContactAddress . P.entityVal <$> rows)
@@ -264,7 +264,7 @@ networkContacts net kept = do
 -- what a transaction shows of the addresses of others it spends from or
 -- pays. An address that cannot be written on the network is no contact
 -- of it.
-contactsAmong :: (MonadUnliftIO m) => Network -> [Address] -> DB m (Map Address Contact)
+contactsAmong :: (MonadUnliftIO m, HwNetwork n) => Network n -> [Address n] -> DB m (Map (Address n) Contact)
 contactsAmong net addrs
   | null texts = return Map.empty
   | otherwise = do
@@ -280,7 +280,7 @@ contactsAmong net addrs
             Just addr <- [Map.lookup (dBContactAddress row) texts]
           ]
   where
-    texts = Map.fromList [(address, addr) | addr <- addrs, Right address <- [contactText net addr]]
+    texts = Map.fromList [(contactText addr, addr) | addr <- addrs]
 
 {- The contacts the wallet holds -}
 
@@ -290,7 +290,7 @@ contactsAmong net addrs
 -- on another network is another chain, where the wallet may not hold it:
 -- a contact of Bitcoin Cash at a legacy address the wallet has on Bitcoin
 -- is still an address of somebody else.
-contactHolders :: (MonadUnliftIO m) => Network -> [Contact] -> DB m (Map Text Holder)
+contactHolders :: (MonadUnliftIO m, HwNetwork n) => Network n -> [Contact] -> DB m (Map Text Holder)
 contactHolders net contacts = do
   held <- heldRowsOnNetwork (const True) net (Map.keys kept)
   return $
@@ -298,19 +298,19 @@ contactHolders net contacts = do
       [ (address, Holder (portfolioRef portfolio) path)
       | (addr, (portfolio, row)) <- Map.toList held,
         Just address <- [Map.lookup addr kept],
-        Just path <- [addrPoolPath net row]
+        Just path <- [addrPoolPath (AnyNetwork net) row]
       ]
   where
-    kept = Map.fromList [(addr, contactAddress contact) | contact <- contacts, Just addr <- [textToAddr net (contactAddress contact)]]
+    kept = Map.fromList [(addr, contactAddress contact) | contact <- contacts, Just addr <- [textToAddr (contactAddress contact)]]
 
 -- | The address of the wallet that a contact of a network is, if a wallet
 -- of the database holds it
-contactHolder :: (MonadUnliftIO m) => Network -> Contact -> DB m (Maybe Holder)
+contactHolder :: (MonadUnliftIO m, HwNetwork n) => Network n -> Contact -> DB m (Maybe Holder)
 contactHolder net contact = Map.lookup (contactAddress contact) <$> contactHolders net [contact]
 
 -- | The contacts of a network as contacts lists them ('networkContacts'),
 -- each with the address of the wallet it is, if a wallet holds it
-listedContacts :: (MonadUnliftIO m) => Network -> TagFilter -> DB m [(Contact, Maybe Holder)]
+listedContacts :: (MonadUnliftIO m, HwNetwork n) => Network n -> TagFilter -> DB m [(Contact, Maybe Holder)]
 listedContacts net kept = do
   contacts <- networkContacts net kept
   holders <- contactHolders net contacts
@@ -318,7 +318,7 @@ listedContacts net kept = do
 
 -- | The contacts of a network that a wallet of the database holds, each
 -- with the address of the wallet it is, in the order contacts lists them
-heldContacts :: (MonadUnliftIO m) => Network -> DB m [(Contact, Holder)]
+heldContacts :: (MonadUnliftIO m, HwNetwork n) => Network n -> DB m [(Contact, Holder)]
 heldContacts net = do
   listed <- listedContacts net noTagFilter
   return [(contact, holder) | (contact, Just holder) <- listed]
@@ -333,7 +333,7 @@ heldContacts net = do
 -- ('Haskoin.Wallet.Database.Address.addressesStarting'). The text is
 -- compared as it is, without LIKE, which ignores the case of letters
 -- while a base58 address does not.
-contactsStarting :: (MonadUnliftIO m) => Network -> Text -> Natural -> DB m [Text]
+contactsStarting :: (MonadUnliftIO m, NetworkRecord net) => net -> Text -> Natural -> DB m [Text]
 contactsStarting net start atMost = do
   rows <-
     rawSql
@@ -357,7 +357,7 @@ contactLabels = do
 -- The labels are compared here, not in the database, which folds the
 -- case of the letters a to z alone. The address book is small, so its
 -- labels are all read.
-contactsLabelled :: (MonadUnliftIO m) => Network -> Text -> DB m [Text]
+contactsLabelled :: (MonadUnliftIO m, NetworkRecord net) => net -> Text -> DB m [Text]
 contactsLabelled net start
   | Text.null start = return []
   | otherwise = do

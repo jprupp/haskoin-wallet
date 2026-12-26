@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | The account statement of report: the opening balance of a period,
@@ -19,6 +20,7 @@ import Haskoin.Wallet.Database.TxInfo
 -- table of the database
 
 import Haskoin.Wallet.Export.TxSelection (TxSelection (..))
+import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.Report.AccountStatement
 import Haskoin.Wallet.Report.Layout
 import Haskoin.Wallet.Report.Pdf (Font (..), Mark (..), textWidth)
@@ -46,8 +48,8 @@ on20th = UTCTime (fromGregorian 2023 11 20) (12 * 3600)
 -- | The statement of portfolio0 with the transactions given, the newest
 -- first, from the start of a day to the date given, on a clock of
 -- Central Europe in winter, on btc alone, which was never synced
-statementOver :: Day -> StatementDate -> [TxInfo] -> Either String AccountStatement
-statementOver firstDay end transactions = accountStatement EveryWallet (const cet) (PeriodStart firstDay cet) end [(btc, Nothing)] [savings transactions]
+statementOver :: Day -> StatementDate -> [TxInfo 'Btc] -> Either String AccountStatement
+statementOver firstDay end transactions = accountStatement EveryWallet (const cet) (PeriodStart firstDay cet) end [(AnyNetwork btc, Nothing)] [savings transactions]
 
 -- | The accounts of a statement on its first network, one for each
 -- portfolio
@@ -61,29 +63,29 @@ linesOf reading = fmap (map reading . concatMap activityLines . take 1) . accoun
 
 -- | The statement of November 2023 of portfolio0 with the transactions
 -- given, the newest first, on btc and bch, both synced in January 2024
-statementOfNovember :: [TxInfo] -> Either String AccountStatement
+statementOfNovember :: [TxInfo 'Btc] -> Either String AccountStatement
 statementOfNovember transactions =
   accountStatement
     EveryWallet
     (const cet)
     (PeriodStart november1 cet)
     (AtEndOf november30 cet)
-    [(btc, Just syncedInJanuary), (bch, Just syncedInJanuary)]
-    [PortfolioHistory mainPortfolioRef "" "Savings" [(btc, [ListedTx info Nothing | info <- transactions]), (bch, [])]]
+    [(AnyNetwork btc, Just syncedInJanuary), (AnyNetwork bch, Just syncedInJanuary)]
+    [PortfolioHistory mainPortfolioRef "" "Savings" [On btc (PoolHistory [ListedTx info Nothing | info <- transactions]), On bch (PoolHistory [])]]
 
 -- | The statement of November 2023 of the portfolios a scope covers,
 -- among those given, on btc alone, which was never synced
 statementOfPortfolios :: StatementScope -> [PortfolioHistory] -> Either String AccountStatement
-statementOfPortfolios scope = accountStatement scope (const cet) (PeriodStart november1 cet) (AtEndOf november30 cet) [(btc, Nothing)]
+statementOfPortfolios scope = accountStatement scope (const cet) (PeriodStart november1 cet) (AtEndOf november30 cet) [(AnyNetwork btc, Nothing)]
 
 -- | The report of that statement, made at 'preparedAt'
-reportOfNovember :: [TxInfo] -> Either String Report
+reportOfNovember :: [TxInfo 'Btc] -> Either String Report
 reportOfNovember transactions = accountStatementReport preparedAt <$> statementOfNovember transactions
 
 -- | That statement of the two payments, valued in Swiss francs at 87500
 -- a bitcoin, a price that came from "the tax office"
 valuedOfNovember :: Either String AccountStatement
-valuedOfNovember = accountsValued (Valuation "CHF" [(btc, Price 87500 0)] "the tax office") =<< statementOfNovember [spent, received]
+valuedOfNovember = accountsValued (Valuation "CHF" [(AnyNetwork btc, Price 87500 0)] "the tax office") =<< statementOfNovember [spent, received]
 
 -- | The id of the transaction 1 of the tests as hw writes it: 62 zeros,
 -- then 01. That of the transaction 2 ends in 02.
@@ -139,7 +141,7 @@ spec = do
     -- hours ahead of UTC
     it "read the day of a block on the clock of the computer" $ do
       let twoAhead = TimeZone 120 False "EET"
-      linesOf lineDay (accountStatement EveryWallet (const twoAhead) (PeriodStart november1 twoAhead) (AtEndOf november30 twoAhead) [(btc, Nothing)] [savings [received]])
+      linesOf lineDay (accountStatement EveryWallet (const twoAhead) (PeriodStart november1 twoAhead) (AtEndOf november30 twoAhead) [(AnyNetwork btc, Nothing)] [savings [received]])
         `shouldBe` Right [Just november15]
 
     it "leave out a transaction that came before the period" $
@@ -205,7 +207,7 @@ spec = do
 
     -- wallet1 has one portfolio, without a transaction
     it "names the wallet of the other portfolio when the database has several wallets" $
-      namesOf (statementOfPortfolios EveryWallet [savings [spent, received], spending, PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [(btc, [])]])
+      namesOf (statementOfPortfolios EveryWallet [savings [spent, received], spending, PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [On btc (PoolHistory [])]])
         `shouldBe` Right [["Payment received", "Transfer to portfolio1 of wallet0"], ["Transfer from portfolio0 of wallet0"], []]
 
     -- portfolio0 pays 60000 to portfolio1 and 30000 to another wallet in
@@ -218,7 +220,7 @@ spec = do
     -- portfolio0 pays 40000 to an address of portfolio1, as above.
     -- wallet1 is described as "Business", and its portfolio0 received a
     -- payment of 50000 of its own.
-    let business = PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [(btc, [ListedTx received Nothing])]
+    let business = PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [On btc (PoolHistory [ListedTx received Nothing])]
         ofScope = statementOfPortfolios
 
     it "holds the accounts of the one wallet it is of" $
@@ -244,8 +246,8 @@ spec = do
     -- the opening balance. A statement of portfolio0 alone must open
     -- with the same 50000.
     it "opens an account with the balance it has in the statement of everything, whatever blocks the portfolios left out count" $ do
-      let later = PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [(btc, [ListedTx (txOnChain paymentSummary 3 (Store.BlockRef 800001 1) 2 False "") Nothing])]
-      fmap (map (\account -> (activityOpening account, length (activityLines account)))) (accountsOf (accountStatement (OnePortfolio mainPortfolioRef) (const cet) (PeriodStart november15 cet) (AtEndOf november30 cet) [(btc, Nothing)] [savings [datedAt on20th received], later]))
+      let later = PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [On btc (PoolHistory [ListedTx (txOnChain paymentSummary 3 (Store.BlockRef 800001 1) 2 False "") Nothing])]
+      fmap (map (\account -> (activityOpening account, length (activityLines account)))) (accountsOf (accountStatement (OnePortfolio mainPortfolioRef) (const cet) (PeriodStart november15 cet) (AtEndOf november30 cet) [(AnyNetwork btc, Nothing)] [savings [datedAt on20th received], later]))
         `shouldBe` Right [(50000, 0)]
 
     it "is the statement of everything when its portfolio is the only one" $
@@ -362,7 +364,7 @@ spec = do
   describe "An account statement and the last sync" $ do
     -- The last sync reached a block dated at seenTime, 23:13:20 on 14
     -- Nov 2023 in Central Europe
-    let syncedOn14th = [(btc, Just (SyncedTo 800001 (fakeBlockHash 2) (Just seenTime)))]
+    let syncedOn14th = [(AnyNetwork btc, Just (SyncedTo 800001 (fakeBlockHash 2) (Just seenTime)))]
     it "is refused when the last sync reached a block dated on the last day of the period" $
       accountStatement EveryWallet (const cet) (PeriodStart november1 cet) (AtEndOf day14 cet) syncedOn14th [savings [received]]
         `shouldBe` Left "The last sync of btc reached a block dated 14 November 2023, and the statement is for the end of 14 November 2023: it could miss transactions. Run hw sync first"
@@ -404,7 +406,7 @@ spec = do
     -- hour ahead when the statement is made
     it "states each end of its period with the zone the clock has at that midnight" $ do
       let summer = TimeZone 120 True "CEST"
-      fmap (factsNamed "Statement period" . accountStatementReport preparedAt) (accountStatement EveryWallet (const cet) (PeriodStart (fromGregorian 2023 6 1) summer) (AtEndOf (fromGregorian 2023 6 30) summer) [(btc, Nothing)] [savings []])
+      fmap (factsNamed "Statement period" . accountStatementReport preparedAt) (accountStatement EveryWallet (const cet) (PeriodStart (fromGregorian 2023 6 1) summer) (AtEndOf (fromGregorian 2023 6 30) summer) [(AnyNetwork btc, Nothing)] [savings []])
         `shouldBe` Right [["From 1 June 2023, 00:00 (UTC+02:00)", "To 30 June 2023, 24:00 (UTC+02:00)"]]
 
     it "stops at the time it is made when its last day is not over, and is titled up to that day" $ do
@@ -633,14 +635,14 @@ spec = do
           )
 
     it "is refused when an asset the wallets hold at the end of the period has no price: the total would leave it out" $
-      (accountsValued (Valuation "CHF" [(bch, Price 400 0)] "") =<< statementOfNovember [spent, received])
+      (accountsValued (Valuation "CHF" [(AnyNetwork bch, Price 400 0)] "") =<< statementOfNovember [spent, received])
         `shouldBe` Left "The wallets hold coins on btc, which has no price: give one with --price btc=PRICE, or the total value would leave them out"
 
     it "needs no price for an asset the wallets hold none of at the end of the period" $
-      fmap accountsValuation valuedOfNovember `shouldBe` Right (Just (Valuation "CHF" [(btc, Price 87500 0)] "the tax office"))
+      fmap accountsValuation valuedOfNovember `shouldBe` Right (Just (Valuation "CHF" [(AnyNetwork btc, Price 87500 0)] "the tax office"))
 
     it "is refused a price for a network it does not cover" $
-      (accountsValued (Valuation "CHF" [(btc, Price 87500 0), (bch, Price 400 0)] "") =<< statementOver november1 AtPreparation [spent, received])
+      (accountsValued (Valuation "CHF" [(AnyNetwork btc, Price 87500 0), (AnyNetwork bch, Price 400 0)] "") =<< statementOver november1 AtPreparation [spent, received])
         `shouldBe` Left "The statement does not cover bch, which --price names: it covers btc"
 
   -- The references below are the first eight digits of the SHA-256 hash
@@ -659,7 +661,7 @@ spec = do
       fmap (accountStatementReference aYearLater) (statementOfNovember [spent, received]) `shouldBe` Right "1610-2DDB"
 
     it "is the same whatever hash the blocks it names are given" $
-      fmap (accountStatementReference preparedAt . namingAccountBlocks [(btc, 800001, fakeBlockHash 9)]) (statementOfNovember [spent, received]) `shouldBe` Right "1610-2DDB"
+      fmap (accountStatementReference preparedAt . namingAccountBlocks [(AnyNetwork btc, 800001, fakeBlockHash 9)]) (statementOfNovember [spent, received]) `shouldBe` Right "1610-2DDB"
 
     -- The third line is then "holder Jane Doe"
     it "changes with the holder" $
@@ -679,18 +681,18 @@ spec = do
             (const cet)
             (PeriodStart november15 cet)
             (AtEndOf november30 cet)
-            [(btc, Just syncedInJanuary)]
+            [(AnyNetwork btc, Just syncedInJanuary)]
             [savings [datedAt on20th spent, received]]
 
     it "are to be asked for the last block before the period and for the last block counted" $
-      fmap accountBlocksUnnamed fromThe15th `shouldBe` Right [(btc, 800000), (btc, 800001)]
+      fmap accountBlocksUnnamed fromThe15th `shouldBe` Right [(AnyNetwork btc, 800000), (AnyNetwork btc, 800001)]
 
     it "are asked once when the two are one block, as in a period without a transaction" $
-      fmap accountBlocksUnnamed (accountStatement EveryWallet (const cet) (PeriodStart november15 cet) (AtEndOf november30 cet) [(btc, Just syncedInJanuary)] [savings [received]])
-        `shouldBe` Right [(btc, 800000)]
+      fmap accountBlocksUnnamed (accountStatement EveryWallet (const cet) (PeriodStart november15 cet) (AtEndOf november30 cet) [(AnyNetwork btc, Just syncedInJanuary)] [savings [received]])
+        `shouldBe` Right [(AnyNetwork btc, 800000)]
 
     it "are those given for their network and their height" $
-      fmap (map (\asset -> (blockNamedHash <$> activityOpeningBlock asset, blockNamedHash <$> activityLastBlock asset)) . accountsAssets . namingAccountBlocks [(btc, 800000, fakeBlockHash 8), (btc, 800001, fakeBlockHash 9)]) fromThe15th
+      fmap (map (\asset -> (blockNamedHash <$> activityOpeningBlock asset, blockNamedHash <$> activityLastBlock asset)) . accountsAssets . namingAccountBlocks [(AnyNetwork btc, 800000, fakeBlockHash 8), (AnyNetwork btc, 800001, fakeBlockHash 9)]) fromThe15th
         `shouldBe` Right [(Just (Just (fakeBlockHash 8)), Just (Just (fakeBlockHash 9)))]
 
   describe "A day in the lines of a table" $

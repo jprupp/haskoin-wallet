@@ -6,15 +6,15 @@
 -- exit code
 module Haskoin.Wallet.Cli.ResponseSpec (spec) where
 
-import Data.Aeson (object, toJSON, (.=))
-import Data.Default (def)
+import Data.Bytewise.Json (object, toJSON, (.=))
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import Haskoin (bch, btc, btcTest4)
-import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), testIdentity)
+import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), defaultIdentityTests, testIdentity)
 import Haskoin.Wallet.Arbitrary (arbitraryResponse)
 import Haskoin.Wallet.Cli.Response (Response (..), responseFailed)
 import Haskoin.Wallet.Database.Portfolio (ActiveAfter (..), PortfolioRef (..))
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Sync (SyncAfter (..))
 import Haskoin.Wallet.TestUtils (fakeTxHash, mainPortfolioRef, quietSync, seenTime, shownPortfolio, shownWallet)
 import Haskoin.Wallet.Tx.FeeRates (FeeRates (..))
@@ -25,7 +25,7 @@ import Text.RawString.QQ (r)
 spec :: Spec
 spec = do
   -- An answer reads back as it was written
-  testIdentity def {jsonTests = [JsonBox (arbitraryResponse btc)]}
+  testIdentity defaultIdentityTests {jsonTests = [JsonBox (arbitraryResponse btc)]}
 
   -- The key of the Bitcoin wiki's "Wallet import format" page
   describe "An error in JSON" $
@@ -38,7 +38,7 @@ spec = do
   -- test, so the answer is made by hand here.
   describe "The answer of fees" $
     it "is this text with --json" $
-      cs (encodeJsonPretty (ResponseFees btc (FeeRates 9 12 118 800000 800001 seenTime)))
+      cs (encodeJsonPretty (ResponseFees (AnyNetwork btc) (FeeRates 9 12 118 800000 800001 seenTime)))
         `shouldBe` ( [r|{
   "feerates": {
     "fromheight": 800000,
@@ -60,10 +60,10 @@ spec = do
   -- network, as the public one serves no regtest, is no failure.
   describe "An answer hw exits with a failure for" $ do
     it "is a sync that left out a network whose store is down" $
-      responseFailed (ResponseSync [quietSync] [] [(bch, downStore)] [] [shownWallet [shownPortfolio]]) `shouldBe` True
+      responseFailed (ResponseSync [quietSync] [] [(AnyNetwork bch, downStore)] [] [shownWallet [shownPortfolio]]) `shouldBe` True
 
     it "is not a sync that left out a network the host does not serve" $
-      responseFailed (ResponseSync [quietSync] [btcTest4] [] [] [shownWallet [shownPortfolio]]) `shouldBe` False
+      responseFailed (ResponseSync [quietSync] [AnyNetwork btcTest4] [] [] [shownWallet [shownPortfolio]]) `shouldBe` False
 
     it "is not a sync of every network" $
       responseFailed (ResponseSync [quietSync] [] [] [] [shownWallet [shownPortfolio]]) `shouldBe` False
@@ -71,13 +71,13 @@ spec = do
     -- The transaction is sent: a failure would tell a script that it is
     -- not
     it "is not a transaction sent that the wallet could not sync after" $
-      responseFailed (ResponseSentTx btc (fakeTxHash 1) (SyncAfter [] (Just downStore))) `shouldBe` False
+      responseFailed (ResponseSentTx (AnyNetwork btc) (fakeTxHash 1) (SyncAfter [] (Just downStore))) `shouldBe` False
 
     it "is a recover that left out a network whose store is down" $
-      responseFailed (ResponseRecover [btc] 10 (Just (shownWallet [shownPortfolio])) [0] [quietSync] [] False [] [(bch, downStore)] recoveredActive Nothing) `shouldBe` True
+      responseFailed (ResponseRecover [AnyNetwork btc] 10 (Just (shownWallet [shownPortfolio])) [0] [quietSync] [] False [] [(AnyNetwork bch, downStore)] recoveredActive Nothing) `shouldBe` True
 
     it "is not a recover that left out a network the host does not serve" $
-      responseFailed (ResponseRecover [btc] 10 (Just (shownWallet [shownPortfolio])) [0] [quietSync] [] False [btcTest4] [] recoveredActive Nothing) `shouldBe` False
+      responseFailed (ResponseRecover [AnyNetwork btc] 10 (Just (shownWallet [shownPortfolio])) [0] [quietSync] [] False [AnyNetwork btcTest4] [] recoveredActive Nothing) `shouldBe` False
 
     it "is an error" $
       responseFailed (ResponseError "There are no portfolios in the wallet") `shouldBe` True

@@ -9,11 +9,12 @@
 module Haskoin.Wallet.Cli.QuestionSpec (spec) where
 
 import Data.Text (Text)
-import Haskoin (Network (..), bch, btc, btcTest4)
+import Haskoin (bch, btc, btcTest4)
 import Haskoin.Wallet.Cli.Question
 import Haskoin.Wallet.Cli.Question.Menu (Row (..))
 import Haskoin.Wallet.Cli.Question.Settings (defaultNetworkQuestion, defaultTypeQuestion, networksQuestion)
 import Haskoin.Wallet.Keys (AccountKind (..))
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Test.Hspec
 
 spec :: Spec
@@ -65,13 +66,13 @@ startSpec =
 
     -- The default network was hidden by the answer before
     it "starts on its first row when none of its rows has the value" $
-      (startingOn btcTest4 (defaultNetworkQuestion [btc, bch])).questionCursor `shouldBe` 0
+      (startingOn (AnyNetwork btcTest4) (defaultNetworkQuestion [AnyNetwork btc, AnyNetwork bch])).questionCursor `shouldBe` 0
 
     it "keeps its rows in their order, wherever it starts" $
       (rowName <$> (startingOn Bip84 defaultTypeQuestion).questionRows) `shouldBe` ["bip44", "bip84"]
 
     it "starts with the networks hw shows checked, and no other" $
-      [(row.rowName, row.rowChecked) | row <- (checking [bch, btcTest4] networksQuestion).questionRows]
+      [(row.rowName, row.rowChecked) | row <- (checking [AnyNetwork bch, AnyNetwork btcTest4] networksQuestion).questionRows]
         `shouldBe` [ ("btc", False),
                      ("bch", True),
                      ("btctest", False),

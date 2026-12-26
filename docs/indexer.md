@@ -313,6 +313,23 @@ so the other commands run beside it. It reads the accounts at each start.
 
 It ends with exit code 0 when a signal stopped it, and 1 on a failure. It
 ends with 2 on a failure that comes again at each start, until you act: no
-index, no node program, an account that the indexer refuses, or a failure of
-that kind that stopped the indexer. Its last line says what to do. The
-service does not start it again after a 2.
+index, a damaged index, no node program, an account that the indexer refuses,
+or a failure of that kind that stopped the indexer. Its last lines say what to
+do. The service does not start it again after a 2.
+
+**An index to build again.** `runindexer` stops with a 2 when it finds a
+damaged file in the index, or an index that an earlier version of `hw` made
+and that this one does not read. Its last lines are then:
+
+```text
+The index of the indexer of btc is damaged, or an earlier version of hw made it,
+and it must be built again. Delete it, then start the indexer again:
+  hw deleteindexer --network btc
+  hw startindexer --network btc
+```
+
+With the service, [`startindexer`](#hw-startindexer) does not see it: the
+service fails, and [`indexerstatus`](#hw-indexerstatus) shows these lines. The
+new index reads the whole chain again, which takes as long as the first sync.
+Nothing of your wallets is lost: `hw` keeps their accounts in its database, and
+`startindexer` gives them to the new index.

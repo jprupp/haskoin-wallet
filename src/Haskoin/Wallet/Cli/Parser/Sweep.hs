@@ -21,6 +21,7 @@ import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Options (coinOptionFields, dustCoinsOption, feeOption, fileCompletion, fileNetworkOption, networkOptionWith, outputFileMaybeOption, repeatAddressOption, txLabelOption, txLabelOptionSaying, underFee, yesOption)
 import Haskoin.Wallet.Cli.Parser.Signing (signingOptions)
 import Haskoin.Wallet.Keys (KeySource (..))
+import Haskoin.Wallet.Network (AnyNetwork)
 import Haskoin.Wallet.ShortId (CoinRef (..), HashRef (..))
 import Text.RawString.QQ (r)
 
@@ -125,7 +126,7 @@ left for an answer: give --yes, and --spend-dust or --leave-dust.
 -- | The network of a sweep, when given. A sweep that pays a portfolio of
 -- the wallet is on the network of the addresses it pays. One that pays
 -- none needs it.
-sweepNetworkOption :: Args (Maybe Network)
+sweepNetworkOption :: Args (Maybe AnyNetwork)
 sweepNetworkOption =
   networkOptionWith "Needed by a sweep that pays no portfolio of this wallet. The default-network of the configuration file does not apply to it."
 

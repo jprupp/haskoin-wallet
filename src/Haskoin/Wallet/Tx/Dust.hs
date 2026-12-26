@@ -38,7 +38,7 @@ where
 
 import Data.List (sortOn)
 import Data.Ord (Down (..))
-import Haskoin (Address, InputKind, OutputKind)
+import Haskoin (Address, InputKind, OutputKind, Satoshi (..))
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts (AmountUnit)
 import Haskoin.Wallet.Tx.Recipient (Share (..), shareAmounts)
@@ -49,25 +49,25 @@ import Numeric.Natural (Natural)
 
 -- | A coin with the input that spends it once signed. The size of the
 -- input is what the coin adds to the fee.
-data SizedCoin = SizedCoin
-  { coin :: !Store.Unspent,
+data SizedCoin n = SizedCoin
+  { coin :: !(Store.Unspent n),
     input :: !InputKind
   }
   deriving (Eq, Show)
 
 -- | The value of coins, in satoshis
-valueOf :: [SizedCoin] -> Natural
-valueOf coins = sum [fromIntegral sized.coin.value | sized <- coins]
+valueOf :: [SizedCoin n] -> Natural
+valueOf coins = sum [fromIntegral sized.coin.value.get | sized <- coins]
 
 -- | The fee of the transaction spending the coins to the recipients, at
 -- the fee rate
-spendingFee :: Natural -> [SizedCoin] -> [Address] -> Natural
+spendingFee :: Natural -> [SizedCoin n] -> [Address n] -> Natural
 spendingFee feeByte coins recipients =
   feeByte * fromIntegral (txSize ((.input) <$> coins) (recipientOutputKind <$> recipients))
 
 -- | The amount of each recipient when the coins, spent in full, pay them
 -- and their fee at the rate: see 'shareAmounts'
-spendingAmounts :: AmountUnit -> Natural -> [SizedCoin] -> [(Address, Share)] -> Either String [(Address, Natural)]
+spendingAmounts :: AmountUnit -> Natural -> [SizedCoin n] -> [(Address n, Share)] -> Either String [(Address n, Natural)]
 spendingAmounts unit feeByte coins recipients =
   shareAmounts unit (valueOf coins) (spendingFee feeByte coins (fst <$> recipients)) (outputDustLimit . recipientOutputKind) recipients
 
@@ -75,20 +75,20 @@ spendingAmounts unit feeByte coins recipients =
 
 -- | The fee of the input of a coin at the fee rate: 148 virtual bytes for
 -- a P2PKH coin, 68 for a P2WPKH one
-inputFee :: Natural -> SizedCoin -> Natural
+inputFee :: Natural -> SizedCoin n -> Natural
 inputFee feeByte sized = feeByte * fromIntegral (inputVirtualSize sized.input)
 
 -- | Whether a coin is a dust coin at the fee rate: worth no more than the
 -- fee of its input
-isDustCoin :: Natural -> SizedCoin -> Bool
-isDustCoin feeByte sized = fromIntegral sized.coin.value <= inputFee feeByte sized
+isDustCoin :: Natural -> SizedCoin n -> Bool
+isDustCoin feeByte sized = fromIntegral sized.coin.value.get <= inputFee feeByte sized
 
 -- | The highest fee rate at which a coin is worth spending, its input
 -- costing less than its value: 0 when no rate makes it worth spending
-worthSpendingUpTo :: SizedCoin -> Natural
+worthSpendingUpTo :: SizedCoin n -> Natural
 worthSpendingUpTo sized
-  | sized.coin.value == 0 = 0
-  | otherwise = (fromIntegral sized.coin.value - 1) `div` fromIntegral (inputVirtualSize sized.input)
+  | sized.coin.value.get == 0 = 0
+  | otherwise = (fromIntegral sized.coin.value.get - 1) `div` fromIntegral (inputVirtualSize sized.input)
 
 {- The question about dust coins -}
 
@@ -105,12 +105,12 @@ data DustPlace
 
 -- | What spending the dust coins too costs, and what leaving them does, for
 -- the question the command asks
-data DustReport = DustReport
+data DustReport n = DustReport
   { place :: !DustPlace,
     -- | The fee rate, in satoshis per virtual byte
     rate :: !Natural,
     -- | The dust coins, the largest first
-    dustCoins :: ![SizedCoin],
+    dustCoins :: ![SizedCoin n],
     -- | The fee their inputs add
     addedFee :: !Natural,
     -- | What remains for the recipients without an amount, with the dust
@@ -135,7 +135,7 @@ data DustReport = DustReport
 -- and all the coins together can pay the recipients: see
 -- 'spendingAmounts'. The dust coins that are left could be sent later to
 -- an output of the kind given.
-dustReport :: DustPlace -> Natural -> [(Address, Share)] -> OutputKind -> [SizedCoin] -> [SizedCoin] -> DustReport
+dustReport :: DustPlace -> Natural -> [(Address n, Share)] -> OutputKind -> [SizedCoin n] -> [SizedCoin n] -> DustReport n
 dustReport place feeByte recipients laterOutput worth dustCoins =
   DustReport
     { place,
@@ -163,7 +163,7 @@ dustReport place feeByte recipients laterOutput worth dustCoins =
       | otherwise = Nothing
 
 -- | The question after the report
-dustQuestion :: DustReport -> String
+dustQuestion :: DustReport n -> String
 dustQuestion report
   | length report.dustCoins == 1 = "Spend it too?"
   | otherwise = "Spend them too?"

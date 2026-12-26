@@ -15,9 +15,9 @@ module Haskoin.Wallet.Database.BackupSpec (spec) where
 import Control.Exception (finally)
 import Control.Monad (forM_)
 import Control.Monad.IO.Class (liftIO)
-import Data.Aeson (Value (Null), object, (.=))
 import Data.Bits ((.&.))
 import qualified Data.ByteString.Char8 as C8
+import Data.Bytewise.Json (Value (Null), object, (.=))
 import Data.List (isPrefixOf, isSuffixOf, sort)
 import Data.String.Conversions (cs)
 import Data.Text (Text)

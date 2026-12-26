@@ -14,6 +14,7 @@ spec :: Spec
 spec = do
   roomSpec
   lockSpec
+  damageSpec
 
 roomSpec :: Spec
 roomSpec =
@@ -40,3 +41,10 @@ lockSpec =
     it "says why in the words of the indexer when its lock file cannot be used" $
       failureSentence btc (FolderLocked IndexFolder "/home/you/.hw/indexer/btc" (Unusable "/home/you/.hw/indexer/btc/lock" "permission denied"))
         `shouldBe` "The indexer cannot use /home/you/.hw/indexer/btc/lock, which keeps a second indexer off the folder /home/you/.hw/indexer/btc: permission denied."
+
+damageSpec :: Spec
+damageSpec =
+  describe "An index of the indexer that is damaged" $
+    it "is to be deleted and built again, with the two commands of hw that do it" $
+      failureSentence btc (IndexDamaged "the sentence of the indexer")
+        `shouldBe` "The index of the indexer of btc is damaged, or an earlier version of hw made it, and it must be built again. Delete it, then start the indexer again:\n  hw deleteindexer --network btc\n  hw startindexer --network btc"

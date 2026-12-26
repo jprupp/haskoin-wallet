@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -27,7 +28,7 @@ spec = do
 
 -- | Coins of 50000 and 30000 satoshis at the first receiving address of the
 -- bip44 account of portfolio1 on btc, 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo
-portfolio1CoinsTx :: Tx
+portfolio1CoinsTx :: Tx 'Btc
 portfolio1CoinsTx = fundingTx 5 [(account1Addr, 50000), (account1Addr, 30000)]
 
 -- At 10 satoshis a byte, the coins of 50000 and 30000 to one address make
@@ -290,7 +291,7 @@ dustSpec =
         let file = home </> "unsigned.psbt"
         run <- hw home ["preparesendall", textOf (otherAddr 0), "--fee-rate", "10", "--yes", "--output", file] ["n"]
         runErr run `shouldSatisfy` Text.isInfixOf dustQuestion
-        (map (.value) . (.outputs) . txSignDataTx . txFileData <$> readTxFile file) `shouldReturn` [76600]
+        (map (.value) . (.outputs) . txSignDataTx . txFileData <$> readTxFile file) `shouldReturn` [Satoshi 76600]
 
     it "stay in the portfolio without a question with --leave-dust, which the answer lists" $
       withChain (confirmedChain dustCoinsTx) $ \home _ -> do

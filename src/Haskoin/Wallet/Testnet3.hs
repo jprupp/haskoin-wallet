@@ -1,3 +1,5 @@
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# OPTIONS_GHC -Wno-deprecations #-}
 
@@ -25,12 +27,15 @@ module Haskoin.Wallet.Testnet3
   )
 where
 
-import Haskoin (Network (..), btcTest)
+import GHC.Records (HasField)
+import Haskoin (Net (..), Network, btcTest)
 
 -- | Testnet3 of Bitcoin, which hw calls btctest
-btcTestnet3 :: Network
+btcTestnet3 :: Network 'BtcTest
 btcTestnet3 = btcTest
 
--- | Whether hw still works on the network, and says that it is deprecated
-isDeprecatedNetwork :: Network -> Bool
+-- | Whether hw still works on the network, and says that it is deprecated.
+-- The network is a @Network n@ or one chosen while hw runs (the type
+-- t'Haskoin.Wallet.Network.AnyNetwork'): anything that has a name.
+isDeprecatedNetwork :: (HasField "name" net String) => net -> Bool
 isDeprecatedNetwork net = net.name == btcTestnet3.name

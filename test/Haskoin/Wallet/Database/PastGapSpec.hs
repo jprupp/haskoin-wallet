@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -8,12 +9,13 @@ module Haskoin.Wallet.Database.PastGapSpec (spec) where
 
 import Control.Monad.Except (ExceptT)
 import Control.Monad.Trans (lift)
-import qualified Data.Aeson as Json
 import qualified Data.ByteString as BS
+import qualified Data.Bytewise.Json as Json
 import qualified Data.Map.Strict as Map
+import Data.Maybe (fromJust)
 import qualified Data.Set as Set
 import qualified Database.Persist as P
-import Haskoin
+import Haskoin hiding (onChain)
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account (accountPool)
@@ -123,18 +125,19 @@ fillPastGapSpec =
     -- The bip44 account of the test wallet on Bitcoin, with its change
     -- addresses /1/0, /1/1 and /1/2 paid once each, and no receiving
     -- address in use
-    withChangeInUse :: ExceptT String (DB IO) Pool
+    withChangeInUse :: ExceptT String (DB IO) (Pool 'Btc)
     withChangeInUse = do
       (accId, acc) <- testNewAcc
       extendChainTo accId AddrInternal 3
-      updateAddressBalances btc accId [paidOnce (internalAddr i) 1000 | i <- [0, 1, 2]]
-      return (accountPool acc)
+      lift $ updateAddressBalances accId [paidOnce (internalAddr i) 1000 | i <- [0, 1, 2]]
+      return (valueOn btc (accountPool acc))
     -- The same, after a sync
     syncedWithChangeInUse = do
       pool <- withChangeInUse
       lift $ updateSyncedBlock pool (SyncedBlock (fakeBlockHash 1) 800000) (SyncedBlock (fakeBlockHash 0) 799900)
       return pool
-    addrAt path = keyAddress Bip44 (pubAt (path :: SoftPath) testAccountPub)
+    addrAt :: SoftPath -> Address 'Btc
+    addrAt path = fromJust (keyAddress Bip44 (pubAt path testAccountPub))
     -- The spend of 'spendSummary', paying 9000 to each of the paths of the
     -- account
     farChange paths =

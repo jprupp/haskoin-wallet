@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -31,10 +32,11 @@ import Haskoin
 import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Database.File (DatabaseShown (..))
 import Haskoin.Wallet.Database.Migration.TestUtils (version4Database)
-import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), PortfolioRef (..), PortfolioShown (..), WalletShown (..))
+import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), PortfolioRef (..), PortfolioShown (..), WalletShown (..), placedAt)
 import Haskoin.Wallet.Database.TxInfo (TxInfo (..), TxSummary (..), TxType (..))
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Keys (AccountKind (..))
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), noLabel)
@@ -290,7 +292,7 @@ txSpec =
           answer home ["receive"] []
         _ <- answer home ["sync"] []
         (heldTxsOf <$> hwJson home ["show", txidArg twoWalletsTx] [])
-          `shouldReturn` Right [(mainPlace, 50000), (portfolio1Place, 30000), (Place (PortfolioRef 1 0) btc, 20000)]
+          `shouldReturn` Right [(mainPlace, 50000), (portfolio1Place, 30000), (Place (PortfolioRef 1 0) (AnyNetwork btc), 20000)]
 
     it "is refused when the wallet does not have it, by its short id as by its txid" $
       withChain paidChain $ \home _ -> do
@@ -302,7 +304,7 @@ txSpec =
 -- | A payment from another wallet to portfolio0 and portfolio1 of the test
 -- wallet, 50000 and 30000, and to portfolio0 of the second test wallet,
 -- 20000
-twoWalletsTx :: Tx
+twoWalletsTx :: Tx 'Btc
 twoWalletsTx = fundingTx 4 [(externalAddr 0, 50000), (account1Addr, 30000), (externalAddr2, 20000)]
 
 {- A coin -}
@@ -406,7 +408,7 @@ testNetworksSpec =
         newTestPortfolio home
         _ <- answer home ["receive", "--network", "btctest"] []
         _ <- answer home ["receive", "--network", "btctest4"] []
-        (placeOf <$> hwJson home ["show", Text.unpack testnetExternalAddrText, "--network", "btctest4"] []) `shouldReturn` Right (Place mainPortfolioRef btcTest4)
+        (placeOf <$> hwJson home ["show", Text.unpack testnetExternalAddrText, "--network", "btctest4"] []) `shouldReturn` Right (Place mainPortfolioRef (AnyNetwork btcTest4))
 
     it "is refused on a --network that has no row of it, naming those that have" $
       withHome $ \home -> do
@@ -417,13 +419,13 @@ testNetworksSpec =
           `shouldReturn` Right "The address mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih is on btctest and btctest4, not on the --network btcreg"
 
     it "is a coin refused without --network when the default network has none of it, naming the networks" $
-      withChainServing [btcTestnet3, btcTest4] [] (confirmedChain testnetCoinTx) $ \home _ -> do
+      withChainServing [AnyNetwork btcTestnet3, AnyNetwork btcTest4] [] (confirmedChain testnetCoinTx) $ \home _ -> do
         testnetCoinSynced home
         (errorOf <$> hwJson home ["show", coinArg testnetCoinTx 0] [])
           `shouldReturn` Right ("The coin " <> Text.pack (coinArg testnetCoinTx 0) <> " is on btctest and btctest4: give the --network")
 
     it "is the coin of the --network named" $
-      withChainServing [btcTestnet3, btcTest4] [] (confirmedChain testnetCoinTx) $ \home _ -> do
+      withChainServing [AnyNetwork btcTestnet3, AnyNetwork btcTest4] [] (confirmedChain testnetCoinTx) $ \home _ -> do
         testnetCoinSynced home
         (coinNetworksOf <$> hwJson home ["show", coinArg testnetCoinTx 0, "--network", "btctest4"] [])
           `shouldReturn` Right [("btctest4", OutPoint (txHash testnetCoinTx) 0)]
@@ -434,7 +436,7 @@ testNetworksSpec =
 -- receiving address of the bip44 account of portfolio0 on btc and 10000
 -- to that of portfolio1, 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo, from a coin
 -- of 50000 of its own: it spends from no portfolio of the test wallet
-twoPortfoliosPaidFile :: TxSignData
+twoPortfoliosPaidFile :: TxSignData 'Btc
 twoPortfoliosPaidFile =
   TxSignData (spendingTx [(txHash funding, 0)] [(externalAddr 0, 20000), (account1Addr, 10000), (otherAddr 1, 19000)]) [funding] [] [] Nothing Nothing [] noLabel
   where
@@ -580,7 +582,7 @@ fileSpec =
       switchTo signer 0 0
     -- Where show shows the transaction, and what it is to that portfolio
     seenBy = \case
-      ResponseTx place info _ -> Right (place, summaryType (txInfoSummary info), summaryAmount (txInfoSummary info))
+      ResponseTx held _ -> let summary = txInfoSummary (placedInfo held) in Right (placedAt held, summaryType summary, summaryAmount summary)
       other -> Left (show other)
 
 {- A file of a wallet -}

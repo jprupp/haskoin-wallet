@@ -38,6 +38,7 @@ import Haskoin.Wallet.Database (DB, Pool)
 import Haskoin.Wallet.Database.PendingTx (PendingTx (..), coinExists, pendingHolders, pendingTxShownHash)
 import Haskoin.Wallet.Database.Portfolio (Place (..), poolPlace)
 import Haskoin.Wallet.Database.TxInfo (CoinHold (..), Rival (..), TxInfo (..), txInPreparation)
+import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), nosigHash)
 
 -- | The transaction of the signing data, on its network, with the
@@ -62,7 +63,7 @@ import Haskoin.Wallet.Tx.SignData (TxSignData (..), nosigHash)
 --
 -- * One in conflict. It can no longer be sent, as its own view says, so
 --   the file takes nothing from it.
-fillRivals :: (MonadUnliftIO m) => Network -> Maybe Pool -> TxSignData -> TxInfo -> ExceptT String (DB m) TxInfo
+fillRivals :: (MonadUnliftIO m, HwNetwork n) => Network n -> Maybe (Pool n) -> TxSignData n -> TxInfo n -> ExceptT String (DB m) (TxInfo n)
 fillRivals net poolM tsd info
   | not (txInPreparation info) = return info
   | otherwise = do
@@ -87,11 +88,11 @@ fillRivals net poolM tsd info
   where
     tx = txSignDataTx tsd
     spent = nubOrd [input.outpoint | input <- tx.inputs]
-    txOf :: PendingTx -> Tx
+    txOf :: PendingTx n -> Tx n
     txOf holder = txSignDataTx holder.pendingTxData
-    isItself :: PendingTx -> Bool
+    isItself :: PendingTx n -> Bool
     isItself holder = nosigHash (txOf holder) == nosigHash tx
-    isRival :: [TxHash] -> (CoinHold, PendingTx) -> Bool
+    isRival :: [TxHash] -> (CoinHold, PendingTx n) -> Bool
     isRival ownIds (hold, holder) =
       not (isItself holder)
         && not holder.pendingTxConflicted

@@ -15,10 +15,11 @@
 -- compiling Bitcoin Core for an hour. The store must stay allowed to build:
 -- the flake reads its Haskell packages with @callCabal2nix@, whose small
 -- derivations Nix builds while it evaluates the flake, and no cache holds
--- them. Nix then fetches the store itself from the cache. A store that the
--- cache lacks is compiled, in half an hour, and its build runs the test
--- suite of haskoin-store: on a busy computer, as in CI, timed tests of that
--- suite fail, and the regtests with them. Hence the commit below.
+-- them. Nix then fetches the store itself from the cache, which holds
+-- the store of a release. A store that the cache lacks is compiled, and
+-- its build runs the test suite of haskoin-store: on a busy computer, as
+-- in CI, timed tests of that suite fail, and the regtests with them. The
+-- commit below is such a store, until Haskoin Store 4 is released.
 --
 -- One commit pins the four programs, and the lock file of the flake pins
 -- what each is built from. The store at that commit is built on the
@@ -36,15 +37,21 @@ import Testbed.Container (Builds (..), FlakeProgram (..), Image (..), flakeProgr
 
 -- | The commit of haskoin-store whose flake gives the programs. It must
 -- pin the haskoin-core of @stack.yaml@, or a commit of it with the same
--- library: 07e974cb, the release 3.0.0 of the store, pins haskoin-core
--- 4.0.0. The cache of haskoin-store must hold its four programs, as it
--- holds those of a release; a later commit may lack the store there.
+-- library: ca79d20d, a commit of Haskoin Store 4.0.0 before its release,
+-- pins haskoin-core 1407a58c. The cache of haskoin-store holds its nodes
+-- and its Valkey, and not the store, which Nix compiles once for the
+-- computer, in about ten minutes.
 --
--- Not every commit will do: from 15cbd158 to eb8ce92f, a store never moves
--- the tip of its fleet from none, so on a new Valkey it answers from no
--- block, and every regtest waits for it in vain.
+-- Not every commit will do. From b4723493 to 94e46b45 at least, the build
+-- of the store fails in a container of Podman: a test of its own suite
+-- (settleVersion of Haskoin.Store.Prepare) deletes the first two entries
+-- of the database folder as files, and one may be the folder @newest@,
+-- by the order in which the file system lists them.
+-- And from 15cbd158 to eb8ce92f, a store never moves the tip of its fleet
+-- from none, so on a new Valkey it answers from no block, and every
+-- regtest waits for it in vain.
 storeCommit :: String
-storeCommit = "07e974cb50fa7d0029b14b6a0414e1d461244d2d"
+storeCommit = "ca79d20dfde12ef598d3efac2eaa633380867f4b"
 
 -- | The flake of haskoin-store at 'storeCommit', as Nix fetches it
 storeFlake :: String

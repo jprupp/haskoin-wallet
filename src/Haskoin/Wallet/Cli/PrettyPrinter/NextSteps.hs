@@ -28,6 +28,7 @@ import Haskoin.Wallet.Database.File (DatabaseShown (..))
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Keys (KeySource (..))
+import Haskoin.Wallet.Network (On (..))
 import Haskoin.Wallet.ShortId (shortHashText)
 import Haskoin.Wallet.Sync (SyncAfter (..), SyncRes (..))
 import Haskoin.Wallet.WalletFile (ImportScope (..), importCreated, reportNeedsSync)
@@ -72,14 +73,14 @@ nextStepsPrinter cmd res =
           not (null created),
           active.activeAfterRef `notElem` (PortfolioRef wallet <$> created)
         ]
-    (CommandPrepareTx opts, ResponsePrepared _ info _ _)
+    (CommandPrepareTx opts, ResponsePrepared (On _ (Prepared _ info _)) _)
       | Just shown <- shownOf info -> afterPreparing opts.output shown
-    (CommandPrepareSendAll opts, ResponsePrepared _ info _ _)
+    (CommandPrepareSendAll opts, ResponsePrepared (On _ (Prepared _ info _)) _)
       | Just shown <- shownOf info -> afterPreparing opts.output shown
-    (CommandBumpFee opts, ResponsePrepared _ info _ _)
+    (CommandBumpFee opts, ResponsePrepared (On _ (Prepared _ info _)) _)
       | Just shown <- shownOf info -> afterPreparing opts.output shown
     -- The keys of a file at hand for the sweep are the ones to sign it with
-    (CommandPrepareSweep opts, ResponseSweep (Just _) _ info _ _ _)
+    (CommandPrepareSweep opts, ResponseSweep (On _ (Swept (Just _) info _ _)) _)
       | Just shown <- shownOf info ->
           stepsPrinter
             [ ("Next, sign it with the private keys of the coins", hwLine "signsweep" (pendingHashWord shown : keysArgs opts.keys)),
@@ -88,24 +89,24 @@ nextStepsPrinter cmd res =
                 Just file -> ("Or sign its file where the keys are", hwLine "signsweep" [optionWord "--input", fileWord file])
             ]
     -- A sweep outside the wallet is in its file only
-    (CommandPrepareSweep opts, ResponseSweep Nothing _ _ _ _ _)
+    (CommandPrepareSweep opts, ResponseSweep (On _ (Swept Nothing _ _ _)) _)
       | Just file <- opts.output ->
           stepsPrinter [("Next, sign its file with the private keys of the coins", hwLine "signsweep" ([optionWord "--input", fileWord file] <> keysArgs opts.keys))]
-    (CommandImportTx _, ResponseTx _ info _) -> afterImporting info
-    (CommandSignTx signing, ResponseTx _ info _) -> afterSigning signing info
-    (CommandSignSweep signing _ _, ResponseTx _ info _) -> afterSigning signing info
-    (CommandSignSweep signing _ _, ResponseOutsideTx _ info) -> afterSigning signing info
-    (CommandBroadcast {}, ResponseSentPending _ _ after _) -> afterSending after
+    (CommandImportTx _, ResponseTx (On _ (Placed _ info)) _) -> afterImporting info
+    (CommandSignTx signing, ResponseTx (On _ (Placed _ info)) _) -> afterSigning signing info
+    (CommandSignSweep signing _ _, ResponseTx (On _ (Placed _ info)) _) -> afterSigning signing info
+    (CommandSignSweep signing _ _, ResponseOutsideTx (On _ info)) -> afterSigning signing info
+    (CommandBroadcast {}, ResponseSentPending _ after _) -> afterSending after
     (CommandBroadcast {}, ResponseSentTx _ _ after) -> afterSending after
     -- A copy holds the history as its last sync left it
     (CommandRestoreDatabase {}, ResponseRestored _ restored _ _)
       | not (null (databaseShownWallets restored)) ->
           stepsPrinter [("Next, sync the wallet, to bring the history of the copy up to date", hwLine "sync" [])]
-    (CommandSend {}, ResponseSentPending _ _ after _) -> afterSending after
-    (CommandSendAll {}, ResponseSentPending _ _ after _) -> afterSending after
+    (CommandSend {}, ResponseSentPending _ after _) -> afterSending after
+    (CommandSendAll {}, ResponseSentPending _ after _) -> afterSending after
     -- A sweep that pays a portfolio. One that pays none leaves nothing to
     -- follow in the wallet.
-    (CommandSweep {}, ResponseSentPending _ _ after _) -> afterSending after
+    (CommandSweep {}, ResponseSentPending _ after _) -> afterSending after
     -- The file may label things the wallet does not have yet, and it may
     -- bring portfolios that the active one leaves aside. The second
     -- import names the wallet and the portfolio the first one named, so
@@ -135,6 +136,7 @@ nextStepsPrinter cmd res =
   where
     -- The short id of a transaction in preparation, as its answer shows
     -- it, to type in the next command
+    shownOf :: TxInfo n -> Maybe String
     shownOf info = case txInfoStatus info of
       Pending status -> Just (shortHashText (pendingShownHash status))
       OnChain _ -> Nothing
@@ -150,6 +152,7 @@ nextStepsPrinter cmd res =
     -- A transaction signed in the wallet is sent by its id, one
     -- signed from a file by the file signed: the --output file, or the
     -- --input file it replaced
+    afterSigning :: Signing -> TxInfo n -> Maybe (Doc Style)
     afterSigning signing info
       | Just shown <- shownOf info,
         isJust signing.nosigHash =
@@ -161,6 +164,7 @@ nextStepsPrinter cmd res =
     -- gives the step. A transaction that spends no coin of the wallet is
     -- a sweep, which the private keys of its coins sign. One sent or in
     -- conflict needs nothing more here.
+    afterImporting :: TxInfo n -> Maybe (Doc Style)
     afterImporting info = case txInfoStatus info of
       Pending status
         | pendingOnline status || pendingConflicted status -> Nothing

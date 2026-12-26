@@ -68,7 +68,7 @@ module Haskoin.Wallet.Contacts
   )
 where
 
-import Data.Aeson (FromJSON (..), ToJSON (..), object, withObject, (.!=), (.:), (.:?), (.=))
+import Data.Bytewise.Json (FromJSON (..), ToJSON (..), object, withObject, (.!=), (.:), (.:?), (.=))
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (UTCTime)

@@ -1,5 +1,8 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | A transaction file as a PSBT: what hw writes in the fields of the spec
 -- and in its own, how it reads a file back, and what it refuses.
@@ -11,13 +14,13 @@ import qualified Data.ByteString.Char8 as C8
 import Data.List (stripPrefix)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
-import qualified Data.Serialize as S
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8)
 import Haskoin
 import Haskoin.Wallet.Database.TxInfo (MyOutputs (..), TxInfo (..), TxSummary (..))
 import Haskoin.Wallet.Keys (AccountKind (..), legacyPath)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.PsbtFile
 import Haskoin.Wallet.Tx.SignData
@@ -31,49 +34,49 @@ import Test.Hspec
 
 -- | The transaction funding the wallet's coin of 100000 satoshis at its
 -- first receiving address, /0/0
-funding :: Tx
+funding :: Tx 'Btc
 funding = fundingTx 1 [(externalAddr 0, 100000)]
 
 -- | The payment of the tests: the coin of 'funding', spent to another
 -- wallet (60000) and back to the first change address of the account, /1/0
 -- (30000), with a fee of 10000, as hw builds it with the lock time 800000
-paymentTx :: Tx
+paymentTx :: Tx 'Btc
 paymentTx = builtTx 800000 [(txHash funding, 0)] [(otherAddr 0, 60000), (internalAddr 0, 30000)]
 
 -- | The signing data of the payment, built at 10 satoshis per byte
-payment :: TxSignData
+payment :: TxSignData 'Btc
 payment = TxSignData paymentTx [funding] [legacyPath "/0/0"] [legacyPath "/1/0"] (Just 10) Nothing [] noLabel
 
 -- | The file of the payment on Bitcoin, without labels
-paymentFile :: TxFile
+paymentFile :: TxFile 'Btc
 paymentFile = TxFile (Just btc) payment Map.empty Map.empty
 
 -- | The same payment by the bip84 account of the test wallet: its coin of
 -- 100000 at its first receiving address, /0/0, spent to another wallet
 -- (60000) and to its first change address, /1/0 (30000), 10000 of fee
-segwitFunding :: Tx
+segwitFunding :: Tx 'Btc
 segwitFunding = fundingTx 2 [(segwitExternalAddr 0, 100000)]
 
-segwitPayment :: TxSignData
+segwitPayment :: TxSignData 'Btc
 segwitPayment =
   TxSignData (builtTx 800000 [(txHash segwitFunding, 0)] [(otherAddr 0, 60000), (segwitInternalAddr 0, 30000)]) [segwitFunding] [segwitPath "/0/0"] [segwitPath "/1/0"] (Just 10) Nothing [] noLabel
 
-segwitPaymentFile :: TxFile
+segwitPaymentFile :: TxFile 'Btc
 segwitPaymentFile = TxFile (Just btc) segwitPayment Map.empty Map.empty
 
 -- | The bip84 account of portfolio 0 of the test wallet on Bitcoin,
 -- m/84'/0'/0', with the fingerprint of its wallet
 segwitSeed :: FileAccount
-segwitSeed = FileAccount testSegwitAccountPub Bip84 "m/84'/0'/0'" testFingerprint btc
+segwitSeed = FileAccount testSegwitAccountPub Bip84 "m/84'/0'/0'" testFingerprint (AnyNetwork btc)
 
 -- | The bip44 account of the same portfolio, m/44'/0'/0', with the
 -- fingerprint of its wallet
 knownSeed :: FileAccount
-knownSeed = FileAccount testAccountPub Bip44 "m/44'/0'/0'" testFingerprint btc
+knownSeed = FileAccount testAccountPub Bip44 "m/44'/0'/0'" testFingerprint (AnyNetwork btc)
 
 -- | The bip44 account of portfolio 0 of the second test wallet
 otherWallet :: FileAccount
-otherWallet = FileAccount (fromMaybe (error "otherWallet") (xPubImport btc testAccountXPub2)) Bip44 "m/44'/0'/0'" testFingerprint2 btc
+otherWallet = FileAccount (fromMaybe (error "otherWallet") (xPubImport btc testAccountXPub2)) Bip44 "m/44'/0'/0'" testFingerprint2 (AnyNetwork btc)
 
 -- | What portfolio 0 of the test wallet holds on Bitcoin, its pool: its
 -- bip44 and its bip84 account, with the fingerprint of the wallet
@@ -83,14 +86,14 @@ walletPool = [knownSeed, segwitSeed]
 -- | The transactions funding the coins of 'bothPayment': 30000 at the
 -- first receiving address of the bip44 account, and 20000 at that of the
 -- bip84 account
-legacyCoinFunding, segwitCoinFunding :: Tx
+legacyCoinFunding, segwitCoinFunding :: Tx 'Btc
 legacyCoinFunding = fundingTx 5 [(externalAddr 0, 30000)]
 segwitCoinFunding = fundingTx 6 [(segwitExternalAddr 0, 20000)]
 
 -- | A payment that spends coins of both accounts of the pool: the two
 -- coins above, spent to another wallet (40000) and to the first change
 -- address of the bip84 account (7080), 2920 of fee for 292 virtual bytes
-bothPayment :: TxSignData
+bothPayment :: TxSignData 'Btc
 bothPayment =
   TxSignData
     (builtTx 800000 [(txHash legacyCoinFunding, 0), (txHash segwitCoinFunding, 0)] [(otherAddr 0, 40000), (segwitInternalAddr 0, 7080)])
@@ -102,12 +105,17 @@ bothPayment =
     []
     noLabel
 
-bothPaymentFile :: TxFile
+bothPaymentFile :: TxFile 'Btc
 bothPaymentFile = TxFile (Just btc) bothPayment Map.empty Map.empty
+
+-- | 'paymentFile' as a file of Bitcoin Cash: the same transaction, whose
+-- file names that network
+cashPaymentFile :: TxFile 'Bch
+cashPaymentFile = TxFile (Just bch) payment {txSignDataTx = retypedTx paymentTx, txSignDataInputs = [retypedTx funding]} Map.empty Map.empty
 
 -- | The file as hw writes it with the keys of one account, the one the
 -- paths of the file are of
-written :: FileAccount -> TxFile -> IO Psbt
+written :: FileAccount -> TxFile n -> IO (Psbt n)
 written acc file = expectRight (txFilePsbt [acc] file)
 
 -- | The PSBT with the records of the keys of the bip44 account of the test
@@ -115,7 +123,7 @@ written acc file = expectRight (txFilePsbt [acc] file)
 -- the path from it, /0/0, in place of the seed and the full path: as
 -- Bitcoin Core names a key it watches without the origin of its account.
 -- hw itself always names the seed.
-namedByOwnKey :: Psbt -> IO Psbt
+namedByOwnKey :: Psbt 'Btc -> IO (Psbt 'Btc)
 namedByOwnKey psbt = do
   inputs <- mapM (rename inputDerivations insertInputDerivation) psbt.inputs
   outputs <- mapM (rename outputDerivations insertOutputDerivation) psbt.outputs
@@ -136,11 +144,11 @@ namedByOwnKey psbt = do
 
 -- | The file as hw reads it back among the pools given, each the accounts
 -- of a portfolio on a network
-readBack :: [[FileAccount]] -> Psbt -> IO TxFile
-readBack pools psbt = expectRight (psbtTxFile Nothing pools psbt)
+readBack :: forall n. (HwNetwork n) => [[FileAccount]] -> Psbt n -> IO (TxFile n)
+readBack pools psbt = valueOn (network @n) <$> expectRight (psbtTxFile Nothing pools psbt)
 
 -- | A file Bitcoin Core wrote, in test/data/psbt/core, in base64 text
-coreFile :: FilePath -> IO Psbt
+coreFile :: FilePath -> IO (Psbt 'Btc)
 coreFile name = expectRight . decodePsbtBase64 =<< BS.readFile ("test/data/psbt/core" </> name)
 
 -- | The transaction that Core's finalizepsbt extracted, as hex, from a .hex
@@ -149,18 +157,18 @@ coreHex :: FilePath -> IO Text
 coreHex name = decodeUtf8 . C8.strip <$> BS.readFile ("test/data/psbt/core" </> name)
 
 -- | The map of the input, or of the output, at the index
-inputAt, outputAt :: Int -> Psbt -> PsbtMap
+inputAt, outputAt :: Int -> Psbt n -> PsbtMap
 inputAt i psbt = psbt.inputs !! i
 outputAt i psbt = psbt.outputs !! i
 
 -- | The PSBT with the maps of its inputs, or its global map, replaced
-withInputs :: [PsbtMap] -> Psbt -> Psbt
+withInputs :: [PsbtMap] -> Psbt n -> Psbt n
 withInputs inputs psbt = Psbt psbt.version psbt.unsignedTx psbt.globals inputs psbt.outputs
 
-withOutputs :: [PsbtMap] -> Psbt -> Psbt
+withOutputs :: [PsbtMap] -> Psbt n -> Psbt n
 withOutputs outputs psbt = Psbt psbt.version psbt.unsignedTx psbt.globals psbt.inputs outputs
 
-withGlobals :: PsbtMap -> Psbt -> Psbt
+withGlobals :: PsbtMap -> Psbt n -> Psbt n
 withGlobals globals psbt = Psbt psbt.version psbt.unsignedTx globals psbt.inputs psbt.outputs
 
 -- | The derivation records of a map, the keys shown in hexadecimal
@@ -183,7 +191,7 @@ spec = do
 
 -- | The payment signed by the test wallet, naming its seed, as signtx
 -- hands it to the file
-signedWithSeed :: TxSignData
+signedWithSeed :: TxSignData 'Btc
 signedWithSeed = (signedByWallet payment) {txSignDataFingerprint = Just testFingerprint}
 
 -- | The file hw writes for the unsigned payment, with the seed known:
@@ -246,7 +254,7 @@ writingSpec =
 
     it "writes the coin itself beside its whole transaction on the input of a SegWit coin, which the signers of such coins ask for" $ do
       psbt <- written segwitSeed segwitPaymentFile
-      witnessUtxo (inputAt 0 psbt) `shouldBe` Right (Just (TxOut 100000 (addressScript (segwitExternalAddr 0))))
+      witnessUtxo (inputAt 0 psbt) `shouldBe` Right (Just (TxOut (Satoshi 100000) (addressScript (segwitExternalAddr 0))))
       nonWitnessUtxo (inputAt 0 psbt) `shouldBe` Right (Just segwitFunding)
       legacy <- written knownSeed paymentFile
       witnessUtxo (inputAt 0 legacy) `shouldBe` Right Nothing
@@ -257,7 +265,7 @@ writingSpec =
 
     it "writes SIGHASH_ALL on an unsigned input, with the FORKID flag on Bitcoin Cash" $ do
       bitcoin <- written knownSeed paymentFile
-      cash <- written knownSeed paymentFile {txFileNetwork = Just bch}
+      cash <- written knownSeed cashPaymentFile
       sigHashType (inputAt 0 bitcoin) `shouldBe` Right (Just 0x01)
       sigHashType (inputAt 0 cash) `shouldBe` Right (Just 0x41)
 
@@ -458,7 +466,7 @@ signingIntoSpec =
     -- finalizer clears both, like every field that served the signers,
     -- and the extractor then gives the very transaction hw signed.
     it "clears every field of a signed input that served the signers, the redeem script of a nested SegWit coin among them" $ do
-      let nestedAddr = fromMaybe (error "nestedAddr") (textToAddr btc "3J6JzvfPtYr3GvY37YXbjuTx7ZLedG3C9p")
+      let nestedAddr = fromMaybe (error "nestedAddr") (textToAddr "3J6JzvfPtYr3GvY37YXbjuTx7ZLedG3C9p")
           nestedFunding = fundingTx 4 [(nestedAddr, 100000)]
           sweep = TxSignData (builtTx 800000 [(txHash nestedFunding, 0)] [(otherAddr 0, 90000)]) [nestedFunding] [] [] (Just 10) Nothing [] noLabel
           sweepFile tsd = TxFile (Just btc) tsd Map.empty Map.empty
@@ -523,12 +531,12 @@ signerChecksSpec =
   describe "The checks of the signer of the spec on a file, before hw signs it" $ do
     it "accepts the file hw writes for a payment" $ do
       psbt <- written knownSeed paymentFile
-      signerChecks btc psbt `shouldBe` Right ()
+      signerChecks psbt `shouldBe` Right ()
 
     -- The file asks for the sighash ALL with FORKID, 0x41
     it "accepts the file hw writes for an account on Bitcoin Cash" $ do
-      psbt <- written knownSeed {fileAccountNetwork = bch} paymentFile {txFileNetwork = Just bch}
-      signerChecks bch psbt `shouldBe` Right ()
+      psbt <- written knownSeed {fileAccountNetwork = AnyNetwork bch} cashPaymentFile
+      signerChecks psbt `shouldBe` Right ()
 
     -- The input asks for the sighash ALL, 1. The bytes filed as a
     -- signature of the key of the second wallet end with another byte: the
@@ -538,7 +546,7 @@ signerChecksSpec =
       psbt <- written knownSeed paymentFile
       let other = forceRight (decodeSerial (hexBytes "02b31089d88f43ba74b787dad983c54486772e2d5c7b432e1bbf16591d698912c8")) :: PublicKey
           partial = insertPartialSignature other "a signature" (inputAt 0 psbt)
-      signerChecks btc (withInputs [partial] psbt)
+      signerChecks (withInputs [partial] psbt)
         `shouldBe` Left "Input 0: a signature of the input does not use the sighash type 1"
 
 {- Reading -}
@@ -696,7 +704,7 @@ readingSpec =
     -- transaction.
     it "reads the coin of an input from its previous transaction, whatever the coin given alone beside it claims" $ do
       psbt <- written segwitSeed segwitPaymentFile
-      let claimed = TxOut 200000 (addressScript (segwitExternalAddr 0))
+      let claimed = TxOut (Satoshi 200000) (addressScript (segwitExternalAddr 0))
       readBack [[segwitSeed]] (withInputs [insertWitnessUtxo claimed (inputAt 0 psbt)] psbt)
         `shouldReturn` segwitPaymentFile {txFileData = segwitPayment {txSignDataFingerprint = Just testFingerprint}}
 
@@ -724,7 +732,7 @@ readingSpec =
       hwField inputPathField (inputAt 0 psbt) `shouldBe` Just (hexBytes "0000000000000000")
       file <- readBack [[knownSeed]] psbt
       finalized <- coreHex "hw-payment-finalized.hex"
-      encodeHex (S.encode file.txFileData.txSignDataTx) `shouldBe` finalized
+      encodeHex (encodeSerial file.txFileData.txSignDataTx) `shouldBe` finalized
       file.txFileData.txSignDataInputPaths `shouldBe` [legacyPath "/0/0"]
       file.txFileData.txSignDataOutputPaths `shouldBe` [legacyPath "/1/0"]
       file.txFileData.txSignDataFingerprint `shouldBe` Just testFingerprint
@@ -808,10 +816,10 @@ readingSpec =
     it "finalizes nothing when nothing names the network, and reads the input as unsigned" $ do
       psbt <- coreFile "hw-payment-partial.psbt"
       let nameless = withGlobals (Map.delete (proprietaryKey (Proprietary hwIdentifier networkField "")) psbt.globals) psbt
-      file <- expectRight $ psbtTxFile Nothing [] nameless
+      file <- readBack [] nameless
       isSigned file.txFileData.txSignDataTx `shouldBe` False
       -- The network of the command finalizes it
-      onBitcoin <- expectRight $ psbtTxFile (Just btc) [] nameless
+      onBitcoin <- valueOn btc <$> expectRight (psbtTxFile (Just (AnyNetwork btc)) [] nameless)
       isSigned onBitcoin.txFileData.txSignDataTx `shouldBe` True
 
     it "refuses an input to be signed with a sighash hw does not sign with, naming both" $ do
@@ -822,8 +830,8 @@ readingSpec =
       psbtTxFile Nothing [[knownSeed]] (asking 0x41) `shouldBe` Left "Input 0 is to be signed with the sighash ALL|FORKID: hw signs with ALL on btc"
 
     it "accepts ALL with FORKID for an account on Bitcoin Cash, and an input without a sighash" $ do
-      let cash = knownSeed {fileAccountNetwork = bch}
-      psbt <- written cash paymentFile {txFileNetwork = Just bch}
+      let cash = knownSeed {fileAccountNetwork = AnyNetwork bch}
+      psbt <- written cash cashPaymentFile
       sigHashType (inputAt 0 psbt) `shouldBe` Right (Just 0x41)
       file <- readBack [[cash]] psbt
       file.txFileData.txSignDataInputPaths `shouldBe` [legacyPath "/0/0"]
@@ -838,7 +846,7 @@ readingSpec =
           unnamed p = withGlobals (Map.delete (proprietaryKey (Proprietary hwIdentifier networkField "")) p.globals) p
       psbtTxFile Nothing [] (asking 0x41) `shouldBe` Left "Input 0 is to be signed with the sighash ALL|FORKID: hw signs with ALL on btc"
       psbtTxFile Nothing [] (unnamed (asking 0x02)) `shouldBe` Left "Input 0 is to be signed with the sighash NONE: hw signs with ALL, or ALL|FORKID on Bitcoin Cash"
-      (txFileNetwork <$> psbtTxFile Nothing [] (unnamed (asking 0x41))) `shouldBe` Right Nothing
+      (txFileNetwork . valueOn btc <$> psbtTxFile Nothing [] (unnamed (asking 0x41))) `shouldBe` Right Nothing
 
     -- Bitcoin Core prepared this payment for the account, which it
     -- watches by the descriptor of the account's key: 1 BTC from the coin
@@ -888,7 +896,7 @@ readingSpec =
       isSigned file.txFileData.txSignDataTx `shouldBe` True
       -- The transaction Core's finalizepsbt extracted, in the .hex file beside
       extracted <- coreHex "core-prepared-v2-finalized.hex"
-      encodeHex (S.encode file.txFileData.txSignDataTx) `shouldBe` extracted
+      encodeHex (encodeSerial file.txFileData.txSignDataTx) `shouldBe` extracted
       txHash file.txFileData.txSignDataTx `shouldBe` "4227ad75bbe53198afe887a6c486514c352134e991637bc808dd3d591c1ce6d6"
       file.txFileData.txSignDataInputPaths `shouldBe` []
       file.txFileData.txSignDataOutputPaths `shouldBe` [legacyPath "/1/0"]
@@ -900,7 +908,7 @@ readingSpec =
     -- 144. Each input carries the coin's transaction and the coin itself.
     it "reads a file Bitcoin Core prepared for a bip84 account, and tells the account the seed" $ do
       psbt <- coreFile "core-prepared-segwit.psbt"
-      witnessUtxo (inputAt 0 psbt) `shouldBe` Right (Just (TxOut 5000000000 (addressScript (segwitExternalAddr 0))))
+      witnessUtxo (inputAt 0 psbt) `shouldBe` Right (Just (TxOut (Satoshi 5000000000) (addressScript (segwitExternalAddr 0))))
       file <- readBack [[otherWallet], [knownSeed, segwitSeed]] psbt
       file.txFileNetwork `shouldBe` Nothing
       file.txFileData.txSignDataInputPaths `shouldBe` [segwitPath "/0/0"]
@@ -942,7 +950,7 @@ readingSpec =
     it "finalizes a partial signature of a P2WPKH coin in a file of version 2, as Core finalizes it" $ do
       file <- readBack [[segwitSeed]] =<< coreFile "core-prepared-segwit-v2-partial.psbt"
       finalized <- coreHex "core-prepared-segwit-v2-finalized.hex"
-      encodeHex (S.encode file.txFileData.txSignDataTx) `shouldBe` finalized
+      encodeHex (encodeSerial file.txFileData.txSignDataTx) `shouldBe` finalized
       txHash file.txFileData.txSignDataTx `shouldBe` "d81848d337a1157f00264090d585f370c46f4099618fb9a47de24a2e8b7200cf"
       file.txFileData.txSignDataInputPaths `shouldBe` [segwitPath "/0/0"]
       verifySignedTx btc file.txFileData `shouldBe` Right ()
@@ -954,7 +962,7 @@ readingSpec =
     it "reads a file Bitcoin Core finalized in version 2 for a bip84 account as the transaction Core extracted, with no path of its input" $ do
       file <- readBack [[segwitSeed]] =<< coreFile "core-prepared-segwit-v2-finalized.psbt"
       extracted <- coreHex "core-prepared-segwit-v2-finalized.hex"
-      encodeHex (S.encode file.txFileData.txSignDataTx) `shouldBe` extracted
+      encodeHex (encodeSerial file.txFileData.txSignDataTx) `shouldBe` extracted
       txHash file.txFileData.txSignDataTx `shouldBe` "d81848d337a1157f00264090d585f370c46f4099618fb9a47de24a2e8b7200cf"
       file.txFileData.txSignDataInputPaths `shouldBe` []
       file.txFileData.txSignDataOutputPaths `shouldBe` [segwitPath "/1/0"]
@@ -982,7 +990,7 @@ readingSpec =
     it "reads the transaction of a P2WPKH input another signer finalized, which names no key of the account any more, and still its path" $ do
       file <- readBack [[segwitSeed]] =<< coreFile "hw-segwit-payment-finalized.psbt"
       finalized <- coreHex "hw-segwit-payment-finalized.hex"
-      encodeHex (S.encode file.txFileData.txSignDataTx) `shouldBe` finalized
+      encodeHex (encodeSerial file.txFileData.txSignDataTx) `shouldBe` finalized
       txHash file.txFileData.txSignDataTx `shouldBe` "1fd25156213613f70bd549422e25c3134741a27315202b015231f645ad7f75fe"
       file.txFileData.txSignDataInputPaths `shouldBe` [segwitPath "/0/0"]
       file.txFileData.txSignDataOutputPaths `shouldBe` [segwitPath "/1/0"]
@@ -995,7 +1003,7 @@ readingSpec =
     it "reads a file Bitcoin Core finalized as the transaction Core extracted" $ do
       file <- readBack [[knownSeed]] =<< coreFile "pending-payment-finalized.psbt"
       extracted <- coreHex "pending-payment-finalized.hex"
-      encodeHex (S.encode file.txFileData.txSignDataTx) `shouldBe` extracted
+      encodeHex (encodeSerial file.txFileData.txSignDataTx) `shouldBe` extracted
 
     -- The same payment, in both versions
     it "reads a file finalized in version 2 as the same file as in version 0" $ do
@@ -1089,7 +1097,7 @@ poolSpec =
     it "writes the coin itself on the input of the bip84 account alone" $ do
       psbt <- expectRight $ txFilePsbt walletPool bothPaymentFile
       map witnessUtxo psbt.inputs
-        `shouldBe` [Right Nothing, Right (Just (TxOut 20000 (addressScript (segwitExternalAddr 0))))]
+        `shouldBe` [Right Nothing, Right (Just (TxOut (Satoshi 20000) (addressScript (segwitExternalAddr 0))))]
 
     it "reads back as the file written, each input with the path of its own account, and the fingerprint of the wallet" $ do
       psbt <- expectRight $ txFilePsbt walletPool bothPaymentFile

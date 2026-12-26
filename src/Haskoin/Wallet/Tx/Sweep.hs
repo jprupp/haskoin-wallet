@@ -1,7 +1,10 @@
 {-# LANGUAGE DisambiguateRecordFields #-}
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE NoFieldSelectors #-}
 
 -- | Sweeping the coins of private keys from outside the wallet, into the
@@ -78,8 +81,9 @@ import Data.Function (on)
 import Data.List (find, nub, nubBy, partition, sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (catMaybes, isJust, listToMaybe, mapMaybe)
+import Data.Maybe (isJust, listToMaybe, mapMaybe)
 import Data.Ord (Down (..))
+import Data.Proxy (Proxy (..))
 import Data.Word (Word32, Word64)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
@@ -90,6 +94,7 @@ import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Coin (checkCoinsPaid, coinText, coinsByParent)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Keys (AccountKind, PoolPath)
+import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Tx.Dust (DustPlace (..), DustReport, SizedCoin (..), dustReport)
 import Haskoin.Wallet.Tx.LockTime (inputSequence, txVersion)
@@ -104,22 +109,22 @@ import System.Random (StdGen)
 {- Fetching from the store -}
 
 -- | What a sweep needs from the network and the database
-data SweepCoins = SweepCoins
+data SweepCoins n = SweepCoins
   { -- | The coins of the keys to sweep
-    coins :: ![Store.Unspent],
+    coins :: ![Store.Unspent n],
     -- | The coins found that hold tokens of Bitcoin Cash, which no sweep
     -- spends ("Haskoin.Wallet.CashTokens")
-    withTokens :: ![Store.Unspent],
+    withTokens :: ![Store.Unspent n],
     -- | The transactions the coins come from
-    transactions :: ![Tx],
+    transactions :: ![Tx n],
     -- | The destinations that are addresses of the portfolio the sweep
     -- pays, with their paths in the portfolio
-    destinationPaths :: !(Map Address PoolPath),
+    destinationPaths :: !(Map (Address n) PoolPath),
     -- | The P2PKH addresses of the compressed encodings of the keys given:
     -- their inputs carry a 33-byte public key. A P2PKH coin at any other
     -- address is counted with the 65 bytes of an uncompressed key, the
     -- address of a key that was not given too ('sweepTxSize').
-    compressedAddrs :: ![Address]
+    compressedAddrs :: ![Address n]
   }
   deriving (Eq, Show)
 
@@ -133,20 +138,20 @@ data SweepCoins = SweepCoins
 -- absent, when they are kept elsewhere: the sweep is then prepared from
 -- addresses or coins alone.
 fetchSweepCoins ::
-  (MonadUnliftIO m) =>
-  Network ->
-  Store ->
+  (MonadUnliftIO m, HwNetwork n) =>
+  Network n ->
+  Store n ->
   -- | The pool the sweep pays, if any
-  Maybe Pool ->
+  Maybe (Pool n) ->
   -- | The private keys, if at hand
   [SecKey] ->
   -- | The addresses to sweep from
-  [Address] ->
+  [Address n] ->
   -- | The coins to sweep, by outpoint
   [OutPoint] ->
   -- | The destinations
-  [Address] ->
-  ExceptT String (DB m) SweepCoins
+  [Address n] ->
+  ExceptT String (DB m) (SweepCoins n)
 fetchSweepCoins net store poolM secKeys sweepFrom given sweepTo = do
   let addresses = nub $ sweepFrom <> concatMap (keyAddresses net) secKeys
   when (null addresses && null given) $
@@ -176,7 +181,7 @@ fetchSweepCoins net store poolM secKeys sweepFrom given sweepTo = do
 -- each once, in the order given: the addresses the user asked to sweep
 -- from that the sweep leaves out. The addresses of a private key are not
 -- among them. A key has an address of each kind, and most hold nothing.
-addressesWithoutCoin :: [Address] -> SweepCoins -> [Address]
+addressesWithoutCoin :: [Address n] -> SweepCoins n -> [Address n]
 addressesWithoutCoin given found = filter (`notElem` holding) (nub given)
   where
     -- An address whose only coins hold tokens holds coins: the sweep
@@ -186,10 +191,10 @@ addressesWithoutCoin given found = filter (`notElem` holding) (nub given)
 -- | The coins given by outpoint, read from their transactions as the store
 -- reports them: each must be an output of a transaction the store knows,
 -- that is not spent
-coinsOfTransactions :: [OutPoint] -> [Store.Transaction] -> Either String [Store.Unspent]
+coinsOfTransactions :: forall n. [OutPoint] -> [Store.Transaction n] -> Either String [Store.Unspent n]
 coinsOfTransactions given parents = mapM coinOf given
   where
-    coinOf :: OutPoint -> Either String Store.Unspent
+    coinOf :: OutPoint -> Either String (Store.Unspent n)
     coinOf outpoint = do
       let name = "Coin " <> coinText outpoint
       tx <-
@@ -213,22 +218,27 @@ coinsOfTransactions given parents = mapM coinOf given
 -- encodings of its public key and, on SegWit networks, the P2WPKH and
 -- P2SH-P2WPKH addresses of the compressed one (SegWit requires compressed
 -- public keys).
-keyAddresses :: Network -> SecKey -> [Address]
-keyAddresses net key =
-  [compressedKeyAddr key, uncompressedKeyAddr key]
-    <> [a | net.segWit, a <- segWitAddresses]
+keyAddresses :: forall n. (HwNetwork n) => Network n -> SecKey -> [Address n]
+keyAddresses _ key =
+  [compressedKeyAddr key, uncompressedKeyAddr key] <> segWitAddresses
   where
-    compressed = derivePublicKey (wrapSecKey True key)
-    -- haskoin-core gives no SegWit address to an uncompressed key. The key
-    -- here is compressed, so both addresses exist on a network with SegWit.
-    segWitAddresses = catMaybes [pubKeyWitnessAddr compressed, pubKeyCompatWitnessAddr net compressed]
+    -- haskoin-core gives a SegWit address to a compressed key only, as
+    -- this one is, and on a network of Bitcoin only: Bitcoin Cash has
+    -- no SegWit
+    compressed = toCompressed (derivePublicKey (wrapSecKey True key))
+    segWitAddresses :: [Address n]
+    segWitAddresses =
+      onChain
+        (Proxy @n)
+        (concat [[pubKeyWitnessAddr public, pubKeyCompatWitnessAddr public] | Just public <- [compressed]])
+        []
 
 -- | The P2PKH address of the compressed encoding of the key's public key
-compressedKeyAddr :: SecKey -> Address
+compressedKeyAddr :: SecKey -> Address n
 compressedKeyAddr key = pubKeyAddr $ derivePublicKey (wrapSecKey True key)
 
 -- | The P2PKH address of the uncompressed encoding of the key's public key
-uncompressedKeyAddr :: SecKey -> Address
+uncompressedKeyAddr :: SecKey -> Address n
 uncompressedKeyAddr key = pubKeyAddr $ derivePublicKey (wrapSecKey False key)
 
 {- Building -}
@@ -243,18 +253,19 @@ uncompressedKeyAddr key = pubKeyAddr $ derivePublicKey (wrapSecKey False key)
 -- but only one that does can wait among its pending transactions. It
 -- carries no path of an input: no coin of a sweep is the wallet's.
 buildSweepSignData ::
-  Network ->
+  (HwNetwork n) =>
+  Network n ->
   -- | The unit of the amounts of a refusal
   AmountUnit ->
   StdGen ->
-  SweepCoins ->
+  SweepCoins n ->
   -- | The destinations, with what each gets
-  [(Address, Share)] ->
+  [(Address n, Share)] ->
   -- | Fee per virtual byte
   Natural ->
   -- | Lock time
   Word32 ->
-  Either String TxSignData
+  Either String (TxSignData n)
 buildSweepSignData net unit gen found sweepTo feeByte lockTime = do
   when (null found.coins && not (null found.withTokens)) $
     Left "The only coins in those addresses hold tokens (CashTokens). hw does not handle tokens and never spends such a coin: move them with a wallet that handles the tokens of Bitcoin Cash"
@@ -262,18 +273,18 @@ buildSweepSignData net unit gen found sweepTo feeByte lockTime = do
   when (null sweepTo) $ Left "No addresses to sweep to"
   checkFeeRate feeByte
   scripts <- mapM (scriptOf . fst) sweepTo
-  size <- sweepTxSize net found scripts
-  let total = sum $ (.value) <$> found.coins
+  size <- sweepTxSize found scripts
+  let total = sum $ (.value.get) <$> found.coins
       fee = fromIntegral feeByte * size
   amounts <- shareAmounts unit (fromIntegral total) (fromIntegral fee) (outputDustLimit . recipientOutputKind) sweepTo
   let (shuffledCoins, shuffledOutputs) =
         evalState ((,) <$> randomShuffle found.coins <*> randomShuffle (zip scripts (snd <$> amounts))) gen
-      outputs = [TxOut (fromIntegral amount) (encodeSerial script) | (script, amount) <- shuffledOutputs]
-      tx = Tx txVersion [TxIn c.outpoint BS.empty (inputSequence net) | c <- shuffledCoins] outputs [] lockTime
+      outputs = [TxOut (Satoshi (fromIntegral amount)) (encodeSerial script) | (script, amount) <- shuffledOutputs]
+      tx = Tx txVersion [TxIn c.outpoint BS.empty (Sequence (inputSequence net)) | c <- shuffledCoins] outputs [] (LockTime lockTime)
       outputPaths = nub $ mapMaybe ((`Map.lookup` found.destinationPaths) . fst) sweepTo
   return $ TxSignData tx found.transactions [] outputPaths (Just feeByte) Nothing [] noLabel
   where
-    scriptOf addr = maybeToEither ("Can not pay to " <> addrToString net addr) (addressToOutput addr)
+    scriptOf addr = maybeToEither ("Can not pay to " <> addrToString addr) (addressToOutput addr)
 
 {- Size -}
 
@@ -287,9 +298,9 @@ buildSweepSignData net unit gen found sweepTo feeByte lockTime = do
 -- refused ('checkStandardSize'). Without the keys, each P2PKH coin counts
 -- for its larger size there too, so a sweep that is accepted cannot come
 -- out too large once signed.
-sweepTxSize :: Network -> SweepCoins -> [ScriptOutput] -> Either String Word64
-sweepTxSize net found outputs = do
-  inputs <- map (.input) <$> sizedSweepCoins net found
+sweepTxSize :: (HwNetwork n) => SweepCoins n -> [ScriptOutput] -> Either String Word64
+sweepTxSize found outputs = do
+  inputs <- map (.input) <$> sizedSweepCoins found
   let outputKinds = scriptOutputKind . encodeSerial <$> outputs
   checkStandardSize inputs outputKinds
   return $ txSize inputs outputKinds
@@ -298,9 +309,9 @@ sweepTxSize net found outputs = do
 -- (@sweptInputKind@), in their order: what each adds to the fee, which
 -- tells the dust coins among them. A coin the sweep cannot sign is
 -- refused.
-sizedSweepCoins :: Network -> SweepCoins -> Either String [SizedCoin]
-sizedSweepCoins net found =
-  mapM (\coin -> SizedCoin coin <$> sweptInputKind net found.compressedAddrs coin) found.coins
+sizedSweepCoins :: (HwNetwork n) => SweepCoins n -> Either String [SizedCoin n]
+sizedSweepCoins found =
+  mapM (\coin -> SizedCoin coin <$> sweptInputKind found.compressedAddrs coin) found.coins
 
 -- | The kind of the signed input of a coin of the sweep. A P2PKH coin
 -- carries the 33-byte public key at an address known to be of a
@@ -308,15 +319,16 @@ sizedSweepCoins net found =
 -- the 65-byte key: that of an uncompressed key given, or of a key that
 -- was not given, which may be either. A coin of a kind the sweep cannot
 -- sign is refused here, before signing.
-sweptInputKind :: Network -> [Address] -> Store.Unspent -> Either String InputKind
-sweptInputKind net compressedAddrs coin = do
+sweptInputKind :: (HwNetwork n) => [Address n] -> Store.Unspent n -> Either String InputKind
+sweptInputKind compressedAddrs coin = do
   script <- either (const unsupported) Right $ decodeSerial coin.script
   case script of
     PayPKHash h | PubKeyAddress h `notElem` compressedAddrs -> Right InputUncompressedPKHash
     _ -> maybe unsupported Right (inputKind script)
   where
+    unsupported :: Either String a
     unsupported = Left $ case coin.address of
-      Just addr -> either id (const (notSwept ("at " <> addrToString net addr))) (sweepableAddress net addr)
+      Just addr -> either id (const (notSwept ("at " <> addrToString addr))) (sweepableAddress addr)
       Nothing -> notSwept (coinText coin.outpoint <> ", which has no address")
     notSwept named = "hw cannot sweep the coin " <> named <> ". " <> sweptKinds
 
@@ -331,15 +343,15 @@ sweptInputKind net compressedAddrs coin = do
 -- such address among those given costs nothing. The refusal names the
 -- kind in the words of the user. Before, the answer came after the
 -- server had listed the coins, as \"Unsupported output script\".
-sweepableAddress :: Network -> Address -> Either String Address
-sweepableAddress net addr = case addr of
-  WitnessAddress 1 _ -> Left ("hw cannot sweep the Taproot address " <> addrToString net addr <> ". " <> sweptKinds)
+sweepableAddress :: (HwNetwork n) => Address n -> Either String (Address n)
+sweepableAddress addr = case addr of
+  WitnessAddress 1 _ -> Left ("hw cannot sweep the Taproot address " <> addrToString addr <> ". " <> sweptKinds)
   WitnessAddress _ _ -> notOfOneKey
   WitnessScriptAddress {} -> notOfOneKey
   Script32Address {} -> notOfOneKey
   _ -> Right addr
   where
-    notOfOneKey = Left ("hw cannot sweep the address " <> addrToString net addr <> ", which is not the address of one key. " <> sweptKinds)
+    notOfOneKey = Left ("hw cannot sweep the address " <> addrToString addr <> ", which is not the address of one key. " <> sweptKinds)
 
 -- | The addresses a sweep takes coins from, as a refusal names them
 sweptKinds :: String
@@ -352,7 +364,7 @@ sweptKinds = "A sweep takes the coins of legacy, native SegWit and nested SegWit
 -- 'dustReport'. The dust coins that are left could be swept later to an
 -- address of the type of the first destination without an amount, the one
 -- that gets what a sweep leaves.
-sweepDustReport :: Natural -> [(Address, Share)] -> [SizedCoin] -> [SizedCoin] -> DustReport
+sweepDustReport :: Natural -> [(Address n, Share)] -> [SizedCoin n] -> [SizedCoin n] -> DustReport n
 sweepDustReport feeByte sweepTo =
   dustReport AtSweptAddresses feeByte sweepTo laterOutput
   where
@@ -362,7 +374,7 @@ sweepDustReport feeByte sweepTo =
 -- | The sweep of some of its coins only, with the transactions they come
 -- from and no other: the signer reads the transaction of every coin it
 -- spends, and a file must not carry those of the coins that stay.
-sweepingOnly :: [Store.Unspent] -> SweepCoins -> SweepCoins
+sweepingOnly :: [Store.Unspent n] -> SweepCoins n -> SweepCoins n
 sweepingOnly kept found =
   found {coins = kept, transactions = filter (\tx -> txHash tx `elem` parents) found.transactions}
   where
@@ -371,9 +383,9 @@ sweepingOnly kept found =
 -- | A coin that a sweep leaves at its address, as preparesweep names it:
 -- by its outpoint, since the wallet does not hold the coin, with its
 -- address, its value in satoshis, and why the sweep leaves it
-data UnsweptCoin = UnsweptCoin
+data UnsweptCoin n = UnsweptCoin
   { outpoint :: !OutPoint,
-    address :: !Address,
+    address :: !(Address n),
     value :: !Natural,
     reason :: !UnsweptReason
   }
@@ -393,18 +405,18 @@ data UnsweptReason
 -- sweep lists them. A coin without an address is not among the coins
 -- found (@sweptInputKind@, and the store gives a coin with tokens its
 -- address).
-unsweptCoins :: UnsweptReason -> [Store.Unspent] -> [UnsweptCoin]
+unsweptCoins :: UnsweptReason -> [Store.Unspent n] -> [UnsweptCoin n]
 unsweptCoins reason left =
   sortOn
     (Down . (.value))
-    [UnsweptCoin coin.outpoint addr (fromIntegral coin.value) reason | coin <- left, Just addr <- [coin.address]]
+    [UnsweptCoin coin.outpoint addr (fromIntegral coin.value.get) reason | coin <- left, Just addr <- [coin.address]]
 
 {- Signing -}
 
 -- | The addresses of the coins a sweep spends, one for each coin, in the
 -- order of its inputs: signsweep asks for private keys until each has its
 -- key ('Haskoin.Wallet.Cli.Prompt.keysOfCoins').
-sweptAddresses :: Network -> TxSignData -> Either String [Address]
+sweptAddresses :: (HwNetwork n) => Network n -> TxSignData n -> Either String [Address n]
 sweptAddresses net tsd = map (.address) <$> spentCoins net tsd
 
 -- | Sign a transaction with the given private keys: every input is signed
@@ -416,11 +428,12 @@ sweptAddresses net tsd = map (.address) <$> spentCoins net tsd
 -- ('checkOutputReach'). A sweep outside the wallet has no account: its
 -- paths, if it carries any, are of no portfolio, and are not looked at.
 signTxWithKeys ::
-  Network ->
-  TxSignData ->
+  (HwNetwork n) =>
+  Network n ->
+  TxSignData n ->
   [(AccountKind, XPubKey)] ->
   [SecKey] ->
-  Either String (TxSignData, TxInfo)
+  Either String (TxSignData n, TxInfo n)
 signTxWithKeys net tsd accounts secKeys = do
   when (isSigned tsd.txSignDataTx) $ Left "The transaction is already signed"
   when (null secKeys) $ Left "There are no private keys to sign"
@@ -474,7 +487,7 @@ indexKeys secKeys =
 -- signs (@signedByOneKey@), with the sentence that signing it would give.
 -- The script of the coin tells, so signsweep asks this before it reads the
 -- keys and before it shows the sweep: the keys would be typed for nothing.
-checkSweptCoins :: Network -> TxSignData -> Either String ()
+checkSweptCoins :: (HwNetwork n) => Network n -> TxSignData n -> Either String ()
 checkSweptCoins net tsd = do
   coins <- spentCoins net tsd
   forM_ (zip [0 ..] coins) $ \(i, coin) ->
@@ -491,23 +504,23 @@ signedByOneKey = \case
   _ -> False
 
 -- | The refusal of an input whose coin no private key of a sweep signs
-unsignableInput :: Network -> Int -> ScriptOutput -> String
+unsignableInput :: (HwNetwork n) => Network n -> Int -> ScriptOutput -> String
 unsignableInput net i script = "hw cannot sign " <> inputWords net i script <> ". " <> sweptKinds
 
 -- | An input as a refusal of signsweep names it: its index, and the
 -- address of its coin
-inputWords :: Network -> Int -> ScriptOutput -> String
-inputWords net i script = "input " <> show i <> " (" <> maybe "unknown address" (addrToString net) (outputAddress net script) <> ")"
+inputWords :: forall n. (HwNetwork n) => Network n -> Int -> ScriptOutput -> String
+inputWords _ i script = "input " <> show i <> " (" <> maybe "unknown address" addrToString (outputAddress script :: Maybe (Address n)) <> ")"
 
 -- | Sign input i of the transaction with the key of its coin. A P2SH-P2WPKH
 -- coin is signed as a nested witness: the scriptSig pushes the P2WPKH script.
-signCoin :: Network -> Keys -> Tx -> (Int, SigInput) -> Either String Tx
+signCoin :: (HwNetwork n) => Network n -> Keys -> Tx n -> (Int, SigInput) -> Either String (Tx n)
 signCoin net keys tx (i, coin) =
   case coin.script of
-    PayPKHash h -> withKey (Map.lookup h keys.byKeyHash) $ signInput net tx i coin
+    PayPKHash h -> withKey (Map.lookup h keys.byKeyHash) $ signInput tx i coin
     PayWitnessPKHash h -> case Map.lookup h keys.byKeyHash of
       Just key
-        | key.compress -> signInput net tx i coin key
+        | key.compress -> signInput tx i coin key
         -- The coin pays the hash of the uncompressed public key. A block
         -- may hold a spend of it, but nodes do not relay one, so the
         -- transaction would not reach a block. haskoin-core's signTx
@@ -516,7 +529,7 @@ signCoin net keys tx (i, coin) =
       Nothing -> noKey
     PayScriptHash h -> case Map.lookup h keys.byWitnessScriptHash of
       Just (key, witnessScript) ->
-        signNestedInput net tx i (SigInput witnessScript coin.value coin.tokens coin.outpoint coin.sighash Nothing) key
+        signNestedInput tx i (SigInput witnessScript coin.value coin.tokens coin.outpoint coin.sighash Nothing) key
       Nothing -> noKey
     _ -> Left (unsignableInput net i coin.script)
   where

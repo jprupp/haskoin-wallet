@@ -1,6 +1,8 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes #-}
 
 -- | Transaction signing test vectors, shared by "Haskoin.Wallet.Tx.SigningSpec"
 -- (wallet transactions, signed with the account key) and
@@ -10,16 +12,15 @@
 module Haskoin.Wallet.TxVectors where
 
 import Control.Monad (forM_)
-import Data.Aeson (FromJSON (..), withObject, (.!=), (.:), (.:?), (.=))
-import qualified Data.Aeson as Json
-import qualified Data.Aeson.KeyMap as KeyMap
-import Data.Aeson.Types (Parser)
-import qualified Data.Serialize as S
+import Data.Bytewise.Json (FromJSON (..), Parser, withObject, (.!=), (.:), (.:?), (.=))
+import qualified Data.Bytewise.Json as Json
+import qualified Data.Bytewise.Json.KeyMap as KeyMap
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Keys (AccountKind)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.SignData
 import Numeric.Natural (Natural)
@@ -29,7 +30,7 @@ import Test.Hspec
 -- cannot be derived is a mistake in the vector, not a refusal of hw. The
 -- inner result is what signing gave.
 type VectorSigner =
-  Vector -> Either String (Either String (TxSignData, TxInfo))
+  forall n. (HwNetwork n) => Vector n -> Either String (Either String (TxSignData n, TxInfo n))
 
 -- | One check per vector file of the directory, signing with the given
 -- signer, and one that the files hold the vectors expected
@@ -44,24 +45,24 @@ vectorCount :: VectorFile -> Int
 vectorCount = length . (.fileVectors)
 
 fileProblems :: VectorSigner -> VectorFile -> Problems
-fileProblems signer = concatMap (vectorProblems signer) . (.fileVectors)
+fileProblems signer = concatMap (\(On _ v) -> vectorProblems signer v) . (.fileVectors)
 
 {- Vector files -}
 
-newtype VectorFile = VectorFile {fileVectors :: [Vector]}
+newtype VectorFile = VectorFile {fileVectors :: [On Vector]}
 
 instance FromJSON VectorFile where
-  parseJSON = withObject "VectorFile" $ \o -> VectorFile <$> o .: "vectors"
+  parseJSON = withObject "VectorFile" $ \o -> VectorFile <$> (mapM parseVector =<< o .: "vectors")
 
-data Vector = Vector
+data Vector n = Vector
   { vecName :: !Text,
-    vecNetwork :: !Network,
+    vecNetwork :: !(Network n),
     -- | The wallet account: it signs the transaction, or only identifies the
     -- wallet's own inputs and outputs when sweep keys are given
     vecAccount :: !AccountSpec,
     -- | Private keys of a sweep transaction, signed like signsweep does
     vecSweepKeys :: !(Maybe [KeySpec]),
-    vecSignData :: !TxSignData,
+    vecSignData :: !(TxSignData n),
     vecExpect :: !Expect
   }
 
@@ -89,22 +90,26 @@ data Reported = Reported
     reportedFeeByte :: !Json.Value
   }
 
-instance FromJSON Vector where
-  parseJSON =
-    withObject "Vector" $ \o -> do
-      expect <-
-        (o .:? "expect" .!= "match") >>= \case
-          "match" -> ExpectMatch <$> o .: "signed"
-          "error" -> ExpectError <$> o .: "error"
-          e -> fail $ "Invalid expect value: " <> Text.unpack e
-      account <- o .: "account"
-      Vector
-        <$> o .: "name"
-        <*> (parseNetwork =<< o .: "network")
-        <*> pure account
-        <*> o .:? "sweepKeys"
-        <*> (signDataOf (accountSpecKind account) =<< o .: "txSignData")
-        <*> pure expect
+-- | A vector, on the network it names
+parseVector :: Json.Value -> Parser (On Vector)
+parseVector =
+  withObject "Vector" $ \o -> do
+    AnyNetwork net <- parseNetwork =<< o .: "network"
+    expect <-
+      (o .:? "expect" .!= "match") >>= \case
+        "match" -> ExpectMatch <$> o .: "signed"
+        "error" -> ExpectError <$> o .: "error"
+        e -> fail $ "Invalid expect value: " <> Text.unpack e
+    account <- o .: "account"
+    On net
+      <$> ( Vector
+              <$> o .: "name"
+              <*> pure net
+              <*> pure account
+              <*> o .:? "sweepKeys"
+              <*> (signDataOf (accountSpecKind account) =<< o .: "txSignData")
+              <*> pure expect
+          )
 
 -- | The signing data of a vector, with its paths in the account of the
 -- vector. A vector has one account, and writes the paths of its own inputs
@@ -113,7 +118,7 @@ instance FromJSON Vector where
 -- portfolio has two accounts, and reads no path without it. So each path
 -- of a vector is given the kind of its account here, before hw reads the
 -- signing data.
-signDataOf :: AccountKind -> Json.Value -> Parser TxSignData
+signDataOf :: (HwNetwork n) => AccountKind -> Json.Value -> Parser (TxSignData n)
 signDataOf kind = withObject "txSignData" $ \o -> parseJSON (Json.Object (KeyMap.mapWithKey withKind o))
   where
     withKind key value
@@ -142,7 +147,7 @@ instance FromJSON Reported where
 
 {- Checks -}
 
-vectorProblems :: VectorSigner -> Vector -> Problems
+vectorProblems :: (HwNetwork n) => VectorSigner -> Vector n -> Problems
 vectorProblems signer v =
   named v.vecName $ reportSetupError $ do
     signed <- signer v
@@ -157,9 +162,9 @@ vectorProblems signer v =
   where
     txIdOf = txHashToHex . txHash . (.txSignDataTx)
 
-signedProblems :: Signed -> TxSignData -> TxInfo -> Problems
+signedProblems :: (HwNetwork n) => Signed -> TxSignData n -> TxInfo n -> Problems
 signedProblems expected signedData info =
-  check "signed transaction" expected.signedTx (encodeHex $ S.encode tx)
+  check "signed transaction" expected.signedTx (encodeHex $ encodeSerial tx)
     <> check "txid" expected.signedTxId (txHashToHex $ txHash tx)
     <> require "every input of the transaction is signed" (isSigned tx)
     <> maybe [] summaryProblems expected.signedSummary

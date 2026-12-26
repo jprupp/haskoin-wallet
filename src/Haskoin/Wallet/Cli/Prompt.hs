@@ -81,6 +81,7 @@ import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Keys.Descriptor (isPrivateKey)
 import Haskoin.Wallet.Keys.Entropy (diceBits, diceEntropy)
 import Haskoin.Wallet.Keys.Shares (Progress (..), addShare, noShares, progress, readShare, rebuilt)
+import Haskoin.Wallet.Network (NetworkRecord)
 import Numeric.Natural (Natural)
 import qualified System.IO as IO
 import System.IO.Error (isEOFError)
@@ -518,7 +519,7 @@ backupOfShares = go noShares
 -- decrypts a backup in shares to some seed, and a master key may be that
 -- of another wallet. The refusal names the portfolio of the account, by
 -- the name given (@mismatch@).
-askSigningKey :: (MonadIO m) => Terminal -> String -> AccountKind -> Network -> Natural -> XPubKey -> ExceptT String m (PublicSeed, XPrvKey)
+askSigningKey :: (MonadIO m, NetworkRecord net) => Terminal -> String -> AccountKind -> net -> Natural -> XPubKey -> ExceptT String m (PublicSeed, XPrvKey)
 askSigningKey term whose kind net index accPub =
   retrying term $ do
     secret <- askSeedSecret term
@@ -535,7 +536,7 @@ askSigningKey term whose kind net index accPub =
 -- With 'askSigningKey', the one place a private key comes out of the
 -- secret of a seed for a command. The refusal names the portfolio, by
 -- the name given (@mismatch@).
-askSigningKeys :: (MonadIO m) => Terminal -> String -> Network -> Natural -> [(AccountKind, XPubKey)] -> ExceptT String m (PublicSeed, [(AccountKind, XPrvKey)])
+askSigningKeys :: (MonadIO m, NetworkRecord net) => Terminal -> String -> net -> Natural -> [(AccountKind, XPubKey)] -> ExceptT String m (PublicSeed, [(AccountKind, XPrvKey)])
 askSigningKeys term whose net index accounts =
   retrying term $ do
     secret <- askSeedSecret term
@@ -557,7 +558,7 @@ mismatch whose secret = typed <> " not match " <> whose
 -- | The seed and the signing key of an account of a kind that the secret
 -- of a seed gives, if it gives its public key: 'matchAccounts' for one
 -- account
-matchAccount :: (Monad m) => AccountKind -> Network -> Natural -> XPubKey -> SeedSecret -> ExceptT String m (Maybe (PublicSeed, XPrvKey))
+matchAccount :: (Monad m, NetworkRecord net) => AccountKind -> net -> Natural -> XPubKey -> SeedSecret -> ExceptT String m (Maybe (PublicSeed, XPrvKey))
 matchAccount kind net index accPub secret = do
   matched <- matchAccounts net index [(kind, accPub)] secret
   return $ case matched of
@@ -568,7 +569,7 @@ matchAccount kind net index accPub secret = do
 -- that the secret of a seed gives, if it gives the public key of every
 -- one of them. The passphrase of a mnemonic is normalized as BIP39 asks
 -- ('Haskoin.Wallet.Keys.masterKey').
-matchAccounts :: (Monad m) => Network -> Natural -> [(AccountKind, XPubKey)] -> SeedSecret -> ExceptT String m (Maybe (PublicSeed, [(AccountKind, XPrvKey)]))
+matchAccounts :: (Monad m, NetworkRecord net) => net -> Natural -> [(AccountKind, XPubKey)] -> SeedSecret -> ExceptT String m (Maybe (PublicSeed, [(AccountKind, XPrvKey)]))
 matchAccounts net index accounts secret = do
   master <- liftEither (secretMasterKey secret)
   let seed = seedOfMaster master
@@ -648,7 +649,7 @@ anyKeys = counting 0
 -- given, with the addresses where a key may hold coins. They are complete
 -- once every coin has its key, so one line is enough for most sweeps.
 -- Each prompt tells how many coins have their key.
-keysOfCoins :: (SecKey -> [Address]) -> [Address] -> KeysWanted
+keysOfCoins :: (SecKey -> [Address n]) -> [Address n] -> KeysWanted
 keysOfCoins addressesOf coins = awaiting coins
   where
     awaiting left = KeysWanted $ \keys ->
@@ -669,7 +670,7 @@ keysOfCoins addressesOf coins = awaiting coins
 -- likes, until they are complete for what they are wanted for or until an
 -- empty line (@askKeyLines@). Reading one line there, as hw did, left the
 -- next lines of a pasted list to the shell.
-readSecKeys :: (MonadIO m) => Terminal -> Network -> KeysWanted -> KeySource -> ExceptT String m [SecKey]
+readSecKeys :: (MonadIO m) => Terminal -> Network n -> KeysWanted -> KeySource -> ExceptT String m [SecKey]
 readSecKeys _ net _ (KeysInFile file) = parseKeys net =<< ExceptT (liftIO (readTextFile file))
 readSecKeys term net wanted KeysOnTerminal = do
   piped <- liftIO $ askToEnd term keysPrompt
@@ -690,7 +691,7 @@ keysPrompt = "Private keys (WIF, minikey or hex, separated by spaces): "
 -- empty one would answer the next question of the command. A line that
 -- the terminal cut is refused with what to do about it: a long list has
 -- other ways in.
-askKeyLines :: (MonadIO m) => Terminal -> Network -> KeysWanted -> ExceptT String m [SecKey]
+askKeyLines :: (MonadIO m) => Terminal -> Network n -> KeysWanted -> ExceptT String m [SecKey]
 askKeyLines term net = go (1 :: Int) [] keysPrompt
   where
     advised problem
@@ -715,7 +716,7 @@ askKeyLines term net = go (1 :: Int) [] keysPrompt
       return keys
 
 -- | The private keys of a text, at least one
-parseKeys :: (Monad m) => Network -> Text -> ExceptT String m [SecKey]
+parseKeys :: (Monad m) => Network n -> Text -> ExceptT String m [SecKey]
 parseKeys net text = do
   keys <- liftEither $ parseSecKeys net text
   when (null keys) $ throwError "No private keys were given"

@@ -13,7 +13,8 @@ import Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import Data.Text (Text)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.Store (Store (..), TxsFailure (..), transactionsOf)
+import Haskoin.Wallet.Network (AnyNetwork (..))
+import Haskoin.Wallet.Store (Store (..), Stores (..), TxsFailure (..), transactionsOf)
 import Haskoin.Wallet.Sync.Status
 import Haskoin.Wallet.TestUtils
 import System.IO (hClose)
@@ -41,7 +42,7 @@ spec = do
     -- Before the mnemonic is typed, the store of every network is asked
     -- whether it is up
     it "tells which network recover checks the health of the store of" $
-      statusText "recover" (CheckingHealth btcTest4) `shouldBe` "recover: checking the health of the store of btctest4"
+      statusText "recover" (CheckingHealth (AnyNetwork btcTest4)) `shouldBe` "recover: checking the health of the store of btctest4"
 
     it "tells how many used addresses a scan found" $
       statusText "portfolio0 btc" (LookingForAddresses 340) `shouldBe` "portfolio0 btc: looking for used addresses, 340 found"
@@ -95,7 +96,7 @@ spec = do
         `shouldBe` "portfolio0 btc: listing transactions  [###------]  412/1180 addresses"
 
     it "cuts a line without a bar at the width of the terminal" $
-      statusTextWithin 30 "recover" (CheckingHealth btcTest4) `shouldBe` "recover: checking the health o"
+      statusTextWithin 30 "recover" (CheckingHealth (AnyNetwork btcTest4)) `shouldBe` "recover: checking the health o"
 
     it "tells which portfolio of a seed recover is looking at, and how many portfolios it found paid" $
       statusText "recover" (LookingAtPortfolio 3 2)
@@ -146,8 +147,8 @@ spec = do
   describe "The store of a first health check" $ do
     it "tells that it checks the health of the store of its network when asked whether it is up" $ do
       steps <- newIORef []
-      _ <- runExceptT (storeHealth (checkingHealth (notingSteps steps "recover") (const (toStore emptyStore)) bch))
-      readIORef steps `shouldReturn` [("recover", CheckingHealth bch)]
+      _ <- runExceptT (storeHealth (storeOn (checkingHealth (notingSteps steps "recover") (sameStores (toStore emptyStore))) bch))
+      readIORef steps `shouldReturn` [("recover", CheckingHealth (AnyNetwork bch))]
 
   describe "The store of a sync" $ do
     let telling steps = tellingStore (notingSteps steps "portfolio0 btc")
@@ -224,7 +225,7 @@ spec = do
 
     it "does not count an address the store lists without transactions" $ do
       steps <- newIORef []
-      store <- scanningStore (notingSteps steps "portfolio0 btc") $ toStore emptyStore {fakeBalances = [Store.Balance (externalAddr 0) 0 0 0 0 0]}
+      store <- scanningStore (notingSteps steps "portfolio0 btc") $ toStore emptyStore {fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 0) (Satoshi 0) 0 0 (Satoshi 0)]}
       _ <- runExceptT $ storeBalances store [externalAddr 0]
       _ <- runExceptT $ storeBalances store [externalAddr 1]
       readIORef steps `shouldReturn` [("portfolio0 btc", LookingForAddresses 0), ("portfolio0 btc", LookingForAddresses 0)]
@@ -271,8 +272,8 @@ spec = do
       let widthNow = atomicModifyIORef' widths (\left -> (drop 1 left, sum (take 1 left)))
       shown <- withSystemTempFile "status-line" $ \path h -> do
         let line = statusLineSized widthNow h
-        showStep line "recover" (CheckingHealth btcTest4)
-        showStep line "recover" (CheckingHealth btcTest4)
+        showStep line "recover" (CheckingHealth (AnyNetwork btcTest4))
+        showStep line "recover" (CheckingHealth (AnyNetwork btcTest4))
         hClose h
         readFile path
       shown `shouldBe` "\rrecover: checking the health o\ESC[0K\rrecover: checking th\ESC[0K"

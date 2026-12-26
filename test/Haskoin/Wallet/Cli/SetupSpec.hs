@@ -13,6 +13,7 @@ import Haskoin.Wallet.Cli.Setup
 import Haskoin.Wallet.Cli.Style (Output (..), putDoc, renderPlain)
 import Haskoin.Wallet.Config (NetworkHost (..), Server (..))
 import Haskoin.Wallet.Keys (AccountKind (..))
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.TestUtils (inScratchDirectory)
 import System.FilePath ((</>))
 import System.IO (IOMode (..), withFile)
@@ -30,9 +31,9 @@ writtenSpec =
     -- btc and btctest4 shown, btctest4 the default network, bip84 the
     -- default type, a journal kept, a server of the user for btc and no
     -- server for btctest4
-    let choices = Choices btcTest4 Bip84 True [(btc, ServedBy (ServerAt "http://localhost:3000/")), (btcTest4, OfflineNetwork)]
+    let choices = Choices (AnyNetwork btcTest4) Bip84 True [(AnyNetwork btc, ServedBy (ServerAt "http://localhost:3000/")), (AnyNetwork btcTest4, OfflineNetwork)]
         -- btc and bch shown, each at the public server
-        usual journal = Choices btc Bip84 journal [(btc, ServedBy (ServerAt "https://api.haskoin.com/btc/")), (bch, ServedBy (ServerAt "https://api.haskoin.com/bch/"))]
+        usual journal = Choices (AnyNetwork btc) Bip84 journal [(AnyNetwork btc, ServedBy (ServerAt "https://api.haskoin.com/btc/")), (AnyNetwork bch, ServedBy (ServerAt "https://api.haskoin.com/bch/"))]
         -- What the setup says of these files and choices, line by line
         saidOf = lines . renderPlain . doneDoc "/home/someone/.hw/config.toml" "/home/someone/.hw/portfolios.ledger"
     -- A network that the file gives no key is hidden. The setup writes
@@ -91,7 +92,7 @@ writtenSpec =
     -- hw asks no server about a network without one, and the user chose
     -- to work with these two. So the setup says how to give each a server.
     it "adds, before the help, the command that names a server for each network chosen that was given none" $
-      drop 9 (saidOf (Choices btc Bip44 False [(btc, ServedBy (ServerAt "https://api.haskoin.com/btc/")), (btcRegTest, OfflineNetwork), (bchRegTest, OfflineNetwork)]))
+      drop 9 (saidOf (Choices (AnyNetwork btc) Bip44 False [(AnyNetwork btc, ServedBy (ServerAt "https://api.haskoin.com/btc/")), (AnyNetwork btcRegTest, OfflineNetwork), (AnyNetwork bchRegTest, OfflineNetwork)]))
         `shouldBe` [ "",
                      "Next, create a wallet, with a new mnemonic to write down:",
                      "  hw newportfolio",
@@ -108,7 +109,7 @@ writtenSpec =
     -- The setup starts no indexer, and an indexer follows the accounts of
     -- a wallet, so its step comes after the wallet. btcreg has no server.
     it "adds, after the wallet, the command that starts the indexer of each network that has it, then those that name a server" $
-      drop 9 (saidOf (Choices btc Bip44 False [(btc, ServedBy LocalIndexer), (bch, ServedBy LocalIndexer), (btcRegTest, OfflineNetwork)]))
+      drop 9 (saidOf (Choices (AnyNetwork btc) Bip44 False [(AnyNetwork btc, ServedBy LocalIndexer), (AnyNetwork bch, ServedBy LocalIndexer), (AnyNetwork btcRegTest, OfflineNetwork)]))
         `shouldBe` [ "",
                      "Next, create a wallet, with a new mnemonic to write down:",
                      "  hw newportfolio",
@@ -126,7 +127,7 @@ writtenSpec =
 
     -- The word local in the file, as setconfig writes it
     it "writes the indexer of hw as the word local" $
-      choiceKeys (Choices btc Bip44 False [(btc, ServedBy LocalIndexer)])
+      choiceKeys (Choices (AnyNetwork btc) Bip44 False [(AnyNetwork btc, ServedBy LocalIndexer)])
         `shouldBe` [ ("host-btc", "local"),
                      ("default-network", "btc"),
                      ("default-type", "bip44"),
@@ -135,7 +136,7 @@ writtenSpec =
 
     -- A regtest chain of the user, at its own server
     it "adds no such command for a network the public server does not have, once the user gave it a server" $
-      drop 5 (saidOf (Choices btcRegTest Bip44 False [(btcRegTest, ServedBy (ServerAt "http://localhost:3000/"))]))
+      drop 5 (saidOf (Choices (AnyNetwork btcRegTest) Bip44 False [(AnyNetwork btcRegTest, ServedBy (ServerAt "http://localhost:3000/"))]))
         `shouldBe` [ "",
                      "To change them later, run hw setconfig, or edit that file. It lists every setting of hw, with its default.",
                      "",

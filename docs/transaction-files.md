@@ -128,6 +128,11 @@ account of another network". The cause is a wrong `--network`, or a file of
 the other chain. `hw` does not treat such a file as a transaction from
 outside the wallet, since it would then sign or send it on the wrong chain.
 
+The rules of a network may not allow the bytes of a transaction at all.
+Bitcoin Cash has no SegWit, for example, so a transaction with a SegWit
+signature cannot be read there. `hw` then refuses the file. It says "The
+transaction does not read as a transaction of bch", with the reason after it.
+
 ## Paths `hw` refuses
 
 `hw` signs only for the addresses of an account, which are at the paths

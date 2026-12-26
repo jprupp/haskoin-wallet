@@ -49,6 +49,7 @@ import qualified Data.Set as Set
 import Data.Text (Text)
 import Haskoin
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef)
+import Haskoin.Wallet.Network (NetworkRecord)
 
 -- | Some of the transactions of the wallet, kept by their tags
 data TxSelection = TxSelection
@@ -66,5 +67,5 @@ data TxSelection = TxSelection
 
 -- | Whether a selection keeps a transaction of a network, as a
 -- portfolio sees it
-keepsTx :: TxSelection -> PortfolioRef -> Network -> TxHash -> Bool
+keepsTx :: (NetworkRecord net) => TxSelection -> PortfolioRef -> net -> TxHash -> Bool
 keepsTx selection ref net txid = (ref, net.name, txid) `Set.member` selectionKept selection

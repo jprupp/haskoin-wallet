@@ -1,4 +1,5 @@
 {-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TupleSections #-}
 
 -- | The chain of change below an address: the change addresses of the
@@ -118,6 +119,7 @@ import Haskoin.Wallet.Database.Address (fromDBAddr, poolAddressRow)
 import Haskoin.Wallet.Database.PendingTx (PendingTx (..), Retag (..), Touched (..), pendingTxs, poolKeys, touchedBy)
 import Haskoin.Wallet.Database.Tag (addressTags, tagAddress, untagAddress)
 import Haskoin.Wallet.Database.TxInfo (TxInfo (..), TxSummary (..), liveSummary)
+import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.Tags (Tag, shownTag)
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), shownHash)
 import Haskoin.Wallet.Tx.Signing (parseTxSignData)
@@ -163,7 +165,7 @@ data ChainStop = ChainStop
 -- take them (@mayTake@), or take them off every change address below it.
 -- Answers the change addresses it changed, and where the tags stopped.
 -- The address itself is tagged or untagged by the caller, before.
-retagChangeChain :: (MonadUnliftIO m) => Retag -> Pool -> DBAddress -> [Tag] -> ExceptT String (DB m) ChainRetagged
+retagChangeChain :: (MonadUnliftIO m, HwNetwork n) => Retag -> Pool n -> DBAddress -> [Tag] -> ExceptT String (DB m) ChainRetagged
 retagChangeChain retag pool top tags = do
   chain <- changeChain pool top
   case retag of
@@ -181,7 +183,7 @@ rowKey row = (dBAddressAccount row, dBAddressInternal row, dBAddressIndex row)
 -- | Put on each change address of a chain those of the tags that it may
 -- take and does not have. Answers the addresses that took one, and where
 -- each tag stopped (@stopsOf@).
-tagChain :: (MonadUnliftIO m) => Pool -> Map Address Link -> [Tag] -> ExceptT String (DB m) ChainRetagged
+tagChain :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Map (Address n) (Link n) -> [Tag] -> ExceptT String (DB m) ChainRetagged
 tagChain pool chain tags = lift $ do
   let sources = concatMap (concatMap (.payerSources) . (.linkPayers)) (Map.elems chain)
   known <- fmap (Map.fromList . catMaybes) . forM (nubOrd (Map.keys chain <> sources)) $ \addr ->
@@ -205,7 +207,7 @@ tagChain pool chain tags = lift $ do
 -- group, and the first address that payment spends from that is not of
 -- the group. A change address further down, which no coin of the group
 -- reached as far as the tags tell, is no stop: the chain stopped above.
-stopsOf :: Map Address DBAddress -> Map Address Link -> Tag -> Set Address -> [ChainStop]
+stopsOf :: forall n. Map (Address n) DBAddress -> Map (Address n) (Link n) -> Tag -> Set (Address n) -> [ChainStop]
 stopsOf known chain tag group =
   [ ChainStop link.linkRow [tag] payer.payerHash outsider
   | (addr, link) <- Map.toList chain,
@@ -216,7 +218,7 @@ stopsOf known chain tag group =
   where
     -- A payment with a coin from outside the group, and the address of
     -- that coin when the pool has it
-    fromOutside :: Payer -> Maybe (Payer, Maybe DBAddress)
+    fromOutside :: Payer n -> Maybe (Payer n, Maybe DBAddress)
     fromOutside payer =
       case filter (`Set.notMember` group) payer.payerSources of
         source : _ -> Just (payer, Map.lookup source known)
@@ -236,20 +238,20 @@ mergedStops stops =
     place stop = (rowKey stop.stopAt, stop.stopPayment, rowKey <$> stop.stopSource)
 
 -- | A change address of the chain below an address
-data Link = Link
+data Link n = Link
   { linkRow :: !DBAddress,
     -- | The payments that pay it: its coins came from the addresses they
     -- spend from
-    linkPayers :: ![Payer]
+    linkPayers :: ![Payer n]
   }
 
 -- | A payment that pays a change address of a chain
-data Payer = Payer
+data Payer n = Payer
   { -- | The hash the listings show for it: its id, or the hash of a
     -- pending transaction
     payerHash :: !TxHash,
     -- | The addresses of the pool it spends from
-    payerSources :: ![Address],
+    payerSources :: ![Address n],
     -- | Whether it also spends a coin that is not of the pool, which has
     -- no tag
     payerOutside :: !Bool
@@ -259,7 +261,7 @@ data Payer = Payer
 -- the payments that pay it spend from. Nothing when one of those
 -- payments also spends a coin that is not of the pool, which has no tag,
 -- so the address takes none.
-linkSources :: Link -> Maybe [Address]
+linkSources :: Link n -> Maybe [Address n]
 linkSources link
   | any (.payerOutside) link.linkPayers = Nothing
   | otherwise = Just (nubOrd (concatMap (.payerSources) link.linkPayers))
@@ -271,7 +273,7 @@ linkSources link
 -- elsewhere until none is left to drop. Starting from the whole chain is
 -- what lets an address whose change came back to it take the tag: its
 -- own coin does not count against it.
-mayTake :: Map Address Link -> Set Address -> Set Address
+mayTake :: Map (Address n) (Link n) -> Set (Address n) -> Set (Address n)
 mayTake chain holders = go (Map.keysSet chain)
   where
     go taking
@@ -286,7 +288,7 @@ mayTake chain holders = go (Map.keysSet chain)
 -- payment spending from it pays, then those that the payments spending
 -- from these pay, and so on. Each address is visited once, and the one
 -- the walk starts from is not of its own chain.
-changeChain :: (MonadUnliftIO m) => Pool -> DBAddress -> ExceptT String (DB m) (Map Address Link)
+changeChain :: (MonadUnliftIO m, HwNetwork n) => Pool n -> DBAddress -> ExceptT String (DB m) (Map (Address n) (Link n))
 changeChain pool top = do
   pending <- pendingSummaries pool
   (topAddr, _) <- liftEither $ fromDBAddr pool.poolNetwork top
@@ -307,7 +309,7 @@ changeChain pool top = do
 -- spend from the address or pay it. A transaction the network dropped or
 -- replaced is left out: it moved no coin. One that is both pending and
 -- in the history comes twice, which changes nothing for the callers.
-summariesAt :: (MonadUnliftIO m) => Pool -> [(TxHash, TxSummary)] -> DBAddress -> ExceptT String (DB m) [(TxHash, TxSummary)]
+summariesAt :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [(TxHash, TxSummary n)] -> DBAddress -> ExceptT String (DB m) [(TxHash, TxSummary n)]
 summariesAt pool pending row = do
   (addr, _) <- liftEither $ fromDBAddr pool.poolNetwork row
   txids <- lift . select $ txidsAtQuery row
@@ -334,7 +336,7 @@ txidsAtQuery row =
 -- the hash pendingtxs shows for it. A chain
 -- goes through them as through the history: the change of a payment
 -- that waits to be signed is of the group of its coins already.
-pendingSummaries :: (MonadUnliftIO m) => Pool -> ExceptT String (DB m) [(TxHash, TxSummary)]
+pendingSummaries :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT String (DB m) [(TxHash, TxSummary n)]
 pendingSummaries pool = do
   keys <- lift $ poolKeys pool
   held <- pendingTxs pool

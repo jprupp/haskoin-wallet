@@ -45,6 +45,7 @@ module Haskoin.Wallet.Report.Statement
   ( -- * What a statement is made from
     StatementDate (..),
     PortfolioHistory (..),
+    PoolHistory (..),
     SyncedTo (..),
     BlockNamed (..),
     Valuation (..),
@@ -117,6 +118,7 @@ import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts (showCoins)
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), WalletNaming (..), portfolioRefName, walletName, walletNamingOf)
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Network (AnyNetwork, NetworkRecord, On (..))
 import Haskoin.Wallet.Report.Layout (Fact (..))
 import Haskoin.Wallet.Report.Price (Price, priceText)
 import Haskoin.Wallet.Util (ZoneAt, offsetText)
@@ -139,8 +141,13 @@ data PortfolioHistory = PortfolioHistory
   { historyRef :: !PortfolioRef,
     historyWalletDescription :: !Text,
     historyDescription :: !Text,
-    historyPools :: ![(Network, [ListedTx])]
+    historyPools :: ![On PoolHistory]
   }
+  deriving (Eq, Show)
+
+-- | The transactions of a portfolio on one network, as the history gives
+-- them: what a t'PortfolioHistory' holds for each network, with it
+newtype PoolHistory n = PoolHistory [ListedTx n]
   deriving (Eq, Show)
 
 -- | The block the last sync of a network reached, with its hash, and
@@ -157,7 +164,7 @@ data SyncedTo = SyncedTo
 -- come from, as the user says it, or nothing
 data Valuation = Valuation
   { valuationCurrency :: !Text,
-    valuationPrices :: ![(Network, Price)],
+    valuationPrices :: ![(AnyNetwork, Price)],
     valuationSource :: !Text
   }
   deriving (Eq, Show)
@@ -184,13 +191,13 @@ walletsOf histories =
 -- those of the confirmed transactions, and those of the blocks the last
 -- syncs reached. The caller asks the computer for the zone at each
 -- ('ZoneAt').
-statementTimes :: [(Network, Maybe SyncedTo)] -> [PortfolioHistory] -> [UTCTime]
+statementTimes :: [(AnyNetwork, Maybe SyncedTo)] -> [PortfolioHistory] -> [UTCTime]
 statementTimes networks histories =
   nubOrd $
     [time | (_, Just synced) <- networks, Just time <- [syncedToTime synced]]
       <> [ time
          | history <- histories,
-           (_, transactions) <- historyPools history,
+           On _ (PoolHistory transactions) <- historyPools history,
            Just (_, Just time) <- confirmedIn . listedTxInfo <$> transactions
          ]
 
@@ -264,7 +271,7 @@ scopeStated scope = case scope of
 -- of a network reached a block dated on that day or before. The wallet
 -- then does not know what happened up to the end of the day, and the
 -- statement would leave it out without a word.
-refuseStale :: ZoneAt -> StatementDate -> Network -> Maybe SyncedTo -> Either String ()
+refuseStale :: (NetworkRecord net) => ZoneAt -> StatementDate -> net -> Maybe SyncedTo -> Either String ()
 refuseStale zoneAt date net synced =
   case (date, synced >>= syncedToTime) of
     (AtEndOf day _, Just time) ->
@@ -285,7 +292,7 @@ dayAt zoneAt time = localDay (utcToLocalTime (zoneAt time) time)
 -- | The block of a live confirmed transaction: its height, and the time
 -- of the block. Nothing for an unconfirmed transaction, for a dead one
 -- and for one in preparation.
-confirmedIn :: TxInfo -> Maybe (BlockHeight, Maybe UTCTime)
+confirmedIn :: TxInfo n -> Maybe (BlockHeight, Maybe UTCTime)
 confirmedIn info = case txInfoStatus info of
   OnChain status
     | not (chainDead status),
@@ -302,7 +309,7 @@ confirmedIn info = case txInfoStatus info of
 -- Every block up to that one counts, even one dated after the day: the
 -- dates of the blocks do not always follow their order, and a statement
 -- that left such a block out would show a state the chain never had.
-lastBlockCounted :: ZoneAt -> StatementDate -> [TxInfo] -> Maybe BlockHeight
+lastBlockCounted :: ZoneAt -> StatementDate -> [TxInfo n] -> Maybe BlockHeight
 lastBlockCounted zoneAt date transactions =
   case [height | (height, timeM) <- mapMaybe confirmedIn transactions, datedInTime timeM] of
     [] -> Nothing
@@ -318,7 +325,7 @@ lastBlockCounted zoneAt date transactions =
 -- once even when two portfolios see it, and what they add up to over
 -- the portfolios. A payment from one portfolio to another adds up to
 -- its fee.
-unconfirmedLeftOut :: [ListedTx] -> (Int, Integer)
+unconfirmedLeftOut :: [ListedTx n] -> (Int, Integer)
 unconfirmedLeftOut transactions = (length (nubOrd (fst <$> unconfirmed)), sum (snd <$> unconfirmed))
   where
     unconfirmed =
@@ -339,7 +346,7 @@ syncedBlock zoneAt to =
 -- statement names it. Its time is that of the transactions it holds,
 -- among those given. Its hash is known when it is the block the last
 -- sync reached, and is otherwise asked of the server ('withBlockHash').
-countedBlock :: ZoneAt -> Maybe SyncedTo -> [TxInfo] -> BlockHeight -> BlockNamed
+countedBlock :: ZoneAt -> Maybe SyncedTo -> [TxInfo n] -> BlockHeight -> BlockNamed
 countedBlock zoneAt synced transactions height =
   BlockNamed
     height
@@ -349,10 +356,10 @@ countedBlock zoneAt synced transactions height =
 -- | A block of a network with the hash given for its network and its
 -- height, among the hashes the server gave. A block whose hash is
 -- already known keeps it, and one no hash is given for stays without.
-withBlockHash :: [(Network, BlockHeight, BlockHash)] -> Network -> BlockNamed -> BlockNamed
+withBlockHash :: (NetworkRecord net) => [(AnyNetwork, BlockHeight, BlockHash)] -> net -> BlockNamed -> BlockNamed
 withBlockHash hashes net block = case blockNamedHash block of
   Just _ -> block
-  Nothing -> block {blockNamedHash = listToMaybe [hash | (hashNet, height, hash) <- hashes, hashNet == net, height == blockNamedHeight block]}
+  Nothing -> block {blockNamedHash = listToMaybe [hash | (hashNet, height, hash) <- hashes, hashNet.name == net.name, height == blockNamedHeight block]}
 
 {- Prices -}
 
@@ -361,7 +368,7 @@ withBlockHash hashes net block = case blockNamedHash block of
 -- names a network the statement does not cover, when a network has two
 -- prices, and when an asset the wallets hold has no price: the total
 -- value would leave that asset out and still look complete.
-checkPrices :: Valuation -> [Network] -> [Network] -> Either String ()
+checkPrices :: Valuation -> [AnyNetwork] -> [AnyNetwork] -> Either String ()
 checkPrices valuation covered held = do
   forM_ priced $ \net ->
     unless (net `elem` covered) . Left $
@@ -373,12 +380,12 @@ checkPrices valuation covered held = do
       "The wallets hold coins on " <> net.name <> ", which has no price: give one with --price " <> net.name <> "=PRICE, or the total value would leave them out"
   where
     priced = fst <$> valuationPrices valuation
-    listed :: [Network] -> String
+    listed :: [AnyNetwork] -> String
     listed networks = cs (Text.intercalate ", " [cs net.name | net <- networks])
 
 -- | The price of an asset, when the statement has prices and one for it
-priceOf :: Maybe Valuation -> Network -> Maybe Price
-priceOf valuation net = listToMaybe [price | Just prices <- [valuation], (priced, price) <- valuationPrices prices, priced == net]
+priceOf :: (NetworkRecord net) => Maybe Valuation -> net -> Maybe Price
+priceOf valuation net = listToMaybe [price | Just prices <- [valuation], (priced, price) <- valuationPrices prices, priced.name == net.name]
 
 {- The reference -}
 
@@ -416,7 +423,7 @@ valuationStated valuation =
 -- | The name of the asset of a network, as a reader outside of hw knows
 -- it. A test network has no name of its own, and is named after the
 -- word hw has for it.
-assetName :: Network -> Text
+assetName :: (NetworkRecord net) => net -> Text
 assetName net = case net.name of
   "btc" -> "Bitcoin"
   "bch" -> "Bitcoin Cash"
@@ -425,11 +432,11 @@ assetName net = case net.name of
 -- | The unit of the amounts of a network: its name in capitals, as in
 -- BTC and BCH. The journal for ledger names its commodities the same
 -- way.
-assetUnit :: Network -> Text
+assetUnit :: (NetworkRecord net) => net -> Text
 assetUnit net = Text.toUpper (cs net.name)
 
 -- | An asset with its unit, as in Bitcoin (BTC)
-assetTitle :: Network -> Text
+assetTitle :: (NetworkRecord net) => net -> Text
 assetTitle net = assetName net <> " (" <> assetUnit net <> ")"
 
 -- | A day written in full, as in 31 December 2025. The month is a word,
@@ -498,7 +505,7 @@ preparationFacts prepared reference =
 -- A statement narrowed down to one wallet or to one portfolio says
 -- "only" after its name, so that the fact alone tells that the holder
 -- has more.
-coverageFacts :: StatementScope -> WalletNaming -> [(Natural, Text, Int)] -> [Network] -> [Fact]
+coverageFacts :: StatementScope -> WalletNaming -> [(Natural, Text, Int)] -> [AnyNetwork] -> [Fact]
 coverageFacts scope naming wallets networks =
   [ Fact "Wallets" walletLines,
     Fact "Assets" [Text.intercalate ", " (assetTitle <$> networks)]
@@ -523,7 +530,7 @@ valuationFacts valuation =
 
 -- | The fact that says how far each network was synced: the block its
 -- last sync reached, with its date, or that it was never synced
-syncFacts :: [(Network, Maybe BlockNamed)] -> [Fact]
+syncFacts :: [(AnyNetwork, Maybe BlockNamed)] -> [Fact]
 syncFacts networks = [Fact "Blockchain data" (syncedLine <$> networks)]
   where
     syncedLine (net, synced) =
@@ -564,7 +571,7 @@ preparationNotes scope naming =
 -- | The sentence of a note that says what the unconfirmed transactions
 -- of a network would change, given how many a statement of now left out
 -- and what they add up to. Nothing when it left none out.
-leftOutSentence :: Network -> (Int, Integer) -> Maybe Text
+leftOutSentence :: (NetworkRecord net) => net -> (Int, Integer) -> Maybe Text
 leftOutSentence net leftOut = case leftOut of
   (0, _) -> Nothing
   (unconfirmed, amount) ->

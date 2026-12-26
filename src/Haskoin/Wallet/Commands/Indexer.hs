@@ -59,7 +59,7 @@ import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.IO as Text.IO
-import Haskoin (Network (..))
+import Haskoin (Network)
 import Haskoin.Indexer.Embedded
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Cli.Prompt (ScriptAnswer (..), Terminal (..), askYes, terminal)
@@ -77,6 +77,7 @@ import Haskoin.Wallet.Indexer.Files hiding (newSyncAdvice)
 import qualified Haskoin.Wallet.Indexer.Files as Files
 import Haskoin.Wallet.Indexer.Health (refusedAddresses, syncShown)
 import Haskoin.Wallet.Indexer.Systemd
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, NetworkRecord)
 import Haskoin.Wallet.Store (healthIn)
 import Haskoin.Wallet.Util (liftEitherIO)
 import System.Directory (doesDirectoryExist, doesFileExist, getFileSize, listDirectory, pathIsSymbolicLink)
@@ -99,10 +100,10 @@ import Prelude hiding (log)
 -- The accounts are read from the database in a transaction of their own,
 -- which ends before the question: a set-up may wait on its user, and
 -- download for minutes, while other commands of hw run.
-cmdStartIndexer :: Config -> Maybe Network -> Bool -> IO Response
+cmdStartIndexer :: Config -> Maybe AnyNetwork -> Bool -> IO Response
 cmdStartIndexer cfg netM yes =
   runResponse $ do
-    net <- indexerNetwork cfg netM
+    AnyNetwork net <- indexerNetwork cfg netM
     manager <- reachableManager net
     descriptors <- ExceptT (catchDatabaseFailure cfg (runDB cfg (networkDescriptors net)))
     when (null descriptors) $ throwError noWallets
@@ -124,12 +125,12 @@ cmdStartIndexer cfg netM yes =
         other -> throwError (unusableIndex cfg net other)
     added <- liftEitherIO (writeAccounts cfg net descriptors)
     runner <- startRunner net manager hw (not setUp && not (null added))
-    return (ResponseIndexer (IndexerStarted net setUp runner (hostOf cfg net)))
+    return (ResponseIndexer (IndexerStarted (AnyNetwork net) setUp runner (hostOf cfg net)))
 
 -- | The program of the node that a set-up runs, found or downloaded,
 -- after the question of the set-up: the room it needs, the node it runs,
 -- and how it runs, as a service when the systemd of the user is there
-prepareSetUp :: Config -> Network -> Bool -> Bool -> ExceptT String IO NodeProgram
+prepareSetUp :: Config -> Network n -> Bool -> Bool -> ExceptT String IO NodeProgram
 prepareSetUp cfg net yes manager = do
   let folders = indexerFolders cfg net
   -- Before the indexer looks for its node, which makes the folder of the
@@ -142,7 +143,7 @@ prepareSetUp cfg net yes manager = do
 
 -- | The node program of an index set up already: the one found, or else
 -- one downloaded after a question, which says that the index stays
-nodeOfIndex :: Config -> Network -> Bool -> ExceptT String IO NodeProgram
+nodeOfIndex :: Config -> Network n -> Bool -> ExceptT String IO NodeProgram
 nodeOfIndex cfg net yes = do
   let folders = indexerFolders cfg net
   liftIO (makeShared cfg)
@@ -160,21 +161,21 @@ nodeOfIndex cfg net yes = do
 
 -- | Download the node program of a network, with its progress on the
 -- terminal
-downloadedNode :: Folders -> Network -> ExceptT String IO NodeProgram
+downloadedNode :: Folders -> Network n -> ExceptT String IO NodeProgram
 downloadedNode folders net = do
   downloaded <- liftIO (downloadNode folders net =<< progressOn (nodeName net))
   withExceptT (failureSentence net) (ExceptT (return downloaded))
 
 -- | That no node program of a network is there to run
-noNodeSentence :: Folders -> Network -> String
+noNodeSentence :: (NetworkRecord net) => Folders -> net -> String
 noNodeSentence folders net = "No bitcoind of " <> net.name <> " is on the PATH or in " <> folders.programs <> "."
 
 -- | What hw does when no node program is there
-downloadSentence :: Folders -> Network -> String
+downloadSentence :: (NetworkRecord net) => Folders -> net -> String
 downloadSentence folders net = "hw downloads " <> nodeName net <> " from its publisher into " <> folders.programs <> ", and checks it."
 
 -- | What startindexer says before its question
-setUpNotice :: Config -> Network -> Maybe NodeProgram -> Bool -> [String]
+setUpNotice :: Config -> Network n -> Maybe NodeProgram -> Bool -> [String]
 setUpNotice cfg net found manager =
   [ "hw sets up an indexer of " <> net.name <> " in " <> folders.index <> ": an index of the accounts of your wallets, and a node of " <> nodeName net <> " that hw runs. No other server then sees your addresses.",
     chainSentence,
@@ -195,7 +196,7 @@ setUpNotice cfg net found manager =
       | otherwise = "The node downloads the whole chain of " <> net.name <> " first, which takes hours, or days on a slow computer or line. It needs " <> gigabytes room.node <> " on the drive, and the index " <> gigabytes room.index <> "."
 
 -- | The node of the network, for the user
-nodeName :: Network -> String
+nodeName :: (NetworkRecord net) => net -> String
 nodeName net
   | isJust net.cashAddrPrefix = "Bitcoin Cash Node"
   | otherwise = "Bitcoin Core"
@@ -216,7 +217,7 @@ progressOn program = do
 -- systemd of the user is there and the path of hw: its service, which is
 -- restarted when asked, so that it reads the accounts again; or the
 -- command line the user runs, on a computer without systemd of the user
-startRunner :: Network -> Bool -> FilePath -> Bool -> ExceptT String IO Runner
+startRunner :: (NetworkRecord net) => net -> Bool -> FilePath -> Bool -> ExceptT String IO Runner
 startRunner net manager hw restart =
   if not manager
     then return (ByHand (Text.pack <$> hw : runIndexerArguments net))
@@ -232,17 +233,17 @@ startRunner net manager hw restart =
 
 -- | Stop the service of the indexer of a network, which waits until its
 -- node stopped, and keep it from starting at the next login
-cmdStopIndexer :: Config -> Maybe Network -> IO Response
+cmdStopIndexer :: Config -> Maybe AnyNetwork -> IO Response
 cmdStopIndexer cfg netM =
   runResponse $ do
-    net <- indexerNetwork cfg netM
+    AnyNetwork net <- indexerNetwork cfg netM
     hasService net
     liftIO $ hPutStrLn stderr ("The indexer of " <> net.name <> " stops its node first, which can take minutes.")
     liftEitherIO (stopService net)
-    return (ResponseIndexer (IndexerStopped net))
+    return (ResponseIndexer (IndexerStopped (AnyNetwork net)))
 
 -- | Refuse a network whose indexer no service of systemd runs
-hasService :: Network -> ExceptT String IO ()
+hasService :: (NetworkRecord net) => net -> ExceptT String IO ()
 hasService net = do
   manager <- reachableManager net
   unless manager $
@@ -255,13 +256,13 @@ hasService net = do
 
 -- | The state of the indexer of a network, or of each network that has
 -- one, among those hw shows
-cmdIndexerStatus :: Config -> Maybe Network -> IO Response
+cmdIndexerStatus :: Config -> Maybe AnyNetwork -> IO Response
 cmdIndexerStatus cfg netM =
   runResponse $ do
     nets <- case netM of
       Just _ -> (: []) <$> indexerNetwork cfg netM
       Nothing -> liftIO (filterM hasIndexer (onShownNetworks cfg id indexerNetworks))
-    ResponseIndexer . IndexerStatuses <$> liftIO (mapM (statusOf cfg) nets)
+    ResponseIndexer . IndexerStatuses <$> liftIO (mapM (\(AnyNetwork net) -> statusOf cfg net) nets)
   where
     hasIndexer net = do
       folder <- doesDirectoryExist (indexerFolders cfg net).index
@@ -270,7 +271,7 @@ cmdIndexerStatus cfg netM =
 
 -- | What the indexer of a network is: its index, its service, what its
 -- health check says, and whether hw asks it
-statusOf :: Config -> Network -> IO IndexerStatus
+statusOf :: (HwNetwork n) => Config -> Network n -> IO IndexerStatus
 statusOf cfg net = do
   let folder = (indexerFolders cfg net).index
   shownIndex <-
@@ -291,7 +292,7 @@ statusOf cfg net = do
   report <- maybe (return (Left "no address")) (healthIn net) (indexerAddress net)
   return
     IndexerStatus
-      { network = net,
+      { network = AnyNetwork net,
         folder = folder,
         index = shownIndex,
         service = shownService,
@@ -312,10 +313,10 @@ statusOf cfg net = do
 -- The request stays in the index until a start begins the new first sync:
 -- a start that fails before, as one refused while another run holds the
 -- index, keeps it for the next.
-cmdResyncIndexer :: Config -> Maybe Network -> Bool -> IO Response
+cmdResyncIndexer :: Config -> Maybe AnyNetwork -> Bool -> IO Response
 cmdResyncIndexer cfg netM yes =
   runResponse $ do
-    net <- indexerNetwork cfg netM
+    AnyNetwork net <- indexerNetwork cfg netM
     manager <- reachableManager net
     let folders = indexerFolders cfg net
     liftIO (indexState folders.index) >>= \case
@@ -337,7 +338,7 @@ cmdResyncIndexer cfg netM yes =
         else do
           liftIO $ hPutStrLn stderr ("The indexer of " <> net.name <> " stops its node first, which can take minutes.")
           AsService <$ liftEitherIO (restartService True net)
-    return (ResponseIndexer (IndexerResync net runner))
+    return (ResponseIndexer (IndexerResync (AnyNetwork net) runner))
 
 {- deleteindexer -}
 
@@ -351,10 +352,10 @@ cmdResyncIndexer cfg netM yes =
 -- refuses the deletion. Its service, if any, stops first. The unit goes
 -- last, once the folders are gone: a deletion refused or stopped half
 -- way leaves the unit, and the command, run again, finishes it.
-cmdDeleteIndexer :: Config -> Maybe Network -> Bool -> IO Response
+cmdDeleteIndexer :: Config -> Maybe AnyNetwork -> Bool -> IO Response
 cmdDeleteIndexer cfg netM yes =
   runResponse $ do
-    net <- indexerNetwork cfg netM
+    AnyNetwork net <- indexerNetwork cfg netM
     let folders = indexerFolders cfg net
         folder = folders.index
     there <- liftIO (doesDirectoryExist folder)
@@ -386,7 +387,7 @@ cmdDeleteIndexer cfg netM yes =
       liftEitherIO (stopService net)
     withExceptT (deletionRefusal net) (ExceptT (deleteWalletIndex folders lineOnStderr))
     when unit $ liftEitherIO (removeUnit net)
-    return (ResponseIndexer (IndexerDeleted net folder bytes (networkServer cfg net == Just LocalIndexer)))
+    return (ResponseIndexer (IndexerDeleted (AnyNetwork net) folder bytes (networkServer cfg net == Just LocalIndexer)))
   where
     mayRun = \case
       ServiceIs word -> word /= "inactive"
@@ -394,7 +395,7 @@ cmdDeleteIndexer cfg netM yes =
 
 -- | Why the indexer of a network is not deleted: a run that the user
 -- started holds it, or what the library says
-deletionRefusal :: Network -> Failure -> String
+deletionRefusal :: Network n -> Failure -> String
 deletionRefusal net = \case
   FolderLocked _ _ HeldElsewhere ->
     "The indexer of " <> net.name <> " runs. Stop the hw runindexer --network " <> net.name <> " that you started, with Ctrl-C or kill, then delete it."
@@ -416,7 +417,7 @@ folderBytes folder = do
 
 -- | The network of a command of the indexer: the one --network names, or
 -- the default network, refused when the indexer does not run on it
-indexerNetwork :: (Monad m) => Config -> Maybe Network -> ExceptT String m Network
+indexerNetwork :: (Monad m) => Config -> Maybe AnyNetwork -> ExceptT String m AnyNetwork
 indexerNetwork cfg netM = do
   let net = commandNetwork cfg netM
   unless (runsIndexer net) $
@@ -427,7 +428,7 @@ indexerNetwork cfg netM = do
 -- refusal of a network whose unit is there while this shell does not
 -- reach that systemd, as a shell of sudo or su does not: a command that
 -- changes the service would then miss it, and go on by hand beside it.
-reachableManager :: Network -> ExceptT String IO Bool
+reachableManager :: (NetworkRecord net) => net -> ExceptT String IO Bool
 reachableManager net = do
   manager <- liftIO hasUserManager
   unit <- liftIO (doesFileExist =<< unitFile net)
@@ -443,7 +444,7 @@ lineOnStderr line = Text.IO.hPutStrLn stderr line >> hFlush stderr
 -- | The settings of the indexer of a network, given its node and where its
 -- lines go: its folders, its port, and the command that starts a new first
 -- sync, in its sentences
-indexerSettings :: Config -> Network -> FilePath -> (Text -> IO ()) -> Settings
+indexerSettings :: Config -> Network n -> FilePath -> (Text -> IO ()) -> Settings n
 indexerSettings cfg net program logLine =
   Settings
     { network = net,
@@ -456,7 +457,7 @@ indexerSettings cfg net program logLine =
 
 -- | A failure of the indexer in the words of hw where hw has words of its
 -- own, else in those of the indexer
-failureSentence :: Network -> Failure -> String
+failureSentence :: Network n -> Failure -> String
 failureSentence net = \case
   CannotServe host port True _ ->
     "Another program takes the port " <> show port <> " of " <> host <> ", which the indexer of " <> net.name <> " answers at. Stop it, then start the indexer again."
@@ -468,6 +469,11 @@ failureSentence net = \case
   -- the notice of the set-up names them
   TooLittleRoom short ->
     "The drive of " <> short.folder <> " has " <> gigabytes short.free <> " free, and the indexer of " <> net.name <> " needs " <> gigabytes short.needed <> " there" <> forWhat short.for <> ". Free some room on that drive."
+  -- The library says to keep a copy of the descriptors of the index and
+  -- to delete its folder. hw keeps the accounts itself, and has a command
+  -- for each step.
+  IndexDamaged _ ->
+    "The index of the indexer of " <> net.name <> " is damaged, or an earlier version of hw made it, and it must be built again. Delete it, then start the indexer again:\n  hw deleteindexer --network " <> net.name <> "\n  hw startindexer --network " <> net.name
   failure -> cs (describeFailure failure)
   where
     room = roomNeeded net
@@ -478,15 +484,15 @@ failureSentence net = \case
 
 -- | The refusal of an account that the indexer does not take, which
 -- means hw wrote a descriptor that the indexer does not read
-accountsRefusal :: Network -> Text -> String
+accountsRefusal :: (NetworkRecord net) => net -> Text -> String
 accountsRefusal net why = "The indexer of " <> net.name <> " refuses an account of the wallet: " <> cs why
 
 -- | The refusal of a network that has no indexer of hw
-noIndexer :: Network -> String
+noIndexer :: (NetworkRecord net) => net -> String
 noIndexer net = "hw has no indexer of " <> net.name <> ". To set one up:\n  hw startindexer --network " <> net.name
 
 -- | The refusal of a folder that holds an index hw cannot run
-unusableIndex :: Config -> Network -> IndexState -> String
+unusableIndex :: (NetworkRecord net) => Config -> net -> IndexState -> String
 unusableIndex cfg net = \case
   WholeIndex -> folder <> " holds a whole index of haskoin-indexer, which hw does not run. Move it away, and hw startindexer sets up the indexer of hw there."
   OtherFormat version -> "The index in " <> folder <> " is of the format version " <> cs version <> ", which this hw does not read. " <> anew

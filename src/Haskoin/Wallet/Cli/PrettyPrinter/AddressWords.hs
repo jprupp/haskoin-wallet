@@ -35,6 +35,7 @@ import Haskoin.Wallet.Cli.PrettyPrinter.Place (PathNaming (..), ofPortfolio, own
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Keys (PoolPath (..), poolPathText)
+import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.Tx.Addresses (HeldAddress (..))
 import Haskoin.Wallet.Util
 import Prettyprinter (Doc, align, annotate, fillSep, flatAlt, group, hcat, line, pretty, vcat)
@@ -94,8 +95,8 @@ heldPathWord :: PathNaming -> HeldAddress -> Doc Style
 heldPathWord paths held = styled OwnAddress (heldPathText paths held)
 
 -- | An address of the wallet in full, in its colour
-ownAddressWord :: Network -> Address -> Doc Style
-ownAddressWord net addr = styled OwnAddress (addrToString net addr)
+ownAddressWord :: (HwNetwork n) => Address n -> Doc Style
+ownAddressWord addr = styled OwnAddress (addrToString addr)
 
 -- | The label of an address of the wallet, quoted, in the colour of its
 -- address
@@ -135,8 +136,8 @@ ownAddressNoteBelow label change =
 -- stranger.
 
 -- | An address of the address book in full, underlined
-bookAddressWord :: Network -> Address -> Doc Style
-bookAddressWord net addr = styled BookAddress (addrToString net addr)
+bookAddressWord :: (HwNetwork n) => Address n -> Doc Style
+bookAddressWord addr = styled BookAddress (addrToString addr)
 
 -- | What marks an address of the address book that has no label, where
 -- the label would go
@@ -164,8 +165,8 @@ contactNoteBelow contact =
 -- | An address of the portfolio of the view in full, in its colour, then
 -- its type and its derivation path, if known, faint: the path adds to the
 -- address, which is what another wallet or a block explorer shows
-fullAddressWords :: PathNaming -> Network -> Address -> Maybe PoolPath -> Doc Style
-fullAddressWords paths net addr pathM = columns (ownAddressWord net addr : [trailingPathWord (ownPathText paths path) | Just path <- [pathM]])
+fullAddressWords :: (HwNetwork n) => PathNaming -> Address n -> Maybe PoolPath -> Doc Style
+fullAddressWords paths addr pathM = columns (ownAddressWord addr : [trailingPathWord (ownPathText paths path) | Just path <- [pathM]])
 
 -- | The path after an address in full, faint. It is the type and the
 -- derivation path, as in bip84\/0\/3, with the portfolio after them when

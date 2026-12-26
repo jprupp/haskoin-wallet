@@ -23,8 +23,8 @@ decisions of the maintainer.
   (`Cli/Command.hs`), which has no wildcard. `refusedNetwork` refuses a hidden
   network there before the command runs. `setconfig` and `verifymsg` answer
   `Nothing` on purpose.
-- An address typed that no wallet has: `readingNetworks` (`Commands/Contact.hs`)
-  gives the networks that read it. `notGeneratedOrKept`, `contactNetwork` and
+- An address typed that no wallet has: `readingNetworks` (`Keys.hs`) gives it
+  on each network that reads it. `notGeneratedOrKept`, `contactNetwork` and
   `signerAddress` branch on it.
 - `sync` and `recover` start from `shownNetworks cfg`: a hidden network is
   never asked about, and is not named.

@@ -5,70 +5,130 @@
 
 packages:
 - completed:
-    hackage: haskoin-core-4.0.0@sha256:75142a498fed06745d9d3a4a9cbf2cebc29b210901795dcf135e02797589ee63,11858
+    commit: 1407a58cd317c52bef25ad8ac4071c9b725a32ba
+    git: https://github.com/jprupp/haskoin-core
+    name: haskoin-core
     pantry-tree:
-      sha256: 046467406a714a9681d29c8f06a34ed3089e7bdbebb60b4dcb40ed6a452e92c3
-      size: 16303
+      sha256: 114470d4619e3a5efe03cd59186ce2505c7f387c16458897cdc99571d29c3cf6
+      size: 15845
+    version: 5.0.0
   original:
-    hackage: haskoin-core-4.0.0
+    commit: 1407a58cd317c52bef25ad8ac4071c9b725a32ba
+    git: https://github.com/jprupp/haskoin-core
 - completed:
-    hackage: secp256k1-haskell-3.2.0@sha256:aa1fc0c5e3b8c9a7c7f74df135d4c7e0e037fc1daea2f946d930b12523d981c4,3462
+    commit: 7f20a4dfb88d6914e86ab0db2337173319f23e10
+    git: https://github.com/jprupp/haskoin-client
+    name: haskoin-client
     pantry-tree:
-      sha256: 6e8bbf25f86c5ae6411c149da69c0a8270dcf6a2c8df7d74363059159d815f78
-      size: 2052
+      sha256: 89eb883bf6708f15c55218719a4261a7bcfa51decb6c6b83ba96e2f69277e492
+      size: 4425
+    version: 1.0.0
   original:
-    hackage: secp256k1-haskell-3.2.0
+    commit: 7f20a4dfb88d6914e86ab0db2337173319f23e10
+    git: https://github.com/jprupp/haskoin-client
 - completed:
-    commit: 1cf93a3d595fc4745f5e70c16c0d7a9bb1874d2a
-    git: https://github.com/jprupp/warpy.git
-    name: warpy
+    commit: fe45fa16a74f89222ec010f3986bed4ff486966f
+    git: https://github.com/jprupp/bytewise
+    name: bytewise
     pantry-tree:
-      sha256: e5247b7b6bf57663ffcdc7645f61850b1ab4bf39f5b7fd73b777c8e868d4b1cf
-      size: 3151
+      sha256: 73cb7bc173849413bb1210cb74380a3eb2569eed358d654e4e4d1db753eb7965
+      size: 1145
     version: 0.1.0
   original:
-    commit: 1cf93a3d595fc4745f5e70c16c0d7a9bb1874d2a
-    git: https://github.com/jprupp/warpy.git
+    commit: fe45fa16a74f89222ec010f3986bed4ff486966f
+    git: https://github.com/jprupp/bytewise
 - completed:
-    commit: 6df1a09d504100b494dd5883101de1b3dde5c526
+    commit: da9625037629036d5673f15426356dda23fb75a1
+    git: https://github.com/jprupp/murmur3
+    name: murmur3
+    pantry-tree:
+      sha256: 112e2d5b09271a69bd36e26ff0bc0f3c78505e6b3455f64774bd2cad0afd60a5
+      size: 793
+    version: 1.0.8
+  original:
+    commit: da9625037629036d5673f15426356dda23fb75a1
+    git: https://github.com/jprupp/murmur3
+- completed:
+    commit: d6d745585d3fd6656b06782eefde4122a318f812
+    git: https://github.com/jprupp/secp256k1-haskell
+    name: secp256k1-haskell
+    pantry-tree:
+      sha256: 8010e1dae9c52f59fe760f7f9676f173ec4ce122f6ed5c0e8f24f5fc242985c2
+      size: 2527
+    version: 3.3.0
+  original:
+    commit: d6d745585d3fd6656b06782eefde4122a318f812
+    git: https://github.com/jprupp/secp256k1-haskell
+- completed:
+    commit: 037a8d709e2d33552dbf2177eae59708a44bea0a
+    git: https://github.com/jprupp/warpy
+    name: warpy
+    pantry-tree:
+      sha256: e389460e33745d50b7a39c589473b7cecb9f737fa3b912955909a1e94798088c
+      size: 3452
+    version: 0.2.0
+  original:
+    commit: 037a8d709e2d33552dbf2177eae59708a44bea0a
+    git: https://github.com/jprupp/warpy
+- completed:
+    commit: 42e4418c5005a7387fbb5bc949c792c509d2b6f9
     git: https://github.com/tzwierzbicki/haskoin-indexer.git
     name: haskoin-indexer
     pantry-tree:
-      sha256: 014e6866ac7842d5cf4615daabc384b5f0a6ace51c1b843e60a678663edae267
-      size: 47790
+      sha256: 7203b45d97a9bcf4d2accd17eafdacdd7774d44638d008bc8af42119f1e3a7cd
+      size: 53027
     subdir: .
     version: 0.1.0
   original:
-    commit: 6df1a09d504100b494dd5883101de1b3dde5c526
+    commit: 42e4418c5005a7387fbb5bc949c792c509d2b6f9
     git: https://github.com/tzwierzbicki/haskoin-indexer.git
     subdir: .
 - completed:
-    commit: 6df1a09d504100b494dd5883101de1b3dde5c526
+    commit: 42e4418c5005a7387fbb5bc949c792c509d2b6f9
     git: https://github.com/tzwierzbicki/haskoin-indexer.git
     name: recv
     pantry-tree:
-      sha256: b8e8e8163f54ee861bcfb5e791826c9760a9fdf53dd4b11add623b66e3c88894
+      sha256: 9f7c35e87657cae04a535f7d359426d6946e3cc6bb584ff98f56ea63fb47ea71
       size: 561
     subdir: vendor/recv-0.1.3
     version: 0.1.3
   original:
-    commit: 6df1a09d504100b494dd5883101de1b3dde5c526
+    commit: 42e4418c5005a7387fbb5bc949c792c509d2b6f9
     git: https://github.com/tzwierzbicki/haskoin-indexer.git
     subdir: vendor/recv-0.1.3
 - completed:
-    hackage: warpy-server-0.1.0@sha256:127f70ac11870f25b2db9f9849df6b7063a051482f801506ad51329794d7bb19,4658
+    commit: 911c2ec46b78ab476edb63faae199c40c51a1e7e
+    git: https://github.com/jprupp/warpy-server
+    name: warpy-server
     pantry-tree:
-      sha256: 4a16f3330a1c4deaeeab71eb75f3f02cb80536b1154a34844fd8b654adfb310c
-      size: 1880
+      sha256: 7a06afcaa336163ac0ab1d8a9dd278e05bd530bdaeaacf4d624175cc0a360e0c
+      size: 2670
+    version: 0.2.0
   original:
-    hackage: warpy-server-0.1.0
+    commit: 911c2ec46b78ab476edb63faae199c40c51a1e7e
+    git: https://github.com/jprupp/warpy-server
 - completed:
-    hackage: testbed-0.3.1@sha256:e75af991ee39423924f6528d8747587fd47967b81ee21688264787bbfffe466a,3327
+    commit: 37cc638cb2e02a313602e752cb85a82297ef1ab3
+    git: https://github.com/jprupp/sediment
+    name: sediment
     pantry-tree:
-      sha256: b6c283b5f9d039a4417fb4f416d1a1b58f168db28104d6eb7230bdc27b8182a8
-      size: 1462
+      sha256: 5db2e72994b9b27105018d706c38eff14073021e182878705230f824e82563d4
+      size: 5528
+    version: 0.1.0
   original:
-    hackage: testbed-0.3.1
+    commit: 37cc638cb2e02a313602e752cb85a82297ef1ab3
+    git: https://github.com/jprupp/sediment
+- completed:
+    commit: 67adc8558df858ab9eab8407c3f114215247fe83
+    git: https://github.com/jprupp/testbed
+    name: testbed
+    pantry-tree:
+      sha256: c12086635e8c3cdbf283608c5f1057d97ad237e49640a74cdfdf71dcc1908a51
+      size: 1937
+    version: 0.3.1
+  original:
+    commit: 67adc8558df858ab9eab8407c3f114215247fe83
+    git: https://github.com/jprupp/testbed
 snapshots:
 - completed:
     sha256: cf86d5a01ea6dca9f1d2350e5cfa944ab23a94e0b84fd02e6368861b24c42172

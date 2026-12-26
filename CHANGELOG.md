@@ -47,8 +47,8 @@ commands and options have new names, so read
   public server is no longer a default. The setup proposes the indexer of
   `hw`, or the public server for the networks you choose. A network without a key is hidden, and `sync` and
   `recover` leave it alone.
-- **A server of your own must be Haskoin Store 3.** `hw` 0.10 works with no
-  older haskoin-store. Haskoin Store 3 reads the chain from a node of your
+- **A server of your own must be Haskoin Store 4.** `hw` 0.10 works with no
+  older haskoin-store. Haskoin Store 4 reads the chain from a node of your
   own, over its RPC, so a server that only connected to the peers of the
   network must be set up again.
 - **The test networks are hidden.** Show one before you use it: give it a
@@ -321,10 +321,10 @@ Using `hw`:
   one, so no server sees an address that you did not choose to ask it about.
   `sync` refuses a store of another network than the one it asks about. An
   address with a user and a password is refused: `hw` sends neither.
-- **`hw` needs Haskoin Store 3.** It supports no older server. It asks the
-  server through the client of Haskoin Store that haskoin-core holds, in
+- **`hw` needs Haskoin Store 4.** It supports no older server. It asks the
+  server through haskoin-client, the client library of Haskoin Store, in
   JSON, so `hw` 0.9 does not work with such a server. It reads the health
-  report of Haskoin Store 3 as a list of checks, and says in its own words
+  report of Haskoin Store 4 as a list of checks, and says in its own words
   what a server that is not healthy reports as wrong. It takes the answer of
   the store to a transaction it hands on: 202 when its node took it, and 400
   with the reason of the node when the node refused it. It follows no
@@ -375,7 +375,7 @@ Using `hw`:
 - **New mnemonics take their entropy from `/dev/random`** where the system has
   one. `hw` refuses entropy with a visible pattern.
 - **The tests on regtest chains run the programs of haskoin-store's Nix
-  flake.** Bitcoin Core, Bitcoin Cash Node, Valkey and Haskoin Store 3 run
+  flake.** Bitcoin Core, Bitcoin Cash Node, Valkey and Haskoin Store 4 run
   in a Podman pod, all from one pinned commit of haskoin-store. Nix runs in
   Podman, so the computer needs no Nix.
 - **On Bitcoin Cash, `hw` pays a CashAddr address only.** A legacy address is

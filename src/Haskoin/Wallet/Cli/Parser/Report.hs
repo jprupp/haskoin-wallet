@@ -17,12 +17,12 @@ import Data.Char (isDigit)
 import Data.List.Split (splitOn)
 import Data.String.Conversions (cs)
 import Data.Time (Day, fromGregorianValid)
-import Haskoin
 import Haskoin.Wallet.Cli.Command (Command (..), ReportKind (..), ReportOptions (..))
 import Haskoin.Wallet.Cli.Completion (tagNames, txidsToConfirm)
 import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Options (fileArgument, hashRefReader, portfolioOptionWith, readNetwork, tagOption, tagReader, untaggedOption, walletOptionWith)
 import Haskoin.Wallet.Database.Tag (TxTagFilter (..))
+import Haskoin.Wallet.Network (AnyNetwork)
 import Haskoin.Wallet.Report.Price (Price, readCurrency, readNetworkPrice)
 import Haskoin.Wallet.ShortId (HashRef (..))
 import Text.RawString.QQ (r)
@@ -305,7 +305,7 @@ reportPaymentOption =
 -- | The price of a coin of a network, with --price, given once for each
 -- network. hw asks no server for a price: the user gives the one their
 -- tax office asks for.
-reportPriceOption :: Args (Network, Price)
+reportPriceOption :: Args (AnyNetwork, Price)
 reportPriceOption =
   option (eitherReader (readNetworkPrice readNetwork . cs)) $
     long "price"

@@ -12,7 +12,8 @@ tests of all this. The memory `host-per-network` has the decisions.
   or `ServerAt`. The key shows or hides the network too
   (`claude-notes/hidden-networks.md`). `publicHost` is what the setup
   (`askChoices`) and the commented lines of `newConfigFile` propose.
-- `webStores` (`Store.hs`) gives a network without a server a store that
+- `webStores` (`Store.hs`) gives the `Stores` of a run: `storeOn stores net` is
+  the store of a network. A network without a server gets a store that
   fails every question with `noServer`, so a command on one network needs no
   check of its own. `servedNetworks` sorts networks into up, down and none.
 - The health question of `webStore` checks the network of the store, then
@@ -26,7 +27,7 @@ tests of all this. The memory `host-per-network` has the decisions.
   and a password (`holdsUser`), so no address breaks a message.
 - hw follows no redirect because it gives warpy no `recovery`; a test of
   `StoreSpec` fails if one is set.
-- Calls go through `Haskoin.Store.Api.Client` of haskoin-core, on warpy: one
+- Calls go through `Haskoin.Store.Api.Client` of haskoin-client, on warpy: one
   client per network and address (`Connections`). `callFailure` puts warpy's
   `Failure` in words; warpy passes the HTTP library's names, as
   "NoResponseDataReceived" (`unansweredReason`), with the values of the
@@ -40,16 +41,20 @@ tests of all this. The memory `host-per-network` has the decisions.
 - A list endpoint answers a `Stream` (warpy's `Warpy.Stream`): `webStore` reads
   it whole with `callList` (`storeStrict`), a single value with `call`.
 - A failing check is told from its data (`failingReasons`), in the store's
-  text only for a kind hw does not know. A check haskoin-core cannot read is
-  an `OtherDetail` with the name of its kind: no reader fails.
+  text only for a kind hw does not know. A check haskoin-client cannot read
+  is an `OtherDetail` with the name of its kind: no reader fails.
 - `mempoolLoading` refuses a mempool check that is not `primed`, `restoring`
   or `dirty`, and takes one that is only not `synced` (one refused
   transaction keeps it so until the next block).
+- Known and open (the maintainer has not ruled): on Store 4, `restoring` and
+  `rebuilding` are up to one second old, and hw asks the health once for a
+  command. A sync in the second after a reorganisation or a start of the store
+  can pass the check and read a mempool that is short.
 - The haskoin-core pin is the one of the haskoin-store commit of the
-  regtests (`storeCommit`, `RegtestPrograms.hs`; its `flake.lock` names it),
-  or a commit with the same library: move both together. A new store commit
-  may rename the flake packages of the nodes (`testProgram`) or stop at its
-  start: `regtest/README.md` › Change the commit of haskoin-store.
+  regtests (`storeCommit`, `RegtestPrograms.hs`; its `flake.lock` names it) and
+  of haskoin-indexer, or a commit with the same library: move them together,
+  with haskoin-client and bytewise (`stack.yaml` has the list). A new store
+  commit may rename the flake packages of the nodes (`cachedProgram`).
 - `max-age` of the blocks check is `Maybe Word64`: `Nothing` (`-1` in the
   JSON) is no limit, the default of a regtest store since haskoin-store
   cc09fef9. The regtest stores get `--block-timeout` only in the test of it.

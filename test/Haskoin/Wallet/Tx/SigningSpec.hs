@@ -1,25 +1,25 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE TypeApplications #-}
 
 module Haskoin.Wallet.Tx.SigningSpec where
 
 import Control.Monad (void, when)
 import Crypto.Hash (Digest, SHA256, digestFromByteString)
-import Data.Aeson ((.:), (.=))
-import qualified Data.Aeson as Json
-import Data.Aeson.Types (parseMaybe)
 import qualified Data.ByteString as BS
-import Data.Default (def)
+import Data.Bytewise.Json (parseMaybe, (.:), (.=))
+import qualified Data.Bytewise.Json as Json
 import Data.List (nub)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, isJust, mapMaybe)
+import Data.Maybe (fromJust, fromMaybe, isJust, mapMaybe)
 import Data.Text (Text)
-import Data.Word (Word64)
 import Haskoin
-import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), testIdentity)
+import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), defaultIdentityTests, testIdentity)
 import Haskoin.Wallet.Arbitrary (arbitraryTxSignData)
 import Haskoin.Wallet.Database.TxInfo (MyInputs (..), MyOutputs (..), TxInfo (..), TxSummary (..), TxType (..), txInfoHash)
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), keyAddress, legacyPath, pathStep)
+import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Signing
@@ -46,7 +46,7 @@ spec = do
   propertiesSpec
   fileSpec
   -- The signing data reads back as it was written
-  testIdentity def {jsonTests = [JsonBox (arbitraryTxSignData btc)]}
+  testIdentity defaultIdentityTests {jsonTests = [JsonBox (arbitraryTxSignData @'Btc)]}
 
 -- | Sign with the account key, like signtx does. Vectors with sweep keys
 -- belong in test/data/tx-sweep.
@@ -148,20 +148,20 @@ fileSpec = do
 -- first external address, spent to another wallet (0.5 BTC) and back to the
 -- wallet's first internal address (0.4 BTC), with a fee of 0.1 BTC. It is
 -- the hw/btc/outgoing vector of test/data/tx-signing.
-simpleTransaction :: TxSignData
+simpleTransaction :: TxSignData 'Btc
 simpleTransaction =
   TxSignData tx [simpleFunding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath (Deriv :/ idx 1 :/ idx 0)] Nothing Nothing [] noLabel
   where
     tx = spendingTx [(txHash simpleFunding, 0)] [(otherAddr 0, 50000000), (internalAddr 0, 40000000)]
 
 -- | The transaction funding the wallet's coin of 'simpleTransaction'
-simpleFunding :: Tx
+simpleFunding :: Tx 'Btc
 simpleFunding = fundingTx 1 [(externalAddr 0, 100000000)]
 
 -- | The payment of the bip84 account of the test wallet: its coin of
 -- 100000 at /0/0, spent to another wallet (60000) and to its change
 -- address /1/0 (30000), built at 10 satoshis per virtual byte
-segwitUnsigned :: TxSignData
+segwitUnsigned :: TxSignData 'Btc
 segwitUnsigned = TxSignData tx [segwitFunding] [segwitPath (Deriv :/ idx 0 :/ idx 0)] [segwitPath (Deriv :/ idx 1 :/ idx 0)] (Just 10) Nothing [] noLabel
   where
     segwitFunding = fundingTx 2 [(segwitExternalAddr 0, 100000)]
@@ -172,7 +172,7 @@ segwitUnsigned = TxSignData tx [segwitFunding] [segwitPath (Deriv :/ idx 0 :/ id
 -- at /0/0 of the bip84 account, spent to another wallet (40000) and to the
 -- first change address of the bip44 account (7050), built at 10 satoshis
 -- per virtual byte
-bothTypesUnsigned :: TxSignData
+bothTypesUnsigned :: TxSignData 'Btc
 bothTypesUnsigned =
   TxSignData tx [legacyFunding, segwitFunding] [legacyPath (Deriv :/ idx 0 :/ idx 0), segwitPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath (Deriv :/ idx 1 :/ idx 0)] (Just 10) Nothing [] noLabel
   where
@@ -183,24 +183,24 @@ bothTypesUnsigned =
 -- | The simple transaction signed with SIGHASH_ALL and ANYONECANPAY, as
 -- another signer could sign it: a valid signature that does not commit to
 -- the whole transaction
-signedWithAnyoneCanPay :: Either String TxSignData
+signedWithAnyoneCanPay :: Either String (TxSignData 'Btc)
 signedWithAnyoneCanPay = do
   script <- maybeToEither "The address has no script" $ addressToOutput (externalAddr 0)
   let unsigned = simpleTransaction
-      coin = SigInput script 100000000 Nothing (OutPoint (txHash simpleFunding) 0) (setAnyoneCanPay sigHashAll) Nothing
+      coin = SigInput script (Satoshi 100000000) Nothing (OutPoint (txHash simpleFunding) 0) (setAnyoneCanPay sigHashAll) Nothing
       key = (prvAt (Deriv :/ idx 0 :/ idx 0 :: SoftPath) testAccountKey).key
-  tx <- signTx btc unsigned.txSignDataTx [coin] [key]
+  tx <- signTx unsigned.txSignDataTx [coin] [key]
   return unsigned {txSignDataTx = tx}
 
 -- | A Taproot coin of another signer: 200000 satoshis at the first
 -- address of the BIP86 account of the test wallet, an account that hw
 -- does not hold
-taprootFunding :: Tx
+taprootFunding :: Tx 'Btc
 taprootFunding = fundingTx 3 [(taprootExternalAddr 0, 200000)]
 
 -- | That coin spent alone to another wallet (190000, 10000 of fee),
 -- signed by its owner by the key path with the sighash given
-taprootSpentWith :: SigHash -> TxSignData
+taprootSpentWith :: SigHash -> TxSignData 'Btc
 taprootSpentWith sighash =
   TxSignData (signedByTaprootKey taprootFunding.outputs 0 sighash tx) [taprootFunding] [] [] Nothing Nothing [] noLabel
   where
@@ -225,17 +225,17 @@ hiddenLeaf = fromMaybe (error "hiddenLeaf") (digestFromByteString (BS.replicate 
 -- was computed apart from hw and haskoin-core, in Python from BIP 341
 -- and BIP 350, by a script that first gave 'taprootExternalAddr' 0 for
 -- the same key without a tree.
-scriptTreeAddr :: Address
+scriptTreeAddr :: Address 'Btc
 scriptTreeAddr = testAddress "bc1p096nhqwljyyqja87hzkz6smk6fk37wafynh5stsve5yfuhhufcyqa5wfhg"
 
-scriptTreeFunding :: Tx
+scriptTreeFunding :: Tx 'Btc
 scriptTreeFunding = fundingTx 4 [(scriptTreeAddr, 200000)]
 
 -- | That coin spent alone to another wallet (190000, 10000 of fee) by
 -- 'keyLeaf', signed with the sighash given. The witness is the
 -- signature, the script, and the control block: a byte, the internal
 -- key and 'hiddenLeaf', 65 bytes that end with 0x82.
-scriptPathSpentWith :: SigHash -> Either String TxSignData
+scriptPathSpentWith :: SigHash -> Either String (TxSignData 'Btc)
 scriptPathSpentWith sighash = do
   outputKey <- taprootOutputKey (TaprootOutput taprootInternalPub (Just (MASTBranch (MASTLeaf tapscriptLeafVersion keyLeaf) (MASTCommitment hiddenLeaf))))
   digest <- taprootSigHash tx scriptTreeFunding.outputs 0 sighash Nothing (Just (leafHash tapscriptLeafVersion keyLeaf, 0xffffffff))
@@ -252,7 +252,7 @@ analysisSpec =
     it "carries the lock time of the transaction" $ do
       let tsd = simpleTransaction
           tx = tsd.txSignDataTx
-          locked = tsd {txSignDataTx = Tx tx.version tx.inputs tx.outputs tx.witness 814037}
+          locked = tsd {txSignDataTx = Tx tx.version tx.inputs tx.outputs tx.witness (LockTime 814037)}
       info <- expectRight $ parseTxSignData btc [(Bip44, testAccountPub)] locked
       info.txInfoSummary.summaryLockTime `shouldBe` 814037
       plain <- expectRight $ parseTxSignData btc [(Bip44, testAccountPub)] tsd
@@ -422,7 +422,7 @@ analysisSpec =
     it "carries the version of the transaction of a file and the sequence of each input, in their order" $ do
       let funding = fundingTx 1 [(externalAddr 0, 60000), (externalAddr 1, 50000)]
           spending inputSeq n = TxIn (OutPoint (txHash funding) n) "" inputSeq
-          tx = Tx 2 [spending 1000 0, spending 0xfffffffd 1] [TxOut 100000 (addressScript (otherAddr 0))] [] 0
+          tx = Tx 2 [spending (Sequence 1000) 0, spending (Sequence 0xfffffffd) 1] [TxOut (Satoshi 100000) (addressScript (otherAddr 0))] [] (LockTime 0)
           tsd = TxSignData tx [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0), legacyPath (Deriv :/ idx 0 :/ idx 1)] [] Nothing Nothing [] noLabel
       info <- expectRight $ parseTxSignData btc [(Bip44, accountPub)] tsd
       (info.txInfoSummary.summaryVersion, info.txInfoSummary.summarySequences) `shouldBe` (2, [1000, 0xfffffffd])
@@ -430,8 +430,8 @@ analysisSpec =
     it "refuses an output at an address the network cannot write, a SegWit one on Bitcoin Cash" $ do
       -- The same script is a payment to a SegWit address on Bitcoin, and
       -- one to nobody the review could name on Bitcoin Cash
-      let tx = spendingTx [(txHash simpleFunding, 0)] [(segwitAddr, 50000000), (internalAddr 0, 40000000)]
-          tsd = TxSignData tx [simpleFunding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath (Deriv :/ idx 1 :/ idx 0)] Nothing Nothing [] noLabel
+      let tx = retypedTx (spendingTx [(txHash simpleFunding, 0)] [(segwitAddr, 50000000), (internalAddr 0, 40000000)])
+          tsd = TxSignData tx [retypedTx simpleFunding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath (Deriv :/ idx 1 :/ idx 0)] Nothing Nothing [] noLabel
       parseTxSignData bch [(Bip44, accountPub)] tsd `shouldBe` Left "There are non-standard outputs in the transaction"
       info <- expectRight $ parseTxSignData btc [(Bip44, accountPub)] tsd
       info.txInfoSummary.summaryOtherOutputs `shouldBe` Map.fromList [(segwitAddr, 50000000)]
@@ -484,7 +484,8 @@ analysisSpec =
     unsigned = simpleTransaction
     accountPub = testAccountPub
     -- The address of the account at a path
-    addrAt path = keyAddress Bip44 (pubAt (path :: SoftPath) accountPub)
+    addrAt :: SoftPath -> Address 'Btc
+    addrAt path = fromJust (keyAddress Bip44 (pubAt path accountPub))
     -- The coin of 1 btc at /0/0, and coins at the given paths of the
     -- account worth 100000 each, paying 50000000 out and the rest, less a
     -- fee of 10000000, to the change at the path
@@ -603,10 +604,12 @@ signInputsSpec =
 
     it "signs with the sighash ALL on Bitcoin, and ALL with the FORKID flag on Bitcoin Cash" $ do
       onBitcoin <- expectRight $ signInputs btc [(Bip44, testAccountKey)] (mine Bip44 (externalAddr 0) "/0/0") unsigned coins
-      onCash <- expectRight $ signInputs bch [(Bip44, testAccountKey)] (mine Bip44 (externalAddr 0) "/0/0") unsigned coins
+      let simpleOnCash = simpleTransaction {txSignDataTx = retypedTx unsigned, txSignDataInputs = retypedTx <$> simpleTransaction.txSignDataInputs}
+      cashCoins <- expectRight $ spentCoins bch simpleOnCash
+      onCash <- expectRight $ signInputs bch [(Bip44, testAccountKey)] (mine Bip44 (keyHashOn (externalAddr 0)) "/0/0") simpleOnCash.txSignDataTx cashCoins
       sigHashOf btc onBitcoin `shouldBe` Right 0x01
       sigHashOf bch onCash `shouldBe` Right 0x41
-      verifySignedTx bch simpleTransaction {txSignDataTx = onCash} `shouldBe` Right ()
+      verifySignedTx bch simpleOnCash {txSignDataTx = onCash} `shouldBe` Right ()
 
     -- The signatures are deterministic, as RFC 6979 draws their nonces
     it "signs an input of the wallet that is signed already again, to the same signature" $ do
@@ -620,7 +623,7 @@ signInputsSpec =
           theirs = withInputScript 2 "a signature of the other wallet" $ spendingTx [(txHash threeCoinFunding, 0), (txHash threeCoinFunding, 1), (txHash threeCoinFunding, 2)] [(otherAddr 1, 130000)]
       threeCoins <- expectRight $ spentCoins btc (TxSignData theirs [threeCoinFunding] [] [] Nothing Nothing [] noLabel)
       signed <- expectRight $ signInputs btc [(Bip44, testAccountKey)] (mine Bip44 (externalAddr 0) "/0/0" <> mine Bip44 (internalAddr 3) "/1/3") theirs threeCoins
-      [verifyStdInput btc signed (spent threeCoins) i | i <- [0, 1]] `shouldBe` [True, True]
+      [verifyStdInput signed (spent threeCoins) i | i <- [0, 1]] `shouldBe` [True, True]
       signed.inputs !! 2 `shouldBe` theirs.inputs !! 2
 
     it "refuses an unsigned input that is not the wallet's, and says that the other signers sign first" $
@@ -646,7 +649,7 @@ signInputsSpec =
       bothCoins <- expectRight $ spentCoins btc unsignedBoth
       -- The other wallet signs its input alone, with haskoin-core's signer
       let theirKey = wrapSecKey True (prvAt (Deriv :/ idx 0 :/ idx 0 :: SoftPath) testSegwitAccountKey).key
-      theirsSigned <- expectRight $ signInput btc tx 1 (coinSigInput btc (bothCoins !! 1)) theirKey
+      theirsSigned <- expectRight $ signInput tx 1 (coinSigInput btc (bothCoins !! 1)) theirKey
       let tsd = unsignedBoth {txSignDataTx = theirsSigned, txSignDataInputPaths = [legacyPath (Deriv :/ idx 0 :/ idx 0)]}
       (signed, _) <- expectRight $ signWalletTx btc tsd [(Bip44, testAccountKey)]
       isSigned signed.txSignDataTx `shouldBe` True
@@ -678,13 +681,13 @@ signInputsSpec =
     -- hw signs a digest that leaves the tokens out, which a node refuses,
     -- and a transaction of hw has no output to carry them.
     it "refuses a transaction that spends a coin that holds tokens, and says what moves the coin" $ do
-      let spend = spendingTx [(txHash tokenFunding, 1)] [(otherAddr 0, 29000)]
+      let spend = spendingTx [(txHash tokenFunding, 1)] [(keyHashOn (otherAddr 0), 29000)]
       void (spentCoins bch (TxSignData spend [tokenFunding] [] [] Nothing Nothing [] noLabel))
         `shouldBe` Left "The transaction spends a coin that holds tokens (CashTokens). hw does not handle tokens and never spends such a coin: the tokens could be destroyed. Move the coin with a wallet that handles the tokens of Bitcoin Cash"
 
     -- Output 0 of the same transaction holds 50000 satoshis and no tokens
     it "reads the plain coin of a transaction whose other output holds tokens" $ do
-      let spend = spendingTx [(txHash tokenFunding, 0)] [(otherAddr 0, 49000)]
+      let spend = spendingTx [(txHash tokenFunding, 0)] [(keyHashOn (otherAddr 0), 49000)]
       (map (.value) <$> spentCoins bch (TxSignData spend [tokenFunding] [] [] Nothing Nothing [] noLabel)) `shouldBe` Right [50000]
 
     -- The coin at /2/7, where the account has no address: refused before
@@ -702,15 +705,15 @@ signInputsSpec =
     -- kind, as the summary lists it
     mine kind addr path = Map.singleton addr (MyInputs 0 (PoolPath kind path) "" [])
     -- The coins as haskoin-core's verifier takes them
-    spent :: [SpentCoin] -> [(ScriptOutput, Word64, Maybe TokenData, OutPoint)]
-    spent spentCoins' = [(c.script, c.value, Nothing, c.outpoint) | c <- spentCoins']
+    spent :: [SpentCoin 'Btc] -> [(ScriptOutput, Satoshi, Maybe TokenData, OutPoint)]
+    spent spentCoins' = [(c.script, Satoshi c.value, Nothing, c.outpoint) | c <- spentCoins']
     -- The transaction with the script of input i replaced, as another
     -- signer leaves the input it signed
-    withInputScript :: Int -> BS.ByteString -> Tx -> Tx
+    withInputScript :: Int -> BS.ByteString -> Tx 'Btc -> Tx 'Btc
     withInputScript i script tx =
       Tx tx.version [if j == i then TxIn input.outpoint script input.sequence else input | (j, input) <- zip [0 ..] tx.inputs] tx.outputs tx.witness tx.locktime
     -- The sighash of the signature in the script of the first input
-    sigHashOf :: Network -> Tx -> Either String SigHash
+    sigHashOf :: (HwNetwork n) => Network n -> Tx n -> Either String SigHash
     sigHashOf net tx = case unmarshal net (tx.inputs !! 0).script :: Either String ScriptInput of
       Right (RegularInput (SpendPKHash (TxSignature _ sh) _)) -> Right sh
       other -> Left (show other)
@@ -725,7 +728,7 @@ verificationSpec =
       verifySignedTx btc signed `shouldBe` Right ()
     it "rejects a transaction altered after signing" $ do
       signed <- signedTransaction
-      verifySignedTx btc (withLockTime 1 signed) `shouldBe` Left invalidInput0
+      verifySignedTx btc (withLockTime (LockTime 1) signed) `shouldBe` Left invalidInput0
     it "rejects a transaction without signatures" $ do
       signed <- signedTransaction
       verifySignedTx btc (withoutSignatures signed) `shouldBe` Left invalidInput0
@@ -788,7 +791,7 @@ verificationSpec =
 -- spent together to another wallet: 100190000, so 100000000 + 200000 -
 -- 100190000 = 10000 of fee. The other signer has signed its input, the
 -- second, with the sighash given. The wallet has not signed its own.
-sharedWithTaproot :: SigHash -> TxSignData
+sharedWithTaproot :: SigHash -> TxSignData 'Btc
 sharedWithTaproot sighash =
   TxSignData (signedByTaprootKey (simpleFunding.outputs <> taprootFunding.outputs) 1 sighash tx) [simpleFunding, taprootFunding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [] Nothing Nothing [] noLabel
   where
@@ -820,7 +823,7 @@ beforeSigningSpec =
     it "refuse the input of another signer whose signature is of another transaction, naming the input" $ do
       let signed = sharedWithTaproot sigHashDefault
           tx = signed.txSignDataTx
-          repaid = [TxOut 100180000 paid.script | paid <- tx.outputs]
+          repaid = [TxOut (Satoshi 100180000) paid.script | paid <- tx.outputs]
       checkBeforeSigning btc signed {txSignDataTx = Tx tx.version tx.inputs repaid tx.witness tx.locktime}
         `shouldBe` Left "Invalid signature for input 1 (bc1p8zl0j9e73592k9n6ftz4keyq24dq8djqd3rkcrepu2fw6zeryyjs8zz3ev)"
 
@@ -867,7 +870,7 @@ data Expected = Expected
 -- one to four outputs of random amounts, each paid to another wallet or
 -- back to the portfolio. The outputs never reach the coins, so the fee is
 -- always positive.
-walletTransaction :: Gen (TxSignData, Expected)
+walletTransaction :: Gen (TxSignData 'Btc, Expected)
 walletTransaction = do
   coinCount <- choose (1, 6)
   coins <- vectorOf coinCount $ (,) <$> elements walletAddresses <*> amount 100000 100000000

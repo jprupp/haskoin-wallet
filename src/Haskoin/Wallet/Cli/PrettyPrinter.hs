@@ -125,6 +125,7 @@ import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag (TagWidths (..))
 import Haskoin.Wallet.Keys.MessageSigning (signedMessageText)
+import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.ShortId (shortHashText)
 import Haskoin.Wallet.Util (visibleLines)
 import Prettyprinter (indent, vcat)
@@ -149,14 +150,14 @@ responsePrinter :: UnitChoice -> View -> WalletNaming -> AddressCode -> TxShown 
 responsePrinter choice view naming code shown listed layout answer =
   case answer of
     -- A transaction just signed, shown in full before the secret was asked
-    ResponseTx _ info _ | SignedTx fileM <- shown -> renderIO $ signedDoc fileM info
-    ResponseOutsideTx _ info | SignedTx fileM <- shown -> renderIO $ signedDoc fileM info
+    ResponseTx (On _ (Placed _ info)) _ | SignedTx fileM <- shown -> renderIO $ signedDoc fileM info
+    ResponseOutsideTx (On _ info) | SignedTx fileM <- shown -> renderIO $ signedDoc fileM info
     -- A transaction just sent, shown in full before too: by send,
     -- sendall or sweep before the secret, by broadcast before its question
-    ResponseSentPending _ info after _ | SentTx <- shown -> renderIO $ withSyncAfter after (sentDoc info)
+    ResponseSentPending (On _ (Placed _ info)) after _ | SentTx <- shown -> renderIO $ withSyncAfter after (sentDoc info)
     -- The transaction broadcast --yes sent, as the wallet held it
-    ResponseSentPending place info after activeM -> do
-      shownTx <- txAnswerDoc naming (placeNetwork place) (Just (SeenFrom (placePortfolio place) activeM)) choice info
+    ResponseSentPending (On net (Placed portfolio info)) after activeM -> do
+      shownTx <- txAnswerDoc naming net (Just (SeenFrom portfolio activeM)) choice info
       renderIO $ withSyncAfter after shownTx
     -- The listings, which the screen reads in chunks ('sectionsPrinter')
     ResponsePortfolios {} -> listing
@@ -231,16 +232,16 @@ responsePrinter choice view naming code shown listed layout answer =
     ResponseContact net contact -> renderIO =<< contactAnswerDoc net contact
     ResponseContactDeleted _ contact -> renderIO (contactDeletedDoc contact)
     ResponseDerivedAddr ref path addr -> renderIO $ derivedAddrDoc naming ref path addr
-    ResponseCoin ref coin activeM -> renderIO =<< coinAnswerDoc naming choice activeM ref coin
-    ResponseTx place txInfo activeM ->
-      renderIO =<< txAnswerDoc naming (placeNetwork place) (Just (SeenFrom (placePortfolio place) activeM)) choice txInfo
+    ResponseCoin kind (On net (Placed portfolio coin)) activeM ->
+      renderIO =<< coinAnswerDoc naming choice activeM (AccountRef (Place portfolio (AnyNetwork net)) kind) coin
+    ResponseTx (On net (Placed portfolio txInfo)) activeM ->
+      renderIO =<< txAnswerDoc naming net (Just (SeenFrom portfolio activeM)) choice txInfo
     ResponseLabelledTxs edit held activeM -> renderIO =<< editedTxDoc naming choice edit activeM held
     -- Each portfolio's view of the transaction, a blank line between them
     ResponseHeldTxs held activeM -> renderIO =<< heldTxsDoc naming choice activeM held
-    ResponsePrepared place txInfo left activeM -> renderIO =<< preparedDoc naming choice listed place txInfo left activeM
-    ResponseSweep placeM net txInfo empty unswept activeM ->
-      renderIO =<< sweepDoc naming choice (flip SeenFrom activeM . placePortfolio <$> placeM) net txInfo empty unswept
-    ResponseOutsideTx net txInfo -> renderIO =<< txAnswerDoc naming net Nothing choice txInfo
+    ResponsePrepared (On net prepared) activeM -> renderIO =<< preparedDoc naming choice listed net prepared activeM
+    ResponseSweep (On net swept) activeM -> renderIO =<< sweepDoc naming choice net swept activeM
+    ResponseOutsideTx (On net txInfo) -> renderIO =<< txAnswerDoc naming net Nothing choice txInfo
     ResponseSentTx net h after ->
       renderIO . withSyncAfter after $
         vcat

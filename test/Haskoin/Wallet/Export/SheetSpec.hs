@@ -12,16 +12,17 @@ import qualified Data.Map.Strict as Map
 import Data.Time (LocalTime (..), TimeOfDay (..), TimeZone (..), UTCTime (..), fromGregorian)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.Cli.Response (AccountCounts (..), Group (..), Response (..))
+import Haskoin.Wallet.Cli.Response (AccountCounts (..), Group (..), GroupOf (..), Response (..))
 import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database (DBAddress (..))
 import Haskoin.Wallet.Database.Account (CoinTotals (..), NetworkView (..), PortfolioView (..))
 import Haskoin.Wallet.Database.Address (AddressFunds (..), CoinBalance (..))
 import Haskoin.Wallet.Database.Coin (CoinLock (..), JsonCoin (..))
-import Haskoin.Wallet.Database.Portfolio (Place (..), PortfolioRef (..))
+import Haskoin.Wallet.Database.Portfolio (Place (..), Placed (..), PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Export.Sheet (Cell (..), PortfolioSheets (..), Sheet (..), TxSheets (..), listingSheet, sheetTimes, stacked, txAddressSheet, walletSheets)
 import Haskoin.Wallet.Keys (AccountKind (..), legacyPath)
+import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.Tags (ShownTag (..), TagColor (..), plainTag)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.Size (PaidRate (..))
@@ -92,7 +93,7 @@ spec = do
 timeColumnsSpec :: Spec
 timeColumnsSpec =
   describe "A time of a sheet" $ do
-    let timesOf zoneAt coins = cellsUnder ["Time (UTC)", "Time (local)", "Time (offset)"] <$> listingSheet zoneAt (ResponseCoins [mainGroup coins])
+    let timesOf zoneAt coins = cellsUnder ["Time (UTC)", "Time (local)", "Time (offset)"] <$> listingSheet zoneAt (ResponseCoins [onBtc (mainGroup coins)])
 
     -- 22:13:20 UTC + 1 hour = 23:13:20
     it "comes in UTC, then as the clock of the computer read it, then with how far that clock was from UTC" $
@@ -121,7 +122,7 @@ timeColumnsSpec =
         `shouldBe` Just [[EmptyCell, EmptyCell, EmptyCell]]
 
     it "is found among the times of the sheet once, by its cell in UTC" $
-      sheetTimes <$> cetSheet (ResponseCoins [mainGroup [spendableCoinRow]]) `shouldBe` Just [seenTime]
+      sheetTimes <$> cetSheet (ResponseCoins [onBtc (mainGroup [spendableCoinRow])]) `shouldBe` Just [seenTime]
 
 portfolioSheetSpec :: Spec
 portfolioSheetSpec =
@@ -140,7 +141,7 @@ portfolioSheetSpec =
 
     -- The accounts of portfolio 0 on btc are m/44'/0'/0' and m/84'/0'/0'
     it "names the types of the accounts of the portfolio on the network, and the path of each" $ do
-      let withAccounts = mainPortfolioView {viewNetworks = [NetworkView btc True 5000000 100000 5100000 4900000 3 17 [legacyKeys, segwitKeys]]}
+      let withAccounts = mainPortfolioView {viewNetworks = [NetworkView (AnyNetwork btc) True 5000000 100000 5100000 4900000 3 17 [legacyKeys, segwitKeys]]}
       (cellsUnder ["Type", "Account paths"] <$> cetSheet (ResponsePortfolios [withAccounts]))
         `shouldBe` Just [[TextCell "bip44, bip84", TextCell "/44'/0'/0', /84'/0'/0'"]]
 
@@ -154,7 +155,7 @@ portfolioSheetSpec =
 
     -- A whole portfolio has an account on eight networks
     it "gives a portfolio a row for each network it has an account on, in the order of its networks" $ do
-      let onBch = NetworkView bch True 0 0 0 0 0 0 []
+      let onBch = NetworkView (AnyNetwork bch) True 0 0 0 0 0 0 []
           both = mainPortfolioView {viewNetworks = viewNetworks mainPortfolioView <> [onBch]}
       (cellsUnder ["Wallet", "Portfolio", "Network", "Spendable (sats)", "Coins"] <$> cetSheet (ResponsePortfolios [both]))
         `shouldBe` Just
@@ -165,7 +166,7 @@ portfolioSheetSpec =
     -- A zero would be added up as what the portfolio holds, and hw
     -- asked no server. The portfolio has 2 addresses there.
     it "leaves the amounts and the coins of a network empty where the portfolio never synced, and still counts its addresses" $ do
-      let notSynced = mainPortfolioView {viewNetworks = [NetworkView btcTest4 False 0 0 0 0 0 2 []]}
+      let notSynced = mainPortfolioView {viewNetworks = [NetworkView (AnyNetwork btcTest4) False 0 0 0 0 0 2 []]}
       (cellsUnder ["Network", "Total (sats)", "Spendable (sats)", "Confirmed (sats)", "Unconfirmed (sats)", "Coins", "Addresses"] <$> cetSheet (ResponsePortfolios [notSynced]))
         `shouldBe` Just [[TextCell "btctest4", EmptyCell, EmptyCell, EmptyCell, EmptyCell, EmptyCell, CountCell 2]]
 
@@ -228,7 +229,7 @@ addressSheetSpec =
 
     it "gives the addresses of each network after those of the network before, each with its network" $ do
       let bchRow = unusedAddressRow {dBAddressIndex = 0, dBAddressAddress = "bitcoincash:qzvzk6v4gdxt705vcmt3nxwwl7j3pfzercknlz3k4u"}
-          groups = [mainGroup [(paidAddressRow, Holds (CoinTotals 50000 50000), [])], Group (Place mainPortfolioRef bch) [AccountCounts Bip44 1 0] True [(bchRow, Holds (CoinTotals 0 0), [])]]
+          groups = [mainGroup [(paidAddressRow, Holds (CoinTotals 50000 50000), [])], Group (Place mainPortfolioRef (AnyNetwork bch)) [AccountCounts Bip44 1 0] True [(bchRow, Holds (CoinTotals 0 0), [])]]
       (cellsUnder ["Network", "Type", "Address", "Path"] <$> cetSheet (ResponseAddresses groups))
         `shouldBe` Just
           [ [TextCell "btc", TextCell "bip44", TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0"],
@@ -236,7 +237,7 @@ addressSheetSpec =
           ]
 
     it "names the wallet and the portfolio of the addresses of another portfolio" $
-      (cellsUnder ["Wallet", "Portfolio", "Network"] <$> cetSheet (ResponseAddresses [Group (Place (PortfolioRef 2 1) btc) [AccountCounts Bip44 1 0] True [(paidAddressRow, Holds (CoinTotals 50000 50000), [])]]))
+      (cellsUnder ["Wallet", "Portfolio", "Network"] <$> cetSheet (ResponseAddresses [Group (Place (PortfolioRef 2 1) (AnyNetwork btc)) [AccountCounts Bip44 1 0] True [(paidAddressRow, Holds (CoinTotals 50000 50000), [])]]))
         `shouldBe` Just [[TextCell "wallet2", TextCell "portfolio1", TextCell "btc"]]
 
 balanceSheetSpec :: Spec
@@ -274,7 +275,7 @@ balanceSheetSpec =
 coinSheetSpec :: Spec
 coinSheetSpec =
   describe "The sheet of coins" $ do
-    let under headings coin = cellsUnder headings <$> cetSheet (ResponseCoins [mainGroup [coin]])
+    let under headings coin = cellsUnder headings <$> cetSheet (ResponseCoins [onBtc (mainGroup [coin])])
 
     it "names its columns: the account of the coin, the coin and its transaction, each in full and by its short id, its time, value and state, the pending transaction that locks it, then its address, its tags and both labels" $
       sheetHeadings <$> cetSheet (ResponseCoins [])
@@ -283,7 +284,7 @@ coinSheetSpec =
     -- spendableCoinRow is output 0 of transaction 1, whose txid starts
     -- with 00000000
     it "gives a coin a row: its account, the coin and its transaction in full and by their short ids, the index of its output, the time of its transaction, its value in satoshis, its state, its confirmations and block, then its address, path and chain" $
-      sheetRows <$> cetSheet (ResponseCoins [mainGroup [spendableCoinRow]])
+      sheetRows <$> cetSheet (ResponseCoins [onBtc (mainGroup [spendableCoinRow])])
         `shouldBe` Just [[TextCell "wallet0", TextCell "portfolio0", TextCell "btc", TextCell "bip44", TextCell "0000000000000000000000000000000000000000000000000000000000000001:0", TextCell "00000000:0", TextCell "0000000000000000000000000000000000000000000000000000000000000001", TextCell "00000000", CountCell 0] <> seenTimeCells <> [SatoshiCell 50000, TextCell "spendable", EmptyCell, CountCell 3, CountCell 800000, TextCell "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", TextCell "bip44/0/0", TextCell "receiving", EmptyCell, EmptyCell, EmptyCell]]
 
     it "gives the short id of a coin as the short id of its txid, a colon and its index, and the txid and the index each in a column" $
@@ -333,7 +334,7 @@ coinSheetSpec =
 txSheetSpec :: Spec
 txSheetSpec =
   describe "The sheet of txs" $ do
-    let sheetOfTxs txs = cetSheet (ResponseTxs [mainGroup txs])
+    let sheetOfTxs txs = cetSheet (ResponseTxs [onBtc (mainGroup txs)])
         under headings info = cellsUnder headings <$> sheetOfTxs [ListedTx info (Just 9000)]
         spent = txOnChain spendSummary 2 (Store.BlockRef 800001 1) 2 False ""
         -- The landlord, tagged rent in the address book
@@ -599,15 +600,15 @@ txSheetSpec =
         `shouldBe` Just [[CountCell 800000]]
 
     it "gives the transactions of each network after those of the network before, each with its network" $ do
-      let onBch = Group (Place mainPortfolioRef bch) [AccountCounts Bip44 1 0] True [ListedTx (txOnChain paymentSummary 3 (Store.BlockRef 900000 1) 1 False "") (Just 50000)]
-      (cellsUnder ["Wallet", "Portfolio", "Network"] <$> cetSheet (ResponseTxs [mainGroup [ListedTx (txOnChain paymentSummary 1 (Store.BlockRef 800000 1) 3 False "") (Just 50000)], onBch]))
+      let onBch = Group (Place mainPortfolioRef (AnyNetwork bch)) [AccountCounts Bip44 1 0] True [ListedTx (txOnChain (summaryOn paymentSummary) 3 (Store.BlockRef 900000 1) 1 False "") (Just 50000)]
+      (cellsUnder ["Wallet", "Portfolio", "Network"] <$> cetSheet (ResponseTxs [onBtc (mainGroup [ListedTx (txOnChain paymentSummary 1 (Store.BlockRef 800000 1) 3 False "") (Just 50000)]), On bch (GroupOf onBch)]))
         `shouldBe` Just [[TextCell "wallet0", TextCell "portfolio0", TextCell "btc"], [TextCell "wallet0", TextCell "portfolio0", TextCell "bch"]]
 
 pendingSheetSpec :: Spec
 pendingSheetSpec =
   describe "The sheet of pending transactions" $ do
     let prepared signedM online conflicted = TxInfo spendSummary (Pending (PendingStatus a1075db5First signedM online conflicted (Just seenTime) [])) "" Map.empty Map.empty noTxTags Map.empty [] []
-        sheetOfPending infos = cetSheet (ResponsePendingTxs Nothing [(mainPlace, info) | info <- infos])
+        sheetOfPending infos = cetSheet (ResponsePendingTxs Nothing [atMainPlace info | info <- infos])
         under headings infos = cellsUnder headings <$> sheetOfPending infos
 
     it "names its columns: those of txs in the same order, with both hashes first, without what the chain alone tells, and when the wallet started holding it last" $
@@ -699,14 +700,14 @@ pendingSheetSpec =
         `shouldBe` Just [[SatoshiCell 1000, SatoshiCell 300]]
 
     it "names the wallet and the portfolio of a transaction of another portfolio" $
-      (cellsUnder ["Wallet", "Portfolio", "Network"] <$> cetSheet (ResponsePendingTxs Nothing [(Place (PortfolioRef 2 1) bch, prepared Nothing False False)]))
+      (cellsUnder ["Wallet", "Portfolio", "Network"] <$> cetSheet (ResponsePendingTxs Nothing [On bch (Placed (PortfolioRef 2 1) (infoOn (prepared Nothing False False)))]))
         `shouldBe` Just [[TextCell "wallet2", TextCell "portfolio1", TextCell "bch"]]
 
 -- | The sheet of the addresses of the transactions of txs
 txAddressSheetSpec :: Spec
 txAddressSheetSpec =
   describe "The sheet of the addresses of transactions" $ do
-    let sheetOfAddresses infos = txAddressSheet (const cet) (ResponseTxs [mainGroup [ListedTx info (Just 9000) | info <- infos]])
+    let sheetOfAddresses infos = txAddressSheet (const cet) (ResponseTxs [onBtc (mainGroup [ListedTx info (Just 9000) | info <- infos])])
         under headings infos = cellsUnder headings <$> sheetOfAddresses infos
         spent = txOnChain spendSummary 2 (Store.BlockRef 800001 1) 2 False ""
         -- The landlord, tagged rent in the address book
@@ -976,7 +977,7 @@ pendingAddressSheetSpec =
     -- The coin of 50000 at /0/0 pays 40000 to
     -- 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU and 9000 of change to /1/0
     it "gives a transaction not signed a row for each of its addresses, named by its nosigHash, with no txid" $
-      sheetRows <$> txAddressSheet (const cet) (ResponsePendingTxs Nothing [(mainPlace, prepared)])
+      sheetRows <$> txAddressSheet (const cet) (ResponsePendingTxs Nothing [atMainPlace prepared])
         `shouldBe` Just
           [ [TextCell "wallet0", TextCell "portfolio0", TextCell "btc", TextCell "bip44"]
               <> [TextCell "a1075db5c0ffee00000000000000000000000000000000000000000000000001", TextCell "a1075db5", EmptyCell, EmptyCell]
@@ -1021,15 +1022,15 @@ contactSheetSpec =
         `shouldBe` Just ["Network", "Address", "Address in fours", "Contact label", "Contact tags", "Created (UTC)", "Created (local)", "Created (offset)"]
 
     it "gives a contact a row: its network, its address in one piece and in fours, its label, its tags in one cell, and when it was added" $
-      sheetRows <$> cetSheet (ResponseContacts [(btc, [(alice, Nothing)])])
+      sheetRows <$> cetSheet (ResponseContacts [(AnyNetwork btc, [(alice, Nothing)])])
         `shouldBe` Just [[TextCell "btc", TextCell "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", TextCell "bc1q w508 d6qe jxtd g4y5 r3za rvar y0c5 xw7k v8f3 t4", TextCell "Alice", TextCell "cold kyc"] <> seenTimeCells]
 
     it "leaves the label and the tags of a contact without them empty" $
-      (cellsUnder ["Network", "Contact label", "Contact tags"] <$> cetSheet (ResponseContacts [(bch, [(unnamed, Nothing)])]))
+      (cellsUnder ["Network", "Contact label", "Contact tags"] <$> cetSheet (ResponseContacts [(AnyNetwork bch, [(unnamed, Nothing)])]))
         `shouldBe` Just [[TextCell "bch", EmptyCell, EmptyCell]]
 
     it "gives the contacts of each network one network after the other" $
-      (cellsUnder ["Network", "Address"] <$> cetSheet (ResponseContacts [(btc, [(alice, Nothing)]), (bch, [(unnamed, Nothing)])]))
+      (cellsUnder ["Network", "Address"] <$> cetSheet (ResponseContacts [(AnyNetwork btc, [(alice, Nothing)]), (AnyNetwork bch, [(unnamed, Nothing)])]))
         `shouldBe` Just
           [ [TextCell "btc", TextCell "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"],
             [TextCell "bch", TextCell "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a"]

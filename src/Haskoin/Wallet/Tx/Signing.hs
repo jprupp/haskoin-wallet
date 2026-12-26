@@ -3,6 +3,7 @@
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE NoFieldSelectors #-}
 
 -- | Analysis and signing of wallet transactions.
@@ -101,6 +102,7 @@ import Haskoin.Wallet.Database.TxInfo
     txType,
   )
 import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), isChainPath, keyAddress, kindCoinName, kindName, poolPathText, spendsScript)
+import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Size (accountOutputKind, accountOutputSize, inputKind, inputVirtualSize, outputDustLimit, scriptOutputKind, signedTxSize, txSize)
 import Haskoin.Wallet.Util (addrToString, safeSubtract)
@@ -115,7 +117,7 @@ import Numeric.Natural (Natural)
 -- network cannot write. How far its output paths lie is not looked at
 -- here: a reader finds the portfolio of a file by whether its summary
 -- reads, and then checks them ('checkOutputReach').
-parseTxSignData :: Network -> [(AccountKind, XPubKey)] -> TxSignData -> Either String TxInfo
+parseTxSignData :: (HwNetwork n) => Network n -> [(AccountKind, XPubKey)] -> TxSignData n -> Either String (TxInfo n)
 parseTxSignData net accounts tsd = do
   coins <- spentCoins net tsd
   summary <- summarize net accounts tsd coins
@@ -130,7 +132,7 @@ parseTxSignData net accounts tsd = do
 -- 'parseTxSignData' gives it, with every input and output another
 -- wallet's. The paths it may have are those of an account the wallet does
 -- not have.
-parseOutsideTxSignData :: Network -> TxSignData -> Either String TxInfo
+parseOutsideTxSignData :: (HwNetwork n) => Network n -> TxSignData n -> Either String (TxInfo n)
 parseOutsideTxSignData net = parseTxSignData net []
 
 {- Files -}
@@ -138,7 +140,7 @@ parseOutsideTxSignData net = parseTxSignData net []
 -- | The transaction of a file as the pool sees it, with its labels as
 -- the file carries them, not as this wallet has them: an offline computer
 -- has none of its own
-parseTxFile :: Network -> [(AccountKind, XPubKey)] -> TxFile -> Either String TxInfo
+parseTxFile :: (HwNetwork n) => Network n -> [(AccountKind, XPubKey)] -> TxFile n -> Either String (TxInfo n)
 parseTxFile net accounts file =
   labelsFromFile file <$> parseTxSignData net accounts (txFileData file)
 
@@ -147,7 +149,7 @@ parseTxFile net accounts file =
 -- An address or a coin the file does not label has none. A label at a
 -- path, or of a transaction, that the transaction does not touch is left
 -- aside.
-labelsFromFile :: TxFile -> TxInfo -> TxInfo
+labelsFromFile :: TxFile n -> TxInfo n -> TxInfo n
 labelsFromFile file info =
   (relabelPaths labelOf info)
     { txInfoInputLabels = Map.restrictKeys (txFileInputLabels file) (Set.fromList (spentTxids (txInfoSummary info)))
@@ -158,7 +160,7 @@ labelsFromFile file info =
 -- | The file of a transaction of the portfolio, with its labels as the
 -- summary has them: those of its addresses that have one, by their paths,
 -- and those the coins it spends show
-labelledTxFile :: Network -> TxInfo -> TxSignData -> TxFile
+labelledTxFile :: Network n -> TxInfo n -> TxSignData n -> TxFile n
 labelledTxFile net info tsd = TxFile (Just net) tsd (Map.fromList labelled) (txInfoInputLabels info)
   where
     summary = txInfoSummary info
@@ -169,7 +171,7 @@ labelledTxFile net info tsd = TxFile (Just net) tsd (Map.fromList labelled) (txI
 
 -- | Check that every input of a signed transaction carries a valid signature
 -- for the coin it spends
-verifySignedTx :: Network -> TxSignData -> Either String ()
+verifySignedTx :: (HwNetwork n) => Network n -> TxSignData n -> Either String ()
 verifySignedTx net tsd = do
   coins <- spentCoins net tsd
   verifyInputs net tsd.txSignDataTx coins
@@ -183,9 +185,9 @@ verifySignedTx net tsd = do
 -- network, but for a byte of the length of a signature. The sighash is
 -- left to the signer: it does not change the size, and a transaction of
 -- another signer may have another.
-signaturesHold :: Network -> Tx -> [Tx] -> Bool
+signaturesHold :: (HwNetwork n) => Network n -> Tx n -> [Tx n] -> Bool
 signaturesHold net tx parents =
-  either (const False) (verifyStdTx net tx . verifierCoins) (coinsSpentBy net tx parents)
+  either (const False) (verifyStdTx tx . verifierCoins) (coinsSpentBy net tx parents)
 
 -- | Sign a transaction of a pool with the private keys of its accounts,
 -- each with its kind. One call signs the inputs of every account, so a
@@ -193,10 +195,11 @@ signaturesHold net tx parents =
 -- An output path beyond 'furthestIndex' is refused first
 -- ('checkOutputReach').
 signWalletTx ::
-  Network ->
-  TxSignData ->
+  (HwNetwork n) =>
+  Network n ->
+  TxSignData n ->
   [(AccountKind, XPrvKey)] ->
-  Either String (TxSignData, TxInfo)
+  Either String (TxSignData n, TxInfo n)
 signWalletTx net tsd accountKeys = do
   when (isSigned tsd.txSignDataTx) $ Left "The transaction is already signed"
   let accountPubs = [(kind, deriveXPubKey key) | (kind, key) <- accountKeys]
@@ -215,18 +218,18 @@ signWalletTx net tsd accountKeys = do
 {- Coins -}
 
 -- | A coin spent by the transaction
-data SpentCoin = SpentCoin
+data SpentCoin n = SpentCoin
   { outpoint :: !OutPoint,
     value :: !Word64,
     -- | The output script of the coin, as found in the dependent transaction
     script :: !ScriptOutput,
-    address :: !Address
+    address :: !(Address n)
   }
 
 -- | The output that every input of a transaction spends, in the order of
 -- the inputs, as the transactions it spends from have it. No network is
 -- needed to find it.
-spentOutputs :: Tx -> [Tx] -> Either String [TxOut]
+spentOutputs :: Tx n -> [Tx n] -> Either String [TxOut]
 spentOutputs spending parents = mapM spentOutput spending.inputs
   where
     outputs =
@@ -247,24 +250,24 @@ spentOutputs spending parents = mapM spentOutput spending.inputs
 -- ("Haskoin.Wallet.CashTokens"). Every command that signs or sends a
 -- transaction reads its coins here, so this is the last barrier between
 -- hw and such a coin, whatever chose the coins of the transaction.
-spentCoins :: Network -> TxSignData -> Either String [SpentCoin]
+spentCoins :: (HwNetwork n) => Network n -> TxSignData n -> Either String [SpentCoin n]
 spentCoins net tsd = coinsSpentBy net tsd.txSignDataTx tsd.txSignDataInputs
 
 -- | 'spentCoins' of a transaction, given the transactions it spends from
-coinsSpentBy :: Network -> Tx -> [Tx] -> Either String [SpentCoin]
+coinsSpentBy :: forall n. (HwNetwork n) => Network n -> Tx n -> [Tx n] -> Either String [SpentCoin n]
 coinsSpentBy net spending parents = zipWithM spentCoin spending.inputs =<< spentOutputs spending parents
   where
-    spentCoin :: TxIn -> TxOut -> Either String SpentCoin
+    spentCoin :: TxIn -> TxOut -> Either String (SpentCoin n)
     spentCoin input txOut = do
       when (holdsTokens net txOut.script) $ Left tokensRefusal
       script <- either (const nonStandard) Right $ decodeSerial txOut.script
-      address <- maybe nonStandard Right $ outputAddress net script
-      return SpentCoin {outpoint = input.outpoint, value = txOut.value, script, address}
+      address <- maybe nonStandard Right $ outputAddress script
+      return SpentCoin {outpoint = input.outpoint, value = txOut.value.get, script, address}
     nonStandard = Left "There are non-standard inputs in the transaction"
 
 -- | Whether the coin is a Taproot output: a witness program of version 1
 -- and 32 bytes, on a network that has SegWit
-isTaprootCoin :: Network -> SpentCoin -> Bool
+isTaprootCoin :: Network n -> SpentCoin n -> Bool
 isTaprootCoin net coin = case coin.script of
   PayWitness 1 program -> net.segWit && BS.length program == 32
   _ -> False
@@ -273,14 +276,14 @@ isTaprootCoin net coin = case coin.script of
 -- each input: what its coins hold above what its outputs pay. A
 -- transaction without inputs or outputs is refused, and so is one that
 -- spends a coin twice or pays more than its coins hold.
-spendingFee :: Tx -> [Word64] -> Either String Natural
+spendingFee :: Tx n -> [Word64] -> Either String Natural
 spendingFee tx values = do
   when (null tx.inputs) $ Left "The transaction has no inputs"
   when (null tx.outputs) $ Left "The transaction has no outputs"
   when (length (nubOrd outpoints) /= length outpoints) $
     Left "The transaction spends the same coin twice"
   maybe (Left "Fee is negative") Right $
-    sum (fromIntegral <$> values) `safeSubtract` sum (fromIntegral . (.value) <$> tx.outputs)
+    sum (fromIntegral <$> values) `safeSubtract` sum (fromIntegral . (.value.get) <$> tx.outputs)
   where
     outpoints = (.outpoint) <$> tx.inputs
 
@@ -293,12 +296,12 @@ refuseNoFee fee = when (fee == 0) $ Left "The transaction pays no fee"
 -- coin holds no tokens: hw never spends one that does
 -- ('Haskoin.Wallet.CashTokens.tokensRefusal'), so the signature commits to
 -- none.
-coinSigInput :: Network -> SpentCoin -> SigInput
+coinSigInput :: Network n -> SpentCoin n -> SigInput
 coinSigInput net coin =
-  SigInput coin.script coin.value Nothing coin.outpoint (walletSigHash net) Nothing
+  SigInput coin.script (Satoshi coin.value) Nothing coin.outpoint (walletSigHash net) Nothing
 
 -- | SIGHASH_ALL, with the FORKID flag on Bitcoin Cash networks
-walletSigHash :: Network -> SigHash
+walletSigHash :: Network n -> SigHash
 walletSigHash net
   | isJust net.sigHashForkId = setForkIdFlag sigHashAll
   | otherwise = sigHashAll
@@ -322,7 +325,7 @@ sigHashName sh = base <> concat ["|ANYONECANPAY" | anyoneCanPay sh] <> concat ["
 -- public key of each account of the pool, the fee, the amount and the
 -- size in virtual bytes, that of the bytes once signed and an estimate
 -- before. Without an account, no input or output is the portfolio's.
-summarize :: Network -> [(AccountKind, XPubKey)] -> TxSignData -> [SpentCoin] -> Either String TxSummary
+summarize :: forall n. (HwNetwork n) => Network n -> [(AccountKind, XPubKey)] -> TxSignData n -> [SpentCoin n] -> Either String (TxSummary n)
 summarize net accounts tsd coins = do
   fee <- spendingFee tx ((.value) <$> coins)
   forM_ (tsd.txSignDataInputPaths <> tsd.txSignDataOutputPaths) $ \path ->
@@ -388,9 +391,9 @@ summarize net accounts tsd coins = do
         summaryFee = fee,
         summaryChangeInFee = changeInFee,
         summarySize = size,
-        summaryLockTime = tx.locktime,
+        summaryLockTime = tx.locktime.get,
         summaryVersion = tx.version,
-        summarySequences = (.sequence) <$> tx.inputs,
+        summarySequences = (.sequence.get) <$> tx.inputs,
         summaryMyOutputs = myOutputs,
         summaryOtherOutputs = otherOutputs,
         summaryRepeatedOutputs = repeatedOutputs,
@@ -401,19 +404,19 @@ summarize net accounts tsd coins = do
       }
   where
     tx = tsd.txSignDataTx
-    outputAddress' :: TxOut -> Either String (Address, Natural)
+    outputAddress' :: TxOut -> Either String (Address n, Natural)
     outputAddress' txOut = do
       script <- either (const nonStandard) Right $ decodeSerial txOut.script
-      address <- maybe nonStandard Right $ outputAddress net script
-      return (address, fromIntegral txOut.value)
+      address <- maybe nonStandard Right $ outputAddress script
+      return (address, fromIntegral txOut.value.get)
     nonStandard = Left "There are non-standard outputs in the transaction"
-    coinsValue :: [SpentCoin] -> Natural
+    coinsValue :: [SpentCoin n] -> Natural
     coinsValue spent = sum $ fromIntegral . (.value) <$> spent
     -- The addresses of the portfolio at the paths, each of the kind of
     -- its account and derived from the key of that account, each path
     -- once, and all of them present in the transaction; none without an
     -- account. A path of a kind the pool has no account of is refused.
-    pathAddresses :: String -> [PoolPath] -> [Address] -> Either String (Map Address PoolPath)
+    pathAddresses :: String -> [PoolPath] -> [Address n] -> Either String (Map (Address n) PoolPath)
     pathAddresses err paths present
       | null accounts = return Map.empty
       | otherwise = do
@@ -422,12 +425,15 @@ summarize net accounts tsd coins = do
           unless (Map.size addresses == length paths && all (`Set.member` Set.fromList present) (Map.keys addresses)) $
             Left err
           return addresses
-    addressAt :: PoolPath -> Either String (Address, PoolPath)
+    addressAt :: PoolPath -> Either String (Address n, PoolPath)
     addressAt path = case lookup path.pathKind accounts of
       Just accountPub -> do
         key <- derivePubPath path.pathInAccount accountPub
-        Right (keyAddress path.pathKind key, path)
-      Nothing -> Left ("The path " <> cs (poolPathText path) <> " is of a " <> cs (kindName path.pathKind) <> " account, which the portfolio does not have on " <> net.name)
+        -- No account of a kind that the network does not have
+        address <- maybe (Left (noSuchAccount path)) Right (keyAddress path.pathKind key)
+        Right (address, path)
+      Nothing -> Left (noSuchAccount path)
+    noSuchAccount path = "The path " <> cs (poolPathText path) <> " is of a " <> cs (kindName path.pathKind) <> " account, which the portfolio does not have on " <> net.name
 
 -- | The furthest index of a chain of an account that hw pays: an output
 -- of the portfolio at \/0\/n or \/1\/n is refused when n is beyond it
@@ -456,7 +462,7 @@ furthestIndex = 1000000
 -- | Refuse an output path of an account beyond 'furthestIndex' of its
 -- chain. A path not of the two chains is refused apart ('isChainPath').
 -- An input is not looked at: a coin is spent from where it is.
-checkOutputReach :: TxSignData -> Either String ()
+checkOutputReach :: TxSignData n -> Either String ()
 checkOutputReach tsd =
   forM_ tsd.txSignDataOutputPaths $ \path ->
     case pathToList path.pathInAccount of
@@ -496,7 +502,7 @@ offChainPath path =
 -- coins are counted for a compressed key, as most are. So are the coins of
 -- the portfolio, whose keys are compressed, and a coin of a kind hw cannot
 -- sign.
-estimatedSize :: Maybe Natural -> Natural -> Set.Set Address -> [SpentCoin] -> Tx -> Natural
+estimatedSize :: Maybe Natural -> Natural -> Set.Set (Address n) -> [SpentCoin n] -> Tx n -> Natural
 estimatedSize rateM fee own coins tx = smallest + longer * countedLonger
   where
     smallest =
@@ -521,7 +527,7 @@ estimatedSize rateM fee own coins tx = smallest + longer * countedLonger
 -- The private keys of the coins sign the inputs outside, in a sweep
 -- ("Haskoin.Wallet.Tx.Sweep"): with no input outside, the transaction is a
 -- payment of the wallet, and the user holds no private key of its coins.
-outsideInputs :: Network -> TxSummary -> TxSignData -> Either String [(Int, SpentCoin, Bool)]
+outsideInputs :: (HwNetwork n) => Network n -> TxSummary n -> TxSignData n -> Either String [(Int, SpentCoin n, Bool)]
 outsideInputs net summary tsd = do
   coins <- spentCoins net tsd
   return
@@ -532,9 +538,9 @@ outsideInputs net summary tsd = do
 
 -- | The refusal of an input that spends no coin of the wallet and that
 -- nobody signed: the mnemonic cannot finish the transaction
-outsideUnsigned :: Network -> Int -> SpentCoin -> String
-outsideUnsigned net i coin =
-  ("The coin of " <> describeInput net i coin <> " is not of this wallet, and the input is not signed yet: ")
+outsideUnsigned :: (HwNetwork n) => Int -> SpentCoin n -> String
+outsideUnsigned i coin =
+  ("The coin of " <> describeInput i coin <> " is not of this wallet, and the input is not signed yet: ")
     <> "hw signs the coins of the wallet once the other signers have signed theirs"
 
 -- | Sign every input of the portfolio with the key derived from the path
@@ -545,13 +551,13 @@ outsideUnsigned net i coin =
 -- script of the coin. An input that is not the portfolio's is left as it
 -- is: it must already be signed.
 signInputs ::
-  Network -> [(AccountKind, XPrvKey)] -> Map Address MyInputs -> Tx -> [SpentCoin] -> Either String Tx
+  forall n. (HwNetwork n) => Network n -> [(AccountKind, XPrvKey)] -> Map (Address n) MyInputs -> Tx n -> [SpentCoin n] -> Either String (Tx n)
 signInputs net accountKeys myInputs tx coins =
   foldM signInput' tx (zip3 [0 ..] coins (signedInputs tx))
   where
     -- An input that is not the wallet's must already carry a signature, in
     -- its script or in its witness, as another signer finalized it
-    signInput' :: Tx -> (Int, SpentCoin, Bool) -> Either String Tx
+    signInput' :: Tx n -> (Int, SpentCoin n, Bool) -> Either String (Tx n)
     signInput' partial (i, coin, signedAlready) =
       case Map.lookup coin.address myInputs of
         Just mine
@@ -562,16 +568,16 @@ signInputs net accountKeys myInputs tx coins =
               Left (offChainPath mine.myInputsPath)
           | spendsScript kind coin.script -> do
               accountKey <-
-                maybe (Left (describeInput net i coin <> " is of a " <> cs (kindName kind) <> " account, and no key of one was given")) Right $
+                maybe (Left (describeInput i coin <> " is of a " <> cs (kindName kind) <> " account, and no key of one was given")) Right $
                   lookup kind accountKeys
               key <- inputKey accountKey mine.myInputsPath.pathInAccount
-              signInput net partial i (coinSigInput net coin) key
+              signInput partial i (coinSigInput net coin) key
           | otherwise ->
-              Left $ describeInput net i coin <> " is not a " <> kindCoinName kind <> " coin"
+              Left $ describeInput i coin <> " is not a " <> kindCoinName kind <> " coin"
           where
             kind = mine.myInputsPath.pathKind
         Nothing
-          | not signedAlready -> Left (outsideUnsigned net i coin)
+          | not signedAlready -> Left (outsideUnsigned i coin)
           | otherwise -> return partial
     inputKey accountKey path = (\derived -> wrapSecKey True derived.key) <$> derivePath path accountKey
 
@@ -589,7 +595,7 @@ signInputs net accountKeys myInputs tx coins =
 -- The signers check both again as they sign ('signWalletTx',
 -- 'Haskoin.Wallet.Tx.Sweep.signTxWithKeys'):
 -- they are also called on a transaction that hw just built.
-checkBeforeSigning :: Network -> TxSignData -> Either String ()
+checkBeforeSigning :: (HwNetwork n) => Network n -> TxSignData n -> Either String ()
 checkBeforeSigning net tsd = do
   coins <- spentCoins net tsd
   refuseNoFee =<< spendingFee tx ((.value) <$> coins)
@@ -605,16 +611,16 @@ checkBeforeSigning net tsd = do
 -- verifyStdTx, which also refuses a coin spent twice and outputs that pay
 -- more than the coins hold. The inputs are checked one by one first, to
 -- name the input that fails.
-verifyInputs :: Network -> Tx -> [SpentCoin] -> Either String ()
+verifyInputs :: (HwNetwork n) => Network n -> Tx n -> [SpentCoin n] -> Either String ()
 verifyInputs net tx coins = do
   sequence_ (inputChecks net tx coins)
-  unless (verifyStdTx net tx (verifierCoins coins)) $
+  unless (verifyStdTx tx (verifierCoins coins)) $
     Left "The transaction does not verify: it spends a coin twice, or pays more than its coins hold"
 
 -- | The coins as haskoin-core's verifier takes them: it finds the coin of
 -- an input by its outpoint, and none holds tokens ('coinSigInput')
-verifierCoins :: [SpentCoin] -> [(ScriptOutput, Word64, Maybe TokenData, OutPoint)]
-verifierCoins coins = [(coin.script, coin.value, Nothing, coin.outpoint) | coin <- coins]
+verifierCoins :: [SpentCoin n] -> [(ScriptOutput, Satoshi, Maybe TokenData, OutPoint)]
+verifierCoins coins = [(coin.script, Satoshi coin.value, Nothing, coin.outpoint) | coin <- coins]
 
 -- | The check of each input, in the order of the inputs: that it verifies
 -- against the output script of its coin, and that every signature in it
@@ -623,19 +629,19 @@ verifierCoins coins = [(coin.script, coin.value, Nothing, coin.outpoint) | coin 
 -- transaction: with NONE, anyone could change where the coins go once the
 -- transaction is out, and with ANYONECANPAY anyone could take the
 -- signature into a transaction of their own.
-inputChecks :: Network -> Tx -> [SpentCoin] -> [Either String ()]
+inputChecks :: (HwNetwork n) => Network n -> Tx n -> [SpentCoin n] -> [Either String ()]
 inputChecks net tx coins = checked <$> zip4 [0 ..] coins stacks tx.inputs
   where
     stacks = tx.witness <> repeat []
     spent = verifierCoins coins
     checked (i, coin, stack, input) = do
-      unless (verifyStdInput net tx spent i) $
+      unless (verifyStdInput tx spent i) $
         Left $
-          "Invalid signature for " <> describeInput net i coin
+          "Invalid signature for " <> describeInput i coin
       forM_ (inputSigHashes net coin input stack) $ \sh ->
         unless (sh == walletSigHash net) $
           Left $
-            "The signature of " <> describeInput net i coin <> " has the sighash " <> sigHashName sh <> ", not " <> sigHashName (walletSigHash net)
+            "The signature of " <> describeInput i coin <> " has the sighash " <> sigHashName sh <> ", not " <> sigHashName (walletSigHash net)
 
 -- | The sighash of every signature of an input: those of its script when
 -- it is a standard one, and those of the items of its witness that are
@@ -650,7 +656,7 @@ inputChecks net tx coins = checked <$> zip4 [0 ..] coins stacks tx.inputs
 -- sighash, and its last byte is a byte of a hash. A signature of 64
 -- bytes has the default sighash, which signs what ALL signs, and is given
 -- as ALL.
-inputSigHashes :: Network -> SpentCoin -> TxIn -> WitnessStack -> [SigHash]
+inputSigHashes :: Network n -> SpentCoin n -> TxIn -> WitnessStack -> [SigHash]
 inputSigHashes net coin input stack
   | isTaprootCoin net coin = [if sh == sigHashDefault then sigHashAll else sh | sh <- ofTaproot]
   | otherwise = ofScript <> ofWitness
@@ -671,6 +677,6 @@ inputSigHashes net coin input stack
       NestedWitnessInput _ -> []
     ofSimple simple = [sh | TxSignature _ sh <- case simple of SpendPK s -> [s]; SpendPKHash s _ -> [s]; SpendMulSig ss -> ss]
 
-describeInput :: Network -> Int -> SpentCoin -> String
-describeInput net i coin =
-  "input " <> show i <> " (" <> addrToString net coin.address <> ")"
+describeInput :: (HwNetwork n) => Int -> SpentCoin n -> String
+describeInput i coin =
+  "input " <> show i <> " (" <> addrToString coin.address <> ")"

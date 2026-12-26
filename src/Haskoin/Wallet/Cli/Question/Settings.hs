@@ -49,7 +49,7 @@ import Data.Maybe (listToMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Haskoin (Network (..), bch, bchRegTest, bchTest3, bchTest4, btc, btcRegTest, btcTest4)
+import Haskoin (bch, bchRegTest, bchTest3, bchTest4, btc, btcRegTest, btcTest4)
 import Haskoin.Indexer.Embedded (Room (..), roomNeeded)
 import Haskoin.Wallet.Amounts (AmountUnit (..), unitName)
 import Haskoin.Wallet.Cli.Question (Entry (..), Question (..), orList)
@@ -58,7 +58,8 @@ import Haskoin.Wallet.Config
 import Haskoin.Wallet.Config.View (View (..), viewName)
 import Haskoin.Wallet.Indexer.Address (runsIndexer)
 import Haskoin.Wallet.Indexer.Answer (gigabytes)
-import Haskoin.Wallet.Keys (AccountKind (..), kindName, portfolioNetworks)
+import Haskoin.Wallet.Keys (AccountKind (..), kindName)
+import Haskoin.Wallet.Network (AnyNetwork (..), portfolioNetworks, withAnyNetwork)
 import Haskoin.Wallet.Testnet3 (btcTestnet3, isDeprecatedNetwork)
 import Numeric.Natural (Natural)
 import Text.Read (readMaybe)
@@ -68,7 +69,7 @@ import Text.Read (readMaybe)
 -- | The networks hw shows. btc and bch start checked: most users work on
 -- them alone. The setup and setconfig ask the server of each network
 -- checked, and a network left out is hidden ('NetworkHost').
-networksQuestion :: Question Network
+networksQuestion :: Question AnyNetwork
 networksQuestion =
   Question
     { questionTitle = "Which networks do you work with?",
@@ -78,7 +79,7 @@ networksQuestion =
         \A hidden network is left out of every answer, no command can name it, and hw asks no server about it. \
         \It is not lost: you can show it later.",
       questionPrompt = "Networks to show, separated by spaces",
-      questionRows = [Row net (networkName net) (networkTitle net) (net `elem` [btc, bch]) | net <- portfolioNetworks],
+      questionRows = [Row net (networkName net) (networkTitle net) (net `elem` [AnyNetwork btc, AnyNetwork bch]) | net <- portfolioNetworks],
       questionCursor = 0
     }
 
@@ -86,21 +87,21 @@ networksQuestion =
 -- not its short name. A network that hw still works on and no longer
 -- recommends says so ('isDeprecatedNetwork'): this is where a user picks
 -- the networks to work with, so it is where the word helps.
-networkTitle :: Network -> Text
+networkTitle :: AnyNetwork -> Text
 networkTitle net = maybe "" (deprecated . snd) (listToMaybe [titled | titled@(named, _) <- titles, named.name == net.name])
   where
     deprecated title
       | isDeprecatedNetwork net = title <> " (deprecated)"
       | otherwise = title
     titles =
-      [ (btc, "Bitcoin"),
-        (bch, "Bitcoin Cash"),
-        (btcTestnet3, "Bitcoin, test network 3"),
-        (btcTest4, "Bitcoin, test network 4"),
-        (btcRegTest, "Bitcoin, a test chain of your own"),
-        (bchTest3, "Bitcoin Cash, test network 3"),
-        (bchTest4, "Bitcoin Cash, test network 4"),
-        (bchRegTest, "Bitcoin Cash, a test chain of your own")
+      [ (AnyNetwork btc, "Bitcoin"),
+        (AnyNetwork bch, "Bitcoin Cash"),
+        (AnyNetwork btcTestnet3, "Bitcoin, test network 3"),
+        (AnyNetwork btcTest4, "Bitcoin, test network 4"),
+        (AnyNetwork btcRegTest, "Bitcoin, a test chain of your own"),
+        (AnyNetwork bchTest3, "Bitcoin Cash, test network 3"),
+        (AnyNetwork bchTest4, "Bitcoin Cash, test network 4"),
+        (AnyNetwork bchRegTest, "Bitcoin Cash, a test chain of your own")
       ]
 
 -- | The default network, among the networks the user just chose to
@@ -109,7 +110,7 @@ networkTitle net = maybe "" (deprecated . snd) (listToMaybe [titled | titled@(na
 -- one. With one network shown, it has one row and is not asked
 -- ('Haskoin.Wallet.Cli.Question.askOneIfSeveral'): hw says
 -- 'onlyNetworkShown' in its place.
-defaultNetworkQuestion :: [Network] -> Question Network
+defaultNetworkQuestion :: [AnyNetwork] -> Question AnyNetwork
 defaultNetworkQuestion shown =
   Question
     { questionTitle = "Which network is the default?",
@@ -126,7 +127,7 @@ defaultNetworkQuestion shown =
 -- one network is shown, which is given. The default network must be one
 -- hw shows, so that network is the only answer. The sentence names it
 -- and says why hw did not ask, below the title of the question.
-onlyNetworkShown :: Network -> Text
+onlyNetworkShown :: AnyNetwork -> Text
 onlyNetworkShown net = networkName net <> ", the only network hw shows."
 
 -- | The default type of address. bip44 comes first,
@@ -306,7 +307,7 @@ data ServerSource = IndexerHere | ServersNamed
 -- it: no other server then sees the addresses of the wallet. The question
 -- says what it costs, a chain to download and room on the drive, since a
 -- user who has neither the time nor the room takes the servers.
-serverSourceQuestion :: Network -> Question ServerSource
+serverSourceQuestion :: AnyNetwork -> Question ServerSource
 serverSourceQuestion net =
   Question
     { questionTitle = "Where does hw learn about the chain?",
@@ -314,7 +315,7 @@ serverSourceQuestion net =
         "hw asks which transactions paid your addresses, and sends your transactions through what it asks. \
         \hw can run an indexer on this computer: a node of the network, and an index of your accounts that no other server sees. \
         \Its node first downloads the whole chain, which takes hours, or days on a slow computer or line, and needs room on the drive: "
-          <> roomText (roomNeeded net)
+          <> roomText (withAnyNetwork net roomNeeded)
           <> " on "
           <> networkName net
           <> ". \
@@ -348,7 +349,7 @@ serverSourceQuestion net =
 --
 -- The word none is refused here: it hides the network, which the user
 -- just chose to show (@readHost@).
-hostEntry :: Network -> NetworkHost -> Entry NetworkHost
+hostEntry :: AnyNetwork -> NetworkHost -> Entry NetworkHost
 hostEntry net now =
   Entry
     { entryTitle = "Which server does hw ask about " <> name <> "?",
@@ -392,7 +393,7 @@ hostEntry net now =
 -- password ('holdsUser'). The word that hides a network is refused too:
 -- the network is one the user chose to show, and the first question is
 -- where a network is hidden.
-readHost :: Network -> Text -> Either String NetworkHost
+readHost :: AnyNetwork -> Text -> Either String NetworkHost
 readHost net typed = case hostOfText typed of
   Nothing | holdsUser typed -> Left ("The address " <> userRefusal)
   Nothing -> Left ("Type the address of a server, which starts with http:// or https://, " <> localWords <> cs offlineHostWord <> " for no server")

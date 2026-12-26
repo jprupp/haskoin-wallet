@@ -20,7 +20,7 @@ import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Cli.Listing (ChunkAt (..), Listing (..), Paging (..), Sections (..), streamListing, wholeListing)
 import Haskoin.Wallet.Cli.Parser (Target (..))
-import Haskoin.Wallet.Cli.Response (AccountCounts (..), Group (..), Response (..))
+import Haskoin.Wallet.Cli.Response (AccountCounts (..), Group (..), GroupOf (..), Response (..))
 import Haskoin.Wallet.Commands (addressesListing, txsListing)
 import Haskoin.Wallet.Config (Config (..))
 import Haskoin.Wallet.Database
@@ -30,6 +30,7 @@ import Haskoin.Wallet.Database.Portfolio (Place (..), requireActivePortfolio)
 import Haskoin.Wallet.Database.Tag (noTagFilter, noTxTagFilter)
 import Haskoin.Wallet.Database.TxInfo (ListedTx (..), markTxInfoDead, repsertSummary)
 import Haskoin.Wallet.Keys (AccountKind (..))
+import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Test.Hspec
@@ -49,7 +50,7 @@ spec = do
 
 -- | A section on the network of the numbers given, which starts after the
 -- number given, if any
-numbers :: Network -> Maybe Int -> [Int] -> Listing
+numbers :: AnyNetwork -> Maybe Int -> [Int] -> Listing
 numbers net start rows =
   Listing
     { listingStart = start,
@@ -63,7 +64,7 @@ numbers net start rows =
 -- | A section on the network given that has no row and shows all the
 -- same: its answer has its group, without a row, as balances, coins and
 -- txs answer for a network that never synced
-shownWithoutRows :: Network -> Listing
+shownWithoutRows :: AnyNetwork -> Listing
 shownWithoutRows net =
   Listing
     { listingStart = Nothing,
@@ -129,47 +130,47 @@ sectionsSpec :: Spec
 sectionsSpec =
   describe "A listing in sections" $ do
     it "reads each section after the one before, in its order" $
-      readToTheEnd (Sections Nothing [numbers btc Nothing [2, 1], numbers bch Nothing [3]])
+      readToTheEnd (Sections Nothing [numbers (AnyNetwork btc) Nothing [2, 1], numbers (AnyNetwork bch) Nothing [3]])
         `shouldReturn` [(ChunkAt True True True, [("btc", [2, 1])]), (ChunkAt False True True, [("bch", [3])])]
 
     -- 3 rows of the first section, then 1 of the second: 3 + 1 = 4
     it "stops at --max rows counted over every section together" $
-      readToTheEnd (Sections (Just 4) [numbers btc Nothing [3, 2, 1], numbers bch Nothing [3, 2, 1]])
+      readToTheEnd (Sections (Just 4) [numbers (AnyNetwork btc) Nothing [3, 2, 1], numbers (AnyNetwork bch) Nothing [3, 2, 1]])
         `shouldReturn` [(ChunkAt True True True, [("btc", [3, 2, 1])]), (ChunkAt False True True, [("bch", [3])])]
 
     it "gives --json every row --max allows, over every section together" $
-      readWhole (Sections (Just 4) [numbers btc Nothing [3, 2, 1], numbers bch Nothing [3, 2, 1]])
+      readWhole (Sections (Just 4) [numbers (AnyNetwork btc) Nothing [3, 2, 1], numbers (AnyNetwork bch) Nothing [3, 2, 1]])
         `shouldReturn` Right [("btc", [3, 2, 1]), ("bch", [3])]
 
     it "starts after the row --after names in the section that holds it, then goes on into the next sections" $
-      readToTheEnd (Sections Nothing [numbers bch (Just 2) [3, 2, 1], numbers btcTestnet3 Nothing [5, 4]])
+      readToTheEnd (Sections Nothing [numbers (AnyNetwork bch) (Just 2) [3, 2, 1], numbers (AnyNetwork btcTestnet3) Nothing [5, 4]])
         `shouldReturn` [(ChunkAt True True True, [("bch", [1])]), (ChunkAt False True True, [("btctest", [5, 4])])]
 
     it "shows nothing of a section without rows, the next one starting the listing" $
-      readToTheEnd (Sections Nothing [numbers btc Nothing [], numbers bch Nothing [2, 1]])
+      readToTheEnd (Sections Nothing [numbers (AnyNetwork btc) Nothing [], numbers (AnyNetwork bch) Nothing [2, 1]])
         `shouldReturn` [(ChunkAt True True True, [("bch", [2, 1])])]
 
     it "shows a section without rows that has something to say all the same, as the one chunk of the section" $
-      readToTheEnd (Sections Nothing [numbers btc Nothing [2, 1], shownWithoutRows bch, numbers btcTestnet3 Nothing [3]])
+      readToTheEnd (Sections Nothing [numbers (AnyNetwork btc) Nothing [2, 1], shownWithoutRows (AnyNetwork bch), numbers (AnyNetwork btcTestnet3) Nothing [3]])
         `shouldReturn` [(ChunkAt True True True, [("btc", [2, 1])]), (ChunkAt False True True, [("bch", [])]), (ChunkAt False True True, [("btctest", [3])])]
 
     -- The chunk of the section is the only one: no other chunk says
     -- that the listing has no row
     it "does not say that the listing has no row when such a section is all it shows" $
-      readToTheEnd (Sections Nothing [shownWithoutRows btc, numbers bch Nothing []])
+      readToTheEnd (Sections Nothing [shownWithoutRows (AnyNetwork btc), numbers (AnyNetwork bch) Nothing []])
         `shouldReturn` [(ChunkAt True True True, [("btc", [])])]
 
     it "gives --json the group of such a section, without a row" $
-      readWhole (Sections Nothing [numbers btc Nothing [1], shownWithoutRows bch])
+      readWhole (Sections Nothing [numbers (AnyNetwork btc) Nothing [1], shownWithoutRows (AnyNetwork bch)])
         `shouldReturn` Right [("btc", [1]), ("bch", [])]
 
     it "says once that a listing without any row has none, in one first chunk without rows" $
-      readToTheEnd (Sections Nothing [numbers btc Nothing [], numbers bch Nothing [], numbers btcTestnet3 Nothing []])
+      readToTheEnd (Sections Nothing [numbers (AnyNetwork btc) Nothing [], numbers (AnyNetwork bch) Nothing [], numbers (AnyNetwork btcTestnet3) Nothing []])
         `shouldReturn` [(ChunkAt True True True, [])]
 
     -- 150 rows: a chunk of 100, then one of 50, then the next section
     it "reads a long section in chunks of 100 rows, only the first of which starts the section" $ do
-      chunks <- readToTheEnd (Sections Nothing [numbers btc Nothing [150, 149 .. 1], numbers bch Nothing [1]])
+      chunks <- readToTheEnd (Sections Nothing [numbers (AnyNetwork btc) Nothing [150, 149 .. 1], numbers (AnyNetwork bch) Nothing [1]])
       [(at, map (fmap length) groups) | (at, groups) <- chunks]
         `shouldBe` [ (ChunkAt True True True, [("btc", 100)]),
                      (ChunkAt False False True, [("btc", 50)]),
@@ -177,20 +178,20 @@ sectionsSpec =
                    ]
 
     it "tells each chunk of a listing of one section that it reads no other section" $
-      readToTheEnd (Sections Nothing [numbers btc Nothing [2, 1]])
+      readToTheEnd (Sections Nothing [numbers (AnyNetwork btc) Nothing [2, 1]])
         `shouldReturn` [(ChunkAt True True False, [("btc", [2, 1])])]
 
     it "reads a section read whole in one chunk, however many rows it has" $ do
-      chunks <- readToTheEnd (Sections Nothing [(numbers btc Nothing [150, 149 .. 1]) {listingWhole = True}])
+      chunks <- readToTheEnd (Sections Nothing [(numbers (AnyNetwork btc) Nothing [150, 149 .. 1]) {listingWhole = True}])
       [(at, map (fmap length) groups) | (at, groups) <- chunks] `shouldBe` [(ChunkAt True True False, [("btc", 150)])]
 
     it "stops once the reader has no use for more, as a pager quit early, though a section is left" $ do
-      (chunks, result) <- streamedSections (Sections Nothing [numbers btc Nothing [150, 149 .. 1], numbers bch Nothing [1]]) (const False)
+      (chunks, result) <- streamedSections (Sections Nothing [numbers (AnyNetwork btc) Nothing [150, 149 .. 1], numbers (AnyNetwork bch) Nothing [1]]) (const False)
       [(at, map (fmap length) groups) | (at, groups) <- chunks] `shouldBe` [(ChunkAt True True True, [("btc", 100)])]
       result `shouldBe` Right ()
 
     it "fails as the reading of its rows does" $
-      streamedSections (Sections Nothing [numbers btc Nothing [2, 1], failingSection]) (const True)
+      streamedSections (Sections Nothing [numbers (AnyNetwork btc) Nothing [2, 1], failingSection]) (const True)
         `shouldReturn` ([(ChunkAt True True True, [("btc", [2, 1])])], Left "The database is gone")
 
 {- The listings of the commands -}
@@ -198,7 +199,7 @@ sectionsSpec =
 -- | The receiving addresses of the bip44 account of portfolio 0 on btc,
 -- as addresses --network btc --type bip44 lists them
 onMainAccount :: Target
-onMainAccount = Target (Just btc) (Just Bip44)
+onMainAccount = Target (Just (AnyNetwork btc)) (Just Bip44)
 
 -- | The whole portfolio 0, as addresses lists it without an option
 wholePortfolio :: Target
@@ -342,10 +343,10 @@ walletWithPayments dir count dead =
 streamedBalances :: Config -> ListingOrder -> IO [[Maybe Integer]]
 streamedBalances wallet order = do
   seen <- newIORef []
-  let listing = requireActivePortfolio >>= \portfolio -> txsListing wallet portfolio (Just btc) noTxTagFilter (Paging Nothing Nothing (Just order))
+  let listing = requireActivePortfolio >>= \portfolio -> txsListing wallet portfolio (Just (AnyNetwork btc)) noTxTagFilter (Paging Nothing Nothing (Just order))
   result <- streamListing wallet listing $ \_ answer -> do
     case answer of
-      ResponseTxs groups -> modifyIORef seen ((listedTxBalance <$> concatMap groupRows groups) :)
+      ResponseTxs groups -> modifyIORef seen (concat [listedTxBalance <$> groupRows group | On _ (GroupOf group) <- groups] :)
       _ -> return ()
     return True
   result `shouldBe` Right ()

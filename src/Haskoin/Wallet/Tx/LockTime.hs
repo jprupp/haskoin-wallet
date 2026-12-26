@@ -42,7 +42,6 @@ module Haskoin.Wallet.Tx.LockTime
     inputSequence,
     withHeader,
     lockTimeFor,
-    lockTimeThreshold,
     lockTimeDate,
     staleAfter,
     isStale,
@@ -53,11 +52,11 @@ module Haskoin.Wallet.Tx.LockTime
   )
 where
 
-import Data.Bits (testBit, (.&.))
 import Data.Time (NominalDiffTime, UTCTime, addUTCTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Data.Word (Word32)
 import Haskoin
+import Haskoin.Wallet.Network (NetworkRecord)
 import Numeric.Natural (Natural)
 import System.Random (RandomGen, uniformR)
 
@@ -68,7 +67,7 @@ txVersion = 2
 -- | The sequence of every input of the transactions hw builds: on Bitcoin,
 -- 0xfffffffd, which marks the transaction replaceable (BIP 125); on Bitcoin
 -- Cash, 0xfffffffe, which does not. Both let the lock time apply.
-inputSequence :: Network -> Word32
+inputSequence :: (NetworkRecord net) => net -> Word32
 inputSequence net
   | net.chain == Bitcoin = 0xfffffffd
   | otherwise = 0xfffffffe
@@ -76,9 +75,9 @@ inputSequence net
 -- | The transaction with the version, the lock time and the sequences of
 -- hw, everything else kept: the builder of haskoin writes version 1, final
 -- sequences and no lock time
-withHeader :: Network -> Word32 -> Tx -> Tx
+withHeader :: Network n -> Word32 -> Tx n -> Tx n
 withHeader net lockTime (Tx _ inputs outputs witness _) =
-  Tx txVersion [TxIn input.outpoint input.script (inputSequence net) | input <- inputs] outputs witness lockTime
+  Tx txVersion [TxIn input.outpoint input.script (Sequence (inputSequence net)) | input <- inputs] outputs witness (LockTime lockTime)
 
 -- | The lock time of a new transaction, drawn from the height of the best
 -- block: the height itself, or one time in ten a height up to 99 blocks
@@ -90,13 +89,6 @@ lockTimeFor (Just height) gen
   | otherwise = (height, gen')
   where
     (draw, gen') = uniformR (0 :: Int, 9) gen
-
--- | The lowest lock time that is a time and not the height of a block,
--- 500,000,000 (@LOCKTIME_THRESHOLD@ of Bitcoin Core): from there on, the
--- lock time counts seconds of Unix time, from 5 November 1985. A chain of
--- one block every ten minutes needs some 9500 years to reach that height.
-lockTimeThreshold :: Word32
-lockTimeThreshold = 500000000
 
 -- | The time a lock time waits for, when it is a time ('lockTimeThreshold'),
 -- and Nothing when it is the height of a block
@@ -141,14 +133,15 @@ data CoinAge
 -- Version 1 has none. Bit 31 of a sequence turns the lock off: it is set
 -- in the three sequences that wallets write, 0xffffffff, 0xfffffffe and
 -- 0xfffffffd. Otherwise the low 16 bits count blocks, or units of 512
--- seconds when bit 22 is set. A count of 0 waits for nothing.
+-- seconds when bit 22 is set ('relativeLockView' reads the bits). A count
+-- of 0 waits for nothing.
 relativeLock :: Word32 -> Word32 -> Maybe CoinAge
 relativeLock version inputSeq
-  | version < 2 || testBit inputSeq 31 || units == 0 = Nothing
-  | testBit inputSeq 22 = Just (ConfirmedFor (512 * units))
-  | otherwise = Just (Confirmations units)
-  where
-    units = fromIntegral (inputSeq .&. 0xffff)
+  | version < 2 = Nothing
+  | otherwise = case relativeLockView (Sequence inputSeq) of
+      RelativeBlocks units | units > 0 -> Just (Confirmations (fromIntegral units))
+      RelativeTime units | units > 0 -> Just (ConfirmedFor (512 * fromIntegral units))
+      _ -> Nothing
 
 -- | The longest relative locks of a transaction of the version given
 -- with these input sequences: the highest count of confirmations, then

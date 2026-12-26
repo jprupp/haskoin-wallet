@@ -34,6 +34,7 @@ import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Contact
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
+import Haskoin.Wallet.Network (onNetwork)
 import Haskoin.Wallet.Util (checkTypedText)
 
 -- | Label what the word before the label names: a receiving address, the
@@ -96,7 +97,7 @@ cmdLabel cfg opts =
             -- shown where hw shows it.
             _ <- shownViews cfg named =<< transactionViews hash
             views <- labelTransaction hash label
-            ResponseLabelledTxs TxLabelled (onShownNetworks cfg (placeNetwork . fst) views) <$> activePortfolioRef
+            ResponseLabelledTxs TxLabelled (onShownNetworks cfg onNetwork views) <$> activePortfolioRef
   where
     refuseType what =
       when (isJust opts.target.kind) $

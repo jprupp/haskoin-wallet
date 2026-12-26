@@ -17,6 +17,22 @@ The schema of the SQLite database and the queries on it.
   column named C", not "no such column": `databaseFailure` takes both for a
   database of another build. Test a new column in `otherBuildSpec`.
 
+## The bytes of a row
+
+- A number that hw writes itself names its byte order, `putBE` or `putLE` of
+  `Data.Bytewise`: its plain `put` is little-endian. `standingBytes`
+  (`Database/TxInfo.hs`) must be big-endian, since SQLite sorts by it. A value
+  of haskoin-core goes through `encodeSerial`.
+- Two columns hold compact JSON: the summary (`d_b_tx_info.blob`) and the
+  signing data (`d_b_pending_tx.blob`). `TxInfoSpec` and `PendingTxSpec` pin
+  their text, and `DatabaseSpec` the bytes of the keys and the raw rows.
+- The networks share the rows of `d_b_raw_tx`, whose key is the txid alone: read
+  one with `rawTxOn` (`Database/RawTx.hs`), never `decodeTx`, which on Bitcoin
+  Cash refuses the witness that btctest stored for a transaction of bchtest3.
+- aeson stays a dependency for `Database/Schema/KeyBytes.hs` alone: persistent
+  makes aeson instances for each key of one column. "Could not deduce
+  aeson:ToJSON" elsewhere: a module below still imports `Data.Aeson`.
+
 ## Queries
 
 - A join inside an `exists` with no constant on its second table: SQLite may

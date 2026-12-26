@@ -1,6 +1,7 @@
 {-# LANGUAGE DisambiguateRecordFields #-}
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TupleSections #-}
 
 -- | Building the wallet's transactions around the coin selection of
@@ -95,36 +96,37 @@ import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.PendingTx (changeAddress)
 import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), checkKindOnNetwork, kindName)
+import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.Tags (Tag)
 import Haskoin.Wallet.Tx.CoinSelection
 import Haskoin.Wallet.Tx.LockTime (withHeader)
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Size (accountOutputKind, checkFeeRate, checkStandardSize, outputDustLimit, recipientOutputKind)
-import Haskoin.Wallet.Util (addrToTextE, liftMaybe, randomShuffle, safeSubtract)
+import Haskoin.Wallet.Util (liftMaybe, randomShuffle, safeSubtract)
 import Numeric.Natural (Natural)
 import System.Random (StdGen, splitGen)
 
 {- Types -}
 
 -- | What the builder needs from the wallet database
-data WalletCoins = WalletCoins
+data WalletCoins n = WalletCoins
   { -- | The spendable coins of the pool, of either kind
-    coins :: ![Store.Unspent],
+    coins :: ![Store.Unspent n],
     -- | The path in the pool of every address holding one of the coins
-    coinPaths :: !(Map Address PoolPath),
+    coinPaths :: !(Map (Address n) PoolPath),
     -- | The recipients that are addresses of the pool, with their paths
-    recipientPaths :: !(Map Address PoolPath)
+    recipientPaths :: !(Map (Address n) PoolPath)
   }
   deriving (Eq, Show)
 
 -- | A payment whose coins are chosen, before its outputs are assembled
 -- around the address of its change
-data ChosenPayment = ChosenPayment
+data ChosenPayment n = ChosenPayment
   { -- | The coins, the change and the fee
-    selection :: !Selection,
+    selection :: !(Selection n),
     -- | The recipients with what they get, less their share of the fee
     -- when they pay it
-    paidRecipients :: ![(Address, Natural)],
+    paidRecipients :: ![(Address n, Natural)],
     -- | The type of the change output the fee was counted for
     changeType :: !AccountKind,
     -- | What is left of the generator, which shuffles the outputs
@@ -133,7 +135,7 @@ data ChosenPayment = ChosenPayment
   deriving (Show)
 
 -- | Where the change of a payment goes
-data ChangeTo
+data ChangeTo n
   = -- | To a new change address of the portfolio: of the type given, when
     -- the command asks for one (--change-type), or else of the type the
     -- coins call for ('changeKindRule')
@@ -142,7 +144,7 @@ data ChangeTo
     -- address of the portfolio on the network of the payment. Any other
     -- address is refused: change sent elsewhere would be a payment, and
     -- the builder would not know it as the wallet's.
-    ChangeBackTo !Address
+    ChangeBackTo !(Address n)
   | -- | To the address of the largest coin the payment spends
     -- (--change-back largest), among the coins of the type of the change.
     -- That type is the one given (--change-type), or else the one the
@@ -166,13 +168,13 @@ spentCoinWord LargestSpent = "largest"
 spentCoinWord SmallestSpent = "smallest"
 
 -- | A payment preparetx built, ready to be kept as a pending transaction
-data PreparedPayment = PreparedPayment
-  { signData :: !TxSignData,
+data PreparedPayment n = PreparedPayment
+  { signData :: !(TxSignData n),
     -- | The address the change goes to, when the payment has change: a
     -- new change address, or the one --change-back gives. The command
     -- refuses a payment whose change goes to an address it also pays
     -- ('Haskoin.Wallet.Tx.Recipient.checkChangeApart').
-    changePaid :: !(Maybe Address),
+    changePaid :: !(Maybe (Address n)),
     -- | The address the user chose for the change with --change-back: the
     -- one named, or that of the largest or of the smallest coin, when the
     -- payment has change. Such an address may be used already, or be the
@@ -180,16 +182,16 @@ data PreparedPayment = PreparedPayment
     -- the same ('Haskoin.Wallet.Database.PendingTx.importPreparedTx').
     -- It keeps the tags it has. Nothing for a new change address, which
     -- must be free.
-    changeChosen :: !(Maybe Address)
+    changeChosen :: !(Maybe (Address n))
   }
   deriving (Eq, Show)
 
 -- | A transaction built by the wallet, before the transactions it spends
 -- from are fetched
-data BuiltTx = BuiltTx
-  { tx :: !Tx,
+data BuiltTx n = BuiltTx
+  { tx :: !(Tx n),
     -- | The coins the transaction spends, in the order of its inputs
-    spentCoins :: ![Store.Unspent],
+    spentCoins :: ![Store.Unspent n],
     inputPaths :: ![PoolPath],
     outputPaths :: ![PoolPath]
   }
@@ -220,15 +222,15 @@ data CoinControl
 -- coins and its type are chosen. So --change-back largest refuses nothing
 -- when the payment has no change: there is nothing to send back.
 buildTxSignData ::
-  (MonadUnliftIO m) =>
+  (MonadUnliftIO m, HwNetwork n) =>
   Config ->
   StdGen ->
   CoinSelection ->
-  Pool ->
+  Pool n ->
   -- | The one type of coins the payment may spend, or any
   Maybe AccountKind ->
   -- | The recipients and their amounts
-  [(Address, Natural)] ->
+  [(Address n, Natural)] ->
   -- | Fee per virtual byte
   Natural ->
   -- | Lock time
@@ -240,8 +242,8 @@ buildTxSignData ::
   -- opens
   [Tag] ->
   CoinControl ->
-  ChangeTo ->
-  ExceptT String (DB m) PreparedPayment
+  ChangeTo n ->
+  ExceptT String (DB m) (PreparedPayment n)
 buildTxSignData cfg gen strategy pool coinKindM recipients feeByte lockTime payer minConf opened coinControl changeTo = do
   let net = pool.poolNetwork
   when (null recipients) $ throwError "No recipients provided"
@@ -339,7 +341,7 @@ noCoinOfChangeType pick kind =
 -- that held the least, which a user who gathers small coins may want to
 -- top up, where largest keeps the funds at the address that held the
 -- most.
-spentCoinAddress :: SpentCoinPick -> WalletCoins -> ChosenPayment -> Maybe (Address, PoolPath)
+spentCoinAddress :: SpentCoinPick -> WalletCoins n -> ChosenPayment n -> Maybe (Address n, PoolPath)
 spentCoinAddress pick found chosen =
   case spentOfChangeType found chosen of
     [] -> Nothing
@@ -353,9 +355,9 @@ spentCoinAddress pick found chosen =
 
 -- | The coins a payment spends that are of the type of its change, each
 -- with its value, its address and the path of that address
-spentOfChangeType :: WalletCoins -> ChosenPayment -> [(Word64, Address, PoolPath)]
+spentOfChangeType :: WalletCoins n -> ChosenPayment n -> [(Word64, Address n, PoolPath)]
 spentOfChangeType found chosen =
-  [ (coin.value, addr, path)
+  [ (coin.value.get, addr, path)
   | coin <- chosen.selection.selected,
     Just addr <- [coin.address],
     Just path <- [Map.lookup addr found.coinPaths],
@@ -367,17 +369,17 @@ spentOfChangeType found chosen =
 -- its own addresses. The coins a tag locks are fetched for the tags
 -- given only.
 fetchWalletCoins ::
-  (MonadUnliftIO m) =>
-  Pool ->
+  (MonadUnliftIO m, HwNetwork n) =>
+  Pool n ->
   -- | The one type of coins to fetch, or any
   Maybe AccountKind ->
   -- | The recipients
-  [Address] ->
+  [Address n] ->
   -- | Minimum confirmations of the coins
   Natural ->
   -- | The tags whose locks are open
   [Tag] ->
-  ExceptT String (DB m) WalletCoins
+  ExceptT String (DB m) (WalletCoins n)
 fetchWalletCoins pool coinKindM recipients minConf opened = do
   spendable <- spendableCoinsOpening opened pool minConf
   let coins = filter (\coin -> maybe True (== coinKind coin) coinKindM) spendable
@@ -387,8 +389,8 @@ fetchWalletCoins pool coinKindM recipients minConf opened = do
 
 -- | The address of a coin of the pool, with its path in the pool
 coinWithPath ::
-  (MonadUnliftIO m) =>
-  Pool -> Store.Unspent -> ExceptT String (DB m) (Address, PoolPath)
+  (MonadUnliftIO m, HwNetwork n) =>
+  Pool n -> Store.Unspent n -> ExceptT String (DB m) (Address n, PoolPath)
 coinWithPath pool coin = do
   addr <- liftEither $ maybeToEither "A spendable coin has no address" coin.address
   found <- poolAddressPath pool addr >>= liftMaybe "A spendable coin has no derivation path"
@@ -407,21 +409,22 @@ longTermRate = 10
 -- change, if any, at the given change address: 'choosePayment' for the
 -- type of that address, then 'assemblePayment'
 buildWalletTx ::
-  Network ->
+  (HwNetwork n) =>
+  Network n ->
   StdGen ->
   CoinSelection ->
-  WalletCoins ->
+  WalletCoins n ->
   -- | The change address, with its path
-  (Address, PoolPath) ->
+  (Address n, PoolPath) ->
   -- | The recipients and their amounts
-  [(Address, Natural)] ->
+  [(Address n, Natural)] ->
   -- | Fee per virtual byte
   Natural ->
   -- | Lock time
   Word32 ->
   FeePayer ->
   CoinControl ->
-  Either String BuiltTx
+  Either String (BuiltTx n)
 buildWalletTx net gen strategy found change recipients feeByte lockTime payer coinControl = do
   chosen <- choosePayment gen strategy found recipients feeByte payer coinControl (pathKind (snd change))
   assemblePayment net found chosen (Just change) lockTime
@@ -431,7 +434,7 @@ buildWalletTx net gen strategy found change recipients feeByte lockTime payer co
 -- or else the default type given, that of the configuration. A payment of
 -- one type keeps its change in that type. One that mixes the types
 -- already links them, and takes the type the user prefers.
-changeKindRule :: AccountKind -> [Store.Unspent] -> AccountKind
+changeKindRule :: AccountKind -> [Store.Unspent n] -> AccountKind
 changeKindRule defaultKind spent = case coinKinds spent of
   [only] -> only
   _ -> defaultKind
@@ -452,9 +455,9 @@ changeKindRule defaultKind spent = case coinKinds spent of
 chooseWithChange ::
   StdGen ->
   CoinSelection ->
-  WalletCoins ->
+  WalletCoins n ->
   -- | The recipients and their amounts
-  [(Address, Natural)] ->
+  [(Address n, Natural)] ->
   -- | Fee per virtual byte
   Natural ->
   FeePayer ->
@@ -463,7 +466,7 @@ chooseWithChange ::
   Maybe AccountKind ->
   -- | The default type, for a payment of coins of both types
   AccountKind ->
-  Either String ChosenPayment
+  Either String (ChosenPayment n)
 chooseWithChange gen strategy found recipients feeByte payer coinControl fixedKind defaultKind =
   case fixedKind of
     Just kind -> choose found coinControl kind
@@ -490,7 +493,7 @@ chooseWithChange gen strategy found recipients feeByte payer coinControl fixedKi
 
 -- | The coins a payment may spend: every spendable coin of the pool, or
 -- those chosen under coin control
-candidateCoins :: [Store.Unspent] -> CoinControl -> Either String [Store.Unspent]
+candidateCoins :: [Store.Unspent n] -> CoinControl -> Either String [Store.Unspent n]
 candidateCoins coins control = case control of
   NoCoinControl -> Right coins
   SpendChosen chosen -> controlledCoins coins chosen
@@ -507,16 +510,16 @@ candidateCoins coins control = case control of
 choosePayment ::
   StdGen ->
   CoinSelection ->
-  WalletCoins ->
+  WalletCoins n ->
   -- | The recipients and their amounts
-  [(Address, Natural)] ->
+  [(Address n, Natural)] ->
   -- | Fee per virtual byte
   Natural ->
   FeePayer ->
   CoinControl ->
   -- | The type of the change output
   AccountKind ->
-  Either String ChosenPayment
+  Either String (ChosenPayment n)
 choosePayment gen strategy found recipients feeByte payer coinControl changeType = do
   when (null recipients) $ Left "No recipients provided"
   checkFeeRate feeByte
@@ -572,7 +575,7 @@ belowDustLimit amount limit =
 
 -- | The addresses the chosen coins come from, each once, in the order of
 -- the coins
-spentAddresses :: ChosenPayment -> [Address]
+spentAddresses :: ChosenPayment n -> [Address n]
 spentAddresses chosen = nub $ mapMaybe (.address) chosen.selection.selected
 
 -- | The transaction of a payment whose coins are chosen: its recipients,
@@ -582,7 +585,7 @@ spentAddresses chosen = nub $ mapMaybe (.address) chosen.selection.selected
 -- chosen for; one without ignores it. Every output to the wallet, the
 -- change and a recipient of the portfolio, has its path, and so has every
 -- input.
-assemblePayment :: Network -> WalletCoins -> ChosenPayment -> Maybe (Address, PoolPath) -> Word32 -> Either String BuiltTx
+assemblePayment :: forall n. (HwNetwork n) => Network n -> WalletCoins n -> ChosenPayment n -> Maybe (Address n, PoolPath) -> Word32 -> Either String (BuiltTx n)
 assemblePayment net found chosen changeM lockTime = do
   change <- case (chosen.selection.changeAmount, changeM) of
     (0, _) -> Right []
@@ -592,15 +595,15 @@ assemblePayment net found chosen changeM lockTime = do
     (_, Nothing) -> Left "The payment has change, and no address for it"
   let outputs = (fst <$> change) <> (second fromIntegral <$> chosen.paidRecipients)
       shuffledOutputs = evalState (randomShuffle outputs) chosen.outputGen
-  tx <- withHeader net lockTime <$> (buildAddrTx net ((.outpoint) <$> chosen.selection.selected) =<< mapM recipientText shuffledOutputs)
+  tx <- withHeader net lockTime <$> buildAddrTx ((.outpoint) <$> chosen.selection.selected) (recipientText <$> shuffledOutputs)
   inputPaths <- nub <$> mapM coinPath chosen.selection.selected
   let outputPaths =
         nub $ (snd <$> change) <> mapMaybe ((`Map.lookup` found.recipientPaths) . fst) chosen.paidRecipients
   return BuiltTx {tx, spentCoins = chosen.selection.selected, inputPaths, outputPaths}
   where
     -- The builder of haskoin takes the recipients as address text
-    recipientText (addr, amount) = (,amount) <$> addrToTextE net addr
-    coinPath :: Store.Unspent -> Either String PoolPath
+    recipientText (addr, amount) = (addrToText addr, Satoshi amount)
+    coinPath :: Store.Unspent n -> Either String PoolPath
     coinPath coin = do
       addr <- maybeToEither "A chosen coin has no address" coin.address
       maybeToEither "A chosen coin has no derivation path" $ Map.lookup addr found.coinPaths
@@ -609,7 +612,7 @@ assemblePayment net found chosen changeM lockTime = do
 -- pool, those of one type when the payment is narrowed to it. Every chosen
 -- coin must be one of them: the command checks it first, and tells which
 -- are not and why.
-controlledCoins :: [Store.Unspent] -> [OutPoint] -> Either String [Store.Unspent]
+controlledCoins :: [Store.Unspent n] -> [OutPoint] -> Either String [Store.Unspent n]
 controlledCoins coins control
   | length controlled < length (nub control) = Left "A chosen coin does not exist or is not spendable"
   | otherwise = Right controlled
@@ -621,7 +624,7 @@ controlledCoins coins control
 -- more than its amount is refused by that amount, in satoshis as the
 -- other refusals of the builder give their amounts: the builder knows no
 -- network to write its address with, and no unit of the command.
-recipientsPayFee :: Word64 -> [(Address, Natural)] -> Either String [(Address, Natural)]
+recipientsPayFee :: Word64 -> [(Address n, Natural)] -> Either String [(Address n, Natural)]
 recipientsPayFee fee recipients = zipWithM pay (remainder : repeat 0) recipients
   where
     (each, remainder) = fromIntegral fee `quotRem` fromIntegral (length recipients) :: (Natural, Natural)

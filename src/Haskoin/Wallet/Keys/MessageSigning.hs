@@ -1,5 +1,8 @@
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | Signing of messages with the key of a wallet address, in the Bitcoin
 -- Signed Message format, with the header byte of BIP 137 for a SegWit
@@ -9,27 +12,26 @@ module Haskoin.Wallet.Keys.MessageSigning where
 
 import Control.Monad (unless)
 import Crypto.Secp256k1.Recovery (exportCompactRecSig, importCompactRecSig, recover, signRecMsg)
-import qualified Data.Aeson as Json
-import Data.Aeson.Decoding.ByteString (bsToTokens)
-import Data.Aeson.Decoding.Tokens (TkArray (..), TkRecord (..), Tokens (..))
-import qualified Data.Aeson.Key as Key
-import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Base64 as B64
+import qualified Data.ByteString.Char8 as C8
+import qualified Data.Bytewise.Json as Json
+import qualified Data.Bytewise.Json.KeyMap as KeyMap
 import Data.Char (isSpace)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Either (isRight)
 import Data.List (find, inits, intercalate, tails)
 import Data.List.NonEmpty (NonEmpty)
 import qualified Data.List.NonEmpty as NonEmpty
-import Data.Maybe (catMaybes, fromMaybe, isNothing, mapMaybe)
-import qualified Data.Serialize as S
+import Data.Maybe (fromMaybe, isNothing, mapMaybe)
+import Data.Proxy (Proxy (..))
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8, encodeUtf8)
 import Data.Word (Word8)
 import Haskoin
+import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.Util (isHidden, visibleLines, withoutByteOrderMark)
 
 {- Signing -}
@@ -73,8 +75,8 @@ import Haskoin.Wallet.Util (isHidden, visibleLines, withoutByteOrderMark)
 signedMessageHash :: Text -> Hash256
 signedMessageHash message =
   doubleSHA256 $
-    S.encode (VarString "Bitcoin Signed Message:\n")
-      <> S.encode (VarString $ encodeUtf8 message)
+    encodeSerial (VarString "Bitcoin Signed Message:\n")
+      <> encodeSerial (VarString $ encodeUtf8 message)
 
 -- | Sign a message using the Bitcoin Signed Message format. The address
 -- must be the P2PKH or the P2WPKH address of the compressed signing key.
@@ -83,18 +85,17 @@ signedMessageHash message =
 -- P2PKH address of a compressed public key (31 or 32 in practice), as
 -- CKey::SignCompact in Bitcoin Core makes it, and 27 + recovery id + 12
 -- for a P2WPKH address, as BIP 137 marks it (39 or 40 in practice).
-signMessage :: Address -> SecKey -> Text -> Either String BS.ByteString
+signMessage :: Address n -> SecKey -> Text -> Either String BS.ByteString
 signMessage addr key message = do
-  headerBase <-
-    if pubKeyAddr public == addr
-      then Right compressedHeader
-      else
-        if pubKeyWitnessAddr public == Just addr
-          then Right witnessHeader
-          else Left "The address does not match the signing key"
+  -- A match on a SegWit address tells the compiler that its network is
+  -- one of Bitcoin, where the key has a P2WPKH address to compare it with
+  headerBase <- case addr of
+    PubKeyAddress _ | pubKeyAddr (fromCompressed public) == addr -> Right compressedHeader
+    WitnessPubKeyAddress _ | pubKeyWitnessAddr public == addr -> Right witnessHeader
+    _ -> Left "The address does not match the signing key"
   return $ BS.cons (headerBase + recId) compact.get
   where
-    public = wrapPubKey True (derivePubKey key)
+    public = CompressedKey (derivePubKey key)
     -- libsecp256k1 signs with an RFC 6979 nonce and gives a low-S
     -- signature, with the id that recovers the key
     (compact, recId) = exportCompactRecSig (signRecMsg key (hashMsg (signedMessageHash message)))
@@ -127,7 +128,7 @@ encodeSignature = decodeUtf8 . B64.encode
 -- key, and it takes bytes past 42 that hw refuses, such as 43 for the
 -- recovery id 0 of an uncompressed key. hw follows BIP 137, as Sparrow
 -- does, so that a signature reads the same from every address of a key.
-verifyMessage :: Network -> Address -> Text -> Text -> Either String Bool
+verifyMessage :: (HwNetwork n) => Network n -> Address n -> Text -> Text -> Either String Bool
 verifyMessage net addr signature message = do
   unless (isPubKeyAddress addr || net.segWit && (isWitnessPubKeyAddress addr || isScriptAddress addr)) $
     Left $
@@ -139,15 +140,17 @@ verifyMessage net addr signature message = do
     Nothing -> False
     Just (compressed, recId) ->
       let signer = wrapPubKey compressed <$> recoverSigner (signedMessageHash message) recId (r <> s)
-       in maybe False (\key -> addr `elem` keyAddresses net key) signer
+       in maybe False (\key -> addr `elem` keyAddresses key) signer
 
 -- | The addresses of a key on a network that a message can be signed
 -- from: its P2PKH address, and, for a compressed key on a network with
 -- SegWit, its P2WPKH and P2SH-P2WPKH ones. On Bitcoin Cash a P2SH-P2WPKH
 -- script is no address of the key: a coin sent to it can be spent
 -- without its signature, and haskoin-core gives it no address there.
-keyAddresses :: Network -> PublicKey -> [Address]
-keyAddresses net key = pubKeyAddr key : catMaybes [pubKeyWitnessAddr key, pubKeyCompatWitnessAddr net key]
+keyAddresses :: forall n. (HwNetwork n) => PublicKey -> [Address n]
+keyAddresses key = pubKeyAddr key : onChain (Proxy @n) (maybe [] segWitAddresses (toCompressed key)) []
+  where
+    segWitAddresses compressed = [pubKeyWitnessAddr compressed, pubKeyCompatWitnessAddr compressed]
 
 -- | The reading of a message that the key of the address signed: the
 -- first one the signature is valid for, and Nothing when it is valid for
@@ -157,7 +160,7 @@ keyAddresses net key = pubKeyAddr key : catMaybes [pubKeyWitnessAddr key, pubKey
 --
 -- No reading is found valid that the key did not sign: each is checked
 -- as a message of its own, and the answer names the one that passed.
-signedReading :: Network -> Address -> Text -> NonEmpty Text -> Either String (Maybe Text)
+signedReading :: (HwNetwork n) => Network n -> Address n -> Text -> NonEmpty Text -> Either String (Maybe Text)
 signedReading net addr signature readings =
   fmap fst . find snd . NonEmpty.zip readings <$> traverse (verifyMessage net addr signature) readings
 
@@ -213,7 +216,7 @@ recoverSigner h recId rs = do
 -- | A hash as libsecp256k1 signs and recovers it. A hash is 32 bytes, the
 -- one length it takes.
 hashMsg :: Hash256 -> Msg
-hashMsg h = fromMaybe (error "A hash is 32 bytes") (msg (S.encode h))
+hashMsg h = fromMaybe (error "A hash is 32 bytes") (msg (encodeSerial h))
 
 {- The armored block -}
 
@@ -486,7 +489,7 @@ readSignMsgAnswer (Json.Object answer)
   | otherwise = Left ("holds JSON, but not the --json answer of signmsg: it has no text under " <> intercalate " and " (show <$> missing))
   where
     names = ["address", "message", "signature"] :: [Text]
-    texts = [(name, text) | name <- names, Just (Json.String text) <- [KeyMap.lookup (Key.fromText name) answer]]
+    texts = [(name, text) | name <- names, Just (Json.String text) <- [KeyMap.lookup name answer]]
     missing = filter (`notElem` (fst <$> texts)) names
 readSignMsgAnswer _ = Left notSignMsgAnswer
 
@@ -503,32 +506,64 @@ holdsOtherKeys bytes = any (`notElem` ["type", "address", "message", "signature"
 -- | The keys of a JSON object, as many times as each is written, in the
 -- order of the text: none for any other JSON. The answer that the text
 -- decodes to has each key once.
+--
+-- bytewise gives the value of a document and not its tokens, so hw scans
+-- the text itself, for the names of the outer object alone: it passes
+-- over each value from its first character to its end. The text is one
+-- that read as JSON ('readSignedMessage'), so the scan checks no more
+-- than it needs to find the names, and stops at what it cannot follow.
 writtenKeys :: BS.ByteString -> [Json.Key]
-writtenKeys bytes = case bsToTokens bytes of
-  TkRecordOpen fields -> keysOf fields
-  _ -> []
+writtenKeys bytes = maybe [] namesOf (C8.stripPrefix "{" (afterSpace bytes))
   where
-    keysOf :: TkRecord k e -> [Json.Key]
-    keysOf (TkPair key value) = key : maybe [] keysOf (afterValue value)
-    keysOf _ = []
+    namesOf fields = case jsonText (afterSpace fields) of
+      Just (name, afterName)
+        | Just value <- C8.stripPrefix ":" (afterSpace afterName) ->
+            name : maybe [] namesOf (C8.stripPrefix "," . afterSpace =<< afterValue (afterSpace value))
+      _ -> []
 
--- | What follows a JSON value in its tokens: Nothing when the value is
--- not valid
-afterValue :: Tokens k e -> Maybe k
-afterValue (TkLit _ next) = Just next
-afterValue (TkText _ next) = Just next
-afterValue (TkNumber _ next) = Just next
-afterValue (TkArrayOpen items) = afterItems items
+-- | The bytes after the white space of JSON that they start with
+afterSpace :: BS.ByteString -> BS.ByteString
+afterSpace = C8.dropWhile (`C8.elem` " \t\n\r")
+
+-- | The text of the JSON string that the bytes start with, read through
+-- its escapes, and the bytes that follow it. Nothing when the bytes do
+-- not start with a string.
+jsonText :: BS.ByteString -> Maybe (Text, BS.ByteString)
+jsonText bytes = do
+  rest <- afterString =<< C8.stripPrefix "\"" bytes
+  text <- Json.decodeStrict (BS.take (BS.length bytes - BS.length rest) bytes)
+  Just (text, rest)
+
+-- | What follows a JSON string, from the bytes after the quote that opens
+-- it: the bytes after the quote that closes it, the first one with no
+-- backslash before it. Nothing when no quote closes the string.
+afterString :: BS.ByteString -> Maybe BS.ByteString
+afterString inside = case C8.uncons (C8.dropWhile (`C8.notElem` "\"\\") inside) of
+  Just ('"', rest) -> Just rest
+  Just (_, escaped) -> afterString (BS.drop 1 escaped)
+  Nothing -> Nothing
+
+-- | What follows the JSON value that the bytes start with: Nothing when
+-- the value does not end. A string ends at its closing quote, an array
+-- or an object at the bracket that closes it, and a number or a word
+-- where a comma, a bracket or white space begins.
+afterValue :: BS.ByteString -> Maybe BS.ByteString
+afterValue bytes = case C8.uncons bytes of
+  Just ('"', inside) -> afterString inside
+  Just (open, inside) | open `C8.elem` "{[" -> afterBrackets (1 :: Int) inside
+  Just _ -> Just (C8.dropWhile (`C8.notElem` ",}] \t\n\r") bytes)
+  Nothing -> Nothing
   where
-    afterItems (TkItem item) = afterItems =<< afterValue item
-    afterItems (TkArrayEnd next) = Just next
-    afterItems (TkArrayErr _) = Nothing
-afterValue (TkRecordOpen fields) = afterFields fields
-  where
-    afterFields (TkPair _ value) = afterFields =<< afterValue value
-    afterFields (TkRecordEnd next) = Just next
-    afterFields (TkRecordErr _) = Nothing
-afterValue (TkErr _) = Nothing
+    -- The bytes after the bracket that closes as many brackets as are
+    -- open. A bracket inside a string opens and closes nothing.
+    afterBrackets 0 rest = Just rest
+    afterBrackets depth rest = case C8.uncons rest of
+      Just ('"', inside) -> afterBrackets depth =<< afterString inside
+      Just (c, more)
+        | c `C8.elem` "{[" -> afterBrackets (depth + 1) more
+        | c `C8.elem` "}]" -> afterBrackets (depth - 1) more
+        | otherwise -> afterBrackets depth more
+      Nothing -> Nothing
 
 -- | What a file holds whose JSON has nothing of the answer of signmsg
 notSignMsgAnswer :: String

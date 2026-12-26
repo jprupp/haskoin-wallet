@@ -20,7 +20,6 @@ import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.Maybe (isJust, isNothing, maybeToList)
 import Data.String.Conversions (cs)
 import GHC.IO.Encoding (setFileSystemEncoding, setLocaleEncoding, utf8)
-import Haskoin (Network)
 import Haskoin.Wallet.Amounts (UnitChoice)
 import Haskoin.Wallet.Cli.Command (Command (..), addressCodeOf, coinsListedOf, csvFileOf, namesFirstStep, txShownOf, viewOf, wordsLayoutOf, wrapsLines)
 import Haskoin.Wallet.Cli.HiddenInput (forgetTypedSecrets, hideInputAgain, stoppedWithInputShown)
@@ -46,6 +45,7 @@ import Haskoin.Wallet.Database.Portfolio (WalletNaming)
 import Haskoin.Wallet.Database.Tag (TagWidths)
 import Haskoin.Wallet.Indexer.Run (runIndexer)
 import Haskoin.Wallet.Memory (keepMemoryPrivate)
+import Haskoin.Wallet.Network (AnyNetwork)
 import Haskoin.Wallet.Util (encodeJsonPretty)
 import Prettyprinter (Doc, vcat)
 import qualified System.Console.Terminal.Size as Terminal
@@ -325,7 +325,7 @@ migrationHooks json cfg =
 -- | Run the indexer of a network until a signal stops it
 -- ("Haskoin.Wallet.Indexer.Run"), and end hw: with the exit code of the
 -- failure, which says whether a person must act first
-runIndexerMain :: Bool -> Config -> Maybe Network -> IO a
+runIndexerMain :: Bool -> Config -> Maybe AnyNetwork -> IO a
 runIndexerMain json cfg netM =
   runIndexer cfg netM >>= either failed (const exitSuccess)
   where

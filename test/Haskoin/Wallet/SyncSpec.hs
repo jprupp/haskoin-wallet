@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DisambiguateRecordFields #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -23,8 +24,7 @@ import Control.Monad.Trans (lift)
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef, newIORef, readIORef, writeIORef)
 import Data.List (find, sort, sortOn)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, mapMaybe)
-import qualified Data.Serialize as S
+import Data.Maybe (fromMaybe)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import Data.Time (UTCTime (..), fromGregorian)
@@ -44,7 +44,8 @@ import Haskoin.Wallet.Database.RawTx (hasRawTx, insertRawTx, lookupRawTx)
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), ListedTx (..), MyInputs (..), MyOutputs (..), TxInfo (..), TxSummary (..), TxType (..), listedTxsAfter, markTxInfoDead, repsertSummary, summaryKinds, txInfoHash, txInfoKey, txsAfter)
 import Haskoin.Wallet.Database.TxLabel (setTxLabel, txLabel)
 import Haskoin.Wallet.HwTestUtils (Chain (..), chainStore, inMempool, takingTx)
-import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), legacyPath, networkForeignKinds, portfolioNetworks)
+import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), legacyPath, networkForeignKinds)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), portfolioNetworks)
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Sync
 import Haskoin.Wallet.Sync.Status
@@ -67,7 +68,7 @@ answering asked yeses = answeringWith $ \found -> liftIO $ do
 -- fresh for each test. A correct scan asks about 2010 addresses at
 -- most. If the scan question is gone, the scan never ends: the store fails
 -- the test when it is asked about more than 'addressLimit' addresses.
-everyAddressUsed :: (MonadIO m) => m Store
+everyAddressUsed :: (MonadIO m) => m (Store 'Btc)
 everyAddressUsed = liftIO $ do
   askedAbout <- newIORef (0 :: Int)
   let report addrs = liftIO $ do
@@ -75,7 +76,7 @@ everyAddressUsed = liftIO $ do
         when (total > addressLimit) $
           expectationFailure $
             "The test store was asked about more than " <> show addressLimit <> " addresses: the scan did not stop"
-        return [Store.Balance addr 1000 0 1 1 1000 | addr <- addrs]
+        return [Store.Balance addr (Satoshi 1000) (Satoshi 0) 1 1 (Satoshi 1000) | addr <- addrs]
   return $ (toStore emptyStore) {storeBalances = report}
   where
     addressLimit = 3000
@@ -107,6 +108,7 @@ spec = do
         _ <- nextAddress pool
         return pool
       -- The next receiving address of the bip44 account of a pool
+      nextAddress :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) DBAddress
       nextAddress pool = do
         accId <- bip44Id pool
         genExtAddress cfg accId ""
@@ -369,7 +371,7 @@ spec = do
                     txs <- storeTransactions store tids
                     return (if times == 2 then txs <> [stranger] else txs)
                 }
-        _ <- syncPools cfg (const refusedSecond) [pool] Incremental noQuestion
+        _ <- syncPools cfg (btcStores refusedSecond) [On btc pool] Incremental noQuestion
         summaries pool `dbShouldBeE` []
 
     -- The store answers too large a question about more than 30
@@ -401,8 +403,8 @@ spec = do
         let fake = manyCoinsStore 2
             second = (last fake.fakeTransactions).txid
             store = (toStore fake) {storeTransactions = \tids -> if second `elem` tids then throwError (TxsTooLarge tooLargeMessage) else storeTransactions (toStore fake) tids}
-        synced <- syncPools cfg (const store) [pool] Incremental noQuestion
-        liftIO $ syncedDown synced `shouldBe` [(btc, "The store at http://store.test/ sent an answer of more than 64 MiB, which hw does not read")]
+        synced <- syncPools cfg (btcStores store) [On btc pool] Incremental noQuestion
+        liftIO $ syncedDown synced `shouldBe` [(AnyNetwork btc, "The store at http://store.test/ sent an answer of more than 64 MiB, which hw does not read")]
         summaries pool `dbShouldBeE` []
 
     it "lists the transactions of more addresses than it asks about at a time" $
@@ -533,7 +535,7 @@ spec = do
               Store.Unspent
                 { Store.block = Store.BlockRef 800000 0,
                   Store.outpoint = OutPoint realPaymentId 0,
-                  Store.value = 50000,
+                  Store.value = Satoshi 50000,
                   Store.script = addressScript (externalAddr 1),
                   Store.address = Just (externalAddr 0)
                 }
@@ -624,7 +626,7 @@ spec = do
       inDatabaseE $ do
         pool <- account
         let store = toStore paymentStore
-            tooMany = store {storeBalances = \addrs -> (<> [Store.Balance (otherAddr 0) 1000 0 1 1 1000]) <$> storeBalances store addrs}
+            tooMany = store {storeBalances = \addrs -> (<> [Store.Balance (otherAddr 0) (Satoshi 1000) (Satoshi 0) 1 1 (Satoshi 1000)]) <$> storeBalances store addrs}
         forM_ [Incremental, Full] $ \mode ->
           lift $ dbShouldFailWith "The store answered about other addresses than the ones asked" $ sync cfg tooMany pool mode noQuestion
 
@@ -670,7 +672,7 @@ spec = do
       inDatabaseE $ do
         pool <- account
         lift $ P.insert_ $ pendingRow pool pendingTx
-        held <- requirePendingTx (txHash pendingTx)
+        held <- valueOn btc <$> requirePendingTx (txHash pendingTx)
         lift $ setPendingTxLabel held "Back to myself"
         _ <- syncWith sentStore pool
         (map txInfoLabel <$> txsAfter pool Nothing Nothing) `dbShouldBeE` ["Back to myself"]
@@ -820,7 +822,7 @@ spec = do
         ((pendingFlags <$>) <$> pendingTxsAfter pool Nothing Nothing)
           `dbShouldBeE` [Just ((pendingHash, False, False, True))]
         -- Nothing is left to free but the change address, which it had none of
-        deleteTx (const (toStore emptyStore)) pendingHash `dbShouldBeE` (0, 0)
+        deleteTx (sameStores (toStore emptyStore)) pendingHash `dbShouldBeE` (0, 0)
         ((pendingFlags <$>) <$> pendingTxsAfter pool Nothing Nothing) `dbShouldBeE` []
 
     -- A reorganisation replaced the payment received, and the store has
@@ -1002,7 +1004,7 @@ spec = do
       inDatabaseE $ do
         (accId, acc) <- testNewAccBch
         liftIO $ dBAccountXPubKey acc `shouldBe` testAccountXPubBch
-        let pool = accountPool acc
+        let pool = valueOn bch (accountPool acc)
         addr <- nextAddress pool
         liftIO $ dBAddressAddress addr `shouldBe` bchExternalAddrText
         res <- sync cfg (toStore cashPaymentStore) pool Incremental noQuestion
@@ -1098,7 +1100,7 @@ spec = do
         (pool, chain) <- paid
         lift $ P.insert_ $ pendingRow pool changeSpendTx
         lift (setPendingTxOnline (nosigHash changeSpendTx)) `dbShouldBeE` 1
-        held <- requirePendingTx (nosigHash changeSpendTx)
+        held <- valueOn btc <$> requirePendingTx (nosigHash changeSpendTx)
         lift $ setPendingTxLabel held "Rent"
         liftIO $ modifyIORef chain (takingTx changeSpendTx)
         _ <- syncOn chain pool
@@ -1239,8 +1241,8 @@ spec = do
       inDatabaseE $ do
         mainPool <- account
         secondPool <- secondAccount
-        _ <- syncPools cfg (const (toStore twoWalletsStore)) [mainPool, secondPool] Incremental noQuestion
-        _ <- syncPools cfg (const (toStore secondLeftOutStore)) [mainPool, secondPool] Incremental noQuestion
+        _ <- syncPools cfg (storesOf btc twoWalletsStore) [On btc mainPool, On btc secondPool] Incremental noQuestion
+        _ <- syncPools cfg (storesOf btc secondLeftOutStore) [On btc mainPool, On btc secondPool] Incremental noQuestion
         listedBalances secondPool `dbShouldBeE` [(Just secondWalletPaymentId, Nothing)]
 
     it "marks a payment a reorganisation left out as dead in a portfolio synced after another one" $
@@ -1661,7 +1663,7 @@ spec = do
       inDatabaseE $ do
         pool <- syncedAccount
         accId <- bip44Id pool
-        lift $ P.insert_ $ DBCoin accId (outpointBytes (OutPoint (fakeTxHash 9) 0)) "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj" 1000 (S.encode (Store.BlockRef 800000 1)) seenTime False False fixtureTime
+        lift $ P.insert_ $ DBCoin accId (outpointBytes (OutPoint (fakeTxHash 9) 0)) "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj" 1000 (encodeSerial (Store.BlockRef 800000 1)) seenTime False False fixtureTime
         _ <- fullSync pool
         coins pool `dbShouldBeE` [OutPoint paid30000Id 0, OutPoint paid20000Id 0]
 
@@ -1715,7 +1717,7 @@ spec = do
       inDatabaseE $ do
         pool <- account
         _ <- syncWith paymentStore pool
-        lift $ P.update (DBRawTxKey (hashBytes realPaymentId)) [DBRawTxBlob P.=. S.encode (spendingTx [(fakeTxHash 5, 0)] [(otherAddr 0, 1000)])]
+        lift $ P.update (DBRawTxKey (hashBytes realPaymentId)) [DBRawTxBlob P.=. encodeSerial (spendingTx [(fakeTxHash 5, 0)] [(otherAddr 0, 1000)])]
         _ <- sync cfg (toStore paymentStore) pool Full noQuestion
         lookupRawTx realPaymentId `dbShouldBeE` Just realPaymentTx
 
@@ -1967,12 +1969,10 @@ spec = do
         pools = do
           portfolio <- testPortfolio
           return (portfolioPool portfolio btcTestnet3, portfolioPool portfolio btcTest4)
-        storeOn net
-          | net == btcTestnet3 = toStore testnetStore
-          | otherwise = toStore testnet4Store
+        stores = storeAmong btcTestnet3 (toStore testnetStore) (storesOf btcTest4 testnet4Store)
         syncBoth = do
           (test, test4) <- pools
-          _ <- syncPools smallGap storeOn [test, test4] Incremental noQuestion
+          _ <- syncPools smallGap stores [On btcTestnet3 test, On btcTest4 test4] Incremental noQuestion
           return (test, test4)
 
     it "have the same key on both networks" $
@@ -1984,8 +1984,8 @@ spec = do
     it "are synced each with the store of its own network" $
       inDatabaseE $ do
         (test, test4) <- pools
-        synced <- syncPools smallGap storeOn [test, test4] Incremental noQuestion
-        liftIO $ map syncResPlace (syncedPools synced) `shouldBe` [Place (PortfolioRef 0 0) btcTestnet3, Place (PortfolioRef 0 0) btcTest4]
+        synced <- syncPools smallGap stores [On btcTestnet3 test, On btcTest4 test4] Incremental noQuestion
+        liftIO $ map syncResPlace (syncedPools synced) `shouldBe` [Place (PortfolioRef 0 0) (AnyNetwork btcTestnet3), Place (PortfolioRef 0 0) (AnyNetwork btcTest4)]
         liftIO $ map syncResConfirmed (syncedPools synced) `shouldBe` [50000, 30000]
 
     -- The scan finds /0/0 on btctest, and /0/1 on btctest4
@@ -2029,7 +2029,7 @@ spec = do
     it "keep a row of their own for a coin and a transaction that the stores of both report" $
       inDatabaseE $ do
         (test, test4) <- pools
-        _ <- syncPools smallGap (const (toStore testnetStore)) [test, test4] Incremental noQuestion
+        _ <- syncPools smallGap (paidEverywhere [(asBitcoin testnetExternalAddr, 50000)]) [On btcTestnet3 test, On btcTest4 test4] Incremental noQuestion
         testId <- bip44Id test
         test4Id <- bip44Id test4
         coinsOfAccount testId `dbShouldBeE` [(OutPoint testnetPaymentId 0, 50000)]
@@ -2058,16 +2058,14 @@ spec = do
         placeOn = Place (PortfolioRef 0 0)
         -- The store of btc pays the first address 50000, and that of bch
         -- the first address there 50000
-        bothUp net
-          | net == bch = toStore cashPaymentStore
-          | otherwise = toStore paymentStore
+        bothUp = bitcoinAndCash (toStore paymentStore) (toStore cashPaymentStore)
 
     it "syncs every pool given, each with the store of its network, in their order" $
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
-        synced <- syncPools cfg bothUp [mainPool, cashPool] Incremental noQuestion
+        synced <- syncPools cfg bothUp [On btc mainPool, On bch cashPool] Incremental noQuestion
         liftIO $ synced {syncedPools = []} `shouldBe` Synced [] [] []
-        liftIO $ places synced `shouldBe` [placeOn btc, placeOn bch]
+        liftIO $ places synced `shouldBe` [placeOn (AnyNetwork btc), placeOn (AnyNetwork bch)]
         summaries mainPool `dbShouldBeE` [(Just realPaymentId, Store.BlockRef 800000 1, 50000)]
         summaries cashPool `dbShouldBeE` [(Just cashPaymentId, Store.BlockRef 800000 1, 50000)]
 
@@ -2075,47 +2073,41 @@ spec = do
       inDatabaseE $ do
         portfolio <- testPortfolio
         pools <- lift $ portfolioPools portfolio.portfolioId
-        synced <- syncPools cfg (const (toStore emptyStore)) pools Incremental noQuestion
+        synced <- syncPools cfg (sameStores (toStore emptyStore)) pools Incremental noQuestion
         liftIO $
           places synced
-            `shouldBe` [placeOn btc, placeOn bch, placeOn btcTestnet3, placeOn btcTest4, placeOn btcRegTest, placeOn bchTest3, placeOn bchTest4, placeOn bchRegTest]
+            `shouldBe` [placeOn (AnyNetwork btc), placeOn (AnyNetwork bch), placeOn (AnyNetwork btcTestnet3), placeOn (AnyNetwork btcTest4), placeOn (AnyNetwork btcRegTest), placeOn (AnyNetwork bchTest3), placeOn (AnyNetwork bchTest4), placeOn (AnyNetwork bchRegTest)]
 
     it "syncs the pools of every portfolio given" $
       inDatabaseE $ do
         first <- testPortfolio
         second <- nextPortfolioOf testMnemonic
-        synced <- syncPools cfg (const (toStore emptyStore)) [portfolioPool first btc, portfolioPool second btc, portfolioPool first bch, portfolioPool second bch] Incremental noQuestion
+        synced <- syncPools cfg (sameStores (toStore emptyStore)) [On btc (portfolioPool first btc), On btc (portfolioPool second btc), On bch (portfolioPool first bch), On bch (portfolioPool second bch)] Incremental noQuestion
         liftIO $
           places synced
-            `shouldBe` [Place (PortfolioRef 0 0) btc, Place (PortfolioRef 0 1) btc, Place (PortfolioRef 0 0) bch, Place (PortfolioRef 0 1) bch]
+            `shouldBe` [Place (PortfolioRef 0 0) (AnyNetwork btc), Place (PortfolioRef 0 1) (AnyNetwork btc), Place (PortfolioRef 0 0) (AnyNetwork bch), Place (PortfolioRef 0 1) (AnyNetwork bch)]
 
     -- The store of bch pays 50000 in block 800000, and that of btc is down
     it "syncs the pools of the networks whose store is up when the store of another is down" $
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
-        let storeOn net
-              | net == bch = toStore cashPaymentStore
-              | otherwise = unhealthy (toStore paymentStore)
-        synced <- syncPools cfg storeOn [mainPool, cashPool] Incremental noQuestion
-        liftIO $ places synced `shouldBe` [placeOn bch]
+        let stores = bitcoinAndCash (unhealthy (toStore paymentStore)) (toStore cashPaymentStore)
+        synced <- syncPools cfg stores [On btc mainPool, On bch cashPool] Incremental noQuestion
+        liftIO $ places synced `shouldBe` [placeOn (AnyNetwork bch)]
         summaries cashPool `dbShouldBeE` [(Just cashPaymentId, Store.BlockRef 800000 1, 50000)]
 
     it "names a network whose store is down with the failure of its store" $
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
-        let storeOn net
-              | net == bch = toStore cashPaymentStore
-              | otherwise = unhealthy (toStore paymentStore)
-        synced <- syncPools cfg storeOn [mainPool, cashPool] Incremental noQuestion
-        liftIO $ (syncedDown synced, syncedNotServed synced) `shouldBe` ([(btc, "The store is down")], [])
+        let stores = bitcoinAndCash (unhealthy (toStore paymentStore)) (toStore cashPaymentStore)
+        synced <- syncPools cfg stores [On btc mainPool, On bch cashPool] Incremental noQuestion
+        liftIO $ (syncedDown synced, syncedNotServed synced) `shouldBe` ([(AnyNetwork btc, "The store is down")], [])
 
     it "leaves the pools of a network whose store is down as they were" $
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
-        let storeOn net
-              | net == bch = toStore cashPaymentStore
-              | otherwise = unhealthy (toStore paymentStore)
-        _ <- syncPools cfg storeOn [mainPool, cashPool] Incremental noQuestion
+        let stores = bitcoinAndCash (unhealthy (toStore paymentStore)) (toStore cashPaymentStore)
+        _ <- syncPools cfg stores [On btc mainPool, On bch cashPool] Incremental noQuestion
         summaries mainPool `dbShouldBeE` []
         syncedBlock mainPool `dbShouldBeE` Nothing
 
@@ -2124,35 +2116,31 @@ spec = do
     -- pays 50000 in block 800000.
     let unreachable = "The store at https://api.haskoin.com/ could not be reached: the connection failed"
         failsOnCoins store = store {storeUnspents = \_ -> throwError unreachable}
-        bitcoinFailsLater net
-          | net == bch = toStore cashPaymentStore
-          | otherwise = failsOnCoins (toStore paymentStore)
+        bitcoinFailsLater = bitcoinAndCash (failsOnCoins (toStore paymentStore)) (toStore cashPaymentStore)
 
     it "syncs the pools of the other networks when the store of one fails after its health check" $
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
-        synced <- syncPools cfg bitcoinFailsLater [mainPool, cashPool] Incremental noQuestion
-        liftIO $ places synced `shouldBe` [placeOn bch]
+        synced <- syncPools cfg bitcoinFailsLater [On btc mainPool, On bch cashPool] Incremental noQuestion
+        liftIO $ places synced `shouldBe` [placeOn (AnyNetwork bch)]
         summaries cashPool `dbShouldBeE` [(Just cashPaymentId, Store.BlockRef 800000 1, 50000)]
 
     it "names a network whose store fails after its health check with that failure" $
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
-        synced <- syncPools cfg bitcoinFailsLater [mainPool, cashPool] Incremental noQuestion
-        liftIO $ syncedDown synced `shouldBe` [(btc, "The store at https://api.haskoin.com/ could not be reached: the connection failed")]
+        synced <- syncPools cfg bitcoinFailsLater [On btc mainPool, On bch cashPool] Incremental noQuestion
+        liftIO $ syncedDown synced `shouldBe` [(AnyNetwork btc, "The store at https://api.haskoin.com/ could not be reached: the connection failed")]
 
     -- Both pools synced with stores at block 800002. The store of btc is
     -- then at block 799901, below block 799902 that the wallet keeps.
     it "leaves out a network whose store is far behind the wallet, and syncs the others" $
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
-        _ <- syncPools cfg bothUp [mainPool, cashPool] Incremental noQuestion
-        let bitcoinBehind net
-              | net == bch = toStore cashPaymentStore
-              | otherwise = toStore (emptyStore {fakeBest = blockAt 799901 1, fakeBlocks = [blockAt 799901 1]})
-        synced <- syncPools cfg bitcoinBehind [mainPool, cashPool] Incremental noQuestion
-        liftIO $ places synced `shouldBe` [placeOn bch]
-        liftIO $ (fst <$> syncedDown synced) `shouldBe` [btc]
+        _ <- syncPools cfg bothUp [On btc mainPool, On bch cashPool] Incremental noQuestion
+        let bitcoinBehind = bitcoinAndCash (toStore (emptyStore {fakeBest = blockAt 799901 1, fakeBlocks = [blockAt 799901 1]})) (toStore cashPaymentStore)
+        synced <- syncPools cfg bitcoinBehind [On btc mainPool, On bch cashPool] Incremental noQuestion
+        liftIO $ places synced `shouldBe` [placeOn (AnyNetwork bch)]
+        liftIO $ (fst <$> syncedDown synced) `shouldBe` [AnyNetwork btc]
         deadSummaries mainPool `dbShouldBeE` []
 
     -- The summary of the payment and the balance of its address were
@@ -2160,7 +2148,7 @@ spec = do
     it "undoes what the sync of a pool wrote before the store of its network failed" $
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
-        _ <- syncPools cfg bitcoinFailsLater [mainPool, cashPool] Incremental noQuestion
+        _ <- syncPools cfg bitcoinFailsLater [On btc mainPool, On bch cashPool] Incremental noQuestion
         summaries mainPool `dbShouldBeE` []
         balances mainPool `dbShouldBeE` (0, 0, 0)
         syncedBlock mainPool `dbShouldBeE` Nothing
@@ -2173,9 +2161,9 @@ spec = do
         second <- (`portfolioPool` btc) <$> nextPortfolioOf testMnemonic
         _ <- nextAddress second
         asked <- liftIO $ newIORef []
-        let storeOn _ = notingBalanceRequests asked (failsOnCoins (toStore paymentStore))
-        synced <- syncPools cfg storeOn [first, second] Incremental noQuestion
-        liftIO $ (places synced, syncedDown synced) `shouldBe` ([], [(btc, "The store at https://api.haskoin.com/ could not be reached: the connection failed")])
+        let stores = btcStores (notingBalanceRequests asked (failsOnCoins (toStore paymentStore)))
+        synced <- syncPools cfg stores [On btc first, On btc second] Incremental noQuestion
+        liftIO $ (places synced, syncedDown synced) `shouldBe` ([], [(AnyNetwork btc, "The store at https://api.haskoin.com/ could not be reached: the connection failed")])
         liftIO $ (any (account1Addr `elem`) <$> readIORef asked) `shouldReturn` False
 
     -- The store of btc reports every address used, as one that lies does,
@@ -2187,33 +2175,26 @@ spec = do
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
         lyingStore <- everyAddressUsed
-        let storeOn net
-              | net == bch = toStore cashPaymentStore
-              | otherwise = lyingStore
+        let stores = bitcoinAndCash lyingStore (toStore cashPaymentStore)
         lift $
           dbShouldFailWith "The store reports used addresses as far as 1019 past the 1 receiving address the bip44 account of portfolio0 on btc has, and more beyond. The scan stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time." $
-            syncPools cfg storeOn [cashPool, mainPool] Incremental stopLooking
+            syncPools cfg stores [On bch cashPool, On btc mainPool] Incremental stopLooking
 
     -- Few users have a server for every network: the public one has no
     -- regtest chain
     it "names a network without a server apart, which is no failure" $
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
-        let storeOn net
-              | net == bch = withoutServer (toStore emptyStore)
-              | otherwise = toStore paymentStore
-        synced <- syncPools cfg storeOn [mainPool, cashPool] Incremental noQuestion
-        liftIO $ (places synced, syncedNotServed synced, syncedDown synced) `shouldBe` ([placeOn btc], [bch], [])
+        let stores = bitcoinAndCash (toStore paymentStore) (withoutServer (toStore emptyStore))
+        synced <- syncPools cfg stores [On btc mainPool, On bch cashPool] Incremental noQuestion
+        liftIO $ (places synced, syncedNotServed synced, syncedDown synced) `shouldBe` ([placeOn (AnyNetwork btc)], [AnyNetwork bch], [])
 
     it "tells a network that is down from one without a server, in one sync" $
       inDatabaseE $ do
         portfolio <- testPortfolio
-        let storeOn net
-              | net == btc = toStore emptyStore
-              | net == bch = unhealthy (toStore emptyStore)
-              | otherwise = withoutServer (toStore emptyStore)
-        synced <- syncPools cfg storeOn [portfolioPool portfolio net | net <- [btc, bch, btcTestnet3, btcRegTest]] Incremental noQuestion
-        liftIO $ (places synced, syncedNotServed synced, syncedDown synced) `shouldBe` ([placeOn btc], [btcTestnet3, btcRegTest], [(bch, "The store is down")])
+        let stores = storeAmong btc (toStore emptyStore) (storeAmong bch (unhealthy (toStore emptyStore)) (sameStores (withoutServer (toStore emptyStore))))
+        synced <- syncPools cfg stores [On net (portfolioPool portfolio net) | AnyNetwork net <- [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTestnet3, AnyNetwork btcRegTest]] Incremental noQuestion
+        liftIO $ (places synced, syncedNotServed synced, syncedDown synced) `shouldBe` ([placeOn (AnyNetwork btc)], [AnyNetwork btcTestnet3, AnyNetwork btcRegTest], [(AnyNetwork bch, "The store is down")])
 
     it "asks the store of a network once whether it is up, however many pools the network has" $
       inDatabaseE $ do
@@ -2221,10 +2202,8 @@ spec = do
         second <- nextPortfolioOf testMnemonic
         checks <- liftIO $ newIORef (0 :: Int)
         let down = (toStore emptyStore) {storeHealth = liftIO (modifyIORef checks (+ 1)) >> throwError (NoServer "The network has no server")}
-            storeOn net
-              | net == bch = down
-              | otherwise = toStore emptyStore
-        _ <- syncPools cfg storeOn [portfolioPool first btc, portfolioPool first bch, portfolioPool second bch] Incremental noQuestion
+            stores = bitcoinAndCash (toStore emptyStore) down
+        _ <- syncPools cfg stores [On btc (portfolioPool first btc), On bch (portfolioPool first bch), On bch (portfolioPool second bch)] Incremental noQuestion
         liftIO $ readIORef checks `shouldReturn` 1
 
     -- Both stores are up
@@ -2232,41 +2211,39 @@ spec = do
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
         steps <- liftIO $ newIORef []
-        _ <- syncPools cfg (const (toStore emptyStore)) [mainPool, cashPool] Incremental noQuestion {status = notingSteps steps}
-        liftIO $ (take 2 <$> readIORef steps) `shouldReturn` [("sync", CheckingHealth btc), ("sync", CheckingHealth bch)]
+        _ <- syncPools cfg (sameStores (toStore emptyStore)) [On btc mainPool, On bch cashPool] Incremental noQuestion {status = notingSteps steps}
+        liftIO $ (take 2 <$> readIORef steps) `shouldReturn` [("sync", CheckingHealth (AnyNetwork btc)), ("sync", CheckingHealth (AnyNetwork bch))]
 
     it "fails with the failure of the first store when the store of every network is down" $
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
         lift $
           dbShouldFailWith "The store is down" $
-            syncPools cfg (const (unhealthy (toStore emptyStore))) [mainPool, cashPool] Incremental noQuestion
+            syncPools cfg (sameStores (unhealthy (toStore emptyStore))) [On btc mainPool, On bch cashPool] Incremental noQuestion
 
     it "fails when none of the networks has a server, naming them and the command that sets one" $
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
         lift $
           dbShouldFailWith "None of the networks btc and bch has a server to ask about its chain. To set one, give the address of a haskoin-store of the network:\n  hw setconfig --host NETWORK=URL" $
-            syncPools cfg (const (withoutServer (toStore emptyStore))) [mainPool, cashPool] Incremental noQuestion
+            syncPools cfg (sameStores (withoutServer (toStore emptyStore))) [On btc mainPool, On bch cashPool] Incremental noQuestion
 
     it "fails with the failure of the store that is down when no other network has a server" $
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
-        let storeOn net
-              | net == bch = withoutServer (toStore emptyStore)
-              | otherwise = unhealthy (toStore emptyStore)
-        lift $ dbShouldFailWith "The store is down" $ syncPools cfg storeOn [mainPool, cashPool] Incremental noQuestion
+        let stores = bitcoinAndCash (unhealthy (toStore emptyStore)) (withoutServer (toStore emptyStore))
+        lift $ dbShouldFailWith "The store is down" $ syncPools cfg stores [On btc mainPool, On bch cashPool] Incremental noQuestion
 
     it "syncs nothing, and does not fail, when no pool is given" $
       inDatabaseE $
-        syncPools cfg (const (unhealthy (toStore emptyStore))) [] Incremental noQuestion `dbShouldBeE` Synced [] [] []
+        syncPools cfg (sameStores (unhealthy (toStore emptyStore))) [] Incremental noQuestion `dbShouldBeE` Synced [] [] []
 
     it "syncs each pool in full when told to" $
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
-        _ <- syncPools cfg bothUp [mainPool, cashPool] Incremental noQuestion
+        _ <- syncPools cfg bothUp [On btc mainPool, On bch cashPool] Incremental noQuestion
         asked <- liftIO $ newIORef []
-        _ <- syncPools cfg (notingTxRequests asked . bothUp) [mainPool, cashPool] Full noQuestion
+        _ <- syncPools cfg (Stores (notingTxRequests asked . storeOn bothUp)) [On btc mainPool, On bch cashPool] Full noQuestion
         liftIO $ (concat <$> readIORef asked) `shouldReturn` [realPaymentId, cashPaymentId]
 
   describe "Scanning a chain for used addresses" $ do
@@ -2277,7 +2254,7 @@ spec = do
     let scanOf store = runExceptT $ scanChain store Bip44 testAccountPub extDeriv 3 newChain "on the chain" noQuestion
         scan = scanOf . toStore
         -- A store where the given addresses each have one transaction
-        used addrs = emptyStore {fakeBalances = [Store.Balance addr 1000 0 1 1 1000 | addr <- addrs]}
+        used addrs = emptyStore {fakeBalances = [Store.Balance addr (Satoshi 1000) (Satoshi 0) 1 1 (Satoshi 1000) | addr <- addrs]}
         -- The scan of the store, and the addresses of each of its requests
         requestsOf store = do
           asked <- newIORef []
@@ -2306,13 +2283,13 @@ spec = do
       requestsOf (used [externalAddr 0]) `shouldReturn` (Right 1, [take 3 externalAddrs, [externalAddr 3]])
 
     it "counts an address whose coins are all spent as used" $
-      scan (emptyStore {fakeBalances = [Store.Balance (externalAddr 1) 0 0 0 2 1000]}) `shouldReturn` Right 2
+      scan (emptyStore {fakeBalances = [Store.Balance (externalAddr 1) (Satoshi 0) (Satoshi 0) 0 2 (Satoshi 1000)]}) `shouldReturn` Right 2
 
     it "ignores an address the store lists without transactions" $
-      scan (emptyStore {fakeBalances = [Store.Balance (externalAddr 1) 0 0 0 0 0]}) `shouldReturn` Right 0
+      scan (emptyStore {fakeBalances = [Store.Balance (externalAddr 1) (Satoshi 0) (Satoshi 0) 0 0 (Satoshi 0)]}) `shouldReturn` Right 0
 
     it "fails when the store fails" $
-      scanOf ((toStore emptyStore) {storeBalances = \_ -> throwError "The store is down"}) `shouldReturn` Left "The store is down"
+      scanOf ((toStore emptyStore) {storeBalances = \_ -> throwError "The store is down"} :: Store 'Btc) `shouldReturn` Left "The store is down"
 
     -- With a gap of 3, the scan asks about three addresses at a time: it
     -- has found 1002 used ones when it asks, and 1002 more when it asks
@@ -2416,11 +2393,11 @@ spec = do
         liftIO $ names `shouldSatisfy` all (== "portfolio0 of wallet0 btc")
 
     it "names a pool by its portfolio and its network in a database of one wallet" $
-      poolLabel WithoutWallets (Place (PortfolioRef 0 0) btc) `shouldBe` "portfolio0 btc"
+      poolLabel WithoutWallets (Place (PortfolioRef 0 0) (AnyNetwork btc)) `shouldBe` "portfolio0 btc"
 
     it "names the wallet of a pool after its portfolio in a database of several wallets, wallet0 too" $ do
-      poolLabel WithWallets (Place (PortfolioRef 0 0) btc) `shouldBe` "portfolio0 of wallet0 btc"
-      poolLabel WithWallets (Place (PortfolioRef 1 2) bch) `shouldBe` "portfolio2 of wallet1 bch"
+      poolLabel WithWallets (Place (PortfolioRef 0 0) (AnyNetwork btc)) `shouldBe` "portfolio0 of wallet0 btc"
+      poolLabel WithWallets (Place (PortfolioRef 1 2) (AnyNetwork bch)) `shouldBe` "portfolio2 of wallet1 bch"
 
     -- With a gap of 3, the receiving chain of the bip44 account takes
     -- three requests: the first finds address 0, the second address 3,
@@ -2471,81 +2448,79 @@ spec = do
     -- Portfolios 0 and 2 of the test seed were paid at the first receiving
     -- address of their bip44 account on Bitcoin; portfolio 1 and the ones
     -- after 2 never were
-    let paidAccounts = paidStore [(externalAddr 0, 50000), (account2Addr, 20000)]
+    let paidAccounts = paidEverywhere [(externalAddr 0, 50000), (account2Addr, 20000)]
         -- A recovery on the networks, each asked of the same store
-        recoverOn networks store seed gap = recoverSeed cfg (const (toStore store)) networks seed gap noQuestion
-        found networks store seed gap = recoveredPortfolios <$> recoverOn networks store seed gap
+        recoverOn networks stores seed gap = recoverSeed cfg stores networks seed gap noQuestion
+        found networks stores seed gap = recoveredPortfolios <$> recoverOn networks stores seed gap
         nothingRecovered = Recovered Nothing [] [] []
         placeOf portfolio = Place (PortfolioRef 0 portfolio)
 
     it "finds the portfolios that were paid, looking past a run of unpaid ones shorter than the gap" $
       inDatabaseE $
-        found [btc] paidAccounts testSeed 2 `dbShouldBeE` [0, 2]
+        found [AnyNetwork btc] paidAccounts testSeed 2 `dbShouldBeE` [0, 2]
 
     it "stops after as many unpaid portfolios in a row as the gap: with a gap of 1, portfolio 2 is not found" $
       inDatabaseE $
-        found [btc] paidAccounts testSeed 1 `dbShouldBeE` [0]
+        found [AnyNetwork btc] paidAccounts testSeed 1 `dbShouldBeE` [0]
 
     -- Portfolios 0 and 10 were paid. The nine between them never were.
     it "finds, with the default gap of 10, a paid portfolio after nine that were never paid" $
       inDatabaseE $
-        found [btc] (paidStore [(externalAddr 0, 50000), (account10Addr, 20000)]) testSeed 10 `dbShouldBeE` [0, 10]
+        found [AnyNetwork btc] (paidEverywhere [(externalAddr 0, 50000), (account10Addr, 20000)]) testSeed 10 `dbShouldBeE` [0, 10]
 
     -- Portfolios 0 and 11 were paid. The ten between them never were.
     it "does not find, with the default gap of 10, a paid portfolio after ten that were never paid" $
       inDatabaseE $
-        found [btc] (paidStore [(externalAddr 0, 50000), (account11Addr, 20000)]) testSeed 10 `dbShouldBeE` [0]
+        found [AnyNetwork btc] (paidEverywhere [(externalAddr 0, 50000), (account11Addr, 20000)]) testSeed 10 `dbShouldBeE` [0]
 
     -- Portfolios 0 and 1 make the gap of 2 before portfolio 2 is looked at
     it "finds nothing when the first portfolios, as many as the gap, were never paid, though a later one was" $
       inDatabaseE $ do
-        recoverOn [btc] (paidStore [(account2Addr, 20000)]) testSeed 2 `dbShouldBeE` nothingRecovered
+        recoverOn [AnyNetwork btc] (paidEverywhere [(account2Addr, 20000)]) testSeed 2 `dbShouldBeE` nothingRecovered
         walletsHeld `dbShouldBeE` []
 
     it "looks at portfolio 0, then at portfolio 1, on every network given: one window of the receiving chain of each account" $ do
       asked <- newIORef []
-      let store = notingBalanceRequests asked (toStore emptyStore)
-      inDatabaseE $ recoverSeed cfg (const store) [btc, bch] testSeed 2 noQuestion `dbShouldBeE` nothingRecovered
+      inDatabaseE $ recoverSeed cfg (notingEverywhere asked) [AnyNetwork btc, AnyNetwork bch] testSeed 2 noQuestion `dbShouldBeE` nothingRecovered
       windows <- readIORef asked
       map length windows `shouldBe` [20, 20, 20, 20, 20, 20]
       map (take 1) windows
-        `shouldBe` [[externalAddr 0], [segwitExternalAddr 0], [bchExternalAddr], [account1Addr], [segwitAccount1Addr], [bchAccount1Addr]]
+        `shouldBe` [[externalAddr 0], [segwitExternalAddr 0], [asBitcoin bchExternalAddr], [account1Addr], [segwitAccount1Addr], [asBitcoin bchAccount1Addr]]
 
     -- The twelve accounts of portfolio 0. The test networks share their
     -- keys, so each is asked about the same addresses.
     it "looks at every account of a portfolio on the eight networks, the test networks included" $ do
       asked <- newIORef []
-      let store = notingBalanceRequests asked (toStore emptyStore)
-      inDatabaseE $ recoverSeed cfg (const store) portfolioNetworks testSeed 1 noQuestion `dbShouldBeE` nothingRecovered
+      inDatabaseE $ recoverSeed cfg (notingEverywhere asked) portfolioNetworks testSeed 1 noQuestion `dbShouldBeE` nothingRecovered
       windows <- readIORef asked
       map (take 1) windows
         `shouldBe` [ [externalAddr 0],
                      [segwitExternalAddr 0],
-                     [bchExternalAddr],
-                     [testnetExternalAddr],
-                     [testnetSegwitAddr],
-                     [testnetExternalAddr],
-                     [testnetSegwitAddr],
-                     [testnetExternalAddr],
-                     [testnetSegwitAddr],
-                     [testnetExternalAddr],
-                     [testnetExternalAddr],
-                     [testnetExternalAddr]
+                     [asBitcoin bchExternalAddr],
+                     [asBitcoin testnetExternalAddr],
+                     [asBitcoin testnetSegwitAddr],
+                     [asBitcoin testnetExternalAddr],
+                     [asBitcoin testnetSegwitAddr],
+                     [asBitcoin testnetExternalAddr],
+                     [asBitcoin testnetSegwitAddr],
+                     [asBitcoin testnetExternalAddr],
+                     [asBitcoin testnetExternalAddr],
+                     [asBitcoin testnetExternalAddr]
                    ]
 
     it "creates the whole portfolio, with its twelve accounts, when one account of it was paid on Bitcoin Cash alone" $
       inDatabaseE $ do
-        found portfolioNetworks (paidStore [(bchExternalAddr, 50000)]) testSeed 1 `dbShouldBeE` [0]
+        found portfolioNetworks (paidEverywhere [(asBitcoin bchExternalAddr, 50000)]) testSeed 1 `dbShouldBeE` [0]
         accountsHeld `dbShouldBeE` twelveOf 0
 
     it "creates the whole portfolio when one account of it was paid on a test network alone" $
       inDatabaseE $ do
-        found portfolioNetworks (paidStore [(testnetExternalAddr, 50000)]) testSeed 1 `dbShouldBeE` [0]
+        found portfolioNetworks (paidEverywhere [(asBitcoin testnetExternalAddr, 50000)]) testSeed 1 `dbShouldBeE` [0]
         accountsHeld `dbShouldBeE` twelveOf 0
 
     it "creates the whole portfolio when its bip84 account alone was paid" $
       inDatabaseE $ do
-        found portfolioNetworks (paidStore [(segwitExternalAddr 0, 30000)]) testSeed 1 `dbShouldBeE` [0]
+        found portfolioNetworks (paidEverywhere [(segwitExternalAddr 0, 30000)]) testSeed 1 `dbShouldBeE` [0]
         accountsHeld `dbShouldBeE` twelveOf 0
 
     it "creates every account of each portfolio found, the test networks included" $
@@ -2556,12 +2531,12 @@ spec = do
     -- Portfolio 2 alone was paid. A wallet always has portfolio 0.
     it "gives the wallet found its portfolio 0, whole, though that one was never paid" $
       inDatabaseE $ do
-        found [btc] (paidStore [(account2Addr, 20000)]) testSeed 3 `dbShouldBeE` [2]
+        found [AnyNetwork btc] (paidEverywhere [(account2Addr, 20000)]) testSeed 3 `dbShouldBeE` [2]
         accountsHeld `dbShouldBeE` (twelveOf 0 <> twelveOf 2)
 
     it "creates the wallet of the seed for the portfolios found, with the fingerprint of the seed" $
       inDatabaseE $ do
-        recovered <- recoverOn [btc] paidAccounts testSeed 2
+        recovered <- recoverOn [AnyNetwork btc] paidAccounts testSeed 2
         liftIO $ recoveredWallet recovered `shouldBe` Just 0
         walletsHeld `dbShouldBeE` [(0, "bc560f95")]
 
@@ -2569,16 +2544,16 @@ spec = do
     -- receiving address of each was found used on Bitcoin, and generated.
     it "syncs the portfolios found on the networks searched, and says what each holds" $
       inDatabaseE $ do
-        recovered <- recoverOn [btc, bch] paidAccounts testSeed 2
+        recovered <- recoverOn [AnyNetwork btc, AnyNetwork bch] paidAccounts testSeed 2
         let syncs = recoveredSyncs recovered
         liftIO $ do
-          map syncResPlace syncs `shouldBe` [placeOf 0 btc, placeOf 0 bch, placeOf 2 btc, placeOf 2 bch]
+          map syncResPlace syncs `shouldBe` [placeOf 0 (AnyNetwork btc), placeOf 0 (AnyNetwork bch), placeOf 2 (AnyNetwork btc), placeOf 2 (AnyNetwork bch)]
           map syncResConfirmed syncs `shouldBe` [50000, 0, 20000, 0]
           map syncResNewAddrs syncs `shouldBe` [1, 0, 1, 0]
 
     it "stores the transactions and the coins of the portfolios found" $
       inDatabaseE $ do
-        _ <- recoverOn [btc] paidAccounts testSeed 2
+        _ <- recoverOn [AnyNetwork btc] paidAccounts testSeed 2
         portfolios <- lift getAllPortfolios
         let pools = [portfolioPool portfolio btc | portfolio <- portfolios]
         mapM summaries pools
@@ -2589,7 +2564,7 @@ spec = do
 
     it "creates nothing for a seed that was never paid" $
       inDatabaseE $ do
-        recoverOn portfolioNetworks emptyStore testSeed 2 `dbShouldBeE` nothingRecovered
+        recoverOn portfolioNetworks (sameStores (toStore emptyStore)) testSeed 2 `dbShouldBeE` nothingRecovered
         walletsHeld `dbShouldBeE` []
         accountsHeld `dbShouldBeE` []
 
@@ -2597,7 +2572,7 @@ spec = do
     -- first, as every wallet has it
     it "makes portfolio 0 of the new wallet the active portfolio, in a database without a portfolio, though portfolio 2 alone was paid" $
       inDatabaseE $ do
-        _ <- recoverOn [btc] (paidStore [(account2Addr, 20000)]) testSeed 3
+        _ <- recoverOn [AnyNetwork btc] (paidEverywhere [(account2Addr, 20000)]) testSeed 3
         activePortfolioRef `dbShouldBeE` Just (PortfolioRef 0 0)
 
     -- wallet0 is of the second test mnemonic; the test mnemonic recovers
@@ -2605,13 +2580,13 @@ spec = do
     it "leaves the active portfolio of the database as it is when it creates the portfolios of another wallet" $
       inDatabaseE $ do
         _ <- portfolioOf testMnemonic2
-        _ <- recoverOn [btc] paidAccounts testSeed 2
+        _ <- recoverOn [AnyNetwork btc] paidAccounts testSeed 2
         activePortfolioRef `dbShouldBeE` Just (PortfolioRef 0 0)
         (map portfolioRef <$> lift getAllPortfolios) `dbShouldBeE` [PortfolioRef 0 0, PortfolioRef 1 0, PortfolioRef 1 2]
 
     it "makes no portfolio active for a seed that was never paid" $
       inDatabaseE $ do
-        _ <- recoverOn portfolioNetworks emptyStore testSeed 2
+        _ <- recoverOn portfolioNetworks (sameStores (toStore emptyStore)) testSeed 2
         activePortfolioRef `dbShouldBeE` Nothing
 
     -- The wallet has portfolio 0, whole. Portfolio 2 alone was paid: were
@@ -2620,7 +2595,7 @@ spec = do
     it "passes over a portfolio the wallet has whole already, without counting it" $
       inDatabaseE $ do
         _ <- testPortfolio
-        recovered <- recoverOn [btc] (paidStore [(account2Addr, 20000)]) testSeed 2
+        recovered <- recoverOn [AnyNetwork btc] (paidEverywhere [(account2Addr, 20000)]) testSeed 2
         liftIO $ (recoveredWallet recovered, recoveredPortfolios recovered) `shouldBe` (Just 0, [2])
 
     -- wallet0 is of the second test mnemonic, 4435aa1c, and wallet1 of the
@@ -2629,7 +2604,7 @@ spec = do
       inDatabaseE $ do
         _ <- portfolioOf testMnemonic2
         _ <- testPortfolio
-        recovered <- recoverOn [btc] (paidStore [(account2Addr, 20000)]) testSeed 3
+        recovered <- recoverOn [AnyNetwork btc] (paidEverywhere [(account2Addr, 20000)]) testSeed 3
         liftIO $ (recoveredWallet recovered, recoveredPortfolios recovered) `shouldBe` (Just 1, [2])
         portfolios <- lift getAllPortfolios
         liftIO $
@@ -2645,14 +2620,14 @@ spec = do
           $ do
             held <- lift $ insertWallet testFingerprint
             _ <- createPortfolio testSeed2 held 0
-            recoverOn [btc] paidAccounts testSeed 2
+            recoverOn [AnyNetwork btc] paidAccounts testSeed 2
 
     -- Portfolio 0 is paid, 1 is not, 2 is, and 3 and 4 are not, which ends
     -- the search with a gap of 2. Each line tells what came before it.
     it "tells each portfolio it looks at, with the portfolios found paid so far" $
       inDatabaseE $ do
         steps <- liftIO $ newIORef []
-        _ <- recoverSeed cfg (const (toStore paidAccounts)) [btc] testSeed 2 noQuestion {status = notingSteps steps}
+        _ <- recoverSeed cfg paidAccounts [AnyNetwork btc] testSeed 2 noQuestion {status = notingSteps steps}
         told <- liftIO $ readIORef steps
         liftIO $
           [statusText name step | (name, step) <- told, name == "recover"]
@@ -2665,14 +2640,14 @@ spec = do
 
     it "passes over an index whose child key is invalid, without counting it" $
       inDatabaseE $
-        found [btc] paidAccounts seedWithoutIndex1 1 `dbShouldBeE` [0, 2]
+        found [AnyNetwork btc] paidAccounts seedWithoutIndex1 1 `dbShouldBeE` [0, 2]
 
     it "asks on the receiving chain of an account of the seed, named by its path and its network" $
       inDatabaseE $ do
         store <- everyAddressUsed
         lift $
           dbShouldFailWith "The store reports used addresses as far as 1000 on the receiving chain of the account /44'/0'/0' of the seed on btc, and more beyond. The scan stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time." $
-            recoverSeed cfg (const store) [btc] testSeed 1 stopLooking
+            recoverSeed cfg (btcStores store) [AnyNetwork btc] testSeed 1 stopLooking
 
     -- The store reports the portfolios 0 to 39 of the seed paid at the
     -- first receiving address of their bip44 account on Bitcoin. The
@@ -2683,7 +2658,7 @@ spec = do
         asked <- liftIO $ newIORef []
         lift $
           dbShouldFailWith "The store reports payments to 40 portfolios of the seed, as far as portfolio39. The search stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time." $
-            recoverSeed cfg (const (toStore (paidStore [(addr, 1000) | addr <- firstAddrs]))) [btc] testSeed 1 (answering asked 1)
+            recoverSeed cfg (storesOf btc (paidStore [(addr, 1000) | addr <- firstAddrs])) [AnyNetwork btc] testSeed 1 (answering asked 1)
         liftIO $
           readIORef asked
             `shouldReturn` [ "The store reports payments to 20 portfolios of the seed, as far as portfolio19.",
@@ -2694,7 +2669,7 @@ spec = do
     it "creates nothing when the answer is no" $
       inDatabaseE $ do
         let firstAddrs = firstAddrsOfAccounts 20
-        lift $ dbShouldFailWith "The store reports payments to 20 portfolios of the seed, as far as portfolio19. The search stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time." $ recoverSeed cfg (const (toStore (paidStore [(addr, 1000) | addr <- firstAddrs]))) [btc] testSeed 1 stopLooking
+        lift $ dbShouldFailWith "The store reports payments to 20 portfolios of the seed, as far as portfolio19. The search stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time." $ recoverSeed cfg (storesOf btc (paidStore [(addr, 1000) | addr <- firstAddrs])) [AnyNetwork btc] testSeed 1 stopLooking
         walletsHeld `dbShouldBeE` []
 
     -- The store reports the portfolios 0 to 20 of the seed paid: 21, one
@@ -2703,7 +2678,7 @@ spec = do
       inDatabaseE $ do
         let firstAddrs = firstAddrsOfAccounts 21
         let store = toStore (paidStore [(addr, 1000) | addr <- firstAddrs])
-        (recoveredPortfolios <$> recoverSeed cfg (const store) [btc] testSeed 1 keepLooking)
+        (recoveredPortfolios <$> recoverSeed cfg (btcStores store) [AnyNetwork btc] testSeed 1 keepLooking)
           `dbShouldBeE` [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
 
   describe "Recovering a seed when the store of a network cannot be asked" $ do
@@ -2712,22 +2687,18 @@ spec = do
     -- paid on Bitcoin Cash alone, and portfolio 1 on Bitcoin alone.
     let paidOnCash = toStore (paidStore [(bchExternalAddr, 50000)])
         paidOnBitcoin = toStore (paidStore [(account1Addr, 20000)])
-        cashDown net
-          | net == bch = unhealthy paidOnCash
-          | otherwise = paidOnBitcoin
-        cashNotServed net
-          | net == bch = withoutServer paidOnCash
-          | otherwise = paidOnBitcoin
+        cashDown = bitcoinAndCash paidOnBitcoin (unhealthy paidOnCash)
+        cashNotServed = bitcoinAndCash paidOnBitcoin (withoutServer paidOnCash)
         -- The recovery of the test seed on the networks whose store is up
-        recoverWhereUp storeOn gap = do
-          served <- liftIO $ servedNetworks (networkHost cfg) storeOn [btc, bch]
-          recovered <- recoverSeed cfg storeOn (servedUp served) testSeed gap noQuestion
+        recoverWhereUp stores gap = do
+          served <- liftIO $ servedNetworks (networkHost cfg) stores [AnyNetwork btc, AnyNetwork bch]
+          recovered <- recoverSeed cfg stores (servedUp served) testSeed gap noQuestion
           return (served, recovered)
 
     it "leaves a network whose store is down out of those searched, with the failure of its store" $
       inDatabaseE $ do
         (served, _) <- recoverWhereUp cashDown 2
-        liftIO $ served `shouldBe` Served {servedUp = [btc], servedNot = [], servedDown = [(bch, "The store is down")]}
+        liftIO $ served `shouldBe` Served {servedUp = [AnyNetwork btc], servedNot = [], servedDown = [(AnyNetwork bch, "The store is down")]}
 
     it "searches the other networks, and finds the portfolio paid there" $
       inDatabaseE $ do
@@ -2739,7 +2710,7 @@ spec = do
     it "syncs the portfolios of the wallet on the networks searched alone" $
       inDatabaseE $ do
         (_, recovered) <- recoverWhereUp cashDown 2
-        liftIO $ map syncResPlace (recoveredSyncs recovered) `shouldBe` [Place (PortfolioRef 0 0) btc, Place (PortfolioRef 0 1) btc]
+        liftIO $ map syncResPlace (recoveredSyncs recovered) `shouldBe` [Place (PortfolioRef 0 0) (AnyNetwork btc), Place (PortfolioRef 0 1) (AnyNetwork btc)]
         portfolio <- testPortfolio
         balances (portfolioPool portfolio bch) `dbShouldBeE` (0, 0, 0)
 
@@ -2753,37 +2724,33 @@ spec = do
 
     it "finds that portfolio once the store of the network is up" $
       inDatabaseE $ do
-        let bothUp net = if net == bch then paidOnCash else paidOnBitcoin
+        let bothUp = bitcoinAndCash paidOnBitcoin paidOnCash
         (served, recovered) <- recoverWhereUp bothUp 1
-        liftIO $ servedUp served `shouldBe` [btc, bch]
+        liftIO $ servedUp served `shouldBe` [AnyNetwork btc, AnyNetwork bch]
         liftIO $ recoveredPortfolios recovered `shouldBe` [0, 1]
 
     it "asks the store of the network left out about no address" $
       inDatabaseE $ do
         asked <- liftIO $ newIORef []
-        let storeOn net
-              | net == bch = unhealthy (notingBalanceRequests asked paidOnCash)
-              | otherwise = paidOnBitcoin
-        _ <- recoverWhereUp storeOn 2
+        let stores = bitcoinAndCash paidOnBitcoin (unhealthy (notingBalanceRequests asked paidOnCash))
+        _ <- recoverWhereUp stores 2
         liftIO $ readIORef asked `shouldReturn` []
 
     it "leaves a network the host does not serve out of those searched, named apart, which is no failure" $
       inDatabaseE $ do
         (served, recovered) <- recoverWhereUp cashNotServed 1
-        liftIO $ served `shouldBe` Served {servedUp = [btc], servedNot = [bch], servedDown = []}
+        liftIO $ served `shouldBe` Served {servedUp = [AnyNetwork btc], servedNot = [AnyNetwork bch], servedDown = []}
         liftIO $ recovered `shouldBe` Recovered Nothing [] [] []
 
     -- The store of Bitcoin Cash answers its health check, then fails on
     -- the first addresses it is asked about
     let unreachable = "The store at https://api.haskoin.com/ could not be reached: the connection failed"
-        cashFailsLater net
-          | net == bch = paidOnCash {storeBalances = \_ -> throwError unreachable}
-          | otherwise = paidOnBitcoin
+        cashFailsLater = bitcoinAndCash paidOnBitcoin (paidOnCash {storeBalances = \_ -> throwError unreachable})
 
     it "names a network whose store fails during the search with that failure" $
       inDatabaseE $ do
         (_, recovered) <- recoverWhereUp cashFailsLater 2
-        liftIO $ recoveredDown recovered `shouldBe` [(bch, "The store at https://api.haskoin.com/ could not be reached: the connection failed")]
+        liftIO $ recoveredDown recovered `shouldBe` [(AnyNetwork bch, "The store at https://api.haskoin.com/ could not be reached: the connection failed")]
 
     it "goes on searching the other networks when the store of one fails during the search, and finds the portfolio paid there" $
       inDatabaseE $ do
@@ -2793,10 +2760,8 @@ spec = do
     it "asks the store of a network that failed during the search nothing more" $
       inDatabaseE $ do
         asked <- liftIO $ newIORef []
-        let storeOn net
-              | net == bch = notingBalanceRequests asked (cashFailsLater bch)
-              | otherwise = paidOnBitcoin
-        _ <- recoverWhereUp storeOn 2
+        let stores = bitcoinAndCash paidOnBitcoin (notingBalanceRequests asked (storeOn cashFailsLater bch))
+        _ <- recoverWhereUp stores 2
         liftIO $ (length <$> readIORef asked) `shouldReturn` 1
 
     -- Both stores answer the search: portfolio 0 was paid on Bitcoin Cash,
@@ -2804,9 +2769,7 @@ spec = do
     -- sync of portfolio 1 there asks for the coins of its paid address.
     -- Portfolio 0 has no address on Bitcoin, so its sync there asks for no
     -- coin, and is done before.
-    let bitcoinFailsInSync net
-          | net == bch = paidOnCash
-          | otherwise = paidOnBitcoin {storeUnspents = \_ -> throwError unreachable}
+    let bitcoinFailsInSync = bitcoinAndCash (paidOnBitcoin {storeUnspents = \_ -> throwError unreachable}) paidOnCash
 
     it "keeps the portfolios found when the store of a network fails during their syncs" $
       inDatabaseE $ do
@@ -2816,12 +2779,12 @@ spec = do
     it "names a network whose store fails during the syncs with that failure" $
       inDatabaseE $ do
         (_, recovered) <- recoverWhereUp bitcoinFailsInSync 2
-        liftIO $ recoveredDown recovered `shouldBe` [(btc, "The store at https://api.haskoin.com/ could not be reached: the connection failed")]
+        liftIO $ recoveredDown recovered `shouldBe` [(AnyNetwork btc, "The store at https://api.haskoin.com/ could not be reached: the connection failed")]
 
     it "keeps the syncs done before the store of a network fails during the syncs, and goes on with the other networks" $
       inDatabaseE $ do
         (_, recovered) <- recoverWhereUp bitcoinFailsInSync 2
-        liftIO $ map syncResPlace (recoveredSyncs recovered) `shouldBe` [Place (PortfolioRef 0 0) btc, Place (PortfolioRef 0 0) bch, Place (PortfolioRef 0 1) bch]
+        liftIO $ map syncResPlace (recoveredSyncs recovered) `shouldBe` [Place (PortfolioRef 0 0) (AnyNetwork btc), Place (PortfolioRef 0 0) (AnyNetwork bch), Place (PortfolioRef 0 1) (AnyNetwork bch)]
 
   describe "The funds of a seed at accounts hw does not hold" $ do
     -- The chain pays the bip49 account 0 of the seed at its first
@@ -2830,9 +2793,9 @@ spec = do
     let elsewhere =
           emptyStore
             { fakeBalances =
-                [ Store.Balance (wrappedExternalAddr 0) 50000 0 1 1 50000,
-                  Store.Balance (wrappedInternalAddr 1) 0 20000 1 1 20000,
-                  Store.Balance (taprootExternalAddr 1) 7000 0 1 1 7000
+                [ Store.Balance (wrappedExternalAddr 0) (Satoshi 50000) (Satoshi 0) 1 1 (Satoshi 50000),
+                  Store.Balance (wrappedInternalAddr 1) (Satoshi 0) (Satoshi 20000) 1 1 (Satoshi 20000),
+                  Store.Balance (taprootExternalAddr 1) (Satoshi 7000) (Satoshi 0) 1 1 (Satoshi 7000)
                 ]
             }
         -- A gap of 2 instead of the default 20: the five written-out
@@ -2854,13 +2817,13 @@ spec = do
     -- the search moves on to its account 1
     it "scans the change chain of an account found, and only then" $ do
       asked <- newIORef []
-      let store = notingBalanceRequests asked (toStore (emptyStore {fakeBalances = [Store.Balance (wrappedExternalAddr 0) 50000 0 1 1 50000]}))
+      let store = notingBalanceRequests asked (toStore (emptyStore {fakeBalances = [Store.Balance (wrappedExternalAddr 0) (Satoshi 50000) (Satoshi 0) 1 1 (Satoshi 50000)]}))
       runExceptT (foreignFunds smallGap store (networkForeignKinds btc) btc testSeed 1 noQuestion) `shouldReturn` Right [ForeignFunds Bip49 0 1 50000]
       windows <- readIORef asked
       map (take 1) windows `shouldBe` [[wrappedExternalAddr 0], [wrappedExternalAddr 2], [wrappedInternalAddr 0], [wrappedAccount1Addr], [taprootExternalAddr 0]]
 
     it "looks past unpaid accounts as far as the gap allows, as for the portfolios of the seed" $ do
-      let paidAccount1 = emptyStore {fakeBalances = [Store.Balance wrappedAccount1Addr 1000 0 1 1 1000]}
+      let paidAccount1 = emptyStore {fakeBalances = [Store.Balance wrappedAccount1Addr (Satoshi 1000) (Satoshi 0) 1 1 (Satoshi 1000)]}
       found paidAccount1 btc 1 `shouldReturn` Right []
       found paidAccount1 btc 2 `shouldReturn` Right [ForeignFunds Bip49 1 1 1000]
 
@@ -2868,14 +2831,14 @@ spec = do
     -- on Bitcoin, m/44'/0'/0', whose keys hold Bitcoin Cash as well
     it "finds the Bitcoin Cash at the bip44 accounts of Bitcoin, and looks for no SegWit account there" $ do
       asked <- newIORef []
-      let store = notingBalanceRequests asked (toStore (emptyStore {fakeBalances = [Store.Balance (externalAddr 0) 50000 0 1 1 50000]}))
+      let store = notingBalanceRequests asked (toStore (emptyStore {fakeBalances = [Store.Balance (keyHashOn (externalAddr 0)) (Satoshi 50000) (Satoshi 0) 1 1 (Satoshi 50000)]}))
       runExceptT (foreignFunds smallGap store (networkForeignKinds bch) bch testSeed 1 noQuestion) `shouldReturn` Right [ForeignFunds Bip44OfBitcoin 0 1 50000]
       windows <- readIORef asked
-      map (take 1) windows `shouldBe` [[externalAddr 0], [externalAddr 2], [internalAddr 0], [account1Addr]]
+      map (take 1) windows `shouldBe` (map keyHashOn <$> [[externalAddr 0], [externalAddr 2], [internalAddr 0], [account1Addr]])
 
     it "asks nothing on the test networks of Bitcoin Cash, whose coin type is that of the test networks of Bitcoin" $ do
       asked <- newIORef []
-      let store = notingBalanceRequests asked (toStore (emptyStore {fakeBalances = [Store.Balance (externalAddr 0) 50000 0 1 1 50000]}))
+      let store = notingBalanceRequests asked (toStore (emptyStore {fakeBalances = [Store.Balance (keyHashOn (externalAddr 0)) (Satoshi 50000) (Satoshi 0) 1 1 (Satoshi 50000)]}))
       runExceptT (foreignFunds smallGap store (networkForeignKinds bchTest3) bchTest3 testSeed 1 noQuestion) `shouldReturn` Right []
       readIORef asked `shouldReturn` []
 
@@ -3071,7 +3034,7 @@ spec = do
     -- The store lists the payment of 50000 to an address as transaction 1
     -- in block 800000; the wallet stores a balance with a transaction count
     let payment = Store.TxRef (Store.BlockRef 800000 1) (fakeTxHash 1)
-        listing addr count refs = (Store.Balance addr 50000 0 1 count 50000, refs)
+        listing addr count refs = (Store.Balance addr (Satoshi 50000) (Satoshi 0) 1 count (Satoshi 50000), refs)
         stored addr count = Map.fromList [(addr, AddressBalance 50000 0 1 count 50000)]
         knownIn block = Map.fromList [(fakeTxHash 1, block)]
 
@@ -3127,8 +3090,8 @@ spec = do
     -- externalAddr 0 holds 50000 as stored; externalAddr 1 was empty and
     -- the store now reports 30000 unconfirmed
     let stored = Map.fromList [(externalAddr 0, AddressBalance 50000 0 1 1 50000), (externalAddr 1, AddressBalance 0 0 0 0 0)]
-        unchanged = Store.Balance (externalAddr 0) 50000 0 1 1 50000
-        paid = Store.Balance (externalAddr 1) 0 30000 1 1 30000
+        unchanged = Store.Balance (externalAddr 0) (Satoshi 50000) (Satoshi 0) 1 1 (Satoshi 50000)
+        paid = Store.Balance (externalAddr 1) (Satoshi 0) (Satoshi 30000) 1 1 (Satoshi 30000)
 
     it "are the addresses whose balance the store reports changed" $
       balancesToLookAt Set.empty [unchanged, paid] stored `shouldBe` [paid]
@@ -3168,18 +3131,18 @@ spec = do
 {- The stores -}
 
 -- | The coin of a payment: output 0 of the transaction, at the given block
-coinOf :: TxHash -> Maybe Natural -> Address -> Natural -> Store.Unspent
+coinOf :: TxHash -> Maybe Natural -> Address n -> Natural -> Store.Unspent n
 coinOf tid = coinAt tid 0
 
 -- | The coin of an output of a transaction, at the given block
-coinAt :: TxHash -> Word32 -> Maybe Natural -> Address -> Natural -> Store.Unspent
+coinAt :: TxHash -> Word32 -> Maybe Natural -> Address n -> Natural -> Store.Unspent n
 coinAt tid index = storeCoin (tid, index)
 
 -- | The id of a payment from another wallet ('fundingTx') that pays the
 -- outputs given: the hash of its raw transaction. A store lists every
 -- transaction under its hash, and the sync checks the raw transaction of
 -- each coin against it.
-fundingId :: Word8 -> [(Address, Natural)] -> TxHash
+fundingId :: (HwNetwork n) => Word8 -> [(Address n, Natural)] -> TxHash
 fundingId n = txHash . fundingTx n
 
 -- | The ids of the payments of the stores below, from other wallets, each
@@ -3213,14 +3176,14 @@ testnet4PaymentId = fundingId 7 [(testnetExternalAddr1, 30000)]
 
 -- | externalAddr 0 paid 50000 by transaction 1, confirmed at height
 -- 800000, listed under the hash of its raw transaction ('realPaymentId')
-paymentStore :: FakeStore
+paymentStore :: FakeStore 'Btc
 paymentStore =
   FakeStore
     { fakeBest = blockAt 800002 1,
       fakeBlocks = [blockAt 800002 1],
       fakeLatestBlocks = [],
       fakeBlockTxs = [],
-      fakeBalances = [Store.Balance (externalAddr 0) 50000 0 1 1 50000],
+      fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 50000) (Satoshi 0) 1 1 (Satoshi 50000)],
       fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.BlockRef 800000 1) realPaymentId])],
       fakeTransactions = [incomingTx realPaymentId (Store.BlockRef 800000 1) (externalAddr 0) 50000],
       fakeUnspents = [coinOf realPaymentId (Just 800000) (externalAddr 0) 50000],
@@ -3228,10 +3191,10 @@ paymentStore =
     }
 
 -- | The same payment, still in the mempool
-mempoolStore :: FakeStore
+mempoolStore :: FakeStore 'Btc
 mempoolStore =
   paymentStore
-    { fakeBalances = [Store.Balance (externalAddr 0) 0 50000 1 1 50000],
+    { fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 0) (Satoshi 50000) 1 1 (Satoshi 50000)],
       fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.MemRef 1700000000) realPaymentId])],
       fakeTransactions = [incomingTx realPaymentId (Store.MemRef 1700000000) (externalAddr 0) 50000],
       fakeUnspents = [coinOf realPaymentId Nothing (externalAddr 0) 50000]
@@ -3239,7 +3202,7 @@ mempoolStore =
 
 -- | The payment replaced: the store still has it, marked as deleted, and
 -- the address is back to nothing
-replacedStore :: FakeStore
+replacedStore :: FakeStore 'Btc
 replacedStore =
   paymentStore
     { fakeBalances = [],
@@ -3249,7 +3212,7 @@ replacedStore =
     }
 
 -- | The payment dropped from the mempool and forgotten by the store
-forgottenStore :: FakeStore
+forgottenStore :: FakeStore 'Btc
 forgottenStore =
   replacedStore {fakeTransactions = []}
 
@@ -3257,7 +3220,7 @@ forgottenStore =
 -- externalAddr 0 the same 50000 and is in the mempool too. The store
 -- still has transaction 1, marked as deleted, and the balance of the
 -- address is the one 'mempoolStore' reports.
-sameAmountReplacedStore :: FakeStore
+sameAmountReplacedStore :: FakeStore 'Btc
 sameAmountReplacedStore =
   mempoolStore
     { fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.MemRef 1700000100) sameAmountId])],
@@ -3272,7 +3235,7 @@ sameAmountReplacedStore =
 -- | The payment of 'mempoolStore' confirmed in block 800000 after all, and
 -- the replacement of 'sameAmountReplacedStore' gone from the store. The
 -- store took the payment in again from the block, dated 1700003700.
-replacementLostStore :: FakeStore
+replacementLostStore :: FakeStore 'Btc
 replacementLostStore =
   paymentStore
     { fakeTransactions = [seenAt 1700003700 (incomingTx realPaymentId (Store.BlockRef 800000 1) (externalAddr 0) 50000)]
@@ -3280,10 +3243,10 @@ replacementLostStore =
 
 -- | The coin of 'paymentStore' spent in the mempool by a transaction that
 -- pays otherAddr 0 49000 with a fee of 1000, and no change
-mempoolSpentStore :: FakeStore
+mempoolSpentStore :: FakeStore 'Btc
 mempoolSpentStore =
   paymentStore
-    { fakeBalances = [Store.Balance (externalAddr 0) 0 0 0 2 50000],
+    { fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 0) (Satoshi 0) 0 2 (Satoshi 50000)],
       fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.MemRef 1700000000) (txHash (coinSpendTx 49000)), paymentRef])],
       fakeTransactions = paymentStore.fakeTransactions <> [mempoolSpending 49000 1700000000],
       fakeUnspents = []
@@ -3295,7 +3258,7 @@ mempoolSpentStore =
 -- pays otherAddr 0 48000 with a fee of 2000. The store still has the
 -- first spending, marked as deleted, and the balance of externalAddr 0 is
 -- the one 'mempoolSpentStore' reports.
-spendingReplacedStore :: FakeStore
+spendingReplacedStore :: FakeStore 'Btc
 spendingReplacedStore =
   mempoolSpentStore
     { fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.MemRef 1700000100) (txHash (coinSpendTx 48000)), paymentRef])],
@@ -3309,25 +3272,25 @@ spendingReplacedStore =
 -- | The raw transaction that spends the coin of 'paymentStore' to pay
 -- otherAddr 0 the amount given, with no change: the rest of the 50000 is
 -- its fee
-coinSpendTx :: Natural -> Tx
+coinSpendTx :: Natural -> Tx 'Btc
 coinSpendTx paid = spendingTx [(realPaymentId, 0)] [(otherAddr 0, paid)]
 
 -- | The transaction of 'coinSpendTx' as the store reports it, in the
 -- mempool since the given time, under the hash of its raw transaction
-mempoolSpending :: Natural -> Word64 -> Store.Transaction
+mempoolSpending :: Natural -> Word64 -> Store.Transaction 'Btc
 mempoolSpending paid time =
   storeTx (txHash (coinSpendTx paid)) (Store.MemRef time) [inputFrom (realPaymentId, 0) (externalAddr 0) 50000] [outputTo (otherAddr 0) (fromIntegral paid)] (50000 - fromIntegral paid)
 
 -- | externalAddr 0 paid 30000 by transaction 2 at height 800001 and 20000
 -- by transaction 3 at height 800002
-twoPaymentsStore :: FakeStore
+twoPaymentsStore :: FakeStore 'Btc
 twoPaymentsStore =
   FakeStore
     { fakeBest = blockAt 800002 1,
       fakeBlocks = [blockAt 800002 1],
       fakeLatestBlocks = [],
       fakeBlockTxs = [],
-      fakeBalances = [Store.Balance (externalAddr 0) 50000 0 2 2 50000],
+      fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 50000) (Satoshi 0) 2 2 (Satoshi 50000)],
       fakeTxRefs =
         [ ( externalAddr 0,
             [ Store.TxRef (Store.BlockRef 800002 1) paid20000Id,
@@ -3351,12 +3314,12 @@ twoPaymentsStore =
 
 -- | The two payments, and externalAddr 1 paid 10000 by transaction 4 long
 -- ago, at height 700000
-oldPaymentStore :: FakeStore
+oldPaymentStore :: FakeStore 'Btc
 oldPaymentStore =
   twoPaymentsStore
     { fakeBalances =
-        [ Store.Balance (externalAddr 0) 50000 0 2 2 50000,
-          Store.Balance (externalAddr 1) 10000 0 1 1 10000
+        [ Store.Balance (externalAddr 0) (Satoshi 50000) (Satoshi 0) 2 2 (Satoshi 50000),
+          Store.Balance (externalAddr 1) (Satoshi 10000) (Satoshi 0) 1 1 (Satoshi 10000)
         ],
       fakeTxRefs =
         fakeTxRefs twoPaymentsStore
@@ -3374,7 +3337,7 @@ oldPaymentStore =
 
 -- | The old payment of 10000 to externalAddr 1 at a place between the two
 -- payments: in block 800001, after the one of 30000
-latePaymentStore :: FakeStore
+latePaymentStore :: FakeStore 'Btc
 latePaymentStore =
   oldPaymentStore
     { fakeTxRefs =
@@ -3389,10 +3352,10 @@ latePaymentStore =
 
 -- | The two payments, with transaction 6 between them: 40000 in block
 -- 800001, after the one of 30000
-threePaymentsStore :: FakeStore
+threePaymentsStore :: FakeStore 'Btc
 threePaymentsStore =
   twoPaymentsStore
-    { fakeBalances = [Store.Balance (externalAddr 0) 90000 0 3 3 90000],
+    { fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 90000) (Satoshi 0) 3 3 (Satoshi 90000)],
       fakeTxRefs =
         [ ( externalAddr 0,
             [ Store.TxRef (Store.BlockRef 800002 1) paid20000Id,
@@ -3414,7 +3377,7 @@ threePaymentsStore =
 
 -- | After a reorganisation that left transaction 6 out of the chain, and
 -- kept the other two
-middleLeftOutStore :: FakeStore
+middleLeftOutStore :: FakeStore 'Btc
 middleLeftOutStore =
   twoPaymentsStore
     { fakeBest = blockAt 800003 7,
@@ -3422,12 +3385,12 @@ middleLeftOutStore =
     }
 
 -- | After a reorganisation that sent transaction 6 back to the mempool
-backInMempoolStore :: FakeStore
+backInMempoolStore :: FakeStore 'Btc
 backInMempoolStore =
   threePaymentsStore
     { fakeBest = blockAt 800003 7,
       fakeBlocks = [blockAt 800002 9, blockAt 800003 7],
-      fakeBalances = [Store.Balance (externalAddr 0) 50000 40000 3 3 90000],
+      fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 50000) (Satoshi 40000) 3 3 (Satoshi 90000)],
       fakeTxRefs =
         [ ( externalAddr 0,
             [ Store.TxRef (Store.MemRef 1700000000) paid40000Id,
@@ -3446,10 +3409,10 @@ backInMempoolStore =
 
 -- | The two payments, with transaction 8 spending the coin of the 20000 on
 -- another wallet, 19000 and a fee of 1000, in the block of that payment
-spentPaymentStore :: FakeStore
+spentPaymentStore :: FakeStore 'Btc
 spentPaymentStore =
   twoPaymentsStore
-    { fakeBalances = [Store.Balance (externalAddr 0) 30000 0 1 3 50000],
+    { fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 30000) (Satoshi 0) 1 3 (Satoshi 50000)],
       fakeTxRefs =
         [ ( externalAddr 0,
             [ Store.TxRef (Store.BlockRef 800002 5) (fakeTxHash 8),
@@ -3467,7 +3430,7 @@ spentPaymentStore =
 -- | 'spentPaymentStore' with the block in another order: the spending,
 -- transaction 8, at position 1, and the payment it spends, transaction 3,
 -- at position 5
-spentBeforePaidStore :: FakeStore
+spentBeforePaidStore :: FakeStore 'Btc
 spentBeforePaidStore =
   spentPaymentStore
     { fakeTxRefs =
@@ -3487,10 +3450,10 @@ spentBeforePaidStore =
 
 -- | After a reorganisation that put transaction 9, a payment of 15000, in
 -- the place of the payment of 20000
-rivalStore :: FakeStore
+rivalStore :: FakeStore 'Btc
 rivalStore =
   leftOutStore
-    { fakeBalances = [Store.Balance (externalAddr 0) 45000 0 2 2 45000],
+    { fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 45000) (Satoshi 0) 2 2 (Satoshi 45000)],
       fakeTxRefs =
         [ ( externalAddr 0,
             [ Store.TxRef (Store.BlockRef 800002 1) rivalId,
@@ -3511,7 +3474,7 @@ rivalStore =
 
 -- | After a reorganisation that moved the payment of 20000 within its
 -- block, with the balances unchanged
-oneMovedStore :: FakeStore
+oneMovedStore :: FakeStore 'Btc
 oneMovedStore =
   twoPaymentsStore
     { fakeBest = blockAt 800003 7,
@@ -3531,10 +3494,10 @@ oneMovedStore =
 
 -- | The two payments and two unconfirmed ones: transaction 6 pays 10000,
 -- then transaction 7 pays 5000
-twoUnconfirmedStore :: FakeStore
+twoUnconfirmedStore :: FakeStore 'Btc
 twoUnconfirmedStore =
   twoPaymentsStore
-    { fakeBalances = [Store.Balance (externalAddr 0) 50000 15000 4 4 65000],
+    { fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 50000) (Satoshi 15000) 4 4 (Satoshi 65000)],
       fakeTxRefs =
         [ ( externalAddr 0,
             [ Store.TxRef (Store.MemRef 1700000100) unconfirmed5000Id,
@@ -3563,10 +3526,10 @@ twoUnconfirmedStore =
 
 -- | The unconfirmed transaction 6 replaced: the store still has it, marked
 -- as deleted, and the address has lost its 10000
-oneReplacedStore :: FakeStore
+oneReplacedStore :: FakeStore 'Btc
 oneReplacedStore =
   twoUnconfirmedStore
-    { fakeBalances = [Store.Balance (externalAddr 0) 50000 5000 3 3 55000],
+    { fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 50000) (Satoshi 5000) 3 3 (Satoshi 55000)],
       fakeTxRefs =
         [ ( externalAddr 0,
             [ Store.TxRef (Store.MemRef 1700000100) unconfirmed5000Id,
@@ -3587,14 +3550,14 @@ oneReplacedStore =
 
 -- | Transaction 5 paid 30000 to externalAddr 0 and 20000 to externalAddr 1,
 -- confirmed at height 800000, while the wallet knows externalAddr 0 only
-payoutStore :: FakeStore
+payoutStore :: FakeStore 'Btc
 payoutStore =
   FakeStore
     { fakeBest = blockAt 800002 1,
       fakeBlocks = [blockAt 800002 1],
       fakeLatestBlocks = [],
       fakeBlockTxs = [],
-      fakeBalances = [Store.Balance (externalAddr 0) 30000 0 1 1 30000],
+      fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 30000) (Satoshi 0) 1 1 (Satoshi 30000)],
       fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.BlockRef 800000 1) payoutId])],
       fakeTransactions = [payoutTx payoutId (Store.BlockRef 800000 1) [(externalAddr 0, 30000), (externalAddr 1, 20000)]],
       fakeUnspents = [coinAt payoutId 0 (Just 800000) (externalAddr 0) 30000],
@@ -3602,12 +3565,12 @@ payoutStore =
     }
 
 -- | The same store once the wallet asks about externalAddr 1 as well
-payoutSeenStore :: FakeStore
+payoutSeenStore :: FakeStore 'Btc
 payoutSeenStore =
   payoutStore
     { fakeBalances =
-        [ Store.Balance (externalAddr 0) 30000 0 1 1 30000,
-          Store.Balance (externalAddr 1) 20000 0 1 1 20000
+        [ Store.Balance (externalAddr 0) (Satoshi 30000) (Satoshi 0) 1 1 (Satoshi 30000),
+          Store.Balance (externalAddr 1) (Satoshi 20000) (Satoshi 0) 1 1 (Satoshi 20000)
         ],
       fakeTxRefs =
         [ (externalAddr 0, [Store.TxRef (Store.BlockRef 800000 1) payoutId]),
@@ -3622,7 +3585,7 @@ payoutSeenStore =
 -- | After a reorganisation: the block at height 800002 is another one, the
 -- chain is one block longer, and transaction 1 sits in block 800001 at
 -- position 3 with the balances unchanged
-movedStore :: FakeStore
+movedStore :: FakeStore 'Btc
 movedStore =
   paymentStore
     { fakeBest = blockAt 800003 7,
@@ -3633,12 +3596,12 @@ movedStore =
     }
 
 -- | After a reorganisation that left transaction 3 out of the chain
-leftOutStore :: FakeStore
+leftOutStore :: FakeStore 'Btc
 leftOutStore =
   twoPaymentsStore
     { fakeBest = blockAt 800003 7,
       fakeBlocks = [blockAt 800002 9, blockAt 800003 7],
-      fakeBalances = [Store.Balance (externalAddr 0) 30000 0 1 1 30000],
+      fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 30000) (Satoshi 0) 1 1 (Satoshi 30000)],
       fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.BlockRef 800001 1) paid30000Id])],
       fakeTransactions = [incomingTx paid30000Id (Store.BlockRef 800001 1) (externalAddr 0) 30000],
       fakeUnspents = [coinOf paid30000Id (Just 800001) (externalAddr 0) 30000]
@@ -3646,7 +3609,7 @@ leftOutStore =
 
 -- | The store, answering that the answer is too large to a question
 -- about more transactions than the number given
-tooLargeOver :: Int -> Store -> Store
+tooLargeOver :: Int -> Store n -> Store n
 tooLargeOver most store =
   store
     { storeTransactions = \tids ->
@@ -3659,14 +3622,14 @@ tooLargeMessage = "The store at http://store.test/ sent an answer of more than 6
 
 -- | externalAddr 0 paid 1000 by each of the given number of transactions,
 -- all in block 800000
-manyCoinsStore :: Word8 -> FakeStore
+manyCoinsStore :: Word8 -> FakeStore 'Btc
 manyCoinsStore count =
   FakeStore
     { fakeBest = blockAt 800002 1,
       fakeBlocks = [blockAt 800002 1],
       fakeLatestBlocks = [],
       fakeBlockTxs = [],
-      fakeBalances = [Store.Balance (externalAddr 0) (1000 * total) 0 total total (1000 * total)],
+      fakeBalances = [Store.Balance (externalAddr 0) (Satoshi (1000 * total)) (Satoshi 0) total total (Satoshi (1000 * total))],
       fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.BlockRef 800000 (fromIntegral i)) (paymentId i) | i <- indexes])],
       fakeTransactions = [incomingTx (paymentId i) (Store.BlockRef 800000 (fromIntegral i)) (externalAddr 0) 1000 | i <- indexes],
       fakeUnspents = [coinOf (paymentId i) (Just 800000) (externalAddr 0) 1000 | i <- indexes],
@@ -3680,14 +3643,14 @@ manyCoinsStore count =
 -- | externalAddr 0 to externalAddr 6 each paid 1000, by transactions 1 to
 -- 7 in block 800000: more addresses to list than the sync asks about at a
 -- time
-sevenAddressesStore :: FakeStore
+sevenAddressesStore :: FakeStore 'Btc
 sevenAddressesStore =
   FakeStore
     { fakeBest = blockAt 800002 1,
       fakeBlocks = [blockAt 800002 1],
       fakeLatestBlocks = [],
       fakeBlockTxs = [],
-      fakeBalances = [Store.Balance addr 1000 0 1 1 1000 | (_, addr) <- payments],
+      fakeBalances = [Store.Balance addr (Satoshi 1000) (Satoshi 0) 1 1 (Satoshi 1000) | (_, addr) <- payments],
       fakeTxRefs = [(addr, [Store.TxRef (Store.BlockRef 800000 (fromIntegral i)) (fundingId i [(addr, 1000)])]) | (i, addr) <- payments],
       fakeTransactions = [incomingTx (fundingId i [(addr, 1000)]) (Store.BlockRef 800000 (fromIntegral i)) addr 1000 | (i, addr) <- payments],
       fakeUnspents = [coinOf (fundingId i [(addr, 1000)]) (Just 800000) addr 1000 | (i, addr) <- payments],
@@ -3699,7 +3662,7 @@ sevenAddressesStore =
 
 -- | The raw transaction of the payment of 50000 to externalAddr 0, and
 -- its hash: the id a real store lists the payment under
-realPaymentTx :: Tx
+realPaymentTx :: Tx 'Btc
 realPaymentTx = fundingTx 1 [(externalAddr 0, 50000)]
 
 realPaymentId :: TxHash
@@ -3709,7 +3672,7 @@ realPaymentId = txHash realPaymentTx
 -- of the chain for good. Block 800002 of the first chain is off the main
 -- chain, and the store has nothing of the payment: a store forgets a
 -- transaction that a reorganisation replaced.
-realPaymentGoneStore :: FakeStore
+realPaymentGoneStore :: FakeStore 'Btc
 realPaymentGoneStore =
   emptyStore
     { fakeBest = blockAt 800003 7,
@@ -3720,7 +3683,7 @@ realPaymentGoneStore =
 
 -- | The raw transaction of a payout of 50000 to externalAddr 0 and 30000
 -- to externalAddr 1, and its hash
-realPayoutTx :: Tx
+realPayoutTx :: Tx 'Btc
 realPayoutTx = fundingTx 2 [(externalAddr 0, 50000), (externalAddr 1, 30000)]
 
 realPayoutId :: TxHash
@@ -3728,12 +3691,12 @@ realPayoutId = txHash realPayoutTx
 
 -- | The payout listed under the hash of its raw transaction, confirmed at
 -- height 800000, both coins unspent
-realPayoutStore :: FakeStore
+realPayoutStore :: FakeStore 'Btc
 realPayoutStore =
   emptyStore
     { fakeBalances =
-        [ Store.Balance (externalAddr 0) 50000 0 1 1 50000,
-          Store.Balance (externalAddr 1) 30000 0 1 1 30000
+        [ Store.Balance (externalAddr 0) (Satoshi 50000) (Satoshi 0) 1 1 (Satoshi 50000),
+          Store.Balance (externalAddr 1) (Satoshi 30000) (Satoshi 0) 1 1 (Satoshi 30000)
         ],
       fakeTxRefs = [(externalAddr 0, [payoutRef]), (externalAddr 1, [payoutRef])],
       fakeTransactions = [realPayout],
@@ -3749,12 +3712,12 @@ realPayoutStore =
     realPayout = payoutTx tid (Store.BlockRef 800000 1) [(externalAddr 0, 50000), (externalAddr 1, 30000)]
 
 -- | The payout with its first coin spent by transaction 8, at height 800001
-realPayoutFirstSpentStore :: FakeStore
+realPayoutFirstSpentStore :: FakeStore 'Btc
 realPayoutFirstSpentStore =
   realPayoutStore
     { fakeBalances =
-        [ Store.Balance (externalAddr 0) 0 0 0 2 50000,
-          Store.Balance (externalAddr 1) 30000 0 1 1 30000
+        [ Store.Balance (externalAddr 0) (Satoshi 0) (Satoshi 0) 0 2 (Satoshi 50000),
+          Store.Balance (externalAddr 1) (Satoshi 30000) (Satoshi 0) 1 1 (Satoshi 30000)
         ],
       fakeTxRefs = [(externalAddr 0, [spendRef 8, payoutRef]), (externalAddr 1, [payoutRef])],
       fakeTransactions =
@@ -3769,12 +3732,12 @@ realPayoutFirstSpentStore =
 
 -- | The payout with both coins spent, by transactions 8 and 9, at height
 -- 800001
-realPayoutAllSpentStore :: FakeStore
+realPayoutAllSpentStore :: FakeStore 'Btc
 realPayoutAllSpentStore =
   realPayoutFirstSpentStore
     { fakeBalances =
-        [ Store.Balance (externalAddr 0) 0 0 0 2 50000,
-          Store.Balance (externalAddr 1) 0 0 0 2 30000
+        [ Store.Balance (externalAddr 0) (Satoshi 0) (Satoshi 0) 0 2 (Satoshi 50000),
+          Store.Balance (externalAddr 1) (Satoshi 0) (Satoshi 0) 0 2 (Satoshi 30000)
         ],
       fakeTxRefs = [(externalAddr 0, [spendRef 8, payoutRef]), (externalAddr 1, [spendRef 9, payoutRef])],
       fakeTransactions =
@@ -3789,7 +3752,7 @@ realPayoutAllSpentStore =
 
 -- | The wallet's own payment from the coin of 'paymentStore', signed:
 -- 40000 to otherAddr 0 and 9000 of change to internalAddr 0, 1000 of fee
-changeSpendTx :: Tx
+changeSpendTx :: Tx 'Btc
 changeSpendTx =
   txSignDataTx $
     signedByWallet $
@@ -3805,7 +3768,7 @@ changeSpendTx =
 
 -- | The wallet's own payment from the change of 'changeSpendTx', signed:
 -- 8000 of its 9000 to otherAddr 1, and 1000 of fee
-changeSpentAgainTx :: Tx
+changeSpentAgainTx :: Tx 'Btc
 changeSpentAgainTx =
   txSignDataTx $
     signedByWallet $
@@ -3827,12 +3790,12 @@ realPaymentChain = Chain 800002 [(realPaymentTx, Just 800000)]
 
 -- | The payment of 'paymentStore' spent by 'changeSpendTx', confirmed
 -- at height 800001: the coin is gone, the change is a coin at internalAddr 0
-changeSpentStore :: FakeStore
+changeSpentStore :: FakeStore 'Btc
 changeSpentStore =
   paymentStore
     { fakeBalances =
-        [ Store.Balance (externalAddr 0) 0 0 0 2 50000,
-          Store.Balance (internalAddr 0) 9000 0 1 1 9000
+        [ Store.Balance (externalAddr 0) (Satoshi 0) (Satoshi 0) 0 2 (Satoshi 50000),
+          Store.Balance (internalAddr 0) (Satoshi 9000) (Satoshi 0) 1 1 (Satoshi 9000)
         ],
       fakeTxRefs =
         [ (externalAddr 0, [spendRef, paymentRef]),
@@ -3853,12 +3816,12 @@ changeSpentStore =
 -- | A payment of 50000 to externalAddr 0 of the test wallet, as transaction
 -- 1 at height 800000, and one of 30000 to the first address of the second
 -- wallet, as transaction 2 at height 800001
-twoWalletsStore :: FakeStore
+twoWalletsStore :: FakeStore 'Btc
 twoWalletsStore =
   emptyStore
     { fakeBalances =
-        [ Store.Balance (externalAddr 0) 50000 0 1 1 50000,
-          Store.Balance externalAddr2 30000 0 1 1 30000
+        [ Store.Balance (externalAddr 0) (Satoshi 50000) (Satoshi 0) 1 1 (Satoshi 50000),
+          Store.Balance externalAddr2 (Satoshi 30000) (Satoshi 0) 1 1 (Satoshi 30000)
         ],
       fakeTxRefs =
         [ (externalAddr 0, [Store.TxRef (Store.BlockRef 800000 1) realPaymentId]),
@@ -3881,7 +3844,7 @@ twoWalletsStore =
 -- | The payments of the two wallets after a reorganisation that moved the
 -- payment of the second wallet, transaction 2, to block 800003, with the
 -- balances unchanged
-secondMovedStore :: FakeStore
+secondMovedStore :: FakeStore 'Btc
 secondMovedStore =
   twoWalletsStore
     { fakeBest = blockAt 800003 7,
@@ -3902,12 +3865,12 @@ secondMovedStore =
 
 -- | The payments of the two wallets after a reorganisation that left the
 -- payment of the second wallet, transaction 2, out of the chain
-secondLeftOutStore :: FakeStore
+secondLeftOutStore :: FakeStore 'Btc
 secondLeftOutStore =
   twoWalletsStore
     { fakeBest = blockAt 800003 7,
       fakeBlocks = [blockAt 800002 9, blockAt 800003 7],
-      fakeBalances = [Store.Balance (externalAddr 0) 50000 0 1 1 50000],
+      fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 50000) (Satoshi 0) 1 1 (Satoshi 50000)],
       fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.BlockRef 800000 1) realPaymentId])],
       fakeTransactions = [incomingTx realPaymentId (Store.BlockRef 800000 1) (externalAddr 0) 50000],
       fakeUnspents = [coinOf realPaymentId (Just 800000) (externalAddr 0) 50000]
@@ -3915,10 +3878,10 @@ secondLeftOutStore =
 
 -- | A payment of 50000 to the first address of the Bitcoin Cash account,
 -- as transaction 1, confirmed at height 800000
-cashPaymentStore :: FakeStore
+cashPaymentStore :: FakeStore 'Bch
 cashPaymentStore =
   emptyStore
-    { fakeBalances = [Store.Balance bchExternalAddr 50000 0 1 1 50000],
+    { fakeBalances = [Store.Balance bchExternalAddr (Satoshi 50000) (Satoshi 0) 1 1 (Satoshi 50000)],
       fakeTxRefs = [(bchExternalAddr, [Store.TxRef (Store.BlockRef 800000 1) cashPaymentId])],
       fakeTransactions = [incomingTx cashPaymentId (Store.BlockRef 800000 1) bchExternalAddr 50000],
       fakeUnspents = [coinOf cashPaymentId (Just 800000) bchExternalAddr 50000],
@@ -3927,7 +3890,7 @@ cashPaymentStore =
 
 -- | The payments of 'discoveredStore': the address paid, the amount, the
 -- height of the block, and the raw transaction, listed under its own hash
-discoveredPayments :: [(Address, Word64, Word32, Tx)]
+discoveredPayments :: [(Address 'Btc, Word64, Word32, Tx 'Btc)]
 discoveredPayments =
   [ (externalAddr 0, 50000, 800000, fundingTx 1 [(externalAddr 0, 50000)]),
     (externalAddr 3, 20000, 800001, fundingTx 2 [(externalAddr 3, 20000)]),
@@ -3937,10 +3900,10 @@ discoveredPayments =
 -- | Payments to three addresses of a bip44 account that has not generated
 -- any address yet: externalAddr 0 and 3, and internalAddr 1. No two of
 -- them are three unused addresses apart, so a gap of 3 finds them all.
-discoveredStore :: FakeStore
+discoveredStore :: FakeStore 'Btc
 discoveredStore =
   emptyStore
-    { fakeBalances = [Store.Balance addr amount 0 1 1 amount | (addr, amount, _, _) <- paid],
+    { fakeBalances = [Store.Balance addr (Satoshi amount) (Satoshi 0) 1 1 (Satoshi amount) | (addr, amount, _, _) <- paid],
       fakeTxRefs = [(addr, [Store.TxRef (Store.BlockRef height 1) (txHash tx)]) | (addr, _, height, tx) <- paid],
       fakeTransactions = [incomingTx (txHash tx) (Store.BlockRef height 1) addr amount | (addr, amount, height, tx) <- paid],
       fakeUnspents = [coinOf (txHash tx) (Just (fromIntegral height)) addr (fromIntegral amount) | (addr, amount, height, tx) <- paid],
@@ -3952,10 +3915,10 @@ discoveredStore =
 -- | Payments of the given amounts to the given addresses, one transaction
 -- each, numbered from 1, all confirmed in block 800000, each listed under
 -- the hash of its raw transaction ('paidStoreId')
-paidStore :: [(Address, Word64)] -> FakeStore
+paidStore :: (HwNetwork n) => [(Address n, Word64)] -> FakeStore n
 paidStore paid =
   emptyStore
-    { fakeBalances = [Store.Balance addr amount 0 1 1 amount | (addr, amount, _) <- numbered],
+    { fakeBalances = [Store.Balance addr (Satoshi amount) (Satoshi 0) 1 1 (Satoshi amount) | (addr, amount, _) <- numbered],
       fakeTxRefs = [(addr, [Store.TxRef (Store.BlockRef 800000 (fromIntegral n)) (paidStoreId n addr amount)]) | (addr, amount, n) <- numbered],
       fakeTransactions = [incomingTx (paidStoreId n addr amount) (Store.BlockRef 800000 (fromIntegral n)) addr amount | (addr, amount, n) <- numbered],
       fakeUnspents = [coinOf (paidStoreId n addr amount) (Just 800000) addr (fromIntegral amount) | (addr, amount, n) <- numbered],
@@ -3964,32 +3927,50 @@ paidStore paid =
   where
     numbered = [(addr, amount, n) | ((addr, amount), n) <- zip paid [1 :: Word8 ..]]
 
+-- | The stores of hw over one chain that every network shares: 'paidStore'
+-- on each, with the addresses of that network that have the hashes given.
+-- Bitcoin Cash has no SegWit address, and its store leaves such a payment
+-- out.
+paidEverywhere :: [(Address 'Btc, Word64)] -> Stores
+paidEverywhere paid = Stores $ \_ -> toStore (paidStore [(there, amount) | (addr, amount) <- paid, Right there <- [scriptToAddressBS (addressScript addr)]])
+
+-- | The stores of hw, empty on every network, noting every list of
+-- addresses whose balances one of them is asked for: each address as the
+-- one of Bitcoin with its hash
+notingEverywhere :: IORef [[Address 'Btc]] -> Stores
+notingEverywhere asked = Stores $ \_ -> (toStore emptyStore) {storeBalances = \addrs -> liftIO (modifyIORef asked (<> [map asBitcoin addrs])) >> return []}
+
+-- | The stores of hw for a test on Bitcoin and Bitcoin Cash: the store of
+-- each, in this order
+bitcoinAndCash :: Store 'Btc -> Store 'Bch -> Stores
+bitcoinAndCash onBitcoin onCash = storeAmong bch onCash (btcStores onBitcoin)
+
 -- | The id of payment n of 'paidStore', which pays the address the amount
-paidStoreId :: Word8 -> Address -> Word64 -> TxHash
+paidStoreId :: (HwNetwork n) => Word8 -> Address n -> Word64 -> TxHash
 paidStoreId n addr amount = fundingId n [(addr, fromIntegral amount)]
 
 -- | A store that lists the coin of the payment but has no raw transaction
 -- for it
-noRawStore :: FakeStore
+noRawStore :: FakeStore 'Btc
 noRawStore = paymentStore {fakeRawTransactions = []}
 
 -- | A store that counts two coins for the address but lists one
-fewerCoinsStore :: FakeStore
+fewerCoinsStore :: FakeStore 'Btc
 fewerCoinsStore =
-  paymentStore {fakeBalances = [Store.Balance (externalAddr 0) 50000 0 2 1 50000]}
+  paymentStore {fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 50000) (Satoshi 0) 2 1 (Satoshi 50000)]}
 
 -- | A store that counts two transactions for the address but lists one
-fewerTxsStore :: FakeStore
+fewerTxsStore :: FakeStore 'Btc
 fewerTxsStore =
-  paymentStore {fakeBalances = [Store.Balance (externalAddr 0) 50000 0 1 2 50000]}
+  paymentStore {fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 50000) (Satoshi 0) 1 2 (Satoshi 50000)]}
 
 -- | The coin of 'pendingTx': 51000 paid to externalAddr 0
-pendingParent :: Tx
+pendingParent :: Tx 'Btc
 pendingParent = fundingTx 9 [(externalAddr 0, 51000)]
 
 -- | A transaction of ours, signed and waiting to be sent: it moves the coin
 -- of 'pendingParent' back to externalAddr 0, for a fee of 1000
-pendingTx :: Tx
+pendingTx :: Tx 'Btc
 pendingTx =
   txSignDataTx $
     signedByWallet $
@@ -4005,10 +3986,10 @@ pendingTx =
 
 -- | The coin of 'paymentStore' spent to otherAddr 0, with its signing
 -- data as the wallet keeps it, signed
-signedSpend :: TxSignData
+signedSpend :: TxSignData 'Btc
 signedSpend = signedByWallet unsignedSpend
 
-unsignedSpend :: TxSignData
+unsignedSpend :: TxSignData 'Btc
 unsignedSpend =
   TxSignData
     (spendingTx [(realPaymentId, 0)] [(otherAddr 0, 40000)])
@@ -4023,10 +4004,10 @@ unsignedSpend =
 -- | The payment of 'paymentStore' spent by somebody else's transaction
 -- 8, confirmed at height 800001: the coin is gone, and the store names
 -- transaction 8 as the spender of the payment's output
-spentElsewhereStore :: FakeStore
+spentElsewhereStore :: FakeStore 'Btc
 spentElsewhereStore =
   paymentStore
-    { fakeBalances = [Store.Balance (externalAddr 0) 0 0 0 2 50000],
+    { fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 0) (Satoshi 0) 0 2 (Satoshi 50000)],
       fakeTxRefs =
         [ ( externalAddr 0,
             [ Store.TxRef (Store.BlockRef 800001 1) (fakeTxHash 8),
@@ -4046,10 +4027,10 @@ spentElsewhereStore =
 -- 'signedSpend' under another id, 9, confirmed at height 800001: a miner
 -- re-encoded its signatures. Its inputs and outputs are those of the
 -- transaction the wallet signed, and so is its nosigHash.
-malleatedStore :: FakeStore
+malleatedStore :: FakeStore 'Btc
 malleatedStore =
   paymentStore
-    { fakeBalances = [Store.Balance (externalAddr 0) 0 0 0 2 50000],
+    { fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 0) (Satoshi 0) 0 2 (Satoshi 50000)],
       fakeTxRefs =
         [ ( externalAddr 0,
             [ Store.TxRef (Store.BlockRef 800001 1) (fakeTxHash 9),
@@ -4067,32 +4048,32 @@ malleatedStore =
 -- | The coin of 'paymentStore' swept by the other portfolio, portfolio
 -- 0 of the second test wallet, to its first receiving address, less a fee
 -- of 1000
-sweepToOther :: TxSignData
+sweepToOther :: TxSignData 'Btc
 sweepToOther =
   TxSignData (spendingTx [(realPaymentId, 0)] [(externalAddr2, 49000)]) [realPaymentTx] [] [legacyPath (Deriv :/ idx 0 :/ idx 0)] Nothing Nothing [] noLabel
 
 -- | A payment of 10000 to somebody else's address, otherAddr 3: a coin
 -- outside the wallet whose key the user holds, on a paper wallet for
 -- instance
-outsidePayment :: Tx
+outsidePayment :: Tx 'Btc
 outsidePayment = fundingTx 9 [(otherAddr 3, 10000)]
 
 -- | The sweep of that coin to the first receiving address of the account,
 -- less a fee of 1000
-outsideSweep :: TxSignData
+outsideSweep :: TxSignData 'Btc
 outsideSweep =
   TxSignData (spendingTx [(txHash outsidePayment, 0)] [(externalAddr 0, 9000)]) [outsidePayment] [] [legacyPath (Deriv :/ idx 0 :/ idx 0)] Nothing Nothing [] noLabel
 
 -- | A store that knows the payment to otherAddr 3, its coin unspent, and
 -- nothing of the account
-outsideStore :: FakeStore
+outsideStore :: FakeStore 'Btc
 outsideStore = emptyStore {fakeTransactions = [incomingTx (txHash outsidePayment) (Store.BlockRef 800000 2) (otherAddr 3) 10000]}
 
 -- | The same store once somebody else's transaction 8 spent that coin
-outsideSpentStore :: FakeStore
+outsideSpentStore :: FakeStore 'Btc
 outsideSpentStore = emptyStore {fakeTransactions = withSpender 0 (fakeTxHash 8, 0) <$> outsideStore.fakeTransactions}
 
-sentStore :: FakeStore
+sentStore :: FakeStore 'Btc
 sentStore =
   mempoolStore
     { fakeTxRefs = [(externalAddr 0, [Store.TxRef (Store.MemRef 1700000000) sent])],
@@ -4108,12 +4089,12 @@ sentStore =
 -- | externalAddr 0, of the bip44 account, paid 50000 by transaction 1 at
 -- height 800000, and segwitExternalAddr 0, of the bip84 account, paid
 -- 30000 by transaction 2 at height 800001
-bothAccountsStore :: FakeStore
+bothAccountsStore :: FakeStore 'Btc
 bothAccountsStore =
   emptyStore
     { fakeBalances =
-        [ Store.Balance (externalAddr 0) 50000 0 1 1 50000,
-          Store.Balance (segwitExternalAddr 0) 30000 0 1 1 30000
+        [ Store.Balance (externalAddr 0) (Satoshi 50000) (Satoshi 0) 1 1 (Satoshi 50000),
+          Store.Balance (segwitExternalAddr 0) (Satoshi 30000) (Satoshi 0) 1 1 (Satoshi 30000)
         ],
       fakeTxRefs =
         [ (externalAddr 0, [Store.TxRef (Store.BlockRef 800000 1) realPaymentId]),
@@ -4136,12 +4117,12 @@ bothAccountsStore =
 -- | externalAddr 0 paid 50000 by transaction 1 at height 800000, then
 -- that coin moved by transaction 2, at height 800001, to
 -- segwitExternalAddr 0 of the same portfolio: 49000, and a fee of 1000
-movedToSegwitStore :: FakeStore
+movedToSegwitStore :: FakeStore 'Btc
 movedToSegwitStore =
   emptyStore
     { fakeBalances =
-        [ Store.Balance (externalAddr 0) 0 0 0 2 50000,
-          Store.Balance (segwitExternalAddr 0) 49000 0 1 1 49000
+        [ Store.Balance (externalAddr 0) (Satoshi 0) (Satoshi 0) 0 2 (Satoshi 50000),
+          Store.Balance (segwitExternalAddr 0) (Satoshi 49000) (Satoshi 0) 1 1 (Satoshi 49000)
         ],
       fakeTxRefs =
         [ (externalAddr 0, [moveRef, paymentRef]),
@@ -4162,13 +4143,13 @@ movedToSegwitStore =
 -- paid 30000 by transaction 2, at height 800000, then both coins spent
 -- together by transaction 3, at height 800001: 70000 to otherAddr 0, 9000
 -- of change to internalAddr 0, and a fee of 1000
-spentTogetherStore :: FakeStore
+spentTogetherStore :: FakeStore 'Btc
 spentTogetherStore =
   emptyStore
     { fakeBalances =
-        [ Store.Balance (externalAddr 0) 0 0 0 2 50000,
-          Store.Balance (segwitExternalAddr 0) 0 0 0 2 30000,
-          Store.Balance (internalAddr 0) 9000 0 1 1 9000
+        [ Store.Balance (externalAddr 0) (Satoshi 0) (Satoshi 0) 0 2 (Satoshi 50000),
+          Store.Balance (segwitExternalAddr 0) (Satoshi 0) (Satoshi 0) 0 2 (Satoshi 30000),
+          Store.Balance (internalAddr 0) (Satoshi 9000) (Satoshi 0) 1 1 (Satoshi 9000)
         ],
       fakeTxRefs =
         [ (externalAddr 0, [spendRef, Store.TxRef (Store.BlockRef 800000 1) realPaymentId]),
@@ -4198,16 +4179,18 @@ spentTogetherStore =
 -- 'testnetExternalAddr'; and the first receiving address of its bip84
 -- account there, m/84'/1'/0'/0/0. Derived apart from hw with the Python
 -- tool of the message-signing vectors.
-testnetExternalAddr1, testnetSegwitAddr :: Address
+testnetExternalAddr1 :: Address 'BtcTest4
 testnetExternalAddr1 = testnetAddress "mudmTKxupVTdez63WtFJ8A7zZfE4xL7E3U"
+
+testnetSegwitAddr :: Address 'BtcTest
 testnetSegwitAddr = testnetAddress "tb1qjngk945r5gv9pk0ur7uqz9c6ntngkmtvknp70r"
 
-testnetAddress :: Text -> Address
-testnetAddress = fromMaybe (error "testnetAddress") . textToAddr btcTestnet3
+testnetAddress :: (HwNetwork n) => Text -> Address n
+testnetAddress = fromMaybe (error "testnetAddress") . textToAddr
 
 -- | The store of btctest: 'testnetExternalAddr' paid 50000 by transaction
 -- 1, confirmed at height 800000, on a chain whose best block is at 800002
-testnetStore :: FakeStore
+testnetStore :: FakeStore 'BtcTest
 testnetStore = paidStore [(testnetExternalAddr, 50000)]
 
 -- | The id of the payment of 'testnetStore'
@@ -4217,12 +4200,12 @@ testnetPaymentId = paidStoreId 1 testnetExternalAddr 50000
 -- | The store of btctest4: 'testnetExternalAddr1' paid 30000 by
 -- transaction 7, confirmed at height 800001, on a chain whose best block
 -- is at 800003
-testnet4Store :: FakeStore
+testnet4Store :: FakeStore 'BtcTest4
 testnet4Store =
   emptyStore
     { fakeBest = blockAt 800003 7,
       fakeBlocks = [blockAt 800003 7],
-      fakeBalances = [Store.Balance testnetExternalAddr1 30000 0 1 1 30000],
+      fakeBalances = [Store.Balance testnetExternalAddr1 (Satoshi 30000) (Satoshi 0) 1 1 (Satoshi 30000)],
       fakeTxRefs = [(testnetExternalAddr1, [Store.TxRef (Store.BlockRef 800001 1) testnet4PaymentId])],
       fakeTransactions = [incomingTx testnet4PaymentId (Store.BlockRef 800001 1) testnetExternalAddr1 30000],
       fakeUnspents = [coinOf testnet4PaymentId (Just 800001) testnetExternalAddr1 30000],
@@ -4239,60 +4222,62 @@ testnet4Store =
 -- m/44'/145'/1'/0/0. Derived apart from hw with the Python tool of the
 -- message-signing vectors, which gave back the addresses the fixtures
 -- have first.
-account10Addr, account11Addr, segwitAccount1Addr, bchAccount1Addr :: Address
+account10Addr, account11Addr, segwitAccount1Addr :: Address 'Btc
 account10Addr = testAddress "18ccscEdR1rVwmHtDuMVhARsP2iFMT9huo"
 account11Addr = testAddress "1CiqZ2WTvRdFm4ZAVyNC6L2KLLE6f2UDzP"
 segwitAccount1Addr = testAddress "bc1qcrfx4ynj3g2hxhft27pweevdak3600hy0d5dx3"
-bchAccount1Addr = fromMaybe (error "bchAccount1Addr") (textToAddr bch "bitcoincash:qzmlqwm7ddxtz9gftwnnpjnxzykzagj0zvp947rlyx")
+
+bchAccount1Addr :: Address 'Bch
+bchAccount1Addr = fromMaybe (error "bchAccount1Addr") (textToAddr "bitcoincash:qzmlqwm7ddxtz9gftwnnpjnxzykzagj0zvp947rlyx")
 
 {- Reading the database back -}
 
 -- | The bip44 account of a pool
-bip44Id :: Pool -> ExceptT String (DB IO) DBAccountId
+bip44Id :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) DBAccountId
 bip44Id pool = fst <$> poolAccountOf pool Bip44
 
 -- | The accounts of a pool
-accountIds :: Pool -> ExceptT String (DB IO) [DBAccountId]
+accountIds :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) [DBAccountId]
 accountIds pool = map fst <$> lift (poolAccounts pool)
 
 -- | The summaries of the pool: transaction id, block and amount, in the
 -- order of the transaction ids
-summaries :: Pool -> ExceptT String (DB IO) [(Maybe TxHash, Store.BlockRef, Integer)]
+summaries :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) [(Maybe TxHash, Store.BlockRef, Integer)]
 summaries pool = do
   txInfos <- txsAfter pool Nothing Nothing
   return $ sortOn (\(h, _, _) -> txHashToHex <$> h) [(txInfoHash t, chainBlock (chainOf t), summaryAmount (txInfoSummary t)) | t <- txInfos]
 
 -- | Each transaction txs lists, newest first, with the balance after it
-listedBalances :: Pool -> ExceptT String (DB IO) [(Maybe TxHash, Maybe Integer)]
+listedBalances :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) [(Maybe TxHash, Maybe Integer)]
 listedBalances pool = do
   rows <- listedTxsAfter UsualOrder pool Nothing Nothing
   return [(txInfoHash (listedTxInfo listed), listedTxBalance listed) | (listed, _) <- rows]
 
 -- | The dead summaries of the pool, by transaction id
-deadSummaries :: Pool -> ExceptT String (DB IO) [Maybe TxHash]
+deadSummaries :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) [Maybe TxHash]
 deadSummaries pool = do
   txInfos <- txsAfter pool Nothing Nothing
   return $ sortOn (fmap txHashToHex) [txInfoHash t | t <- txInfos, chainDead (chainOf t)]
 
 -- | The addresses of ours each summary pays, as sorted texts, in the order
 -- of the transaction ids
-paidAddresses :: Pool -> ExceptT String (DB IO) [[Text]]
+paidAddresses :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) [[Text]]
 paidAddresses pool = do
   txInfos <- txsAfter pool Nothing Nothing
   return
-    [ sort (mapMaybe (addrToText btc) (Map.keys (summaryMyOutputs (txInfoSummary t))))
+    [ sort (map addrToText (Map.keys (summaryMyOutputs (txInfoSummary t))))
     | t <- sortOn (fmap txHashToHex . txInfoHash) txInfos
     ]
 
 -- | The summary of a transaction of the pool
-summaryOf :: Pool -> TxHash -> ExceptT String (DB IO) TxSummary
+summaryOf :: (HwNetwork n) => Pool n -> TxHash -> ExceptT String (DB IO) (TxSummary n)
 summaryOf pool tid = do
   txInfos <- txsAfter pool Nothing Nothing
   txInfoSummary <$> liftMaybe "The transaction has no summary" (find ((== Just tid) . txInfoHash) txInfos)
 
 -- | The coins of the pool, those of every account of it, in the order of
 -- their outpoints
-coins :: Pool -> ExceptT String (DB IO) [OutPoint]
+coins :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) [OutPoint]
 coins pool = do
   accIds <- accountIds pool
   sortOn show . map jsonCoinOutpoint <$> coinsAfter pool accIds AllCoins Nothing Nothing
@@ -4307,7 +4292,7 @@ coinsOfAccount accId = do
 
 -- | What the pool holds, the balances of its accounts added up: confirmed,
 -- unconfirmed, and the number of coins
-balances :: Pool -> ExceptT String (DB IO) (Word64, Word64, Word64)
+balances :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) (Word64, Word64, Word64)
 balances pool = do
   accounts <- lift $ poolAccounts pool
   return
@@ -4325,7 +4310,7 @@ balancesOfAccount accId = do
 
 -- | How many addresses an account of a pool has generated: receiving,
 -- then change
-addressCounts :: Pool -> AccountKind -> ExceptT String (DB IO) (Int, Int)
+addressCounts :: (HwNetwork n) => Pool n -> AccountKind -> ExceptT String (DB IO) (Int, Int)
 addressCounts pool kind = do
   (_, acc) <- poolAccountOf pool kind
   return (dBAccountExternal acc, dBAccountInternal acc)
@@ -4341,7 +4326,7 @@ rawTransactionCount :: ExceptT String (DB IO) Int
 rawTransactionCount = lift $ P.count ([] :: [P.Filter DBRawTx])
 
 -- | The hashes of the signed pending transactions of the pool
-pendingHashes :: Pool -> ExceptT String (DB IO) [TxHash]
+pendingHashes :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) [TxHash]
 pendingHashes pool = do
   rows <- pendingTxs pool
   return [txHash (txSignDataTx (pendingTxData p)) | p <- rows, isSigned (txSignDataTx (pendingTxData p))]

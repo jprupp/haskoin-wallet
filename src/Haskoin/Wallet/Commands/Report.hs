@@ -44,11 +44,12 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.FileIO
+import Haskoin.Wallet.Network (AnyNetwork (..), On (..), onNetwork)
 import Haskoin.Wallet.Report.AccountStatement (AccountStatement (..), PeriodStart (..), accountBlocksUnnamed, accountStatement, accountStatementReport, accountsSelected, accountsValued, namingAccountBlocks)
 import Haskoin.Wallet.Report.BalanceStatement (Statement (..), balanceStatement, holdingsSelected, lastBlocksUnnamed, namingLastBlocks, statementReport, valued)
 import Haskoin.Wallet.Report.Layout (reportPdf)
 import Haskoin.Wallet.Report.PaymentConfirmation (PaymentConfirmation (paymentCounterparty, paymentHolder, paymentPurpose), namingPaymentBlock, paymentBlocksUnnamed, paymentConfirmation, paymentReport, paymentValued)
-import Haskoin.Wallet.Report.Statement (PortfolioHistory (..), StatementDate (..), StatementScope (..), SyncedTo (..), Valuation (..), longDate, statementTimes)
+import Haskoin.Wallet.Report.Statement (PoolHistory (..), PortfolioHistory (..), StatementDate (..), StatementScope (..), SyncedTo (..), Valuation (..), longDate, statementTimes)
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Util
@@ -285,27 +286,27 @@ zoneAtEndOf day = do
 -- a payment between portfolios agree. The best block of each network is
 -- the one its last sync left. The days are read on the clock of this
 -- computer, each with the zone the computer had on that day.
-statementAt :: Config -> [Portfolio] -> ((UTCTime -> TimeZone) -> [(Network, Maybe SyncedTo)] -> [PortfolioHistory] -> Either String statement) -> ExceptT String (DB IO) statement
+statementAt :: Config -> [Portfolio] -> ((UTCTime -> TimeZone) -> [(AnyNetwork, Maybe SyncedTo)] -> [PortfolioHistory] -> Either String statement) -> ExceptT String (DB IO) statement
 statementAt cfg portfolios worked = do
   histories <- forM portfolios $ \portfolio -> do
     pools <- listedPools cfg portfolio Nothing
-    historyOf portfolio <$> forM pools (\pool -> (pool.poolNetwork,) <$> wholeHistory pool)
+    historyOf portfolio <$> forM pools (\(On net pool) -> On net . PoolHistory <$> wholeHistory pool)
   statementOf histories worked
 
 -- | A portfolio as a report reads it, with the transactions given for
 -- each network
-historyOf :: Portfolio -> [(Network, [ListedTx])] -> PortfolioHistory
+historyOf :: Portfolio -> [On PoolHistory] -> PortfolioHistory
 historyOf portfolio = PortfolioHistory (portfolioRef portfolio) (dBWalletDescription portfolio.portfolioWallet) (dBPortfolioDescription portfolio.portfolioRow)
 
 -- | What a report is worked out from, given the histories of the
 -- portfolios: the function given gets the zone of the clock at each
 -- time, the block the last sync of each network of the histories
 -- reached, and the histories.
-statementOf :: [PortfolioHistory] -> ((UTCTime -> TimeZone) -> [(Network, Maybe SyncedTo)] -> [PortfolioHistory] -> Either String statement) -> ExceptT String (DB IO) statement
+statementOf :: [PortfolioHistory] -> ((UTCTime -> TimeZone) -> [(AnyNetwork, Maybe SyncedTo)] -> [PortfolioHistory] -> Either String statement) -> ExceptT String (DB IO) statement
 statementOf histories worked = do
   -- The networks of the histories, each once, in the order they come.
   -- In a statement every portfolio has the same ones.
-  let shown = nub (concatMap (map fst . historyPools) histories)
+  let shown = nub (concatMap (map onNetwork . historyPools) histories)
   networks <- forM shown $ \net -> do
     best <- getBest net
     return (net, (\block -> SyncedTo block.blockHeight block.blockHash (posixSecondsToUTCTime . fromIntegral <$> block.blockTime)) <$> best)
@@ -327,7 +328,7 @@ paymentHistories :: Config -> [Portfolio] -> HashRef -> TxHash -> ExceptT String
 paymentHistories cfg portfolios named txid = do
   views <- shownViews cfg named =<< transactionViews txid
   return
-    [ historyOf portfolio [(pool.poolNetwork, [ListedTx info Nothing]) | (pool, place, info) <- views, placePortfolio place == portfolioRef portfolio]
+    [ historyOf portfolio [On net (PoolHistory [ListedTx view.viewInfo Nothing]) | On net view <- views, placePortfolio view.viewPlace == portfolioRef portfolio]
     | portfolio <- portfolios
     ]
 
@@ -340,10 +341,10 @@ paymentHistories cfg portfolios named txid = do
 -- hash for it, and the statement says so. A report is of the balances
 -- and of the transactions, which need no server: a hash that cannot be
 -- had today must not hold it back.
-blockHashesAt :: Config -> [(Network, BlockHeight)] -> ExceptT String (DB IO) [(Network, BlockHeight, BlockHash)]
+blockHashesAt :: Config -> [(AnyNetwork, BlockHeight)] -> ExceptT String (DB IO) [(AnyNetwork, BlockHeight, BlockHash)]
 blockHashesAt cfg blocks = do
-  storeOn <- liftIO $ webStores cfg
-  hashes <- forM blocks $ \(net, height) -> do
-    answer <- liftIO $ runExceptT (storeBlocksAtHeights (storeOn net) [height])
-    return [(net, height, headerHash block.header) | Right blocks' <- [answer], block <- take 1 (filter (.main) blocks')]
+  stores <- liftIO $ webStores cfg
+  hashes <- forM blocks $ \(named@(AnyNetwork net), height) -> do
+    answer <- liftIO $ runExceptT (storeBlocksAtHeights (storeOn stores net) [height])
+    return [(named, height, headerHash block.header) | Right blocks' <- [answer], block <- take 1 (filter (.main) blocks')]
   return (concat hashes)

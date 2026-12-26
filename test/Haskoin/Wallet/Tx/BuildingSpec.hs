@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DuplicateRecordFields #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -12,6 +13,7 @@ module Haskoin.Wallet.Tx.BuildingSpec where
 
 import Control.Monad.Trans (lift, liftIO)
 import Control.Monad.Trans.Except (ExceptT, runExceptT)
+import Data.Bifunctor (first)
 import Data.List (sort, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromJust)
@@ -28,6 +30,7 @@ import Haskoin.Wallet.Database.Portfolio (portfolioPool)
 import Haskoin.Wallet.Database.RawTx
 import Haskoin.Wallet.Database.TxInfo (TxInfo (..), TxSummary (..))
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath, legacyPath, pathStep)
+import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.Building
 import Haskoin.Wallet.Tx.CoinSelection
@@ -73,7 +76,7 @@ coinAt values = OutPoint (txHash $ fundingWorth values)
 -- | The portfolio as the builder sees it: the coins, the paths of the first
 -- ten receiving addresses of its bip44 account and of its bip84 account, and
 -- the recipients that belong to the portfolio with their paths
-wallet :: [Store.Unspent] -> [(Address, PoolPath)] -> WalletCoins
+wallet :: [Store.Unspent 'Btc] -> [(Address 'Btc, PoolPath)] -> WalletCoins 'Btc
 wallet unspents recipients =
   WalletCoins
     { coins = unspents,
@@ -85,21 +88,25 @@ wallet unspents recipients =
     }
 
 -- | The change address of the builds: /1/0 of the bip44 account
-firstChange :: (Address, PoolPath)
+firstChange :: (Address 'Btc, PoolPath)
 firstChange = (internalAddr 0, legacyPath (Deriv :/ idx 1 :/ idx 0))
 
+-- | 'firstChange' on Bitcoin Cash
+cashFirstChange :: (Address 'Bch, PoolPath)
+cashFirstChange = first keyHashOn firstChange
+
 -- | The first change address of the bip84 account, /1/0
-segwitChange :: (Address, PoolPath)
+segwitChange :: (Address 'Btc, PoolPath)
 segwitChange = (segwitInternalAddr 0, segwitPath (Deriv :/ idx 1 :/ idx 0))
 
 -- | The portfolio with one coin, of its bip84 account: 400000 at the first
 -- receiving address of that account, /0/0
-segwitWallet :: WalletCoins
+segwitWallet :: WalletCoins 'Btc
 segwitWallet = wallet (segwitCoinsWorth [400000]) []
 
 -- | The portfolio on Bitcoin Cash with one coin: 400000 at the first
 -- receiving address of its account there
-cashWallet :: WalletCoins
+cashWallet :: WalletCoins 'Bch
 cashWallet =
   WalletCoins
     { coins = [storeCoin (fakeTxHash 8, 0) (Just 800000) bchExternalAddr 400000],
@@ -113,74 +120,74 @@ cashWallet =
 -- hashes are those of the examples of the CashAddr specification. The
 -- addresses were encoded apart from haskoin-core, with an encoder written
 -- from the specification.
-script32Addr, tokenAddr, plainTokenAddr :: Address
-script32Addr = fromJust $ textToAddr bch "bitcoincash:pvvxx9puznz3v6qyh5vjqv6kmgfkexzk0rx56faphrrr99syjqexyrusee847"
-tokenAddr = fromJust $ textToAddr bch "bitcoincash:zpm2qsznhks23z7629mms6s4cwef74vcwvrqekrq9w"
-plainTokenAddr = fromJust $ textToAddr bch "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a"
+script32Addr, tokenAddr, plainTokenAddr :: Address 'Bch
+script32Addr = fromJust $ textToAddr "bitcoincash:pvvxx9puznz3v6qyh5vjqv6kmgfkexzk0rx56faphrrr99syjqexyrusee847"
+tokenAddr = fromJust $ textToAddr "bitcoincash:zpm2qsznhks23z7629mms6s4cwef74vcwvrqekrq9w"
+plainTokenAddr = fromJust $ textToAddr "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a"
 
 -- | Build with the seed 0 and the given strategy, wallet, recipients and
 -- payer, at 10 satoshis per virtual byte
-build :: CoinSelection -> WalletCoins -> [(Address, Natural)] -> FeePayer -> Either String BuiltTx
+build :: CoinSelection -> WalletCoins 'Btc -> [(Address 'Btc, Natural)] -> FeePayer -> Either String (BuiltTx 'Btc)
 build strategy found recipients payer =
   buildWalletTx btc (mkStdGen 0) strategy found firstChange recipients 10 800002 payer NoCoinControl
 
 -- | Pay recipients from the wallet's coins, the largest first, the sender
 -- paying the fee, at 10 satoshis per virtual byte, with the change address
 -- given
-payWithChange :: WalletCoins -> (Address, PoolPath) -> [(Address, Natural)] -> Either String BuiltTx
+payWithChange :: WalletCoins 'Btc -> (Address 'Btc, PoolPath) -> [(Address 'Btc, Natural)] -> Either String (BuiltTx 'Btc)
 payWithChange found change recipients =
   buildWalletTx btc (mkStdGen 0) LargestFirst found change recipients 10 800002 SenderPays NoCoinControl
 
 -- | Pay recipients of other wallets from coins worth the given amounts, the
 -- largest coins first, the sender paying the fee
-pay :: [Natural] -> [(Address, Natural)] -> Either String BuiltTx
+pay :: [Natural] -> [(Address 'Btc, Natural)] -> Either String (BuiltTx 'Btc)
 pay values recipients =
   build LargestFirst (wallet (coinsWorth values) []) recipients SenderPays
 
 -- | Like 'pay', the recipients paying the fee
-recipientsPayFor :: [Natural] -> [(Address, Natural)] -> Either String BuiltTx
+recipientsPayFor :: [Natural] -> [(Address 'Btc, Natural)] -> Either String (BuiltTx 'Btc)
 recipientsPayFor values recipients =
   build LargestFirst (wallet (coinsWorth values) []) recipients RecipientsPay
 
 -- | Like 'pay', spending exactly the coins at the given indices
-payFrom :: [Natural] -> [Word32] -> [(Address, Natural)] -> Either String BuiltTx
+payFrom :: [Natural] -> [Word32] -> [(Address 'Btc, Natural)] -> Either String (BuiltTx 'Btc)
 payFrom values indices recipients =
   buildWalletTx btc (mkStdGen 0) LargestFirst (wallet (coinsWorth values) []) firstChange recipients 10 800002 SenderPays (SpendChosen (coinAt values <$> indices))
 
 -- | Like 'payFrom', the strategy selecting among the coins at the given
 -- indices instead of spending them all (--select)
-selectAmong :: CoinSelection -> [Natural] -> [Word32] -> [(Address, Natural)] -> Either String BuiltTx
+selectAmong :: CoinSelection -> [Natural] -> [Word32] -> [(Address 'Btc, Natural)] -> Either String (BuiltTx 'Btc)
 selectAmong strategy values indices recipients =
   buildWalletTx btc (mkStdGen 0) strategy (wallet (coinsWorth values) []) firstChange recipients 10 800002 SenderPays (SelectAmongChosen (coinAt values <$> indices))
 
 -- | Like 'pay', with the given seed and strategy
-payWith :: Int -> CoinSelection -> [Natural] -> [(Address, Natural)] -> Either String BuiltTx
+payWith :: Int -> CoinSelection -> [Natural] -> [(Address 'Btc, Natural)] -> Either String (BuiltTx 'Btc)
 payWith seed strategy values recipients =
   buildWalletTx btc (mkStdGen seed) strategy (wallet (coinsWorth values) []) firstChange recipients 10 800002 SenderPays NoCoinControl
 
 -- | What a built transaction spends and pays: the amounts of its inputs, in
 -- order, and its outputs by amount, since the builder shuffles them
-spends :: BuiltTx -> ([Word64], [(Address, Word64)])
+spends :: BuiltTx 'Btc -> ([Word64], [(Address 'Btc, Word64)])
 spends = spendsOn btc
 
 -- | 'spends' for a transaction of the network given. The network says
 -- which address a script has: a P2SH32 output has one on Bitcoin Cash
 -- alone.
-spendsOn :: Network -> BuiltTx -> ([Word64], [(Address, Word64)])
-spendsOn net built = ((.value) <$> built.spentCoins, sortOn snd (outputsOn net built.tx))
+spendsOn :: (HwNetwork n) => Network n -> BuiltTx n -> ([Word64], [(Address n, Word64)])
+spendsOn net built = ((.value.get) <$> built.spentCoins, sortOn snd (outputsOn net built.tx))
 
 -- | The outputs of a transaction of Bitcoin as addresses and amounts, in
 -- order
-outputsOf :: Tx -> [(Address, Word64)]
+outputsOf :: Tx 'Btc -> [(Address 'Btc, Word64)]
 outputsOf = outputsOn btc
 
 -- | 'outputsOf' for a transaction of the network given
-outputsOn :: Network -> Tx -> [(Address, Word64)]
-outputsOn net transaction = [(forceRight (scriptToAddressBS net out.script), out.value) | out <- transaction.outputs]
+outputsOn :: (HwNetwork n) => Network n -> Tx n -> [(Address n, Word64)]
+outputsOn _ transaction = [(forceRight (scriptToAddressBS out.script), out.value.get) | out <- transaction.outputs]
 
 -- | The fee a built transaction pays: what its inputs hold beyond its outputs
-feePaid :: BuiltTx -> Word64
-feePaid built = sum ((.value) <$> built.spentCoins) - sum ((.value) <$> built.tx.outputs)
+feePaid :: BuiltTx n -> Word64
+feePaid built = sum ((.value.get) <$> built.spentCoins) - sum ((.value.get) <$> built.tx.outputs)
 
 {- The transactions built -}
 
@@ -210,15 +217,15 @@ transactionSpec =
         `shouldBe` builtTx 800002 [(txHash (fundingWorth [400000]), 0)] [(internalAddr 0, 47740), (otherAddr 0, 350000)]
     -- 0xfffffffe: not final, so the lock time applies, and not replaceable
     it "gives every input of Bitcoin Cash, which replaces no transaction, the highest sequence under which the lock time applies" $ do
-      built <- expectRight $ buildWalletTx bch (mkStdGen 0) LargestFirst cashWallet firstChange [(otherAddr 0, 350000)] 10 800002 SenderPays NoCoinControl
-      ((.sequence) <$> built.tx.inputs) `shouldBe` [0xfffffffe]
-      (built.tx.version, built.tx.locktime) `shouldBe` (2, 800002)
+      built <- expectRight $ buildWalletTx bch (mkStdGen 0) LargestFirst cashWallet cashFirstChange [(keyHashOn (otherAddr 0), 350000)] 10 800002 SenderPays NoCoinControl
+      ((.sequence) <$> built.tx.inputs) `shouldBe` [Sequence 0xfffffffe]
+      (built.tx.version, built.tx.locktime) `shouldBe` (2, LockTime 800002)
     -- Fee: 10 + 148 + 44 (a P2SH32 output: 8 + 1 + 35) + 34 + 34 = 270 bytes * 10 = 2700
     -- Change: 400000 - 100000 - 50000 - 2700 = 247300
     it "pays a P2SH32 address and a token-aware address on Bitcoin Cash, the latter with the plain P2PKH script" $ do
-      built <- expectRight $ buildWalletTx bch (mkStdGen 0) LargestFirst cashWallet firstChange [(script32Addr, 100000), (tokenAddr, 50000)] 10 800002 SenderPays NoCoinControl
+      built <- expectRight $ buildWalletTx bch (mkStdGen 0) LargestFirst cashWallet cashFirstChange [(script32Addr, 100000), (tokenAddr, 50000)] 10 800002 SenderPays NoCoinControl
       -- The coin of the token-aware address shows at the plain address of the same hash
-      spendsOn bch built `shouldBe` ([400000], [(plainTokenAddr, 50000), (script32Addr, 100000), (internalAddr 0, 247300)])
+      spendsOn bch built `shouldBe` ([400000], [(plainTokenAddr, 50000), (script32Addr, 100000), (keyHashOn (internalAddr 0), 247300)])
       -- OP_DUP OP_HASH160 <20 bytes> OP_EQUALVERIFY OP_CHECKSIG, then OP_HASH256 <32 bytes> OP_EQUAL
       (encodeHex . (.script) <$> take 2 (sortOn (.value) built.tx.outputs))
         `shouldBe` [ "76a91476a04053bda0a88bda5177b86a15c3b29f55987388ac",
@@ -325,10 +332,10 @@ recipientTypesSpec =
         `shouldBe` [(otherAddr 0, 50000), (scriptAddr, 60000), (witnessAddr, 70000), (witnessScriptAddr, 80000), (taprootAddr, 90000)]
   where
     everyType = [(otherAddr 0, 50000), (scriptAddr, 60000), (witnessAddr, 70000), (witnessScriptAddr, 80000), (taprootAddr, 90000)]
-    scriptAddr = fromJust $ textToAddr btc "3J6JzvfPtYr3GvY37YXbjuTx7ZLedG3C9p"
-    witnessAddr = fromJust $ textToAddr btc "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
-    witnessScriptAddr = fromJust $ textToAddr btc "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3"
-    taprootAddr = fromJust $ textToAddr btc "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0"
+    scriptAddr = fromJust $ textToAddr "3J6JzvfPtYr3GvY37YXbjuTx7ZLedG3C9p"
+    witnessAddr = fromJust $ textToAddr "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
+    witnessScriptAddr = fromJust $ textToAddr "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3"
+    taprootAddr = fromJust $ textToAddr "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0"
 
 dustSpec :: Spec
 dustSpec =
@@ -539,7 +546,7 @@ shuffleSpec =
   describe "Shuffle of the outputs" $ do
     -- One coin pays two recipients and the change of 400000 - 250000 - 2600 =
     -- 147400: the seed decides the order of the three outputs
-    let outputsWithSeed :: Int -> Either String [(Address, Word64)]
+    let outputsWithSeed :: Int -> Either String [(Address 'Btc, Word64)]
         outputsWithSeed seed =
           outputsOf . (.tx) <$> payWith seed LargestFirst [400000] [(otherAddr 0, 150000), (otherAddr 1, 100000)]
     it "orders the outputs by the seed" $
@@ -592,7 +599,7 @@ errorSpec =
             Store.Unspent
               { Store.block = Store.MemRef 0,
                 Store.outpoint = coinAt [400000] 0,
-                Store.value = 400000,
+                Store.value = Satoshi 400000,
                 Store.script = addressScript (externalAddr 0),
                 Store.address = Nothing
               }
@@ -642,13 +649,13 @@ bothTypesSpec =
 -- | Portfolio 0 of the test wallet on Bitcoin, holding a coin of 400000 at
 -- the first receiving address of its bip44 account, confirmed at height 0,
 -- the best block
-fundedPool :: Config -> ExceptT String (DB IO) (Pool, Tx)
+fundedPool :: Config -> ExceptT String (DB IO) (Pool 'Btc, Tx 'Btc)
 fundedPool cfg = fundedAt cfg [400000]
 
 -- | Portfolio 0 of the test wallet on Bitcoin, holding a coin of each
 -- value at the receiving addresses of its bip44 account in order, /0/0
 -- first, confirmed at height 0, the best block, and paid by 'fundingWorth'
-fundedAt :: Config -> [Natural] -> ExceptT String (DB IO) (Pool, Tx)
+fundedAt :: Config -> [Natural] -> ExceptT String (DB IO) (Pool 'Btc, Tx 'Btc)
 fundedAt cfg values = do
   pool <- testPool
   (accId, _) <- testNewAcc
@@ -664,7 +671,7 @@ fundedAt cfg values = do
 -- for the first values, and a coin of each of the second values at the
 -- receiving addresses of its bip84 account in order, /0/0 first, confirmed
 -- at the best block and paid by 'segwitFundingWorth'
-fundedBoth :: Config -> [Natural] -> [Natural] -> ExceptT String (DB IO) Pool
+fundedBoth :: Config -> [Natural] -> [Natural] -> ExceptT String (DB IO) (Pool 'Btc)
 fundedBoth cfg legacyValues segwitValues = do
   (pool, _) <- fundedAt cfg legacyValues
   (segwitId, _) <- testNewSegwitAcc
@@ -681,19 +688,19 @@ segwitCoinAt values = OutPoint (txHash $ segwitFundingWorth values)
 
 -- | What the transaction of the signing data pays, by amount, since the
 -- builder shuffles its outputs
-paidBy :: TxSignData -> [(Address, Word64)]
+paidBy :: TxSignData 'Btc -> [(Address 'Btc, Word64)]
 paidBy tsd = sortOn snd (outputsOf (txSignDataTx tsd))
 
 -- | What the transaction of the signing data spends, as outpoints, in the
 -- order of its inputs
-spentBy :: TxSignData -> [OutPoint]
+spentBy :: TxSignData 'Btc -> [OutPoint]
 spentBy tsd = (.outpoint) <$> (txSignDataTx tsd).inputs
 
 -- | A payment of the amount to otherAddr 0 from the portfolio, by the
 -- largest coins first, at 10 satoshis per virtual byte, the sender paying
 -- the fee, from coins with one confirmation: with the configuration, the
 -- one type of coins it may spend, coin control and where its change goes
-paying :: Config -> Pool -> Maybe AccountKind -> Natural -> CoinControl -> ChangeTo -> ExceptT String (DB IO) TxSignData
+paying :: Config -> Pool 'Btc -> Maybe AccountKind -> Natural -> CoinControl -> ChangeTo 'Btc -> ExceptT String (DB IO) (TxSignData 'Btc)
 paying cfg pool coinType amount control changeTo =
   (.signData) <$> buildTxSignData cfg (mkStdGen 0) LargestFirst pool coinType [(otherAddr 0, amount)] 10 800002 SenderPays 1 [] control changeTo
 
@@ -785,8 +792,8 @@ coinTypeSpec =
         legacyValues = [300000, 100000]
         segwitValues = [200000, 50000]
         funded = fundedBoth cfg legacyValues segwitValues
-        valuesOf :: WalletCoins -> [Word64]
-        valuesOf found = sort ((.value) <$> found.coins)
+        valuesOf :: WalletCoins 'Btc -> [Word64]
+        valuesOf found = sort ((.value.get) <$> found.coins)
     it "are the bip44 coins alone with the type bip44, each with its path" $
       inDatabaseE $ do
         pool <- funded
@@ -955,7 +962,7 @@ changeTypeSpec =
 
 -- | A payment of the amount to otherAddr 0 from the portfolio, by the
 -- largest coins first, at 10 satoshis per virtual byte
-payBack :: Config -> Pool -> Natural -> ChangeTo -> ExceptT String (DB IO) TxSignData
+payBack :: Config -> Pool 'Btc -> Natural -> ChangeTo 'Btc -> ExceptT String (DB IO) (TxSignData 'Btc)
 payBack cfg pool amount = paying cfg pool Nothing amount NoCoinControl
 
 -- | The refusal of an address the change cannot go back to
@@ -1060,7 +1067,7 @@ changeBackSpec = do
         (pool, _) <- fundedPool cfg
         (cashId, _) <- testNewAccBch
         _ <- genExtAddress cfg cashId ""
-        result <- lift $ runExceptT $ payBack cfg pool 350000 (ChangeBackTo bchExternalAddr)
+        result <- lift $ runExceptT $ payBack cfg pool 350000 (ChangeBackTo (keyHashOn bchExternalAddr))
         liftIO $ result `shouldBe` Left notOfThePortfolio
 
     -- /0/1 of the bip44 account, which the wallet has not handed out: the
@@ -1171,7 +1178,7 @@ changeBackSpec = do
 -- | Portfolio 0 of the test wallet on Bitcoin Cash, holding a coin of
 -- 400000 at the first receiving address of its account there, confirmed
 -- at the best block
-fundedCash :: Config -> ExceptT String (DB IO) Pool
+fundedCash :: Config -> ExceptT String (DB IO) (Pool 'Bch)
 fundedCash cfg = do
   portfolio <- testPortfolio
   (accId, _) <- testNewAccBch
@@ -1186,8 +1193,8 @@ fundedCash cfg = do
 -- m/44'/145'/0'/1/0, written in the legacy form of its P2PKH address. It
 -- was derived apart from hw with the Python tool of the message-signing
 -- vectors.
-cashChangeAddr :: Address
-cashChangeAddr = testAddress "1Eb2U8LPm71fMhgL5EF2fg4UktNkuGY6ia"
+cashChangeAddr :: Address 'Bch
+cashChangeAddr = keyHashOn (testAddress "1Eb2U8LPm71fMhgL5EF2fg4UktNkuGY6ia")
 
 -- A network of Bitcoin Cash has no SegWit: a portfolio has one account
 -- there, a bip44 one, so every coin and the change are bip44. The coin of
@@ -1196,14 +1203,14 @@ cashSpec :: Spec
 cashSpec =
   describe "The change of a payment on Bitcoin Cash" $ do
     let cfg = newConfig
-        payingCash config pool changeTo = (.signData) <$> buildTxSignData config (mkStdGen 0) LargestFirst pool Nothing [(otherAddr 0, 350000)] 10 800002 SenderPays 1 [] NoCoinControl changeTo
+        payingCash config pool changeTo = (.signData) <$> buildTxSignData config (mkStdGen 0) LargestFirst pool Nothing [(keyHashOn (otherAddr 0), 350000)] 10 800002 SenderPays 1 [] NoCoinControl changeTo
         paidOnCash tsd = sortOn snd (outputsOn bch (txSignDataTx tsd))
     it "is bip44, at a change address of the bip44 account" $
       inDatabaseE $ do
         pool <- fundedCash cfg
         tsd <- payingCash cfg pool (NewChangeAddress Nothing)
         liftIO $ do
-          paidOnCash tsd `shouldBe` [(cashChangeAddr, 47740), (otherAddr 0, 350000)]
+          paidOnCash tsd `shouldBe` [(cashChangeAddr, 47740), (keyHashOn (otherAddr 0), 350000)]
           txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ idx 1 :/ idx 0)]
 
     it "is bip44 though the default type of the configuration is bip84" $
@@ -1212,7 +1219,7 @@ cashSpec =
         pool <- fundedCash preferringSegwit
         tsd <- payingCash preferringSegwit pool (NewChangeAddress Nothing)
         liftIO $ do
-          paidOnCash tsd `shouldBe` [(cashChangeAddr, 47740), (otherAddr 0, 350000)]
+          paidOnCash tsd `shouldBe` [(cashChangeAddr, 47740), (keyHashOn (otherAddr 0), 350000)]
           txSignDataOutputPaths tsd `shouldBe` [legacyPath (Deriv :/ idx 1 :/ idx 0)]
 
     it "is refused the type bip84, which the network does not have" $

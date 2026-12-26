@@ -1,5 +1,8 @@
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | The address of somebody else, as the user gives it to pay it or to
 -- keep it in the address book.
@@ -62,9 +65,9 @@ import qualified Data.List.NonEmpty as NonEmpty
 import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Haskoin (Address, Network (..), addrToText, base58ToAddr, cashToAddr, textToAddr)
+import Haskoin (Address, Network, addrToText, base58ToAddr, cashToAddr, textToAddr)
 import Haskoin.Wallet.Config (networksText)
-import Haskoin.Wallet.Keys (portfolioNetworks)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, NetworkRecord, portfolioNetworks)
 import Haskoin.Wallet.Util (notAnAddress)
 
 -- | What the user gives the address of somebody else for. The refusal of
@@ -88,22 +91,22 @@ data LegacyForm = LegacyForm
 -- | The address of somebody else as typed, read on a network. On a
 -- Bitcoin Cash network, the CashAddr form alone is an address: nothing
 -- for the legacy form, which 'legacyForm' reads.
-payeeAddress :: Network -> Text -> Maybe Address
+payeeAddress :: (HwNetwork n) => Network n -> Text -> Maybe (Address n)
 payeeAddress net typed
-  | isJust net.cashAddrPrefix = cashToAddr net typed
-  | otherwise = textToAddr net typed
+  | isJust net.cashAddrPrefix = cashToAddr typed
+  | otherwise = textToAddr typed
 
 -- | The address typed, when it is in the legacy form on a Bitcoin Cash
 -- network, with its CashAddr form
-legacyForm :: Network -> Text -> Maybe LegacyForm
+legacyForm :: forall n. (HwNetwork n) => Network n -> Text -> Maybe LegacyForm
 legacyForm net typed
   | isNothing net.cashAddrPrefix = Nothing
-  | otherwise = LegacyForm typed <$> (addrToText net =<< base58ToAddr net typed)
+  | otherwise = LegacyForm typed . addrToText @n <$> base58ToAddr typed
 
 -- | The address of somebody else as typed, or why hw does not take it on
 -- the network: its legacy form on Bitcoin Cash ('legacyRefusal'), or no
 -- address there.
-payeeAddressE :: PayeeUse -> Network -> Text -> Either String Address
+payeeAddressE :: (HwNetwork n) => PayeeUse -> Network n -> Text -> Either String (Address n)
 payeeAddressE use net typed = case (payeeAddress net typed, legacyForm net typed) of
   (Just addr, _) -> Right addr
   (Nothing, Just legacy) -> Left (legacyRefusal use net (legacy :| []))
@@ -115,7 +118,7 @@ payeeAddressE use net typed = case (payeeAddress net typed, legacyForm net typed
 --
 -- Several addresses are listed below the sentence, each on a line of its
 -- own, so that one refusal converts every recipient of a payment.
-legacyRefusal :: PayeeUse -> Network -> NonEmpty LegacyForm -> String
+legacyRefusal :: (NetworkRecord net) => PayeeUse -> net -> NonEmpty LegacyForm -> String
 legacyRefusal use net legacies = subject <> onBitcoin <> ". To " <> verb <> " " <> them <> " on " <> net.name <> ", give " <> forms
   where
     verb = case use of
@@ -138,7 +141,9 @@ legacyRefusal use net legacies = subject <> onBitcoin <> ". To " <> verb <> " " 
     converted :: LegacyForm -> String
     converted legacy = "\n  " <> Text.unpack legacy.legacyTyped <> " is " <> Text.unpack legacy.legacyCashAddr
     -- The networks of Bitcoin where one of the texts is an address too
-    twins = [twin | twin <- portfolioNetworks, isNothing twin.cashAddrPrefix, any (isJust . textToAddr twin . (.legacyTyped)) legacies]
+    twins = [twin | twin <- portfolioNetworks, isNothing twin.cashAddrPrefix, any (readOn twin . (.legacyTyped)) legacies]
+    readOn :: AnyNetwork -> Text -> Bool
+    readOn (AnyNetwork (_ :: Network n)) = isJust . textToAddr @n
     onBitcoin = case twins of
       -- No network of Bitcoin reads the legacy form of a script address
       -- with a 32-byte hash, which Bitcoin Cash alone has

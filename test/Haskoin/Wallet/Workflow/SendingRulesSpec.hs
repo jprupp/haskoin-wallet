@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DuplicateRecordFields #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -112,8 +113,8 @@
 module Haskoin.Wallet.Workflow.SendingRulesSpec (spec) where
 
 import Control.Monad (forM_, unless, void)
-import qualified Data.Aeson as Json
-import qualified Data.Aeson.KeyMap as KeyMap
+import qualified Data.Bytewise.Json as Json
+import qualified Data.Bytewise.Json.KeyMap as KeyMap
 import Data.IORef (IORef, modifyIORef, readIORef)
 import Data.Maybe (mapMaybe)
 import Data.Text (Text)
@@ -226,7 +227,7 @@ toOther = fixedTo (otherAddr 0) "0.0002"
 
 -- | A home ready for sweep: synced, with the file of the key. The sweep
 -- pays the address given, with the options and the typed lines given.
-sweepTo :: Address -> [String] -> [Text] -> FilePath -> IO ([String], [Text])
+sweepTo :: Address 'Btc -> [String] -> [Text] -> FilePath -> IO ([String], [Text])
 sweepTo address options typed home = do
   synced home
   keys <- writeKeyFile home
@@ -243,7 +244,7 @@ preparedTo recipient home =
 -- the address given, at 10 satoshis a byte: the wallet holds a sweep
 -- that pays one of its portfolios unsigned, and the file of the sweep is
 -- unsigned.psbt. The nosigHash of the sweep.
-sweepPreparedTo :: Address -> FilePath -> IO String
+sweepPreparedTo :: Address 'Btc -> FilePath -> IO String
 sweepPreparedTo address home = do
   keys <- writeKeyFile home
   nosigOf =<< txOf =<< answer home ["preparesweep", "--key-file", keys, "--sweep-to", textOf address, "--fee-rate", "10", "--output", home </> "unsigned.psbt"] []
@@ -657,7 +658,7 @@ data Signed = Signed
     -- | The start of the prompt of the secret
     prompt :: Text,
     -- | A transaction of somebody else that spends the coin
-    rival :: Tx
+    rival :: Tx 'Btc
   }
 
 -- | What stops a signature

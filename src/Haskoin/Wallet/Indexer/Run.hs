@@ -35,20 +35,21 @@ import Data.Bifunctor (first)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import GHC.Conc (getNumProcessors)
-import Haskoin (Network (..))
+import Haskoin (Network)
 import Haskoin.Indexer.Embedded (Failure, Folders (..), IndexState (..), NodeProgram (..), RunOptions (..), findNode, indexState, needsPerson, parseDescriptor, runWalletIndex)
 import Haskoin.Wallet.Commands.Indexer (failureSentence, indexerNetwork, indexerSettings, lineOnStderr, noNodeSentence)
 import Haskoin.Wallet.Config (Config)
 import Haskoin.Wallet.FileIO (readTextFile)
 import Haskoin.Wallet.Indexer.Files (accountsFile, accountsOfFile, indexerFolders, needsPersonExit)
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import System.Exit (ExitCode (..))
 
 -- | Run the indexer of the network given, or of the default network,
 -- until a signal stops it: what went wrong, with the exit code, or
 -- nothing when a signal stopped it
-runIndexer :: Config -> Maybe Network -> IO (Either (ExitCode, String) ())
+runIndexer :: Config -> Maybe AnyNetwork -> IO (Either (ExitCode, String) ())
 runIndexer cfg netM = runExceptT $ do
-  net <- withExceptT needsAPerson (indexerNetwork cfg netM)
+  AnyNetwork net <- withExceptT needsAPerson (indexerNetwork cfg netM)
   let folders = indexerFolders cfg net
   liftIO (indexState folders.index) >>= \case
     WalletIndex _ -> return ()
@@ -65,7 +66,7 @@ runIndexer cfg netM = runExceptT $ do
   where
     -- A refusal before the library runs comes again at each start
     needsAPerson message = (ExitFailure needsPersonExit, message)
-    refused :: Network -> Text -> String
+    refused :: Network n -> Text -> String
     refused net why = "The indexer of " <> net.name <> " refuses an account of the file " <> accountsFile cfg net <> ": " <> cs why
-    failed :: Network -> Failure -> (ExitCode, String)
+    failed :: Network n -> Failure -> (ExitCode, String)
     failed net failure = (if needsPerson failure then ExitFailure needsPersonExit else ExitFailure 1, failureSentence net failure)

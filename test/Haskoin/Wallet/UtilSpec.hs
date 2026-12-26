@@ -1,5 +1,7 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE QuasiQuotes #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | The helpers the wallet shares: what the other modules rely on them for,
 -- stated once here
@@ -7,8 +9,7 @@ module Haskoin.Wallet.UtilSpec (spec) where
 
 import Control.Monad.Except (runExceptT)
 import Control.Monad.State (evalState, execState)
-import Data.Aeson (Result (..), Value (Bool, Null, Number, String), decodeStrict, fromJSON, object, toJSON, (.=))
-import Data.Aeson.Types (parseEither)
+import Data.Bytewise.Json (Result (..), Value (Bool, Null, Number, String), decodeStrict, fromJSON, object, parseEither, toJSON, (.=))
 import Data.Int (Int64)
 import Data.List (sort)
 import qualified Data.Map.Strict as Map
@@ -342,7 +343,7 @@ addressSpec :: Spec
 addressSpec =
   describe "An address as text" $ do
     it "is written on its network and read back" $ do
-      addrToTextE btc (externalAddr 0) `shouldBe` Right "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"
+      addrToText (externalAddr 0) `shouldBe` "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"
       textToAddrE btc "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj" `shouldBe` Right (externalAddr 0)
 
     it "is not read from a text that is no address, which is named" $
@@ -379,18 +380,11 @@ addressSpec =
 
     it "has a form on both Bitcoin and Bitcoin Cash when it pays a public key hash" $ do
       -- The same hash, written the way of each network
-      addrToTextE btc bchExternalAddr `shouldBe` Right "1EsbiWQZvECGZzzRFgH38ZsQTyx5TRAZXQ"
-      addrToTextE bch (externalAddr 0) `shouldBe` Right "bitcoincash:qryq64fz8ch3qcfk8twj57crv0pgt0ef353f374c3t"
-      onNetwork btc bchExternalAddr `shouldBe` True
+      addrToText (keyHashOn bchExternalAddr :: Address 'Btc) `shouldBe` "1EsbiWQZvECGZzzRFgH38ZsQTyx5TRAZXQ"
+      addrToText (keyHashOn (externalAddr 0) :: Address 'Bch) `shouldBe` "bitcoincash:qryq64fz8ch3qcfk8twj57crv0pgt0ef353f374c3t"
 
-    it "has no form on Bitcoin Cash when it is a SegWit address" $ do
-      addrToTextE bch segwitAddr `shouldBe` Left "Invalid Address in addrToTextE"
-      onNetwork bch segwitAddr `shouldBe` False
-      onNetwork btc segwitAddr `shouldBe` True
-
-    it "is written in a message as its text, or as an address of another network" $ do
-      addrToString btc segwitAddr `shouldBe` "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
-      addrToString bch segwitAddr `shouldBe` "an address of another network"
+    it "is written in a message as its text" $
+      addrToString segwitAddr `shouldBe` "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
 
 -- An error may quote what the user typed, on the screen, in --json and in
 -- the log of a script. The key is the one of the Bitcoin wiki's "Wallet
@@ -520,32 +514,32 @@ addressFileSpec :: Spec
 addressFileSpec =
   describe "The addresses of a file" $ do
     it "are every address of every line, with comments and labels around them" $
-      parseAddresses btc addressFile `shouldBe` Right [externalAddr 0, otherAddr 0, externalAddr 1, otherAddr 1]
+      parseAddresses @'Btc addressFile `shouldBe` Right [externalAddr 0, otherAddr 0, externalAddr 1, otherAddr 1]
 
     it "are none in an empty file" $
-      parseAddresses btc "" `shouldBe` Right []
+      parseAddresses @'Btc "" `shouldBe` Right []
 
     -- Some editors of Windows write U+FEFF at the start of a file
     it "are read in a file that starts with a byte order mark" $
-      parseAddresses btc "\xFEFF\&1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\n" `shouldBe` Right [externalAddr 0]
+      parseAddresses @'Btc "\xFEFF\&1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\n" `shouldBe` Right [externalAddr 0]
 
     -- The last letter of the address is wrong
     it "are refused with a line that has words but no address, which is named" $
-      parseAddresses btc "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\n\n1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLk old wallet\n"
+      parseAddresses @'Btc "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\n\n1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLk old wallet\n"
         `shouldBe` Left "No address on line 3: 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLk old wallet"
 
     it "are refused with an address written for another network" $
-      parseAddresses btc bchExternalAddrText `shouldBe` Left ("No address on line 1: " <> cs bchExternalAddrText)
+      parseAddresses @'Btc bchExternalAddrText `shouldBe` Left ("No address on line 1: " <> cs bchExternalAddrText)
 
     -- The key of the Bitcoin wiki's "Wallet import format" page
     it "are refused with a private key on a line, which is named by its number alone" $
-      parseAddresses btc "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\nKwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98617 old wallet\n"
+      parseAddresses @'Btc "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\nKwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98617 old wallet\n"
         `shouldBe` Left "Line 2 holds a private key, not an address. Give the keys with --key-file, or the address of the key in the --address-file"
 
     -- U+200B, a space of no width, is no white space: the error would show
     -- the line, the key in it
     it "are refused with a private key after a character hw writes as an escape, which is named by its number alone" $
-      parseAddresses btc "\x200B\&KwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98617\n"
+      parseAddresses @'Btc "\x200B\&KwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98617\n"
         `shouldBe` Left "Line 1 holds a private key, not an address. Give the keys with --key-file, or the address of the key in the --address-file"
   where
     addressFile =
@@ -597,13 +591,9 @@ addressMapSpec =
     it "is written with the text of each address as the key, and read back" $ do
       let paid = Map.fromList [(externalAddr 0, 50000 :: Int), (otherAddr 0, 40000)]
           written = Map.fromList [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", 50000), ("1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", 40000)]
-      mapAddrText btc paid `shouldBe` written
-      parseEither (mapTextAddr btc) written `shouldBe` Right paid
-
-    it "leaves out an address the network cannot write" $
-      mapAddrText bch (Map.fromList [(segwitAddr, 1 :: Int), (externalAddr 0, 2)])
-        `shouldBe` Map.fromList [("bitcoincash:qryq64fz8ch3qcfk8twj57crv0pgt0ef353f374c3t", 2)]
+      mapAddrText paid `shouldBe` written
+      parseEither mapTextAddr written `shouldBe` Right paid
 
     it "is not read when a key is no address of the network" $
-      parseEither (mapTextAddr btc) (Map.fromList [("nonsense", 1 :: Int)])
-        `shouldBe` Left "Error in $: Invalid address nonsense"
+      parseEither mapTextAddr (Map.fromList [("nonsense", 1 :: Int)])
+        `shouldBe` (Left "Error in $: Invalid address nonsense" :: Either String (Map.Map (Address 'Btc) Int))

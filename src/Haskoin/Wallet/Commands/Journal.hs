@@ -51,6 +51,7 @@ import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Export.Journal (journalHeader, localJournal)
 import Haskoin.Wallet.Export.TxSelection (TxSelection (..))
 import Haskoin.Wallet.FileIO
+import Haskoin.Wallet.Network (On (..))
 import Haskoin.Wallet.Util
 import System.Directory (doesPathExist, removeFile)
 import UnliftIO.Exception (tryAny)
@@ -106,9 +107,9 @@ journalNow :: Config -> Maybe TxSelection -> [Portfolio] -> ExceptT String (DB I
 journalNow cfg selected portfolios = do
   histories <- forM portfolios $ \portfolio -> do
     pools <- listedPools cfg portfolio Nothing
-    forM pools $ \pool -> do
+    forM pools $ \(On net pool) -> do
       listed <- wholeHistory pool
-      return [(portfolioPlace portfolio pool.poolNetwork, row) | row <- listed]
+      return [On net (Placed (portfolioRef portfolio) row) | row <- listed]
   encodeUtf8 <$> liftIO (localJournal (configJournalAccounts cfg) selected (concat (concat histories)))
 
 -- | Whether a command may change the journal hw keeps: the live

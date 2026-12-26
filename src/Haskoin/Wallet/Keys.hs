@@ -1,5 +1,10 @@
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | The keys of a seed: from its mnemonic and passphrase to the master key,
 -- or the master key as the user holds it, to the signing key of an account
@@ -13,19 +18,20 @@ module Haskoin.Wallet.Keys where
 
 import Control.Applicative ((<|>))
 import Control.Monad (forM, forM_, zipWithM)
-import Data.Aeson (FromJSON (..), ToJSON (..), object, withObject, withText, (.:), (.=))
-import qualified Data.Aeson as Json
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
+import Data.Bytewise.Json (FromJSON (..), ToJSON (..), object, withObject, withText, (.:), (.=))
+import qualified Data.Bytewise.Json as Json
 import Data.Char (isAlphaNum, isAscii, isHexDigit)
-import Data.List (find)
-import Data.Maybe (isJust, mapMaybe)
+import Data.Maybe (catMaybes, isJust)
+import Data.Proxy (Proxy (..))
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret, decryptMasterSecret)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, NetworkRecord, On (..), portfolioNetworks)
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Util (hasSecKeyForm, lineWords, withoutByteOrderMark, wordsOfLine)
 import Numeric.Natural (Natural)
@@ -77,27 +83,29 @@ kindCoinName Bip84 = "P2WPKH"
 
 -- | The kinds of accounts a network has: both on the networks of Bitcoin,
 -- BIP44 alone on those of Bitcoin Cash, which has no SegWit
-networkKinds :: Network -> [AccountKind]
+networkKinds :: (NetworkRecord net) => net -> [AccountKind]
 networkKinds net = [kind | kind <- [minBound .. maxBound], kindOnNetwork net kind]
 
 -- | Whether a network has accounts of the kind
-kindOnNetwork :: Network -> AccountKind -> Bool
+kindOnNetwork :: (NetworkRecord net) => net -> AccountKind -> Bool
 kindOnNetwork net kind = case kind of
   Bip44 -> True
   Bip84 -> net.segWit
 
 -- | Refuse a kind of account the network does not have
-checkKindOnNetwork :: Network -> AccountKind -> Either String ()
+checkKindOnNetwork :: (NetworkRecord net) => net -> AccountKind -> Either String ()
 checkKindOnNetwork net kind
   | kindOnNetwork net kind = Right ()
   | otherwise = Left $ "A " <> cs (kindName kind) <> " account needs SegWit, which " <> net.name <> " does not have"
 
 -- | The address of a key of an account of the kind: the P2PKH address of
 -- the key for BIP44, its P2WPKH address for BIP84. The keys of an
--- extended key are compressed, so both addresses exist.
-keyAddress :: AccountKind -> XPubKey -> Address
-keyAddress Bip44 = xPubAddr
-keyAddress Bip84 = xPubWitnessAddr
+-- extended key are compressed, so both addresses exist. Nothing for
+-- BIP84 on a network of Bitcoin Cash, which has no such address, and no
+-- such account ('checkKindOnNetwork').
+keyAddress :: forall n. (HwNetwork n) => AccountKind -> XPubKey -> Maybe (Address n)
+keyAddress Bip44 key = Just (xPubAddr key)
+keyAddress Bip84 key = onChain (Proxy @n) (Just (xPubWitnessAddr key)) Nothing
 
 -- | The output script that pays a key of an account of the kind, the one
 -- of its address: P2PKH for BIP44, P2WPKH for BIP84
@@ -121,7 +129,7 @@ spendsScript kind script = case (kind, script) of
 -- for an address of another form, which no account of hw has. A coin of a
 -- portfolio is at an address of one of its accounts, so this tells the
 -- size of its input, and the type coins lists it under.
-addressKind :: Address -> Maybe AccountKind
+addressKind :: Address n -> Maybe AccountKind
 addressKind addr = case addr of
   PubKeyAddress {} -> Just Bip44
   WitnessPubKeyAddress {} -> Just Bip84
@@ -136,39 +144,23 @@ instance FromJSON AccountKind where
 
 {- The accounts of a portfolio -}
 
--- | The networks of a portfolio, in the order hw lists them: Bitcoin,
--- Bitcoin Cash, then the test networks of Bitcoin and those of Bitcoin
--- Cash. A portfolio has accounts on every one of them, the test networks
--- included, so that the user never creates an account: a network that is
--- never used costs a few rows.
-portfolioNetworks :: [Network]
-portfolioNetworks = [btc, bch, btcTestnet3, btcTest4, btcRegTest, bchTest3, bchTest4, bchRegTest]
-
--- | The network of a portfolio of that name, as a file, a setting or a
--- command names it. haskoin-core knows more networks than a portfolio
--- has: its 'netByName' reads @bchchip@, the chipnet of Bitcoin Cash. hw
--- reads only its own, so that the name of another network is refused as
--- unknown, never taken for a network on which hw holds no account.
-networkNamed :: String -> Maybe Network
-networkNamed name = find ((== name) . (.name)) portfolioNetworks
-
 -- | The networks of a portfolio that read a text as an address, each with
 -- the address it reads. The text of an address does not always name one
 -- network: one that starts with 1 reads on btc and on bch, and one that
 -- starts with m on every test network.
-readingNetworks :: Text -> [(Network, Address)]
-readingNetworks typed = [(net, addr) | net <- portfolioNetworks, Just addr <- [textToAddr net typed]]
+readingNetworks :: Text -> [On Address]
+readingNetworks typed = [On net addr | AnyNetwork net <- portfolioNetworks, Just addr <- [textToAddr typed]]
 
 -- | The place of a network among those of a portfolio, which orders
 -- whatever hw groups by network
-networkRank :: Network -> Int
+networkRank :: (NetworkRecord net) => net -> Int
 networkRank net = length (takeWhile ((/= net.name) . (.name)) portfolioNetworks)
 
 -- | Every account of a whole portfolio, by its network and its kind: each
 -- network of 'portfolioNetworks' with the kinds it has. Twelve accounts,
 -- from five keys: the test networks share the coin type 1, so the
 -- accounts of one kind on them have the same key.
-portfolioAccounts :: [(Network, AccountKind)]
+portfolioAccounts :: [(AnyNetwork, AccountKind)]
 portfolioAccounts = [(net, kind) | net <- portfolioNetworks, kind <- networkKinds net]
 
 {- The path of an address in a portfolio -}
@@ -257,14 +249,14 @@ foreignKindDescription kind = case kind of
 -- accounts of Bitcoin on Bitcoin Cash. The test networks of Bitcoin Cash
 -- have the coin type of Bitcoin's test networks, so the accounts of
 -- Bitcoin are their own there, and nothing else is looked for on them.
-networkForeignKinds :: Network -> [ForeignKind]
+networkForeignKinds :: (NetworkRecord net) => net -> [ForeignKind]
 networkForeignKinds net = [kind | kind <- [minBound .. maxBound], foreignKindOnNetwork net kind]
 
 -- | Whether a seed may have been paid at accounts of the foreign kind on
 -- the network. The accounts of Bitcoin are foreign where the coin type is
 -- the one of Bitcoin Cash, 145: its test networks have the coin type 1 of
 -- every test network, where the accounts of Bitcoin are hw's own.
-foreignKindOnNetwork :: Network -> ForeignKind -> Bool
+foreignKindOnNetwork :: (NetworkRecord net) => net -> ForeignKind -> Bool
 foreignKindOnNetwork net kind = case kind of
   Bip49 -> net.segWit
   Bip86 -> net.segWit
@@ -273,7 +265,7 @@ foreignKindOnNetwork net kind = case kind of
 -- | The path of an account of a foreign kind on a network:
 -- m\/purpose'\/coin'\/index', with the coin type of the network, or that of
 -- Bitcoin for its BIP44 accounts
-foreignDeriv :: ForeignKind -> Network -> Natural -> HardPath
+foreignDeriv :: (NetworkRecord net) => ForeignKind -> net -> Natural -> HardPath
 foreignDeriv kind net a = Deriv :| purpose :| pathStep coin :| pathStep a
   where
     (purpose, coin) = case kind of
@@ -286,10 +278,10 @@ foreignDeriv kind net a = Deriv :| purpose :| pathStep coin :| pathStep a
 -- of Bitcoin. Nothing on a network that has no such address: neither
 -- SegWit output has one on a network without SegWit, where no account of
 -- BIP49 or BIP86 is looked for ('foreignKindOnNetwork').
-foreignAddress :: ForeignKind -> Network -> XPubKey -> Maybe Address
-foreignAddress kind net key = case kind of
-  Bip49 -> xPubCompatWitnessAddr net key
-  Bip86 -> taprootAddress net key
+foreignAddress :: forall n. (HwNetwork n) => ForeignKind -> XPubKey -> Maybe (Address n)
+foreignAddress kind key = case kind of
+  Bip49 -> onChain (Proxy @n) (Just (xPubCompatWitnessAddr key)) Nothing
+  Bip86 -> taprootAddress key
   Bip44OfBitcoin -> Just (xPubAddr key)
 
 -- | The P2TR address of a key on a network, as BIP 86 derives it: the
@@ -298,9 +290,9 @@ foreignAddress kind net key = case kind of
 -- 341 defines it. haskoin-core gives the output an address on a network
 -- that has SegWit, and none elsewhere. It gives no output when the tweak
 -- makes no key, about one key in 2^128, which then has no address.
-taprootAddress :: Network -> XPubKey -> Maybe Address
-taprootAddress net key =
-  outputAddress net =<< eitherToMaybe (taprootScriptOutput (TaprootOutput key.key Nothing))
+taprootAddress :: (HwNetwork n) => XPubKey -> Maybe (Address n)
+taprootAddress key =
+  outputAddress =<< eitherToMaybe (taprootScriptOutput (TaprootOutput key.key Nothing))
 
 {- The keys of an account -}
 
@@ -336,7 +328,7 @@ indexFits index = index < indexBound
 
 -- | The path of an account of a kind: m\/purpose'\/coin'\/account', with the
 -- purpose of the kind and the coin type of the network
-accountDeriv :: AccountKind -> Network -> Natural -> HardPath
+accountDeriv :: (NetworkRecord net) => AccountKind -> net -> Natural -> HardPath
 accountDeriv kind net a = Deriv :| pathStep (kindPurpose kind) :| pathStep net.bip44Coin :| pathStep a
 
 -- | The step of a path for a number, which must be below 2^31, as every
@@ -460,7 +452,7 @@ secretMasterKey (MasterKeySecret master) = Right master
 -- that wallet.
 readMasterKey :: Text -> Either String XPrvKey
 readMasterKey typed =
-  case mapMaybe (`xPrvImport` Text.strip typed) [btc, btcTestnet3] of
+  case catMaybes [xPrvImport btc (Text.strip typed), xPrvImport btcTestnet3 (Text.strip typed)] of
     [] -> Left "The master private key does not read: it is mistyped, or it is not a key that starts with xprv or tprv"
     master : _
       | master.depth == 0 -> Right master
@@ -488,17 +480,17 @@ masterKeyText secret = xPrvExport btc <$> secretMasterKey secret
 -- | The signing key of an account under a master key: the key at the path
 -- of its kind, or what is wrong with a child key on the way, which BIP32
 -- calls invalid
-accountKey :: AccountKind -> Network -> XPrvKey -> Natural -> Either String XPrvKey
+accountKey :: (NetworkRecord net) => AccountKind -> net -> XPrvKey -> Natural -> Either String XPrvKey
 accountKey kind net master acc = derivePath (accountDeriv kind net acc) master
 
 -- | The signing key of an account, from the mnemonic of its seed
-signingKey :: AccountKind -> Network -> MnemonicPass -> Natural -> Either String XPrvKey
+signingKey :: (NetworkRecord net) => AccountKind -> net -> MnemonicPass -> Natural -> Either String XPrvKey
 signingKey kind net mnem acc = (\master -> accountKey kind net master acc) =<< masterKey mnem
 
 -- | The public key of an account of a seed, or Nothing when the child key
 -- at that index is invalid, where BIP32 says to skip the index, as
 -- "Haskoin.Wallet.Database.Address" does for an address
-accountPubKey :: AccountKind -> Network -> XPrvKey -> Natural -> Maybe XPubKey
+accountPubKey :: (NetworkRecord net) => AccountKind -> net -> XPrvKey -> Natural -> Maybe XPubKey
 accountPubKey kind net master index = pubKeyAtPath master (accountDeriv kind net index)
 
 -- | The public key at a hardened path under a master key, or Nothing when
@@ -525,12 +517,16 @@ masterFingerprint = xPubFP
 -- inside this record and never comes out of it. The private key of an
 -- account reaches a command in one way only: as the signing key that
 -- "Haskoin.Wallet.Cli.Prompt" asks for.
+--
+-- The two functions take the network as any function does that only
+-- reads its record ('NetworkRecord'): the path of an account needs the
+-- coin type of the network, and nothing of its type.
 data PublicSeed = PublicSeed
   { seedFingerprint :: !Fingerprint,
-    seedAccountKey :: AccountKind -> Network -> Natural -> Maybe XPubKey,
+    seedAccountKey :: forall net. (NetworkRecord net) => AccountKind -> net -> Natural -> Maybe XPubKey,
     -- | The public key of an account of a foreign kind, which recover
     -- looks for and hw never holds
-    seedForeignKey :: ForeignKind -> Network -> Natural -> Maybe XPubKey
+    seedForeignKey :: forall net. (NetworkRecord net) => ForeignKind -> net -> Natural -> Maybe XPubKey
   }
 
 -- | The public side of a seed, from its mnemonic
@@ -554,7 +550,7 @@ seedOfMaster master =
 -- network and kind ('portfolioAccounts'). Nothing when one of them is
 -- invalid: BIP32 says to skip such an index, so the seed has no portfolio
 -- there.
-seedPortfolioKeys :: PublicSeed -> Natural -> Maybe [(Network, AccountKind, XPubKey)]
+seedPortfolioKeys :: PublicSeed -> Natural -> Maybe [(AnyNetwork, AccountKind, XPubKey)]
 seedPortfolioKeys seed index =
   forM portfolioAccounts $ \(net, kind) ->
     (\key -> (net, kind, key)) <$> seedAccountKey seed kind net index
@@ -573,7 +569,7 @@ data KeySource
 -- | A private key as a user writes it: in WIF, compressed or not, of the
 -- network; as a minikey; or as 64 hexadecimal digits. Whether the key is
 -- meant for a compressed public key is not kept: a sweep tries both.
-parseSecKey :: Network -> Text -> Maybe SecKey
+parseSecKey :: Network n -> Text -> Maybe SecKey
 parseSecKey net word = wif <|> mini <|> hex
   where
     wif = (.key) <$> fromWif net word
@@ -583,7 +579,7 @@ parseSecKey net word = wif <|> mini <|> hex
 -- | The private keys of a text, as a key file or a pipe holds them:
 -- every word that is a key, on any line ('parseSecKeysOfLine'), after a
 -- byte order mark ('withoutByteOrderMark').
-parseSecKeys :: Network -> Text -> Either String [SecKey]
+parseSecKeys :: Network n -> Text -> Either String [SecKey]
 parseSecKeys net text = concat <$> zipWithM (parseSecKeysOfLine net) [1 ..] (Text.lines (withoutByteOrderMark text))
 
 -- | The private keys of one line of such a text, which has this number:
@@ -601,7 +597,7 @@ parseSecKeys net text = concat <$> zipWithM (parseSecKeysOfLine net) [1 ..] (Tex
 -- private key with one character wrong is the key all the same, found
 -- again in moments by trying the characters of that place against its
 -- checksum, and a key of another network is whole.
-parseSecKeysOfLine :: Network -> Int -> Text -> Either String [SecKey]
+parseSecKeysOfLine :: Network n -> Int -> Text -> Either String [SecKey]
 parseSecKeysOfLine net number line = do
   forM_ (zip [1 :: Int ..] (lineWords line)) $ \(place, word) ->
     forM_ (unreadKey net word) $ \reason ->
@@ -625,12 +621,12 @@ noSecKey number _ = "No private key on line " <> show number
 -- The WIF of a main network reads on Bitcoin and on Bitcoin Cash alike,
 -- and the WIF of a test network on every test network: the reason names
 -- the side the key is of.
-unreadKey :: Network -> Text -> Maybe String
+unreadKey :: Network n -> Text -> Maybe String
 unreadKey net word
   | isJust (parseSecKey net word) = Nothing
   | (other : _) <- readingAsWif =
       Just $
-        ("is a private key of " <> (if other `elem` [btc, bch] then "btc or bch" else "a test network"))
+        ("is a private key of " <> (if other `elem` [AnyNetwork btc, AnyNetwork bch] then "btc or bch" else "a test network"))
           <> (", and the keys are read for " <> net.name)
   | hasSecKeyForm word, Text.all isBase58 word = Just "has the form of a private key, but its checksum is wrong, as when a character is mistyped"
   | wifLike =
@@ -643,7 +639,7 @@ unreadKey net word
   | otherwise = Nothing
   where
     len = Text.length word
-    readingAsWif = [other | other <- portfolioNetworks, isJust (fromWif other word)]
+    readingAsWif = [other | other@(AnyNetwork wifNet) <- portfolioNetworks, isJust (fromWif wifNet word)]
     -- A WIF with up to two characters lost or added
     wifLike = len >= 49 && len <= 54 && Text.all isBase58 word && Text.any (== Text.head word) "59KLc"
     isBase58 c = isAscii c && isAlphaNum c && c `notElem` ("0OIl" :: String)

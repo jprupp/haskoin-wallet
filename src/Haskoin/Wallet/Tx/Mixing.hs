@@ -79,7 +79,7 @@ data SpentGroup = SpentGroup
 -- ("Haskoin.Wallet.Database.TxInfo".'fillTxInfoTags'). They come in the
 -- order of their tags, the coins without a tag last, and the coins of a
 -- group in the order of their outpoints.
-spentGroups :: TxInfo -> [SpentGroup]
+spentGroups :: TxInfo n -> [SpentGroup]
 spentGroups info =
   sortOn
     (\group -> (null group.spentGroupTags, group.spentGroupTags))

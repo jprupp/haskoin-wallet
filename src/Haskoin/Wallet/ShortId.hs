@@ -79,12 +79,11 @@ import Control.Monad.Except (ExceptT, liftEither)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.List (intercalate, nub, sortOn)
-import qualified Data.Serialize as S
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word32)
-import Haskoin (OutPoint (..), TxHash, decodeHex, encodeHex, hexToTxHash, txHashToHex)
+import Haskoin (OutPoint (..), TxHash, decodeHex, encodeHex, encodeSerial, hexToTxHash, txHashToHex)
 
 {- Short ids -}
 
@@ -104,7 +103,7 @@ shortIdDigits = 2 * shortIdBytes
 -- | The short id of a hash: its first 8 digits as hw shows them. A txid
 -- is shown in the reverse order of its bytes, as the network writes it.
 shortIdOf :: TxHash -> ShortId
-shortIdOf = ShortId . BS.take shortIdBytes . BS.reverse . S.encode
+shortIdOf = ShortId . BS.take shortIdBytes . BS.reverse . encodeSerial
 
 -- | A short id as hw writes it: 8 digits, in lower case
 shortIdText :: ShortId -> String

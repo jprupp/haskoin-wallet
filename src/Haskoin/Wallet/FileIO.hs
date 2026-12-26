@@ -18,18 +18,16 @@ import Control.Exception (bracket, catch, onException, throwIO, try)
 import Control.Monad
 import Control.Monad.Except
 import Control.Monad.Reader (MonadIO (..))
-import Data.Aeson
-import Data.Aeson.Types (parseEither)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
+import Data.Bytewise.Json (FromJSON, ToJSON, eitherDecodeStrict')
 import Data.Char (isDigit, toLower)
 import Data.List (dropWhileEnd, stripPrefix)
 import Data.Text (Text)
 import Data.Text.Encoding (decodeUtf8', encodeUtf8)
 import GHC.IO.Exception (IOException (..))
-import Haskoin
 import Haskoin.Wallet.Util
 import qualified System.Directory as D
 import System.FilePath (takeDirectory, takeFileName, (</>))
@@ -391,15 +389,3 @@ writeTextFile file content = writeFileBytes file (encodeUtf8 content)
 -- replaced: see 'replaceFileBytes'
 replaceTextFile :: FilePath -> Text -> IO (Either String ())
 replaceTextFile file content = replaceFileBytes file (encodeUtf8 content)
-
--- | Write a value as a JSON file, as 'writeJsonFile' does, when its JSON
--- needs a context to be written, such as the network of an address
-writeMarshalFile :: (MarshalJSON s a) => s -> FilePath -> a -> IO (Either String ())
-writeMarshalFile s file a = writeJsonFile file $ marshalValue s a
-
--- | Read a value from a JSON file, as 'readJsonFile' does, when its JSON
--- needs a context to be read, such as the network of an address
-readMarshalFile :: (MarshalJSON s a) => s -> FilePath -> IO (Either String a)
-readMarshalFile s file = do
-  valueE <- readJsonFile file
-  return $ valueE >>= first (couldNotRead file) . parseEither (unmarshalValue s)

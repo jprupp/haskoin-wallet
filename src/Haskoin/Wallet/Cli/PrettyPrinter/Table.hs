@@ -1,4 +1,8 @@
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | The tables that --tabular shows: a column, a row, the header, and the
 -- cells that several tables share. Each table has its columns and its rows
@@ -21,12 +25,14 @@ module Haskoin.Wallet.Cli.PrettyPrinter.Table
 where
 
 import Data.List (intercalate)
+import Data.Proxy (Proxy (..))
 import Data.Time (ZonedTime)
 import Haskoin
 import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.PrettyPrinter.Base (amountCellWidth, cappedCount, minuteText, shownWidth, styled, tagWord, text)
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Keys (AccountKind (..))
+import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.Tags (ShownTag (..))
 import Haskoin.Wallet.Util
 import Numeric.Natural (Natural)
@@ -170,10 +176,15 @@ tagsCell = hsep . map tagWord
 -- kind with as many characters. Base58, which writes the P2PKH addresses
 -- of Bitcoin, writes a hash shorter when its first bits are zero. A hash of
 -- all ones takes the most characters, so its address is the widest.
-addressWidth :: Network -> [AccountKind] -> Natural
-addressWidth net kinds = fromIntegral (maximum (0 : [length (addrToString net (widest kind)) | kind <- kinds]))
+--
+-- The network of the account is the type of its addresses: an account
+-- of a kind its network does not have, which no portfolio holds, has no
+-- address and takes no width.
+addressWidth :: forall n. (HwNetwork n) => Network n -> [AccountKind] -> Natural
+addressWidth _ kinds = fromIntegral (maximum (0 : [length (addrToString addr) | Just addr <- widest <$> kinds]))
   where
+    widest :: AccountKind -> Maybe (Address n)
     widest kind = case kind of
-      Bip44 -> PubKeyAddress allOnes
-      Bip84 -> WitnessPubKeyAddress allOnes
+      Bip44 -> Just (PubKeyAddress allOnes)
+      Bip84 -> onChain (Proxy @n) (Just (WitnessPubKeyAddress allOnes)) Nothing
     allOnes = "ffffffffffffffffffffffffffffffffffffffff"

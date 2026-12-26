@@ -62,6 +62,7 @@ import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Database.Address (AddrType (..), AddressNamed (..))
 import Haskoin.Wallet.Database.Tag (TagFilter (..), TxTagFilter (..), noTxTagFilter)
 import Haskoin.Wallet.Keys (AccountKind (..))
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Report.Price (Price (..))
 import Haskoin.Wallet.ShortId (HashRef (..), coinRefText, shortIdText)
 import Haskoin.Wallet.Sync (SyncMode (..))
@@ -170,7 +171,7 @@ spec = do
       parsedLine ["switch", "--portfolio", "one"] `shouldBe` Left "option --portfolio: The --portfolio value one is not an index, such as 0, or a name, such as portfolio0"
 
     it "read the network of --network or -n, and the type of --type or -t" $ do
-      let onBch = Right (CommandReceive (Receive (Target (Just bch) (Just Bip44)) Nothing []))
+      let onBch = Right (CommandReceive (Receive (Target (Just (AnyNetwork bch)) (Just Bip44)) Nothing []))
       parsedLine ["receive", "--network", "bch", "--type", "bip44"] `shouldBe` onBch
       parsedLine ["receive", "-n", "bch", "-t", "bip44"] `shouldBe` onBch
 
@@ -587,8 +588,8 @@ spec = do
 
   describe "The name of a network" $ do
     it "is read with capitals as with small letters, as a unit is" $ do
-      parsedLine ["sync", "--network", "BTC"] `shouldBe` Right (CommandSync (Just btc) Incremental)
-      parsedLine ["sync", "-n", "BchTest4"] `shouldBe` Right (CommandSync (Just bchTest4) Incremental)
+      parsedLine ["sync", "--network", "BTC"] `shouldBe` Right (CommandSync (Just (AnyNetwork btc)) Incremental)
+      parsedLine ["sync", "-n", "BchTest4"] `shouldBe` Right (CommandSync (Just (AnyNetwork bchTest4)) Incremental)
 
     -- haskoin-core reads bchchip, the chipnet of Bitcoin Cash, on which a
     -- portfolio has no account
@@ -599,7 +600,7 @@ spec = do
   describe "The server that setconfig --host gives a network" $ do
     it "is the address after the name of the network and an equals sign" $
       parsedLine ["setconfig", "--host", "btc=http://127.0.0.1:3000/"]
-        `shouldBe` Right (CommandSetConfig noSettings {hosts = [(btc, ServedBy (ServerAt "http://127.0.0.1:3000/"))]})
+        `shouldBe` Right (CommandSetConfig noSettings {hosts = [(AnyNetwork btc, ServedBy (ServerAt "http://127.0.0.1:3000/"))]})
 
     -- A line break would start a line of its own in each message that
     -- names the store
@@ -618,7 +619,7 @@ spec = do
 
     it "is taken with an @ in the path of its address" $
       parsedLine ["setconfig", "--host", "btc=http://127.0.0.1:3000/a@b/"]
-        `shouldBe` Right (CommandSetConfig noSettings {hosts = [(btc, ServedBy (ServerAt "http://127.0.0.1:3000/a@b/"))]})
+        `shouldBe` Right (CommandSetConfig noSettings {hosts = [(AnyNetwork btc, ServedBy (ServerAt "http://127.0.0.1:3000/a@b/"))]})
 
   describe "The options of sync" $ do
     it "sync what changed on every network, with no option" $
@@ -628,17 +629,17 @@ spec = do
       parsedLine ["sync", "--full"] `shouldBe` Right (CommandSync Nothing Full)
 
     it "follow the new chain of the network named with --new-chain" $
-      parsedLine ["sync", "--network", "bch", "--new-chain"] `shouldBe` Right (CommandSync (Just bch) NewChain)
+      parsedLine ["sync", "--network", "bch", "--new-chain"] `shouldBe` Right (CommandSync (Just (AnyNetwork bch)) NewChain)
 
     -- A sync on a new chain is a full one already
     it "follow a new chain with --new-chain and --full together" $
-      parsedLine ["sync", "--network", "bch", "--full", "--new-chain"] `shouldBe` Right (CommandSync (Just bch) NewChain)
+      parsedLine ["sync", "--network", "bch", "--full", "--new-chain"] `shouldBe` Right (CommandSync (Just (AnyNetwork bch)) NewChain)
 
   describe "The options of the commands of the indexer" $ do
     -- Without --network, the default network of the configuration
     it "work on the network --network names, or on the default network" $
       (parsedLine ["startindexer", "--network", "bch"], parsedLine ["startindexer"])
-        `shouldBe` (Right (CommandStartIndexer (Just bch) False), Right (CommandStartIndexer Nothing False))
+        `shouldBe` (Right (CommandStartIndexer (Just (AnyNetwork bch)) False), Right (CommandStartIndexer Nothing False))
 
     -- A set-up downloads the chain, a new first sync reads it again, and a
     -- deletion loses it: each asks first
@@ -648,7 +649,7 @@ spec = do
 
     it "make indexerstatus show the indexer of one network with --network, and each one without it" $
       (parsedLine ["indexerstatus", "-n", "btcreg"], parsedLine ["indexerstatus"])
-        `shouldBe` (Right (CommandIndexerStatus (Just btcRegTest)), Right (CommandIndexerStatus Nothing))
+        `shouldBe` (Right (CommandIndexerStatus (Just (AnyNetwork btcRegTest))), Right (CommandIndexerStatus Nothing))
 
     it "give no --yes to stopindexer, indexerstatus and runindexer, which ask nothing" $
       filter (takesOption "yes") ["stopindexer", "indexerstatus", "runindexer"] `shouldBe` []
@@ -693,7 +694,7 @@ spec = do
           PrepareTx
             { recipients = ["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU:0.001"],
               repeatAddress = True,
-              network = Just bch,
+              network = Just (AnyNetwork bch),
               feeRate = Just (FeeRateOf 7),
               feePayer = RecipientsPay,
               minConf = 2,
@@ -804,7 +805,7 @@ spec = do
           PrepareSendAll
             { recipients = ["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU"],
               repeatAddress = True,
-              network = Just bch,
+              network = Just (AnyNetwork bch),
               feeRate = Just (FeeRateOf 7),
               minConf = 2,
               coinType = Just Bip44,
@@ -968,7 +969,7 @@ spec = do
     -- 420.50 is the number 42050 with two decimals
     it "take a price for each network, with their currency in capitals and their source" $
       parsedLine ["report", "balances.pdf", "--balances", "--price", "btc=87500", "--price", "bch=420.50", "--currency", "chf", "--price-source", "The tax office"]
-        `shouldBe` Right (CommandReport (ReportOptions "balances.pdf" BalanceReport Nothing Nothing Nothing Nothing Nothing Nothing [(btc, Price 87500 0), (bch, Price 42050 2)] (Just "CHF") (Just "The tax office") Nothing Nothing [] noTxTagFilter))
+        `shouldBe` Right (CommandReport (ReportOptions "balances.pdf" BalanceReport Nothing Nothing Nothing Nothing Nothing Nothing [(AnyNetwork btc, Price 87500 0), (AnyNetwork bch, Price 42050 2)] (Just "CHF") (Just "The tax office") Nothing Nothing [] noTxTagFilter))
 
     it "refuse a price without its network" $
       parsedLine ["report", "balances.pdf", "--balances", "--price", "87500"]

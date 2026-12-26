@@ -1,51 +1,70 @@
 # The resolver is the one of haskoin-core
 resolver: nightly-2026-12-18
-# Optimised, as haskoin-indexer measures itself, for the packages of the
-# indexer that hw runs (runindexer): its own and those it spends its time
-# in. haskoin-indexer's docs/library.md says why.
+# Every package is optimised as haskoin-indexer and haskoin-store build
+# theirs, since hw runs the indexer (runindexer) and the measures of the
+# indexer are of that build: its docs/library.md says so. One level for
+# every dependency, and not for some of them only: Stack copies a package
+# that another project of the computer built with the same options, also
+# when that project built the dependencies of the package with other
+# options, and such a copy does not fit (GHC failed on haskoin-indexer with
+# a panic, applyTypeToArgs). hw itself keeps the level of Stack, -O1: it
+# gains nothing from more, and compiles for much longer.
 ghc-options:
-  haskoin-indexer: -O2
-  haskoin-core: -O2
-  warpy-server: -O2
+  "$everything": -O2
+  haskoin-wallet: -O1
 nix:
   packages:
   - zlib
   - secp256k1
   - pkg-config
 extra-deps:
-  # haskoin-core 4.0.0, from Hackage, which holds the data types and the
-  # client of the API of Haskoin Store 3 (Haskoin.Store.*, in
-  # haskoin-store-data before). hw depends on no Haskell package of
-  # haskoin-store: the regtests run the program that its Nix flake builds
-  # (test/Haskoin/Wallet/RegtestPrograms.hs)
+  # TEMPORARY, every git entry below but haskoin-indexer: haskoin-core 5
+  # and the libraries that go with it are not released. Each is the commit
+  # of its master on GitHub, and the commits go together: haskoin-store
+  # (the commit of test/Haskoin/Wallet/RegtestPrograms.hs) and
+  # haskoin-indexer pin the same haskoin-core. When a library is released
+  # on Hackage, its entry becomes the release (haskoin-core-5.0.0, ...).
   #
-  # The version that the haskoin-store of the regtests pins, so that hw
-  # reads the JSON that this store writes: this pin and the haskoin-store
-  # commit of RegtestPrograms.hs move together. haskoin-indexer pins it too.
-  - haskoin-core-4.0.0
-  # secp256k1-haskell 3.2.0, which haskoin-core 4.0.0 asks for
-  - secp256k1-haskell-3.2.0
-  # warpy, on which the client of haskoin-core 4.0.0 is built: a commit of
-  # its master from after its release 0.1.0 on Hackage. It sends a GET again
-  # when the store closed the connection that hw kept, which the release
-  # does not: hw counts on it (sendingClient, Store.hs). The next release
-  # of warpy must replace it. haskoin-indexer pins the release, and loses
-  # nothing: it does not use the client of warpy.
-  - git: https://github.com/jprupp/warpy.git
-    commit: 1cf93a3d595fc4745f5e70c16c0d7a9bb1874d2a
+  # haskoin-core 5: the network of an address, a transaction or a key is
+  # in its type; JSON and bytes through bytewise.
+  - git: https://github.com/jprupp/haskoin-core
+    commit: 1407a58cd317c52bef25ad8ac4071c9b725a32ba
+  # haskoin-client: the data types and the client of the API of Haskoin
+  # Store (Haskoin.Store.*), which haskoin-core 4 held. hw depends on no
+  # Haskell package of haskoin-store: the regtests run the program that
+  # its Nix flake builds.
+  - git: https://github.com/jprupp/haskoin-client
+    commit: 7f20a4dfb88d6914e86ab0db2337173319f23e10
+  # bytewise: the binary encoding and the JSON of the libraries above, and
+  # of hw (Data.Bytewise, Data.Bytewise.Json)
+  - git: https://github.com/jprupp/bytewise
+    commit: fe45fa16a74f89222ec010f3986bed4ff486966f
+  # What haskoin-core links
+  - git: https://github.com/jprupp/murmur3
+    commit: da9625037629036d5673f15426356dda23fb75a1
+  - git: https://github.com/jprupp/secp256k1-haskell
+    commit: d6d745585d3fd6656b06782eefde4122a318f812
+  # warpy, on which the client of haskoin-client is built. Its master sends
+  # a GET again when the store closed the connection that hw kept: hw
+  # counts on it (sendingClient, Store.hs).
+  - git: https://github.com/jprupp/warpy
+    commit: 037a8d709e2d33552dbf2177eae59708a44bea0a
   # haskoin-indexer, which runs the indexer of hw (Haskoin.Wallet.Indexer),
   # is not on Hackage: a commit of its master stands in for it. Its copy of
   # recv, the receiving of Warp, comes with it (its vendor/README.md says
-  # why), and so does the version of warpy-server it is measured with,
-  # which haskoin-store pins too. A pin of haskoin-core or
-  # secp256k1-haskell moves in both repositories together.
+  # why), and so do warpy-server and sediment, the library of its files.
+  # sediment is the commit that this haskoin-indexer pins, not the master:
+  # the master changed functions that the indexer calls.
   - git: https://github.com/tzwierzbicki/haskoin-indexer.git
-    commit: 6df1a09d504100b494dd5883101de1b3dde5c526
+    commit: 42e4418c5005a7387fbb5bc949c792c509d2b6f9
     subdirs:
       - .
       - vendor/recv-0.1.3
-  - warpy-server-0.1.0
-  # For the tests only: testbed, once podman-test, runs the programs of the
-  # regtest chains, from the Nix flake of haskoin-store, in containers. From
-  # 0.3.1 it makes far fewer calls to Podman for each group of tests
-  - testbed-0.3.1
+  - git: https://github.com/jprupp/warpy-server
+    commit: 911c2ec46b78ab476edb63faae199c40c51a1e7e
+  - git: https://github.com/jprupp/sediment
+    commit: 37cc638cb2e02a313602e752cb85a82297ef1ab3
+  # For the tests only: testbed runs the programs of the regtest chains,
+  # from the Nix flake of haskoin-store, in containers
+  - git: https://github.com/jprupp/testbed
+    commit: 67adc8558df858ab9eab8407c3f114215247fe83

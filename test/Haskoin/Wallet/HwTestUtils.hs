@@ -1,7 +1,11 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DisambiguateRecordFields #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | hw as a user runs it, for the tests of whole workflows: the hw binary
 -- of this build, run in a home of its own, with the lines the user types
@@ -112,14 +116,13 @@ import Control.Exception (IOException, finally, onException, try)
 import Control.Monad (filterM, forM_, forever, join, unless, void, when)
 import Control.Monad.Except (ExceptT, runExceptT, throwError, withExceptT)
 import Control.Monad.IO.Class (MonadIO, liftIO)
-import qualified Data.Aeson as Json
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
+import qualified Data.Bytewise.Json as Json
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef, newIORef, readIORef, writeIORef)
 import Data.List (groupBy)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, listToMaybe)
-import qualified Data.Serialize as S
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8, encodeUtf8)
@@ -131,9 +134,9 @@ import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Store.WebCommon (HeightsParam (..), LimitParam (..), Param (..))
 import Haskoin.Wallet.Cli.Response (Response)
-import Haskoin.Wallet.Keys (portfolioNetworks)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, networkNamed, portfolioNetworks, withAnyNetwork)
 import Haskoin.Wallet.Store (PublishFailure (..), Store (..), checkHealth, transactionsOf)
-import Haskoin.Wallet.TestUtils (addressScript, blockMinedAt, otherAddr, wellReport)
+import Haskoin.Wallet.TestUtils (addressScript, blockMinedAt, keyHashOn, otherAddr, retypedTx, wellReport)
 import Network.HTTP.Types (Status, hContentType, hLocation, status200, status202, status400, status404, status429, status500, status502)
 import Network.Wai (Application, pathInfo, queryString, rawPathInfo, rawQueryString, requestMethod, responseLBS, strictRequestBody)
 import Network.Wai.Handler.Warp (defaultSettings, setOnOpen, setTimeout, testWithApplication, testWithApplicationSettings)
@@ -1069,10 +1072,12 @@ hwJsonAs home args typed = do
 
 -- | The chain the fake store serves: the height of its best block, and its
 -- transactions in the order they came, each with the height of its block,
--- or none while in the mempool
+-- or none while in the mempool. The fake store serves the one chain on every
+-- network, so the type of its transactions says nothing of the network a
+-- test works on: 'retypedTx' takes one of another network in.
 data Chain = Chain
   { chainHeight :: BlockHeight,
-    chainTxs :: [(Tx, Maybe BlockHeight)]
+    chainTxs :: [(Tx 'Btc, Maybe BlockHeight)]
   }
 
 -- | The chain with a new block, which holds the transactions of its mempool
@@ -1082,11 +1087,11 @@ mine (Chain height txs) = Chain (height + 1) [(tx, Just (fromMaybe (height + 1) 
 -- | The chain without the transactions of the mempool that spend a coin the
 -- transaction spends, and those that spend theirs: a node of Bitcoin Core
 -- takes a replacement in their place, as long as it pays more
-withoutConflicts :: Tx -> Chain -> Chain
+withoutConflicts :: Tx 'Btc -> Chain -> Chain
 withoutConflicts tx chain = chain {chainTxs = [entry | entry@(t, _) <- chain.chainTxs, txHash t `notElem` evicted]}
   where
     mempool = [t | (t, Nothing) <- chain.chainTxs]
-    spends :: [OutPoint] -> Tx -> Bool
+    spends :: [OutPoint] -> Tx 'Btc -> Bool
     spends spent t = any ((`elem` spent) . (.outpoint)) t.inputs
     direct = [txHash t | t <- mempool, spends ((.outpoint) <$> tx.inputs) t]
     evicted = grow direct
@@ -1098,7 +1103,7 @@ withoutConflicts tx chain = chain {chainTxs = [entry | entry@(t, _) <- chain.cha
 -- | The chain once the network took the transaction: it joins the
 -- mempool, in the place of the transactions it conflicts with
 -- ('withoutConflicts'). A transaction the chain has already changes nothing.
-takingTx :: Tx -> Chain -> Chain
+takingTx :: Tx 'Btc -> Chain -> Chain
 takingTx tx chain
   | any ((== txHash tx) . txHash . fst) chain.chainTxs = chain
   | otherwise = kept {chainTxs = kept.chainTxs <> [(tx, Nothing)]}
@@ -1114,12 +1119,12 @@ withoutMempool chain = chain {chainTxs = [entry | entry@(_, Just _) <- chain.cha
 
 -- | The transactions of the mempool: what hw sent to the network, until the
 -- chain is mined
-inMempool :: Chain -> [Tx]
+inMempool :: Chain -> [Tx 'Btc]
 inMempool chain = [tx | (tx, Nothing) <- chain.chainTxs]
 
 -- | The transactions with their places: a block and a position in it, or
 -- the mempool
-placed :: Chain -> [(Tx, Store.BlockRef)]
+placed :: Chain -> [(Tx 'Btc, Store.BlockRef)]
 placed chain = [(tx, place i block) | (i, (tx, block)) <- zip [0 :: Int ..] chain.chainTxs]
   where
     place _ Nothing = Store.MemRef 1700000000
@@ -1133,48 +1138,47 @@ outputsOf chain = [(OutPoint (txHash tx) i, out, ref) | (tx, ref) <- placed chai
 spenders :: Chain -> Map.Map OutPoint Store.Spender
 spenders chain = Map.fromList [(input.outpoint, Store.Spender (txHash tx) i) | (tx, _) <- chain.chainTxs, (i, input) <- zip [0 ..] tx.inputs]
 
--- | The address an output pays, if a standard one. The fake store has one
--- chain for every network, so the address is read as on Bitcoin, which
--- has every kind of address the tests pay. An output that holds tokens of
+-- | The address an output pays, if a standard one of the network that the
+-- store is asked about. An output that holds tokens of
 -- Bitcoin Cash pays the address of its locking script, the script after
 -- the token prefix: haskoin-store 2.0.0 lists such an output at that
 -- address, with the prefix still in its script field.
-addressOf :: TxOut -> Maybe Address
-addressOf out = either (const Nothing) Just (scriptToAddressBS btc . snd =<< splitTokenData out.script)
+addressOf :: (HwNetwork n) => TxOut -> Maybe (Address n)
+addressOf out = either (const Nothing) Just (scriptToAddressBS . snd =<< splitTokenData out.script)
 
 -- | The outputs of the chain that no transaction of it spends
-unspentsOf :: Chain -> [Store.Unspent]
+unspentsOf :: (HwNetwork n) => Chain -> [Store.Unspent n]
 unspentsOf chain =
   [Store.Unspent ref outpoint out.value out.script (addressOf out) | (outpoint, out, ref) <- outputsOf chain, outpoint `Map.notMember` spenders chain]
 
 -- | The transactions of an address, newest first: those paying it, and
 -- those spending its outputs
-refsOf :: Chain -> Address -> [Store.TxRef]
+refsOf :: (HwNetwork n) => Chain -> Address n -> [Store.TxRef]
 refsOf chain addr = reverse [Store.TxRef ref (txHash tx) | (tx, ref) <- placed chain, touches tx]
   where
     paid = Map.fromList [(outpoint, addressOf out) | (outpoint, out, _) <- outputsOf chain]
-    touches :: Tx -> Bool
+    touches :: Tx 'Btc -> Bool
     touches tx =
       any ((== Just addr) . addressOf) tx.outputs
         || any (\input -> Map.lookup input.outpoint paid == Just (Just addr)) tx.inputs
 
 -- | The balance of an address, from its coins and its transactions
-balanceOf :: Chain -> Address -> Store.Balance
+balanceOf :: (HwNetwork n) => Chain -> Address n -> Store.Balance n
 balanceOf chain addr =
   Store.Balance
     addr
-    (sum [coin.value | coin <- coins, Store.confirmed coin.block])
-    (sum [coin.value | coin <- coins, not (Store.confirmed coin.block)])
+    (mconcat [coin.value | coin <- coins, Store.confirmed coin.block])
+    (mconcat [coin.value | coin <- coins, not (Store.confirmed coin.block)])
     (fromIntegral (length coins))
     (fromIntegral (length (refsOf chain addr)))
-    (sum [out.value | (_, out, _) <- outputsOf chain, addressOf out == Just addr])
+    (mconcat [out.value | (_, out, _) <- outputsOf chain, addressOf out == Just addr])
   where
     coins = [coin | coin <- unspentsOf chain, coin.address == Just addr]
 
 -- | A transaction of the chain as the store describes it. Its inputs from
 -- outside the chain come from another wallet, worth what makes its fee
 -- 1000 satoshis, as the funding transactions of the tests are.
-storeTxOf :: Chain -> (Tx, Store.BlockRef) -> Store.Transaction
+storeTxOf :: forall n. (HwNetwork n) => Chain -> (Tx 'Btc, Store.BlockRef) -> Store.Transaction n
 storeTxOf chain (tx, ref) =
   Store.Transaction
     { Store.block = ref,
@@ -1188,23 +1192,23 @@ storeTxOf chain (tx, ref) =
       Store.txid = txHash tx,
       Store.size = size,
       Store.weight = 4 * size,
-      Store.fee = fromChain + outside - paid
+      Store.fee = Satoshi (fromChain + outside - paid)
     }
   where
     known = Map.fromList [(outpoint, out) | (outpoint, out, _) <- outputsOf chain]
-    paid = sum ((.value) <$> tx.outputs)
-    fromChain = sum [out.value | i <- tx.inputs, Just out <- [Map.lookup i.outpoint known]]
+    paid = sum ((.value.get) <$> tx.outputs)
+    fromChain = sum [out.value.get | i <- tx.inputs, Just out <- [Map.lookup i.outpoint known]]
     outside = if fromChain >= paid + 1000 then 0 else paid + 1000 - fromChain
     firstOutside = length (takeWhile (\i -> i.outpoint `Map.member` known) tx.inputs)
     witnessOf :: Int -> WitnessStack
     witnessOf n = if n < length tx.witness then tx.witness !! n else []
     inputs = zipWith input [0 ..] tx.inputs
-    input :: Int -> TxIn -> Store.StoreInput
+    input :: Int -> TxIn -> Store.StoreInput n
     input n i = case Map.lookup i.outpoint known of
       Just out -> Store.StoreInput i.outpoint i.sequence i.script out.script out.value (witnessOf n) (addressOf out)
       Nothing ->
-        Store.StoreInput i.outpoint i.sequence i.script (addressScript (otherAddr 0)) (if n == firstOutside then outside else 0) (witnessOf n) (Just (otherAddr 0))
-    size = fromIntegral (BS.length (S.encode tx))
+        Store.StoreInput i.outpoint i.sequence i.script (addressScript (otherAddr 0)) (if n == firstOutside then Satoshi outside else Satoshi 0) (witnessOf n) (Just (keyHashOn (otherAddr 0)))
+    size = fromIntegral (BS.length (encodeSerial tx))
 
 -- | The store of a chain held in a reference: each answer reads the chain
 -- as it is then, and a transaction handed to the network joins its mempool.
@@ -1213,7 +1217,7 @@ storeTxOf chain (tx, ref) =
 -- what the fee rates are read from. The other block questions answer with
 -- untimed blocks, whose hashes the sync keeps, so that time does not move
 -- the chain under it.
-chainStore :: IORef Chain -> Word32 -> Store
+chainStore :: forall n. (HwNetwork n) => IORef Chain -> Word32 -> Store n
 chainStore ref bestTime =
   Store
     { storeHealth = return (),
@@ -1226,8 +1230,8 @@ chainStore ref bestTime =
       storeAddressTxs = \addr count -> (\chain -> (if count == 0 then id else take (fromIntegral count)) (refsOf chain addr)) <$> now,
       storeTransactions = \tids -> (\chain -> [storeTxOf chain p | tid <- tids, p@(tx, _) <- placed chain, txHash tx == tid]) <$> now,
       storeUnspents = \addrs -> (\chain -> [coin | coin <- unspentsOf chain, maybe False (`elem` addrs) coin.address]) <$> now,
-      storeRawTransactions = \tids -> (\chain -> [tx | tid <- tids, (tx, _) <- chain.chainTxs, txHash tx == tid]) <$> now,
-      storePublish = liftIO . modifyIORef ref . takingTx,
+      storeRawTransactions = \tids -> (\chain -> [retypedTx tx | tid <- tids, (tx, _) <- chain.chainTxs, txHash tx == tid]) <$> now,
+      storePublish = liftIO . modifyIORef ref . takingTx . retypedTx,
       storeListingPause = 0,
       storeFailed = \_ -> return ()
     }
@@ -1242,8 +1246,9 @@ chainStore ref bestTime =
     -- The hundred latest heights, newest first, as the store lists them
     latestHeights :: Chain -> [BlockHeight]
     latestHeights chain = [chain.chainHeight, chain.chainHeight - 1 .. max 1 (chain.chainHeight - 99)]
+    timedBlock :: Chain -> BlockHeight -> Store.BlockData n
     timedBlock chain height =
-      let fees = sum [(storeTxOf chain p).fee | p@(_, Store.BlockRef h _) <- placed chain, h == height]
+      let fees = sum [(storeTxOf @n chain p).fee.get | p@(_, Store.BlockRef h _) <- placed chain, h == height]
        in blockMinedAt height (fromIntegral height) (bestTime - 600 * fromIntegral (chain.chainHeight - height)) fees
 
 {- The fake store -}
@@ -1255,20 +1260,20 @@ withChain = withChainDownOn []
 
 -- | 'withChain', with the store down on the given networks. The best block
 -- was mined three minutes before the test.
-withChainDownOn :: [Network] -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
+withChainDownOn :: [AnyNetwork] -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
 withChainDownOn downs = withChainMinedAgo downs 180
 
 -- | 'withChainDownOn', with the best block of the chain mined the given
 -- number of seconds before the test: more than eight hours, and a wallet
 -- synced with it is behind the chain
-withChainMinedAgo :: [Network] -> Word32 -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
+withChainMinedAgo :: [AnyNetwork] -> Word32 -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
 withChainMinedAgo = withChainStore id
 
 -- | 'withChain', with a server for the given networks only, which is
 -- down on those of the second list: every other network has no server
 -- in the configuration, as every network of a portfolio has none until
 -- the user gives it one.
-withChainServing :: [Network] -> [Network] -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
+withChainServing :: [AnyNetwork] -> [AnyNetwork] -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
 withChainServing served downs chain test = do
   ref <- newIORef chain
   bestTime <- subtract 180 . floor <$> getPOSIXTime
@@ -1281,7 +1286,7 @@ withChainServing served downs chain test = do
 -- while the configuration names it for every network: a question about
 -- one of them gets a 404, as the public server answers for a network it
 -- has dropped, and as an address with a wrong path answers
-withChainMissing :: [Network] -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
+withChainMissing :: [AnyNetwork] -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
 withChainMissing missing chain test = do
   ref <- newIORef chain
   bestTime <- subtract 180 . floor <$> getPOSIXTime
@@ -1298,21 +1303,23 @@ withChainMissing missing chain test = do
 -- server of bch was asked about so far, in the order asked: a key hash
 -- is one address on both chains, so a Bitcoin address of the seed is
 -- among them when that server learned it.
-withChainOnTwoServers :: (Application -> Application) -> Chain -> (FilePath -> IO [Address] -> IO a) -> IO a
+withChainOnTwoServers :: (Application -> Application) -> Chain -> (FilePath -> IO [Address 'Bch] -> IO a) -> IO a
 withChainOnTwoServers alterBch chain test = do
   ref <- newIORef chain
   asked <- newIORef []
   bestTime <- subtract 180 . floor <$> getPOSIXTime
-  let store = chainStore ref bestTime
-      noting addrs = liftIO (modifyIORef asked (<> addrs))
-      notingStore =
+  let -- A P2PKH address alone: the tests ask about no other kind
+      noting :: (MonadIO m) => [Address n] -> m ()
+      noting addrs = liftIO (modifyIORef asked (<> map keyHashOn addrs))
+      notingStore :: Store n -> Store n
+      notingStore store =
         store
           { storeBalances = \addrs -> noting addrs >> storeBalances store addrs,
             storeUnspents = \addrs -> noting addrs >> storeUnspents store addrs,
             storeAddressTxs = \addr count -> noting [addr] >> storeAddressTxs store addr count
           }
-  testWithApplication (return (servingOnly [btc] (storeApp store))) $ \btcPort ->
-    testWithApplication (return (alterBch (servingOnly [bch] (storeApp notingStore)))) $ \bchPort ->
+  testWithApplication (return (servingOnly [AnyNetwork btc] (storeApp (chainStore ref bestTime)))) $ \btcPort ->
+    testWithApplication (return (alterBch (servingOnly [AnyNetwork bch] (storeApp (notingStore (chainStore ref bestTime)))))) $ \bchPort ->
       withHome $ \home -> do
         useStoreOf ["btc"] home (local btcPort)
         setConfigKey home "host-bch" (Toml.Text (storeAddress (local bchPort) "bch"))
@@ -1322,7 +1329,7 @@ withChainOnTwoServers alterBch chain test = do
 
 -- | The server, with a store for the given networks only: a question
 -- about another network gets a 404
-servingOnly :: [Network] -> Application -> Application
+servingOnly :: [AnyNetwork] -> Application -> Application
 servingOnly served app req respond
   | any (\net -> [Text.pack net.name] == take 1 (pathInfo req)) served = app req respond
   | otherwise = respond $ responseLBS status404 [] "Not found"
@@ -1333,7 +1340,7 @@ servingOnly served app req respond
 -- error page of a proxy in front of a store that stopped answering. hw
 -- finds the network up when a command starts, and its store failing in
 -- the middle of the work, which 'withChainDownOn' cannot show.
-withChainFailingOn :: [Network] -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
+withChainFailingOn :: [AnyNetwork] -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
 withChainFailingOn failing chain test = do
   ref <- newIORef chain
   bestTime <- subtract 180 . floor <$> getPOSIXTime
@@ -1345,7 +1352,7 @@ withChainFailingOn failing chain test = do
 -- | The server, failing on the given networks after their health check:
 -- any question about one of them but the health check gets the error page
 -- of 'downOn'
-failingAfterHealth :: [Network] -> Application -> Application
+failingAfterHealth :: [AnyNetwork] -> Application -> Application
 failingAfterHealth failing app req respond
   | any (\net -> [Text.pack net.name] == take 1 (pathInfo req)) failing && drop 1 (pathInfo req) /= ["health"] =
       respond $ responseLBS status502 [] "<html><body><h1>502 Bad Gateway</h1></body></html>"
@@ -1364,12 +1371,13 @@ withChainAwayAfterSending = withStoreAwayAfterSending id
 -- | 'withChainAwayAfterSending', with the store altered by the function.
 -- A transaction the altered store does not publish does not send it
 -- away.
-withStoreAwayAfterSending :: (Store -> Store) -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
+withStoreAwayAfterSending :: (forall n. (HwNetwork n) => Store n -> Store n) -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
 withStoreAwayAfterSending alter chain test = do
   ref <- newIORef chain
   away <- newIORef False
   bestTime <- subtract 180 . floor <$> getPOSIXTime
-  let noting store = store {storePublish = \tx -> storePublish store tx <* liftIO (writeIORef away True)}
+  let noting :: Store n -> Store n
+      noting store = store {storePublish = \tx -> storePublish store tx <* liftIO (writeIORef away True)}
   testWithApplication (return (awayOnce away (storeApp (noting (alter (chainStore ref bestTime)))))) $ \port ->
     withHome $ \home -> do
       useStore home ("http://127.0.0.1:" <> show port <> "/")
@@ -1396,7 +1404,7 @@ withLyingChain = withChainStore everyAddressUsed [] 180
 -- | 'withChain', with a store that reports each transaction changed by
 -- the function, as a store that lies does: its raw transactions stay
 -- true
-withChainReporting :: (Store.Transaction -> Store.Transaction) -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
+withChainReporting :: (forall n. Store.Transaction n -> Store.Transaction n) -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
 withChainReporting change = withChainStore (\store -> store {storeTransactions = fmap (map change) . storeTransactions store}) [] 180
 
 -- | 'withChain', with a store that returns each raw transaction without
@@ -1430,7 +1438,8 @@ withChainAskedToTake = withChainHolding $ \hold store -> store {storePublish = \
 withChainAskedToList :: Chain -> (FilePath -> IORef Chain -> IO () -> IO a) -> IO a
 withChainAskedToList chain test = do
   took <- newIORef False
-  let listing hold store =
+  let listing :: IO () -> Store n -> Store n
+      listing hold store =
         store
           { storePublish = \tx -> storePublish store tx <* liftIO (writeIORef took True),
             storeTransactions = \tids -> do
@@ -1443,7 +1452,7 @@ withChainAskedToList chain test = do
 -- given an action that never returns: a question of the store that runs
 -- it gets no answer. The test gets an action that returns once the store
 -- ran it.
-withChainHolding :: (IO () -> Store -> Store) -> Chain -> (FilePath -> IORef Chain -> IO () -> IO a) -> IO a
+withChainHolding :: (forall n. (HwNetwork n) => IO () -> Store n -> Store n) -> Chain -> (FilePath -> IORef Chain -> IO () -> IO a) -> IO a
 withChainHolding alter chain test = do
   asked <- newEmptyMVar
   let hold = tryPutMVar asked () >> forever (threadDelay 1000000)
@@ -1515,7 +1524,8 @@ withChainNotPublishing failure = withChainStore (\store -> store {storePublish =
 withChainNotPublishingAgain :: PublishFailure -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
 withChainNotPublishingAgain failure chain test = do
   handed <- newIORef []
-  let once store =
+  let once :: Store n -> Store n
+      once store =
         store
           { storePublish = \tx -> do
               before <- liftIO $ atomicModifyIORef' handed (\seen -> (txHash tx : seen, txHash tx `elem` seen))
@@ -1531,7 +1541,8 @@ withChainNotPublishingAgain failure chain test = do
 withChainNotPublishingAtFirst :: PublishFailure -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
 withChainNotPublishingAtFirst failure chain test = do
   handed <- newIORef []
-  let later store =
+  let later :: Store n -> Store n
+      later store =
         store
           { storePublish = \tx -> do
               before <- liftIO $ atomicModifyIORef' handed (\seen -> (txHash tx : seen, txHash tx `elem` seen))
@@ -1541,13 +1552,13 @@ withChainNotPublishingAtFirst failure chain test = do
 
 -- | The store, reporting every address used: one transaction, and 1000
 -- satoshis received and held
-everyAddressUsed :: Store -> Store
-everyAddressUsed store = store {storeBalances = \addrs -> return [Store.Balance addr 1000 0 1 1 1000 | addr <- addrs]}
+everyAddressUsed :: Store n -> Store n
+everyAddressUsed store = store {storeBalances = \addrs -> return [Store.Balance addr (Satoshi 1000) (Satoshi 0) 1 1 (Satoshi 1000) | addr <- addrs]}
 
 -- | Run a test with a home whose hw talks to a fake store serving the
 -- chain, altered by the function, down on the given networks, with the
 -- best block mined the given number of seconds before the test
-withChainStore :: (Store -> Store) -> [Network] -> Word32 -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
+withChainStore :: (forall n. (HwNetwork n) => Store n -> Store n) -> [AnyNetwork] -> Word32 -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
 withChainStore alter downs ago chain test = do
   ref <- newIORef chain
   bestTime <- subtract ago . floor <$> getPOSIXTime
@@ -1559,7 +1570,7 @@ withChainStore alter downs ago chain test = do
 -- | The server, down on the given networks: every question about one of
 -- them gets the error page of a proxy in front of a store that does not
 -- answer
-downOn :: [Network] -> Application -> Application
+downOn :: [AnyNetwork] -> Application -> Application
 downOn downs app req respond
   | any (\net -> [Text.pack net.name] == take 1 (pathInfo req)) downs =
       respond $ responseLBS status502 [] "<html><body><h1>502 Bad Gateway</h1></body></html>"
@@ -1680,19 +1691,27 @@ data Refusal
 
 -- | The web API of haskoin-store, as its web client asks it, answering
 -- from a store: the paths, the parameters and the JSON of
--- Haskoin.Store.Data of haskoin-core. A transaction is posted in hex, as the store reads
--- it. A question it does not know is a 404. The store is the same on every
+-- Haskoin.Store.Data of haskoin-client. A transaction is posted in hex, as the store reads
+-- it. A question it does not know is a 404. The web client names the network
+-- first in the path: it reads the addresses of the question, and writes those
+-- of the answer. The store has one chain on every
 -- network, as the coins of a key from before the fork of Bitcoin Cash are
 -- on both chains.
 --
--- A transaction is answered as haskoin-store 3 answers it: 202 with its
+-- A transaction is answered as haskoin-store answers it: 202 with its
 -- id when it was published, 400 with the reason when it was refused
 -- ('NotPublished'), the 429 of a store too busy to take the request when
 -- nothing was handed to a node ('PublishFailed'), and the 500 of a store
 -- whose node gave no answer when the node may have the transaction
 -- ('MaybePublished').
-storeApp :: Store -> Application
-storeApp store req respond = do
+storeApp :: (forall n. (HwNetwork n) => Store n) -> Application
+storeApp store req = withAnyNetwork named $ \net -> storeAppOn net store req
+  where
+    named = fromMaybe (AnyNetwork btc) (networkNamed . Text.unpack =<< listToMaybe (pathInfo req))
+
+-- | 'storeApp', once the request named its network
+storeAppOn :: forall n. (HwNetwork n) => Network n -> Store n -> Application
+storeAppOn net store req respond = do
   answer <- runExceptT route
   respond $ case answer of
     Right (status, body) -> responseLBS status [(hContentType, "application/json")] body
@@ -1715,44 +1734,35 @@ storeApp store req respond = do
     answered :: ExceptT String IO BL.ByteString
     answered = case (requestMethod req, drop 1 (pathInfo req)) of
       ("GET", ["health"]) -> Json.encode healthy <$ checkHealth store
-      ("GET", ["block", "best"]) -> onNetwork <$> storeBestBlock store
-      ("GET", ["block", "latest"]) -> listOnNetwork <$> storeLatestBlocks store
+      ("GET", ["block", "best"]) -> Json.encode <$> storeBestBlock store
+      ("GET", ["block", "latest"]) -> Json.encode <$> storeLatestBlocks store
       ("GET", ["transactions", "block", h]) -> do
         hash <- fromPath h
-        listOnNetwork <$> storeBlockTransactions store hash
+        Json.encode <$> storeBlockTransactions store hash
       ("GET", ["block", "heights"]) -> do
         HeightsParam heights <- query "heights"
-        listOnNetwork <$> storeBlocksAtHeights store (fromIntegral <$> heights)
-      ("GET", ["address", "balances"]) -> listOnNetwork <$> (storeBalances store =<< query "addresses")
+        Json.encode <$> storeBlocksAtHeights store (fromIntegral <$> heights)
+      ("GET", ["address", "balances"]) -> Json.encode <$> (storeBalances store =<< query "addresses")
       ("GET", ["address", a, "transactions"]) -> do
         addr <- fromPath a
         limit <- maybe 0 (\(LimitParam l) -> l) <$> optionalQuery "limit"
         Json.encode <$> storeAddressTxs store addr limit
-      ("GET", ["address", "unspent"]) -> listOnNetwork <$> (storeUnspents store =<< query "addresses")
-      ("GET", ["transactions"]) -> listOnNetwork <$> (transactionsOf store =<< query "txids")
+      ("GET", ["address", "unspent"]) -> Json.encode <$> (storeUnspents store =<< query "addresses")
+      ("GET", ["transactions"]) -> Json.encode <$> (transactionsOf store =<< query "txids")
       ("GET", ["transactions", "raw"]) -> Json.encode . Store.RawResultList <$> (storeRawTransactions store =<< query "txids")
       (method, path) -> throwError $ "The fake store does not answer " <> show method <> " " <> show path
-    -- The network the web client names first in the path, which reads
-    -- the addresses of the question and writes those of the answer
-    net = fromMaybe btc (netByName . Text.unpack =<< listToMaybe (pathInfo req))
-    -- The JSON of an answer that holds addresses, which each network
-    -- writes its own way
-    onNetwork :: (MarshalJSON Network a) => a -> BL.ByteString
-    onNetwork = Json.encode . marshalValue net
-    listOnNetwork :: (MarshalJSON Network a) => [a] -> BL.ByteString
-    listOnNetwork = Json.encode . map (marshalValue net)
     -- The transaction in the body of a request, which is its hex
-    postedTx :: BS.ByteString -> ExceptT String IO Tx
+    postedTx :: BS.ByteString -> ExceptT String IO (Tx n)
     postedTx body =
       maybe (throwError "The body is not a transaction in hex") return $
-        eitherToMaybe . S.decode =<< decodeHex (decodeUtf8 body)
-    fromPath :: (Param p) => Text -> ExceptT String IO p
+        eitherToMaybe . decodeSerial =<< decodeHex (decodeUtf8 body)
+    fromPath :: (Param n p) => Text -> ExceptT String IO p
     fromPath text = maybe (throwError $ "Unreadable path: " <> show (pathInfo req)) return (parseParam net [text])
-    optionalQuery :: (Param p) => BS.ByteString -> ExceptT String IO (Maybe p)
+    optionalQuery :: (Param n p) => BS.ByteString -> ExceptT String IO (Maybe p)
     optionalQuery name = case join (lookup name (queryString req)) of
       Nothing -> return Nothing
       Just value -> maybe (throwError $ "Unreadable parameter " <> show name) (return . Just) (parseParam net (Text.splitOn "," (decodeUtf8 value)))
-    query :: (Param p) => BS.ByteString -> ExceptT String IO p
+    query :: (Param n p) => BS.ByteString -> ExceptT String IO p
     query name = do
       found <- optionalQuery name
       maybe (throwError $ "Missing parameter " <> show name) return found

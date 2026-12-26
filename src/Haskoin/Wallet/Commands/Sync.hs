@@ -18,7 +18,6 @@ import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Maybe (isNothing)
 import Data.String.Conversions (cs)
-import Haskoin
 import Haskoin.Wallet.Cli.Prompt
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Run (runDBResponse)
@@ -28,7 +27,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Contact (heldContacts)
 import Haskoin.Wallet.Database.Portfolio
-import Haskoin.Wallet.Keys (portfolioNetworks)
+import Haskoin.Wallet.Network (AnyNetwork, onNetwork, portfolioNetworks, withAnyNetwork)
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Sync
 import Haskoin.Wallet.Sync.Status (StatusLine (..), withStatusLine)
@@ -80,7 +79,7 @@ terminalWatcher line = Watcher {question = scanQuestion line, status = showStep 
 -- their portfolios too, read after the sync: it shows each portfolio
 -- synced under the line of its wallet, and the steps after a sync work
 -- in the active portfolio, which they mark.
-cmdSync :: Config -> Maybe Network -> SyncMode -> IO Response
+cmdSync :: Config -> Maybe AnyNetwork -> SyncMode -> IO Response
 cmdSync cfg netM mode =
   withStatusLine $ \line ->
     runDBResponse cfg $ do
@@ -91,9 +90,9 @@ cmdSync cfg netM mode =
       portfolios <- lift getAllPortfolios
       when (null portfolios) $ throwError noWallets
       pools <- concat <$> mapM (lift . portfolioPools . (.portfolioId)) portfolios
-      let chosen = [pool | pool <- pools, isShown cfg pool.poolNetwork, maybe True (== pool.poolNetwork) netM]
-      storeOn <- liftIO $ webStores cfg
-      synced <- syncPools cfg storeOn chosen mode (terminalWatcher line)
+      let chosen = [pool | pool <- pools, isShown cfg (onNetwork pool), maybe True (== onNetwork pool) netM]
+      stores <- liftIO $ webStores cfg
+      synced <- syncPools cfg stores chosen mode (terminalWatcher line)
       wallets <- lift walletsShown
       held <- lift $ shownHeldContacts cfg netM
       return $
@@ -119,7 +118,7 @@ cmdSync cfg netM mode =
 -- in tags and in the filters of txs, where no view shows it. A sync that
 -- told it once would also miss the contact whose address receive gave
 -- out, or importwallet made from a labelled record.
-shownHeldContacts :: Config -> Maybe Network -> DB IO [(Network, [(Contact, Holder)])]
+shownHeldContacts :: Config -> Maybe AnyNetwork -> DB IO [(AnyNetwork, [(Contact, Holder)])]
 shownHeldContacts cfg netM =
   fmap (filter (not . null . snd)) . forM [net | net <- portfolioNetworks, isShown cfg net, maybe True (== net) netM] $ \net ->
-    (,) net <$> heldContacts net
+    (,) net <$> withAnyNetwork net heldContacts

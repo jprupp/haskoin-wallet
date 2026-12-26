@@ -35,10 +35,9 @@ where
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, bracket, finally, try)
 import Control.Monad (unless, when)
-import qualified Data.Aeson as Json
-import qualified Data.Aeson.Key as Key
-import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.ByteString.Char8 as C8
+import qualified Data.Bytewise.Json as Json
+import qualified Data.Bytewise.Json.KeyMap as KeyMap
 import Data.Foldable (toList)
 import Data.Maybe (isNothing, maybeToList)
 import Data.Text (Text)
@@ -208,8 +207,8 @@ nodeCall home name params = do
   answered <- Json.decode . responseBody <$> httpLbs posted manager
   case answered of
     Just (Json.Object fields)
-      | Just result <- KeyMap.lookup (Key.fromText "result") fields,
-        KeyMap.lookup (Key.fromText "error") fields `elem` [Nothing, Just Json.Null] ->
+      | Just result <- KeyMap.lookup ("result") fields,
+        KeyMap.lookup ("error") fields `elem` [Nothing, Just Json.Null] ->
           return result
     other -> fail (Text.unpack name <> " failed on the node of the indexer: " <> show other)
 

@@ -31,6 +31,7 @@ import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Keys (AccountKind (..))
+import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.ShortId (shortCoinText)
 import Numeric.Natural (Natural)
 import Prettyprinter (Doc, hsep, indent, vcat)
@@ -49,21 +50,21 @@ import Prettyprinter (Doc, hsep, indent, vcat)
 -- active portfolio, so the paths are alone ('ownPathsAlone'). lockcoin and
 -- unlockcoin answer with the verbose view, as the commands that answer
 -- with one element do ('coinAnswerDoc').
-listedCoinDoc :: View -> Network -> AmountUnit -> JsonCoin -> IO (Doc Style)
-listedCoinDoc view net unit coin = do
+listedCoinDoc :: (HwNetwork n) => View -> AmountUnit -> JsonCoin n -> IO (Doc Style)
+listedCoinDoc view unit coin = do
   time <- traverse utcToLocalZonedTime (jsonCoinTime coin)
   return $ case view of
-    Compact -> compactCoinDoc ownPathsAlone net unit time coin
-    Verbose -> verboseCoinDoc ownPathsAlone net unit time coin
+    Compact -> compactCoinDoc ownPathsAlone unit time coin
+    Verbose -> verboseCoinDoc ownPathsAlone unit time coin
     -- The table needs the account for the width of its paths: rowsPrinter
     -- lays it out ('coinRowDoc')
-    Table -> compactCoinDoc ownPathsAlone net unit time coin
+    Table -> compactCoinDoc ownPathsAlone unit time coin
 
 -- | The first line of a coin in the verbose view: the time of the
 -- transaction that paid it, its value, then its state and its
 -- confirmations, written by the function given, in the words of
 -- @coinLineCells@
-coinLine :: (Natural -> String) -> AmountUnit -> Maybe ZonedTime -> JsonCoin -> Doc Style
+coinLine :: (Natural -> String) -> AmountUnit -> Maybe ZonedTime -> JsonCoin n -> Doc Style
 coinLine countText unit time coin = cellsLine (coinLineCells FullLockWords countText unit time coin)
 
 -- | What the first line of a coin gives: the time of the transaction that
@@ -78,7 +79,7 @@ coinLine countText unit time coin = cellsLine (coinLineCells FullLockWords count
 -- as "unconfirmed" is: the count is what the coin waits for. It reads
 -- shorter than "not spendable yet, 99 confirmations", which did not say
 -- why a coin with that many confirmations cannot be spent.
-coinLineCells :: LockWords -> (Natural -> String) -> AmountUnit -> Maybe ZonedTime -> JsonCoin -> [Cell]
+coinLineCells :: LockWords -> (Natural -> String) -> AmountUnit -> Maybe ZonedTime -> JsonCoin n -> [Cell]
 coinLineCells wording countText unit time coin =
   [ plainCell (minuteWord time),
     amountPiece (Just Incoming) "" unit (fromIntegral (jsonCoinValue coin)),
@@ -93,7 +94,7 @@ coinLineCells wording countText unit time coin =
 
 -- | Whether a coin can be spent now, in the colour of its state
 -- ('coinStateText'): green when it is spendable, yellow when it waits
-coinState :: LockWords -> JsonCoin -> Doc Style
+coinState :: LockWords -> JsonCoin n -> Doc Style
 coinState wording coin = styled style (coinStateText wording coin)
   where
     style = if isNothing (jsonCoinLock coin) && jsonCoinSpendable coin then Good else Waiting
@@ -103,10 +104,10 @@ coinState wording coin = styled style (coinStateText wording coin)
 -- line below, as every view that gives an address in full does. The
 -- compact view keeps them on the line of the address instead
 -- ('compactCoinDoc').
-coinAddressDoc :: PathNaming -> Network -> JsonCoin -> Doc Style
-coinAddressDoc paths net coin =
+coinAddressDoc :: (HwNetwork n) => PathNaming -> JsonCoin n -> Doc Style
+coinAddressDoc paths coin =
   withNotesBelow
-    (fullAddressWords paths net (jsonCoinAddress coin) (jsonCoinPath coin))
+    (fullAddressWords paths (jsonCoinAddress coin) (jsonCoinPath coin))
     (ownAddressNoteBelow (jsonCoinAddressLabel coin) (jsonCoinChange coin) <> [flow (tagMarks tags) | let tags = jsonCoinAddressTags coin, not (null tags)])
 
 -- | A coin in two lines, as the compact view of a transaction is laid
@@ -132,11 +133,11 @@ coinAddressDoc paths net coin =
 -- written as the paths of the view are (the type t'PathNaming'): it names its
 -- portfolio in a report on the coins of another portfolio than the active
 -- one.
-compactCoinDoc :: PathNaming -> Network -> AmountUnit -> Maybe ZonedTime -> JsonCoin -> Doc Style
-compactCoinDoc paths net unit time coin =
+compactCoinDoc :: (HwNetwork n) => PathNaming -> AmountUnit -> Maybe ZonedTime -> JsonCoin n -> Doc Style
+compactCoinDoc paths unit time coin =
   vcat
     [ cellsLine (shortCoinCell coin : coinLineCells FewLockWords cappedConfirmations unit time coin),
-      indent 2 (columns (flow ["at", ownAddressWord net (jsonCoinAddress coin)] : pathWord <> ownAddressNote (jsonCoinAddressLabel coin) (jsonCoinChange coin) <> addressTagMarks))
+      indent 2 (columns (flow ["at", ownAddressWord (jsonCoinAddress coin)] : pathWord <> ownAddressNote (jsonCoinAddressLabel coin) (jsonCoinChange coin) <> addressTagMarks))
     ]
   where
     -- The tags of the address, after its label: a coin is in the groups
@@ -150,7 +151,7 @@ compactCoinDoc paths net unit time coin =
 -- | The short id of a coin at the start of a line, faint, padded to the
 -- width of a coin at one of the first ten outputs of its transaction,
 -- a1075db5:1. A coin further down pushes the rest of its line.
-shortCoinCell :: JsonCoin -> Cell
+shortCoinCell :: JsonCoin n -> Cell
 shortCoinCell coin = leftCell (fromIntegral shortCoinWidth) shortId (styled Muted shortId)
   where
     shortId = shortCoinText (jsonCoinOutpoint coin)
@@ -178,8 +179,8 @@ shortCoinWidth = 10
 -- sign, send or delete that very transaction: with several pending, only
 -- this field tells which. The compact view and the table keep \"locked
 -- by tx\" and name none, for the room they have.
-verboseCoinDoc :: PathNaming -> Network -> AmountUnit -> Maybe ZonedTime -> JsonCoin -> Doc Style
-verboseCoinDoc paths net unit time coin =
+verboseCoinDoc :: (HwNetwork n) => PathNaming -> AmountUnit -> Maybe ZonedTime -> JsonCoin n -> Doc Style
+verboseCoinDoc paths unit time coin =
   vcat $
     coinLine fullConfirmations unit time coin
       : ( indent 2
@@ -190,7 +191,7 @@ verboseCoinDoc paths net unit time coin =
               <> [coinField "Locked by" <> styled PendingHash (cs (txHashToHex holder)) | Just holder <- [jsonCoinLockedBy coin]]
               <> [coinField "Block" <> text (show height) | Store.BlockRef height _ <- [jsonCoinBlock coin]]
               <> [coinField "Time" <> text (secondText t) | Just t <- [time]]
-              <> [coinField "Address" <> coinAddressDoc paths net coin]
+              <> [coinField "Address" <> coinAddressDoc paths coin]
         )
 
 -- | The name of a field of a coin, padded to 'coinFieldWidth'
@@ -210,12 +211,12 @@ coinFieldWidth = 9
 -- path of the address of the coin then names its portfolio (the type
 -- t'PathNaming'). Each portfolio is named with its wallet or not, as
 -- given. The time is in the time zone of the computer.
-coinAnswerDoc :: WalletNaming -> UnitChoice -> Maybe PortfolioRef -> AccountRef -> JsonCoin -> IO (Doc Style)
+coinAnswerDoc :: (HwNetwork n) => WalletNaming -> UnitChoice -> Maybe PortfolioRef -> AccountRef -> JsonCoin n -> IO (Doc Style)
 coinAnswerDoc naming choice activeM ref coin = do
   time <- traverse utcToLocalZonedTime (jsonCoinTime coin)
   let paths = pathsSeenFrom naming (SeenFrom (placePortfolio (accountRefPlace ref)) activeM)
       net = accountRefNetwork ref
-  return $ vcat [verboseCoinDoc paths net (unitOn net choice) time coin, indent 2 (accountRefField naming coinFieldWidth activeM ref)]
+  return $ vcat [verboseCoinDoc paths (unitOn net choice) time coin, indent 2 (accountRefField naming coinFieldWidth activeM ref)]
 
 {- The table of coins -}
 
@@ -230,7 +231,7 @@ coinAnswerDoc naming choice activeM ref coin = do
 -- the widest address the account can have ('addressWidth'), and the path
 -- the width given, that of the longest path of the account on its two
 -- chains, since coins lists the coins of both.
-coinTableColumns :: AmountUnit -> Network -> [AccountKind] -> Natural -> Natural -> [Column]
+coinTableColumns :: (HwNetwork n) => AmountUnit -> Network n -> [AccountKind] -> Natural -> Natural -> [Column]
 coinTableColumns unit net kinds pad tagsWide =
   [ column "Coin" coinIdWidth LeftSide,
     column "Time" minuteWidth LeftSide,
@@ -262,8 +263,8 @@ coinStateWidth = 17
 -- addresses, its path, faint, then the label of the address in that
 -- colour, or that it is a change address. The address and its label share a colour, as in
 -- the compact view.
-coinRowDoc :: Network -> AmountUnit -> [Column] -> Maybe ZonedTime -> JsonCoin -> Doc Style
-coinRowDoc net unit headed time coin =
+coinRowDoc :: (HwNetwork n) => AmountUnit -> [Column] -> Maybe ZonedTime -> JsonCoin n -> Doc Style
+coinRowDoc unit headed time coin =
   tableLine $
     zip
       headed
@@ -272,7 +273,7 @@ coinRowDoc net unit headed time coin =
         heldAmountCell unit (jsonCoinValue coin),
         coinState FewLockWords coin,
         confsCell (jsonCoinConfirmations coin),
-        ownAddressWord net (jsonCoinAddress coin),
+        ownAddressWord (jsonCoinAddress coin),
         -- coins lists the active portfolio
         maybe mempty (trailingPathWord . ownPathText ownPathsAlone) (jsonCoinPath coin),
         tagsCell (jsonCoinAddressTags coin),

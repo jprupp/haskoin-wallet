@@ -3,10 +3,10 @@
 
 module Haskoin.Wallet.Indexer.AddressSpec (spec) where
 
-import Haskoin (Network (..), bch, bchRegTest, bchTest3, bchTest4, btc, btcRegTest, btcTest4)
+import Haskoin (bch, bchRegTest, bchTest3, bchTest4, btc, btcRegTest, btcTest4)
 import Haskoin.Indexer.Embedded (supportedNetwork)
 import Haskoin.Wallet.Indexer.Address
-import Haskoin.Wallet.Keys (portfolioNetworks)
+import Haskoin.Wallet.Network (AnyNetwork (..), portfolioNetworks)
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Test.Hspec
 
@@ -18,13 +18,13 @@ spec =
 
     -- hw and the library of the indexer must name the same networks
     it "runs on each network of a portfolio that haskoin-indexer serves, and on no other" $
-      [net.name | net <- portfolioNetworks, supportedNetwork net] `shouldBe` [net.name | net <- portfolioNetworks, runsIndexer net]
+      [net.name | AnyNetwork net <- portfolioNetworks, supportedNetwork net] `shouldBe` [net.name | net <- portfolioNetworks, runsIndexer net]
 
     it "does not run on the networks of testnet3" $
       (runsIndexer btcTestnet3, runsIndexer bchTest3) `shouldBe` (False, False)
 
     it "answers each network on a port of its own of this computer, from 3100 on" $
-      (indexerAddress <$> [btc, bch, btcTest4, bchTest4, btcRegTest, bchRegTest])
+      (indexerAddress <$> [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTest4, AnyNetwork bchTest4, AnyNetwork btcRegTest, AnyNetwork bchRegTest])
         `shouldBe` [ Just "http://127.0.0.1:3100/",
                      Just "http://127.0.0.1:3101/",
                      Just "http://127.0.0.1:3102/",

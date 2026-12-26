@@ -66,7 +66,7 @@ module Haskoin.Wallet.Tags
   )
 where
 
-import Data.Aeson (FromJSON (..), ToJSON (..), object, withObject, withText, (.:), (.:?), (.=))
+import Data.Bytewise.Json (FromJSON (..), ToJSON (..), object, withObject, withText, (.:), (.:?), (.=))
 import Data.Char (isAsciiLower, isDigit)
 import Data.List (intercalate)
 import Data.String.Conversions (cs)

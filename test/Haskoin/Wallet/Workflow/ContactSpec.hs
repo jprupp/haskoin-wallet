@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -24,13 +25,14 @@ import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8)
 import Data.Time (UTCTime)
 import Haskoin
-import Haskoin.Wallet.Cli.Response (Group (..), Response (..))
+import Haskoin.Wallet.Cli.Response (Group (..), GroupOf (..), Prepared (..), Response (..))
 import Haskoin.Wallet.Contacts (Contact (..), Holder (..))
-import Haskoin.Wallet.Database.Portfolio (Place (..), PortfolioRef (..))
+import Haskoin.Wallet.Database.Portfolio (Placed (..), PortfolioRef (..))
 import Haskoin.Wallet.Database.Tag (TagUse (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..))
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
 import Haskoin.Wallet.Tags (ShownTag (..), colorName, tagText)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Util (addrToString)
@@ -74,7 +76,7 @@ contactOf = \case
   ResponseContactDeleted net contact -> Right (shown net contact)
   other -> Left (show other)
   where
-    shown :: Network -> Contact -> (String, Text, Text, [Text])
+    shown :: AnyNetwork -> Contact -> (String, Text, Text, [Text])
     shown net contact = (net.name, contactAddress contact, contactLabel contact, namesOf (contactTags contact))
 
 -- | The contacts contacts lists: the network of each group, with the
@@ -92,14 +94,14 @@ addedOf other = Left (show other)
 -- contact, by its address, for each transaction
 txContactsOf :: Response -> Either String [[(String, Text)]]
 txContactsOf = \case
-  ResponseTxs groups -> Right [contactsIn (placeNetwork (groupPlace g)) (listedTxInfo listed) | g <- groups, listed <- groupRows g]
-  ResponsePendingTxs _ held -> Right [contactsIn (placeNetwork place) info | (place, info) <- held]
-  ResponsePrepared place info _ _ -> Right [contactsIn (placeNetwork place) info]
-  ResponseTx place info _ -> Right [contactsIn (placeNetwork place) info]
+  ResponseTxs groups -> Right [contactsIn (listedTxInfo listed) | On _ (GroupOf g) <- groups, listed <- groupRows g]
+  ResponsePendingTxs _ held -> Right [contactsIn (placedValue value) | On _ value <- held]
+  ResponsePrepared (On _ prepared) _ -> Right [contactsIn (preparedInfo prepared)]
+  ResponseTx (On _ value) _ -> Right [contactsIn (placedValue value)]
   other -> Left (show other)
   where
-    contactsIn :: Network -> TxInfo -> [(String, Text)]
-    contactsIn net info = [(addrToString net addr, contactLabel contact) | (addr, contact) <- Map.toList (txInfoContacts info)]
+    contactsIn :: (HwNetwork n) => TxInfo n -> [(String, Text)]
+    contactsIn info = [(addrToString addr, contactLabel contact) | (addr, contact) <- Map.toList (txInfoContacts info)]
 
 -- | Three contacts of btc in a home: the landlord, Alice, tagged
 -- friends, and Zoe at the second address of other wallets of TestUtils,

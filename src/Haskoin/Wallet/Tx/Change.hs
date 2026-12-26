@@ -59,7 +59,7 @@ import Haskoin.Wallet.Keys (PoolPath (..))
 -- addresses of the portfolio have change here. A payment the portfolio
 -- receives has the change of its payer, which is nothing to the
 -- portfolio.
-changeOf :: TxSummary -> Maybe (Address, PoolPath)
+changeOf :: TxSummary n -> Maybe (Address n, PoolPath)
 changeOf summary
   | summaryType summary `elem` [TxOutgoing, TxInternal] =
       changeAmong summary [(addr, myOutputsPath paid) | (addr, paid) <- Map.assocs (summaryMyOutputs summary)]
@@ -92,7 +92,7 @@ changeOf summary
 -- The outputs are given, and not read from the summary, for bumpfee: it
 -- looks for the change among what a transaction pays that no other
 -- transaction it replaces spends.
-changeAmong :: TxSummary -> [(Address, PoolPath)] -> Maybe (Address, PoolPath)
+changeAmong :: TxSummary n -> [(Address n, PoolPath)] -> Maybe (Address n, PoolPath)
 changeAmong summary outputs
   | paysOneAddress = Nothing
   | otherwise = listToMaybe (sortOn rank (filter mayBeChange outputs))

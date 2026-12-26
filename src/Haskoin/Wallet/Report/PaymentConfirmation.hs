@@ -1,3 +1,4 @@
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -87,11 +88,13 @@ import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (LocalTime (..), TimeZone, ZonedTime (..), utcToLocalTime)
+import Data.Type.Equality ((:~:) (..))
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts (showCoins)
-import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), WalletNaming (..), portfolioRefName, walletName)
+import Haskoin.Wallet.Database.Portfolio (Placed (..), PortfolioRef (..), WalletNaming (..), portfolioRefName, walletName)
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), sameNetwork)
 import Haskoin.Wallet.Report.Layout
 import Haskoin.Wallet.Report.Price (priceText, valueAt, valueText)
 import Haskoin.Wallet.Report.Statement
@@ -120,7 +123,7 @@ data PaidAddress = PaidAddress
 -- | A payment, as its confirmation states it
 data PaymentConfirmation = PaymentConfirmation
   { paymentSide :: !PaymentSide,
-    paymentNetwork :: !Network,
+    paymentNetwork :: !AnyNetwork,
     paymentTxid :: !TxHash,
     -- | The portfolios whose side the confirmation is on: every wallet,
     -- one wallet or one portfolio
@@ -188,97 +191,107 @@ paymentPartial payment = paymentLeftOut payment > 0
 -- transaction is not in a block, when the scope has no part in it, when
 -- it has no single payer, when it pays nobody, and when an address
 -- given is not one it pays. Each refusal says which.
-paymentConfirmation :: StatementScope -> ZoneAt -> TxHash -> [Text] -> [(Network, Maybe SyncedTo)] -> [PortfolioHistory] -> Either String PaymentConfirmation
-paymentConfirmation asked zoneAt txid listed networks histories = do
-  (net, firstInfo) <- maybe (Left ("The wallet has no transaction " <> named)) Right (listToMaybe [(viewNet, info) | (viewNet, _, info) <- everyView])
-  (status, height) <- confirmedStatus firstInfo
-  -- The same keys hold coins on every test network, and a transaction
-  -- is of one of them
-  let views = [(ref, info) | (viewNet, ref, info) <- everyView, viewNet == net]
-      scoped = [view | view@(ref, _) <- views, covers scope ref]
-      summaries = txInfoSummary . snd <$> scoped
-  when (null scoped) . Left $
-    capitalised scopeName <> " has no part in the transaction " <> named <> ": it is a transaction of " <> cs (namesOf (fst <$> views))
-  let spends = any (not . Map.null . summaryMyInputs) summaries
-      madeByScope = walletTransaction summaries
-      -- Every summary of a transaction has the same fee and the same
-      -- outputs. They differ in which outputs they count as their own.
-      anySummary = txInfoSummary firstInfo
-      own = Map.unions [myOutputsValue <$> summaryMyOutputs summary | summary <- summaries]
-      everyOutput = Map.union (myOutputsValue <$> summaryMyOutputs anySummary) (summaryOtherOutputs anySummary)
-      toOthers = everyOutput `Map.difference` own
-      unaddressed = sum [fromIntegral value | Store.StoreOutput value _ _ _ <- summaryNonStdOutputs anySummary]
-  when (spends && not madeByScope) . Left $
-    "The transaction " <> named <> " spends coins of " <> scopeName <> " and coins of others: a confirmation needs one payer, whose coins the transaction spends alone"
-  let side = if spends then PaymentSent else PaymentReceived
-      -- What the confirmation may list, and what it lists besides the
-      -- addresses when none is given
-      (candidates, besides) = case side of
-        PaymentSent -> (toOthers, unaddressed)
-        PaymentReceived -> (own, 0)
-  when (Map.null candidates && besides == 0) . Left $
-    "The transaction " <> named <> " pays no one outside " <> scopeName <> ": it moves coins between its own addresses." <> transferHint scoped
-  chosen <- forM (nub listed) $ \typed -> do
-    address <- maybe (Left (cs typed <> " is not an address of " <> net.name)) Right (textToAddr net typed)
-    unless (address `Map.member` candidates) . Left $
-      "--address names " <> cs typed <> ", which is not among the addresses the " <> documentOf side <> " lists: " <> cs (Text.intercalate ", " (paidAddress <$> paidOf net candidates))
-    return address
-  let kept = if null listed then candidates else Map.restrictKeys candidates (Map.keysSet (Map.fromList [(address, ()) | address <- chosen]))
-      keptBesides = if null listed then besides else 0
-      leftOut = (sum (Map.elems candidates) + besides) - (sum (Map.elems kept) + keptBesides)
-      fee = summaryFee anySummary
-      change = case side of
-        PaymentSent -> sum (Map.elems own)
-        PaymentReceived -> 0
-  -- What left the payer must be what the transaction pays, its fee
-  -- included. A history that says otherwise is not sound, and a
-  -- confirmation must not state its amounts.
-  when (side == PaymentSent) $
-    unless (negate (sum (summaryAmount <$> summaries)) == toInteger (sum (Map.elems toOthers) + unaddressed + fee)) . Left $
-      "The amounts of the transaction " <> named <> " do not add up: hw sync --full reads it again"
-  return
-    PaymentConfirmation
-      { paymentSide = side,
-        paymentNetwork = net,
-        paymentTxid = txid,
-        paymentScope = scope,
-        paymentTime = (\time -> (utcToLocalTime (zoneAt time) time, zoneAt time)) <$> chainTime status,
-        paymentBlock = countedBlock zoneAt (syncedOn net) [firstInfo] height,
-        paymentConfirmations = chainConfirmations status,
-        paymentSynced = syncedBlock zoneAt <$> syncedOn net,
-        paymentPaid = paidOf net kept,
-        paymentUnaddressed = keptBesides,
-        paymentLeftOut = leftOut,
-        paymentFee = fee,
-        paymentChange = change,
-        paymentHolder = "",
-        paymentCounterparty = "",
-        paymentPurpose = "",
-        paymentValuation = Nothing
-      }
+paymentConfirmation :: StatementScope -> ZoneAt -> TxHash -> [Text] -> [(AnyNetwork, Maybe SyncedTo)] -> [PortfolioHistory] -> Either String PaymentConfirmation
+paymentConfirmation asked zoneAt txid listed networks histories =
+  case everyView of
+    [] -> Left ("The wallet has no transaction " <> named)
+    -- The same keys hold coins on every test network, and a transaction
+    -- is of one of them
+    On net (Placed _ firstInfo) : _ ->
+      confirmationOn net firstInfo [(ref, info) | On viewNet (Placed ref info) <- everyView, Just Refl <- [sameNetwork viewNet net]]
   where
+    -- The confirmation of the transaction on its network, given what it
+    -- means to the first portfolio that sees it, and to each of them
+    confirmationOn :: (HwNetwork n) => Network n -> TxInfo n -> [(PortfolioRef, TxInfo n)] -> Either String PaymentConfirmation
+    confirmationOn net firstInfo views = do
+      (status, height) <- confirmedStatus firstInfo
+      let scoped = [view | view@(ref, _) <- views, covers scope ref]
+          summaries = txInfoSummary . snd <$> scoped
+      when (null scoped) . Left $
+        capitalised scopeName <> " has no part in the transaction " <> named <> ": it is a transaction of " <> cs (namesOf (fst <$> views))
+      let spends = any (not . Map.null . summaryMyInputs) summaries
+          madeByScope = walletTransaction summaries
+          -- Every summary of a transaction has the same fee and the same
+          -- outputs. They differ in which outputs they count as their own.
+          anySummary = txInfoSummary firstInfo
+          own = Map.unions [myOutputsValue <$> summaryMyOutputs summary | summary <- summaries]
+          everyOutput = Map.union (myOutputsValue <$> summaryMyOutputs anySummary) (summaryOtherOutputs anySummary)
+          toOthers = everyOutput `Map.difference` own
+          unaddressed = sum [fromIntegral value.get | Store.StoreOutput value _ _ _ <- summaryNonStdOutputs anySummary]
+      when (spends && not madeByScope) . Left $
+        "The transaction " <> named <> " spends coins of " <> scopeName <> " and coins of others: a confirmation needs one payer, whose coins the transaction spends alone"
+      let side = if spends then PaymentSent else PaymentReceived
+          -- What the confirmation may list, and what it lists besides the
+          -- addresses when none is given
+          (candidates, besides) = case side of
+            PaymentSent -> (toOthers, unaddressed)
+            PaymentReceived -> (own, 0)
+      when (Map.null candidates && besides == 0) . Left $
+        "The transaction " <> named <> " pays no one outside " <> scopeName <> ": it moves coins between its own addresses." <> transferHint scoped
+      chosen <- forM (nub listed) $ \typed -> do
+        address <- maybe (Left (cs typed <> " is not an address of " <> net.name)) Right (textToAddr typed)
+        unless (address `Map.member` candidates) . Left $
+          "--address names " <> cs typed <> ", which is not among the addresses the " <> documentOf side <> " lists: " <> cs (Text.intercalate ", " (paidAddress <$> paidOf candidates))
+        return address
+      let kept = if null listed then candidates else Map.restrictKeys candidates (Map.keysSet (Map.fromList [(address, ()) | address <- chosen]))
+          keptBesides = if null listed then besides else 0
+          leftOut = (sum (Map.elems candidates) + besides) - (sum (Map.elems kept) + keptBesides)
+          fee = summaryFee anySummary
+          change = case side of
+            PaymentSent -> sum (Map.elems own)
+            PaymentReceived -> 0
+      -- What left the payer must be what the transaction pays, its fee
+      -- included. A history that says otherwise is not sound, and a
+      -- confirmation must not state its amounts.
+      when (side == PaymentSent) $
+        unless (negate (sum (summaryAmount <$> summaries)) == toInteger (sum (Map.elems toOthers) + unaddressed + fee)) . Left $
+          "The amounts of the transaction " <> named <> " do not add up: hw sync --full reads it again"
+      return
+        PaymentConfirmation
+          { paymentSide = side,
+            paymentNetwork = AnyNetwork net,
+            paymentTxid = txid,
+            paymentScope = scope,
+            paymentTime = (\time -> (utcToLocalTime (zoneAt time) time, zoneAt time)) <$> chainTime status,
+            paymentBlock = countedBlock zoneAt (syncedOn (AnyNetwork net)) [firstInfo] height,
+            paymentConfirmations = chainConfirmations status,
+            paymentSynced = syncedBlock zoneAt <$> syncedOn (AnyNetwork net),
+            paymentPaid = paidOf kept,
+            paymentUnaddressed = keptBesides,
+            paymentLeftOut = leftOut,
+            paymentFee = fee,
+            paymentChange = change,
+            paymentHolder = "",
+            paymentCounterparty = "",
+            paymentPurpose = "",
+            paymentValuation = Nothing
+          }
     named :: String
     named = cs (txHashToHex txid)
     scope = scopeAmong histories asked
     naming = databaseNaming histories
     -- The transaction as each portfolio that has it sees it, on each
     -- network
+    everyView :: [On (Placed TxInfo)]
     everyView =
-      [ (net, historyRef history, info)
+      [ On net (Placed (historyRef history) info)
       | history <- histories,
-        (net, transactions) <- historyPools history,
+        On net (PoolHistory transactions) <- historyPools history,
         info <- listedTxInfo <$> transactions,
         namedBy info
       ]
     -- Whether the hash given names a transaction: its txid does, and
     -- while it is in preparation, so does the hash of the transaction
     -- without its signatures, which is how the user knows it then
+    namedBy :: TxInfo n -> Bool
     namedBy info = case txInfoStatus info of
       OnChain status -> chainTxid status == txid
       Pending status -> pendingNosigHash status == txid || pendingTxid status == Just txid
+    syncedOn :: AnyNetwork -> Maybe SyncedTo
     syncedOn net = listToMaybe [synced | (syncedNet, Just synced) <- networks, syncedNet == net]
     -- A transaction in a block, with the height of the block, or why it
     -- is not one
+    confirmedStatus :: TxInfo n -> Either String (ChainStatus, BlockHeight)
     confirmedStatus info = case txInfoStatus info of
       Pending _ ->
         Left ("The transaction " <> named <> " is in preparation, and has paid nothing yet: a payment is confirmed once its transaction is in a block")
@@ -298,18 +311,18 @@ paymentConfirmation asked zoneAt txid listed networks histories = do
     namesOf refs = Text.intercalate " and " (portfolioRefName WithWallets <$> nub refs)
     -- A payment from one portfolio of the side to another is a payment
     -- once the side is one of the two
-    transferHint :: [(PortfolioRef, TxInfo)] -> String
+    transferHint :: [(PortfolioRef, TxInfo n)] -> String
     transferHint scoped
       | length scoped > 1 = " To confirm it as a payment between " <> cs (namesOf (fst <$> scoped)) <> ", name the one that paid, or the one that was paid, with --wallet and --portfolio"
       | otherwise = ""
 
 -- | The addresses of a map as a confirmation lists them: the one paid
 -- the most first, and those paid the same in the order of their text
-paidOf :: Network -> Map.Map Address Natural -> [PaidAddress]
-paidOf net paid =
+paidOf :: (HwNetwork n) => Map.Map (Address n) Natural -> [PaidAddress]
+paidOf paid =
   sortOn
     (\line -> (Down (paidAmount line), paidAddress line))
-    [PaidAddress text value | (address, value) <- Map.assocs paid, Just text <- [addrToText net address]]
+    [PaidAddress (addrToText address) value | (address, value) <- Map.assocs paid]
 
 -- | What the report of a side is called in a sentence
 documentOf :: PaymentSide -> String
@@ -342,14 +355,14 @@ paymentValued valuation payment = do
 
 -- | The block of the payment when the confirmation does not know its
 -- hash yet, with its network: what the command asks the server
-paymentBlocksUnnamed :: PaymentConfirmation -> [(Network, BlockHeight)]
+paymentBlocksUnnamed :: PaymentConfirmation -> [(AnyNetwork, BlockHeight)]
 paymentBlocksUnnamed payment =
   [(paymentNetwork payment, blockNamedHeight block) | let block = paymentBlock payment, blockNamedHash block == Nothing]
 
 -- | The confirmation with the hash given for its block, among those
 -- given for a network and a height. A block whose hash is already known
 -- keeps it, and one no hash is given for stays without.
-namingPaymentBlock :: [(Network, BlockHeight, BlockHash)] -> PaymentConfirmation -> PaymentConfirmation
+namingPaymentBlock :: [(AnyNetwork, BlockHeight, BlockHash)] -> PaymentConfirmation -> PaymentConfirmation
 namingPaymentBlock hashes payment = payment {paymentBlock = withBlockHash hashes (paymentNetwork payment) (paymentBlock payment)}
 
 {- The reference -}

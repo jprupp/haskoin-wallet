@@ -15,7 +15,7 @@ import Data.List (genericLength, intersperse, partition)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Haskoin
+import Haskoin hiding (network)
 import Haskoin.Wallet.Cli.PrettyPrinter.Base (cellsLine, columns, commaList, counted, fileHeadingDoc, flow, labelWord, leftCell, outsideText, plainCell, prose, proseIn, sentence, spaced, styled, tagMarks, text, withStyle, wordsOf)
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (accountRefLine, refText)
 import Haskoin.Wallet.Cli.PrettyPrinter.Portfolio (activeDoc, walletLine)

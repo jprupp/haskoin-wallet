@@ -1,5 +1,7 @@
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | A recipient as the user types it on the command line: an address, or an
 -- address and its amount after a colon, ADDRESS:AMOUNT. preparetx needs the
@@ -49,10 +51,11 @@ import Data.Maybe (isJust, listToMaybe, mapMaybe)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Haskoin (Address, Network (..), allNets, textToAddr)
+import Haskoin (Address, KnownNetwork, Network, SomeNetwork (..), addrToText, allNets, textToAddr)
 import Haskoin.Wallet.Amounts (AmountUnit, amountWithUnit, readAmount)
+import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.PayeeAddress (LegacyForm, PayeeUse (..), legacyForm, legacyRefusal, payeeAddressE)
-import Haskoin.Wallet.Util (addrToTextE, notAnAddress)
+import Haskoin.Wallet.Util (notAnAddress)
 import Numeric.Natural (Natural)
 
 -- | What a recipient gets
@@ -66,19 +69,19 @@ data Share
 -- | The recipients as typed, each read as 'readRecipient' reads it. Those
 -- in the legacy form on a Bitcoin Cash network are refused first, in one
 -- refusal (@refuseLegacyForms@).
-readRecipients :: Network -> AmountUnit -> [Text] -> Either String [(Address, Share)]
+readRecipients :: (HwNetwork n) => Network n -> AmountUnit -> [Text] -> Either String [(Address n, Share)]
 readRecipients net unit typed = refuseLegacyForms net typed >> mapM (readRecipient net unit) typed
 
 -- | The recipients of a payment as typed, each read as 'readPayment'
 -- reads it, after the same refusal of the legacy form
-readPayments :: Network -> AmountUnit -> [Text] -> Either String [(Address, Natural)]
+readPayments :: (HwNetwork n) => Network n -> AmountUnit -> [Text] -> Either String [(Address n, Natural)]
 readPayments net unit typed = refuseLegacyForms net typed >> mapM (readPayment net unit) typed
 
 -- | Refuse the recipients typed in the legacy form on a Bitcoin Cash
 -- network, all in one refusal that gives the CashAddr form of each
 -- ('legacyRefusal'). A payment to twenty legacy addresses is then
 -- converted from one answer, and not from twenty.
-refuseLegacyForms :: Network -> [Text] -> Either String ()
+refuseLegacyForms :: (HwNetwork n) => Network n -> [Text] -> Either String ()
 refuseLegacyForms net typed = maybe (Right ()) (Left . legacyRefusal PaidAddress net) (nonEmpty legacies)
   where
     legacies = nub (mapMaybe recipientLegacyForm typed)
@@ -97,7 +100,7 @@ refuseLegacyForms net typed = maybe (Right ()) (Left . legacyRefusal PaidAddress
 --
 -- The address is one of somebody else ('payeeAddressE'): its legacy form
 -- is refused on a Bitcoin Cash network.
-readRecipient :: Network -> AmountUnit -> Text -> Either String (Address, Share)
+readRecipient :: (HwNetwork n) => Network n -> AmountUnit -> Text -> Either String (Address n, Share)
 readRecipient net unit typed =
   case (payeeAddressE PaidAddress net typed, withAmount typed) of
     (Right addr, _) -> Right (addr, Remainder)
@@ -131,7 +134,7 @@ splitAtLastColon typed
 -- | A recipient of a payment as typed, ADDRESS:AMOUNT, which must have its
 -- amount. An address alone is refused with how to write it: it is also how
 -- the recipients of hw were typed before, the amount in a word of its own.
-readPayment :: Network -> AmountUnit -> Text -> Either String (Address, Natural)
+readPayment :: (HwNetwork n) => Network n -> AmountUnit -> Text -> Either String (Address n, Natural)
 readPayment net unit typed = do
   recipient <- readRecipient net unit typed
   case recipient of
@@ -142,9 +145,9 @@ readPayment net unit typed = do
 -- | Refuse a recipient as typed whose address reads on none of the
 -- networks: a typo, which preparesweep tells before it knows the network
 -- of the sweep, and so before it asks for one
-checkAddressReads :: [Network] -> Text -> Either String ()
+checkAddressReads :: [SomeNetwork] -> Text -> Either String ()
 checkAddressReads networks typed =
-  unless (any (\net -> isJust (recipientAddress net typed)) networks) $
+  unless (any (readsOn typed) networks) $
     Left (notAnAddress (maybe typed fst (withAmount typed)) "any network")
 
 -- | The first recipient typed that names a contact by its label, where a
@@ -166,7 +169,7 @@ recipientByLabel labels typed =
   listToMaybe
     [ word
     | recipient <- typed,
-      not (any (\net -> isJust (recipientAddress net recipient)) allNets),
+      not (any (readsOn recipient) allNets),
       -- A label alone, or a label before its amount
       word <- recipient : [beforeAmount | Just (beforeAmount, _) <- [splitAtLastColon recipient]],
       Text.toCaseFold word `Set.member` known
@@ -188,8 +191,16 @@ labelNotAddress label = Text.unpack label <> " is the label of a contact, and a 
 -- sweep is then known to be on Bitcoin Cash, and that refusal gives the
 -- CashAddr form. Read on Bitcoin alone, the same text would name no
 -- account, and the sweep would ask for a --network.
-recipientAddress :: Network -> Text -> Maybe Address
-recipientAddress net typed = textToAddr net typed <|> (textToAddr net . fst =<< splitAtLastColon typed)
+--
+-- It reads on any network of haskoin-core, not only on those of a
+-- portfolio: 'recipientByLabel' asks every one of them ('allNets').
+recipientAddress :: (KnownNetwork n) => Text -> Maybe (Address n)
+recipientAddress typed = textToAddr typed <|> (textToAddr . fst =<< splitAtLastColon typed)
+
+-- | Whether a recipient as typed has an address that reads on the network
+-- ('recipientAddress')
+readsOn :: Text -> SomeNetwork -> Bool
+readsOn typed (SomeNetwork (_ :: Network n)) = isJust (recipientAddress @n typed)
 
 {- An address paid in several outputs -}
 
@@ -198,23 +209,21 @@ recipientAddress net typed = textToAddr net typed <|> (textToAddr net . fst =<< 
 -- addresses are compared as read, so an address of Bitcoin Cash typed
 -- with its prefix and without it is one address. The refusal names the
 -- first address that comes a second time.
-checkPaidOnce :: Network -> Bool -> [(Address, a)] -> Either String ()
-checkPaidOnce net repeats recipients =
-  unless repeats . forM_ (firstRepeated (fst <$> recipients)) $ \addr -> do
-    typed <- addrToTextE net addr
-    Left ("The address " <> Text.unpack typed <> " is given more than once. " <> toRepeat <> " Otherwise, give it once.")
+checkPaidOnce :: (HwNetwork n) => Bool -> [(Address n, a)] -> Either String ()
+checkPaidOnce repeats recipients =
+  unless repeats . forM_ (firstRepeated (fst <$> recipients)) $ \addr ->
+    Left ("The address " <> Text.unpack (addrToText addr) <> " is given more than once. " <> toRepeat <> " Otherwise, give it once.")
 
 -- | Refuse change that goes to an address the payment pays, unless the
 -- user asked for an output each (--repeat-address, the flag): the
 -- address of --change-back, most often, when it is also a recipient. The
 -- change is given when the payment has some, so a payment without change
 -- is never refused here.
-checkChangeApart :: Network -> Bool -> [(Address, a)] -> Maybe Address -> Either String ()
-checkChangeApart net repeats recipients change =
+checkChangeApart :: (HwNetwork n) => Bool -> [(Address n, a)] -> Maybe (Address n) -> Either String ()
+checkChangeApart repeats recipients change =
   unless repeats . forM_ change $ \addr ->
-    when (addr `elem` (fst <$> recipients)) $ do
-      typed <- addrToTextE net addr
-      Left ("The change goes to the address " <> Text.unpack typed <> ", which the payment also pays. " <> toRepeat)
+    when (addr `elem` (fst <$> recipients)) $
+      Left ("The change goes to the address " <> Text.unpack (addrToText addr) <> ", which the payment also pays. " <> toRepeat)
 
 -- | How to ask for several outputs to one address, as both refusals end
 toRepeat :: String
@@ -244,7 +253,7 @@ notCoveredStart :: String
 notCoveredStart = "The coins, "
 
 -- | Refuse recipients that leave no one to receive what remains
-checkSharing :: [(Address, Share)] -> Either String ()
+checkSharing :: [(Address n, Share)] -> Either String ()
 checkSharing recipients =
   unless (Remainder `elem` (snd <$> recipients)) $
     Left "Give at least one address without an amount, to receive what remains once the fixed amounts and the fee are paid"
@@ -266,9 +275,9 @@ shareAmounts ::
   -- | The fee
   Natural ->
   -- | The dust limit of the output paying an address
-  (Address -> Natural) ->
-  [(Address, Share)] ->
-  Either String [(Address, Natural)]
+  (Address n -> Natural) ->
+  [(Address n, Share)] ->
+  Either String [(Address n, Natural)]
 shareAmounts unit total fee dustOf recipients = do
   checkSharing recipients
   forM_ [(addr, amount) | (addr, Fixed amount) <- recipients] $ \(addr, amount) ->

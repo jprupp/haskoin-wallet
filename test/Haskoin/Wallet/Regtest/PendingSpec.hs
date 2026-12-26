@@ -61,7 +61,7 @@ spec = aroundAll withRegtest $
             let home = receivedHome received
             nosig <- preparedPayment home
             _ <- replaceWithRival chains chain (receivedRivalHome received) (receivedRival received)
-            _ <- syncNow home
+            _ <- syncedOn chain home
             pendingOf home `shouldReturn` [(nosig, False, False, True)]
 
       it "is in conflict when it is signed and not sent" $
@@ -70,7 +70,7 @@ spec = aroundAll withRegtest $
             let home = receivedHome received
             txid <- signedPayment home
             _ <- replaceWithRival chains chain (receivedRivalHome received) (receivedRival received)
-            _ <- syncNow home
+            _ <- syncedOn chain home
             pendingOf home `shouldReturn` [(txid, True, False, True)]
 
       it "is in conflict when it was sent and no sync saw it" $
@@ -79,7 +79,7 @@ spec = aroundAll withRegtest $
             let home = receivedHome received
             txid <- sentPayment chains home
             _ <- replaceWithRival chains chain (receivedRivalHome received) (receivedRival received)
-            _ <- syncNow home
+            _ <- syncedOn chain home
             pendingOf home `shouldReturn` [(txid, True, True, True)]
 
       -- The store would refuse it: its coin is gone
@@ -99,7 +99,7 @@ spec = aroundAll withRegtest $
             let home = receivedHome received
             _ <- sentPayment chains home
             _ <- replaceWithRival chains chain (receivedRivalHome received) (receivedRival received)
-            _ <- syncNow home
+            _ <- syncedOn chain home
             txsOn home chain `shouldReturn` [(TxIncoming, 100000, Nothing)]
 
       it "is deleted with deletetx" $
@@ -108,7 +108,7 @@ spec = aroundAll withRegtest $
             let home = receivedHome received
             txid <- sentPayment chains home
             _ <- replaceWithRival chains chain (receivedRivalHome received) (receivedRival received)
-            _ <- syncNow home
+            _ <- syncedOn chain home
             _ <- answer home ["deletetx", txid, "--yes"] []
             pendingOf home `shouldReturn` []
 
@@ -118,9 +118,9 @@ spec = aroundAll withRegtest $
             let home = receivedHome received
             nosig <- preparedPayment home
             lowest <- replaceWithRival chains chain (receivedRivalHome received) (receivedRival received)
-            _ <- syncNow home
+            _ <- syncedOn chain home
             firstChainBack chains chain lowest
-            _ <- syncNow home
+            _ <- syncedOn chain home
             pendingOf home `shouldReturn` [(nosig, False, False, False)]
 
       it "is taken by the node once the chain that held its coin is back" $
@@ -129,9 +129,9 @@ spec = aroundAll withRegtest $
             let home = receivedHome received
             nosig <- preparedPayment home
             lowest <- replaceWithRival chains chain (receivedRivalHome received) (receivedRival received)
-            _ <- syncNow home
+            _ <- syncedOn chain home
             firstChainBack chains chain lowest
-            _ <- syncNow home
+            _ <- syncedOn chain home
             txid <- signedBy home testMnemonic nosig
             sent chains chain home txid
             mempoolOf chains chain `shouldReturn` [Text.pack txid]

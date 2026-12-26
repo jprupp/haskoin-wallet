@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -15,7 +16,6 @@ module Haskoin.Wallet.Workflow.TokenSpec (spec) where
 import Data.IORef (readIORef)
 import qualified Data.Text as Text
 import Haskoin
-import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.Sweep (UnsweptCoin (..), UnsweptReason (..))
@@ -40,7 +40,7 @@ syncedWithTokens home = do
 
 -- | The plain coin and the coin with tokens of a transaction of these
 -- tests: its outputs 0 and 1
-plainOf, tokensOf :: Tx -> OutPoint
+plainOf, tokensOf :: Tx n -> OutPoint
 plainOf tx = OutPoint (txHash tx) 0
 tokensOf tx = OutPoint (txHash tx) 1
 
@@ -157,7 +157,7 @@ sweepSpec =
         keys <- writeKeyFile home
         _ <- hw home (["sweep", "--key-file", keys] <> toWallet) ["y"]
         published <- inMempool <$> readIORef chain
-        (spendsAndPays <$> published) `shouldBe` [([plainOf keyTokenFunding], [(48080, Right bchExternalAddr)])]
+        (spendsAndPays <$> published) `shouldBe` [([plainOf keyTokenFunding], [(48080, Right (asBitcoin bchExternalAddr))])]
 
     it "names the coin it leaves below the transaction, and says what moves it" $
       withChain (confirmedChain keyTokenFunding) $ \home _ -> do
@@ -174,8 +174,8 @@ sweepSpec =
         withCashAddress home
         keys <- writeKeyFile home
         prepared <- answer home (["preparesweep", "--key-file", keys] <> toWallet) []
-        (\case ResponseSweep _ _ _ _ unswept _ -> unswept; _ -> []) prepared
-          `shouldBe` [UnsweptCoin (tokensOf keyTokenFunding) wikiAddr 30000 HoldsTokens]
+        unsweptOf bch prepared
+          `shouldBe` [UnsweptCoin (tokensOf keyTokenFunding) (keyHashOn wikiAddr) 30000 HoldsTokens]
 
     -- The key holds one coin, of 30000, which holds tokens
     it "is refused when the key holds no other coin, with what moves the coin" $

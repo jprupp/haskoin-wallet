@@ -11,11 +11,11 @@ module Haskoin.Wallet.Cli.Parser.Coin
   )
 where
 
-import Haskoin
 import Haskoin.Wallet.Cli.Command (Command (..))
 import Haskoin.Wallet.Cli.Completion (coinsToLock, coinsToUnlock, listedCoins)
 import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Options (addressTagFilterOption, afterOption, coinReader, listingOutputOption, listingTargetOption, networkOptionWith, pagingOptions)
+import Haskoin.Wallet.Network (AnyNetwork)
 import Haskoin.Wallet.ShortId (CoinRef (..))
 import Text.RawString.QQ (r)
 
@@ -219,6 +219,6 @@ coinArg offered =
 
 -- | The network of an address or a coin the user names, when the wallet
 -- has it on several networks
-heldNetworkOption :: String -> Args (Maybe Network)
+heldNetworkOption :: String -> Args (Maybe AnyNetwork)
 heldNetworkOption what =
   networkOptionWith ("Needed only when the wallet has the " <> what <> " on several networks. This can happen on the test networks, which share their keys. Without it, the one on the default network.")

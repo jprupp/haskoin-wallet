@@ -14,7 +14,6 @@ where
 import Control.Monad (forM)
 import Control.Monad.Except (ExceptT (..), runExceptT, throwError)
 import Control.Monad.Trans.Class (lift)
-import Haskoin
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Listing
 import Haskoin.Wallet.Cli.Response
@@ -27,6 +26,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
+import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.ShortId
 
 -- | The coins of a portfolio, or its locked ones, a section for each
@@ -49,14 +49,14 @@ coinsListing cfg portfolio target locked kept paging = do
   accounts <- listedAccounts cfg portfolio target.network target.kind
   let networks = byNetwork accounts
       shown = if locked then LockedCoins else AllCoins
-  sections <- forM networks $ \(net, onNet) -> do
+  sections <- forM networks $ \(AnyNetwork net, onNet) -> do
     state <- sectionSync portfolio net onNet
     return $ \startM ->
       Listing
         { listingStart = startM,
           listingRows = listedCoinsAfter (listedOrder paging) (portfolioPool portfolio net) (fst <$> onNet) shown kept,
           listingCursor = Right . snd,
-          listingAnswer = grouped state ResponseCoins (groupOf portfolio net onNet state) . map fst,
+          listingAnswer = grouped state ResponseCoins (On net . GroupOf . groupOf portfolio (AnyNetwork net) onNet state) . map fst,
           listingWhole = False,
           listingShownEmpty = state.sectionShownNotSynced
         }
@@ -73,14 +73,14 @@ coinsListing cfg portfolio target locked kept paging = do
 -- | Lock a coin at the user's request, and show it. A coin the wallet has
 -- on several networks is the one on the --network, or on the default
 -- network ('walletCoin').
-cmdLockCoin :: Config -> CoinRef -> Maybe Network -> IO Response
+cmdLockCoin :: Config -> CoinRef -> Maybe AnyNetwork -> IO Response
 cmdLockCoin cfg named netM =
   runDBResponse cfg $ do
     held <- walletCoin cfg netM =<< walletCoinOf cfg named
     coinAnswer held =<< lockCoin held
 
 -- | Unlock a coin the user locked, and show it
-cmdUnlockCoin :: Config -> CoinRef -> Maybe Network -> IO Response
+cmdUnlockCoin :: Config -> CoinRef -> Maybe AnyNetwork -> IO Response
 cmdUnlockCoin cfg named netM =
   runDBResponse cfg $ do
     held <- walletCoin cfg netM =<< walletCoinOf cfg named

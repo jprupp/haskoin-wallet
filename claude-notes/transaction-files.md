@@ -11,9 +11,13 @@ Reading, signing and sending a transaction file (`show FILE`, `signtx
 - A file `hw` wrote names its network, in a field of its own. A file of another
   wallet names none. `fileNetwork` in `Commands/TxFile.hs` puts the file and
   `--network` together, and refuses when they differ.
-- The network the signatures of a PSBT are finalized on (`signedOn` in
-  `psbtTxFile`): that of the file, else that of the pool its derivation
-  records name, else the network of the command.
+- The network the signatures of a PSBT are finalized on (the end of
+  `psbtFileOn`): that of the file, else that of the pool its derivation
+  records name, else the network of the command, if it reads the PSBT.
+- A file is read on the first network that reads its bytes (`txFileOfBytes`),
+  then copied to its own: `signDataOnNetwork`, `txFileOnNetwork`,
+  `psbtOnNetwork`. Each goes through the reader of haskoin-core and may refuse
+  (a witness on bch). A search over the pools skips such a network.
 
 ## The portfolio of a file
 

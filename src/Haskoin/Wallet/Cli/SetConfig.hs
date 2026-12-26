@@ -66,7 +66,7 @@ import Haskoin.Wallet.Cli.Question (Asking, askEntry, askOne, askOneIfSeveral, a
 import Haskoin.Wallet.Cli.Question.Settings
 import Haskoin.Wallet.Cli.Style (Style (..))
 import Haskoin.Wallet.Config
-import Haskoin.Wallet.Keys (portfolioNetworks)
+import Haskoin.Wallet.Network (portfolioNetworks)
 import Prettyprinter
 
 -- | Ask the user of this run of hw about every setting, and give the

@@ -19,12 +19,13 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.IO as TextIO
 import Haskoin
-import Haskoin.Wallet.Cli.Response (Group (..), Response (..))
+import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Database.Coin (CoinLock (..))
-import Haskoin.Wallet.Database.Portfolio (Place)
+import Haskoin.Wallet.Database.Portfolio (Place, placedAt)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Keys (PoolPath, legacyPath)
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.SignData (TxFile (..), TxSignData (..))
 import Haskoin.Wallet.WalletFile (FileRecord (..), ImportReport (..))
@@ -52,13 +53,13 @@ spec = do
 -- sections of the listing one after the other
 historyLabels :: Response -> Either String [(String, Text)]
 historyLabels (ResponseTxs groups) =
-  Right [(Text.unpack (txHashToHex (chainTxid status)), txInfoLabel info) | g <- groups, ListedTx info _ <- groupRows g, OnChain status <- [txInfoStatus info]]
+  Right [(Text.unpack (txHashToHex (chainTxid status)), txInfoLabel info) | ListedTx info _ <- listedRows groups, OnChain status <- [txInfoStatus info]]
 historyLabels other = Left (show other)
 
 -- | The answer of label for a transaction: each portfolio that holds it,
 -- by where it is, with the label of the transaction
 labelledOf :: Response -> Either String [(Place, Text)]
-labelledOf (ResponseLabelledTxs _ held _) = Right [(place, txInfoLabel info) | (place, info) <- held]
+labelledOf (ResponseLabelledTxs _ held _) = Right [(placedAt value, txInfoLabel (placedInfo value)) | value <- held]
 labelledOf other = Left (show other)
 
 -- | The path of the first receiving address of the bip44 account, /0/0,
@@ -898,7 +899,7 @@ exportImportSpec =
         (addedAccountsOf <$> hwJson home ["importwallet", home </> "labels.jsonl"] []) `shouldReturn` Right []
         (fingerprintsOf <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(mainPortfolioRef, "bc560f95")]
         -- Nothing to spend: the coin is locked again
-        (spendableOn btc <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(mainPortfolioRef, 0)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(mainPortfolioRef, 0)]
         (addressesOf <$> hwJson home ["addresses"] []) `shouldReturn` Right [(externalAddrsText !! 1, "From Bob"), (externalAddrsText !! 0, "Wages")]
         (fmap (lookup paidTxid) . historyLabels <$> hwJson home ["txs"] []) `shouldReturn` Right (Just "Salary")
         (coinsShown <$> hwJson home ["coins"] []) `shouldReturn` Right [(OutPoint (txHash payment) 0, 50000, 3, Just LockedByUser, False)]

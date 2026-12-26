@@ -44,8 +44,9 @@ a text it did not write. The rulings are in the memories `labels` and
 - A signed message file: `signedMessageBlocksIn` and `holdsOtherKeys`
   (`Keys/MessageSigning.hs`) tell `verifymsg` to warn. A marker form that no
   warning should follow goes in `messageForms`, `signatureForms` or `closingForms`.
-- A JSON key written twice: aeson keeps the first value without a word.
-  `writtenKeys` lists the keys of an object as the text writes them.
+- A JSON key written twice: bytewise keeps the first value without a
+  word, and gives no tokens. `writtenKeys` scans the text for the keys of the
+  outer object, as many times as each is written.
 
 ## A secret that an error quotes
 

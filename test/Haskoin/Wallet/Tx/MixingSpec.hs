@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | The groups of coins a transaction joins, by the tags of the addresses
@@ -26,7 +27,7 @@ coinAt index = OutPoint (fakeTxHash (fromIntegral index + 1)) 0
 
 -- | A transaction that spends the coins at the receiving addresses of the
 -- indexes given, each with its value and the tags of its address
-spending :: [(Int, Natural, [Tag])] -> TxInfo
+spending :: [(Int, Natural, [Tag])] -> TxInfo 'Btc
 spending coins =
   (txOnChain summary 9 (Store.BlockRef 800001 1) 1 False "")
     { txInfoTags = noTxTags {txAddressTags = Map.fromList [(externalAddr index, plainTag <$> tags) | (index, _, tags) <- coins, not (null tags)]}

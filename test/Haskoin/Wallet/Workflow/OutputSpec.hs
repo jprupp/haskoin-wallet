@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -21,11 +22,10 @@ module Haskoin.Wallet.Workflow.OutputSpec (spec) where
 
 import Codec.Archive.Zip (findEntryByPath, fromEntry, toArchive)
 import Control.Monad (forM_, replicateM_, void)
-import qualified Data.Aeson as Json
-import qualified Data.Aeson.Types as Json (parseEither)
 import Data.Bits ((.&.))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
+import qualified Data.Bytewise.Json as Json
 import Data.Char (isHexDigit)
 import Data.IORef (modifyIORef)
 import Data.List (elemIndex, findIndex, isInfixOf)
@@ -36,15 +36,16 @@ import Data.Time (UTCTime (..), addDays, addUTCTime, getCurrentTime, showGregori
 import Data.Word (Word64)
 import Database.Persist.Sql (rawExecute)
 import Haskoin
-import Haskoin.Wallet.Cli.Response (ActiveShown (..), Group (..), JournalSwitch (..), Response (..))
+import Haskoin.Wallet.Cli.Response (ActiveShown (..), Group (..), GroupOf (..), JournalSwitch (..), Response (..))
 import Haskoin.Wallet.Database (DBAddress (..))
 import Haskoin.Wallet.Database.Account (CoinTotals (..), NetworkView (..), PortfolioView (..))
 import Haskoin.Wallet.Database.Address (AddressFunds (..), CoinBalance (..), coinBalanceUnspendable)
 import Haskoin.Wallet.Database.Coin (JsonCoin (..))
-import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), PortfolioRef (..))
+import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), PortfolioRef (..), placedAt)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Keys (AccountKind (..))
+import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Workflow.TestUtils
@@ -149,9 +150,9 @@ spec = do
 rowsOf :: Response -> Either String Int
 rowsOf (ResponseAddresses groups) = Right (sum (length . groupRows <$> groups))
 rowsOf (ResponseBalances groups) = Right (sum (length . groupRows . fst <$> groups))
-rowsOf (ResponseTxs groups) = Right (sum (length . groupRows <$> groups))
+rowsOf (ResponseTxs groups) = Right (length (listedRows groups))
 rowsOf (ResponsePendingTxs _ held) = Right (length held)
-rowsOf (ResponseCoins groups) = Right (sum (length . groupRows <$> groups))
+rowsOf answered@(ResponseCoins _) = length <$> coinRowsOf (const ()) answered
 rowsOf other = Left (show other)
 
 -- | What names each row of a listing, as --after takes it: the address,
@@ -160,9 +161,9 @@ rowsOf other = Left (show other)
 keysOf :: Response -> Either String [String]
 keysOf (ResponseAddresses groups) = Right [Text.unpack (dBAddressAddress addr) | g <- groups, (addr, _, _) <- groupRows g]
 keysOf (ResponseBalances groups) = Right [Text.unpack (dBAddressAddress addr) | (g, _) <- groups, (addr, _, _) <- groupRows g]
-keysOf (ResponseTxs groups) = Right [Text.unpack (txHashToHex (chainTxid status)) | g <- groups, ListedTx info _ <- groupRows g, OnChain status <- [txInfoStatus info]]
-keysOf (ResponsePendingTxs _ held) = Right [Text.unpack (txHashToHex (pendingShownHash status)) | (_, info) <- held, Pending status <- [txInfoStatus info]]
-keysOf (ResponseCoins groups) = Right [Text.unpack (txHashToHex outpoint.hash) <> ":" <> show outpoint.index | g <- groups, coin <- groupRows g, let outpoint = jsonCoinOutpoint coin]
+keysOf (ResponseTxs groups) = Right [Text.unpack (txHashToHex (chainTxid status)) | ListedTx info _ <- listedRows groups, OnChain status <- [txInfoStatus info]]
+keysOf (ResponsePendingTxs _ held) = Right [Text.unpack (txHashToHex (pendingShownHash status)) | Pending status <- txInfoStatus . placedInfo <$> held]
+keysOf answered@(ResponseCoins _) = map (\outpoint -> Text.unpack (txHashToHex outpoint.hash) <> ":" <> show outpoint.index) <$> coinRowsOf jsonCoinOutpoint answered
 keysOf other = Left (show other)
 
 -- | The listings, each with one row in a synced home with a payment
@@ -173,7 +174,7 @@ listings = ["addresses", "txs", "coins", "pendingtxs", "balances"]
 
 -- | The time of each transaction an answer lists
 timesOf :: Response -> Either String [Maybe UTCTime]
-timesOf (ResponseTxs groups) = Right [chainTime (chainOf (listedTxInfo listed)) | g <- groups, listed <- groupRows g]
+timesOf (ResponseTxs groups) = Right [chainTime (chainOf (listedTxInfo listed)) | listed <- listedRows groups]
 timesOf other = Left (show other)
 
 listingSpec :: Spec
@@ -394,7 +395,7 @@ listingSpec = do
     -- The host serves btctest and btctest4 alone, and the coin is at the
     -- address on both
     it "refuses to start balances after an address two test networks share, and asks for the --network" $
-      withChainServing [btcTestnet3, btcTest4] [] (confirmedChain testnetCoinTx) $ \home _ -> do
+      withChainServing [AnyNetwork btcTestnet3, AnyNetwork btcTest4] [] (confirmedChain testnetCoinTx) $ \home _ -> do
         testnetCoinSynced home
         (errorOf <$> hwJson home ["balances", "--after", "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih"] [])
           `shouldReturn` Right "The address mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih is on btctest and btctest4: give the --network"
@@ -558,7 +559,7 @@ listingReverseSpec =
 -- from another wallet that keeps 70000 of change at an address of its own.
 -- The store gives its input 121000, so that its fee is 1000. The payer
 -- spends from otherAddr 0.
-paymentWithPayerChange :: Tx
+paymentWithPayerChange :: Tx 'Btc
 paymentWithPayerChange = fundingTx 9 [(externalAddr 0, 50000), (otherAddr 1, 70000)]
 
 -- | What hw shows of the payment of 20000 prepared in a synced home
@@ -922,19 +923,19 @@ threePendingOnTwoNetworks home = do
 
 -- | Where each pending transaction pendingtxs lists is
 pendingPlacesOf :: Response -> Either String [Place]
-pendingPlacesOf (ResponsePendingTxs _ held) = Right (fst <$> held)
+pendingPlacesOf (ResponsePendingTxs _ held) = Right (placedAt <$> held)
 pendingPlacesOf other = Left (show other)
 
 -- | The network of each pending transaction pendingtxs lists, with its
 -- nosigHash
 pendingNetworksOf :: Response -> Either String [(String, String)]
 pendingNetworksOf (ResponsePendingTxs _ held) =
-  Right [((placeNetwork place).name, Text.unpack (txHashToHex (pendingNosigHash status))) | (place, info) <- held, Pending status <- [txInfoStatus info]]
+  Right [((placeNetwork (placedAt value)).name, Text.unpack (txHashToHex (pendingNosigHash status))) | value <- held, Pending status <- [txInfoStatus (placedInfo value)]]
 pendingNetworksOf other = Left (show other)
 
 -- | When each pending transaction pendingtxs lists was created
 createdTimesOf :: Response -> Either String [Maybe UTCTime]
-createdTimesOf (ResponsePendingTxs _ held) = Right (created . snd <$> held)
+createdTimesOf (ResponsePendingTxs _ held) = Right (created . placedInfo <$> held)
   where
     created info = case txInfoStatus info of
       Pending status -> pendingCreated status
@@ -962,7 +963,7 @@ pendingListSpec =
       withChain (chainPaying externalAddr2) $ \home _ -> do
         paymentOfSecondWallet home
         switchTo home 0 0
-        (pendingPlacesOf <$> hwJson home ["pendingtxs"] []) `shouldReturn` Right [Place (PortfolioRef 1 0) btc]
+        (pendingPlacesOf <$> hwJson home ["pendingtxs"] []) `shouldReturn` Right [Place (PortfolioRef 1 0) (AnyNetwork btc)]
 
     -- The payment on bch was prepared between the two on btc. btc comes
     -- before bch among the networks of a portfolio.
@@ -1258,7 +1259,7 @@ addressesHoldSpec =
 
 -- | Whether the portfolios of a listing ever synced on the network: one
 -- answer for each portfolio that has the network
-syncedOn :: Network -> Response -> Either String [Bool]
+syncedOn :: AnyNetwork -> Response -> Either String [Bool]
 syncedOn net (ResponsePortfolios views) = Right [networkViewSynced figures | view <- views, figures <- viewNetworks view, networkViewNetwork figures == net]
 syncedOn _ other = Left (show other)
 
@@ -1267,8 +1268,8 @@ syncedOn _ other = Left (show other)
 listedNotSyncedOf :: Response -> Either String [(String, Int)]
 listedNotSyncedOf = \case
   ResponseBalances groups -> Right (concatMap (notSynced . fst) groups)
-  ResponseCoins groups -> Right (concatMap notSynced groups)
-  ResponseTxs groups -> Right (concatMap notSynced groups)
+  ResponseCoins groups -> Right (concat [notSynced g | On _ (GroupOf g) <- groups])
+  ResponseTxs groups -> Right (concat [notSynced g | On _ (GroupOf g) <- groups])
   other -> Left (show other)
   where
     notSynced :: Group row -> [(String, Int)]
@@ -1305,7 +1306,7 @@ notSyncedPortfolioSpec = do
     it "is not synced for a script too, with --json" $
       withChain paidChain $ \home _ -> do
         neverSynced home
-        (syncedOn btc <$> hwJson home ["portfolios"] []) `shouldReturn` Right [False]
+        (syncedOn (AnyNetwork btc) <$> hwJson home ["portfolios"] []) `shouldReturn` Right [False]
 
     it "shows what the portfolio holds there once it synced" $
       withChain paidChain $ \home _ -> do
@@ -1313,12 +1314,12 @@ notSyncedPortfolioSpec = do
         _ <- answer home ["sync"] []
         (drop 3 . Text.lines . runOut <$> hw home ["portfolios"] [])
           `shouldReturn` ["      btc  total 0.00050000 btc, spendable 0.00050000 btc, 1 coin, 1 address"]
-        (syncedOn btc <$> hwJson home ["portfolios"] []) `shouldReturn` Right [True]
+        (syncedOn (AnyNetwork btc) <$> hwJson home ["portfolios"] []) `shouldReturn` Right [True]
 
     -- The store serves btc alone, as a public server serves some of the
     -- networks: the address on bch was never asked about
     it "stays not synced while the store does not serve it, beside a network that synced" $
-      withChainServing [btc] [] paidChain $ \home _ -> do
+      withChainServing [AnyNetwork btc] [] paidChain $ \home _ -> do
         synced home
         _ <- answer home ["receive", "--network", "bch"] []
         (drop 3 . Text.lines . runOut <$> hw home ["portfolios"] [])
@@ -1361,7 +1362,7 @@ notSyncedPortfolioSpec = do
     -- The store serves btc alone: the address on bch was never asked
     -- about. Each section starts with the line of its network.
     it "are not synced on the network the store does not serve, under the balances of a network that synced" $
-      withChainServing [btc] [] paidChain $ \home _ -> do
+      withChainServing [AnyNetwork btc] [] paidChain $ \home _ -> do
         synced home
         _ <- answer home ["receive", "--network", "bch"] []
         (titlesOf . runOut <$> hw home ["balances"] [])
@@ -1420,7 +1421,7 @@ notSyncedPortfolioSpec = do
     -- The store serves btc alone: the address on bch was never asked
     -- about. Each section starts with the line of its network.
     it "are not synced on the network the store does not serve, under the coins and the transactions of a network that synced" $
-      withChainServing [btc] [] paidChain $ \home _ -> do
+      withChainServing [AnyNetwork btc] [] paidChain $ \home _ -> do
         synced home
         _ <- answer home ["receive", "--network", "bch"] []
         (titlesOf . runOut <$> hw home ["coins"] []) `shouldReturn` ["portfolio0  btc", "portfolio0  bch  not synced"]

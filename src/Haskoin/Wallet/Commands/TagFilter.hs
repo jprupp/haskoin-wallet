@@ -23,7 +23,6 @@ import Control.Monad.Trans.Class (lift)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isNothing)
 import qualified Data.Set as Set
-import Haskoin
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Listing
 import Haskoin.Wallet.Commands.Scope (listedPools)
@@ -35,6 +34,7 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Export.AddressSelection (AddressSelection (..))
 import Haskoin.Wallet.Export.TxSelection (TxSelection (..))
+import Haskoin.Wallet.Network (On (..))
 import Haskoin.Wallet.Tags (Tag)
 
 -- | The tags a listing command keeps the rows of, as the first line of
@@ -109,9 +109,9 @@ txSelection cfg portfolios kept = do
   forM named $ \tags -> do
     found <- forM portfolios $ \portfolio -> do
       pools <- listedPools cfg portfolio Nothing
-      forM pools $ \pool -> do
+      forM pools $ \(On net pool) -> do
         txids <- txidsKept pool kept
-        return [(portfolioRef portfolio, pool.poolNetwork.name, txid) | txid <- txids]
+        return [(portfolioRef portfolio, net.name, txid) | txid <- txids]
     return (TxSelection (keptTagsText tags) (Set.fromList (concat (concat found))))
 
 -- | The addresses a filter of tags keeps in the portfolios given, on the
@@ -129,8 +129,8 @@ addressSelection cfg portfolios kept = do
   forM named $ \tags -> do
     found <- forM portfolios $ \portfolio -> do
       pools <- listedPools cfg portfolio Nothing
-      forM pools $ \pool -> do
+      forM pools $ \(On net pool) -> do
         accounts <- lift (poolAccounts pool)
         tagged <- lift (concat <$> mapM (accountAddressTags . fst) accounts)
-        return [((portfolioRef portfolio, pool.poolNetwork.name, address), itsTags) | ((_, _, address), itsTags) <- tagged]
+        return [((portfolioRef portfolio, net.name, address), itsTags) | ((_, _, address), itsTags) <- tagged]
     return (AddressSelection (keptTagsText tags) kept (Map.fromList (concat (concat found))))

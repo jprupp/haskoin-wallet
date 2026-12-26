@@ -30,10 +30,10 @@
 module Haskoin.Wallet.Workflow.PortfolioSpec (spec) where
 
 import Control.Monad (forM_, replicateM_)
-import qualified Data.Aeson as Json
-import qualified Data.Aeson.KeyMap as KeyMap
 import Data.Bits ((.&.))
 import qualified Data.ByteString as BS
+import qualified Data.Bytewise.Json as Json
+import qualified Data.Bytewise.Json.KeyMap as KeyMap
 import Data.IORef (modifyIORef, writeIORef)
 import Data.List (isSuffixOf, nub, sort, (\\))
 import qualified Data.Map.Strict as Map
@@ -49,6 +49,7 @@ import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Portfolio
 import Haskoin.Wallet.Database.TxInfo (TxInfo (..), TxSummary (..))
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Keys (AccountKind (..), MnemonicPass (..))
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Tx.SignData (TxFile (..), TxSignData (..))
@@ -885,7 +886,7 @@ sharesSeedSpec =
       withChain (chainPaying sharesTestnetAddr) $ \home _ -> do
         found <- hwJson home ["recover"] sharesOnce
         recoveredOf found `shouldBe` Right (Just 0, [0])
-        (lookup (Place (PortfolioRef 0 0) btcTestnet3) <$> syncedOf found) `shouldBe` Right (Just 50000)
+        (lookup (Place (PortfolioRef 0 0) (AnyNetwork btcTestnet3)) <$> syncedOf found) `shouldBe` Right (Just 50000)
 
 {- The active portfolio -}
 
@@ -1270,7 +1271,7 @@ optionsSpec =
 -- of the bip44 account of portfolio0 on btc, m/44'/0'/0'/0/0, and 20000
 -- to the one on bch, m/44'/145'/0'/0/0
 bothNetworksChain :: Chain
-bothNetworksChain = Chain 800002 [(fundingTx 1 [(externalAddr 0, 50000), (bchExternalAddr, 20000)], Just 800000)]
+bothNetworksChain = Chain 800002 [(fundingTx 1 [(externalAddr 0, 50000), (asBitcoin bchExternalAddr, 20000)], Just 800000)]
 
 portfoliosSpec :: Spec
 portfoliosSpec =
@@ -1278,7 +1279,7 @@ portfoliosSpec =
     it "are listed with what each can spend on each network" $
       withHome $ \home -> do
         newTestPortfolio home
-        (spendableOn btc <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(PortfolioRef 0 0, 0)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(PortfolioRef 0 0, 0)]
 
     it "are listed portfolio by portfolio, the portfolios of wallet0 first" $
       withHome $ \home -> do
@@ -1351,7 +1352,7 @@ portfoliosSpec =
     it "add up on btc what the bip44 and the bip84 account can spend" $
       withChain (confirmedChain bothTypesTx) $ \home _ -> do
         syncedBothTypes home
-        (spendableOn btc <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(PortfolioRef 0 0, 80000)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(PortfolioRef 0 0, 80000)]
 
     it "count on btc the coins and the addresses of both accounts together, on one line" $
       withChain (confirmedChain bothTypesTx) $ \home _ -> do
@@ -1417,7 +1418,7 @@ portfoliosSpec =
         twoUnconfirmed home chain
         _ <- hw home ["sync"] []
         shown <- hwJson home ["portfolios"] []
-        ((\views -> [(networkViewTotal net, networkViewSpendable net) | view <- views, net <- viewNetworks view, networkViewNetwork net == btc]) <$> portfolioViewsOf shown)
+        ((\views -> [(networkViewTotal net, networkViewSpendable net) | view <- views, net <- viewNetworks view, networkViewNetwork net == AnyNetwork btc]) <$> portfolioViewsOf shown)
           `shouldBe` Right [(47740, 27740)]
 
     it "keep the figures of each network apart" $
@@ -1427,8 +1428,8 @@ portfoliosSpec =
         _ <- answer home ["receive", "--network", "bch"] []
         _ <- answer home ["sync"] []
         listed <- hwJson home ["portfolios"] []
-        spendableOn btc listed `shouldBe` Right [(PortfolioRef 0 0, 50000)]
-        spendableOn bch listed `shouldBe` Right [(PortfolioRef 0 0, 20000)]
+        spendableOn (AnyNetwork btc) listed `shouldBe` Right [(PortfolioRef 0 0, 50000)]
+        spendableOn (AnyNetwork bch) listed `shouldBe` Right [(PortfolioRef 0 0, 20000)]
 
     -- Nothing has paid the portfolio, and it has handed out no address:
     -- the networks it has accounts on are not worth a line each. It is the
@@ -2599,7 +2600,7 @@ deletePortfolioSpec =
         _ <- answer home ["sync"] []
         (errorOf <$> hwJson home ["deleteportfolio", "1"] [])
           `shouldReturn` Right "portfolio1 of wallet0 has had activity or gave out an address, so it is kept: a payment to it would go unseen, and recover would find it again. deletewallet deletes a whole wallet"
-        (spendableOn btc <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(PortfolioRef 0 0, 0), (PortfolioRef 0 1, 50000)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(PortfolioRef 0 0, 0), (PortfolioRef 0 1, 50000)]
 
     it "writes nothing to the configuration file" $
       withHome $ \home -> do
@@ -3850,7 +3851,7 @@ segwitSpec =
       withChain (chainPaying (segwitExternalAddr 0)) $ \home _ -> do
         newTestPortfolio home
         _ <- answer home ["receive", "--type", "bip84"] []
-        (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(PortfolioRef 0 0, 50000)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["sync"] []) `shouldReturn` Right [(PortfolioRef 0 0, 50000)]
         prepared <- txOf =<< answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] []
         let summary = txInfoSummary prepared
         (summaryFee summary, feeRateText summary, summarySize summary) `shouldBe` (1440, "10", 144)
@@ -3865,7 +3866,7 @@ segwitSpec =
         txid <- txidOf signed
         sent <- txOf =<< answer home ["broadcast", nosig, "--yes"] []
         txidOf sent `shouldReturn` txid
-        (spendableOn btc <$> hwJson home ["sync"] []) `shouldReturn` Right [(PortfolioRef 0 0, 28560)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["sync"] []) `shouldReturn` Right [(PortfolioRef 0 0, 28560)]
 
     -- The signature was checked apart from hw with the pure-Python verifier
     -- of the message-signing vectors: it recovers the key of the address,
@@ -4047,7 +4048,7 @@ addressSpec =
 -- goes over them: portfolio by portfolio, each network in the order of
 -- the networks of a portfolio
 twoPortfoliosPlaces :: [Place]
-twoPortfoliosPlaces = [Place (PortfolioRef 0 index) net | index <- [0, 1], net <- [btc, bch, btcTestnet3, btcTest4, btcRegTest, bchTest3, bchTest4, bchRegTest]]
+twoPortfoliosPlaces = [Place (PortfolioRef 0 index) net | index <- [0, 1], net <- [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTestnet3, AnyNetwork btcTest4, AnyNetwork btcRegTest, AnyNetwork bchTest3, AnyNetwork bchTest4, AnyNetwork bchRegTest]]
 
 syncSpec :: Spec
 syncSpec =
@@ -4085,7 +4086,7 @@ syncSpec =
     -- The store answers every question about Bitcoin Cash with the error
     -- page of a proxy, as when the store behind the proxy is down
     it "leaves out a network whose store is down, with the failure of its store, and syncs the others" $
-      withChainDownOn [bch] paidChain $ \home _ -> do
+      withChainDownOn [AnyNetwork bch] paidChain $ \home _ -> do
         newTestPortfolio home
         answered <- hwJson home ["sync"] []
         (lookup mainPlace <$> syncedOf answered) `shouldBe` Right (Just 50000)
@@ -4095,7 +4096,7 @@ syncSpec =
 
     -- A script tells from the exit code that the sync is not whole
     it "exits with 1 when the store of a network is down, which it names last on a line not synced" $
-      withChainDownOn [bch] paidChain $ \home _ -> do
+      withChainDownOn [AnyNetwork bch] paidChain $ \home _ -> do
         newTestPortfolio home
         run <- hw home ["sync"] []
         runExit run `shouldBe` ExitFailure 1
@@ -4117,7 +4118,7 @@ syncSpec =
     -- The public server has btc, bch, btctest4 and bchtest4 only, and the
     -- user gave no server to the four other networks
     it "names the networks without a server, which is no failure" $
-      withChainServing [btc, bch, btcTest4, bchTest4] [] paidChain $ \home _ -> do
+      withChainServing [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTest4, AnyNetwork bchTest4] [] paidChain $ \home _ -> do
         newTestPortfolio home
         answered <- hwJson home ["sync"] []
         notServedOf answered `shouldBe` Right ["btctest", "btcreg", "bchtest3", "bchreg"]
@@ -4125,7 +4126,7 @@ syncSpec =
         (lookup mainPlace <$> syncedOf answered) `shouldBe` Right (Just 50000)
 
     it "exits with 0 when some networks have no server, and names them in one line with the command that sets one" $
-      withChainServing [btc, bch, btcTest4, bchTest4] [] paidChain $ \home _ -> do
+      withChainServing [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTest4, AnyNetwork bchTest4] [] paidChain $ \home _ -> do
         newTestPortfolio home
         run <- hw home ["sync"] []
         runExit run `shouldBe` ExitSuccess
@@ -4138,7 +4139,7 @@ syncSpec =
           `shouldReturn` Right "None of the networks btc, bch, btctest, btctest4, btcreg, bchtest3, bchtest4 and bchreg has a server to ask about its chain. To set one, give the address of a haskoin-store of the network:\n  hw setconfig --host NETWORK=URL"
 
     it "refuses to sync one network that has no server, with the command that sets one" $
-      withChainServing [btc] [] paidChain $ \home _ -> do
+      withChainServing [AnyNetwork btc] [] paidChain $ \home _ -> do
         newTestPortfolio home
         (errorOf <$> hwJson home ["sync", "--network", "btcreg"] [])
           `shouldReturn` Right "The network btcreg has no server to ask about its chain. To set one, give the address of a haskoin-store of btcreg:\n  hw setconfig --host btcreg=URL"
@@ -4147,7 +4148,7 @@ syncSpec =
     -- server has no store of btcreg: it answers 404, as an address that
     -- was mistyped does
     it "leaves out a network whose address has no store behind it, and says which key to check" $
-      withChainMissing [btcRegTest] paidChain $ \home _ -> do
+      withChainMissing [AnyNetwork btcRegTest] paidChain $ \home _ -> do
         newTestPortfolio home
         run <- hw home ["sync"] []
         runExit run `shouldBe` ExitFailure 1
@@ -4157,7 +4158,7 @@ syncSpec =
         run `shouldSatisfy` printed "\n  hw setconfig --host btcreg=offline\n"
 
     it "still syncs the other networks when the address of one has no store behind it" $
-      withChainMissing [btcRegTest] paidChain $ \home _ -> do
+      withChainMissing [AnyNetwork btcRegTest] paidChain $ \home _ -> do
         newTestPortfolio home
         answered <- hwJson home ["sync"] []
         (map fst <$> notSyncedOf answered) `shouldBe` Right ["btcreg"]
@@ -4165,7 +4166,7 @@ syncSpec =
 
     -- btc and bch are shown, so btcreg is hidden
     it "says nothing of a hidden network whose address has no store behind it, and exits with 0" $
-      withChainMissing [btcRegTest] paidChain $ \home _ -> do
+      withChainMissing [AnyNetwork btcRegTest] paidChain $ \home _ -> do
         newTestPortfolio home
         setShownNetworks home ["btc", "bch"]
         run <- hw home ["sync"] []
@@ -4189,15 +4190,15 @@ syncSpec =
     -- The store of bch answers its health check, then fails every question
     -- of the sync
     it "leaves out a network whose store fails after its health check, and syncs the others" $
-      withChainFailingOn [bch] paidChain $ \home _ -> do
+      withChainFailingOn [AnyNetwork bch] paidChain $ \home _ -> do
         newTestPortfolio home
         answered <- hwJson home ["sync"] []
         (lookup mainPlace <$> syncedOf answered) `shouldBe` Right (Just 50000)
-        (map fst <$> syncedOf answered) `shouldSatisfy` either (const False) (notElem (Place mainPortfolioRef bch))
+        (map fst <$> syncedOf answered) `shouldSatisfy` either (const False) (notElem (Place mainPortfolioRef (AnyNetwork bch)))
         (map fst <$> notSyncedOf answered) `shouldBe` Right ["bch"]
 
     it "exits with 1 when the store of a network fails after its health check, which it names on a line not synced" $
-      withChainFailingOn [bch] paidChain $ \home _ -> do
+      withChainFailingOn [AnyNetwork bch] paidChain $ \home _ -> do
         newTestPortfolio home
         run <- hw home ["sync"] []
         runExit run `shouldBe` ExitFailure 1
@@ -4221,7 +4222,7 @@ syncSpec =
             )
         -- The command to copy is on a line of its own
         run `shouldSatisfy` printed "\n  hw sync --network btc --new-chain\n"
-        (spendableOn btc <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(PortfolioRef 0 0, 50000)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(PortfolioRef 0 0, 50000)]
 
     -- From 500,000,000 on, the lock time of a payment, which hw takes
     -- from the height of the best block, is a time and not a height
@@ -4261,7 +4262,7 @@ syncSpec =
         writeIORef chain (Chain 799901 [])
         answered <- hwJson home ["sync", "--network", "btc", "--new-chain"] []
         notSyncedOf answered `shouldBe` Right []
-        (spendableOn btc <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(PortfolioRef 0 0, 0)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(PortfolioRef 0 0, 0)]
         (fmap (map fst) . notSyncedOf <$> hwJson home ["sync", "--network", "btc"] []) `shouldReturn` Right []
 
     it "refuses --new-chain without --network, since a new chain is taken on one network at a time" $
@@ -4284,7 +4285,7 @@ syncSpec =
         synced home
         _ <- answer home ["label", txidArg payment, "salary"] []
         _ <- answer home ["lockcoin", coinArg payment 0] []
-        (spendableOn btc <$> hwJson home ["sync", "--full"] []) `shouldReturn` Right [(PortfolioRef 0 0, 0)]
+        (spendableOn (AnyNetwork btc) <$> hwJson home ["sync", "--full"] []) `shouldReturn` Right [(PortfolioRef 0 0, 0)]
         (coinLabelsShown <$> hwJson home ["coins"] []) `shouldReturn` Right [(OutPoint (txHash payment) 0, "salary")]
 
     -- The payment is in the mempool, then leaves it: the store no longer
@@ -4361,7 +4362,7 @@ recoverSpec =
       withChain (chainPaying bchExternalAddr) $ \home _ -> do
         found <- hwJson home ["recover"] seedOnce
         recoveredOf found `shouldBe` Right (Just 0, [0])
-        (lookup (Place mainPortfolioRef bch) <$> syncedOf found) `shouldBe` Right (Just 50000)
+        (lookup (Place mainPortfolioRef (AnyNetwork bch)) <$> syncedOf found) `shouldBe` Right (Just 50000)
 
     it "are found when paid at their bip84 account alone" $
       withChain (chainPaying (segwitExternalAddr 0)) $ \home _ -> do
@@ -4427,20 +4428,20 @@ recoverSpec =
 
     -- The server answers for every network but Bitcoin Cash
     it "are found on the networks whose store is up when the store of one is down" $
-      withChainDownOn [bch] bothNetworksChain $ \home _ -> do
+      withChainDownOn [AnyNetwork bch] bothNetworksChain $ \home _ -> do
         found <- hwJson home ["recover"] seedOnce
         recoveredOf found `shouldBe` Right (Just 0, [0])
         (lookup mainPlace <$> syncedOf found) `shouldBe` Right (Just 50000)
 
     it "name last the network whose store is down, which was left out" $
-      withChainDownOn [bch] bothNetworksChain $ \home _ -> do
+      withChainDownOn [AnyNetwork bch] bothNetworksChain $ \home _ -> do
         run <- hw home ["recover"] seedOnce
         runOut run `shouldSatisfy` Text.isInfixOf "\n\nbch  left out: The store at http://127.0.0.1:"
         -- The line wraps at 80 columns, where the port of the store puts the break
         unwrapped (runOut run) `shouldSatisfy` Text.isSuffixOf "/ answered with an error hw could not read: HTTP 502. The server behind this address is down or too busy: try again later."
 
     it "name in JSON the network whose store is down, with the failure of its store" $
-      withChainDownOn [bch] bothNetworksChain $ \home _ -> do
+      withChainDownOn [AnyNetwork bch] bothNetworksChain $ \home _ -> do
         found <- hwJson home ["recover"] seedOnce
         (map fst <$> leftOutOf found) `shouldBe` Right ["bch"]
         (map snd <$> leftOutOf found)
@@ -4449,33 +4450,33 @@ recoverSpec =
     -- A script tells from the exit code that the search is not whole, as it
     -- does after a sync that left a network out
     it "end with an error when a network was left out" $
-      withChainDownOn [bch] bothNetworksChain $ \home _ -> do
+      withChainDownOn [AnyNetwork bch] bothNetworksChain $ \home _ -> do
         run <- hw home ["recover"] seedOnce
         runExit run `shouldBe` ExitFailure 1
 
     -- The public server serves btc, bch, btctest4 and bchtest4 only
     it "name the networks the host does not serve, which is no error" $
-      withChainServing [btc, bch, btcTest4, bchTest4] [] paidChain $ \home _ -> do
+      withChainServing [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTest4, AnyNetwork bchTest4] [] paidChain $ \home _ -> do
         found <- hwJson home ["recover"] seedOnce
         notServedOf found `shouldBe` Right ["btctest", "btcreg", "bchtest3", "bchreg"]
         leftOutOf found `shouldBe` Right []
         recoveredOf found `shouldBe` Right (Just 0, [0])
 
     it "end with success when the host does not serve every network" $
-      withChainServing [btc, bch, btcTest4, bchTest4] [] paidChain $ \home _ -> do
+      withChainServing [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTest4, AnyNetwork bchTest4] [] paidChain $ \home _ -> do
         run <- hw home ["recover"] seedOnce
         runExit run `shouldBe` ExitSuccess
         run `shouldSatisfy` printed "No server set for: btctest, btcreg, bchtest3, bchreg. To set one:\n  hw setconfig --host NETWORK=URL\n"
 
     -- The store of bch answers its health check, then fails every question
     it "name a network whose store fails after its health check on a line left out, and end with an error" $
-      withChainFailingOn [bch] paidChain $ \home _ -> do
+      withChainFailingOn [AnyNetwork bch] paidChain $ \home _ -> do
         run <- hw home ["recover"] seedOnce
         runExit run `shouldBe` ExitFailure 1
         run `shouldSatisfy` printed "\nbch  left out: The store at http://127.0.0.1:"
 
     it "are found on the other networks when the store of one fails after its health check" $
-      withChainFailingOn [bch] paidChain $ \home _ -> do
+      withChainFailingOn [AnyNetwork bch] paidChain $ \home _ -> do
         found <- hwJson home ["recover"] seedOnce
         recoveredOf found `shouldBe` Right (Just 0, [0])
         (lookup mainPlace <$> syncedOf found) `shouldBe` Right (Just 50000)
@@ -4518,7 +4519,7 @@ recoverSpec =
         found <- hwJson home ["recover"] seedOnce
         recoveredOf found `shouldBe` Right (Just 0, [0])
         asked <- askedOfBch
-        filter (`elem` asked) (externalAddrs <> internalAddrs) `shouldBe` []
+        filter (`elem` asked) (keyHashOn <$> externalAddrs <> internalAddrs) `shouldBe` []
 
     it "say that they did not search the bip44 accounts of Bitcoin on bch then, and the command that does" $
       withChainOnTwoServers id paidChain $ \home _ -> do
@@ -4538,7 +4539,7 @@ recoverSpec =
         unspendableOf found `shouldBe` Right [("bch", "bip44", "/44'/0'/0'", 1, 50000)]
         bitcoinAccountsNotSearchedOf found `shouldBe` Right False
         asked <- askedOfBch
-        externalAddr 0 `elem` asked `shouldBe` True
+        keyHashOn (externalAddr 0) `elem` asked `shouldBe` True
 
     it "say nothing of the bip44 accounts of Bitcoin with --bitcoin-accounts" $
       withChainOnTwoServers id paidChain $ \home _ -> do
@@ -4555,13 +4556,13 @@ recoverSpec =
         runOut run `shouldNotSatisfy` Text.isInfixOf "were not searched"
 
     it "say nothing of the bip44 accounts of Bitcoin when bch has no server, and was not searched" $
-      withChainServing [btc] [] paidChain $ \home _ -> do
+      withChainServing [AnyNetwork btc] [] paidChain $ \home _ -> do
         found <- hwJson home ["recover"] seedOnce
         bitcoinAccountsNotSearchedOf found `shouldBe` Right False
 
     -- The server of bch answers its health check, then fails every question
     it "say nothing of the bip44 accounts of Bitcoin when the server of bch failed during the search" $
-      withChainOnTwoServers (failingAfterHealth [bch]) paidChain $ \home _ -> do
+      withChainOnTwoServers (failingAfterHealth [AnyNetwork bch]) paidChain $ \home _ -> do
         found <- hwJson home ["recover"] seedOnce
         (map fst <$> leftOutOf found) `shouldBe` Right ["bch"]
         bitcoinAccountsNotSearchedOf found `shouldBe` Right False
@@ -4573,7 +4574,7 @@ recoverSpec =
     -- would ask about the same coins again.
     it "are asked about once the store reports 20 of them paid, and none is created when the answer is no" $ do
       chain <- paidPortfoliosChain 21
-      withChainServing [btc] [] chain $ \home _ -> do
+      withChainServing [AnyNetwork btc] [] chain $ \home _ -> do
         run <- hw home ["recover"] (seedOnce <> ["n"])
         run `shouldSatisfy` printed "The store reports payments to 20 portfolios of the seed, as far as portfolio19. A store that lies can report this without end. If the report is right for this wallet, answer yes. A no stops here, and nothing of what was found is kept. Keep looking? [y/N] "
         run `shouldSatisfy` printed "The store reports payments to 20 portfolios of the seed, as far as portfolio19. The search stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time."
@@ -4582,7 +4583,7 @@ recoverSpec =
 
     it "are all created when the answer is yes, those found before the question and the one after" $ do
       chain <- paidPortfoliosChain 21
-      withChainServing [btc] [] chain $ \home _ ->
+      withChainServing [AnyNetwork btc] [] chain $ \home _ ->
         (recoveredOf <$> hwJson home ["recover"] (seedOnce <> ["y"])) `shouldReturn` Right (Just 0, [0 .. 20])
 
     -- The store of the test home refuses every connection, as on an offline

@@ -38,6 +38,7 @@ import Haskoin.Wallet.Database.File (DatabaseShown (..))
 import Haskoin.Wallet.Database.Migration.TestUtils (version6Database, walletsAsView)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Keys (AccountKind (..))
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.TestUtils
 import Numeric.Natural (Natural)
 import System.Directory (createDirectory, doesDirectoryExist, listDirectory)
@@ -216,7 +217,7 @@ workingSpec =
         _ <- hwAnswer wallet ["switch", "--portfolio", "1"]
         given <- hwAnswer wallet ["receive"]
         case given of
-          ResponseAddress ref addr _ _ _ _ _ -> (ref, dBAddressAddress addr) `shouldBe` (AccountRef (Place (PortfolioRef 0 1) btc) Bip44, "17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo")
+          ResponseAddress ref addr _ _ _ _ _ -> (ref, dBAddressAddress addr) `shouldBe` (AccountRef (Place (PortfolioRef 0 1) (AnyNetwork btc)) Bip44, "17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo")
           other -> expectationFailure ("Not an address: " <> show other)
 
     it "describe the active portfolio with label, given the description after the word portfolio" $

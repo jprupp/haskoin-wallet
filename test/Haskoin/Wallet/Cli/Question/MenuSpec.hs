@@ -10,9 +10,10 @@
 module Haskoin.Wallet.Cli.Question.MenuSpec (spec) where
 
 import Data.Text (Text)
-import Haskoin (Network (..), bch, btc, btcTest4)
+import Haskoin (bch, btc, btcTest4)
 import Haskoin.Wallet.Cli.Question.Menu
 import Haskoin.Wallet.Cli.Style (renderPlain)
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Test.Hspec
 
 spec :: Spec
@@ -78,11 +79,11 @@ keysSpec =
 
 -- | Three networks to check, the first two checked, as the first
 -- question has them
-threeNetworks :: [Row Network]
+threeNetworks :: [Row AnyNetwork]
 threeNetworks =
-  [ Row btc "btc" "Bitcoin" True,
-    Row bch "bch" "Bitcoin Cash" True,
-    Row btcTest4 "btctest4" "Bitcoin, test network 4" False
+  [ Row (AnyNetwork btc) "btc" "Bitcoin" True,
+    Row (AnyNetwork bch) "bch" "Bitcoin Cash" True,
+    Row (AnyNetwork btcTest4) "btctest4" "Bitcoin, test network 4" False
   ]
 
 -- | A menu after the keys, pressed in their order

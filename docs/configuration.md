@@ -536,7 +536,7 @@ payment that reads a fee rate, stops with the same sentence. A
 no server about it.
 
 **What a server answers.** `hw` talks to a server in JSON. It needs
-Haskoin Store 3, and supports no older server.
+Haskoin Store 4, and supports no older server.
 
 When the server answers with an error, `hw` shows the error and names the
 server. `hw` shows an error that it does not know with its name and its
@@ -617,10 +617,6 @@ A healthy server may still not have the chain that the wallet synced with:
 after you change the server of a network, for example, or when a server
 starts again with an empty index. [`sync`](wallets-and-portfolios.md#hw-sync) refuses such a server,
 and says how to follow it when its chain is the right one.
-
-When the database of a server stops taking writes, the server imports no
-new block, and the message says `its database takes no writes, so it imports
-nothing`.
 
 `hw` asks the address that the configuration names, and no other. A server
 that moved may answer with a redirect, to an address in `https://` for

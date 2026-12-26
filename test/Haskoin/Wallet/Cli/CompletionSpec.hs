@@ -15,6 +15,7 @@ import Haskoin.Wallet.Cli.Parser (program)
 import Haskoin.Wallet.Cli.Parser.Args (Args (..), CommandSpec (..))
 import Haskoin.Wallet.Cli.Parser.Run (commandNamed)
 import Haskoin.Wallet.Keys (AccountKind (..))
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import qualified Options.Applicative as O
 import Test.Hspec
 
@@ -34,14 +35,14 @@ spec = do
       optionsTyped ["switch", "--wallet", "wallet1"] `shouldBe` Typed (Just 1) Nothing Nothing
 
     it "name the network after --network or -n, and the type after --type or -t" $ do
-      optionsTyped ["receive", "--network", "bch", "--type", "bip44"] `shouldBe` Typed Nothing (Just bch) (Just Bip44)
-      optionsTyped ["receive", "-n", "bch", "-t", "bip84"] `shouldBe` Typed Nothing (Just bch) (Just Bip84)
+      optionsTyped ["receive", "--network", "bch", "--type", "bip44"] `shouldBe` Typed Nothing (Just (AnyNetwork bch)) (Just Bip44)
+      optionsTyped ["receive", "-n", "bch", "-t", "bip84"] `shouldBe` Typed Nothing (Just (AnyNetwork bch)) (Just Bip84)
 
     it "name the network typed in capitals, as the command reads it" $
-      optionsTyped ["receive", "--network", "BCH"] `shouldBe` Typed Nothing (Just bch) Nothing
+      optionsTyped ["receive", "--network", "BCH"] `shouldBe` Typed Nothing (Just (AnyNetwork bch)) Nothing
 
     it "name all three together, whatever their order" $
-      optionsTyped ["receive", "-t", "bip84", "--network", "bch", "--wallet", "2"] `shouldBe` Typed (Just 2) (Just bch) (Just Bip84)
+      optionsTyped ["receive", "-t", "bip84", "--network", "bch", "--wallet", "2"] `shouldBe` Typed (Just 2) (Just (AnyNetwork bch)) (Just Bip84)
 
     -- -w is --sweep-from on preparesweep
     it "name no wallet after -w, since --wallet has no short form" $

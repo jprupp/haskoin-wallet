@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DisambiguateRecordFields #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -5,7 +6,7 @@
 module Haskoin.Wallet.Tx.FeeRatesSpec where
 
 import Control.Monad.Except (runExceptT, throwError)
-import Data.Aeson (object, toJSON, (.=))
+import Data.Bytewise.Json (object, toJSON, (.=))
 import Data.Time (addUTCTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Data.Word (Word32, Word64, Word8)
@@ -87,7 +88,7 @@ storeSpec =
     -- tenths at 9.
     it "come from the newest six blocks holding fees, however many empty blocks are among them" $ do
       let blocks = [withFees 800010 0] <> [withFees height (fromIntegral height - 800000) | height <- [800009, 800008 .. 800002]]
-          txs = [(hashOf block, [txPaying (fromIntegral block.height) (100 * block.fee) 400]) | block <- blocks, block.fee > 0]
+          txs = [(hashOf block, [txPaying (fromIntegral block.height) (100 * block.fee.get) 400]) | block <- blocks, block.fee > (Satoshi 0)]
       rates <- runExceptT $ recentFeeRates 2 (toStore emptyStore {fakeLatestBlocks = blocks, fakeBlockTxs = txs})
       rates `shouldBe` Right (FeeRates 5 6 9 800004 800009 seenTime)
 
@@ -100,9 +101,9 @@ storeSpec =
       rates `shouldBe` Left "The store could not be reached"
   where
     -- A block whose fees, as the store sums them, are the given satoshis
-    withFees :: BlockHeight -> Word64 -> Store.BlockData
+    withFees :: BlockHeight -> Word64 -> Store.BlockData 'Btc
     withFees height fees = blockMinedAt height (fromIntegral height) 1700000000 fees
-    hashOf :: Store.BlockData -> BlockHash
+    hashOf :: Store.BlockData 'Btc -> BlockHash
     hashOf block = headerHash block.header
 
 -- | The --fee-rate option, read
@@ -212,12 +213,12 @@ agoSpec =
 
 -- | A transaction of a block paying the fee, of the weight. The rest of it
 -- does not matter to the rates.
-txPaying :: Word8 -> Word64 -> Word32 -> Store.Transaction
+txPaying :: Word8 -> Word64 -> Word32 -> Store.Transaction 'Btc
 txPaying n fee weight =
   Store.Transaction
     { Store.block = Store.BlockRef 800000 0,
       Store.version = 1,
-      Store.locktime = 0,
+      Store.locktime = LockTime 0,
       Store.inputs = [],
       Store.outputs = [],
       Store.deleted = False,
@@ -226,9 +227,9 @@ txPaying n fee weight =
       Store.txid = fakeTxHash n,
       Store.size = weight `div` 4,
       Store.weight = weight,
-      Store.fee = fee
+      Store.fee = Satoshi fee
     }
 
 -- | A block of the main chain mined at the Unix time
-blockMined :: BlockHeight -> Word32 -> Store.BlockData
+blockMined :: BlockHeight -> Word32 -> Store.BlockData 'Btc
 blockMined height time = blockMinedAt height (fromIntegral height) time 0

@@ -214,21 +214,22 @@ import Data.Bits ((.&.))
 import qualified Data.ByteString.Char8 as BS8
 import Data.Char (isAsciiUpper, isControl, isSpace, toLower)
 import Data.Default
-import Data.List (intercalate, sortOn)
+import Data.List (find, intercalate, sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Haskoin (Network (..), bch, bchTest4, btc, btcTest4)
+import Haskoin (bch, bchTest4, btc, btcTest4)
 import Haskoin.Wallet.Amounts (AmountUnit (..), UnitChoice (..), readUnit, unitName)
 import Haskoin.Wallet.Config.JournalAccounts (TagAccounts, noTagAccounts, readAccountName)
 import Haskoin.Wallet.Config.TomlEdit (TomlFile (..), atLine, readToml, setTomlKey, tomlLine, tomlValue)
 import Haskoin.Wallet.Config.View (View (..), readView, viewName, viewNames)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Indexer.Address (indexerAddress, indexerNetworks, runsIndexer)
-import Haskoin.Wallet.Keys (AccountKind (..), kindName, kindNamed, kindNames, networkNamed, portfolioNetworks)
+import Haskoin.Wallet.Keys (AccountKind (..), kindName, kindNamed, kindNames)
+import Haskoin.Wallet.Network (AnyNetwork (..), NetworkRecord, networkNamed, portfolioNetworks)
 import Haskoin.Wallet.Tags (Tag, readTag, tagMaxLength, tagText)
 import Haskoin.Wallet.Util (withoutByteOrderMark)
 import qualified Network.HTTP.Client as HTTP
@@ -388,7 +389,7 @@ data Config = Config
     -- chain ('NetworkHost'). A network without a key is hidden. hw asks
     -- the address of a store as it is written, with a slash at its end or
     -- without one ('Haskoin.Wallet.Store.storeClient').
-    configHosts :: [(Network, NetworkHost)],
+    configHosts :: [(AnyNetwork, NetworkHost)],
     -- | The gap of BIP44: how many unused addresses hw generates past the
     -- last used one of a chain, and looks at for payments on a sync
     configGap :: Natural,
@@ -404,7 +405,7 @@ data Config = Config
     -- recover do not take it either: they go over every network shown.
     -- It is always a network hw shows: a file where it is hidden is
     -- refused ('checkDefaultShown').
-    configDefaultNetwork :: Network,
+    configDefaultNetwork :: AnyNetwork,
     -- | The type of account a command takes when --type is not given:
     -- bip44 unless the user chose another. receive gives out an address
     -- of that type, and a payment that spends coins of both types sends
@@ -536,11 +537,11 @@ data SettingDefault
     -- to the value the file proposes for it. That value is not always the
     -- default: the line of a network proposes its public server, which
     -- hw asks only once the line is no longer a comment.
-    ProposedOfNetwork Text (Network -> Value)
+    ProposedOfNetwork Text (AnyNetwork -> Value)
 
 -- | The key of a network for a setting that has one for each: the key of
 -- the setting, a dash and the name of the network, as in host-btc
-networkKey :: Text -> Network -> Text
+networkKey :: (NetworkRecord net) => Text -> net -> Text
 networkKey stem net = stem <> "-" <> networkName net
 
 -- | The keys the file takes for a setting: its key, or its key for each
@@ -648,7 +649,7 @@ networkNames :: [Text]
 networkNames = networkName <$> portfolioNetworks
 
 -- | The name of a network, as the file writes it
-networkName :: Network -> Text
+networkName :: (NetworkRecord net) => net -> Text
 networkName net = cs net.name
 
 -- | The names the file writes for a unit. It reads the plurals bits and
@@ -799,7 +800,7 @@ versionRead value = case value of
 -- indexer on a network it does not run on ('localRefusal'). An address
 -- that holds a user or a password gets a reason of its own
 -- ('userRefusal'): it does start with http:\/\/ or https:\/\/.
-hostRead :: Network -> ValueReader NetworkHost
+hostRead :: (NetworkRecord net) => net -> ValueReader NetworkHost
 hostRead net value = case value of
   Text' _ written
     | holdsUser written -> Left userRefusal
@@ -841,7 +842,7 @@ nameRead what names readName value = case value of
   _ -> Left ("must be " <> what <> ": " <> cs (quotedNames names))
 
 -- | The default network, by its name
-networkRead :: ValueReader Network
+networkRead :: ValueReader AnyNetwork
 networkRead = nameRead "a network" networkNames (networkNamed . cs)
 
 -- | The accounts the table journal-accounts gives to tags, or why the
@@ -981,7 +982,7 @@ instance Default Config where
         configHosts = [(net, HiddenNetwork) | net <- portfolioNetworks],
         configGap = 20,
         configParallelRequests = 1,
-        configDefaultNetwork = btc,
+        configDefaultNetwork = AnyNetwork btc,
         configDefaultType = Bip44,
         configUnit = UnitBitcoin,
         configListingView = Compact,
@@ -994,7 +995,7 @@ instance Default Config where
 
 -- | The network of a command that needs one: the one --network names, or
 -- the default network of the configuration
-commandNetwork :: Config -> Maybe Network -> Network
+commandNetwork :: Config -> Maybe AnyNetwork -> AnyNetwork
 commandNetwork cfg = fromMaybe (configDefaultNetwork cfg)
 
 -- | The unit of the amounts of a command: the one --unit names, or the
@@ -1032,25 +1033,25 @@ data NetworkHost
   deriving (Eq, Show)
 
 -- | What the key of a network says in the configuration
-hostOf :: Config -> Network -> NetworkHost
-hostOf cfg net = fromMaybe HiddenNetwork (lookup net (configHosts cfg))
+hostOf :: (NetworkRecord net) => Config -> net -> NetworkHost
+hostOf cfg net = maybe HiddenNetwork snd (find ((== net.name) . (.name) . fst) (configHosts cfg))
 
 -- | The server hw asks about a network, or Nothing when the network has
 -- none: a network hidden or offline
-networkServer :: Config -> Network -> Maybe Server
+networkServer :: (NetworkRecord net) => Config -> net -> Maybe Server
 networkServer cfg net = case hostOf cfg net of
   ServedBy server -> Just server
   _ -> Nothing
 
 -- | The address hw asks about a network, or Nothing when the network has
 -- no server. The indexer of hw is asked at the address of its network.
-networkHost :: Config -> Network -> Maybe Text
+networkHost :: (NetworkRecord net) => Config -> net -> Maybe Text
 networkHost cfg net = serverAddress net =<< networkServer cfg net
 
 -- | The address of a server of a network. The indexer of hw has none on
 -- a network it does not run on, which no configuration names it for
 -- ('localRefusal').
-serverAddress :: Network -> Server -> Maybe Text
+serverAddress :: (NetworkRecord net) => net -> Server -> Maybe Text
 serverAddress net server = case server of
   LocalIndexer -> indexerAddress net
   ServerAt address -> Just address
@@ -1063,7 +1064,7 @@ serverAddress net server = case server of
 -- recover asks the server of bch about the bip44 accounts of Bitcoin
 -- only when this holds, or when the user asks for it
 -- ('Haskoin.Wallet.Sync.recoverForeignKinds').
-mayLearnAddressesOf :: Config -> Network -> Network -> Bool
+mayLearnAddressesOf :: (NetworkRecord asked, NetworkRecord other) => Config -> asked -> other -> Bool
 mayLearnAddressesOf cfg asked other = case (networkServer cfg asked, networkServer cfg other) of
   (Just LocalIndexer, _) -> True
   (Just (ServerAt address), Just (ServerAt otherAddress)) -> sameServer address otherAddress
@@ -1092,23 +1093,23 @@ sameServer one other = maybe False (\place -> Just place == placeOf other) (plac
     asciiLower c = if isAsciiUpper c then toLower c else c
 
 -- | The configuration, with the key of a network set
-withNetworkHost :: Network -> NetworkHost -> Config -> Config
+withNetworkHost :: (NetworkRecord net) => net -> NetworkHost -> Config -> Config
 withNetworkHost net host cfg =
-  cfg {configHosts = [(other, if other == net then host else held) | (other, held) <- configHosts cfg]}
+  cfg {configHosts = [(other, if other.name == net.name then host else held) | (other, held) <- configHosts cfg]}
 
 -- | The networks the public server has. It is a private project: it may
 -- drop a test network, or stop, and a later hw then changes this list.
-publicNetworks :: [Network]
-publicNetworks = [btc, bch, btcTest4, bchTest4]
+publicNetworks :: [AnyNetwork]
+publicNetworks = [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTest4, AnyNetwork bchTest4]
 
 -- | The address of the public server of a network, or Nothing for a
 -- network the public server does not have. It is no default: a network
 -- has no server until the file names one. It is what the setup proposes
 -- for a network the user chose, and what the commented line of the
 -- network proposes in the file hw writes.
-publicHost :: Network -> Maybe Text
+publicHost :: (NetworkRecord net) => net -> Maybe Text
 publicHost net
-  | net `elem` publicNetworks = Just ("https://api.haskoin.com/" <> networkName net <> "/")
+  | net.name `elem` ((.name) <$> publicNetworks) = Just ("https://api.haskoin.com/" <> networkName net <> "/")
   | otherwise = Nothing
 
 -- | The word that hides a network, in the file, after --host and in the
@@ -1183,7 +1184,7 @@ userRefusal = "holds a user or a password, which hw does not send to a server"
 -- node of haskoin-indexer serves. The file, --host and the questions of
 -- setconfig refuse it there, so that no configuration names a server
 -- that hw cannot ask. The sentence follows the word refused.
-localRefusal :: Network -> NetworkHost -> Maybe String
+localRefusal :: (NetworkRecord net) => net -> NetworkHost -> Maybe String
 localRefusal net host = case host of
   ServedBy LocalIndexer
     | not (runsIndexer net) ->
@@ -1192,7 +1193,7 @@ localRefusal net host = case host of
 
 -- | The values of the key of a network that show it, as a sentence of a
 -- refusal names them: local where the indexer of hw runs
-showingValues :: Network -> String
+showingValues :: (NetworkRecord net) => net -> String
 showingValues net
   | runsIndexer net = "a server, " <> show localHostWord <> " or " <> show offlineHostWord
   | otherwise = "a server or " <> show offlineHostWord
@@ -1200,12 +1201,12 @@ showingValues net
 -- | The command that sets the server of a network, as a refusal gives it
 -- to the user to complete and run: a line of its own, which the screen
 -- keeps whole ('Haskoin.Wallet.Cli.Wrap.wrapText')
-setHostCommand :: Network -> String
+setHostCommand :: (NetworkRecord net) => net -> String
 setHostCommand net = "\n  hw setconfig --host " <> net.name <> "=URL"
 
 -- | The refusal of a command that needs the chain of a network without a
 -- server, with the command that sets one
-noServer :: Network -> String
+noServer :: (NetworkRecord net) => net -> String
 noServer net =
   "The network " <> net.name <> " has no server to ask about its chain. To set one, give the address of a haskoin-store of " <> net.name <> ":" <> setHostCommand net
 
@@ -1213,35 +1214,35 @@ noServer net =
 
 -- | Whether hw shows the network: its key names a server, the indexer of
 -- hw or offline
-isShown :: Config -> Network -> Bool
+isShown :: (NetworkRecord net) => Config -> net -> Bool
 isShown cfg net = hostOf cfg net /= HiddenNetwork
 
 -- | The networks hw shows, in the order of the networks of a portfolio
-shownNetworks :: Config -> [Network]
+shownNetworks :: Config -> [AnyNetwork]
 shownNetworks cfg = filter (isShown cfg) portfolioNetworks
 
 -- | Those of the elements that are on a network hw shows, given the
 -- network of each. Every answer goes through this, and so does every
 -- search for what the user names: a hidden network then never comes up
 -- as a candidate, and never has to be told apart with --network.
-onShownNetworks :: Config -> (a -> Network) -> [a] -> [a]
+onShownNetworks :: (NetworkRecord net) => Config -> (a -> net) -> [a] -> [a]
 onShownNetworks cfg networkOf = filter (isShown cfg . networkOf)
 
 -- | The networks given, each once, in the order of the networks of a
 -- portfolio, whatever the order they were found in. Every network hw
 -- reads by its name is one of a portfolio ('networkNamed').
-inPortfolioOrder :: [Network] -> [Network]
+inPortfolioOrder :: [AnyNetwork] -> [AnyNetwork]
 inPortfolioOrder networks = [net | net <- portfolioNetworks, net `elem` networks]
 
 -- | How to show a hidden network, as a refusal says it after "To show
 -- it": what to give in place of URL, then the command that sets its key,
 -- on a line of its own ('setHostCommand')
-showNetworkHow :: Network -> String
+showNetworkHow :: (NetworkRecord net) => net -> String
 showNetworkHow net = hostValuesSentence net <> setHostCommand net
 
 -- | What to give the command that sets the key of a network in place of
 -- URL to show the network, as a refusal says it before the command
-hostValuesSentence :: Network -> String
+hostValuesSentence :: (NetworkRecord net) => net -> String
 hostValuesSentence net =
   "run this command, with the address of its haskoin-store for URL, "
     <> localWords
@@ -1258,7 +1259,7 @@ hostValuesSentence net =
 -- network for the one command instead. A user who hid a network asked
 -- not to see it, and a typo such as btctest for btc would otherwise work
 -- on a network the user does not watch.
-hiddenNetworkRefusal :: Config -> Network -> String
+hiddenNetworkRefusal :: (NetworkRecord net) => Config -> net -> String
 hiddenNetworkRefusal cfg net =
   "The network "
     <> net.name
@@ -1275,7 +1276,7 @@ hiddenNetworkRefusal cfg net =
 -- hidden network. So the refusal names the networks, and says how to show
 -- the first of them. The first text says what was named, as in "The
 -- address tb1q...".
-onHiddenNetworks :: String -> [Network] -> String
+onHiddenNetworks :: String -> [AnyNetwork] -> String
 onHiddenNetworks what networks = case inPortfolioOrder networks of
   [] -> what <> " is on a hidden network"
   [only] -> what <> " is on " <> only.name <> ", which is hidden. To show " <> only.name <> ", " <> showNetworkHow only
@@ -1290,7 +1291,7 @@ onHiddenNetworks what networks = case inPortfolioOrder networks of
 
 -- | The networks of a text, as a sentence names them: "btc", "btc and
 -- bch", "btc, bch and btctest"
-networksText :: [Network] -> String
+networksText :: (NetworkRecord net) => [net] -> String
 networksText networks = case reverse ((.name) <$> networks) of
   [] -> ""
   [only] -> only
@@ -1522,7 +1523,7 @@ hostStem = "host"
 
 -- | The name of the key that names the server of a network, as in
 -- host-btc
-hostKey :: Network -> Text
+hostKey :: (NetworkRecord net) => net -> Text
 hostKey = networkKey hostStem
 
 -- | The names of the two keys about the requests to a server and the

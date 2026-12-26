@@ -1,33 +1,42 @@
 {-# LANGUAGE FlexibleContexts #-}
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+-- The instance that reads a time from JSON: see it below
+{-# OPTIONS_GHC -Wno-orphans #-}
 
 -- | Small helpers with no meaning of their own in the wallet, shared by
 -- modules that should not depend on one another.
 module Haskoin.Wallet.Util where
 
+import Control.Applicative ((<|>))
 import Control.Monad (forM, zipWithM, (<=<))
 import Control.Monad.Except
 import Control.Monad.IO.Class (MonadIO (liftIO))
 import Control.Monad.State (MonadState (..))
-import qualified Data.Aeson as JSON
-import qualified Data.Aeson.Encode.Pretty as Pretty
-import Data.Aeson.Types (Parser)
 import Data.Bits (shiftR, (.&.))
 import qualified Data.ByteString as BS
+import Data.ByteString.Builder (Builder)
+import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Lazy as BL
+import Data.Bytewise.Json (Parser)
+import qualified Data.Bytewise.Json as JSON
+import qualified Data.Bytewise.Json.KeyMap as KeyMap
 import Data.Char (GeneralCategory (..), generalCategory, isAlpha, isAlphaNum, isAscii, isDigit, isHexDigit, isSpace)
 import Data.Int (Int64)
+import Data.List (intersperse)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, isJust, mapMaybe)
+import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8, encodeUtf8)
 import qualified Data.Text.Read as Read
-import Data.Time (TimeZone, UTCTime, defaultTimeLocale, formatTime)
+import Data.Time (TimeZone, UTCTime, defaultTimeLocale, formatTime, zonedTimeToUTC)
+import Data.Time.Format.ISO8601 (iso8601ParseM)
 import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (slip39WordListMap)
+import Haskoin.Wallet.Network (HwNetwork)
 import Numeric (showHex)
 import Numeric.Natural (Natural)
 import System.Random (StdGen, uniformShuffleList)
@@ -47,32 +56,79 @@ liftMaybe e = maybe (throwError e) return
 -- by two spaces and ending with a newline.
 --
 -- A character that the screen views write out ('visibleText') is written
--- as a JSON escape, such as \\u202e. aeson escapes only the characters
--- below U+0020, and leaves DEL, the C1 characters such as U+009B (ESC [ in
--- 8 bits) and the format characters such as U+202E as they are. A label
--- from the file of another wallet could then still move the cursor or turn
--- the text around on a terminal that shows the answer of --json. The
--- escape is valid JSON, so a script reads the same text.
+-- as a JSON escape, such as \\u202e. The encoder of bytewise escapes only
+-- the characters below U+0020, and leaves DEL, the C1 characters such as
+-- U+009B (ESC [ in 8 bits) and the format characters such as U+202E as
+-- they are. A label from the file of another wallet could then still move
+-- the cursor or turn the text around on a terminal that shows the answer
+-- of --json. The escape is valid JSON, so a script reads the same text.
 encodeJsonPretty :: (JSON.ToJSON a) => a -> BS.ByteString
 encodeJsonPretty =
-  escapeHiddenJson
-    . BL.toStrict
-    . Pretty.encodePretty'
-      Pretty.defConfig
-        { Pretty.confIndent = Pretty.Spaces 2,
-          Pretty.confTrailingNewline = True
-        }
+  escapeHiddenJson . BL.toStrict . Builder.toLazyByteString . (<> "\n") . prettyJson 0 . JSON.toJSON
+
+-- | A JSON value over several lines, at a depth of indentation: each item
+-- of an array and each field of an object has a line, two spaces further
+-- in than the bracket that opens it, and an empty array or object stays
+-- on one line. The fields of an object come in the order of the codes of
+-- the characters of their names.
+--
+-- bytewise writes a document on one line and has no other layout, so hw
+-- has its own. Its bytes are those that aeson-pretty wrote for hw before
+-- hw moved to bytewise, and scripts and the desktop app read them: the
+-- tests of this module pin them.
+prettyJson :: Int -> JSON.Value -> Builder
+prettyJson depth = \case
+  JSON.Array items -> compound "[" "]" (prettyJson inner <$> items)
+  JSON.Object fields ->
+    compound "{" "}" [compact (JSON.String name) <> ": " <> prettyJson inner item | (name, item) <- KeyMap.toAscList fields]
+  JSON.Number number | abs number > JSON.scientific 1 19 -> exponentForm number
+  leaf -> compact leaf
+  where
+    inner = depth + 1
+    compact = JSON.fromEncoding . JSON.value
+    indent level = Builder.byteString (BS.replicate (2 * level) 0x20)
+    compound open close [] = open <> close
+    compound open close items =
+      open <> "\n" <> mconcat (intersperse ",\n" ((indent inner <>) <$> items)) <> "\n" <> indent depth <> close
+
+-- | A number with one digit before the point and a power of ten, as in
+-- 1.8446744073709551615e19: the form of a number past 10^19 in a document
+-- of 'prettyJson'. No amount of a chain is that large (2^64 - 1 satoshis
+-- are 1.8e19), and bytewise would write all the digits of such a number.
+exponentForm :: JSON.Number -> Builder
+exponentForm number = Builder.string7 (sign <> [first] <> "." <> decimals <> "e" <> show power)
+  where
+    normal = JSON.normalize number
+    sign = if JSON.coefficient normal < 0 then "-" else ""
+    (first, rest) = case show (abs (JSON.coefficient normal)) of
+      digit : digits -> (digit, digits)
+      [] -> ('0', "")
+    decimals = if null rest then "0" else rest
+    power = length rest + JSON.base10Exponent normal
 
 -- | A time as every JSON answer of hw writes it: text in UTC, to the
 -- second, as in 2026-11-17T23:04:10Z. A script then needs one parser for
--- every time, whatever the precision hw keeps: the default encoding of a
--- time has from no decimal to twelve, as many as the time has. aeson
--- reads this form back as a time.
+-- every time, whatever the precision hw keeps: a time written with all
+-- its precision has from no decimal to twelve, as many as the time has.
 jsonTime :: UTCTime -> JSON.Value
 jsonTime = JSON.String . Text.pack . formatTime defaultTimeLocale "%Y-%m-%dT%H:%M:%SZ"
 
--- | The JSON text with each hidden character that aeson left as it is
--- written as an escape. Such a character can only be inside a string: the
+-- | A time is read from the text that 'jsonTime' writes, and from any
+-- text of ISO 8601 with a date, a time of day to the second or finer, and
+-- Z or an offset such as +01:00.
+--
+-- bytewise has no instance for a time, and hw reads one in many places,
+-- so the instance is here, away from the class and the type. There is no
+-- instance to write one, on purpose: a time is written with 'jsonTime',
+-- and the compiler refuses a time given to @.=@ as it is.
+instance JSON.FromJSON UTCTime where
+  parseJSON = JSON.withText "a time" $ \text ->
+    let typed = Text.unpack text
+     in maybe (fail ("could not read the time " <> show typed)) return $
+          iso8601ParseM typed <|> (zonedTimeToUTC <$> iso8601ParseM typed)
+
+-- | The JSON text with each hidden character that the encoder left as it
+-- is written as an escape. Such a character can only be inside a string: the
 -- rest of the document is ASCII, and its line breaks are below U+0020.
 escapeHiddenJson :: BS.ByteString -> BS.ByteString
 escapeHiddenJson bytes
@@ -219,24 +275,9 @@ liftEitherIO = liftEither <=< liftIO
 
 {- Addresses -}
 
--- | An address as text, with an error instead of Nothing when the address
--- cannot be written on the network
-addrToTextE :: Network -> Address -> Either String Text
-addrToTextE net a =
-  maybeToEither "Invalid Address in addrToTextE" (addrToText net a)
-
--- | An address as JSON, in the text of the network. The address is one of
--- the network, as every address hw holds is, so it has that text: one
--- that has none is a bug, which fails here by name, where a null would
--- put a hole in the output.
-addressJson :: Network -> Address -> JSON.Value
-addressJson net addr = case addrToJSON net addr of
-  Just value -> value
-  Nothing -> error ("addressJson: an address has no text form on " <> net.name)
-
 -- | An address as the user types it, which must be one of the network
-textToAddrE :: Network -> Text -> Either String Address
-textToAddrE net a = maybeToEither (notAnAddress a net.name) (textToAddr net a)
+textToAddrE :: (HwNetwork n) => Network n -> Text -> Either String (Address n)
+textToAddrE net a = maybeToEither (notAnAddress a net.name) (textToAddr a)
 
 -- | The refusal of a text that is no address on a network, or on a set of
 -- them, as the error names it. The error names the text, so that the user
@@ -405,23 +446,17 @@ seedGap pieces = not (null pieces) && numberOrNone (fromMaybe marks (Text.stripP
 -- would bring from the file to the screen. A key is looked for between
 -- white space and the characters that the error writes as an escape
 -- ('isHidden'), as a space of no width.
-parseAddresses :: Network -> Text -> Either String [Address]
-parseAddresses net = wordsOfLines noAddress (textToAddr net) . withoutByteOrderMark
+parseAddresses :: (HwNetwork n) => Text -> Either String [Address n]
+parseAddresses = wordsOfLines noAddress textToAddr . withoutByteOrderMark
   where
     noAddress number line
       | any hasSecKeyForm (Text.split (\c -> isSpace c || isHidden c) line) =
           "Line " <> show number <> " holds a private key, not an address. Give the keys with --key-file, or the address of the key in the --address-file"
       | otherwise = "No address on line " <> show number <> ": " <> Text.unpack (visibleText line)
 
--- | An address as it is written in a message or on the screen, or a
--- mention of the mismatch when it cannot be written on the network
-addrToString :: Network -> Address -> String
-addrToString net a = maybe "an address of another network" Text.unpack (addrToText net a)
-
--- | Whether the network can write the address: a SegWit address has no
--- text on Bitcoin Cash, and a CashAddr one none on Bitcoin
-onNetwork :: Network -> Address -> Bool
-onNetwork net = isJust . addrToText net
+-- | An address as it is written in a message or on the screen
+addrToString :: (HwNetwork n) => Address n -> String
+addrToString = Text.unpack . addrToText
 
 {- Text the user types -}
 
@@ -505,18 +540,16 @@ randomShuffle xs = state (uniformShuffleList xs)
 -- Maps keyed by address are written with the address text of the network as
 -- the key.
 
--- | The map with its addresses written as text. An address the network
--- cannot write is left out: the summary builders keep the outputs at such
--- addresses apart, as raw outputs, so that none reaches here.
-mapAddrText :: Network -> Map Address v -> Map Text v
-mapAddrText net m = Map.fromList [(t, v) | (a, v) <- Map.assocs m, Just t <- [addrToText net a]]
+-- | The map with its addresses written as text
+mapAddrText :: (HwNetwork n) => Map (Address n) v -> Map Text v
+mapAddrText = Map.mapKeys addrToText
 
 -- | The map with its keys read as addresses of the network. The parser
 -- fails on a text that is not one.
-mapTextAddr :: Network -> Map Text v -> Parser (Map Address v)
-mapTextAddr net m = Map.fromList <$> mapM key (Map.assocs m)
+mapTextAddr :: (HwNetwork n) => Map Text v -> Parser (Map (Address n) v)
+mapTextAddr m = Map.fromList <$> mapM key (Map.assocs m)
   where
-    key (t, v) = case textToAddr net t of
+    key (t, v) = case textToAddr t of
       Just a -> return (a, v)
       Nothing -> fail $ "Invalid address " <> Text.unpack t
 

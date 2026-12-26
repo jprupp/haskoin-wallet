@@ -15,6 +15,7 @@ import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.Report.Layout
 import Haskoin.Wallet.Report.PaymentConfirmation
 import Haskoin.Wallet.Report.Pdf (Mark (..))
@@ -38,7 +39,7 @@ import Test.Hspec
 -- Central Europe in winter. btc was synced in January 2024, up to block
 -- 800002.
 confirming :: StatementScope -> Word8 -> [Text] -> [PortfolioHistory] -> Either String PaymentConfirmation
-confirming scope txid listed = paymentConfirmation scope (const cet) (fakeTxHash txid) listed [(btc, Just syncedInJanuary)]
+confirming scope txid listed = paymentConfirmation scope (const cet) (fakeTxHash txid) listed [(AnyNetwork btc, Just syncedInJanuary)]
 
 -- | The confirmation of the payment made, the transaction 2, and that
 -- of the payment received, the transaction 1, of portfolio0 alone
@@ -142,7 +143,7 @@ spec = do
     -- portfolio0 pays 40000 to an address of portfolio1, with 9000 of
     -- change and 1000 of fee
     let both = [savings [spent, received], spending]
-        till = PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [(btc, [])]
+        till = PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [On btc (PoolHistory [])]
 
     it "is no payment from the side of every wallet, and the refusal says how to confirm it" $
       confirming EveryWallet 2 [] both
@@ -162,37 +163,37 @@ spec = do
 
   describe "The value of a payment" $ do
     it "is refused the price of another network than that of the payment" $
-      (paymentValued (Valuation "CHF" [(bch, Price 400 0)] "") =<< ofSpent)
+      (paymentValued (Valuation "CHF" [(AnyNetwork bch, Price 400 0)] "") =<< ofSpent)
         `shouldBe` Left "The payment is on btc, and --price names bch: give the price of a coin of btc alone"
 
     it "is refused two prices of its network" $
-      (paymentValued (Valuation "CHF" [(btc, Price 87500 0), (btc, Price 90000 0)] "") =<< ofSpent)
+      (paymentValued (Valuation "CHF" [(AnyNetwork btc, Price 87500 0), (AnyNetwork btc, Price 90000 0)] "") =<< ofSpent)
         `shouldBe` Left "--price names btc 2 times: give one price"
 
     -- 0.0004 bitcoins at 87500 are 35.00
     it "is beside each amount of the report, and beside their total" $
-      fmap tablesOf (reportOf (paymentValued (Valuation "CHF" [(btc, Price 87500 0)] "") =<< ofSpent))
+      fmap tablesOf (reportOf (paymentValued (Valuation "CHF" [(AnyNetwork btc, Price 87500 0)] "") =<< ofSpent))
         `shouldBe` Right [[["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "0.00040000", "35.00"], ["Total paid", "0.00040000", "35.00"]]]
 
     it "is stated under the amount paid, with the price it rests on" $
-      fmap (factsNamed "Amount paid") (reportOf (paymentValued (Valuation "CHF" [(btc, Price 87500 0)] "the tax office") =<< ofSpent))
+      fmap (factsNamed "Amount paid") (reportOf (paymentValued (Valuation "CHF" [(AnyNetwork btc, Price 87500 0)] "the tax office") =<< ofSpent))
         `shouldBe` Right [["0.00040000 BTC", "35.00 CHF, at 87,500.00 CHF per BTC"]]
 
     it "comes with a note that says how it is worked out, who gave the price and where the price came from" $
-      fmap (take 1 . drop 4 . notesOf) (reportOf (paymentValued (Valuation "CHF" [(btc, Price 87500 0)] "the tax office") =<< ofSpent))
+      fmap (take 1 . drop 4 . notesOf) (reportOf (paymentValued (Valuation "CHF" [(AnyNetwork btc, Price 87500 0)] "the tax office") =<< ofSpent))
         `shouldBe` Right ["Values are in CHF: an amount times the price of the asset, rounded to the nearest hundredth. The payer gave the price. Its source: the tax office."]
 
   describe "The block of a payment" $ do
     -- The last sync reached block 800002, and the payment is in 800001
     it "has a hash to ask the server for when the last sync did not stop at it" $
-      fmap paymentBlocksUnnamed ofSpent `shouldBe` Right [(btc, 800001)]
+      fmap paymentBlocksUnnamed ofSpent `shouldBe` Right [(AnyNetwork btc, 800001)]
 
     it "has its hash already when the last sync stopped at it" $
-      fmap paymentBlocksUnnamed (paymentConfirmation EveryWallet (const cet) (fakeTxHash 2) [] [(btc, Just (SyncedTo 800001 (fakeBlockHash 2) (Just seenTime)))] [savings [spent, received]])
+      fmap paymentBlocksUnnamed (paymentConfirmation EveryWallet (const cet) (fakeTxHash 2) [] [(AnyNetwork btc, Just (SyncedTo 800001 (fakeBlockHash 2) (Just seenTime)))] [savings [spent, received]])
         `shouldBe` Right []
 
     it "is named in the report by its height, its date and the hash the server gave" $
-      fmap (factsNamed "Block") (reportOf (namingPaymentBlock [(btc, 800001, fakeBlockHash 2)] <$> ofSpent))
+      fmap (factsNamed "Block") (reportOf (namingPaymentBlock [(AnyNetwork btc, 800001, fakeBlockHash 2)] <$> ofSpent))
         `shouldBe` Right [["Block 800001, dated 14 November 2023, 23:13", "Hash " <> hashOfBlock2]]
 
     it "is named without a hash when the server gave none, and the report says so" $

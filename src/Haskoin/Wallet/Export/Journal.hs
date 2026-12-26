@@ -1,3 +1,4 @@
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -171,14 +172,16 @@ import qualified Data.Text as Text
 import Data.Time (Day, LocalTime (..), TimeZone, UTCTime, getTimeZone, utc, utcToLocalTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Data.Time.Format (defaultTimeLocale, formatTime)
+import Data.Type.Equality ((:~:) (..))
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts (showCoins)
 import Haskoin.Wallet.Config.JournalAccounts (TagAccounts, filedAccount, filingOf, noTagAccounts)
 import Haskoin.Wallet.Contacts (Contact (..))
-import Haskoin.Wallet.Database.Portfolio (Place (..), PortfolioRef (..), portfolioName, walletName)
+import Haskoin.Wallet.Database.Portfolio (Placed (..), PortfolioRef (..), portfolioName, walletName)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Export.TxSelection (TxSelection (..), keepsTx)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, NetworkRecord, On (..), sameNetwork)
 import Haskoin.Wallet.ShortId (shortHashText)
 import Haskoin.Wallet.Tags (ShownTag (..), tagText)
 import Haskoin.Wallet.Util (ZoneAt, visibleText)
@@ -227,7 +230,7 @@ data Posting = Posting
 
 -- | A posting of an amount of a network to an account, without a balance
 -- to check and without notes
-posting :: Network -> Text -> Integer -> Posting
+posting :: (NetworkRecord net) => net -> Text -> Integer -> Posting
 posting net account amount = Posting account (commodityOf net) amount Nothing []
 
 {- Names -}
@@ -260,7 +263,7 @@ miningFees = "Expenses:Fees:Mining"
 -- in BTC, BCH and BTCTEST. ledger reads a commodity made of letters
 -- alone. A name with a digit, such as that of btctest4, is written in
 -- double quotes, as ledger asks.
-commodityOf :: Network -> Text
+commodityOf :: (NetworkRecord net) => net -> Text
 commodityOf net
   | Text.all isAlpha name = name
   | otherwise = "\"" <> name <> "\""
@@ -296,7 +299,7 @@ journalSafe = visibleText . Text.unwords . Text.words . Text.map spaceForBreak
 
 -- | A transaction as one portfolio sees it: the portfolio, and what the
 -- transaction means to it
-type View = (PortfolioRef, TxInfo)
+type View n = (PortfolioRef, TxInfo n)
 
 -- | The entry of a transaction of a network, given every portfolio of
 -- the database that sees it, each with what it means to that portfolio,
@@ -346,7 +349,7 @@ type View = (PortfolioRef, TxInfo)
 --
 -- The postings come in the order money is read: what receives first,
 -- what pays last.
-txEntry :: TagAccounts -> ZoneAt -> Network -> ChainStatus -> NonEmpty View -> Entry
+txEntry :: (HwNetwork n) => TagAccounts -> ZoneAt -> Network n -> ChainStatus -> NonEmpty (View n) -> Entry
 txEntry accounts zoneAt net status views =
   Entry
     { entryDate = dayIn (zoneAt time) time,
@@ -425,7 +428,7 @@ txEntry accounts zoneAt net status views =
     -- What a posting says of an address of others: the address, and the
     -- label of its contact
     addressNotes address =
-      [("address", text) | Just text <- [addrToText net address]]
+      [("address", addrToText address)]
         <> [("contact", label) | Just label <- [contactLabelAt address]]
     contactLabelAt address = nonEmpty . journalSafe . contactLabel =<< Map.lookup address contacts
     -- What the postings above leave out of balance: more than zero went
@@ -493,7 +496,7 @@ saysWhatItDid = (`elem` [paymentSent, paymentReceived, transferBetweenPortfolios
 -- The zone gives the entry its date, and the table of the accounts of
 -- the tags gives its postings their accounts. Neither plays a part in
 -- its name, so any zone does, and no table.
-transactionName :: Network -> ChainStatus -> NonEmpty View -> Text
+transactionName :: (HwNetwork n) => Network n -> ChainStatus -> NonEmpty (View n) -> Text
 transactionName net status = entryPayee . txEntry noTagAccounts (const utc) net status
 
 -- | A text, or nothing for the empty text
@@ -521,6 +524,11 @@ utcText = cs . formatTime defaultTimeLocale "%Y-%m-%d %H:%M:%S UTC"
 
 {- The journal of the wallet -}
 
+-- | The live transactions of one network, each with its status on the
+-- chain and every portfolio that sees it, in the order of the chain,
+-- the oldest first
+newtype LiveTxs n = LiveTxs [(ChainStatus, NonEmpty (View n))]
+
 -- | The transactions the journal holds, among those of the listings of
 -- txs of every portfolio: the live ones, each with its status on the
 -- chain, by network, in the order the networks first come. Every
@@ -532,14 +540,22 @@ utcText = cs . formatTime defaultTimeLocale "%Y-%m-%d %H:%M:%S UTC"
 -- the transactions of one block, and of the unconfirmed ones, which is
 -- the order txs gave them: a transaction comes after the ones it spends
 -- from.
-liveTransactions :: [(Place, ListedTx)] -> [(Network, [(ChainStatus, NonEmpty View)])]
+liveTransactions :: [On (Placed ListedTx)] -> [On LiveTxs]
 liveTransactions rows =
-  [ (net, sortOn (blockOrder . fst) (withViews (reverse ofNetwork)))
-  | net <- firstOfEach (.name) [placeNetwork place | (place, _, _) <- live],
-    let ofNetwork = [(placePortfolio place, info, status) | (place, info, status) <- live, (placeNetwork place).name == net.name]
+  [ On net (LiveTxs (sortOn (blockOrder . fst) (withViews (reverse (liveOn net)))))
+  | AnyNetwork net <- firstOfEach (.name) [AnyNetwork net | On net (Placed _ (ListedTx info _)) <- rows, isLive info]
   ]
   where
-    live = [(place, info, status) | (place, ListedTx info _) <- rows, OnChain status <- [txInfoStatus info], not (chainDead status)]
+    isLive info = not (null (liveStatus info))
+    liveStatus info = [status | OnChain status <- [txInfoStatus info], not (chainDead status)]
+    -- The live rows of one network, which all have its type
+    liveOn :: (HwNetwork n) => Network n -> [(PortfolioRef, TxInfo n, ChainStatus)]
+    liveOn net =
+      [ (ref, info, status)
+      | On rowNet (Placed ref (ListedTx info _)) <- rows,
+        Just Refl <- [sameNetwork rowNet net],
+        status <- liveStatus info
+      ]
     -- Each transaction once, where it first comes, with every portfolio
     -- that sees it, in the order the rows come. The views are gathered
     -- by transaction in one pass, so that a long history takes no longer
@@ -568,7 +584,7 @@ liveTransactions rows =
 -- dates then checks these after every entry. The day the file is written
 -- was the other choice. The file would then change every day, with no
 -- change in the history ('journalText').
-balancesEntry :: [Day] -> [(Place, ListedTx)] -> Maybe Entry
+balancesEntry :: [Day] -> [On (Placed ListedTx)] -> Maybe Entry
 balancesEntry dates rows
   | null stated || null dates = Nothing
   | otherwise = Just (Entry (maximum dates) Cleared Nothing "Balances of hw" [] [] stated)
@@ -577,7 +593,7 @@ balancesEntry dates rows
     -- a place is the one it has now
     stated =
       [ (posting net (portfolioAccount ref) 0) {postingBalance = Just balance}
-      | (Place ref net, balance) <- firstOfEach (\(Place ref net, _) -> (ref, net.name)) [(place, balance) | (place, ListedTx _ (Just balance)) <- rows]
+      | (ref, net, balance) <- firstOfEach (\(ref, net, _) -> (ref, net.name)) [(ref, AnyNetwork net, balance) | On net (Placed ref (ListedTx _ (Just balance))) <- rows]
       ]
 
 -- | The first comment of the journal: what the file is, that hw writes
@@ -642,7 +658,7 @@ selectionComment selection =
 -- alone when nothing changed ("Haskoin.Wallet.Commands"). A user who
 -- keeps the file under version control then sees the changes of the
 -- history and of the table, and nothing else.
-journalText :: TagAccounts -> Maybe TxSelection -> ZoneAt -> [(Place, ListedTx)] -> Text
+journalText :: TagAccounts -> Maybe TxSelection -> ZoneAt -> [On (Placed ListedTx)] -> Text
 journalText tagAccounts selected zoneAt rows =
   Text.unlines . concat $
     [journalHeader tagAccounts <> maybe [] selectionComment selected]
@@ -653,10 +669,11 @@ journalText tagAccounts selected zoneAt rows =
   where
     entries =
       [ txEntry tagAccounts zoneAt net status views
-      | (net, transactions) <- liveTransactions rows,
+      | On net (LiveTxs transactions) <- liveTransactions rows,
         (status, views) <- transactions,
         kept net status views
       ]
+    kept :: Network n -> ChainStatus -> NonEmpty (View n) -> Bool
     kept net status views = case selected of
       Nothing -> True
       Just selection -> any (\(ref, _) -> keepsTx selection ref net (chainTxid status)) views
@@ -750,15 +767,15 @@ postingLine widths posted =
 
 -- | Every time the journal reads a date from, in UTC: those of the live
 -- transactions of the rows
-journalTimes :: [(Place, ListedTx)] -> [UTCTime]
-journalTimes rows = [time | (_, transactions) <- liveTransactions rows, (status, _) <- transactions, Just time <- [chainTime status]]
+journalTimes :: [On (Placed ListedTx)] -> [UTCTime]
+journalTimes rows = [time | On _ (LiveTxs transactions) <- liveTransactions rows, (status, _) <- transactions, Just time <- [chainTime status]]
 
 -- | The journal of the wallet as text, given the accounts that tags
 -- stand for and the transactions to keep when it is of some only, its
 -- dates on the clock of this computer ('journalText'). The zone of each
 -- date is the one the computer had on that day: a transaction of the
 -- summer is dated in summer time.
-localJournal :: TagAccounts -> Maybe TxSelection -> [(Place, ListedTx)] -> IO Text
+localJournal :: TagAccounts -> Maybe TxSelection -> [On (Placed ListedTx)] -> IO Text
 localJournal tagAccounts selected rows = do
   zones <- Map.fromList <$> mapM (\time -> (time,) <$> getTimeZone time) (nubOrd (journalTimes rows))
   return $ journalText tagAccounts selected (\time -> Map.findWithDefault utc time zones) rows

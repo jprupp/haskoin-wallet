@@ -1910,7 +1910,7 @@ commandLineSpec = do
     -- healthy store of btc that has not yet read the mempool of its node
     it "refuses to sync with a store that is still loading its unconfirmed transactions, and says to try again in a few minutes"
       $ withServerAnswering
-        (healthAnswer (storeReport "btc" nodeWell blocksWell databaseWell (mempoolWith False False False False 0 0 0 60) fleetWell))
+        (healthAnswer (storeReport "btc" nodeWell blocksWell (mempoolWith False False False False 0 0 0 60) fleetWell))
       $ \home url -> do
         newTestPortfolio home
         (errorOf <$> hwJson home ["sync", "--network", "btc"] [])

@@ -1,5 +1,7 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | The keys of the test wallets, derived from their mnemonics. The shared
 -- wallet of "Haskoin.Wallet.TestUtils" writes its keys and the fingerprint
@@ -13,9 +15,9 @@ module Haskoin.Wallet.KeysSpec where
 import Control.Monad (forM_)
 import Control.Monad.Except (ExceptT)
 import Crypto.KDF.PBKDF2 (Parameters (..), fastPBKDF2_SHA512)
-import qualified Data.Aeson as Json
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
+import qualified Data.Bytewise.Json as Json
 import Data.Default (def)
 import Data.List (isInfixOf, nub)
 import Data.Maybe (fromJust)
@@ -28,6 +30,7 @@ import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret (..))
 import Haskoin.Wallet.Database (DB, DBAddress (..))
 import Haskoin.Wallet.Database.Address (genExtAddress, nextChangeAddress)
 import Haskoin.Wallet.Keys
+import Haskoin.Wallet.Network (AnyNetwork (..), portfolioNetworks)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Numeric.Natural (Natural)
@@ -101,12 +104,12 @@ kindSpec =
     -- The first receiving key of the bip44 and of the bip84 account of the
     -- test wallet, whose addresses are those of the test fixtures
     it "give a key its address: P2PKH for bip44, P2WPKH for bip84" $ do
-      addrToText btc (keyAddress Bip44 (pubAt firstKey testAccountPub)) `shouldBe` Just (externalAddrsText !! 0)
-      addrToText btc (keyAddress Bip84 (pubAt firstKey testSegwitAccountPub)) `shouldBe` Just (segwitExternalAddrsText !! 0)
+      addrToText <$> keyAddress @'Btc Bip44 (pubAt firstKey testAccountPub) `shouldBe` Just (externalAddrsText !! 0)
+      addrToText <$> keyAddress @'Btc Bip84 (pubAt firstKey testSegwitAccountPub) `shouldBe` Just (segwitExternalAddrsText !! 0)
 
     it "give a key the script of its address, which an account spends the coins of" $ do
       let public = wrapPubKey True (pubAt firstKey testSegwitAccountPub).key
-      outputAddress btc (keyScript Bip84 public) `shouldBe` Just (segwitExternalAddr 0)
+      outputAddress (keyScript Bip84 public) `shouldBe` Just (segwitExternalAddr 0)
       spendsScript Bip84 (keyScript Bip84 public) `shouldBe` True
       spendsScript Bip44 (keyScript Bip84 public) `shouldBe` False
       spendsScript Bip44 (keyScript Bip44 public) `shouldBe` True
@@ -160,7 +163,7 @@ portfolioAccountsSpec =
       pathsOf 1 `shouldBe` ["/44'/0'/1'", "/84'/0'/1'", "/44'/145'/1'", "/44'/1'/1'", "/84'/1'/1'"]
 
     it "rank their networks in the order hw lists them, which orders whatever it groups by network" $
-      map networkRank [btc, bch, btcTestnet3, btcTest4, btcRegTest, bchTest3, bchTest4, bchRegTest] `shouldBe` [0, 1, 2, 3, 4, 5, 6, 7]
+      map networkRank [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTestnet3, AnyNetwork btcTest4, AnyNetwork btcRegTest, AnyNetwork bchTest3, AnyNetwork bchTest4, AnyNetwork bchRegTest] `shouldBe` [0, 1, 2, 3, 4, 5, 6, 7]
 
 -- | The keys of portfolio 1 of the test wallet that the shared fixtures
 -- do not have: m/44'/145'/1', m/44'/1'/1' and m/84'/1'/1'. They were
@@ -179,55 +182,55 @@ portfolioKeysSpec =
 
     it "are, for portfolio 0 on btc, the keys at m/44'/0'/0' and m/84'/0'/0'" $ do
       keys <- portfolioKeys 0
-      keyOf keys btc Bip44 `shouldBe` [testAccountXPub]
-      keyOf keys btc Bip84 `shouldBe` [testSegwitAccountXPub]
+      keyOf keys (AnyNetwork btc) Bip44 `shouldBe` [testAccountXPub]
+      keyOf keys (AnyNetwork btc) Bip84 `shouldBe` [testSegwitAccountXPub]
 
     it "are, for portfolio 0 on bch, the key at m/44'/145'/0'" $ do
       keys <- portfolioKeys 0
-      keyOf keys bch Bip44 `shouldBe` [testAccountXPubBch]
+      keyOf keys (AnyNetwork bch) Bip44 `shouldBe` [testAccountXPubBch]
 
     -- The coin type of every test network is 1
     it "are one key for the bip44 accounts of the six test networks, the key at m/44'/1'/0'" $ do
       keys <- portfolioKeys 0
-      concatMap (\net -> keyOf keys net Bip44) [btcTestnet3, btcTest4, btcRegTest, bchTest3, bchTest4, bchRegTest]
+      concatMap (\net -> keyOf keys net Bip44) [AnyNetwork btcTestnet3, AnyNetwork btcTest4, AnyNetwork btcRegTest, AnyNetwork bchTest3, AnyNetwork bchTest4, AnyNetwork bchRegTest]
         `shouldBe` replicate 6 testAccountXPubTest
 
     it "are one key for the bip84 accounts of the three test networks of Bitcoin, the key at m/84'/1'/0'" $ do
       keys <- portfolioKeys 0
-      concatMap (\net -> keyOf keys net Bip84) [btcTestnet3, btcTest4, btcRegTest]
+      concatMap (\net -> keyOf keys net Bip84) [AnyNetwork btcTestnet3, AnyNetwork btcTest4, AnyNetwork btcRegTest]
         `shouldBe` replicate 3 testSegwitAccountXPubTest
 
     it "are no bip84 key on the networks of Bitcoin Cash, which have no SegWit" $ do
       keys <- portfolioKeys 0
-      concatMap (\net -> keyOf keys net Bip84) [bch, bchTest3, bchTest4, bchRegTest] `shouldBe` []
+      concatMap (\net -> keyOf keys net Bip84) [AnyNetwork bch, AnyNetwork bchTest3, AnyNetwork bchTest4, AnyNetwork bchRegTest] `shouldBe` []
 
     -- Twelve accounts from five keys
     it "are, for portfolio 1, the keys at the same paths with 1' as the last step" $ do
       keys <- portfolioKeys 1
-      keyOf keys btc Bip44 `shouldBe` [testAccountXPub1]
-      keyOf keys btc Bip84 `shouldBe` [testSegwitAccountXPub1]
-      keyOf keys bch Bip44 `shouldBe` [testAccountXPubBch1]
-      keyOf keys btcTest4 Bip44 `shouldBe` [testAccountXPubTest1]
-      keyOf keys bchRegTest Bip44 `shouldBe` [testAccountXPubTest1]
-      keyOf keys btcRegTest Bip84 `shouldBe` [testSegwitAccountXPubTest1]
+      keyOf keys (AnyNetwork btc) Bip44 `shouldBe` [testAccountXPub1]
+      keyOf keys (AnyNetwork btc) Bip84 `shouldBe` [testSegwitAccountXPub1]
+      keyOf keys (AnyNetwork bch) Bip44 `shouldBe` [testAccountXPubBch1]
+      keyOf keys (AnyNetwork btcTest4) Bip44 `shouldBe` [testAccountXPubTest1]
+      keyOf keys (AnyNetwork bchRegTest) Bip44 `shouldBe` [testAccountXPubTest1]
+      keyOf keys (AnyNetwork btcRegTest) Bip84 `shouldBe` [testSegwitAccountXPubTest1]
 
     it "are those of another seed for another mnemonic" $ do
       second <- expectRight $ seedOf testMnemonic2
       keys <- maybe (fail "The seed has no portfolio 0") return (seedPortfolioKeys second 0)
-      keyOf keys btc Bip44 `shouldBe` [testAccountXPub2]
+      keyOf keys (AnyNetwork btc) Bip44 `shouldBe` [testAccountXPub2]
 
     -- BIP32 says to skip an index whose child key is invalid
     it "are none at an index where a child key is invalid, so the seed has no portfolio there" $
       (length <$> seedPortfolioKeys seedWithoutIndex1 1) `shouldBe` Nothing
   where
-    portfolioKeys :: Natural -> IO [(Network, AccountKind, XPubKey)]
+    portfolioKeys :: Natural -> IO [(AnyNetwork, AccountKind, XPubKey)]
     portfolioKeys index = do
       seed <- expectRight $ seedOf testMnemonic
       maybe (fail "The seed has no portfolio at the index") return (seedPortfolioKeys seed index)
     -- The keys of the accounts of a kind on a network, as their network
     -- writes them
-    keyOf :: [(Network, AccountKind, XPubKey)] -> Network -> AccountKind -> [Text]
-    keyOf keys net kind = [xPubExport net key | (keyNet, keyKind, key) <- keys, keyNet == net, keyKind == kind]
+    keyOf :: [(AnyNetwork, AccountKind, XPubKey)] -> AnyNetwork -> AccountKind -> [Text]
+    keyOf keys net kind = [xPubExport typed key | (keyNet@(AnyNetwork typed), keyKind, key) <- keys, keyNet == net, keyKind == kind]
 
 {- The path of an address in a portfolio -}
 
@@ -288,17 +291,17 @@ foreignKindSpec =
       (xPubExport btc <$> seedForeignKey seed Bip44OfBitcoin bch 0) `shouldBe` Just testAccountXPub
 
     it "give a key its address: P2SH-P2WPKH for bip49, P2TR for bip86, P2PKH for the bip44 accounts of Bitcoin" $ do
-      (addrToText btc =<< foreignAddress Bip49 btc (pubAt firstKey testWrappedAccountPub)) `shouldBe` Just (wrappedExternalAddrsText !! 0)
-      (addrToText btc =<< foreignAddress Bip86 btc (pubAt firstKey testTaprootAccountPub)) `shouldBe` Just (taprootExternalAddrsText !! 0)
-      foreignAddress Bip44OfBitcoin bch (pubAt firstKey testAccountPub) `shouldBe` Just (externalAddr 0)
+      (addrToText <$> foreignAddress @'Btc Bip49 (pubAt firstKey testWrappedAccountPub)) `shouldBe` Just (wrappedExternalAddrsText !! 0)
+      (addrToText <$> foreignAddress @'Btc Bip86 (pubAt firstKey testTaprootAccountPub)) `shouldBe` Just (taprootExternalAddrsText !! 0)
+      foreignAddress @'Bch Bip44OfBitcoin (pubAt firstKey testAccountPub) `shouldBe` Just (keyHashOn (externalAddr 0))
 
     -- A Taproot output is a SegWit one, which Bitcoin Cash does not have
     it "give a key of bip86 no address on Bitcoin Cash, which has no SegWit" $
-      foreignAddress Bip86 bch (pubAt firstKey testTaprootAccountPub) `shouldBe` Nothing
+      foreignAddress @'Bch Bip86 (pubAt firstKey testTaprootAccountPub) `shouldBe` Nothing
 
     -- A P2SH-P2WPKH script on Bitcoin Cash is spent without a signature
     it "give a key of bip49 no address on Bitcoin Cash, which has no SegWit" $
-      foreignAddress Bip49 bch (pubAt firstKey testWrappedAccountPub) `shouldBe` Nothing
+      foreignAddress @'Bch Bip49 (pubAt firstKey testWrappedAccountPub) `shouldBe` Nothing
 
     -- The vectors of BIP 49 and BIP 86, for the mnemonic of eleven times
     -- "abandon" and "about", without a passphrase. BIP 86 tweaks the key
@@ -306,10 +309,10 @@ foreignKindSpec =
     it "derive the addresses of the test vectors of BIP 49 and BIP 86" $ do
       seed <- expectRight $ seedOf abandonMnemonic
       wrapped <- maybe (fail "The key is invalid") return (seedForeignKey seed Bip49 btcTestnet3 0)
-      (addrToText btcTestnet3 =<< foreignAddress Bip49 btcTestnet3 (pubAt firstKey wrapped)) `shouldBe` Just "2Mww8dCYPUpKHofjgcXcBCEGmniw9CoaiD2"
+      (addrToText <$> foreignAddress @'BtcTest Bip49 (pubAt firstKey wrapped)) `shouldBe` Just "2Mww8dCYPUpKHofjgcXcBCEGmniw9CoaiD2"
       taproot <- maybe (fail "The key is invalid") return (seedForeignKey seed Bip86 btc 0)
       xPubExport btc taproot `shouldBe` "xpub6BgBgsespWvERF3LHQu6CnqdvfEvtMcQjYrcRzx53QJjSxarj2afYWcLteoGVky7D3UKDP9QyrLprQ3VCECoY49yfdDEHGCtMMj92pReUsQ"
-      let addressAt path = addrToText btc =<< foreignAddress Bip86 btc (pubAt path taproot)
+      let addressAt path = addrToText <$> foreignAddress @'Btc Bip86 (pubAt path taproot)
       addressAt (Deriv :/ idx 0 :/ idx 0) `shouldBe` Just "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr"
       addressAt (Deriv :/ idx 0 :/ idx 1) `shouldBe` Just "bc1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0was9fqzwh"
       addressAt (Deriv :/ idx 1 :/ idx 0) `shouldBe` Just "bc1p3qkhfews2uk44qtvauqyr2ttdsw7svhkl9nkm9s9c3x4ax5h60wqwruhk7"
@@ -352,14 +355,14 @@ sharesSeedSpec = do
     -- The first one is the address the device tests give for the seed
     it "derives the first two addresses of that account" $ do
       let account = fromJust $ xPubImport btcTestnet3 testSharesTestnetXPub
-          addressAt i = addrToText btcTestnet3 (keyAddress Bip44 (pubAt (Deriv :/ idx 0 :/ pathStep i) account))
+          addressAt i = addrToText <$> keyAddress @'BtcTest Bip44 (pubAt (Deriv :/ idx 0 :/ pathStep i) account)
       map addressAt [0, 1 :: Int] `shouldBe` map Just testSharesTestnetAddrs
 
     it "derives the public key of its bip44 account 0 on Bitcoin from the public side of the seed, and its first address" $ do
       seed <- expectRight $ secretSeed testSharesSecret
       let account = seedAccountKey seed Bip44 btc 0
       fmap (xPubExport btc) account `shouldBe` Just testSharesXPub
-      fmap (addrToText btc . keyAddress Bip44 . pubAt (Deriv :/ idx 0 :/ idx 0)) account `shouldBe` Just (Just testSharesAddr)
+      fmap (fmap addrToText . keyAddress @'Btc Bip44 . pubAt (Deriv :/ idx 0 :/ idx 0)) account `shouldBe` Just (Just testSharesAddr)
 
     it "has the fingerprint of its master public key" $
       fingerprintToText . seedFingerprint <$> secretSeed testSharesSecret `shouldBe` Right testSharesFingerprintText

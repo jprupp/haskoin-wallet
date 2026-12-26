@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DuplicateRecordFields #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -54,31 +55,31 @@ spec = do
 
 -- | A confirmed coin of the test wallet: the output of a fake transaction,
 -- at an external address
-coin :: Word8 -> Word32 -> Natural -> Store.Unspent
+coin :: Word8 -> Word32 -> Natural -> Store.Unspent 'Btc
 coin w i = storeCoin (fakeTxHash w, i) (Just 800000) (externalAddr (fromIntegral i))
 
 -- | The same at a receiving address of the bip84 account of the test
 -- wallet: a P2WPKH coin
-segwitCoin :: Word8 -> Word32 -> Natural -> Store.Unspent
+segwitCoin :: Word8 -> Word32 -> Natural -> Store.Unspent 'Btc
 segwitCoin w i = storeCoin (fakeTxHash w, i) (Just 800000) (segwitExternalAddr (fromIntegral i))
 
 -- | The coins of 50000 and 30000 satoshis
-twoCoins :: [Store.Unspent]
+twoCoins :: [Store.Unspent 'Btc]
 twoCoins = [coin 1 0 50000, coin 1 1 30000]
 
 -- | The coins of a portfolio that has both types: 50000 at the first
 -- receiving address of its bip44 account, and 30000 at that of its bip84
 -- account
-bothTypes :: [Store.Unspent]
+bothTypes :: [Store.Unspent 'Btc]
 bothTypes = [coin 1 0 50000, segwitCoin 3 0 30000]
 
 -- | The amounts of a send-all of the coins, at 10 satoshis per virtual byte
-amounts :: [Store.Unspent] -> [(Address, Share)] -> Either String [(Address, Natural)]
+amounts :: [Store.Unspent 'Btc] -> [(Address 'Btc, Share)] -> Either String [(Address 'Btc, Natural)]
 amounts = sendAllAmounts UnitSatoshi 10
 
 -- | The portfolio as the builder sees it: the coins, and the paths of the
 -- first ten receiving addresses of its bip44 and of its bip84 account
-found :: [Store.Unspent] -> [(Address, PoolPath)] -> SendAllCoins
+found :: [Store.Unspent 'Btc] -> [(Address 'Btc, PoolPath)] -> SendAllCoins 'Btc
 found unspents recipients =
   SendAllCoins
     { coins = unspents,
@@ -90,38 +91,38 @@ found unspents recipients =
     }
 
 -- | Build with the seed 0, at 10 satoshis per virtual byte
-build :: SendAllCoins -> [(Address, Share)] -> Either String BuiltTx
+build :: SendAllCoins 'Btc -> [(Address 'Btc, Share)] -> Either String (BuiltTx 'Btc)
 build wallet recipients = buildSendAll btc UnitSatoshi (mkStdGen 0) wallet recipients 10 800002
 
 -- | The outputs of a transaction as addresses and amounts, by amount, since
 -- the builder shuffles them
-outputsOf :: Tx -> [(Address, Word64)]
-outputsOf transaction = sortOn snd [(forceRight (scriptToAddressBS btc out.script), out.value) | out <- transaction.outputs]
+outputsOf :: Tx 'Btc -> [(Address 'Btc, Word64)]
+outputsOf transaction = sortOn snd [(forceRight (scriptToAddressBS out.script), out.value.get) | out <- transaction.outputs]
 
 -- | The report on the dust coins of 1200, 900 and 546 satoshis, beside the
 -- coins of 50000 and 30000, all sent to one address, and whether other coins
 -- stay in the portfolio
-threeDustReport :: Bool -> DustReport
+threeDustReport :: Bool -> DustReport 'Btc
 threeDustReport othersStaying =
   sendAllDustReport 10 [(otherAddr 0, Remainder)] twoCoins [coin 2 1 900, coin 2 0 1200, coin 2 2 546] othersStaying
 
 -- | The report on one dust coin beside the coins of 50000 and 30000
-oneDustReport :: Natural -> DustReport
+oneDustReport :: Natural -> DustReport 'Btc
 oneDustReport value = sendAllDustReport 10 [(otherAddr 0, Remainder)] twoCoins [coin 2 0 value] False
 
 -- | The three dust coins of 'threeDustReport' as coins shows them: each
 -- at the receiving address of the bip44 account with its index
-threeDustViews :: [JsonCoin]
+threeDustViews :: [JsonCoin 'Btc]
 threeDustViews = [coinViewAt (legacyPath (Deriv :/ idx 0 :/ pathStep i)) (coin 2 i v) | (i, v) <- [(0, 1200), (1, 900), (2, 546)]]
 
 -- | The dust coin of 'oneDustReport' of the value given as coins shows it,
 -- at the first receiving address of the bip44 account
-oneDustView :: Natural -> [JsonCoin]
+oneDustView :: Natural -> [JsonCoin 'Btc]
 oneDustView value = [coinViewAt (legacyPath (Deriv :/ idx 0 :/ idx 0)) (coin 2 0 value)]
 
 -- | The report on the dust coins given beside the coins of 50000 and
 -- 30000, all sent to one address
-dustReportOf :: [Store.Unspent] -> DustReport
+dustReportOf :: [Store.Unspent 'Btc] -> DustReport 'Btc
 dustReportOf dust = sendAllDustReport 10 [(otherAddr 0, Remainder)] twoCoins dust False
 
 {- Dust coins -}
@@ -230,13 +231,15 @@ buildSpec =
 
     it "is a version 2 transaction with the lock time given, its inputs marked replaceable on Bitcoin" $ do
       built <- expectRight $ build (found twoCoins []) [(otherAddr 0, Remainder)]
-      (built.tx.version, built.tx.locktime) `shouldBe` (2, 800002)
-      ((.sequence) <$> built.tx.inputs) `shouldBe` [0xfffffffd, 0xfffffffd]
+      (built.tx.version, built.tx.locktime) `shouldBe` (2, LockTime 800002)
+      ((.sequence) <$> built.tx.inputs) `shouldBe` [Sequence 0xfffffffd, Sequence 0xfffffffd]
 
     -- 0xfffffffe: not final, so the lock time applies, and not replaceable
     it "gives every input of Bitcoin Cash, which replaces no transaction, the highest sequence under which the lock time applies" $ do
-      built <- expectRight $ buildSendAll bch UnitSatoshi (mkStdGen 0) (found twoCoins []) [(otherAddr 0, Remainder)] 10 800002
-      ((.sequence) <$> built.tx.inputs) `shouldBe` [0xfffffffe, 0xfffffffe]
+      let cashAddr = keyHashOn (externalAddr 0)
+          cashCoins = SendAllCoins {coins = [storeCoin (fakeTxHash 1, i) (Just 800000) cashAddr value | (i, value) <- [(0, 50000), (1, 30000)]], coinPaths = Map.fromList [(cashAddr, legacyPath (Deriv :/ idx 0 :/ idx 0))], recipientPaths = Map.empty}
+      built <- expectRight $ buildSendAll bch UnitSatoshi (mkStdGen 0) cashCoins [(keyHashOn (otherAddr 0), Remainder)] 10 800002
+      ((.sequence) <$> built.tx.inputs) `shouldBe` [Sequence 0xfffffffe, Sequence 0xfffffffe]
 
     -- Nodes relay a transaction of at most 100000 virtual bytes. 676 P2PKH
     -- coins sent to one P2PKH output take 12 + 676 × 148 + 34 = 100094
@@ -279,7 +282,7 @@ reportSpec =
     -- account. Each shows as coins shows it, by its short id first, as
     -- --coin takes it.
     it "lists the dust coins, the largest first, each as coins shows it with the rates it is worth spending at, then what spending and leaving them does" $ do
-      shown <- renderedLines <$> dustReportDoc btc UnitBitcoin threeDustViews (threeDustReport False)
+      shown <- renderedLines <$> dustReportDoc UnitBitcoin threeDustViews (threeDustReport False)
       shown
         `shouldBe` [ "3 coins cost more to spend than they are worth at 10 sat/vB, 0.00001480 btc each:",
                      "",
@@ -301,7 +304,7 @@ reportSpec =
 
     -- In satoshis, as --unit sat asks
     it "does not say the portfolio has no coin left when other coins stay in it" $ do
-      shown <- renderedLines <$> dustReportDoc btc UnitSatoshi threeDustViews (threeDustReport True)
+      shown <- renderedLines <$> dustReportDoc UnitSatoshi threeDustViews (threeDustReport True)
       (shown !! 14)
         `shouldBe` "Spending them adds 4440 sats of fee for 2646 sats of coins. What remains for the addresses without an amount is 74806 sats instead of 76600 sats, 1794 sats less."
 
@@ -312,20 +315,20 @@ reportSpec =
     -- least 546 at up to (1200 - 546) / 192 = 3 satoshis a byte
     it "tells of one dust coin in the singular" $ do
       let report = oneDustReport 1200
-      shown <- renderedLines <$> dustReportDoc btc UnitSatoshi (oneDustView 1200) report
+      shown <- renderedLines <$> dustReportDoc UnitSatoshi (oneDustView 1200) report
       (shown !! 0) `shouldBe` "1 coin costs more to spend than it is worth at 10 sat/vB, 1480 sats:"
       (shown !! 7) `shouldBe` "Leaving it, the portfolio keeps 1200 sats. Once the other coins are gone, it can only be spent at 3 sat/vB or less."
       dustQuestion report `shouldBe` "Spend it too?"
 
     -- At 1 satoshi a byte, the 192 bytes leave 600 - 192 = 408
     it "tells when the dust coins can never be spent alone" $ do
-      shown <- renderedLines <$> dustReportDoc btc UnitSatoshi (oneDustView 600) (oneDustReport 600)
+      shown <- renderedLines <$> dustReportDoc UnitSatoshi (oneDustView 600) (oneDustReport 600)
       (shown !! 7)
         `shouldBe` "Leaving it, the portfolio keeps 600 sats. Once the other coins are gone, it can never be spent: any fee would leave less than 546 sats."
 
     -- Its input costs 148 at 1 satoshi a byte
     it "tells of a coin worth less than its fee at any rate" $ do
-      shown <- renderedLines <$> dustReportDoc btc UnitSatoshi (oneDustView 148) (oneDustReport 148)
+      shown <- renderedLines <$> dustReportDoc UnitSatoshi (oneDustView 148) (oneDustReport 148)
       take 3 (drop 2 shown)
         `shouldBe` [ "00000000:0  time unknown                  148 sats  spendable, 3 confirmations",
                      "  at 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj  bip44/0/0",
@@ -362,7 +365,7 @@ reportSpec =
     -- satoshis a byte, and the coin of 600 up to (600 - 1) / 68 = 8.
     it "gives each dust coin the fee of its own input when the dust coins are of both types" $ do
       let views = [coinViewAt (legacyPath (Deriv :/ idx 0 :/ idx 0)) (coin 2 0 1200), coinViewAt (segwitPath (Deriv :/ idx 0 :/ idx 1)) (segwitCoin 2 1 600)]
-      shown <- renderedLines <$> dustReportDoc btc UnitSatoshi views (dustReportOf [coin 2 0 1200, segwitCoin 2 1 600])
+      shown <- renderedLines <$> dustReportDoc UnitSatoshi views (dustReportOf [coin 2 0 1200, segwitCoin 2 1 600])
       take 9 shown
         `shouldBe` [ "2 coins cost more to spend than they are worth at 10 sat/vB:",
                      "",

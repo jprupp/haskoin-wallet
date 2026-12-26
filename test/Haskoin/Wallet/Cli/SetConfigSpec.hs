@@ -16,6 +16,7 @@ import Haskoin.Wallet.Cli.SetConfig
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Keys (AccountKind (..))
+import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.TestUtils (newConfig)
 import Test.Hspec
 
@@ -60,7 +61,7 @@ inFileSpec =
       optionsOfAnswers everyKey newConfig newConfig `shouldBe` noSettings
 
     it "are the default network alone when it alone was changed" $
-      optionsOfAnswers everyKey newConfig newConfig {configDefaultNetwork = bch} `shouldBe` noSettings {network = Just bch}
+      optionsOfAnswers everyKey newConfig newConfig {configDefaultNetwork = AnyNetwork bch} `shouldBe` noSettings {network = Just (AnyNetwork bch)}
 
     it "are the default type alone when it alone was changed" $
       optionsOfAnswers everyKey newConfig newConfig {configDefaultType = Bip84} `shouldBe` noSettings {kind = Just Bip84}
@@ -91,11 +92,11 @@ inFileSpec =
 
     it "are the server of one network alone when it alone was changed" $
       optionsOfAnswers everyKey newConfig (withNetworkHost btc (ServedBy (ServerAt "http://localhost:3000/")) newConfig)
-        `shouldBe` noSettings {hosts = [(btc, ServedBy (ServerAt "http://localhost:3000/"))]}
+        `shouldBe` noSettings {hosts = [(AnyNetwork btc, ServedBy (ServerAt "http://localhost:3000/"))]}
 
     it "are offline for a network whose server was taken away" $
       optionsOfAnswers everyKey (withNetworkHost bch (ServedBy (ServerAt "https://api.haskoin.com/bch/")) newConfig) newConfig
-        `shouldBe` noSettings {hosts = [(bch, OfflineNetwork)]}
+        `shouldBe` noSettings {hosts = [(AnyNetwork bch, OfflineNetwork)]}
 
     it "are the requests at once alone when they alone were changed" $
       optionsOfAnswers everyKey newConfig newConfig {configParallelRequests = 4} `shouldBe` noSettings {parallelRequests = Just 4}
@@ -107,7 +108,7 @@ inFileSpec =
     -- no server.
     it "hide the networks that were unchecked, and show those that were checked" $
       optionsOfAnswers everyKey newConfig (withNetworkHost bch HiddenNetwork (withNetworkHost btcTest4 OfflineNetwork newConfig))
-        `shouldBe` noSettings {hosts = [(bch, HiddenNetwork), (btcTest4, OfflineNetwork)]}
+        `shouldBe` noSettings {hosts = [(AnyNetwork bch, HiddenNetwork), (AnyNetwork btcTest4, OfflineNetwork)]}
 
     it "are an option for each of two settings that were changed" $
       optionsOfAnswers everyKey newConfig newConfig {configUnit = UnitBit, configGap = 30}
@@ -133,7 +134,7 @@ notInFileSpec =
 
     -- btc is shown, and has no server
     it "are offline for a shown network whose answer kept no server, when the file does not set its key" $
-      optionsOfAnswers (filter (/= "host-btc") everyKey) newConfig newConfig `shouldBe` noSettings {hosts = [(btc, OfflineNetwork)]}
+      optionsOfAnswers (filter (/= "host-btc") everyKey) newConfig newConfig `shouldBe` noSettings {hosts = [(AnyNetwork btc, OfflineNetwork)]}
 
     -- btctest4 is hidden, so its server had no question. No key hides it
     -- as none does.
@@ -149,7 +150,7 @@ notInFileSpec =
     it "are an option for every answer when the file sets no key" $
       optionsOfAnswers [] newConfig newConfig
         `shouldBe` SetConfig
-          { network = Just btc,
+          { network = Just (AnyNetwork btc),
             kind = Just Bip44,
             unit = Just UnitBitcoin,
             view = Just Compact,
@@ -157,7 +158,7 @@ notInFileSpec =
             journal = Just False,
             autoBackupDatabase = Just True,
             autoBackupLabels = Just True,
-            hosts = [(btc, OfflineNetwork), (bch, OfflineNetwork)],
+            hosts = [(AnyNetwork btc, OfflineNetwork), (AnyNetwork bch, OfflineNetwork)],
             parallelRequests = Just 1,
             gap = Just 20
           }

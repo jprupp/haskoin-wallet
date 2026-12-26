@@ -1,5 +1,6 @@
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TupleSections #-}
 
 -- | The addresses of a portfolio: receive, which gives out the next
@@ -34,6 +35,7 @@ import Haskoin.Wallet.Database.BestBlock (poolEverSynced)
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), withAnyNetwork)
 
 -- | Give out the next receiving address of the account --network and
 -- --type pick in the active portfolio ('chooseAccount'), with the label
@@ -67,12 +69,13 @@ addressesListing cfg portfolio target internal kept paging = do
   accounts <- listedAccounts cfg portfolio target.network target.kind
   -- An account without an address shows nothing, synced or not: its
   -- addresses say themselves that they are not synced
-  synced <- forM accounts $ \(_, acc) -> (`SectionSync` False) <$> lift (poolEverSynced (accountPool acc))
+  synced <- forM accounts $ \(_, acc) -> (`SectionSync` False) <$> lift (case accountPool acc of On _ pool -> poolEverSynced pool)
   let addrType = if internal then AddrInternal else AddrExternal
       listed = zip accounts synced
       section startM ((accId, acc), state) =
-        let net = accountNetwork acc
-         in Listing
+        case accountNetwork acc of
+          AnyNetwork net ->
+            Listing
               { listingStart = startM,
                 listingRows = \afterM countM -> do
                   addrs <- lift $ keptAddressesAfter (listedOrder paging) accId addrType kept afterM countM
@@ -80,7 +83,7 @@ addressesListing cfg portfolio target internal kept paging = do
                   tagsOf <- lift $ tagsOfAddressRows addrs
                   return [(addr, fundsAt state.sectionEverSynced totals addr, tagsOf addr) | addr <- addrs],
                 listingCursor = \(addr, _, _) -> Right (dBAddressIndex addr),
-                listingAnswer = grouped state ResponseAddresses (groupOf portfolio net [(accId, acc)] state),
+                listingAnswer = grouped state ResponseAddresses (groupOf portfolio (AnyNetwork net) [(accId, acc)] state),
                 listingWhole = False,
                 listingShownEmpty = False
               }
@@ -88,7 +91,7 @@ addressesListing cfg portfolio target internal kept paging = do
     Nothing -> return (listed, Nothing)
     Just text -> do
       liftEither (afterAnAddress text)
-      tried <- forM accounts $ \(accId, acc) -> lift (runExceptT (listedAddress (accountNetwork acc) accId addrType text))
+      tried <- forM accounts $ \(accId, acc) -> lift (withAnyNetwork (accountNetwork acc) (\net -> runExceptT (listedAddress net accId addrType text)))
       found <- liftEither $ sectionOfAddress text (zip (accountNetwork . snd <$> accounts) (either (const Nothing) Just <$> tried))
       case (found, tried) of
         (Just (i, row), _) -> return (drop i listed, Just (dBAddressIndex row))
@@ -120,7 +123,7 @@ balancesListing cfg portfolio target kept paging = do
   _ <- requireTags kept.keptTags
   accounts <- listedAccounts cfg portfolio target.network target.kind
   let networks = byNetwork accounts
-  sections <- forM networks $ \(net, onNet) -> do
+  sections <- forM networks $ \(AnyNetwork net, onNet) -> do
     let accIds = fst <$> onNet
     -- The total of the network, over every address the section covers
     total <- foldMap snd <$> coinBalancesAfter UsualOrder net accIds kept Nothing Nothing
@@ -133,7 +136,7 @@ balancesListing cfg portfolio target kept paging = do
             tagsOf <- lift $ tagsOfAddressRows (fst <$> rows)
             return [(addr, balance, tagsOf addr) | (addr, balance) <- rows],
           listingCursor = \(addr, balance, _) -> Right (addr, balance),
-          listingAnswer = grouped state ResponseBalances (\rows -> (groupOf portfolio net onNet state rows, total)),
+          listingAnswer = grouped state ResponseBalances (\rows -> (groupOf portfolio (AnyNetwork net) onNet state rows, total)),
           listingWhole = False,
           listingShownEmpty = state.sectionShownNotSynced
         }
@@ -141,10 +144,13 @@ balancesListing cfg portfolio target kept paging = do
     Nothing -> return (sections, Nothing)
     Just text -> do
       liftEither (afterAnAddress text)
-      held <- forM networks $ \(net, onNet) ->
-        if isJust (textToAddr net text) then (net,) . listToMaybe <$> coinBalancesAt net (fst <$> onNet) [text] else return (net, Nothing)
+      held <- forM networks $ \(named@(AnyNetwork net), onNet) ->
+        (named,) . listToMaybe <$> if readsOn net text then coinBalancesAt net (fst <$> onNet) [text] else return []
       found <- liftEither $ sectionOfAddress text held
       case found of
         Just (i, row) -> return (drop i sections, Just row)
         Nothing -> throwError $ "The address " <> cs text <> " holds no coins among those listed"
   return $ Sections paging.pagingMax (zipWith ($) from (startM : repeat Nothing))
+  where
+    readsOn :: forall n. (HwNetwork n) => Network n -> Text -> Bool
+    readsOn _ typed = isJust (textToAddr typed :: Maybe (Address n))

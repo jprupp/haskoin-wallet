@@ -34,6 +34,11 @@ The built-in haskoin-indexer: `host-NET = "local"`, the commands
   The set-up runs with a silent log: its lines repeat hw's question, and
   say that a sync starts, which only the runner does.
 
+- An index to build again (`IndexDamaged`): a file that fails its checksum, or
+  an index of an earlier build. Only a run finds it, and exits 2: `indexState`
+  still says `WalletIndex`, so `startindexer` starts the service and
+  `indexerstatus` says "set up", above the last lines of the failed service.
+
 ## systemd
 
 - A unit there while `hasUserManager` is false (sudo, su): `reachableManager`

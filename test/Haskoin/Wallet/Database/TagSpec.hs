@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -87,7 +88,7 @@ thirtyCoin = OutPoint (fakeTxHash 2) 0
 
 -- | The second payment as the portfolio sees it: 30000 received at its
 -- second receiving address, /0/1
-secondPaymentSummary :: TxSummary
+secondPaymentSummary :: TxSummary 'Btc
 secondPaymentSummary =
   paymentSummary
     { summaryAmount = 30000,
@@ -96,7 +97,7 @@ secondPaymentSummary =
 
 -- | The two payments of the story in the history of the pool, and what
 -- the account holds after them: 50000 + 30000 = 80000 confirmed
-twoPayments :: ExceptT String (DB IO) (Pool, DBAccountId, [DBAddress])
+twoPayments :: ExceptT String (DB IO) (Pool 'Btc, DBAccountId, [DBAddress])
 twoPayments = do
   pool <- testPool
   (accId, rows) <- receivingAddresses 2
@@ -111,7 +112,7 @@ twoPayments = do
 -- 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU, as the shared story has it, and
 -- the second from 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ. The tests of the
 -- contacts tell the two payers apart.
-paidFromTwo :: ExceptT String (DB IO) Pool
+paidFromTwo :: ExceptT String (DB IO) (Pool 'Btc)
 paidFromTwo = do
   pool <- testPool
   (accId, _) <- receivingAddresses 2
@@ -129,7 +130,7 @@ leftToSort = TxTagFilter [] [] True
 -- | The id and the balance of each transaction txs lists with a filter of
 -- tags, in the order given, looking up at most that many transactions by
 -- their ids
-keptIn :: Natural -> ListingOrder -> Pool -> TxTagFilter -> Maybe TxsCursor -> ExceptT String (DB IO) [(TxHash, Maybe Integer)]
+keptIn :: Natural -> ListingOrder -> Pool 'Btc -> TxTagFilter -> Maybe TxsCursor -> ExceptT String (DB IO) [(TxHash, Maybe Integer)]
 keptIn lookedUp order pool kept afterM = do
   rows <- keptTxsAfterBy lookedUp order pool kept afterM Nothing
   return [(chainTxid (chainOf (listedTxInfo listed)), listedTxBalance listed) | (listed, _) <- rows]
@@ -326,7 +327,7 @@ tagsSpec =
 -- | The pool and the account of the story with its two coins and its
 -- two receiving addresses, the first one tagged kyc, and kyc locking its
 -- coins
-kycLocksFirst :: ExceptT String (DB IO) (Pool, DBAccountId, [DBAddress])
+kycLocksFirst :: ExceptT String (DB IO) (Pool 'Btc, DBAccountId, [DBAddress])
 kycLocksFirst = do
   pool <- testPool
   (accId, rows) <- receivingAddresses 2
@@ -573,7 +574,7 @@ addressTagsSpec =
 
 -- | The addresses of others the rows of a transaction of the pool keep,
 -- in the order of the alphabet
-otherAddressesOf :: Pool -> TxHash -> DB IO [Text]
+otherAddressesOf :: Pool 'Btc -> TxHash -> DB IO [Text]
 otherAddressesOf pool hash = do
   rows <- P.selectList [DBTxOtherAddressPortfolio P.==. pool.poolPortfolio, DBTxOtherAddressTxid P.==. hashBytes hash] [P.Asc DBTxOtherAddressAddress]
   return (dBTxOtherAddressAddress . P.entityVal <$> rows)
@@ -1028,7 +1029,7 @@ txListingSpec way lookedUp =
     it "leave out a transaction at an address that is a contact on another network" $
       inDatabaseE $ do
         pool <- paidFromTwo
-        addContact bch (otherAddr 1) "Alice, on cash"
+        addContact bch (keyHashOn (otherAddr 1)) "Alice, on cash"
         lift $ tagContact bch "bitcoincash:qrauw9xxxlvgm4s6ye4swvmj4aw4c68fp579jhzlam" [kycTag]
         lift $ (fmap (map (tagText . shownTag) . contactTags) <$> contactAt bch "bitcoincash:qrauw9xxxlvgm4s6ye4swvmj4aw4c68fp579jhzlam") `dbShouldBe` Just ["kyc"]
         keptIn lookedUp UsualOrder pool (TxTagFilter [] [kycTag] False) Nothing `dbShouldBeE` []

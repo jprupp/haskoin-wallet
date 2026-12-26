@@ -42,6 +42,7 @@ import Haskoin.Wallet.Database.Rival (fillRivals)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Keys (pathStep)
+import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Tx.SignData
 import Haskoin.Wallet.Tx.Signing (parseOutsideTxSignData, parseTxFile)
@@ -154,13 +155,13 @@ addressAtPath cfg target addrType index = do
   portfolio <- requireActivePortfolio
   (accId, acc) <- chooseAccount cfg portfolio target.network target.kind
   let path = addrDeriv addrType :/ pathStep index
-  addr <- derivedAddressAt acc addrType index
+  On net addr <- derivedAddressAt acc addrType index
   -- The row is looked up by the address derived, not by its path, so that
   -- the answer shows what the key derives in either case
   held <- lift $ storedAmong [addr] (accId, acc)
   case held of
     row : _ -> addressAnswer accId row
-    [] -> ResponseDerivedAddr (accountRef portfolio acc) path <$> liftMaybe "An account derives no address of this kind" (cutAddress (accountNetwork acc) addr)
+    [] -> ResponseDerivedAddr (accountRef portfolio acc) path <$> liftMaybe "An account derives no address of this kind" (cutAddress net addr)
 
 -- | The kind of a file show names, as its first bytes tell
 data FileKind = DatabaseFile | OtherFile
@@ -242,18 +243,19 @@ shownDatabaseFile target fileScope file = do
 -- the time goes for a transaction that the wallet does not hold.
 shownTxFile :: Config -> Target -> FilePath -> BS.ByteString -> ExceptT String (DB IO) Response
 shownTxFile cfg target file bytes = do
-  TxFileRead txFile@(TxFile netM tsd _ _) _ <- txFileOfBytes (commandNetwork cfg target.network) file bytes
-  named <- fileNetwork target.network netM
+  On _ (TxFileRead asRead _) <- txFileOfBytes (commandNetwork cfg target.network) file bytes
+  named <- fileNetwork target.network (AnyNetwork <$> txFileNetwork asRead)
   activeM <- lift activePortfolioId
-  (poolM, completed) <- transactionPool cfg activeM named tsd
+  On net (PoolOfTx poolM completed) <- transactionPool cfg activeM named (txFileData asRead)
+  txFile <- liftEither $ txFileOnNetwork net asRead
+  let tsd = txFileData txFile
   case poolM of
     Just pool -> do
       keys <- lift $ poolKeys pool
-      info <- liftEither (parseTxFile pool.poolNetwork keys txFile {txFileData = completed})
-      txAnswer cfg pool =<< fillRivals pool.poolNetwork poolM tsd =<< asHeldIn pool tsd =<< lift (fillAddresses pool info)
-    Nothing -> do
-      let net = commandNetwork cfg named
-      ResponseOutsideTx net <$> (fillRivals net Nothing tsd =<< lift . fillContacts net =<< liftEither (parseOutsideTxSignData net tsd))
+      info <- liftEither (parseTxFile net keys txFile {txFileData = completed})
+      txAnswer cfg pool =<< fillRivals net poolM tsd =<< asHeldIn pool tsd =<< lift (fillAddresses pool info)
+    Nothing ->
+      ResponseOutsideTx . On net <$> (fillRivals net Nothing tsd =<< lift . fillContacts net =<< liftEither (parseOutsideTxSignData net tsd))
 
 -- | A file of a wallet, as importwallet reads it: each wallet and each
 -- portfolio as importwallet would leave it, with the labels and locks of
@@ -293,9 +295,9 @@ shownTxs cfg target named = do
   -- A pending transaction says what a recovery would miss of it
   kept <-
     sequence
-      [ (place,) <$> fillPastGap (configGap cfg) pool info
-      | (pool, place, info) <- views,
-        maybe True (== pool.poolNetwork) target.network
+      [ On net . Placed (placePortfolio view.viewPlace) <$> fillPastGap (configGap cfg) view.viewPool view.viewInfo
+      | On net view <- views,
+        maybe True (== AnyNetwork net) target.network
       ]
   when (null kept) $
     throwError $

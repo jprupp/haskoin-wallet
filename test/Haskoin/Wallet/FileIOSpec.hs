@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | The JSON files hw reads and writes, and the message of a file it cannot
@@ -6,12 +7,12 @@ module Haskoin.Wallet.FileIOSpec (spec) where
 
 import Control.Exception (ErrorCall (..), finally, throwIO)
 import Control.Monad.Except (runExceptT)
-import Data.Aeson (Value, object, (.=))
 import Data.Bits ((.&.))
+import Data.Bytewise.Json (Value, object, (.=))
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (isPrefixOf)
 import Data.Text (Text)
-import Haskoin (btc)
+import Haskoin (Net (..))
 import Haskoin.Wallet.Database.Coin (JsonCoin)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.TestUtils (inScratchDirectory, underUmask)
@@ -67,7 +68,7 @@ spec = do
       inScratchDirectory $ \dir -> do
         let file = dir </> "doc.json"
         writeJsonFile file document `shouldReturn` Right ()
-        result <- readMarshalFile btc file :: IO (Either String JsonCoin)
+        result <- readJsonFile file :: IO (Either String (JsonCoin 'Btc))
         result `shouldSatisfy` failsWith ("The file " <> file <> " could not be read: ")
 
   describe "A JSON file that cannot be written" $ do

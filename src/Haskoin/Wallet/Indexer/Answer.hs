@@ -23,12 +23,11 @@ module Haskoin.Wallet.Indexer.Answer
   )
 where
 
-import Data.Aeson
-import Data.Aeson.Types (Pair, Parser)
+import Data.Bytewise.Json (Object, Pair, Parser, Value, object, withObject, (.:), (.=))
 import Data.Text (Text)
-import Haskoin (BlockHeight, Network (..))
+import Haskoin (BlockHeight)
 import Haskoin.Wallet.Config (NetworkHost, hostOfText, hostText)
-import Haskoin.Wallet.Keys (networkNamed)
+import Haskoin.Wallet.Network (AnyNetwork, networkNamed)
 
 -- | How the indexer of a network runs on this computer
 data Runner
@@ -44,17 +43,17 @@ data IndexerAnswer
   = -- | What startindexer did on a network: whether it set the index up
     -- now, how the indexer runs, and the key of the network in the
     -- configuration: the server that hw asks about it, or offline
-    IndexerStarted !Network !Bool !Runner !NetworkHost
+    IndexerStarted !AnyNetwork !Bool !Runner !NetworkHost
   | -- | stopindexer stopped the service of the indexer of the network
-    IndexerStopped !Network
+    IndexerStopped !AnyNetwork
   | -- | resyncindexer asked for a new first sync, which the start of the
     -- indexer begins, and how the indexer runs: its service started
     -- again, or the user starts it again
-    IndexerResync !Network !Runner
+    IndexerResync !AnyNetwork !Runner
   | -- | deleteindexer deleted the indexer of the network: the folder and
     -- the bytes it held, and whether hw still asks the indexer about the
     -- network, which now answers nothing
-    IndexerDeleted !Network !FilePath !Integer !Bool
+    IndexerDeleted !AnyNetwork !FilePath !Integer !Bool
   | -- | What indexerstatus found, a network after the other
     IndexerStatuses ![IndexerStatus]
   deriving (Eq, Show)
@@ -100,7 +99,7 @@ data SyncShown
 
 -- | The state of the indexer of a network
 data IndexerStatus = IndexerStatus
-  { network :: !Network,
+  { network :: !AnyNetwork,
     -- | the folder of its index
     folder :: !FilePath,
     index :: !IndexShown,
