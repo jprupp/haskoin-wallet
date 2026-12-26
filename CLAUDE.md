@@ -23,10 +23,11 @@ and their index) and the working notes, and keeps them without asking:
 - Build: `haskell-dev build`
 - All tests: `haskell-dev test`
 - Regtests: `haskell-dev test Regtest`. They need Podman. Their nodes,
-  Valkey and Haskoin Store 3 are programs of the Nix flake of haskoin-store,
+  Valkey and Haskoin Store 4 are programs of the Nix flake of haskoin-store,
   at the commit that `test/Haskoin/Wallet/RegtestPrograms.hs` pins.
   testbed fetches them with Nix in Podman: Nix needs no install on the
-  machine. `Regtest.Indexer` needs no Podman: it runs the indexer of `hw`
+  machine. Nix compiles the store once, in about ten minutes, when the
+  cache of haskoin-store does not hold it. `Regtest.Indexer` needs no Podman: it runs the indexer of `hw`
   with the `bitcoind` of Bitcoin Core on the `PATH`, or one it downloads
   once into `~/.cache/haskoin-wallet-tests`.
 - One spec: `haskell-dev test Database.Coin` (a word of the module name;
@@ -53,12 +54,16 @@ and their index) and the working notes, and keeps them without asking:
   - Do not recommend searching addresses on the offline computer if that only works
     for small wallets and large wallets would miss the address.
   - Keep the stackage resolver aligned with the one in haskoin-core.
-  - We only support Haskoin Store 3, through the API client of haskoin-core,
-    at the commit pinned in stack.yaml. `hw` has no Haskell dependency on
-    haskoin-store or haskoin-store-data. The regtests run the store built
-    from the haskoin-store commit of `RegtestPrograms.hs`: that commit must
-    pin the haskoin-core of stack.yaml, and the two move together. We don't
-    write any code to keep backwards-compatibility with older versions.
+  - We only support one version of the store, the newest: Haskoin Store 4,
+    through haskoin-client, its API client, at the commit pinned in
+    stack.yaml. We only support one version of the indexer too: the
+    haskoin-indexer that stack.yaml pins. `hw` has no Haskell dependency on
+    haskoin-store. The regtests run the store built from the haskoin-store
+    commit of `RegtestPrograms.hs`: that commit must pin the haskoin-core of
+    stack.yaml. haskoin-core, haskoin-client, bytewise, haskoin-indexer and
+    that store commit move together. We don't write any code to keep
+    backwards-compatibility with an older store or indexer, or to read an
+    index that an older indexer wrote.
   - Before asking the user to make a decision, consider, in order:
     * Any relevant official specifications
     * How other wallets or bitcoin-core implement the feature (if it makes sense)
