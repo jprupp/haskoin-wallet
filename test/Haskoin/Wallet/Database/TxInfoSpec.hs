@@ -694,6 +694,68 @@ storingSpec =
         record pool (paymentAt (Store.MemRef 1700000000)) `dbShouldBeE` True
         (fmap dBTxInfoBlockRef <$> lift (storedRow pool (fakeTxHash 1))) `dbShouldBeE` Just (S.encode (Store.MemRef 1700000000))
 
+    -- 01 for a block, then 0xffffffff - 800000 = 0xfff3caff and
+    -- 0xffffffff - 1 = 0xfffffffe
+    it "stores the block of a transaction as its height, then its position, each counted down from the highest" $
+      inDatabaseE $ do
+        pool <- testPool
+        _ <- record pool payment
+        (fmap dBTxInfoBlockRef <$> lift (storedRow pool (fakeTxHash 1))) `dbShouldBeE` Just (hexBytes "01fff3cafffffffffe")
+
+    -- 00 for the mempool, then 0xffffffffffffffff - 1700000000 =
+    -- 0xffffffff9aac0eff
+    it "stores the time an unconfirmed transaction was seen in place of a block, counted down from the highest" $
+      inDatabaseE $ do
+        pool <- testPool
+        _ <- record pool (paymentAt (Store.MemRef 1700000000))
+        (fmap dBTxInfoBlockRef <$> lift (storedRow pool (fakeTxHash 1))) `dbShouldBeE` Just (hexBytes "00ffffffff9aac0eff")
+
+    it "starts the blocks, among the stored places, at the highest height and position" $
+      firstBlockRef `shouldBe` hexBytes "010000000000000000"
+
+    -- 1000 / 226 = 4.42, cut to 4.4
+    it "stores the summary of a payment received as this JSON, without a space, its keys sorted" $
+      inDatabaseE $ do
+        pool <- testPool
+        _ <- record pool payment
+        (fmap dBTxInfoBlob <$> lift (storedRow pool (fakeTxHash 1)))
+          `dbShouldBeE` Just
+            "{\"amount\":50000,\"changeinfee\":null,\"fee\":1000,\"feebyte\":4.4,\"locktime\":0,\"myinputs\":{},\
+            \\"myoutputs\":{\"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\":{\"label\":\"\",\"path\":\"/0/0\",\"type\":\"bip44\",\"value\":50000}},\
+            \\"nonstdinputs\":[],\"nonstdoutputs\":[],\"otherinputs\":{\"1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU\":51000},\"otheroutputs\":{},\
+            \\"repeatedoutputs\":{},\"sequences\":[4294967295],\"size\":226,\"type\":\"incoming\",\"version\":1}"
+
+    -- 40000 and the fee of 1000 leave the portfolio: -41000
+    it "stores the summary of a payment made as this JSON, with the coins it spends" $
+      inDatabaseE $ do
+        pool <- testPool
+        _ <- record pool spend
+        (fmap dBTxInfoBlob <$> lift (storedRow pool (fakeTxHash 2)))
+          `dbShouldBeE` Just
+            "{\"amount\":-41000,\"changeinfee\":null,\"fee\":1000,\"feebyte\":4.4,\"locktime\":0,\
+            \\"myinputs\":{\"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\":{\"label\":\"\",\"outpoints\":[{\"index\":0,\"txid\":\"0000000000000000000000000000000000000000000000000000000000000001\"}],\"path\":\"/0/0\",\"type\":\"bip44\",\"value\":50000}},\
+            \\"myoutputs\":{\"17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn\":{\"label\":\"\",\"path\":\"/1/0\",\"type\":\"bip44\",\"value\":9000}},\
+            \\"nonstdinputs\":[],\"nonstdoutputs\":[],\"otherinputs\":{},\"otheroutputs\":{\"1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU\":40000},\
+            \\"repeatedoutputs\":{},\"sequences\":[4294967295],\"size\":226,\"type\":\"outgoing\",\"version\":1}"
+
+    -- The output is OP_RETURN with the two bytes "hw", and the input has a
+    -- script of one byte, OP_1, which pays no address. 500 of 1500 are the
+    -- fee: 500 / 226 = 2.21.
+    it "stores an input and an output without an address with their scripts, in hexadecimal" $
+      inDatabaseE $ do
+        pool <- testPool
+        let noAddressIn = Store.StoreInput (OutPoint (fakeTxHash 9) 0) 0xffffffff BS.empty (hexBytes "51") 1500 [] Nothing
+            noAddressOut = Store.StoreOutput 0 (hexBytes "6a026877") Nothing Nothing
+        _ <- record pool (storeTx (fakeTxHash 5) (Store.BlockRef 800000 2) [noAddressIn] [outputTo (externalAddr 0) 1000, noAddressOut] 500)
+        (fmap dBTxInfoBlob <$> lift (storedRow pool (fakeTxHash 5)))
+          `dbShouldBeE` Just
+            "{\"amount\":1000,\"changeinfee\":null,\"fee\":500,\"feebyte\":2.2,\"locktime\":0,\"myinputs\":{},\
+            \\"myoutputs\":{\"1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj\":{\"label\":\"\",\"path\":\"/0/0\",\"type\":\"bip44\",\"value\":1000}},\
+            \\"nonstdinputs\":[{\"address\":null,\"coinbase\":false,\"output\":0,\"pkscript\":\"51\",\"sequence\":4294967295,\"sigscript\":\"\",\
+            \\"txid\":\"0000000000000000000000000000000000000000000000000000000000000009\",\"value\":1500,\"witness\":[]}],\
+            \\"nonstdoutputs\":[{\"address\":null,\"pkscript\":\"6a026877\",\"spender\":null,\"spent\":false,\"value\":0}],\
+            \\"otherinputs\":{},\"otheroutputs\":{},\"repeatedoutputs\":{},\"sequences\":[4294967295],\"size\":226,\"type\":\"incoming\",\"version\":1}"
+
     it "reports no change when the same summary comes again, and a change when its block moves" $
       inDatabaseE $ do
         pool <- testPool
@@ -754,6 +816,15 @@ storingSpec =
         _ <- record pool (spendAt (Store.MemRef 1700000100))
         (fmap (\kept -> (kept.droppedSummary, kept.droppedTime)) <$> droppedPayment pool (fakeTxHash 2))
           `dbShouldBeE` Just (spendSummary, seenTime)
+
+    -- The transaction is the vector of Trezor, with a witness: the row takes
+    -- whatever transaction it is given with the summary
+    it "keeps the transaction as the bytes the network has, its witness among them" $
+      inDatabaseE $ do
+        pool <- testPool
+        tx <- liftMaybe "The vector is no transaction" (eitherToMaybe (S.decode (hexBytes trezorNativeTx)))
+        _ <- lift $ repsertSummary pool (fakeTxHash 2) (Store.MemRef 1700000100) seenTime spendSummary (Just tx)
+        (fmap dBTxInfoRawTx <$> lift (storedRow pool (fakeTxHash 2))) `dbShouldBeE` Just (Just (hexBytes trezorNativeTx))
 
     -- The payer of a payment received sends it again, not the wallet
     it "keeps no transaction of an unconfirmed payment that the pool received" $

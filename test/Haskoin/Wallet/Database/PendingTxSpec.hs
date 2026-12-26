@@ -60,6 +60,7 @@ import UnliftIO (askRunInIO)
 
 spec :: Spec
 spec = do
+  signingDataSpec
   importingSpec
   namingSpec
   labellingSpec
@@ -72,6 +73,35 @@ spec = do
   fingerprintSpec
   poolOfTxSpec
   rivalsSpec
+
+-- | The signing data in the column of a row. It spends the coin of
+-- 'funding', of 20000, and pays 10000 to another wallet and 9000 of
+-- change. The hexadecimal of the two transactions was written by a script
+-- of its own, from the layout of a transaction.
+signingDataSpec :: Spec
+signingDataSpec =
+  describe "The signing data of a pending transaction, as its row holds it," $ do
+    let paying = spendingTx [(txHash funding, 0)] [(otherAddr 0, 10000), (internalAddr 0, 9000)]
+        plain = TxSignData paying [funding] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath (Deriv :/ idx 1 :/ idx 0)] Nothing Nothing [] noLabel
+        replacing = plain {txSignDataFeeRate = Just 10, txSignDataFingerprint = Just testFingerprint, txSignDataReplaces = [fakeTxHash 3, fakeTxHash 4], txSignDataLabel = "Caf\233 \"<R&D>\" /5"}
+        theTx = "\"tx\":\"01000000010f61c6fe259f0964a15f2ad9b85199ac0fc53913742488c91097b37b552ae5140000000000ffffffff0210270000000000001976a914bcb6e2aa16a725659548910d7a020414cbfe65df88ac28230000000000001976a914455aa50c2663141771ebac2096e37833911227d688ac00000000\","
+        itsInputs = "\"txinputs\":[\"010000000101000000000000000000000000000000000000000000000000000000000000000000000000ffffffff01204e0000000000001976a914c80d55223e2f1061363add2a7b0363c285bf298d88ac00000000\"]"
+        itsPaths = "\"inputpaths\":[{\"path\":\"/0/0\",\"type\":\"bip44\"}],"
+        outputPaths = "\"outputpaths\":[{\"path\":\"/1/0\",\"type\":\"bip44\"}],"
+
+    it "is this JSON, without a space, its keys sorted, for a payment built without a fee rate" $
+      blob plain `shouldBe` "{\"feerate\":null,\"fingerprint\":null," <> itsPaths <> outputPaths <> theTx <> itsInputs <> "}"
+
+    it "is this JSON for a labelled replacement, its label in UTF-8" $
+      blob replacing
+        `shouldBe` "{\"feerate\":10,\"fingerprint\":\"bc560f95\","
+          <> itsPaths
+          <> "\"label\":\"Caf\xc3\xa9 \\\"<R&D>\\\" /5\","
+          <> outputPaths
+          <> "\"replaces\":[\"0000000000000000000000000000000000000000000000000000000000000003\",\"0000000000000000000000000000000000000000000000000000000000000004\"],"
+          <> theTx
+          <> itsInputs
+          <> "}"
 
 -- | Nothing before sending: the transaction goes on, as with broadcast --yes
 withoutAsking :: (Monad m) => Network -> Maybe (Pool, Place) -> TxInfo -> ExceptT String m (String -> String)

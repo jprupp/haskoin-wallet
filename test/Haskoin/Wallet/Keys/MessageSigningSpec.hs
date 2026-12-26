@@ -41,6 +41,7 @@ spec = do
     vectorCountsSpec vectorCount [("bitcoin-core.json", 8), ("bitcoinjs-message.json", 18), ("edge-cases.json", 54), ("electrum.json", 10), ("hw-regression.json", 10), ("python-bitcoinlib.json", 200), ("trezor.json", 32)] files
     coverageSpec files
   verifySpec
+  writtenKeysSpec
   signingWarningsSpec
   blockSpec
   propertiesSpec
@@ -294,6 +295,35 @@ coverageSpec files = do
           "Missing a valid signature with the header byte " <> show header
   where
     headersOf sigs = [header | Right (header, _, _) <- decodeSignature <$> sigs]
+
+-- | The keys as the text of an object writes them, which its decoded value
+-- does not tell
+writtenKeysSpec :: Spec
+writtenKeysSpec =
+  describe "The keys written in a JSON object" $ do
+    it "are given in the order of the text, each as many times as it is written" $
+      writtenKeys "{\"b\": 1, \"a\": 2, \"b\": 3}" `shouldBe` ["b", "a", "b"]
+
+    it "are those of the object alone, not those of the objects in its values" $
+      writtenKeys "{\"a\": {\"x\": {\"y\": 1}}, \"b\": [{\"z\": 1}, [2, {\"w\": []}], {}], \"c\": null}" `shouldBe` ["a", "b", "c"]
+
+    it "are told from the braces, commas, colons and quotes in the texts of its values" $
+      writtenKeys "{\"a\": \"}, \\\"x\\\": {[\", \"b\": \"\\\\\", \"c\": -1.5e3, \"d\": true}" `shouldBe` ["a", "b", "c", "d"]
+
+    it "are read through their escapes" $
+      writtenKeys "{\"\\u0061\": 1, \"\\\"}\": 2, \"caf\xc3\xa9\": 3}" `shouldBe` ["a", "\"}", "caf\233"]
+
+    it "are found with spaces and line breaks around them, and before the object" $
+      writtenKeys " \n{ \"a\" :\t1 ,\r\n \"b\" : 2 }\n" `shouldBe` ["a", "b"]
+
+    it "are none for an empty object" $
+      writtenKeys "{}" `shouldBe` []
+
+    it "are none for JSON that is no object" $
+      map writtenKeys ["[{\"a\": 1}]", "\"a\"", "1", "null"] `shouldBe` [[], [], [], []]
+
+    it "are none for a text that is not JSON" $
+      map writtenKeys ["", "hello"] `shouldBe` [[], []]
 
 -- | What verifyMessage says of signatures written by hand
 verifySpec :: Spec
@@ -551,6 +581,14 @@ blockSpec =
     it "tells that a JSON object with a key written twice holds text outside the signed message" $
       fmap (fmap snd) (readSignedMessage ("{\"address\":\"" <> addr <> "\",\"message\":\"hello\",\"message\":\"A owes 5 btc to the bearer\",\"signature\":\"" <> helloSignature <> "\"}"))
         `shouldBe` Right (NonEmpty.singleton True)
+
+    it "tells that a JSON object with a key written twice holds text outside the signed message, when an escape spells it the second time" $
+      fmap (fmap snd) (readSignedMessage ("{\"address\":\"" <> addr <> "\",\"message\":\"hello\",\"signature\":\"" <> helloSignature <> "\",\"mess\\u0061ge\":\"A owes 5 btc to the bearer\"}"))
+        `shouldBe` Right (NonEmpty.singleton True)
+
+    it "takes for signed text a message that looks like JSON with other keys" $
+      fmap (fmap snd) (readSignedMessage ("{\"address\":\"" <> addr <> "\",\"message\":\"{\\\"note\\\": [1, 2}, \\\\\",\"signature\":\"" <> helloSignature <> "\"}"))
+        `shouldBe` Right (NonEmpty.singleton False)
 
     it "gives no block for a signature marker that no address and signature follow" $
       signedMessageBlocks

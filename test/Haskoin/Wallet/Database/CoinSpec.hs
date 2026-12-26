@@ -384,6 +384,21 @@ refreshingSpec =
         liftIO $ do
           map (\c -> (dBCoinAccount c, dBCoinValue c, S.decode (dBCoinBlockRef c))) rows `shouldBe` [(accId, 50000, Right (Store.MemRef 0))]
 
+    -- 01 for a block, 0xffffffff - 800000 = 0xfff3caff, then 0xffffffff -
+    -- 0 = 0xffffffff
+    it "stores the block of a confirmed coin as its height, then its position, each counted down from the highest" $
+      inDatabaseE $ do
+        accId <- account
+        _ <- refresh accId [confirmedPayment]
+        (map dBCoinBlockRef <$> storedAt "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj") `dbShouldBeE` [hexBytes "01fff3caffffffffff"]
+
+    -- 00 for the mempool, then 0xffffffffffffffff - 0
+    it "stores the time of an unconfirmed coin in place of a block, counted down from the highest" $
+      inDatabaseE $ do
+        accId <- account
+        _ <- refresh accId [payment]
+        (map dBCoinBlockRef <$> storedAt "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj") `dbShouldBeE` [hexBytes "00ffffffffffffffff"]
+
     it "stores a coin with the time of the transaction that paid it" $
       inDatabaseE $ do
         accId <- account

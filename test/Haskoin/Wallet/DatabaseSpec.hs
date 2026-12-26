@@ -24,6 +24,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Address (AddrType (..), chainAddressesQuery, taggedAddressesQuery)
 import Haskoin.Wallet.Database.ChangeChain (txidsAtQuery)
 import Haskoin.Wallet.Database.Coin (accountCoinsQuery)
+import Haskoin.Wallet.Database.RawTx (insertRawTx, lookupRawTx)
 import Haskoin.Wallet.Database.Tag (TagFilter (..), TxTagFilter (..), coinAtKept)
 import Haskoin.Wallet.Database.TxInfo (Standing (..), amountsThroughQuery, blockSummariesQuery, liveAmountsQuery, liveSummariesQuery, settledSummariesQuery, standingBytes, unconfirmedSummariesQuery)
 import Haskoin.Wallet.TestUtils
@@ -33,6 +34,7 @@ import Test.Hspec
 spec :: Spec
 spec = do
   keysSpec
+  rawTxSpec
   indexesSpec
   attachedCopySpec
   -- A key reads back as it was written, in its hexadecimal form
@@ -51,11 +53,45 @@ keysSpec =
       BS.take 32 (keyBytes (outpointBytes outpoint)) `shouldBe` S.encode (fakeTxHash 1)
       bytesToOutpoint (outpointBytes outpoint) `shouldBe` Right outpoint
 
+    it "store the txid a1075db5...01 as those bytes, in the order hw shows them, and read it from them" $ do
+      encodeHex (keyBytes (hashBytes a1075db5First)) `shouldBe` "a1075db5c0ffee00000000000000000000000000000000000000000000000001"
+      bytesToHash (KeyBytes (hexBytes "a1075db5c0ffee00000000000000000000000000000000000000000000000001")) `shouldBe` Right a1075db5First
+
+    -- The 32 bytes of the txid turned around, then the index in 4 bytes,
+    -- the lowest first: 258 = 0x0102, so 02010000
+    it "store the outpoint a1075db5...01:258 as the txid turned around, then the index with its lowest byte first, and read it from them" $ do
+      encodeHex (keyBytes (outpointBytes (OutPoint a1075db5First 258))) `shouldBe` "01000000000000000000000000000000000000000000000000eeffc0b55d07a102010000"
+      bytesToOutpoint (KeyBytes (hexBytes "01000000000000000000000000000000000000000000000000eeffc0b55d07a102010000")) `shouldBe` Right (OutPoint a1075db5First 258)
+
     it "put the outpoints of one transaction between its lowest and highest index" $ do
       let outpoint = OutPoint (fakeTxHash 1) 7
       outpointBytes outpoint `shouldSatisfy` (>= outpointBytes (OutPoint (fakeTxHash 1) minBound))
       outpointBytes outpoint `shouldSatisfy` (<= outpointBytes (OutPoint (fakeTxHash 1) maxBound))
       outpointBytes (OutPoint (fakeTxHash 2) 0) `shouldSatisfy` (> outpointBytes (OutPoint (fakeTxHash 1) maxBound))
+
+-- | The transactions the coins come from. The transactions and their txids
+-- are those of the vectors of Trezor.
+rawTxSpec :: Spec
+rawTxSpec =
+  describe "The row of a raw transaction" $ do
+    it "holds the txid as hw shows it, and the bytes the network has, for a legacy transaction" $
+      inDatabase $ do
+        insertRawTx (txOf trezorLegacyTx)
+        tableRows "d_b_raw_tx"
+          `dbShouldBe` [[PersistByteString (hexBytes "87be0736f202f7c2bff0781b42bad3e0cdcb54761939da69ea793a3735552c56"), PersistByteString (hexBytes trezorLegacyTx)]]
+
+    it "holds the marker and the witness of a SegWit transaction too, which its txid leaves out" $
+      inDatabase $ do
+        insertRawTx (txOf trezorNativeTx)
+        tableRows "d_b_raw_tx"
+          `dbShouldBe` [[PersistByteString (hexBytes "65047a2b107d6301d72d4a1e49e7aea9cf06903fdc4ae74a4a9bba9bc1a414d2"), PersistByteString (hexBytes trezorNativeTx)]]
+
+    it "is read back as the transaction, with its witness" $
+      inDatabaseE $ do
+        lift $ insertRawTx (txOf trezorNativeTx)
+        lookupRawTx "65047a2b107d6301d72d4a1e49e7aea9cf06903fdc4ae74a4a9bba9bc1a414d2" `dbShouldBeE` Just (txOf trezorNativeTx)
+  where
+    txOf = either error id . S.decode . hexBytes
 
 -- | The rows of a copy that restoredatabase puts in place of those of
 -- the database, through the copy attached to its connection

@@ -1,4 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE QuasiQuotes #-}
 
 -- | The answers of hw: in JSON, as --json writes them for scripts, and
 -- whether hw exits with a failure for them, which a script tells from the
@@ -7,6 +8,7 @@ module Haskoin.Wallet.Cli.ResponseSpec (spec) where
 
 import Data.Aeson (object, toJSON, (.=))
 import Data.Default (def)
+import Data.String.Conversions (cs)
 import Data.Text (Text)
 import Haskoin (bch, btc, btcTest4)
 import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), testIdentity)
@@ -14,8 +16,11 @@ import Haskoin.Wallet.Arbitrary (arbitraryResponse)
 import Haskoin.Wallet.Cli.Response (Response (..), responseFailed)
 import Haskoin.Wallet.Database.Portfolio (ActiveAfter (..), PortfolioRef (..))
 import Haskoin.Wallet.Sync (SyncAfter (..))
-import Haskoin.Wallet.TestUtils (fakeTxHash, mainPortfolioRef, quietSync, shownPortfolio, shownWallet)
+import Haskoin.Wallet.TestUtils (fakeTxHash, mainPortfolioRef, quietSync, seenTime, shownPortfolio, shownWallet)
+import Haskoin.Wallet.Tx.FeeRates (FeeRates (..))
+import Haskoin.Wallet.Util (encodeJsonPretty)
 import Test.Hspec
+import Text.RawString.QQ (r)
 
 spec :: Spec
 spec = do
@@ -27,6 +32,28 @@ spec = do
     it "names no private key that its text quotes" $
       toJSON (ResponseError "The wallet has no address KwdMAjGmerYanjeui5SHS7JkmpZvVipYvB2LJGU1ZxJwYvP98617")
         `shouldBe` object ["type" .= ("error" :: Text), "error" .= ("The wallet has no address (a private key, not shown)" :: Text)]
+
+  -- 'seenTime' is 14 Nov 2023 22:13:20 UTC. The answer of the program
+  -- holds the time of the latest block, which moves with the clock of the
+  -- test, so the answer is made by hand here.
+  describe "The answer of fees" $
+    it "is this text with --json" $
+      cs (encodeJsonPretty (ResponseFees btc (FeeRates 9 12 118 800000 800001 seenTime)))
+        `shouldBe` ( [r|{
+  "feerates": {
+    "fromheight": 800000,
+    "high": 118,
+    "latesttime": "2023-11-14T22:13:20Z",
+    "low": 9,
+    "median": 12,
+    "toheight": 800001
+  },
+  "network": "btc",
+  "type": "fees"
+}
+|] ::
+                       Text
+                   )
 
   -- The specification: sync and recover go on when the store of a network
   -- is down, and the exit status tells. A host that does not serve a

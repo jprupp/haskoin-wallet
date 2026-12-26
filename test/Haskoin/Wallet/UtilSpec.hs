@@ -7,7 +7,7 @@ module Haskoin.Wallet.UtilSpec (spec) where
 
 import Control.Monad.Except (runExceptT)
 import Control.Monad.State (evalState, execState)
-import Data.Aeson (Result (..), Value (String), decodeStrict, fromJSON, object, (.=))
+import Data.Aeson (Result (..), Value (Bool, Null, Number, String), decodeStrict, fromJSON, object, toJSON, (.=))
 import Data.Aeson.Types (parseEither)
 import Data.Int (Int64)
 import Data.List (sort)
@@ -18,6 +18,7 @@ import Data.Time (addUTCTime)
 import Haskoin
 import Haskoin.Wallet.Keys (MnemonicPass (..))
 import Haskoin.Wallet.TestUtils
+import Haskoin.Wallet.Tx.Size (paidRate)
 import Haskoin.Wallet.Util
 import Numeric.Natural (Natural)
 import System.Random (mkStdGen)
@@ -27,6 +28,9 @@ import Text.RawString.QQ (r)
 spec :: Spec
 spec = do
   jsonSpec
+  jsonLayoutSpec
+  jsonNumberSpec
+  jsonStringSpec
   rowsSpec
   errorSpec
   visibleSpec
@@ -90,6 +94,135 @@ jsonSpec =
     it "reads back as the text it was made from, its hidden characters too" $
       decodeStrict (encodeJsonPretty (String "a\DELb\x202E\&c\xE0001\&d"))
         `shouldBe` Just (String "a\DELb\x202E\&c\xE0001\&d")
+
+-- | Where the line breaks, the spaces and the keys of a document go
+jsonLayoutSpec :: Spec
+jsonLayoutSpec =
+  describe "The layout of a JSON document" $ do
+    it "gives each value of an array a line, in the order of the array, with null and the booleans as words" $
+      cs (encodeJsonPretty [Null, Bool True, Bool False, Number 1, String "a"])
+        `shouldBe` ("[\n  null,\n  true,\n  false,\n  1,\n  \"a\"\n]\n" :: String)
+
+    it "opens an object of an array on a line of its own, and indents its keys below it" $
+      cs (encodeJsonPretty [object ["index" .= (0 :: Int), "coins" .= [[1, 2], [3 :: Int]]], object ["index" .= (1 :: Int)]])
+        `shouldBe` ( [r|[
+  {
+    "coins": [
+      [
+        1,
+        2
+      ],
+      [
+        3
+      ]
+    ],
+    "index": 0
+  },
+  {
+    "index": 1
+  }
+]
+|] ::
+                       String
+                   )
+
+    it "writes an empty object and an empty array on one line, alone" $ do
+      cs (encodeJsonPretty (object [])) `shouldBe` ("{}\n" :: String)
+      cs (encodeJsonPretty ([] :: [Value])) `shouldBe` ("[]\n" :: String)
+
+    it "writes an empty object and an empty array on the line of their key, and on a line of an array" $
+      cs (encodeJsonPretty (object ["tags" .= ([] :: [Value]), "labels" .= object [], "both" .= [object [], toJSON ([] :: [Value])]]))
+        `shouldBe` ( [r|{
+  "both": [
+    {},
+    []
+  ],
+  "labels": {},
+  "tags": []
+}
+|] ::
+                       String
+                   )
+
+    -- The codes of the characters: - is 2d, 1 is 31, B is 42, Z is 5a,
+    -- _ is 5f, a is 61, b is 62, l is 6c
+    it "sorts the keys of an object by the codes of their characters, a key before those it starts" $
+      cs (encodeJsonPretty (object [key .= Null | key <- ["alpha", "ab", "a_b", "a1", "Zeta", "a-b", "B", "a"]]))
+        `shouldBe` ( [r|{
+  "B": null,
+  "Zeta": null,
+  "a": null,
+  "a-b": null,
+  "a1": null,
+  "a_b": null,
+  "ab": null,
+  "alpha": null
+}
+|] ::
+                       String
+                   )
+
+-- | The forms of the numbers. A script reads the same number from any
+-- form, but one that compares texts sees a change of form.
+jsonNumberSpec :: Spec
+jsonNumberSpec =
+  describe "A number of a JSON document" $ do
+    let written number = cs (encodeJsonPretty (Number number)) :: String
+
+    -- 2100000000000000 satoshis are 21 million bitcoins, and
+    -- 9223372036854775807 is 2^63 - 1, the largest amount of a row
+    it "is written with all its digits when it is whole" $ do
+      written 0 `shouldBe` "0\n"
+      written (-41000) `shouldBe` "-41000\n"
+      written 2100000000000000 `shouldBe` "2100000000000000\n"
+      written 9223372036854775807 `shouldBe` "9223372036854775807\n"
+      written 1.5e10 `shouldBe` "15000000000\n"
+
+    -- 18446744073709551615 is 2^64 - 1
+    it "is written with an exponent when it is whole and above 10^19, which no amount of a chain is" $
+      written 18446744073709551615 `shouldBe` "1.8446744073709551615e19\n"
+
+    it "is written with a decimal point when it is a fraction from 0.1 to below 10 million" $ do
+      written 0.1 `shouldBe` "0.1\n"
+      written 12.5 `shouldBe` "12.5\n"
+      written (-12.5) `shouldBe` "-12.5\n"
+      written 3.14159265358979323846 `shouldBe` "3.14159265358979323846\n"
+      written 1234567.25 `shouldBe` "1234567.25\n"
+
+    it "is written with an exponent when it is a fraction below 0.1 or above 10 million" $ do
+      written 0.01 `shouldBe` "1.0e-2\n"
+      written 0.001 `shouldBe` "1.0e-3\n"
+      written 0.0123 `shouldBe` "1.23e-2\n"
+      written 12345678.5 `shouldBe` "1.23456785e7\n"
+
+    -- 1920 / 223 = 8.609, 2260 / 226 = 10, 9 / 224 = 0.0401 and
+    -- 1 / 224 = 0.0044, each cut as hw cuts a rate
+    it "has the same forms when it is the fee rate a transaction pays" $ do
+      cs (encodeJsonPretty (paidRate 1920 223)) `shouldBe` ("8.6\n" :: String)
+      cs (encodeJsonPretty (paidRate 2260 226)) `shouldBe` ("10\n" :: String)
+      cs (encodeJsonPretty (paidRate 9 224)) `shouldBe` ("4.0e-2\n" :: String)
+      cs (encodeJsonPretty (paidRate 1 224)) `shouldBe` ("4.0e-3\n" :: String)
+
+jsonStringSpec :: Spec
+jsonStringSpec =
+  describe "A text of a JSON document" $ do
+    let written text = cs (encodeJsonPretty (String text)) :: String
+
+    it "has a double quote and a backslash of its own escaped, and a slash as it is" $
+      written "a\"b\\c/d" `shouldBe` "\"a\\\"b\\\\c/d\"\n"
+
+    it "has a line feed, a carriage return and a tab written by their letters" $
+      written "a\nb\rc\td" `shouldBe` "\"a\\nb\\rc\\td\"\n"
+
+    -- U+0000, a backspace, a form feed, an escape and U+001F
+    it "has every other character below U+0020 written by its code in four digits" $
+      written "\x00\x08\x0c\x1b\x1f" `shouldBe` "\"\\u0000\\u0008\\u000c\\u001b\\u001f\"\n"
+
+    it "has <, > and & as they are" $
+      written "<a> & b" `shouldBe` "\"<a> & b\"\n"
+
+    it "has the same escapes when it is a key" $
+      cs (encodeJsonPretty (object ["a\"<\n" .= Null])) `shouldBe` ("{\n  \"a\\\"<\\n\": null\n}\n" :: String)
 
 errorSpec :: Spec
 errorSpec =

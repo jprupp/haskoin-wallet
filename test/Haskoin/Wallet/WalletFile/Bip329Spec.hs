@@ -220,6 +220,10 @@ writingSpec = do
       recordLine (record AddrRecord "a") {recordLabel = Just "two\nlines"}
         `shouldBe` "{\"type\":\"addr\",\"ref\":\"a\",\"label\":\"two\\nlines\"}"
 
+    it "escapes a double quote, a backslash and a tab of a label, and writes the other signs as they are" $
+      recordLine (record AddrRecord "a") {recordLabel = Just "\"<R&D>\" a\\b/c\td"}
+        `shouldBe` "{\"type\":\"addr\",\"ref\":\"a\",\"label\":\"\\\"<R&D>\\\" a\\\\b/c\\td\"}"
+
     it "reads back as it was written" $ do
       let written =
             [ txVector {recordLabel = Just "Transaction", recordOrigin = Just "pkh([bc560f95/44'/0'/0'])", recordHeight = Just 800000, recordFee = Just 1000, recordValue = Just (-41000)},

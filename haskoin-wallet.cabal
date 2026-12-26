@@ -514,6 +514,7 @@ test-suite spec
       Haskoin.Wallet.Workflow.ContactSpec
       Haskoin.Wallet.Workflow.HiddenNetworksSpec
       Haskoin.Wallet.Workflow.IndexerSpec
+      Haskoin.Wallet.Workflow.JsonAnswerSpec
       Haskoin.Wallet.Workflow.LabelSpec
       Haskoin.Wallet.Workflow.OutputSpec
       Haskoin.Wallet.Workflow.PaymentSpec
