@@ -252,4 +252,110 @@ question, and that it needs a person at a terminal.
   below the dust limit. `--yes` picks no recipient. Run it on a terminal then,
   to choose who pays.
 
+## Reading a listing
+
+A program that shows the wallet, as a desktop application does, reads
+`portfolios`, `balances`, `txs`, `pendingtxs`, `coins` and `addresses` with
+`--json`. The section of each command says what its rows are. This section says
+how to put the answers together without a wrong amount or a second sending.
+
+**Whose a row is.** The rows of `balances`, `txs`, `coins` and `addresses` are
+in `groups`. Each group has the keys `wallet`, `portfolio` and `network`, and
+all its groups are of the [active portfolio](wallets-and-portfolios.md#the-active-portfolio).
+`pendingtxs` has no groups: it lists the pending transactions of every
+portfolio, and each row of its `txs` has its own `wallet`, `portfolio` and
+`network` beside the transaction, which is under `tx`. So keep the rows of
+one portfolio before you show them beside its history. The numbers of the
+wallet and of the portfolio are those of `portfolios`.
+
+**What is not known is not zero.** Until a portfolio has synced on a network,
+nobody knows what it holds there. The amounts are then zeros, and the key
+`synced` is `false`. A network that synced and holds nothing has the same
+zeros with `synced` at `true`. Read that key first:
+
+| Answer | Not synced yet | Synced, with nothing to list |
+|---|---|---|
+| `portfolios` | The network has `"synced": false` and a balance of zeros | The network has `"synced": true` and a balance of zeros |
+| `balances`, `txs`, `coins` | A group with `"synced": false` and no row | No group |
+| `addresses` | Each address has `"synced": false` and a balance of zeros | Each address has `"synced": true` and a balance of zeros |
+
+A network where the portfolio has no address has no group, synced or not. A
+filter that keeps no row and a page after the last row give no group either.
+So `"groups": []` does not say that a network is synced: `portfolios` does.
+Once a network has synced, `synced` stays `true` when a later sync fails. The
+listings then give what the last sync that worked has seen.
+
+**The balance beside a transaction is that of the whole history.** `balance`
+in a row of `txs` is what the portfolio held on that network after the
+transaction. A filter (`--tag`, `--address-tag`, `--untagged`) and a page
+(`--max`, `--after`) leave rows out, and change the balance of none. So the
+balances of two rows that follow each other under a filter can differ by more
+than one `amount`. Do not add up the amounts of a filtered list to find a
+balance. The total of `balances` is another matter: under `--tag`, it adds up
+the addresses that have the tag, and on a page, it is still the total of the
+whole network.
+
+**One page after another.** Give `--network`, `--max`, and `--after` with the
+last row that you read: its `txid` for `txs`, and the `txid` and the `index`
+of its `outpoint`, as in `TXID:0`, for `coins`. The last page is the one that
+has no row. See [Listings](listings.md#listings).
+
+**Which pending transactions can be sent.** The key `pending` of a transaction
+is `null` for one that the network has. For the others, it says how far each
+one is. Read its keys in this order:
+
+| `pending` | What it means | What is left to do |
+|---|---|---|
+| `"conflicted": true` | Another transaction spent one of its coins | Delete it. It can no longer be sent |
+| `"online": true` | It was handed to the server, or may have been | `sync`. Do not offer to send it as a new payment: it may be on its way |
+| `"signed": true` | It is signed and was not sent | `broadcast` |
+| `"signed": false` | It waits for its signature | `signtx`, or `signsweep` for a sweep, whose `myinputs` is empty |
+
+`replaces` holds the txids of the transactions that a
+[replacement](payments.md#hw-bumpfee) replaces. The network keeps one of them
+at most, so do not count both. No balance counts a pending transaction, and
+its row has no `balance`. Its `nosighash` names it in every state. Its `txid`
+is `null` until it is signed.
+
+**What holds a coin.** `spendable` of a row of `coins` says whether a payment
+can spend it now, and `lock` says what holds it: `"transaction"` for a pending
+transaction, `"replacement"` for a replacement of the payment that it comes
+from, `"user"` for [`lockcoin`](coins.md#hw-lockcoin), `"tag"` for a
+[tag that locks its coins](tags.md#hw-tag), and `"tokens"` for the tokens on it.
+`lockedby` names the pending transaction, for the first two: by its `txid`
+when it is signed, and by its `nosighash` until then. A coin with `lock` at
+`null` and `spendable` at `false` waits for a confirmation, or for the
+hundred confirmations of a mined coin when `immature` is `true`.
+
+**A value that is `null`, or not there:**
+
+| Key | When |
+|---|---|
+| `balance` of a transaction | `null` for one that is `dead`: it moved nothing. A row of `pendingtxs` does not have the key |
+| `time` of a transaction | `null` for a pending one. One that waits for a block has the time at which the server saw it |
+| `block` | `height` and `position` in a block. `mempool` alone until a block has the transaction |
+| `txid` of a transaction | `null` until it is signed |
+| `changeinfee` | The change that was too small for an output, and that the fee took in. `null` when `hw` does not know it, as for a transaction that the network has. `0` when there was none |
+| `pending` | `null` for a transaction that the network has |
+| `lock`, `lockedby` | `null` when nothing locks the coin, and when no pending transaction holds it |
+| `color` of a tag | `null` for a tag without a color |
+
+`replacedby` is an empty list for a dead payment that you received: `hw` knows
+that it is gone, and not what replaced it. `feebyte`, the fee in satoshis per
+virtual byte, is the one number here that can have a fraction. `account` of
+an address is a number of the database: read `type` and `derivation` to know
+where the address is.
+
+**When a command fails.** Read the answer as well as the exit code:
+
+| Exit code | stdout | What happened |
+|---|---|---|
+| 0 | The answer of the command | It worked. After `broadcast`, `send`, `sendall` and `sweep`, `syncerror` holds the reason when the payment was sent and the sync that follows failed. It is `null` otherwise |
+| 1 | `"type": "sync"` | Some networks did not sync: `notsynced` names each, with its `error`. `syncres` holds those that did |
+| 1 | `"type": "error"` | Nothing was done or read, such as a tag that does not exist, a row of `--after` that the listing does not have, or a `sync` that reached no server |
+| 1 | nothing | `hw` could not read the command line |
+
+A sending is the exception of the third line: see
+[above](#scripts) what a 1 from `broadcast` can mean.
+
 [BIP32]: https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki

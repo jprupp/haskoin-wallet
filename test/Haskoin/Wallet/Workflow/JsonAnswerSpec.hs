@@ -11,11 +11,8 @@
 module Haskoin.Wallet.Workflow.JsonAnswerSpec (spec) where
 
 import Data.Text (Text)
-import Database.Persist.Sql (rawExecute)
 import Haskoin.Wallet.HwTestUtils
-import Haskoin.Wallet.TestUtils (inDatabaseFile)
 import Haskoin.Wallet.Workflow.TestUtils
-import System.FilePath ((</>))
 import Test.Hspec
 import Text.RawString.QQ (r)
 
@@ -45,9 +42,7 @@ answers :: [String] -> Text -> Expectation
 answers args text =
   withChain spentChain $ \home _ -> do
     synced home
-    -- An address is dated at the minute the test ran: here at 14 Nov 2023
-    -- 22:13:20 UTC
-    inDatabaseFile (home </> ".hw" </> "portfolios.sqlite") (rawExecute "update d_b_address set created = '2023-11-14T22:13:20'" [])
+    datedAsFixtures home
     runOut <$> hw home args [] `shouldReturn` text
 
 txsText :: Text

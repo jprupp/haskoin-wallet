@@ -504,6 +504,12 @@ test-suite spec
       Haskoin.Wallet.Workflow.IndexerSpec
       Haskoin.Wallet.Workflow.JsonAnswerSpec
       Haskoin.Wallet.Workflow.JsonChangeSpec
+      Haskoin.Wallet.Workflow.JsonHistorySpec
+      Haskoin.Wallet.Workflow.JsonHoldingsSpec
+      Haskoin.Wallet.Workflow.JsonLedgerSpec
+      Haskoin.Wallet.Workflow.JsonPendingSpec
+      Haskoin.Wallet.Workflow.JsonReplacedSpec
+      Haskoin.Wallet.Workflow.JsonSyncSpec
       Haskoin.Wallet.Workflow.LabelSpec
       Haskoin.Wallet.Workflow.OutputSpec
       Haskoin.Wallet.Workflow.PaymentSpec

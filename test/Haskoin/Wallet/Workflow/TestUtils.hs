@@ -72,6 +72,14 @@ module Haskoin.Wallet.Workflow.TestUtils
     shortOf,
     shortCoinArg,
 
+    -- * The whole text of an answer
+    jsonText,
+    datedAsFixtures,
+    fundedLedger,
+    answerInLedger,
+    pendingPayments,
+    everyPendingState,
+
     -- * Reading an answer
     errorOf,
     givenTwice,
@@ -158,6 +166,7 @@ module Haskoin.Wallet.Workflow.TestUtils
     spendsAndPays,
     readTxFile,
     writeTxFile,
+    importedFile,
     psbtOnBitcoin,
     writeOtherWalletTxFile,
 
@@ -197,6 +206,16 @@ module Haskoin.Wallet.Workflow.TestUtils
     oldKeyChain,
     wikiUncompressedAddr,
     uncompressedKeyChain,
+    rentPayment,
+    invoicePayment,
+    savingsPayment,
+    refundPayment,
+    unconfirmedPayment,
+    ledgerChain,
+    fiveCoinsTx,
+    unminedPayment,
+    rivalOfPending,
+    pendingChain,
   )
 where
 
@@ -209,7 +228,8 @@ import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (UTCTime)
-import Data.Word (Word64, Word8)
+import Data.Word (Word32, Word64, Word8)
+import Database.Persist.Sql (rawExecute)
 import Haskoin
 import Haskoin.Wallet.Cli.Response (Group (..), GroupOf (..), Prepared (..), Response (..), Swept (..), groupAccountRef)
 import Haskoin.Wallet.Database (DBAddress (..))
@@ -220,16 +240,17 @@ import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Placed (.
 import Haskoin.Wallet.Database.Tag (TagUse (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.HwTestUtils
-import Haskoin.Wallet.Keys (AccountKind (..), MnemonicPass (..), PoolPath, foreignKindName)
+import Haskoin.Wallet.Keys (AccountKind (..), MnemonicPass (..), PoolPath, foreignKindName, legacyPath)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
 import Haskoin.Wallet.Sync (ForeignFunds (..), SyncAfter (..), SyncRes (..), foreignPath)
 import Haskoin.Wallet.Tags (ShownTag (..), colorName, tagText)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.PsbtFile (FileAccount (..), hwIdentifier, networkField, psbtTxFile, txFilePsbt)
-import Haskoin.Wallet.Tx.SignData (TxFile (..), TxSignData)
+import Haskoin.Wallet.Tx.SignData (TxFile (..), TxSignData (..), noLabel)
 import Haskoin.Wallet.Tx.Sweep (UnsweptCoin)
 import Haskoin.Wallet.WalletFile (AccountImport (..), ImportReport (..), PortfolioImport (..), WalletImport (..))
 import Numeric.Natural (Natural)
+import System.Exit (ExitCode)
 import System.FilePath ((</>))
 
 {- What the user types -}
@@ -566,6 +587,134 @@ shortOf = take 8
 -- and --coin takes it
 shortCoinArg :: Tx n -> Int -> String
 shortCoinArg tx i = shortOf (coinArg tx i) <> ":" <> show i
+
+{- The whole text of an answer -}
+
+-- | Run hw with --json and nothing typed: the code it exits with, and all
+-- that it wrote on its output, for a test that compares the whole text of
+-- an answer with a literal. Two values of an answer differ from run to
+-- run, and no setup can fix them, so each gets a fixed text in its place:
+--
+-- * the address of the fake store, whose port is the one the system gave
+--   it, reads http:\/\/127.0.0.1:1\/, the store of 'withHome'. An error
+--   about a store names it.
+-- * the hash under "bestblock" is 64 zeros: the fake store dates its best
+--   block from the clock.
+--
+-- The times at which hw created a row are the fixed ones of
+-- 'datedAsFixtures', when the test calls it first.
+jsonText :: FilePath -> [String] -> IO (ExitCode, Text)
+jsonText home args = do
+  run <- hw home (args <> ["--json"]) []
+  server <- serverOf home
+  return (run.runExit, withoutBestBlocks (Text.replace server "http://127.0.0.1:1/" run.runOut))
+  where
+    withoutBestBlocks text = case Text.splitOn bestBlockKey text of
+      before : after -> Text.concat (before : [bestBlockKey <> Text.replicate 64 "0" <> Text.drop 64 rest | rest <- after])
+      [] -> text
+    bestBlockKey = "\"bestblock\": \""
+
+-- | Date what a home holds at fixed times, so that the answers give the
+-- same times at each run, and list the pending transactions in one order.
+-- Each address, portfolio and contact was then created at 14 Nov 2023
+-- 22:13:20 UTC, the time of every block of the fake store. The pending
+-- transactions were created one minute apart, in the order the home got
+-- them: the first at 22:21:00 of that day, the second at 22:22:00.
+datedAsFixtures :: FilePath -> IO ()
+datedAsFixtures home =
+  inDatabaseFile (home </> ".hw" </> "portfolios.sqlite") $ do
+    forM_ ["d_b_address", "d_b_portfolio", "d_b_contact"] $ \table ->
+      rawExecute ("update " <> table <> " set created = '2023-11-14T22:13:20'") []
+    rawExecute "update d_b_pending_tx set created = strftime('%Y-%m-%dT%H:%M:%S', '2023-11-14 22:20:00', '+' || rowid || ' minutes')" []
+
+-- | A home synced with 'ledgerChain', which leaves one portfolio with
+-- coins of every kind that a reader of --json must tell apart. It shows
+-- btc and bch, and holds on btc, in portfolio0:
+--
+-- * 15000 it can spend, from 'refundPayment'
+-- * 30000 it locked with lockcoin, from 'invoicePayment', which has the
+--   label "Invoice 17" and the tag salary
+-- * 25000 at an address with the tag savings, which locks its coins, from
+--   'savingsPayment'
+-- * 9000, the change of 'rentPayment', which a pending payment of 5000
+--   holds. It has the label "Deposit", and is not signed.
+-- * 20000 of 'unconfirmedPayment', which wait for a confirmation
+--
+-- In all 15000 + 30000 + 25000 + 9000 + 20000 = 99000. The address book
+-- has 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ, with the label "Landlord" and
+-- the tag rent. 'rentPayment' and the pending payment both pay it.
+fundedLedger :: FilePath -> IO ()
+fundedLedger home = do
+  setShownNetworks home ["btc", "bch"]
+  synced home
+  _ <- answer home ["newcontact", textOf (otherAddr 1), "Landlord", "--tag", "rent"] []
+  _ <- answer home ["tag", txidArg invoicePayment, "salary"] []
+  _ <- answer home ["label", txidArg invoicePayment, "Invoice 17"] []
+  _ <- answer home ["lockcoin", coinArg invoicePayment 0] []
+  _ <- answer home ["tag", textOf (externalAddr 2), "savings"] []
+  _ <- answer home ["tag", "savings", "--lock-coins"] []
+  _ <- importedFile [mainFileAccount] home (TxSignData deposit [rentPayment] [changePath 0] [changePath 1] Nothing Nothing [] "Deposit")
+  datedAsFixtures home
+  where
+    -- 9000 - 5000 - 3000 = 1000 of fee
+    deposit = spendingTx [(txHash rentPayment, 1)] [(otherAddr 1, 5000), (internalAddr 1, 3000)]
+
+-- | What 'jsonText' gives for the arguments in 'fundedLedger', in a home
+-- of its own
+answerInLedger :: [String] -> IO (ExitCode, Text)
+answerInLedger args =
+  withChain ledgerChain $ \home _ -> do
+    fundedLedger home
+    jsonText home args
+
+-- | A home that shows btc alone, with portfolio0 and portfolio1, synced
+-- with 'pendingChain', and with a pending transaction in each state before
+-- a sending. In portfolio0, each spending one coin of 'fiveCoinsTx':
+--
+-- 1. the coin of 60000 pays 20000. It is not signed.
+-- 2. the coin of 50000 pays 15000. It is signed.
+-- 3. the coin of 40000 pays 10000. It is signed. 'everyPendingState'
+--    sends it.
+-- 4. the coin of 30000 pays 12000. It is not signed, and
+--    'rivalOfPending' takes that coin.
+-- 5. the coin of 20000 pays 10000 and a fee of 3000, to replace
+--    'unminedPayment', which pays the same with a fee of 1000. It is not
+--    signed.
+--
+-- Then in portfolio1, the coin of 25000 pays 24000, and it is not signed.
+-- Each comes from a file, since a payment that hw builds shuffles its
+-- outputs, and so has another hash at each run. A signature of hw is the
+-- same at each run, and so are the ids of the two signed ones.
+pendingPayments :: FilePath -> IO ()
+pendingPayments home = do
+  setShownNetworks home ["btc"]
+  syncedTwoPortfolios home
+  _ <- held [(otherAddr 0, 20000), (internalAddr 1, 39000)] 0 (receivingPath 0) [changePath 1] []
+  signed <- held [(otherAddr 1, 15000), (internalAddr 2, 34000)] 1 (receivingPath 1) [changePath 2] []
+  _ <- answer home ["signtx", signed] seedOnce
+  toSend <- held [(otherAddr 2, 10000), (internalAddr 3, 29000)] 2 (receivingPath 2) [changePath 3] []
+  _ <- answer home ["signtx", toSend] seedOnce
+  _ <- held [(otherAddr 4, 12000), (internalAddr 4, 17000)] 3 (receivingPath 3) [changePath 4] []
+  _ <- held [(otherAddr 3, 10000), (internalAddr 0, 7000)] 4 (receivingPath 4) [changePath 0] [txHash unminedPayment]
+  _ <- importedFile [portfolio1FileAccount] home (spendingCoin [(otherAddr 0, 24000)] 5 (receivingPath 0) [] [])
+  datedAsFixtures home
+  where
+    held outputs coin from to replaces = importedFile [mainFileAccount] home (spendingCoin outputs coin from to replaces)
+    spendingCoin outputs coin from to replaces =
+      TxSignData (spendingTx [(txHash fiveCoinsTx, coin)] outputs) [fiveCoinsTx] [from] to Nothing Nothing replaces noLabel
+
+-- | 'pendingPayments', then what makes the other two states of a pending
+-- transaction, on a chain of 'withChainAwayAfterSending'. The network
+-- takes 'rivalOfPending', and a sync finds the fourth payment in conflict.
+-- Then the third payment is sent, and the sync that follows the sending
+-- fails, so that it stays pending. The next sync finds it on the network.
+everyPendingState :: FilePath -> IORef Chain -> IO ()
+everyPendingState home chain = do
+  pendingPayments home
+  modifyIORef chain (takingTx rivalOfPending)
+  _ <- answer home ["sync"] []
+  _ <- answer home ["broadcast", "86374fe639980dfe090b0822b6a0bf23fd95d008d1aaecc8189e82c0953d11f6", "--yes"] []
+  datedAsFixtures home
 
 {- Reading an answer -}
 
@@ -1103,13 +1252,15 @@ addressLabelsOf info = Map.union (myInputsLabel <$> summaryMyInputs summary) (my
 spendsAndPays :: Tx 'Btc -> ([OutPoint], [(Word64, Either String (Address 'Btc))])
 spendsAndPays tx = ((.outpoint) <$> tx.inputs, sortOn fst [(out.value.get, scriptToAddressBS out.script) | out <- tx.outputs])
 
--- | The two accounts of portfolio0 of the test wallet on Bitcoin, and the
--- first account of the second wallet, as the derivation records of their
--- files name their keys
-mainFileAccount, segwitFileAccount, otherFileAccount :: FileAccount
+-- | The two accounts of portfolio0 of the test wallet on Bitcoin, the
+-- first account of the second wallet, and the bip44 account of portfolio1
+-- of the test wallet, as the derivation records of their files name their
+-- keys
+mainFileAccount, segwitFileAccount, otherFileAccount, portfolio1FileAccount :: FileAccount
 mainFileAccount = FileAccount testAccountPub Bip44 "m/44'/0'/0'" testFingerprint (AnyNetwork btc)
 segwitFileAccount = FileAccount testSegwitAccountPub Bip84 "m/84'/0'/0'" testFingerprint (AnyNetwork btc)
 otherFileAccount = FileAccount (fromMaybe (error "otherFileAccount") (xPubImport btc testAccountXPub2)) Bip44 "m/44'/0'/0'" testFingerprint2 (AnyNetwork btc)
+portfolio1FileAccount = FileAccount (fromMaybe (error "portfolio1FileAccount") (xPubImport btc testAccountXPub1)) Bip44 "m/44'/0'/1'" testFingerprint (AnyNetwork btc)
 
 -- | The transaction file at the path, as hw wrote it: a PSBT, read with
 -- the paths of portfolio0 of the test wallet on Bitcoin, both of its
@@ -1139,7 +1290,30 @@ writeOtherWalletTxFile file tsd = do
 -- | The PSBT of the signing data on Bitcoin, with the keys of the two
 -- accounts of portfolio0 of the test wallet, as 'writeTxFile' writes it
 psbtOnBitcoin :: TxSignData 'Btc -> IO (Psbt 'Btc)
-psbtOnBitcoin tsd = expectRight (txFilePsbt [mainFileAccount, segwitFileAccount] (TxFile (Just btc) tsd Map.empty Map.empty))
+psbtOnBitcoin = psbtOfAccounts [mainFileAccount, segwitFileAccount]
+
+-- | The path of a receiving address and of a change address of a bip44
+-- account, by its index: \/0\/i and \/1\/i
+receivingPath, changePath :: Word32 -> PoolPath
+receivingPath = legacyPath . (Deriv :/ idx 0 :/) . testIndex
+changePath = legacyPath . (Deriv :/ idx 1 :/) . testIndex
+
+-- | A small number as an index of a path
+testIndex :: Word32 -> PathIndex
+testIndex = fromMaybe (error "testIndex") . pathIndex
+
+-- | The PSBT of the signing data on Bitcoin, with the keys of the accounts
+-- given in its derivation records
+psbtOfAccounts :: [FileAccount] -> TxSignData 'Btc -> IO (Psbt 'Btc)
+psbtOfAccounts accounts tsd = expectRight (txFilePsbt accounts (TxFile (Just btc) tsd Map.empty Map.empty))
+
+-- | Import signing data into a home, from a file with the keys of the
+-- accounts given, as importtx takes it: the nosigHash of the transaction,
+-- which the home then holds as pending
+importedFile :: [FileAccount] -> FilePath -> TxSignData 'Btc -> IO String
+importedFile accounts home tsd = do
+  BS.writeFile (home </> "imported.psbt") . encodePsbt =<< psbtOfAccounts accounts tsd
+  nosigOf =<< txOf =<< answer home ["importtx", home </> "imported.psbt"] []
 
 {- Payments and chains -}
 
@@ -1363,3 +1537,56 @@ wikiUncompressedAddr = testAddress "1GAehh7TsJAHuUAeKZcXf5CnwuGuGgyX2S"
 -- address of the uncompressed public key of the key
 uncompressedKeyChain :: Chain
 uncompressedKeyChain = Chain 800002 [(fundingTx 2 [(wikiUncompressedAddr, 30000)], Just 800000)]
+
+-- | What the wallet pays its landlord from the coin of 'payment': 40000
+-- satoshis to 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ, and 9000 of change to
+-- its first change address. The fee is 50000 - 40000 - 9000 = 1000.
+rentPayment :: Tx 'Btc
+rentPayment = spendingTx [(txHash payment, 0)] [(otherAddr 1, 40000), (internalAddr 0, 9000)]
+
+-- | Four payments from another wallet: 30000 satoshis to the second
+-- receiving address, 25000 to the third, 15000 to the fourth and 20000 to
+-- the fifth
+invoicePayment, savingsPayment, refundPayment, unconfirmedPayment :: Tx 'Btc
+invoicePayment = fundingTx 21 [(externalAddr 1, 30000)]
+savingsPayment = fundingTx 22 [(externalAddr 2, 25000)]
+refundPayment = fundingTx 23 [(externalAddr 3, 15000)]
+unconfirmedPayment = fundingTx 24 [(externalAddr 4, 20000)]
+
+-- | A chain with a history of six payments, five received and one made.
+-- After each, from the oldest, the wallet holds 50000, then 50000 - 41000
+-- = 9000, then 39000, 64000, 79000 and 99000. The last one is in no block.
+ledgerChain :: Chain
+ledgerChain =
+  Chain
+    800002
+    [ (payment, Just 800000),
+      (rentPayment, Just 800001),
+      (invoicePayment, Just 800001),
+      (savingsPayment, Just 800002),
+      (refundPayment, Just 800002),
+      (unconfirmedPayment, Nothing)
+    ]
+
+-- | One payment to five receiving addresses of portfolio0, 60000, 50000,
+-- 40000, 30000 and 20000 satoshis, which are 200000 in all, and 25000 to
+-- the first receiving address of portfolio1
+fiveCoinsTx :: Tx 'Btc
+fiveCoinsTx =
+  fundingTx 20 $
+    [(externalAddr i, amount) | (i, amount) <- zip [0 ..] [60000, 50000, 40000, 30000, 20000]] <> [(account1Addr, 25000)]
+
+-- | A payment of 10000 satoshis that portfolio0 made with its coin of
+-- 20000: 9000 of change at its first change address, and a fee of 1000
+unminedPayment :: Tx 'Btc
+unminedPayment = spendingTx [(txHash fiveCoinsTx, 4)] [(otherAddr 3, 10000), (internalAddr 0, 9000)]
+
+-- | A payment of 29000 satoshis from the coin of 30000 of portfolio0, that
+-- another computer with the same mnemonic made
+rivalOfPending :: Tx 'Btc
+rivalOfPending = spendingTx [(txHash fiveCoinsTx, 3)] [(otherAddr 5, 29000)]
+
+-- | A chain whose block 800000 holds 'fiveCoinsTx', two blocks below its
+-- best, with 'unminedPayment' in its mempool
+pendingChain :: Chain
+pendingChain = Chain 800002 [(fiveCoinsTx, Just 800000), (unminedPayment, Nothing)]
