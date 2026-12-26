@@ -115,6 +115,33 @@ checkedOnceSpec =
       runExceptT (storeHealth store) `shouldReturn` Left (Unhealthy "The store is down")
       readIORef asked `shouldReturn` 1
 
+    -- The second check of a sync that is about to mark a transaction
+    -- dead: the store may have said too early that it lacked nothing
+    it "is asked for a new report by a second health check, which the answer of the first does not serve" $ do
+      asked <- newIORef (0 :: Int)
+      answers <- newHealthAnswers
+      let store = checkedOnce answers btc up {storeHealthAgain = liftIO (modifyIORef asked (+ 1))}
+      _ <- runExceptT (storeHealth store)
+      _ <- runExceptT (storeHealthAgain store)
+      _ <- runExceptT (storeHealthAgain store)
+      readIORef asked `shouldReturn` 2
+
+    it "is not asked by a second health check when it failed the first, which fails the second too" $ do
+      asked <- newIORef (0 :: Int)
+      answers <- newHealthAnswers
+      let store = checkedOnce answers btc (unhealthy up) {storeHealthAgain = liftIO (modifyIORef asked (+ 1))}
+      runExceptT (storeHealthAgain store) `shouldReturn` Left (Unhealthy "The store is down")
+      readIORef asked `shouldReturn` 0
+
+    -- A quarter of a second is 250000000 nanoseconds, and the three
+    -- quarters left are 750000 microseconds
+    it "is asked a second time three quarters of a second later, when a quarter passed since its first answer" $
+      newsWait 250000000 `shouldBe` 750000
+
+    -- One second, and the 90 seconds that typing a mnemonic may take
+    it "is asked a second time at once, when a second or more passed since its first answer" $
+      (newsWait <$> [1000000000, 90000000000]) `shouldBe` [0, 0]
+
     -- The stores of a run share the answers, by network
     it "answers on a network whose store is up when the store of another network is down" $ do
       answers <- newHealthAnswers

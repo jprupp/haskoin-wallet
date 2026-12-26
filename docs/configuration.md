@@ -503,7 +503,8 @@ the address of a haskoin-store of btcreg:
 ```
 
 **An address checked before `hw` trusts it.** A command that needs a server
-first asks it whether it is healthy, once, before any other question. So no
+first asks it whether it is healthy, once, before any other question. Only
+`sync` may ask a second time, which this section explains further down. So no
 command reads a balance, a fee rate or a block from a server that fails the
 check. A haskoin-store names its network in that answer, and `hw` refuses one
 that has another network. The addresses of
@@ -601,6 +602,26 @@ This lasts some seconds most of the time. `hw` does not wait for a server
 that could not take in one of the transactions of its node: such a server
 says that its unconfirmed transactions are not synced until the next block,
 but it has every other one.
+
+A server may say that it is still loading up to one second late. In the
+second after a reorganisation or a start, it can report that it has every
+unconfirmed transaction while some are missing. `sync` would take a missing
+transaction for one that left the network. It would show a payment as dead,
+and the coins that the payment spends as unspent again, until the next
+`sync`.
+
+So `sync` asks the server for its health a second time before it marks a
+transaction as dead, or makes a payment of the wallet pending again. It asks
+one second or more after the first time: if less than a second has passed, it
+waits for the rest of it. When the second answer says that the server is
+still loading its unconfirmed transactions, or that it is not healthy, `sync`
+skips the network with the same message as above. It keeps nothing of what
+it read there, so the wallet stays as it was: run `sync` again later. The
+sync that follows a payment and the syncs of `recover` do the same.
+
+A `sync` that finds no transaction gone asks once, and does not wait. Every
+other command asks once too. A transaction that such a command does not see
+is one that the wallet does not have yet, and the next `sync` brings it.
 
 `hw` reads this state from the health report of the server. A server of
 another version may report it in a way that this `hw` cannot read. `hw`

@@ -46,10 +46,15 @@ tests of all this. The memory `host-per-network` has the decisions.
 - `mempoolLoading` refuses a mempool check that is not `primed`, `restoring`
   or `dirty`, and takes one that is only not `synced` (one refused
   transaction keeps it so until the next block).
-- Known and open (the maintainer has not ruled): on Store 4, `restoring` and
-  `rebuilding` are up to one second old, and hw asks the health once for a
-  command. A sync in the second after a reorganisation or a start of the store
-  can pass the check and read a mempool that is short.
+- On Store 4, `restoring` and `rebuilding` are up to one second old
+  (`healthNewsAge`). A sync that found a live transaction gone
+  (`asksHealthAgain`, `Sync.hs`) asks again first: `storeHealthAgain`, a new
+  report, which `checkedOnce` asks for a second or more after its first answer
+  (`waitForNews`). A failure undoes the sync of the pool, as any store failure.
+- A new `Store` record sets `storeHealthAgain` too. `webStore` reads both
+  reports with one action. A wrapper of `storeHealth` (`notingFailures`,
+  `tellingStore`) wraps `storeHealthAgain` the same way, or a second check that
+  fails stops the whole command instead of its network.
 - The haskoin-core pin is the one of the haskoin-store commit of the
   regtests (`storeCommit`, `RegtestPrograms.hs`; its `flake.lock` names it) and
   of haskoin-indexer, or a commit with the same library: move them together,
@@ -86,5 +91,12 @@ tests of all this. The memory `host-per-network` has the decisions.
   (`awayOnce`), since the sync after a sending asks no health again.
 - A health answer of your own: `withServerAnswering` with its JSON, which
   answers every question (`StoreSpec`, `Workflow/CommandLineSpec`). The fake
-  store reports no mempool, which is taken. `waitSynced` of `RegtestUtils.hs`
-  waits for a loading mempool too.
+  store answers `wellReport`, with a mempool and a fleet check. `waitSynced` of
+  `RegtestUtils.hs` waits for a loading mempool too.
+- A store whose health changes between two checks of one command:
+  `withChainSaying` (`HwTestUtils.hs`) takes the reports of the next checks and
+  gives the time of each check. `restoringReport`, `rebuildingReport`: `TestUtils.hs`.
+- An `hw` whose sync finds a transaction gone waits up to a second for its
+  second check, in a test too: the Workflow specs took 44 s more in all, most in
+  `BumpFee` and `Payment`. A store built by `toStore` or `chainStore` and given
+  to `sync` in the test process does not wait.

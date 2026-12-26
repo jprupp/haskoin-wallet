@@ -80,6 +80,8 @@ module Haskoin.Wallet.HwTestUtils
     serverOf,
     storeAddress,
     withChainFailingOn,
+    withChainSaying,
+    HealthChecks (..),
     failingAfterHealth,
     withChainMinedAgo,
     withLyingChain,
@@ -128,7 +130,8 @@ import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8, encodeUtf8)
 import qualified Data.Text.IO as Text.IO
 import Data.Time.Clock.POSIX (getPOSIXTime)
-import Data.Word (Word32)
+import Data.Word (Word32, Word64)
+import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Conc (STM, atomically)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
@@ -1221,6 +1224,7 @@ chainStore :: forall n. (HwNetwork n) => IORef Chain -> Word32 -> Store n
 chainStore ref bestTime =
   Store
     { storeHealth = return (),
+      storeHealthAgain = return (),
       storeBestBlock = (\chain -> blockOf chain.chainHeight) <$> now,
       storeBlocksAtHeights = \heights -> (\chain -> [blockOf height | height <- heights, height <= chain.chainHeight]) <$> now,
       storeLatestBlocks = (\chain -> timedBlock chain <$> latestHeights chain) <$> now,
@@ -1356,6 +1360,51 @@ failingAfterHealth :: [AnyNetwork] -> Application -> Application
 failingAfterHealth failing app req respond
   | any (\net -> [Text.pack net.name] == take 1 (pathInfo req)) failing && drop 1 (pathInfo req) /= ["health"] =
       respond $ responseLBS status502 [] "<html><body><h1>502 Bad Gateway</h1></body></html>"
+  | otherwise = app req respond
+
+-- | The health checks of the store of 'withChainSaying', which a test
+-- scripts and reads
+data HealthChecks = HealthChecks
+  { -- | Give the reports that the store answers its next health checks
+    -- with, one for each check in turn, each made for the network that is
+    -- asked about: a report of 'Haskoin.Wallet.TestUtils.storeReport',
+    -- without its network. The checks after them get the report of a
+    -- store that is well. The checks that came before are forgotten.
+    reportNext :: [Text -> Store.Health] -> IO (),
+    -- | When each health check came since the reports were last given,
+    -- the first one first, in nanoseconds on the clock that never goes
+    -- back ('getMonotonicTimeNSec'), which is the clock of hw too: how
+    -- many times a command asked, and how long it waited between two
+    checksAt :: IO [Word64]
+  }
+
+-- | 'withChain', with a store whose health reports the test gives, and
+-- whose health checks it reads (the type t'HealthChecks'). A store may say
+-- that its mempool lacks nothing at the first check of a command, and
+-- that it lacks transactions at a later one: a sync that is about to mark
+-- a transaction dead asks a second time. Until the test gives a report,
+-- the store answers as a store that is well.
+withChainSaying :: Chain -> (FilePath -> IORef Chain -> HealthChecks -> IO a) -> IO a
+withChainSaying chain test = do
+  ref <- newIORef chain
+  script <- newIORef ([], [])
+  bestTime <- subtract 180 . floor <$> getPOSIXTime
+  testWithApplication (return (sayingHealth script (storeApp (chainStore ref bestTime)))) $ \port ->
+    withHome $ \home -> do
+      useStore home ("http://127.0.0.1:" <> show port <> "/")
+      test home ref (HealthChecks (\reports -> writeIORef script (reports, [])) (snd <$> readIORef script))
+
+-- | The server, answering each health check with the next report of the
+-- list, and as it does without one once the list is used up, and noting
+-- when each check came, after those noted
+sayingHealth :: IORef ([Text -> Store.Health], [Word64]) -> Application -> Application
+sayingHealth script app req respond
+  | drop 1 (pathInfo req) == ["health"] = do
+      now <- getMonotonicTimeNSec
+      said <- atomicModifyIORef' script $ \(reports, times) -> ((drop 1 reports, times <> [now]), listToMaybe reports)
+      case said of
+        Just report -> respond $ responseLBS status200 [(hContentType, "application/json")] (Json.encode (report (fromMaybe "" (listToMaybe (pathInfo req)))))
+        Nothing -> app req respond
   | otherwise = app req respond
 
 -- | 'withChain', with a store that is away for a moment each time it

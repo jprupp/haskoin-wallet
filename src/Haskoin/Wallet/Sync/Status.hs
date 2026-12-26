@@ -70,7 +70,9 @@ import System.IO (Handle, hFlush, hPutStr, stderr)
 
 -- | What a sync or a search is doing
 data Step
-  = -- | Asking the store whether it is up, and where the chain is
+  = -- | Asking the store whether it is up, and where the chain is. A sync
+    -- that found a transaction gone asks whether it is up a second time,
+    -- and waits up to a second first ('Haskoin.Wallet.Store.waitForNews').
     CheckingStore
   | -- | Asking the store of the network whether it is up, before the work
     -- starts. sync and recover ask the store of every network first.
@@ -238,6 +240,9 @@ tellingStore :: Tell -> Store n -> Store n
 tellingStore tell store =
   store
     { storeHealth = liftIO (tell CheckingStore) >> storeHealth store,
+      -- Told before the wait of the second check, so that the line says
+      -- what the wait is for
+      storeHealthAgain = liftIO (tell CheckingStore) >> storeHealthAgain store,
       storeBalances = inBatches tell ReadingBalances (storeBalances store),
       storeTransactions = inBatches tell FetchingTransactions (storeTransactions store),
       storeUnspents = inBatches tell ReadingCoins (storeUnspents store),

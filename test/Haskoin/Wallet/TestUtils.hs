@@ -1824,6 +1824,7 @@ toStore :: FakeStore n -> Store n
 toStore fake =
   Store
     { storeHealth = return (),
+      storeHealthAgain = return (),
       storeBestBlock = return fake.fakeBest,
       storeBlocksAtHeights = \heights ->
         return $ concat [if height < lowest then [deepBlock height] else filter ((== height) . (.height)) fake.fakeBlocks | height <- heights],
@@ -1897,6 +1898,18 @@ emptyStore =
 -- of the node, which came a minute ago, and its mempool holds its node's.
 wellReport :: Text -> Store.Health
 wellReport net = storeReport net nodeWell blocksWell mempoolWell fleetWell
+
+-- | The health report of a store that is well but for its mempool, which a
+-- reorganisation of the chain took transactions out of that it has not
+-- had back: @restoring@ of its check @mempool@
+restoringReport :: Text -> Store.Health
+restoringReport net = storeReport net nodeWell blocksWell (mempoolWith True True True False 0 0 0 60) fleetWell
+
+-- | The health report of a store that is well but for the mempool its
+-- fleet shares, which fills again after it was emptied: @rebuilding@ of
+-- its check @fleet@
+rebuildingReport :: Text -> Store.Health
+rebuildingReport net = storeReport net nodeWell blocksWell mempoolWell (fleetWith True False)
 
 -- | The health report of a store whose four checks are as given, with the
 -- check of its service in front, in the order a store makes them

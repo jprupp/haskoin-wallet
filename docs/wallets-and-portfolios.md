@@ -2607,6 +2607,12 @@ It also counts when the network replaced or dropped it. `txs` then shows it
 as dead, unless it is a payment of the wallet that `sync` makes pending
 again.
 
+Before `sync` takes a transaction for replaced or dropped, it asks the server
+for its health a second time, at least one second after the first: a server
+that has just followed a reorganization may lack transactions for a moment,
+and say so late. A server that lacks some is skipped, and the wallet stays as
+it was. See [A server for each network](configuration.md#a-server-for-each-network).
+
 When the sender of a payment replaced it, its coin is gone and the coin of the
 replacement takes its place. If you had locked the first coin with
 [`lockcoin`](coins.md#hw-lockcoin), `sync` moves the lock to the second, and says so

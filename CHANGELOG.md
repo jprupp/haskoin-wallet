@@ -464,7 +464,8 @@ changes:
   searches them with any server.
 - **Every command checks the health of the server first.** No command reads
   a fee rate, a block or a transaction from a server that fails the check,
-  such as the server of another network.
+  such as the server of another network. `sync` checks a second time before
+  it marks a transaction as dead.
 - **`hw` asks before it follows a server that may lie.** `sync` and `recover`
   ask after a thousand used addresses in a row. `recover` asks after every 20
   paid portfolios.
