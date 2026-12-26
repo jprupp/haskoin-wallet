@@ -49,8 +49,8 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (listToMaybe)
 import Haskoin (Address)
 import Haskoin.Wallet.Database.Address (isIntPath)
-import Haskoin.Wallet.Database.TxInfo (MyOutputs (..), TxSummary (..), TxType (..))
 import Haskoin.Wallet.Keys (PoolPath (..))
+import Haskoin.Wallet.Tx.Summary (MyOutputs (..), TxSummary (..), TxType (..))
 
 -- | The change of a transaction the portfolio makes, if it has any: its
 -- address and where that address is in the portfolio.

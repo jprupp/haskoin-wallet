@@ -263,6 +263,7 @@ library
       Haskoin.Wallet.Tx.SignData
       Haskoin.Wallet.Tx.Signing
       Haskoin.Wallet.Tx.Size
+      Haskoin.Wallet.Tx.Summary
       Haskoin.Wallet.Tx.Sweep
       Haskoin.Wallet.Util
       Haskoin.Wallet.WalletFile
