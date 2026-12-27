@@ -10,7 +10,10 @@
 module Haskoin.Wallet.Database.TxLabel where
 
 import Conduit (MonadUnliftIO)
+import Data.Containers.ListUtils (nubOrd)
 import Data.Either (rights)
+import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Database.Persist as P
@@ -24,6 +27,17 @@ txLabelKey pool tid = DBTxLabelKey pool.poolPortfolio (poolNetworkName pool) (ha
 -- | The label of a transaction of the pool, or none
 txLabel :: (MonadUnliftIO m) => Pool n -> TxHash -> DB m Text
 txLabel pool tid = maybe "" dBTxLabelLabel <$> P.get (txLabelKey pool tid)
+
+-- | The labels of those of the transactions that have one, among the
+-- transactions of the pool given: what a listing reads, in one query for
+-- a page, and 'inListBatch' transactions at a time for more
+-- ('askInBatches'). A query for each transaction is what made a long
+-- listing slow ('flatForM').
+txLabelsAmong :: (MonadUnliftIO m) => Pool n -> [TxHash] -> DB m (Map TxHash Text)
+txLabelsAmong pool tids = do
+  rows <- askInBatches (hashBytes <$> nubOrd tids) $ \some ->
+    P.selectList [DBTxLabelPortfolio P.==. pool.poolPortfolio, DBTxLabelNetwork P.==. poolNetworkName pool, DBTxLabelTxid P.<-. some] []
+  return $ Map.fromList (rights [(\tid -> (tid, dBTxLabelLabel row)) <$> bytesToHash (dBTxLabelTxid row) | P.Entity _ row <- rows])
 
 -- | Every label of a transaction of the pool, by transaction, in the
 -- order of the ids: what exportwallet writes

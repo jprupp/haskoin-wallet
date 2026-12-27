@@ -8,6 +8,7 @@
 module Haskoin.Wallet.Database.TxLabelSpec (spec) where
 
 import Control.Monad.Trans (lift)
+import qualified Data.Map.Strict as Map
 import Haskoin
 import Haskoin.Wallet.Database.Portfolio (portfolioPool)
 import Haskoin.Wallet.Database.TxLabel
@@ -65,3 +66,11 @@ spec =
         lift $ setTxLabel pool (fakeTxHash 1) "Salary"
         lift $ setTxLabel (portfolioPool portfolio bch) (fakeTxHash 3) "Elsewhere"
         lift $ poolTxLabels pool `dbShouldBe` [(fakeTxHash 1, "Salary"), (fakeTxHash 2, "Rent")]
+
+    -- Transaction 2 has no label
+    it "is read for several transactions at once, by transaction, for those that have one" $
+      inDatabaseE $ do
+        pool <- testPool
+        lift $ setTxLabel pool (fakeTxHash 1) "Salary"
+        lift $ setTxLabel pool (fakeTxHash 3) "Rent"
+        lift $ txLabelsAmong pool [fakeTxHash 1, fakeTxHash 2, fakeTxHash 3] `dbShouldBe` Map.fromList [(fakeTxHash 1, "Salary"), (fakeTxHash 3, "Rent")]

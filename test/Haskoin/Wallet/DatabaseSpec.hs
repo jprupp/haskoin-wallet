@@ -12,6 +12,7 @@ import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans (lift)
 import qualified Data.Aeson as Aeson
 import qualified Data.ByteString as BS
+import Data.Functor.Identity (Identity (..))
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Database.Esqueleto.Legacy (renderQuerySelect, val)
@@ -39,6 +40,7 @@ spec = do
   rawTxSpec
   indexesSpec
   attachedCopySpec
+  batchSpec
   -- A key reads back as it was written, in its hexadecimal form
   -- (persistent writes the keys in the JSON of aeson)
   describe "JSON Encoding" $ do
@@ -48,6 +50,24 @@ spec = do
     prop "JSON toEncoding/fromJSON identity for KeyBytes" $
       forAll arbitraryKeyBytes $
         \key -> Aeson.decode (Aeson.encode key) `shouldBe` Just key
+
+batchSpec :: Spec
+batchSpec =
+  describe "A question asked about each item of a long list" $ do
+    it "is asked of each item in turn, and the answers come in the order of the items" $
+      flatForM [1, 2, 3 :: Int] (\n -> Just (n * 10)) `shouldBe` Just [10, 20, 30]
+
+    it "stops at the first item that fails" $
+      flatForM [1, 2, 3 :: Int] (\n -> if n == 2 then Left ("no " <> show n) else Right n) `shouldBe` Left "no 2"
+
+    -- 2500 values: 1000, 1000 and 500. Each query answers with its
+    -- first value and with how many it was asked about.
+    it "is asked about a thousand values at a time, in their order, and the answers are joined" $
+      runIdentity (askInBatches [1 .. 2500 :: Int] (\some -> Identity [(take 1 some, length some)]))
+        `shouldBe` [([1], 1000), ([1001], 1000), ([2001], 500)]
+
+    it "is not asked at all about no value" $
+      askInBatches ([] :: [Int]) (const (Left "asked")) `shouldBe` (Right [] :: Either String [Int])
 
 keysSpec :: Spec
 keysSpec =

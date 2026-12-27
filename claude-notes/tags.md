@@ -61,8 +61,8 @@ the tags that lock their coins, and the `--tag` filters of reports and exports.
 
 ## Filters of tags
 
-- A filter of tags on what `wholeHistory` reads (a statement, the journal): its
-  rows have no tags of own addresses. `txSelection` in `Commands/TagFilter.hs`
+- A filter of tags on what `wholeHistory` reads (a statement, the journal): do
+  not filter its rows in pure code. `txSelection` in `Commands/TagFilter.hs`
   asks the database (`txidsKept`), and the pure modules ask `keepsTx` of
   `Export/TxSelection.hs`. For addresses, `addressSelection` and
   `keepsAddress` of `Export/AddressSelection.hs` do the same.

@@ -45,6 +45,7 @@ import Control.Monad.Reader (MonadTrans (lift))
 import Data.Bytewise.Json (FromJSON (..), Pair, Parser, ToJSON (..), object, withObject, (.!=), (.:), (.:?), (.=))
 import qualified Data.Bytewise.Json as Json
 import Data.Char (isDigit)
+import Data.Containers.ListUtils (nubOrd)
 import Data.List (genericTake, intercalate, nub)
 import Data.List.Split (chunksOf)
 import Data.Map.Strict (Map)
@@ -885,7 +886,7 @@ storedAmongBy :: (MonadUnliftIO m, HwNetwork n) => Natural -> [Address n] -> (DB
 storedAmongBy batch addrs (accId, _) = do
   -- The text hw stores for each address
   let stored = addrToText <$> addrs
-  fmap concat . forM (chunksOf (fromIntegral (max 1 batch)) stored) $ \some -> do
+  fmap concat . flatForM (chunksOf (fromIntegral (max 1 batch)) stored) $ \some -> do
     rows <- select . from $ \a -> do
       where_ $
         a ^. DBAddressAccount ==. val accId
@@ -1083,10 +1084,23 @@ poolPaths pool addrs = Map.fromList . catMaybes <$> mapM pathOf (nub addrs)
 
 -- | The row of an address of the pool, if one of its accounts has it
 poolAddressRow :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Address n -> DB m (Maybe DBAddress)
-poolAddressRow pool addr = do
+poolAddressRow pool addr = Map.lookup addr <$> poolAddressRows pool [addr]
+
+-- | The rows of those of the addresses that the pool has, by address:
+-- each account of the pool is asked about all of them at once
+-- ('storedAmong'). A listing of transactions reads the labels of its
+-- addresses this way, in one query for each account and not in one for
+-- each address of each transaction ('flatForM').
+poolAddressRows :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [Address n] -> DB m (Map (Address n) DBAddress)
+poolAddressRows pool addrs = do
   accounts <- poolAccounts pool
-  rows <- forM accounts $ \(accId, _) -> P.getBy (UniqueAddress accId (addrToText addr))
-  return (entityVal <$> listToMaybe (catMaybes rows))
+  rows <- concat <$> mapM (storedAmong asked) accounts
+  -- An address is of one account of the pool: were it in two, the first
+  -- account would have it
+  let byText = Map.fromListWith (\_ first -> first) [(dBAddressAddress row, row) | row <- rows]
+  return $ Map.fromList [(addr, row) | addr <- asked, Just row <- [Map.lookup (addrToText addr) byText]]
+  where
+    asked = nubOrd addrs
 
 -- | Whether an address is one of the pool
 inPool :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Address n -> DB m Bool

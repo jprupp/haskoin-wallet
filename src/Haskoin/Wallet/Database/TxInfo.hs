@@ -146,7 +146,11 @@ module Haskoin.Wallet.Database.TxInfo
     amountsThrough,
     amountsThroughQuery,
     storedTxInfo,
-    chainTxInfo,
+    summaryRowsAmong,
+    chainTxInfos,
+    chainTxInfosBy,
+    storedSummary,
+    chainTx,
 
     -- * What replaced a dead transaction
     replacementsOf,
@@ -167,14 +171,25 @@ module Haskoin.Wallet.Database.TxInfo
     walletTxidsWith,
 
     -- * What the database knows of a transaction when it is shown
+    TxFill,
+    fillTxInfos,
     fillTxInfo,
     fillAddresses,
+    addressesFill,
     fillContacts,
+    contactsFill,
+    withContacts,
     shownCounterparts,
     fillTxInfoTags,
-    fillElsewhere,
+    tagsFill,
+    tagHash,
+    withTxTags,
+    elsewhereFill,
+    addressesOfOthers,
+    withElsewhere,
     heldElsewhere,
-    fillTxInfoLabels,
+    labelsFill,
+    withLabels,
     spentOutpoints,
     spentTxids,
     coinLabel,
@@ -184,7 +199,6 @@ module Haskoin.Wallet.Database.TxInfo
     -- * The labels of the addresses of a transaction
     relabelAddresses,
     relabelPaths,
-    addressLabel,
   )
 where
 
@@ -201,12 +215,11 @@ import qualified Data.Bytewise.Json as Json
 import Data.Char (toUpper)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Either (isLeft, partitionEithers, rights)
-import Data.Functor.Identity (Identity (..))
 import Data.Int (Int64)
 import Data.List (genericLength, genericTake, mapAccumL, sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, isJust, listToMaybe)
+import Data.Maybe (fromMaybe, isJust, listToMaybe, maybeToList)
 import Data.Ord (Down (..))
 import Data.Set (Set)
 import qualified Data.Set as Set
@@ -223,16 +236,16 @@ import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
-import Haskoin.Wallet.Database.Address (addrPoolPath, chainIndex, heldRowsOnNetwork, isInternal, labelledAddresses, poolAddressRow)
+import Haskoin.Wallet.Database.Address (addrPoolPath, chainIndex, heldRowsOnNetwork, isInternal, poolAddressRows)
 import Haskoin.Wallet.Database.BestBlock
-import Haskoin.Wallet.Database.Contact (contactsAmong, networkContacts)
+import Haskoin.Wallet.Database.Contact (contactsAmong)
 import Haskoin.Wallet.Database.Portfolio (Portfolio (..), PortfolioRef, getAllPortfolios, parsePortfolioRef, portfolioRef, portfolioRefPairs)
-import Haskoin.Wallet.Database.Tag (TxTagFilter (..), addressTagsAmong, deleteTxAddresses, fewKeptTxids, isTxFiltered, noTagFilter, poolTxTags, txKept, txTags, txsKeptAmong, writeTxAddresses, writeTxOtherAddresses)
-import Haskoin.Wallet.Database.TxLabel (poolTxLabels, txLabel)
+import Haskoin.Wallet.Database.Tag (TxTagFilter (..), addressTagsAmong, deleteTxAddresses, fewKeptTxids, isTxFiltered, txKept, txTagsAmong, txsKeptAmong, writeTxAddresses, writeTxOtherAddresses)
+import Haskoin.Wallet.Database.TxLabel (txLabelsAmong)
 import Haskoin.Wallet.Keys (PoolPath (..))
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
 import Haskoin.Wallet.ShortId (ShortId, shortIdRange)
-import Haskoin.Wallet.Tags (ShownTag (..), Tag, plainTag)
+import Haskoin.Wallet.Tags (ShownTag (..), Tag)
 import Haskoin.Wallet.Tx.Change (changeOf)
 import Haskoin.Wallet.Tx.Size (storeTxSize)
 import Haskoin.Wallet.Tx.Summary
@@ -1554,7 +1567,7 @@ reverseSummaryRowsAfter pool keptM afterM countM = do
 
 -- | The pool's transactions on the chain in the order of txs
 -- ('Standing'): those after the transaction given, or the first ones, up
--- to the count, or all of them. Each is as 'chainTxInfo' reports it.
+-- to the count, or all of them. Each is as 'chainTxInfos' reports it.
 txsAfter :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe TxHash -> Maybe Natural -> ExceptT String (DB m) [TxInfo n]
 txsAfter pool afterM countM = do
   cursorM <- forM afterM $ txsCursorAt UsualOrder pool
@@ -1575,21 +1588,29 @@ poolTotal pool = sum . map (accountTotal . snd) <$> poolAccounts pool
 -- starts from the balance before every transaction ('balanceBeforeAll'),
 -- and each one below adds its amount to the balance of the one above it.
 -- So a transaction shows the same balance in both orders.
+--
+-- The rows are read in one query, and what the other tables tell of them
+-- in a few more, whatever their number ('chainTxInfos'): a page of a
+-- hundred and a whole history are read the same way.
 listedTxsAfter :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> Maybe TxsCursor -> Maybe Natural -> ExceptT String (DB m) [(ListedTx n, TxsCursor)]
 listedTxsAfter order pool afterM countM = do
   rows <- summaryRowsAfter order pool Nothing (position <$> afterM) countM
   heightM <- bestHeight pool.poolNetwork
-  listed <- forM rows $ \row -> do
-    info <- chainTxInfo pool heightM row
-    tid <- liftEither $ bytesToHash (dBTxInfoTxid row)
-    return (info, dBTxInfoStanding row, tid)
+  infos <- chainTxInfos pool heightM rows
   start <- case (afterM, order) of
     (Just cursor, _) -> return (txsCursorBalance cursor)
     (Nothing, UsualOrder) -> lift $ poolTotal pool
     (Nothing, ReverseOrder) -> lift $ balanceBeforeAll pool
-  return $ snd (mapAccumL (withBalance order) start listed)
+  return (withBalances order start rows infos)
   where
     position cursor = (txsCursorStanding cursor, txsCursorTxid cursor)
+
+-- | The transactions of a listing, each with the balance after it and
+-- its cursor ('withBalance'), given their rows in the order of the
+-- listing and the balance the first row starts from
+withBalances :: ListingOrder -> Integer -> [DBTxInfo] -> [(TxHash, TxInfo n)] -> [(ListedTx n, TxsCursor)]
+withBalances order start rows infos =
+  snd (mapAccumL (withBalance order) start [(info, dBTxInfoStanding row, tid) | (row, (tid, info)) <- zip rows infos])
 
 -- | A transaction with the balance after it, and the cursor after it,
 -- given the balance the row starts from.
@@ -1611,54 +1632,29 @@ withBalance order start (info, standing, tid)
     amount = summaryAmount (txInfoSummary info)
 
 -- | Every transaction of the pool as txs lists it, the newest first,
--- each with the balance after it, read whole in a few queries. The
--- journal for ledger is written from it
--- ("Haskoin.Wallet.Export.Journal").
+-- each with the balance after it, without what replaced a dead one. The
+-- journal for ledger ("Haskoin.Wallet.Export.Journal") and the
+-- statements of report are written from it.
 --
--- 'listedTxsAfter' asks the database several questions about each
--- transaction: its label, its tags, the labels of its addresses, its
--- contacts, the addresses other portfolios hold. A chunk of a hundred
--- rows on the screen does not feel them. The journal reads every
--- transaction of every portfolio, after each command that changes it,
--- and a history of ten thousand transactions took half a minute that
--- way. Here the rows are read at once, then every label, every tag and
--- every contact of the pool, each in one query. The time no longer
--- grows with the questions asked of each transaction.
+-- The journal reads every transaction of every portfolio, after each
+-- command that changes it, so the time of this read is the time a
+-- command of a large wallet takes. It costs a few queries, however long
+-- the history: the rows at once, then what the other tables tell of
+-- them, 'inListBatch' rows at a time ('chainTxInfosBy').
 --
--- A transaction comes with what the journal writes of it: its label,
--- its own tags, the labels of the addresses of the portfolio, and the
--- contacts among the addresses of others it shows
--- ('counterpartAddresses'), all as 'listedTxsAfter' gives them. It comes
--- without what the journal leaves out, which the views need: the colours
--- of its tags, the tags of its addresses, the labels of the coins it
--- spends, the addresses another portfolio holds, and what replaced a
--- dead transaction. So it is not for a view.
+-- The journal and the statements leave the dead transactions out, so
+-- nothing looks for what replaced each ('replacementsOf'), the one
+-- search that 'listedTxsAfter' makes for a row of its own. With 500
+-- replaced payments in a history of 25000 transactions, that search
+-- added a quarter to the time of the journal. So a dead transaction
+-- names no replacement here, and this is not for a view.
 wholeHistory :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT String (DB m) [ListedTx n]
 wholeHistory pool = do
-  let net = pool.poolNetwork
   rows <- summaryRowsAfter UsualOrder pool Nothing Nothing Nothing
-  heightM <- bestHeight net
-  labels <- Map.fromList <$> lift (poolTxLabels pool)
-  tags <- Map.fromList <$> lift (poolTxTags pool)
-  accounts <- lift (poolAccounts pool)
-  labelled <- lift (concat <$> mapM (labelledAddresses . fst) accounts)
-  everyContact <- lift (networkContacts net noTagFilter)
-  let addressLabels = Map.fromList [(addr, dBAddressLabel row) | row <- labelled, Just addr <- [textToAddr (dBAddressAddress row)]]
-      contacts = Map.fromList [(addr, contact) | contact <- everyContact, Just addr <- [textToAddr (contactAddress contact)]]
-      labelOf addr = Identity (Map.findWithDefault "" addr addressLabels)
-  listed <- forM rows $ \row -> do
-    tid <- liftEither $ bytesToHash (dBTxInfoTxid row)
-    ref <- liftEither $ decodeSerial (dBTxInfoBlockRef row)
-    summary <- liftEither $ decodeSummary net tid (dBTxInfoBlob row)
-    let dead = dBTxInfoDead row
-        confirmations = if dead then 0 else getConfirmations heightM ref
-        status = ChainStatus tid ref (Just (dBTxInfoTime row)) confirmations dead []
-        ownTags = plainTag <$> Map.findWithDefault [] tid tags
-        shownContacts = Map.restrictKeys contacts (Set.fromList (counterpartAddresses summary))
-        info = TxInfo summary (OnChain status) (Map.findWithDefault "" tid labels) Map.empty Map.empty noTxTags {txOwnTags = ownTags} shownContacts [] []
-    return (runIdentity (relabelAddresses labelOf info), dBTxInfoStanding row, tid)
+  heightM <- bestHeight pool.poolNetwork
+  infos <- chainTxInfosBy (\_ _ -> return []) pool heightM rows
   total <- lift $ poolTotal pool
-  return $ fst <$> snd (mapAccumL (withBalance UsualOrder) total listed)
+  return (fst <$> withBalances UsualOrder total rows infos)
 
 -- | The transactions of txs that a filter of tags keeps, after the
 -- cursor, or the first ones, up to the count, or all of them, in the
@@ -1703,29 +1699,32 @@ keptTxsAfterBy lookedUpAtMost order pool kept afterM countM
       heightM <- bestHeight pool.poolNetwork
       total <- lift $ poolTotal pool
       throughs <- amountsThroughEach order pool rows
-      forM (zip rows throughs) $ \(row, through) -> do
-        info <- chainTxInfo pool heightM row
-        tid <- liftEither $ bytesToHash (dBTxInfoTxid row)
-        let dead = dBTxInfoDead row
-            ownAmount = if dead then 0 else toInteger (dBTxInfoAmount row)
-            -- The balance without the transaction, and with it
-            before = total - through
-            after = before + ownAmount
-            shown = info {txInfoTags = (txInfoTags info) {txKeptAddressTags = keptAddressTags kept}}
-            next = case order of
-              UsualOrder -> before
-              ReverseOrder -> after
-        return (ListedTx shown (if dead then Nothing else Just after), TxsCursor (dBTxInfoStanding row) tid next)
+      infos <- chainTxInfos pool heightM rows
+      return (zipWith3 (keptRow total) rows throughs infos)
   where
     position cursor = (txsCursorStanding cursor, txsCursorTxid cursor)
+    -- A row with its balance and its cursor, given what the pool holds
+    -- and what the live transactions add up to down to the row
+    keptRow total row through (tid, info) =
+      let dead = dBTxInfoDead row
+          ownAmount = if dead then 0 else toInteger (dBTxInfoAmount row)
+          -- The balance without the transaction, and with it
+          before = total - through
+          after = before + ownAmount
+          shown = info {txInfoTags = (txInfoTags info) {txKeptAddressTags = keptAddressTags kept}}
+          next = case order of
+            UsualOrder -> before
+            ReverseOrder -> after
+       in (ListedTx shown (if dead then Nothing else Just after), TxsCursor (dBTxInfoStanding row) tid next)
 
 -- | The summary rows of txs that a filter of tags keeps, after the
 -- transaction given, up to the count, in the order given: the rows of
 -- 'summaryRowsAfter' with the filter, found the quicker way.
 --
 -- A filter that keeps few transactions gives their ids directly
--- ('fewKeptTxids'). Their rows are then read by their keys, and put in
--- the order of txs here. The unconfirmed ones keep the order
+-- ('fewKeptTxids'). Their rows are then read by their keys
+-- ('summaryRowsAmong'), and put in the order of txs here. The
+-- unconfirmed ones keep the order
 -- 'unconfirmedSummaryRows' gives every unconfirmed transaction, and the
 -- others follow their standings and their ids, as the index by standing
 -- orders them. The listing reads the matches and nothing else, however
@@ -1741,9 +1740,8 @@ keptSummaryRowsAfter lookedUpAtMost order pool kept afterM countM = do
   case fewM of
     Nothing -> summaryRowsAfter order pool (Just kept) afterM countM
     Just txids -> do
-      found <- lift $ mapM (\txid -> P.get (DBTxInfoKey pool.poolPortfolio (poolNetworkName pool) txid)) (Set.toList txids)
-      let rows = [row | Just row <- found]
-          isUnconfirmed row = dBTxInfoStanding row == mempoolStanding
+      rows <- lift $ summaryRowsAmong pool (Set.toList txids)
+      let isUnconfirmed row = dBTxInfoStanding row == mempoolStanding
           place row = (dBTxInfoStanding row, dBTxInfoTxid row)
           settled = sortOn place (filter (not . isUnconfirmed) rows)
       -- The unconfirmed ones in the order of txs, which every
@@ -1788,21 +1786,25 @@ amountsThroughEach order pool rows = do
   let -- What the unconfirmed transactions add up to, down to each
       sums = drop 1 (scanl (+) 0 (toInteger . dBTxInfoAmount <$> unconfirmed))
       amongUnconfirmed = Map.fromList (zip (dBTxInfoTxid <$> unconfirmed) sums)
-      go _ [] = return []
-      go previousM (row : others) = do
-        through <- case previousM of
+      -- The rows done, the last one first, each with what it adds up to,
+      -- and one row more
+      next done row = do
+        through <- case done of
           _
             | isUnconfirmed row ->
                 liftMaybe "An unconfirmed transaction of the listing is gone" (Map.lookup (dBTxInfoTxid row) amongUnconfirmed)
-          Just (previous, previousThrough) | not (isUnconfirmed previous) ->
+          (previous, previousThrough) : _ | not (isUnconfirmed previous) ->
             case order of
               UsualOrder -> (previousThrough +) <$> lift (amountsBetween pool (place previous) (place row))
               ReverseOrder -> (previousThrough -) <$> lift (amountsBetween pool (place row) (place previous))
           _ -> do
             tid <- liftEither $ bytesToHash (dBTxInfoTxid row)
             amountsThrough pool (dBTxInfoStanding row) tid
-        (through :) <$> go (Just (row, through)) others
-  go Nothing rows
+        return ((row, through) : done)
+  -- A fold from the left, which leaves nothing on the stack between two
+  -- rows: each row asks the database, and the rows may be the whole
+  -- history ('flatForM')
+  reverse . map snd <$> foldM next [] rows
   where
     isUnconfirmed row = dBTxInfoStanding row == mempoolStanding
     place row = (dBTxInfoStanding row, dBTxInfoTxid row)
@@ -1895,28 +1897,89 @@ amountsThroughQuery pool standing tid =
     return $ sum_ (t ^. DBTxInfoAmount)
 
 -- | A transaction of the pool on the chain, as txs shows it, if the
--- pool has it, dead or alive
+-- pool has it, dead or alive: a listing of one row ('chainTxInfos')
 storedTxInfo :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT String (DB m) (Maybe (TxInfo n))
 storedTxInfo pool tid = do
   rowM <- lift $ P.get (txInfoKey pool tid)
   heightM <- bestHeight pool.poolNetwork
-  forM rowM $ chainTxInfo pool heightM
+  fmap snd . listToMaybe <$> chainTxInfos pool heightM (maybeToList rowM)
 
--- | The stored summary of a transaction on the chain as hw reports it. Its
--- confirmations are counted from the best height given, none for a dead
--- transaction. Its label and the labels of its addresses are those of
--- today. So are the transactions that replaced a dead one ('replacementsOf').
-chainTxInfo :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe BlockHeight -> DBTxInfo -> ExceptT String (DB m) (TxInfo n)
-chainTxInfo pool heightM row = do
-  tid <- liftEither $ bytesToHash (dBTxInfoTxid row)
-  ref <- liftEither $ decodeSerial (dBTxInfoBlockRef row)
-  summary <- liftEither $ decodeSummary pool.poolNetwork tid (dBTxInfoBlob row)
-  let dead = dBTxInfoDead row
-      confirmations = if dead then 0 else getConfirmations heightM ref
-  replacements <- if dead then replacementsOf pool (dBTxInfoStanding row) summary else return []
-  let status = ChainStatus tid ref (Just (dBTxInfoTime row)) confirmations dead replacements
-  label <- lift $ txLabel pool tid
-  lift $ fillTxInfo pool $ TxInfo summary (OnChain status) label Map.empty Map.empty noTxTags Map.empty [] []
+-- | The summary rows of the pool among the transactions given, by the
+-- bytes of their ids, in no order: one query for a page of them, and
+-- 'inListBatch' at a time for more ('askInBatches'). A transaction the
+-- pool has no summary of is left out.
+summaryRowsAmong :: (MonadUnliftIO m) => Pool n -> [KeyBytes] -> DB m [DBTxInfo]
+summaryRowsAmong pool txids =
+  askInBatches (nubOrd txids) $ \some ->
+    map P.entityVal <$> P.selectList [DBTxInfoPortfolio P.==. pool.poolPortfolio, DBTxInfoNetwork P.==. poolNetworkName pool, DBTxInfoTxid P.<-. some] []
+
+-- | The stored summaries of transactions on the chain as hw reports
+-- them, each with its id, in the order of the rows given: the rows of a
+-- page of txs, of a whole history, or one row. The confirmations are
+-- counted from the best height given, none for a dead transaction. The
+-- label of each, the labels and the tags of its addresses, its contacts
+-- and the addresses another portfolio holds are those of today
+-- ('fillTxInfos'). So are the transactions that replaced a dead one
+-- ('replacementsOf').
+--
+-- All the rows are asked about together: one query gives the labels of
+-- all of them, another their tags, and so on. The number of queries
+-- does not grow with the rows, apart from the 'inListBatch' values that
+-- one query takes ('askInBatches'). Asking about each row in turn took 12
+-- queries a row, three of them about the accounts of the whole
+-- database, under a stack that grew with the rows ('flatForM'): 47
+-- seconds for a history of 25000 transactions, which now takes two or
+-- less.
+--
+-- Only a dead transaction still has queries of its own, which look for
+-- what replaced it. Dead transactions are few, and each search starts
+-- where the transaction stands.
+chainTxInfos :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe BlockHeight -> [DBTxInfo] -> ExceptT String (DB m) [(TxHash, TxInfo n)]
+chainTxInfos pool = chainTxInfosBy (replacementsOf pool) pool
+
+-- | 'chainTxInfos', given the search for what replaced a dead
+-- transaction, from where it stands and its summary. A read for a view
+-- gives 'replacementsOf'. A read that shows no dead transaction gives a
+-- search that finds nothing, and saves the queries of each dead row
+-- ('wholeHistory').
+chainTxInfosBy ::
+  (MonadUnliftIO m, HwNetwork n) =>
+  (BS.ByteString -> TxSummary n -> ExceptT String (DB m) [TxHash]) ->
+  Pool n ->
+  Maybe BlockHeight ->
+  [DBTxInfo] ->
+  ExceptT String (DB m) [(TxHash, TxInfo n)]
+chainTxInfosBy replacedBy pool heightM rows = do
+  stored <- liftEither $ mapM (storedSummary pool.poolNetwork) rows
+  let tids = [tid | (tid, _, _) <- stored]
+  labels <- lift $ txLabelsAmong pool tids
+  replacements <- flatForM [(row, tid, summary) | (row, (tid, _, summary)) <- zip rows stored, dBTxInfoDead row] $ \(row, tid, summary) ->
+    (,) tid <$> replacedBy (dBTxInfoStanding row) summary
+  let replacing = Map.fromList replacements
+      labelOf tid = Map.findWithDefault "" tid labels
+      shown row (tid, ref, summary) = chainTx heightM row tid ref summary (labelOf tid) (Map.findWithDefault [] tid replacing)
+  zip tids <$> lift (fillTxInfos pool (zipWith shown rows stored))
+
+-- | What a summary row holds in its bytes: the id of the transaction, its
+-- block and its summary
+storedSummary :: (HwNetwork n) => Network n -> DBTxInfo -> Either String (TxHash, Store.BlockRef, TxSummary n)
+storedSummary net row = do
+  tid <- bytesToHash (dBTxInfoTxid row)
+  ref <- decodeSerial (dBTxInfoBlockRef row)
+  summary <- decodeSummary net tid (dBTxInfoBlob row)
+  return (tid, ref, summary)
+
+-- | A transaction on the chain as its summary row tells it, with its
+-- label and the transactions that replaced it, and without what
+-- 'fillTxInfos' adds. The arguments after the row are what
+-- 'storedSummary' reads from it.
+chainTx :: Maybe BlockHeight -> DBTxInfo -> TxHash -> Store.BlockRef -> TxSummary n -> Text -> [TxHash] -> TxInfo n
+chainTx heightM row tid ref summary label replacements =
+  TxInfo summary (OnChain status) label Map.empty Map.empty noTxTags Map.empty [] []
+  where
+    dead = dBTxInfoDead row
+    confirmations = if dead then 0 else getConfirmations heightM ref
+    status = ChainStatus tid ref (Just (dBTxInfoTime row)) confirmations dead replacements
 
 {- What replaced a dead transaction -}
 
@@ -1959,16 +2022,23 @@ chainTxInfo pool heightM row = do
 replacementsOf :: (MonadUnliftIO m, HwNetwork n) => Pool n -> BS.ByteString -> TxSummary n -> ExceptT String (DB m) [TxHash]
 replacementsOf pool standing summary = do
   let spent = spentOutpoints summary
-  paidBy <- lift $ forM (nubOrd [outpoint.hash | outpoint <- spent]) $ \tid -> (,) tid <$> P.get (txInfoKey pool tid)
-  let deadParents = [(tid, row) | (tid, Just row) <- paidBy, dBTxInfoDead row]
+  -- The transactions that paid the coins it spent, and the coins that
+  -- are of the pool again: one query for each, whatever the number of
+  -- its inputs
+  paying <- lift $ summaryRowsAmong pool (hashBytes <$> spentTxids summary)
+  let rowOf = Map.fromList [(dBTxInfoTxid row, row) | row <- paying]
+      deadParents = [(tid, row) | tid <- spentTxids summary, Just row <- [Map.lookup (hashBytes tid) rowOf], dBTxInfoDead row]
       neverPaid = Set.fromList (fst <$> deadParents)
   -- What replaced the dead transactions it spent from
-  inherited <- forM deadParents $ \(tid, row) -> do
+  inherited <- flatForM deadParents $ \(tid, row) -> do
     parentSummary <- liftEither $ decodeSummary pool.poolNetwork tid (dBTxInfoBlob row)
     replacementsOf pool (dBTxInfoStanding row) parentSummary
   accounts <- lift $ map fst <$> poolAccounts pool
-  let isCoin outpoint = (> 0) <$> P.count [DBCoinOutpoint P.==. outpointBytes outpoint, DBCoinAccount P.<-. accounts]
-  spentByAnother <- lift $ filterM (fmap not . isCoin) [outpoint | outpoint <- spent, outpoint.hash `Set.notMember` neverPaid]
+  let mayBeSpent = [outpoint | outpoint <- spent, outpoint.hash `Set.notMember` neverPaid]
+  coins <- lift . askInBatches (nubOrd (outpointBytes <$> mayBeSpent)) $ \some ->
+    P.selectKeysList [DBCoinOutpoint P.<-. some, DBCoinAccount P.<-. accounts] []
+  let held = Set.fromList [outpoint | DBCoinKey _ outpoint <- coins]
+      spentByAnother = [outpoint | outpoint <- mayBeSpent, outpointBytes outpoint `Set.notMember` held]
   direct <- liveSpenders pool standing (Set.fromList spentByAnother)
   return $ nubOrd (direct <> concat inherited)
 
@@ -2158,37 +2228,78 @@ walletTxidsWith short = do
   pools <- allPools
   nubOrd . concat <$> forM pools (\(On _ pool) -> txidsWith pool short)
 
--- | The transaction with what the database knows of it now: its labels
--- ('fillTxInfoLabels'), its tags ('fillTxInfoTags'), the addresses of
--- other portfolios it spends from or pays ('fillElsewhere'), and those
--- of the address book ('fillContacts'). A transaction the wallet holds
--- is shown so.
+-- | What a read of the database gives each transaction of a list: the
+-- function that fills it in. The read asks about all the transactions
+-- at once, in a number of queries that does not grow with them, and the
+-- function then looks each transaction up in what was read, without the
+-- database.
+--
+-- The two are apart for the listings. A query for each transaction,
+-- under a stack that grows with the transactions done, is what made a
+-- long listing slow ('flatForM', 'chainTxInfos'). A transaction shown
+-- alone is filled in by the same read, of a list of one.
+type TxFill n = TxInfo n -> TxInfo n
+
+-- | The transactions with what the database knows of each now, in
+-- their order: its labels ('labelsFill'), its tags ('tagsFill'), the
+-- addresses of other portfolios it spends from or pays, and those of
+-- the address book ('addressesFill'). The transactions the wallet holds
+-- are shown so.
+fillTxInfos :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [TxInfo n] -> DB m [TxInfo n]
+fillTxInfos pool infos = do
+  labels <- labelsFill pool infos
+  tags <- tagsFill pool infos
+  addresses <- addressesFill pool infos
+  return (addresses . tags . labels <$> infos)
+
+-- | One transaction the wallet holds with what the database knows of it
+-- now ('fillTxInfos')
 fillTxInfo :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxInfo n -> DB m (TxInfo n)
-fillTxInfo pool info = fillAddresses pool =<< fillTxInfoTags pool =<< fillTxInfoLabels pool info
+fillTxInfo pool info = do
+  filled <- fillTxInfos pool [info]
+  return (fromMaybe info (listToMaybe filled))
 
 -- | The transaction of the pool with what the database alone can tell of
--- the addresses of others it spends from or pays: those another
--- portfolio holds ('fillElsewhere'), and those of the address book
--- ('fillContacts'). A transaction read from a file is filled in this
--- way. Its labels stay as the file carries them, since the file is what
--- an offline computer has. No file says whose an address it pays is, so
--- the database must.
+-- the addresses of others it spends from or pays ('addressesFill'). A
+-- transaction read from a file is filled in this way. Its labels stay as
+-- the file carries them, since the file is what an offline computer has.
+-- No file says whose an address it pays is, so the database must.
 fillAddresses :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxInfo n -> DB m (TxInfo n)
-fillAddresses pool info = fillContacts pool.poolNetwork =<< fillElsewhere pool info
+fillAddresses pool info = ($ info) <$> addressesFill pool [info]
+
+-- | What the database alone can tell of the addresses of others that the
+-- transactions of the pool spend from or pay: those another portfolio
+-- holds ('elsewhereFill'), and those of the address book
+-- ('contactsFill')
+addressesFill :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [TxInfo n] -> DB m (TxFill n)
+addressesFill pool infos = do
+  elsewhere <- elsewhereFill pool infos
+  contacts <- contactsFill pool.poolNetwork infos
+  return (contacts . elsewhere)
 
 -- | The transaction with the contacts of the address book among the
--- addresses of others it shows, on the network given
--- ('shownCounterparts', 'contactsAmong'). A transaction of no portfolio, such as a sweep to
--- addresses outside the wallet, is filled in this way too: the address
--- book is of the whole database, so the network is all it takes.
+-- addresses of others it shows, on the network given ('contactsFill').
+-- A transaction of no portfolio, such as a sweep to addresses outside
+-- the wallet, is filled in this way too: the address book is of the
+-- whole database, so the network is all it takes.
+fillContacts :: (MonadUnliftIO m, HwNetwork n) => Network n -> TxInfo n -> DB m (TxInfo n)
+fillContacts net info = ($ info) <$> contactsFill net [info]
+
+-- | The contacts of the address book among the addresses of others that
+-- the transactions show, on the network given ('shownCounterparts',
+-- 'contactsAmong'), for each transaction to take its own
+-- ('withContacts').
 --
 -- An address of the portfolio is never looked up. The commands refuse to
 -- add an address of a wallet to the address book, and the views name
 -- such an address by its path.
-fillContacts :: (MonadUnliftIO m, HwNetwork n) => Network n -> TxInfo n -> DB m (TxInfo n)
-fillContacts net info = do
-  contacts <- contactsAmong net (shownCounterparts info)
-  return info {txInfoContacts = contacts}
+contactsFill :: (MonadUnliftIO m, HwNetwork n) => Network n -> [TxInfo n] -> DB m (TxFill n)
+contactsFill net infos = withContacts <$> contactsAmong net (nubOrd (concatMap shownCounterparts infos))
+
+-- | The transaction with its contacts, among the contacts given by
+-- address: those at the addresses of others it shows
+withContacts :: Map (Address n) Contact -> TxFill n
+withContacts contacts info = info {txInfoContacts = Map.restrictKeys contacts (Set.fromList (shownCounterparts info))}
 
 -- | The addresses of others that the views of a transaction show: its
 -- 'counterpartAddresses', and for a payment received that is in
@@ -2202,32 +2313,62 @@ shownCounterparts info
     summary = txInfoSummary info
 
 -- | The transaction of the pool with its tags as the database has them
--- now: its own, and those of the addresses of the portfolio it spends
--- from or pays. A transaction on the chain is tagged under its id, and
--- one in preparation under its nosigHash, which it keeps once signed.
--- The tags a listing was asked to keep stay as they are.
+-- now ('tagsFill')
 fillTxInfoTags :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxInfo n -> DB m (TxInfo n)
-fillTxInfoTags pool info = do
-  let summary = txInfoSummary info
-      taggedUnder = case txInfoStatus info of
-        OnChain status -> chainTxid status
-        Pending status -> pendingNosigHash status
-      own = Map.keys (summaryMyOutputs summary) <> Map.keys (summaryMyInputs summary)
-      texts = [(addrToText addr, addr) | addr <- own]
-  ownTags <- txTags pool taggedUnder
-  accIds <- map fst <$> poolAccounts pool
-  byText <- if null texts then return Map.empty else addressTagsAmong accIds (fst <$> texts)
-  let addressTags = Map.fromList [(addr, tags) | (text, addr) <- texts, Just tags <- [Map.lookup text byText]]
-  return info {txInfoTags = (txInfoTags info) {txOwnTags = ownTags, txAddressTags = addressTags}}
+fillTxInfoTags pool info = ($ info) <$> tagsFill pool [info]
 
--- | The transaction of the pool with the addresses that another portfolio
--- of the database holds, among those its summary counts as of others
--- ('heldElsewhere')
-fillElsewhere :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxInfo n -> DB m (TxInfo n)
-fillElsewhere pool info = do
-  let summary = txInfoSummary info
-  elsewhere <- heldElsewhere pool (Map.keys (summaryOtherOutputs summary) <> Map.keys (summaryOtherInputs summary))
-  return info {txInfoElsewhere = elsewhere}
+-- | The tags of the transactions of the pool as the database has them
+-- now: their own, and those of the addresses of the portfolio they spend
+-- from or pay, for each transaction to take its own ('withTxTags'). One
+-- query reads the tags of the transactions, and one those of the
+-- addresses.
+tagsFill :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [TxInfo n] -> DB m (TxFill n)
+tagsFill pool infos = do
+  let own = nubOrd (concatMap (summaryAddresses . txInfoSummary) infos)
+  ownTags <- txTagsAmong pool (tagHash <$> infos)
+  accIds <- map fst <$> poolAccounts pool
+  byText <- addressTagsAmong accIds (addrToText <$> own)
+  return $ withTxTags ownTags (Map.fromList [(addr, tags) | addr <- own, Just tags <- [Map.lookup (addrToText addr) byText]])
+
+-- | The hash a transaction is tagged under: its id for one on the chain,
+-- and for one in preparation its nosigHash, which it keeps once signed
+tagHash :: TxInfo n -> TxHash
+tagHash info = case txInfoStatus info of
+  OnChain status -> chainTxid status
+  Pending status -> pendingNosigHash status
+
+-- | The transaction with its tags, among the tags given by transaction
+-- and by address: its own, and those of the addresses of the portfolio
+-- it spends from or pays. The tags a listing was asked to keep stay as
+-- they are.
+withTxTags :: Map TxHash [ShownTag] -> Map (Address n) [ShownTag] -> TxFill n
+withTxTags ownTags addressTags info =
+  info
+    { txInfoTags =
+        (txInfoTags info)
+          { txOwnTags = Map.findWithDefault [] (tagHash info) ownTags,
+            txAddressTags = Map.restrictKeys addressTags (Set.fromList (summaryAddresses (txInfoSummary info)))
+          }
+    }
+
+-- | The addresses that another portfolio of the database holds, among
+-- those the summaries of the transactions of the pool count as of
+-- others ('heldElsewhere'), for each transaction to take its own
+-- ('withElsewhere'). The accounts of the database are read once for all
+-- the transactions: read for each, they were three quarters of the time
+-- of the queries of a listing.
+elsewhereFill :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [TxInfo n] -> DB m (TxFill n)
+elsewhereFill pool infos = withElsewhere <$> heldElsewhere pool (nubOrd (concatMap (addressesOfOthers . txInfoSummary) infos))
+
+-- | The addresses a summary counts as of others: those the transaction
+-- pays, and those it spends from
+addressesOfOthers :: TxSummary n -> [Address n]
+addressesOfOthers summary = Map.keys (summaryOtherOutputs summary) <> Map.keys (summaryOtherInputs summary)
+
+-- | The transaction with the addresses another portfolio holds, among
+-- those given: the ones its summary counts as of others
+withElsewhere :: Map (Address n) HeldElsewhere -> TxFill n
+withElsewhere held info = info {txInfoElsewhere = Map.restrictKeys held (Set.fromList (addressesOfOthers (txInfoSummary info)))}
 
 -- | The addresses among the given ones that another portfolio of the
 -- database holds on the network of the pool. Each comes with its
@@ -2250,14 +2391,28 @@ heldElsewhere pool addrs =
     net = pool.poolNetwork
     elsewhere (portfolio, row) = (\path -> HeldElsewhere (portfolioRef portfolio) path (dBAddressLabel row)) <$> addrPoolPath (AnyNetwork net) row
 
--- | The transaction with its labels filled in as the database has them
--- now: those of the portfolio's addresses, and those the coins it spends
--- show, by the transaction that paid each (see 'coinLabel')
-fillTxInfoLabels :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxInfo n -> DB m (TxInfo n)
-fillTxInfoLabels pool info = do
-  labelled <- relabelAddresses (addressLabel pool) info
-  inputLabels <- coinLabels pool (spentTxids (txInfoSummary info))
-  return labelled {txInfoInputLabels = inputLabels}
+-- | The labels of the transactions of the pool as the database has them
+-- now: those of the portfolio's addresses, and those the coins they
+-- spend show, by the transaction that paid each ('coinLabels'), for each
+-- transaction to take its own ('withLabels'). Each account of the pool
+-- is asked once about the addresses of all the transactions
+-- ('poolAddressRows').
+labelsFill :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [TxInfo n] -> DB m (TxFill n)
+labelsFill pool infos = do
+  let summaries = txInfoSummary <$> infos
+  rows <- poolAddressRows pool (concatMap summaryAddresses summaries)
+  inputLabels <- coinLabels pool (concatMap spentTxids summaries)
+  return $ withLabels (dBAddressLabel <$> rows) inputLabels
+
+-- | The transaction with its labels, among the labels given: those of
+-- the portfolio's addresses, by address, none for an address without a
+-- row, and those the coins it spends show, by the transaction that paid
+-- each
+withLabels :: Map (Address n) Text -> Map TxHash Text -> TxFill n
+withLabels addressLabels inputLabels info =
+  (relabelAddresses (\addr -> Map.findWithDefault "" addr addressLabels) info)
+    { txInfoInputLabels = Map.restrictKeys inputLabels (Set.fromList (spentTxids (txInfoSummary info)))
+    }
 
 -- | The coins of the portfolio a transaction spends
 spentOutpoints :: TxSummary n -> [OutPoint]
@@ -2274,23 +2429,36 @@ spentTxids summary = nubOrd [outpoint.hash | outpoint <- spentOutpoints summary]
 -- none: the label says what the payment was for, not what its change is.
 -- None either without a label, or when the pool has no such transaction.
 coinLabel :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> DB m Text
-coinLabel pool tid = do
-  label <- txLabel pool tid
-  if Text.null label
-    then return ""
-    else do
-      rowM <- P.get (txInfoKey pool tid)
-      let summaryM = decodeSummary pool.poolNetwork tid . dBTxInfoBlob =<< maybe (Left "no such transaction") Right rowM
-      return $ case summaryM of
-        Right summary | summaryType summary /= TxOutgoing -> label
-        _ -> ""
+coinLabel pool tid = Map.findWithDefault "" tid <$> coinLabels pool [tid]
 
 -- | The labels the coins of the transactions show ('coinLabel'), by
--- transaction, those that have one
+-- transaction, those that have one. The transactions are those that
+-- paid the coins a listing spends, which need not be in the listing: a
+-- page shows the label of a coin paid on another page. So they are
+-- looked for by their ids, 'inListBatch' at a time ('askInBatches'). One
+-- query gives the label of each with its summary, which tells its type.
 coinLabels :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [TxHash] -> DB m (Map TxHash Text)
 coinLabels pool tids = do
-  labelled <- forM (nubOrd tids) $ \tid -> (,) tid <$> coinLabel pool tid
-  return $ Map.fromList [(tid, label) | (tid, label) <- labelled, not (Text.null label)]
+  labelled <- askInBatches (hashBytes <$> nubOrd tids) $ \some ->
+    select . from $ \(l `InnerJoin` t) -> do
+      on $
+        t ^. DBTxInfoPortfolio ==. l ^. DBTxLabelPortfolio
+          &&. t ^. DBTxInfoNetwork ==. l ^. DBTxLabelNetwork
+          &&. t ^. DBTxInfoTxid ==. l ^. DBTxLabelTxid
+      where_ $
+        l ^. DBTxLabelPortfolio ==. val pool.poolPortfolio
+          &&. l ^. DBTxLabelNetwork ==. val (poolNetworkName pool)
+          &&. l ^. DBTxLabelTxid `in_` valList some
+      return (l ^. DBTxLabelTxid, l ^. DBTxLabelLabel, t ^. DBTxInfoBlob)
+  return $
+    Map.fromList
+      [ (tid, label)
+      | (Value txid, Value label, Value blob) <- labelled,
+        not (Text.null label),
+        Right tid <- [bytesToHash txid],
+        Right summary <- [decodeSummary pool.poolNetwork tid blob],
+        summaryType summary /= TxOutgoing
+      ]
 
 -- | The times of transactions of the pool, by their ids, as the history
 -- of the pool holds them ('chainTime'). The sync gives a coin the time
@@ -2303,18 +2471,15 @@ transactionTimes pool tids = do
   return $ Map.fromList [entry | Just entry <- found]
 
 -- | The transaction with the labels of the portfolio's addresses, those it
--- spends from and those it pays, as the function gives them from the
--- database
-relabelAddresses :: (Applicative f) => (Address n -> f Text) -> TxInfo n -> f (TxInfo n)
+-- spends from and those it pays, as the function gives them by the
+-- address of each: from the database
+relabelAddresses :: (Address n -> Text) -> TxInfo n -> TxInfo n
 relabelAddresses labelOf info =
-  rebuild
-    <$> Map.traverseWithKey (\addr o -> labelOutput o <$> labelOf addr) (summaryMyOutputs summary)
-    <*> Map.traverseWithKey (\addr i -> labelInput i <$> labelOf addr) (summaryMyInputs summary)
+  info {txInfoSummary = summary {summaryMyOutputs = outputs, summaryMyInputs = inputs}}
   where
     summary = txInfoSummary info
-    rebuild outputs inputs = info {txInfoSummary = summary {summaryMyOutputs = outputs, summaryMyInputs = inputs}}
-    labelOutput o label = o {myOutputsLabel = label}
-    labelInput i label = i {myInputsLabel = label}
+    outputs = Map.mapWithKey (\addr o -> o {myOutputsLabel = labelOf addr}) (summaryMyOutputs summary)
+    inputs = Map.mapWithKey (\addr i -> i {myInputsLabel = labelOf addr}) (summaryMyInputs summary)
 
 -- | The transaction with the labels of the portfolio's addresses, those it
 -- spends from and those it pays, as the function gives them by the path
@@ -2326,7 +2491,3 @@ relabelPaths labelOf info =
     summary = txInfoSummary info
     outputs = Map.map (\o -> o {myOutputsLabel = labelOf (myOutputsPath o)}) (summaryMyOutputs summary)
     inputs = Map.map (\i -> i {myInputsLabel = labelOf (myInputsPath i)}) (summaryMyInputs summary)
-
--- | The label of an address of the pool, or none
-addressLabel :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Address n -> DB m Text
-addressLabel pool addr = maybe "" dBAddressLabel <$> poolAddressRow pool addr

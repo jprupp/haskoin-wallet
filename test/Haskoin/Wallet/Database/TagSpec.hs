@@ -640,6 +640,21 @@ txTagsSpec =
         lift $ tagTx pool (fakeTxHash 9) [rentTag]
         lift $ (namesOf <$> txTags pool (fakeTxHash 9)) `dbShouldBe` ["rent"]
 
+    -- Transaction 1 has rent and kyc, transaction 2 has rent, and
+    -- transaction 3 has no tag. rent is red.
+    it "are read for several transactions at once, each with its own and their colours, and none for one without a tag" $
+      inDatabaseE $ do
+        pool <- testPool
+        lift $ tagTx pool (fakeTxHash 1) [rentTag, kycTag]
+        lift $ tagTx pool (fakeTxHash 2) [rentTag]
+        lift $ setTagColor rentTag (Just TagRed)
+        lift $
+          txTagsAmong pool [fakeTxHash 1, fakeTxHash 2, fakeTxHash 3]
+            `dbShouldBe` Map.fromList
+              [ (fakeTxHash 1, [ShownTag kycTag Nothing, ShownTag rentTag (Just TagRed)]),
+                (fakeTxHash 2, [ShownTag rentTag (Just TagRed)])
+              ]
+
     -- A payment from portfolio 0 to portfolio 1 is a transaction of both
     it "are each portfolio's own" $
       inDatabaseE $ do

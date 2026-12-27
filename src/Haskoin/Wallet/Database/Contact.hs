@@ -85,8 +85,8 @@ import Control.Monad (forM, forM_)
 import Control.Monad.Except (ExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
+import Data.Containers.ListUtils (nubOrd)
 import Data.List (sortOn)
-import Data.List.Split (chunksOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (catMaybes, isJust)
@@ -212,10 +212,11 @@ untagContact net address tags = do
 
 -- | The tags of those of the contacts of a network that have some, by
 -- the text of each address, with their colours, in the order of the
--- alphabet. A listing read whole asks 'inListBatch' addresses at a time.
+-- alphabet. A listing read whole asks 'inListBatch' addresses at a time
+-- ('askInBatches').
 contactTagsAmong :: (MonadUnliftIO m, NetworkRecord net) => net -> [Text] -> DB m (Map Text [ShownTag])
 contactTagsAmong net addresses = do
-  found <- forM (chunksOf (fromIntegral inListBatch) addresses) $ \some ->
+  found <- askInBatches (nubOrd addresses) $ \some ->
     select . from $ \(t `InnerJoin` g) -> do
       on (g ^. DBTagName ==. t ^. DBContactTagTag)
       where_ $
@@ -226,7 +227,7 @@ contactTagsAmong net addresses = do
   return $
     Map.fromListWith
       (flip (<>))
-      [(address, [shown]) | (Value address, row) <- concat found, Right shown <- [storedTag (P.entityVal row)]]
+      [(address, [shown]) | (Value address, row) <- found, Right shown <- [storedTag (P.entityVal row)]]
 
 {- Reading the address book -}
 
@@ -268,9 +269,9 @@ contactsAmong :: (MonadUnliftIO m, HwNetwork n) => Network n -> [Address n] -> D
 contactsAmong net addrs
   | null texts = return Map.empty
   | otherwise = do
-      rows <- forM (chunksOf (fromIntegral inListBatch) (Map.keys texts)) $ \some ->
+      rows <- askInBatches (Map.keys texts) $ \some ->
         P.selectList [DBContactNetwork P.==. networkKey net, DBContactAddress P.<-. some] []
-      let found = P.entityVal <$> concat rows
+      let found = P.entityVal <$> rows
       -- Most transactions pay no contact: the tags are then not read
       tagsBy <- if null found then return Map.empty else contactTagsAmong net (dBContactAddress <$> found)
       return $

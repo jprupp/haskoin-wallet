@@ -39,6 +39,12 @@ The schema of the SQLite database and the queries on it.
   read it the other way round, the whole second table for each row. Pin the
   plan in `DatabaseSpec` (`queryPlanOf`), and nest a second `exists` in place
   of the join to settle the order, as `txKept` in `Database/Tag.hs` does.
+- A query for each row of a long list, under `forM`, `mapM`, `traverse` or
+  `filterM` over `DB`: each row leaves a stack frame, which GHC walks at each
+  call into SQLite (47 s for 25000 transactions). Ask about all rows at once
+  with `askInBatches` (values once each), or loop with `flatForM` (`Database.hs`).
+- A test that a read asks no query for each row: `countingStatements`
+  (`TestUtils.hs`), as the listing of forty transactions in `TxInfoSpec`.
 
 ## A database file of someone else
 

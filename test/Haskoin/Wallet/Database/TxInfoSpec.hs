@@ -15,7 +15,7 @@ module Haskoin.Wallet.Database.TxInfoSpec (spec) where
 
 import Conduit (liftIO)
 import Control.Monad (forM, forM_, void)
-import Control.Monad.Except (ExceptT)
+import Control.Monad.Except (ExceptT, runExceptT)
 import Control.Monad.Trans (lift)
 import qualified Data.ByteString as BS
 import Data.Bytewise.Json (Object, Value (Array, Null, Object), decode, eitherDecode, encode, object, parseEither, parseJSON, toJSON, (.=))
@@ -39,14 +39,14 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account (poolAccountOf)
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.BestBlock
-import Haskoin.Wallet.Database.Contact (addContact)
+import Haskoin.Wallet.Database.Contact (addContact, addContactDated)
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), portfolioPool)
-import Haskoin.Wallet.Database.Tag (tagTx)
+import Haskoin.Wallet.Database.Tag (setTagColor, tagAddress, tagTx)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Database.TxLabel (setTxLabel)
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), legacyPath)
 import Haskoin.Wallet.Network (HwNetwork)
-import Haskoin.Wallet.Tags (ShownTag (..))
+import Haskoin.Wallet.Tags (ShownTag (..), TagColor (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Util (liftMaybe)
@@ -1283,6 +1283,28 @@ listingSpec =
         lift $ setTxLabel pool (fakeTxHash 1) "Salary"
         (map txInfoInputLabels <$> txsAfter pool Nothing Nothing) `dbShouldBeE` [Map.fromList [(fakeTxHash 1, "Salary")], Map.empty]
 
+    -- The page holds the spending alone: the payment that paid its coin
+    -- is the newest transaction of the next page
+    it "shows on a page the label of a coin whose payment is on another page" $
+      inDatabaseE $ do
+        pool <- testPool
+        _ <- record pool payment
+        _ <- record pool spend
+        lift $ setTxLabel pool (fakeTxHash 1) "Salary"
+        (map txInfoInputLabels <$> txsAfter pool Nothing (Just 1)) `dbShouldBeE` [Map.fromList [(fakeTxHash 1, "Salary")]]
+
+    -- Transaction 1 is the payment, labelled. Transaction 2 spends it,
+    -- with a label that shows on no coin. The pool has no transaction 3.
+    it "gives the labels of the coins of several transactions at once, those that show one" $
+      inDatabaseE $ do
+        pool <- testPool
+        _ <- record pool payment
+        _ <- record pool spend
+        lift $ setTxLabel pool (fakeTxHash 1) "Salary"
+        lift $ setTxLabel pool (fakeTxHash 2) "Rent"
+        lift $ setTxLabel pool (fakeTxHash 3) "Elsewhere"
+        lift (coinLabels pool [fakeTxHash 1, fakeTxHash 2, fakeTxHash 3]) `dbShouldBeE` Map.fromList [(fakeTxHash 1, "Salary")]
+
     it "shows on a coin the label of the payment that paid it to the portfolio" $
       inDatabaseE $ do
         pool <- testPool
@@ -1332,6 +1354,68 @@ listingSpec =
         pool <- testPool
         _ <- record pool payment
         storedTxInfo pool (fakeTxHash 9) `dbShouldBeE` Nothing
+
+    -- The spending, with something of each kind that the database tells
+    -- of a transaction: its label, the label Rent and the tag kyc of the
+    -- address it spends from, the label of the payment on its coin, its
+    -- own tag in red, and the contact it pays. The payment is listed
+    -- below it.
+    it "shows a transaction in a listing of several as it shows it alone" $
+      inDatabaseE $ do
+        pool <- testPool
+        (accId, _) <- testNewAcc
+        rentAddress <- genExtAddress cfg accId "Rent"
+        _ <- record pool payment
+        _ <- record pool spend
+        lift $ setTxLabel pool (fakeTxHash 1) "Salary"
+        lift $ setTxLabel pool (fakeTxHash 2) "March"
+        lift $ tagAddress rentAddress [kycTag]
+        lift $ tagTx pool (fakeTxHash 2) [rentTag]
+        lift $ setTagColor rentTag (Just TagRed)
+        addContactDated btc (otherAddr 0) "Landlord" seenTime
+        let shown =
+              TxInfo
+                spendFromRent
+                (OnChain (ChainStatus (fakeTxHash 2) (Store.BlockRef 800001 1) (Just seenTime) 1 False []))
+                "March"
+                (Map.fromList [(fakeTxHash 1, "Salary")])
+                Map.empty
+                (TxTags [ShownTag rentTag (Just TagRed)] (Map.fromList [(externalAddr 0, [ShownTag kycTag Nothing])]) [])
+                (Map.fromList [(otherAddr 0, Contact "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" "Landlord" [] seenTime)])
+                []
+                []
+        (take 1 <$> txsAfter pool Nothing Nothing) `dbShouldBeE` [shown]
+        storedTxInfo pool (fakeTxHash 2) `dbShouldBeE` Just shown
+
+    -- Each payment is labelled and spent by the transaction after it, so
+    -- every second transaction shows the label of a coin: 4
+    -- transactions, then 40. The statements: 2 for the rows, 1 for the
+    -- best block, 1 for the labels, 3 for the rows of the addresses (the
+    -- accounts of the pool, then the addresses of its bip44 account and
+    -- of its bip84 one), 1 for the labels of the coins, 3 for the tags
+    -- (those of the transactions, the accounts, those of the addresses),
+    -- 3 for the accounts of the database (the wallet, its portfolio, its
+    -- accounts), 1 for the contacts, 1 for the balance:
+    -- 2 + 1 + 1 + 3 + 1 + 3 + 3 + 1 + 1 = 16.
+    it "reads a listing of forty transactions in as many statements as one of four" $
+      inDatabaseE $ do
+        pool <- testPool
+        let paidAndSpent n = do
+              _ <- record pool (incomingTx (fakeTxHash (2 * n - 1)) (Store.BlockRef (800000 + fromIntegral n) 1) (externalAddr 0) 50000)
+              _ <- record pool (spendingStoreTx (fakeTxHash (2 * n)) (Store.BlockRef (800000 + fromIntegral n) 2) (fakeTxHash (2 * n - 1), 0) (externalAddr 0) [(otherAddr 0, 49000)])
+              lift $ setTxLabel pool (fakeTxHash (2 * n - 1)) "Salary"
+            statementsOfListing = snd <$> lift (countingStatements (runExceptT (txsAfter pool Nothing Nothing)))
+        mapM_ paidAndSpent [1, 2]
+        statementsOfListing `dbShouldBeE` 16
+        mapM_ paidAndSpent [3 .. 20]
+        statementsOfListing `dbShouldBeE` 16
+
+    it "gives the summary rows of the transactions the pool has, among those asked for" $
+      inDatabaseE $ do
+        pool <- testPool
+        _ <- record pool payment
+        _ <- record pool spend
+        (sort . map dBTxInfoAmount <$> lift (summaryRowsAmong pool (hashBytes <$> [fakeTxHash 1, fakeTxHash 2, fakeTxHash 9]))) `dbShouldBeE` [-41000, 50000]
 
     it "finds the ids of the portfolio that start with the digits typed, in either case, for the shell" $
       inDatabaseE $ do
@@ -1492,6 +1576,19 @@ elsewhereSpec =
         portfolio1GivesOut ""
         _ <- record pool spend
         (fmap txInfoElsewhere <$> storedTxInfo pool (fakeTxHash 2)) `dbShouldBeE` Just Map.empty
+
+    -- The newest first: the payment of portfolio 0 to the address of
+    -- portfolio 1, then the payment it spends, which another wallet made
+    it "are filled in for each transaction of a page of txs" $
+      inDatabaseE $ do
+        pool <- testPool
+        portfolio1GivesOut "Savings"
+        _ <- record pool payment
+        _ <- record pool betweenPortfolios
+        (map txInfoElsewhere <$> txsAfter pool Nothing Nothing)
+          `dbShouldBeE` [ Map.fromList [(account1Addr, HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ idx 0 :/ idx 0)) "Savings")],
+                          Map.empty
+                        ]
 
 -- The spending of the payment is transaction 2, and its replacement is
 -- transaction 3: both spend the coin of the payment, transaction 1.
@@ -1921,7 +2018,7 @@ wholeHistorySpec =
         lift $ setTxLabel pool (fakeTxHash 1) "Salary"
         (map (txInfoLabel . listedTxInfo) <$> wholeHistory pool) `dbShouldBeE` ["", "Salary"]
 
-    it "gives each transaction its own tags, in the order of the alphabet, without their colours" $
+    it "gives each transaction its own tags, in the order of the alphabet" $
       inDatabaseE $ do
         pool <- paidAndSpentAtRent
         lift $ tagTx pool (fakeTxHash 2) [rentTag, kycTag]
@@ -1944,6 +2041,22 @@ wholeHistorySpec =
         lift $ markTxInfoDead pool 800002 (fakeTxHash 2)
         holding pool 50000 0
         (map listedTxBalance <$> wholeHistory pool) `dbShouldBeE` [Nothing, Just 50000]
+
+    -- The spending, transaction 2, died in the mempool, and transaction 3
+    -- spends the same coin. The journal and the statements leave a dead
+    -- transaction out, so their read does not look for what replaced it.
+    it "names no replacement of a dead transaction, which txs names" $
+      inDatabaseE $ do
+        pool <- testPool
+        _ <- record pool payment
+        _ <- record pool (spendAt (Store.MemRef 1700000000))
+        lift $ markTxInfoDead pool 800000 (fakeTxHash 2)
+        _ <- record pool (replacementAt (Store.MemRef 1700000600))
+        let replacements listed = Map.fromList [(chainTxid status, chainReplacedBy status) | status <- chainOf <$> listed]
+        (replacements <$> txsAfter pool Nothing Nothing)
+          `dbShouldBeE` Map.fromList [(fakeTxHash 1, []), (fakeTxHash 2, [fakeTxHash 3]), (fakeTxHash 3, [])]
+        (replacements . map listedTxInfo <$> wholeHistory pool)
+          `dbShouldBeE` Map.fromList [(fakeTxHash 1, []), (fakeTxHash 2, []), (fakeTxHash 3, [])]
 
 historySpec :: Spec
 historySpec =

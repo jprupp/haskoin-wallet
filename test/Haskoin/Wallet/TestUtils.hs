@@ -16,6 +16,7 @@ import Conduit (runConduit, sinkList, (.|))
 import Control.Exception (bracket)
 import Control.Monad (forM, unless, void)
 import Control.Monad.Except (ExceptT, throwError)
+import Control.Monad.Reader (local)
 import Control.Monad.Trans (lift, liftIO)
 import Control.Monad.Trans.Except (runExceptT)
 import qualified Data.ByteString as BS
@@ -38,6 +39,8 @@ import Data.Type.Equality ((:~:) (..))
 import Data.Word (Word32, Word64, Word8)
 import qualified Database.Persist as P
 import Database.Persist.Sql (Migration, PersistValue, Single (..), rawQuery, rawSql, runMigrationQuiet, toSqlKey)
+import Database.Persist.SqlBackend (emptySqlBackendHooks, setConnHooks)
+import Database.Persist.SqlBackend.Internal (SqlBackendHooks (..))
 import Database.Persist.Sqlite (runSqlite)
 import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret (..))
@@ -111,6 +114,16 @@ inDatabaseE action = inDatabase $ do
 -- | Run an action on a database file, created if missing
 inDatabaseFile :: FilePath -> DB IO a -> IO a
 inDatabaseFile path = runSqlite (cs path)
+
+-- | A database action with the number of statements it runs, each run
+-- of a statement counted once. A read that asks the database about each
+-- of its rows shows as a number that grows with the rows.
+countingStatements :: DB IO a -> DB IO (a, Int)
+countingStatements action = do
+  counter <- liftIO (newIORef 0)
+  let counted = emptySqlBackendHooks {hookGetStatement = \_ _ statement -> statement <$ modifyIORef counter (+ 1)}
+  result <- local (setConnHooks counted) action
+  (,) result <$> liftIO (readIORef counter)
 
 -- | A database file with the tables of hw, prepared by the action, which
 -- must succeed

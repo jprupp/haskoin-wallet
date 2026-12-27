@@ -148,6 +148,7 @@ module Haskoin.Wallet.Database.Tag
     tagTx,
     untagTx,
     txTags,
+    txTagsAmong,
     poolTxTags,
     moveTxTags,
     copyTxTags,
@@ -186,7 +187,6 @@ import Control.Monad.Trans.Class (lift)
 import Data.Bytewise.Json (FromJSON (..), ToJSON (..), object, withObject, (.:), (.:?), (.=))
 import Data.Containers.ListUtils (nubOrd)
 import Data.Either (rights)
-import Data.List.Split (chunksOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -615,10 +615,10 @@ addressTagsAt accId address = Map.findWithDefault [] address <$> addressTagsAmon
 -- accounts are those of one network, where an address is of one account
 -- at most, so the text names one address. One query reads a page of a
 -- listing, and a listing read whole asks 'inListBatch' addresses at a
--- time.
+-- time ('askInBatches').
 addressTagsAmong :: (MonadUnliftIO m) => [DBAccountId] -> [Text] -> DB m (Map Text [ShownTag])
 addressTagsAmong accIds addresses = do
-  found <- forM (chunksOf (fromIntegral inListBatch) addresses) $ \some ->
+  found <- askInBatches (nubOrd addresses) $ \some ->
     select . from $ \(t `InnerJoin` g) -> do
       on (g ^. DBTagName ==. t ^. DBAddressTagTag)
       where_ $
@@ -629,7 +629,7 @@ addressTagsAmong accIds addresses = do
   return $
     Map.fromListWith
       (flip (<>))
-      [(address, [shown]) | (Value address, row) <- concat found, Right shown <- [storedTag (P.entityVal row)]]
+      [(address, [shown]) | (Value address, row) <- found, Right shown <- [storedTag (P.entityVal row)]]
 
 -- | The tags of each of the address rows that has some, by the account
 -- and the text of each: the rows may be of several accounts, as those
@@ -701,16 +701,30 @@ untagTx pool hash tags = do
 -- | The tags of a transaction of a pool, with their colours, in the order
 -- of the alphabet
 txTags :: (MonadUnliftIO m) => Pool n -> TxHash -> DB m [ShownTag]
-txTags pool hash = do
-  rows <- select . from $ \(t `InnerJoin` g) -> do
-    on (g ^. DBTagName ==. t ^. DBTxTagTag)
-    where_ $
-      t ^. DBTxTagPortfolio ==. val pool.poolPortfolio
-        &&. t ^. DBTxTagNetwork ==. val (poolNetworkName pool)
-        &&. t ^. DBTxTagTxid ==. val (hashBytes hash)
-    orderBy [asc (t ^. DBTxTagTag)]
-    return g
-  return (rights (storedTag . P.entityVal <$> rows))
+txTags pool hash = Map.findWithDefault [] hash <$> txTagsAmong pool [hash]
+
+-- | The tags of those of the transactions of a pool that have some, by
+-- transaction, with their colours, in the order of the alphabet. One
+-- query reads the tags of a page of txs, and a listing read whole asks
+-- 'inListBatch' transactions at a time ('askInBatches'): a query for each
+-- transaction is what made a long listing slow
+-- ('Haskoin.Wallet.Database.flatForM'). A pending transaction is asked
+-- about under its nosigHash.
+txTagsAmong :: (MonadUnliftIO m) => Pool n -> [TxHash] -> DB m (Map TxHash [ShownTag])
+txTagsAmong pool hashes = do
+  found <- askInBatches (hashBytes <$> nubOrd hashes) $ \some ->
+    select . from $ \(t `InnerJoin` g) -> do
+      on (g ^. DBTagName ==. t ^. DBTxTagTag)
+      where_ $
+        t ^. DBTxTagPortfolio ==. val pool.poolPortfolio
+          &&. t ^. DBTxTagNetwork ==. val (poolNetworkName pool)
+          &&. t ^. DBTxTagTxid `in_` valList some
+      orderBy [asc (t ^. DBTxTagTag)]
+      return (t ^. DBTxTagTxid, g)
+  return $
+    Map.fromListWith
+      (flip (<>))
+      [(hash, [shown]) | (Value txid, row) <- found, Right hash <- [bytesToHash txid], Right shown <- [storedTag (P.entityVal row)]]
 
 -- | Every tagged transaction of a pool with its tags, in the order of
 -- the ids: what exportwallet writes. A pending transaction is there under
@@ -1021,7 +1035,7 @@ txKept kept t = case parts of
 -- about here, all at once. There are few of them.
 txsKeptAmong :: (MonadUnliftIO m) => Pool n -> TxTagFilter -> [KeyBytes] -> DB m (Set KeyBytes)
 txsKeptAmong pool kept txids = do
-  found <- forM (chunksOf (fromIntegral inListBatch) txids) $ \some ->
+  found <- askInBatches txids $ \some ->
     select . from $ \t -> do
       where_ $
         t ^. DBTxInfoPortfolio ==. val pool.poolPortfolio
@@ -1029,7 +1043,7 @@ txsKeptAmong pool kept txids = do
           &&. t ^. DBTxInfoTxid `in_` valList some
           &&. txKept kept t
       return (t ^. DBTxInfoTxid)
-  return (Set.fromList [txid | Value txid <- concat found])
+  return (Set.fromList [txid | Value txid <- found])
 
 -- | The id of every transaction of a pool the filter keeps, a dead one
 -- too. A statement and a journal narrowed down by tags read the whole
@@ -1113,7 +1127,7 @@ fewKeptTxids atMost pool accIds kept = do
           c ^. DBContactTagNetwork ==. val (poolNetworkName pool)
             &&. c ^. DBContactTagTag `in_` valList (tagText <$> kept.keptAddressTags)
         return (c ^. DBContactTagAddress)
-  atContacts <- fmap concat . forM (chunksOf (fromIntegral inListBatch) [address | Value address <- contactAddresses]) $ \some ->
+  atContacts <- askInBatches [address | Value address <- contactAddresses] $ \some ->
     select . from $ \x -> do
       where_ $
         x ^. DBTxOtherAddressPortfolio ==. val pool.poolPortfolio

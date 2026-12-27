@@ -637,6 +637,12 @@ poolSpec =
         (fmap dBAddressLabel <$> lift (poolAddressRow pool (segwitExternalAddr 0))) `dbShouldBeE` Just "Salary"
         lift (poolAddressRow pool (otherAddr 0)) `dbShouldBeE` Nothing
 
+    it "give the rows of several addresses at once, whichever account has each, and none for an address of others" $
+      inDatabaseE $ do
+        (pool, _, _) <- bothAccounts
+        (fmap dBAddressLabel <$> lift (poolAddressRows pool [externalAddr 0, otherAddr 0, segwitExternalAddr 0]))
+          `dbShouldBeE` Map.fromList [(externalAddr 0, "Rent"), (segwitExternalAddr 0, "Salary")]
+
     it "tell an address of the pool from any other" $
       inDatabaseE $ do
         (pool, _, _) <- bothAccounts

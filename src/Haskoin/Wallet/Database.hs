@@ -105,6 +105,8 @@ module Haskoin.Wallet.Database
     ascendingIn,
     turned,
     inListBatch,
+    askInBatches,
+    flatForM,
     joinMaybe,
     flatMaybe,
   )
@@ -122,6 +124,7 @@ import Data.Either (isLeft)
 import Data.Function ((&))
 import Data.Functor.Identity (Identity (..))
 import Data.List (isInfixOf, isPrefixOf)
+import Data.List.Split (chunksOf)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -649,6 +652,44 @@ turned ReverseOrder = UsualOrder
 -- short.
 inListBatch :: Natural
 inListBatch = 1000
+
+-- | Ask the database about values 'inListBatch' at a time, and join the
+-- answers: a query with an IN list, about as many values as a listing
+-- has rows. The values must be given once each. One that is given twice
+-- may fall in two queries, and its rows then come twice.
+--
+-- A listing reads what it shows this way: one query about all of its
+-- rows, not one about each row. The queries are run one after the other
+-- under a flat stack ('flatForM').
+askInBatches :: (Monad m) => [a] -> ([a] -> m [b]) -> m [b]
+askInBatches values ask = concat <$> flatForM (chunksOf (fromIntegral inListBatch) values) ask
+
+-- | 'forM' for an action that asks the database, over a list that can be
+-- long: it gives the same answers in the same order, and keeps the stack
+-- flat.
+--
+-- 'forM', 'mapM' and 'traverse' over a list are not tail calls in a
+-- monad over 'DB'. Each item done leaves a frame on the Haskell stack
+-- until the last one is done. Each call into SQLite is a safe foreign
+-- call, and one row read takes dozens of them. At each one the runtime
+-- of GHC walks the frames of the current chunk of the stack, 32 KiB of
+-- them at most. So a query under 'forM' costs more with every item
+-- before it: a listing of 25000 transactions, with 12 queries for each,
+-- took 47 seconds, 35 of them in that walk. The same queries in this
+-- loop took 12 seconds.
+--
+-- So a read path asks one query about all of its rows where it can
+-- ('askInBatches'), and the query that must stay for each item of a list
+-- of any length runs here. The loop keeps what is done in an argument
+-- and calls itself last, so nothing stays on the stack between two
+-- items.
+flatForM :: (Monad m) => [a] -> (a -> m b) -> m [b]
+flatForM items action = go [] items
+  where
+    go done [] = return (reverse done)
+    go done (item : others) = do
+      result <- action item
+      go (result : done) others
 
 -- | 'maybe' for a column that may be null in a row that may be missing, as
 -- an outer join gives it: the default when either is missing

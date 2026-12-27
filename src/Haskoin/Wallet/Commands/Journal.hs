@@ -101,8 +101,7 @@ cmdExportJournal cfg file kept =
 --
 -- The transactions are those txs lists for each portfolio, on each
 -- network hw shows. They are read whole, in a few queries for each
--- portfolio and network ('wholeHistory'), and not through the listing of
--- txs, which asks the database about each transaction in turn.
+-- portfolio and network ('wholeHistory').
 journalNow :: Config -> Maybe TxSelection -> [Portfolio] -> ExceptT String (DB IO) BS.ByteString
 journalNow cfg selected portfolios = do
   histories <- forM portfolios $ \portfolio -> do
