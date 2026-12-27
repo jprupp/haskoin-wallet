@@ -9,6 +9,12 @@ resolver: nightly-2026-12-18
 # options, and such a copy does not fit (GHC failed on haskoin-indexer with
 # a panic, applyTypeToArgs). hw itself keeps the level of Stack, -O1: it
 # gains nothing from more, and compiles for much longer.
+# The example program of wai-websockets, on by default, brings
+# wai-app-static and wai-extra into the build, and nothing here uses them.
+# haskoin-indexer, which needs wai-websockets, turns it off the same way.
+flags:
+  wai-websockets:
+    example: false
 ghc-options:
   "$everything": -O2
   haskoin-wallet: -O1
@@ -56,7 +62,7 @@ extra-deps:
   # sediment is the commit that this haskoin-indexer pins, not the master:
   # the master changed functions that the indexer calls.
   - git: https://github.com/tzwierzbicki/haskoin-indexer.git
-    commit: 42e4418c5005a7387fbb5bc949c792c509d2b6f9
+    commit: e1b29141c00ac7a1b15969da6c5b387a1cc5507e
     subdirs:
       - .
       - vendor/recv-0.1.3
