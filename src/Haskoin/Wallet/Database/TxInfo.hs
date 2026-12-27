@@ -149,7 +149,8 @@ module Haskoin.Wallet.Database.TxInfo
     summaryRowsAmong,
     chainTxInfos,
     chainTxInfosBy,
-    storedSummary,
+    DecodedRow (..),
+    decodedRow,
     chainTx,
 
     -- * What replaced a dead transaction
@@ -203,6 +204,7 @@ module Haskoin.Wallet.Database.TxInfo
 where
 
 import Conduit (MonadUnliftIO)
+import Control.DeepSeq (rnf)
 import Control.Monad
 import Control.Monad.Except
 import Control.Monad.IO.Class (MonadIO (liftIO))
@@ -1601,16 +1603,22 @@ listedTxsAfter order pool afterM countM = do
     (Just cursor, _) -> return (txsCursorBalance cursor)
     (Nothing, UsualOrder) -> lift $ poolTotal pool
     (Nothing, ReverseOrder) -> lift $ balanceBeforeAll pool
-  return (withBalances order start rows infos)
+  return $! withBalances order start infos
   where
     position cursor = (txsCursorStanding cursor, txsCursorTxid cursor)
 
 -- | The transactions of a listing, each with the balance after it and
--- its cursor ('withBalance'), given their rows in the order of the
--- listing and the balance the first row starts from
-withBalances :: ListingOrder -> Integer -> [DBTxInfo] -> [(TxHash, TxInfo n)] -> [(ListedTx n, TxsCursor)]
-withBalances order start rows infos =
-  snd (mapAccumL (withBalance order) start [(info, dBTxInfoStanding row, tid) | (row, (tid, info)) <- zip rows infos])
+-- its cursor ('withBalance'), given what 'chainTxInfos' read of their
+-- rows, in the order of the listing, and the balance the first row
+-- starts from.
+--
+-- Every row is worked out when the list is asked for ('wholeList',
+-- 'listedRow'), and the readers ask for it before they end. A row left
+-- for later held what it was to be made from until the answer was
+-- written: see 'chainTxInfosBy'.
+withBalances :: ListingOrder -> Integer -> [(DecodedRow n, TxInfo n)] -> [(ListedTx n, TxsCursor)]
+withBalances order start infos =
+  wholeList . snd $ mapAccumL (withBalance order) start [(info, decodedStanding row, decodedTxid row) | (row, info) <- infos]
 
 -- | A transaction with the balance after it, and the cursor after it,
 -- given the balance the row starts from.
@@ -1624,12 +1632,18 @@ withBalances order start rows infos =
 -- out.
 withBalance :: ListingOrder -> Integer -> (TxInfo n, BS.ByteString, TxHash) -> (Integer, (ListedTx n, TxsCursor))
 withBalance order start (info, standing, tid)
-  | txInfoDead info = (start, (ListedTx info Nothing, TxsCursor standing tid start))
+  | txInfoDead info = row start Nothing start
   | otherwise = case order of
-      UsualOrder -> (start - amount, (ListedTx info (Just start), TxsCursor standing tid (start - amount)))
-      ReverseOrder -> (start + amount, (ListedTx info (Just (start + amount)), TxsCursor standing tid (start + amount)))
+      UsualOrder -> row (start - amount) (Just start) (start - amount)
+      ReverseOrder -> row (start + amount) (Just (start + amount)) (start + amount)
   where
     amount = summaryAmount (txInfoSummary info)
+    row next balance carried = (next, listedRow (ListedTx info balance) (TxsCursor standing tid carried))
+
+-- | A row of a listing and its cursor, both worked out when the pair
+-- is: a pair alone keeps its two halves for later ('withBalances')
+listedRow :: ListedTx n -> TxsCursor -> (ListedTx n, TxsCursor)
+listedRow listed cursor = listed `seq` cursor `seq` (listed, cursor)
 
 -- | Every transaction of the pool as txs lists it, the newest first,
 -- each with the balance after it, without what replaced a dead one. The
@@ -1654,7 +1668,7 @@ wholeHistory pool = do
   heightM <- bestHeight pool.poolNetwork
   infos <- chainTxInfosBy (\_ _ -> return []) pool heightM rows
   total <- lift $ poolTotal pool
-  return (fst <$> withBalances UsualOrder total rows infos)
+  return $! fst <$> withBalances UsualOrder total infos
 
 -- | The transactions of txs that a filter of tags keeps, after the
 -- cursor, or the first ones, up to the count, or all of them, in the
@@ -1700,14 +1714,14 @@ keptTxsAfterBy lookedUpAtMost order pool kept afterM countM
       total <- lift $ poolTotal pool
       throughs <- amountsThroughEach order pool rows
       infos <- chainTxInfos pool heightM rows
-      return (zipWith3 (keptRow total) rows throughs infos)
+      return $! wholeList (zipWith (keptRow total) throughs infos)
   where
     position cursor = (txsCursorStanding cursor, txsCursorTxid cursor)
     -- A row with its balance and its cursor, given what the pool holds
     -- and what the live transactions add up to down to the row
-    keptRow total row through (tid, info) =
-      let dead = dBTxInfoDead row
-          ownAmount = if dead then 0 else toInteger (dBTxInfoAmount row)
+    keptRow total through (row, info) =
+      let dead = decodedDead row
+          ownAmount = if dead then 0 else toInteger (decodedAmount row)
           -- The balance without the transaction, and with it
           before = total - through
           after = before + ownAmount
@@ -1715,7 +1729,7 @@ keptTxsAfterBy lookedUpAtMost order pool kept afterM countM
           next = case order of
             UsualOrder -> before
             ReverseOrder -> after
-       in (ListedTx shown (if dead then Nothing else Just after), TxsCursor (dBTxInfoStanding row) tid next)
+       in listedRow (ListedTx shown (if dead then Nothing else Just after)) (TxsCursor (decodedStanding row) (decodedTxid row) next)
 
 -- | The summary rows of txs that a filter of tags keeps, after the
 -- transaction given, up to the count, in the order given: the rows of
@@ -1934,7 +1948,7 @@ summaryRowsAmong pool txids =
 -- Only a dead transaction still has queries of its own, which look for
 -- what replaced it. Dead transactions are few, and each search starts
 -- where the transaction stands.
-chainTxInfos :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe BlockHeight -> [DBTxInfo] -> ExceptT String (DB m) [(TxHash, TxInfo n)]
+chainTxInfos :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe BlockHeight -> [DBTxInfo] -> ExceptT String (DB m) [(DecodedRow n, TxInfo n)]
 chainTxInfos pool = chainTxInfosBy (replacementsOf pool) pool
 
 -- | 'chainTxInfos', given the search for what replaced a dead
@@ -1942,44 +1956,80 @@ chainTxInfos pool = chainTxInfosBy (replacementsOf pool) pool
 -- gives 'replacementsOf'. A read that shows no dead transaction gives a
 -- search that finds nothing, and saves the queries of each dead row
 -- ('wholeHistory').
+--
+-- Each transaction comes with what its row holds (the type
+-- t'DecodedRow'), for the caller to place it in its listing. A caller
+-- must not read the rows again after this: the rows are let go of one by
+-- one as they are decoded, which is what keeps a long listing small. The
+-- 25000 rows of a whole history, kept beside what was decoded from them
+-- until the answer was written, took the peak memory of txs --json from
+-- 169 MiB to 231 MiB. The transactions are worked out before this ends
+-- ('fillTxInfos'), so that none of them holds a row, or the answers of
+-- the queries about all of them.
 chainTxInfosBy ::
   (MonadUnliftIO m, HwNetwork n) =>
   (BS.ByteString -> TxSummary n -> ExceptT String (DB m) [TxHash]) ->
   Pool n ->
   Maybe BlockHeight ->
   [DBTxInfo] ->
-  ExceptT String (DB m) [(TxHash, TxInfo n)]
+  ExceptT String (DB m) [(DecodedRow n, TxInfo n)]
 chainTxInfosBy replacedBy pool heightM rows = do
-  stored <- liftEither $ mapM (storedSummary pool.poolNetwork) rows
-  let tids = [tid | (tid, _, _) <- stored]
-  labels <- lift $ txLabelsAmong pool tids
-  replacements <- flatForM [(row, tid, summary) | (row, (tid, _, summary)) <- zip rows stored, dBTxInfoDead row] $ \(row, tid, summary) ->
-    (,) tid <$> replacedBy (dBTxInfoStanding row) summary
+  decoded <- liftEither $ mapM (decodedRow pool.poolNetwork) rows
+  labels <- lift $ txLabelsAmong pool (decodedTxid <$> decoded)
+  replacements <- flatForM (filter decodedDead decoded) $ \row ->
+    (,) (decodedTxid row) <$> replacedBy (decodedStanding row) (decodedSummary row)
   let replacing = Map.fromList replacements
-      labelOf tid = Map.findWithDefault "" tid labels
-      shown row (tid, ref, summary) = chainTx heightM row tid ref summary (labelOf tid) (Map.findWithDefault [] tid replacing)
-  zip tids <$> lift (fillTxInfos pool (zipWith shown rows stored))
+      shown row = chainTx heightM row (Map.findWithDefault "" (decodedTxid row) labels) (Map.findWithDefault [] (decodedTxid row) replacing)
+  zip decoded <$> lift (fillTxInfos pool (shown <$> decoded))
 
--- | What a summary row holds in its bytes: the id of the transaction, its
--- block and its summary
-storedSummary :: (HwNetwork n) => Network n -> DBTxInfo -> Either String (TxHash, Store.BlockRef, TxSummary n)
-storedSummary net row = do
+-- | A summary row once the bytes of its summary are decoded: all that a
+-- listing reads of the row, and nothing of the row itself, which can
+-- then go ('chainTxInfosBy').
+data DecodedRow n = DecodedRow
+  { decodedTxid :: !TxHash,
+    decodedBlock :: !Store.BlockRef,
+    decodedSummary :: !(TxSummary n),
+    -- | Where the transaction stands in txs, as the row keeps it
+    -- ('standingBytes')
+    decodedStanding :: !BS.ByteString,
+    decodedTime :: !UTCTime,
+    decodedDead :: !Bool,
+    -- | What the transaction adds to the balance of the pool, in
+    -- satoshis: the amount of its summary, as the row keeps it for the
+    -- sums of the database
+    decodedAmount :: !Int64
+  }
+
+-- | What a summary row holds (the type t'DecodedRow'), or why its bytes
+-- do not decode. Nothing of the answer shares memory with the row:
+--
+-- * The standing is a copy. The bytes that SQLite gives are pinned,
+--   several rows to a block of memory, and a block stays as long as one
+--   of its values is in use. The 14 bytes of a standing, which the cursor
+--   of a row keeps, held the block of the summary next to them: 161 MiB
+--   in place of 132 MiB at the peak of a listing of 20000 transactions.
+--
+-- * The time is worked out in full. Its day and its time of day are
+--   worked out when first asked for, and what persistent makes them from
+--   stayed until then.
+decodedRow :: (HwNetwork n) => Network n -> DBTxInfo -> Either String (DecodedRow n)
+decodedRow net row = do
   tid <- bytesToHash (dBTxInfoTxid row)
   ref <- decodeSerial (dBTxInfoBlockRef row)
   summary <- decodeSummary net tid (dBTxInfoBlob row)
-  return (tid, ref, summary)
+  let time = dBTxInfoTime row
+  return $! rnf time `seq` DecodedRow tid ref summary (BS.copy (dBTxInfoStanding row)) time (dBTxInfoDead row) (dBTxInfoAmount row)
 
 -- | A transaction on the chain as its summary row tells it, with its
 -- label and the transactions that replaced it, and without what
--- 'fillTxInfos' adds. The arguments after the row are what
--- 'storedSummary' reads from it.
-chainTx :: Maybe BlockHeight -> DBTxInfo -> TxHash -> Store.BlockRef -> TxSummary n -> Text -> [TxHash] -> TxInfo n
-chainTx heightM row tid ref summary label replacements =
-  TxInfo summary (OnChain status) label Map.empty Map.empty noTxTags Map.empty [] []
+-- 'fillTxInfos' adds.
+chainTx :: Maybe BlockHeight -> DecodedRow n -> Text -> [TxHash] -> TxInfo n
+chainTx heightM row label replacements =
+  TxInfo (decodedSummary row) (OnChain status) label Map.empty Map.empty noTxTags Map.empty [] []
   where
-    dead = dBTxInfoDead row
-    confirmations = if dead then 0 else getConfirmations heightM ref
-    status = ChainStatus tid ref (Just (dBTxInfoTime row)) confirmations dead replacements
+    dead = decodedDead row
+    confirmations = if dead then 0 else getConfirmations heightM (decodedBlock row)
+    status = ChainStatus (decodedTxid row) (decodedBlock row) (Just (decodedTime row)) confirmations dead replacements
 
 {- What replaced a dead transaction -}
 
@@ -2245,12 +2295,17 @@ type TxFill n = TxInfo n -> TxInfo n
 -- addresses of other portfolios it spends from or pays, and those of
 -- the address book ('addressesFill'). The transactions the wallet holds
 -- are shown so.
+--
+-- Each transaction is worked out before this ends ('wholeList'). One
+-- left for later holds the transaction it is filled from and the answers
+-- of the queries about all of them, until it is shown: for a long
+-- listing, until its row is written ('chainTxInfosBy').
 fillTxInfos :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [TxInfo n] -> DB m [TxInfo n]
 fillTxInfos pool infos = do
   labels <- labelsFill pool infos
   tags <- tagsFill pool infos
   addresses <- addressesFill pool infos
-  return (addresses . tags . labels <$> infos)
+  return $! wholeList (addresses . tags . labels <$> infos)
 
 -- | One transaction the wallet holds with what the database knows of it
 -- now ('fillTxInfos')

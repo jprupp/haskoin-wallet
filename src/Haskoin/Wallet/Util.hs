@@ -24,13 +24,12 @@ import qualified Data.Bytewise.Json as JSON
 import qualified Data.Bytewise.Json.KeyMap as KeyMap
 import Data.Char (GeneralCategory (..), generalCategory, isAlpha, isAlphaNum, isAscii, isDigit, isHexDigit, isSpace)
 import Data.Int (Int64)
-import Data.List (intersperse)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, mapMaybe)
+import Data.Maybe (fromMaybe, isJust, mapMaybe)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Data.Text.Encoding (decodeUtf8, encodeUtf8)
+import Data.Text.Encoding (encodeUtf8Builder)
 import qualified Data.Text.Read as Read
 import Data.Time (TimeZone, UTCTime, defaultTimeLocale, formatTime, zonedTimeToUTC)
 import Data.Time.Format.ISO8601 (iso8601ParseM)
@@ -50,21 +49,51 @@ import Text.DocLayout (realLength)
 liftMaybe :: (MonadError e m) => e -> Maybe a -> m a
 liftMaybe e = maybe (throwError e) return
 
+{- Lists -}
+
+-- | The list once every item of it is worked out, as far as its first
+-- constructor: asking for the list works them all out. A list made by a
+-- lazy function keeps what it was made from until its last item is read:
+-- the rows of a query, or the object that 'prettyJson' walks. This lets go
+-- of it at once.
+wholeList :: [a] -> [a]
+wholeList items = foldr seq () items `seq` items
+
 {- JSON -}
 
 -- | A JSON document as hw writes it, to a file or to the screen: indented
 -- by two spaces and ending with a newline.
 --
 -- A character that the screen views write out ('visibleText') is written
--- as a JSON escape, such as \\u202e. The encoder of bytewise escapes only
--- the characters below U+0020, and leaves DEL, the C1 characters such as
--- U+009B (ESC [ in 8 bits) and the format characters such as U+202E as
--- they are. A label from the file of another wallet could then still move
--- the cursor or turn the text around on a terminal that shows the answer
--- of --json. The escape is valid JSON, so a script reads the same text.
+-- as a JSON escape, such as \\u202e ('jsonString'). The encoder of
+-- bytewise escapes only the characters below U+0020, and leaves DEL, the
+-- C1 characters such as U+009B (ESC [ in 8 bits) and the format characters
+-- such as U+202E as they are. A label from the file of another wallet
+-- could then still move the cursor or turn the text around on a terminal
+-- that shows the answer of --json. The escape is valid JSON, so a script
+-- reads the same text.
+--
+-- This is the whole text in one piece, for a file and for a short answer.
+-- An answer that may be long is written from 'encodeJsonPrettyLazy'.
 encodeJsonPretty :: (JSON.ToJSON a) => a -> BS.ByteString
-encodeJsonPretty =
-  escapeHiddenJson . BL.toStrict . Builder.toLazyByteString . (<> "\n") . prettyJson 0 . JSON.toJSON
+encodeJsonPretty = BL.toStrict . encodeJsonPrettyLazy
+
+-- | The document of 'encodeJsonPretty', the same bytes, in pieces of
+-- about 32 KiB. Each piece is made when it is read, from the part of the
+-- value it writes, and nothing here keeps a piece or a part that was
+-- read. So a program that writes each piece as it comes holds one piece
+-- and the value of one item of each list, whatever the size of the
+-- document.
+--
+-- The answer of txs --json for 25000 transactions is 42 MB of text. Made
+-- whole, it took the peak memory of hw to 363 MiB: its @Value@ of
+-- bytewise is about 110 MiB, and the text was held three times, in
+-- pieces, in one piece, and decoded to look for hidden characters.
+-- Written piece by piece, the peak is 169 MiB, and it is reached before
+-- the first piece is made: the text adds nothing to what reading the
+-- answer takes.
+encodeJsonPrettyLazy :: (JSON.ToJSON a) => a -> BL.ByteString
+encodeJsonPrettyLazy = Builder.toLazyByteString . (<> "\n") . prettyJson 0 . JSON.toJSON
 
 -- | A JSON value over several lines, at a depth of indentation: each item
 -- of an array and each field of an object has a line, two spaces further
@@ -76,20 +105,83 @@ encodeJsonPretty =
 -- has its own. Its bytes are those that aeson-pretty wrote for hw before
 -- hw moved to bytewise, and scripts and the desktop app read them: the
 -- tests of this module pin them.
+--
+-- The value is let go of as it is written ('encodeJsonPrettyLazy'), which
+-- two choices here keep true. The items of an array are written one after
+-- the other with nothing that holds the first. The fields of an object are
+-- taken out of it before the first is written ('wholeList'): the list that
+-- bytewise gives is lazy, and its rest holds the object, so every field
+-- stayed until the last one was written. The answer of a listing is an
+-- object whose list of rows is not its last field: with the lazy list, the
+-- 25000 transactions of the measure above stayed as a @Value@, 110 MiB of
+-- it, until the end, and the peak was 292 MiB.
 prettyJson :: Int -> JSON.Value -> Builder
 prettyJson depth = \case
-  JSON.Array items -> compound "[" "]" (prettyJson inner <$> items)
-  JSON.Object fields ->
-    compound "{" "}" [compact (JSON.String name) <> ": " <> prettyJson inner item | (name, item) <- KeyMap.toAscList fields]
+  JSON.Array items -> compound "[" "]" (prettyJson inner) items
+  JSON.Object fields -> compound "{" "}" field (wholeList (KeyMap.toAscList fields))
+  JSON.String text -> jsonString text
   JSON.Number number | abs number > JSON.scientific 1 19 -> exponentForm number
-  leaf -> compact leaf
+  leaf -> JSON.fromEncoding (JSON.value leaf)
   where
     inner = depth + 1
-    compact = JSON.fromEncoding . JSON.value
+    field (name, item) = jsonString name <> ": " <> prettyJson inner item
     indent level = Builder.byteString (BS.replicate (2 * level) 0x20)
-    compound open close [] = open <> close
-    compound open close items =
-      open <> "\n" <> mconcat (intersperse ",\n" ((indent inner <>) <$> items)) <> "\n" <> indent depth <> close
+    compound open close _ [] = open <> close
+    compound open close write (first : rest) =
+      open <> "\n" <> line first <> foldr (\item more -> ",\n" <> line item <> more) ("\n" <> indent depth <> close) rest
+      where
+        line item = indent inner <> write item
+
+-- | A text between double quotes, as a value or as the name of a field of
+-- a JSON document, with each character that cannot stand for itself
+-- written as its escape ('jsonEscapeOf').
+--
+-- hw writes the text itself, and not with the encoder of bytewise, for
+-- the hidden characters that this encoder leaves as they are
+-- ('encodeJsonPretty'). They were once written out in a second pass over
+-- the whole document, decoded for it: a second and a third copy of the
+-- text. Outside a text, a document holds no hidden character, so the
+-- bytes are the same.
+jsonString :: Text -> Builder
+jsonString text
+  | Text.any (isJust . jsonEscapeOf) text = quote <> encodeUtf8Builder (Text.concatMap written text) <> quote
+  | otherwise = quote <> encodeUtf8Builder text <> quote
+  where
+    quote = Builder.char7 '"'
+    written c = maybe (Text.singleton c) Text.pack (jsonEscapeOf c)
+
+-- | The escape of a character in a text of JSON, for a character that
+-- cannot stand for itself there. A double quote and a backslash take a
+-- backslash. A line feed, a carriage return and a tab are written by
+-- their letters, as bytewise and aeson write them. Any other character
+-- that the screen views write out ('isHidden') is written by its code
+-- ('unicodeEscape'): those below U+0020, which JSON does not allow in a
+-- text, and DEL, the C1 characters and the format characters, which it
+-- allows.
+jsonEscapeOf :: Char -> Maybe String
+jsonEscapeOf c = case c of
+  '"' -> Just "\\\""
+  '\\' -> Just "\\\\"
+  '\n' -> Just "\\n"
+  '\r' -> Just "\\r"
+  '\t' -> Just "\\t"
+  _
+    -- Most characters are these: no table of Unicode is asked about them
+    | c >= ' ' && c < '\DEL' -> Nothing
+    | isHidden c -> Just (unicodeEscape c)
+    | otherwise -> Nothing
+
+-- | A character as the escape of JSON for its code: \\u and four
+-- hexadecimal digits, or the two escapes of its surrogate pair past
+-- U+FFFF, as JSON asks
+unicodeEscape :: Char -> String
+unicodeEscape c
+  | code <= 0xffff = unit code
+  | otherwise = unit (0xd800 + shiftR past 10) <> unit (0xdc00 + past .&. 0x3ff)
+  where
+    code = fromEnum c
+    past = code - 0x10000
+    unit n = let digits = showHex n "" in "\\u" <> replicate (4 - length digits) '0' <> digits
 
 -- | A number with one digit before the point and a power of ten, as in
 -- 1.8446744073709551615e19: the form of a number past 10^19 in a document
@@ -126,31 +218,6 @@ instance JSON.FromJSON UTCTime where
     let typed = Text.unpack text
      in maybe (fail ("could not read the time " <> show typed)) return $
           iso8601ParseM typed <|> (zonedTimeToUTC <$> iso8601ParseM typed)
-
--- | The JSON text with each hidden character that the encoder left as it
--- is written as an escape. Such a character can only be inside a string: the
--- rest of the document is ASCII, and its line breaks are below U+0020.
-escapeHiddenJson :: BS.ByteString -> BS.ByteString
-escapeHiddenJson bytes
-  | Text.any leftHidden json = encodeUtf8 (Text.concatMap escaped json)
-  | otherwise = bytes
-  where
-    json = decodeUtf8 bytes
-    leftHidden c = c > '\x1f' && isHidden c
-    escaped c
-      | leftHidden c = Text.pack (jsonEscapeOf c)
-      | otherwise = Text.singleton c
-
--- | A character as a JSON escape: \\u and four hexadecimal digits, or the
--- two escapes of its surrogate pair past U+FFFF, as JSON asks
-jsonEscapeOf :: Char -> String
-jsonEscapeOf c
-  | code <= 0xffff = unit code
-  | otherwise = unit (0xd800 + shiftR past 10) <> unit (0xdc00 + past .&. 0x3ff)
-  where
-    code = fromEnum c
-    past = code - 0x10000
-    unit n = let digits = showHex n "" in "\\u" <> replicate (4 - length digits) '0' <> digits
 
 {- Rows -}
 

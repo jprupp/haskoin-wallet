@@ -9,7 +9,8 @@ module Haskoin.Wallet.UtilSpec (spec) where
 
 import Control.Monad.Except (runExceptT)
 import Control.Monad.State (evalState, execState)
-import Data.Bytewise.Json (Result (..), Value (Bool, Null, Number, String), decodeStrict, fromJSON, object, parseEither, toJSON, (.=))
+import qualified Data.ByteString.Lazy as BL
+import Data.Bytewise.Json (Result (..), Value (Array, Bool, Null, Number, String), decodeStrict, fromJSON, object, parseEither, toJSON, (.=))
 import Data.Int (Int64)
 import Data.List (sort)
 import qualified Data.Map.Strict as Map
@@ -95,6 +96,32 @@ jsonSpec =
     it "reads back as the text it was made from, its hidden characters too" $
       decodeStrict (encodeJsonPretty (String "a\DELb\x202E\&c\xE0001\&d"))
         `shouldBe` Just (String "a\DELb\x202E\&c\xE0001\&d")
+
+    -- U+202E turns the text after it around on a terminal
+    it "writes a hidden character in the name of a field as a JSON escape too" $
+      cs (encodeJsonPretty (object ["a\x202E\&b" .= Null]))
+        `shouldBe` ("{\n  \"a\\u202eb\": null\n}\n" :: String)
+
+    -- U+009B and the two characters after it are an order of a terminal:
+    -- ESC [ 2 K erases the line
+    it "writes a hidden character as a JSON escape in a text deep inside the document" $
+      cs (encodeJsonPretty (object ["txs" .= [object ["label" .= String "rent\x9b\&2K"]]]))
+        `shouldBe` ( [r|{
+  "txs": [
+    {
+      "label": "rent\u009b2K"
+    }
+  ]
+}
+|] ::
+                       String
+                   )
+
+    -- 2 bytes open the array, and each of the first items takes 5: two
+    -- spaces, its digit, a comma and a line break. 2 + 5 + 5 = 12
+    it "gives its first bytes before the items far below them are worked out" $
+      BL.take 12 (encodeJsonPrettyLazy (Array (replicate 10000 (Number 1) <> [error "The last item was worked out"])))
+        `shouldBe` "[\n  1,\n  1,\n"
 
 -- | Where the line breaks, the spaces and the keys of a document go
 jsonLayoutSpec :: Spec
@@ -224,6 +251,9 @@ jsonStringSpec =
 
     it "has the same escapes when it is a key" $
       cs (encodeJsonPretty (object ["a\"<\n" .= Null])) `shouldBe` ("{\n  \"a\\\"<\\n\": null\n}\n" :: String)
+
+    it "has a hidden character, a double quote and a backslash next to each other written each by its own escape" $
+      written "a\"\x202E\\b" `shouldBe` "\"a\\\"\\u202e\\\\b\"\n"
 
 errorSpec :: Spec
 errorSpec =

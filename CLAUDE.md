@@ -125,7 +125,7 @@ Read a file before any work on what its line names.
 - `claude-notes/restructuring.md`: splitting or moving modules.
 - `claude-notes/command-line.md`: refusing a command line, mistyped commands.
 - `claude-notes/completion.md`: Tab completion, the bash, fish and zsh scripts.
-- `claude-notes/json-answers.md`: a key of `--json`, tests of whole answers, the examples for the app.
+- `claude-notes/json-answers.md`: a key of `--json`, tests of whole answers, the examples for the app, the memory of a long answer.
 - `claude-notes/screen-width.md`: narrow terminals, line breaks, layout tests.
 - `claude-notes/user-text.md`: what labels, descriptions, messages may hold; signed message files.
 - `claude-notes/terminal.md`: hidden input, pasted secrets, Ctrl-C, Ctrl-Z, kill, the pager's signals.
@@ -158,6 +158,8 @@ Read a file before any work on what its line names.
   `chunkDoc`. The `listing` case of `responsePrinter` serves the tests only.
 - The memory of a run of `hw`: `/usr/bin/time -v` (its maximum resident set).
   `+RTS -s` is a word of `hw`, linked `-rtsopts=ignoreAll` (`package.yaml`).
+- What is live in a run: link a scratch copy with `-rtsopts`, then `+RTS -S`
+  (the live bytes at each major collection) and `-hT -i0.05` (by kind of value).
 - Database work of a command goes through `catchDatabaseFailure cfg`
   (`Database/Failure.hs`): a failure of SQLite is then a sentence on stdout.
 

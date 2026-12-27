@@ -3,7 +3,8 @@
 -- first run, reads the command, the configuration and the database, which
 -- it brings to the version of this hw, and runs the command. A listing
 -- goes to the screen through the pager, chunk after chunk. Any other
--- answer is printed whole, on the screen or in JSON.
+-- answer is read whole, then printed, on the screen or in JSON
+-- ('jsonPrinter').
 --
 -- Help, --version and a usage error stop before the configuration is
 -- read: they work without a wallet, and leave the data directory as it is.
@@ -11,10 +12,11 @@ module Haskoin.Wallet.Main where
 
 import Control.Applicative ((<|>))
 import Control.Concurrent (myThreadId, throwTo)
-import Control.Exception (AsyncException (UserInterrupt), Exception (..), IOException, SomeException, asyncExceptionFromException, asyncExceptionToException, catch, mask, throwIO, try, uninterruptibleMask_)
+import Control.Exception (AsyncException (UserInterrupt), Exception (..), IOException, SomeException, asyncExceptionFromException, asyncExceptionToException, catch, evaluate, mask, throwIO, try, uninterruptibleMask_)
 import Control.Monad (unless, void, when)
 import Control.Monad.Except (ExceptT (..), runExceptT)
 import qualified Data.ByteString.Char8 as C8
+import qualified Data.ByteString.Lazy as BL
 import Data.Foldable (forM_)
 import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.Maybe (isJust, isNothing, maybeToList)
@@ -46,12 +48,12 @@ import Haskoin.Wallet.Database.Tag (TagWidths)
 import Haskoin.Wallet.Indexer.Run (runIndexer)
 import Haskoin.Wallet.Memory (keepMemoryPrivate)
 import Haskoin.Wallet.Network (AnyNetwork)
-import Haskoin.Wallet.Util (encodeJsonPretty)
+import Haskoin.Wallet.Util (encodeJsonPretty, encodeJsonPrettyLazy)
 import Prettyprinter (Doc, vcat)
 import qualified System.Console.Terminal.Size as Terminal
 import System.Environment (getArgs)
 import System.Exit (exitFailure, exitSuccess, exitWith)
-import System.IO (stdout)
+import System.IO (hFlush, stdout)
 import System.Posix.Signals (Handler (..), Signal, installHandler, raiseSignal, sigCONT, sigHUP, sigINT, sigTERM, sigTSTP)
 
 {- The program -}
@@ -371,7 +373,30 @@ invalidArgumentsError = do
 
 -- | The answer in JSON on stdout. A failure exits as one, as the pretty
 -- printer does, so that a script can tell it from the exit code.
+--
+-- The answer is whole when this starts: the command read it in one
+-- transaction, so a failure of the database is the JSON error alone, and
+-- never follows a part of an answer. Its text is not whole. It is written
+-- piece by piece as it is made ('encodeJsonPrettyLazy'), and each row of
+-- the answer is let go of once it is written: a long listing then takes
+-- no more memory to write than to read. Whether the answer is a failure
+-- is worked out before the write for that reason. Asked after it, the
+-- question kept the whole answer until the end.
+--
+-- stdout is flushed here. What is left in its buffer at the end of the
+-- program is written by the runtime of GHC, which ignores a failure: an
+-- answer cut short by a full disk would end with success. Here the
+-- failure of a write ends hw as any failure it does not expect. A reader
+-- that went away, as in @hw txs --json | head@, still ends hw in silence
+-- and with success: the runtime of GHC does so for stdout.
+--
+-- An answer that is a failure exits as one even when its text could not
+-- be written.
 jsonPrinter :: Response -> IO ()
 jsonPrinter res = do
-  C8.putStr (encodeJsonPretty res)
-  when (responseFailed res) exitFailure
+  failed <- evaluate (responseFailed res)
+  if failed
+    then (try write :: IO (Either IOException ())) >> exitFailure
+    else write
+  where
+    write = BL.putStr (encodeJsonPrettyLazy res) >> hFlush stdout
