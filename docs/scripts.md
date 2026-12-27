@@ -342,9 +342,8 @@ hundred confirmations of a mined coin when `immature` is `true`.
 
 `replacedby` is an empty list for a dead payment that you received: `hw` knows
 that it is gone, and not what replaced it. `feebyte`, the fee in satoshis per
-virtual byte, is the one number here that can have a fraction. `account` of
-an address is a number of the database: read `type` and `derivation` to know
-where the address is.
+virtual byte, is the one number here that can have a fraction. `type` and
+`derivation` of an address say where it is in the portfolio of its group.
 
 **When a command fails.** Read the answer as well as the exit code:
 

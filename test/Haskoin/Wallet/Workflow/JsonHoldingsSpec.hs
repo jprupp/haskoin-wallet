@@ -159,7 +159,6 @@ totalOfSavings =
 lockedBalance :: Text
 lockedBalance =
   [r|        {
-          "account": 1,
           "address": "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg",
           "balance": {
             "coins": 1,
@@ -189,7 +188,6 @@ lockedBalance =
 savingsBalance :: Text
 savingsBalance =
   [r|        {
-          "account": 1,
           "address": "1Dg6Kg7kQuyiZz41HRWXKUWKRu6ZyEf1Nr",
           "balance": {
             "coins": 1,
@@ -224,7 +222,6 @@ savingsBalance =
 unconfirmedBalance :: Text
 unconfirmedBalance =
   [r|        {
-          "account": 1,
           "address": "1cWcYiGK7NwjPBJuKRqZxV4aymUnPu1mx",
           "balance": {
             "coins": 1,
@@ -254,7 +251,6 @@ unconfirmedBalance =
 spendableBalance :: Text
 spendableBalance =
   [r|        {
-          "account": 1,
           "address": "1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1",
           "balance": {
             "coins": 1,
@@ -284,7 +280,6 @@ spendableBalance =
 heldBalance :: Text
 heldBalance =
   [r|        {
-          "account": 1,
           "address": "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn",
           "balance": {
             "coins": 1,
@@ -505,7 +500,6 @@ receivingText =
       ],
       "addresses": [
         {
-          "account": 1,
           "address": "1cWcYiGK7NwjPBJuKRqZxV4aymUnPu1mx",
           "balance": {
             "coins": 1,
@@ -526,7 +520,6 @@ receivingText =
           "type": "bip44"
         },
         {
-          "account": 1,
           "address": "1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1",
           "balance": {
             "coins": 1,
@@ -547,7 +540,6 @@ receivingText =
           "type": "bip44"
         },
         {
-          "account": 1,
           "address": "1Dg6Kg7kQuyiZz41HRWXKUWKRu6ZyEf1Nr",
           "balance": {
             "coins": 1,
@@ -573,7 +565,6 @@ receivingText =
           "type": "bip44"
         },
         {
-          "account": 1,
           "address": "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg",
           "balance": {
             "coins": 1,
@@ -594,7 +585,6 @@ receivingText =
           "type": "bip44"
         },
         {
-          "account": 1,
           "address": "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj",
           "balance": {
             "coins": 0,
@@ -641,7 +631,6 @@ changeText =
       ],
       "addresses": [
         {
-          "account": 1,
           "address": "1NqNFsuS7K3dfF8RnAVr9YYCMvJuF9GCn6",
           "balance": {
             "coins": 0,
@@ -662,7 +651,6 @@ changeText =
           "type": "bip44"
         },
         {
-          "account": 1,
           "address": "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn",
           "balance": {
             "coins": 1,

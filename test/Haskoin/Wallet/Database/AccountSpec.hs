@@ -39,7 +39,7 @@ import Haskoin.Wallet.Commands (commandResponse)
 import Haskoin.Wallet.Config (Config (..))
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
-import Haskoin.Wallet.Database.Address (AddressFunds (..), genExtAddress, nextChangeAddress, updateAddressBalances)
+import Haskoin.Wallet.Database.Address (AddressFunds (..), AddressView (..), genExtAddress, nextChangeAddress, updateAddressBalances)
 import Haskoin.Wallet.Database.BestBlock (SyncedBlock (..), updateSyncedBlock)
 import Haskoin.Wallet.Database.Coin (coinTotals, refreshCoins)
 import Haskoin.Wallet.Database.Portfolio
@@ -831,7 +831,7 @@ shownSpendable other = Left (show other)
 -- | What `addresses` answered: each address by its text, with what hw
 -- knows of its funds
 addressFunds :: Response -> Either String [(Text, AddressFunds)]
-addressFunds (ResponseAddresses groups) = Right [(dBAddressAddress addr, funds) | group <- groups, (addr, funds, _) <- groupRows group]
+addressFunds (ResponseAddresses groups) = Right [(addressViewAddress addr, funds) | group <- groups, (addr, funds, _) <- groupRows group]
 addressFunds other = Left (show other)
 
 {- A portfolio as portfolios shows it -}

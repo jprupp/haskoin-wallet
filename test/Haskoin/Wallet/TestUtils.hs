@@ -49,8 +49,9 @@ import Haskoin.Wallet.Cli.Response (AccountCounts (..), BackupFiles (..), Group 
 import Haskoin.Wallet.Cli.Style (Output (..), Style, putDoc, renderPlain, renderWithin)
 import Haskoin.Wallet.Config (Config (..), NetworkHost (..), Server (..), configOfText)
 import Haskoin.Wallet.Contacts (Contact (..))
-import Haskoin.Wallet.Database (DB, DBAccount (..), DBAccountId, DBAddress (..), DBPendingTx (..), DBVersion (..), DBWallet (..), DBWalletId, Pool (..), hashBytes, migrateAll, poolNetworkName)
+import Haskoin.Wallet.Database (DB, DBAccount (..), DBAccountId, DBPendingTx (..), DBVersion (..), DBWallet (..), DBWalletId, Pool (..), hashBytes, migrateAll, poolNetworkName)
 import Haskoin.Wallet.Database.Account (AccountKeys (..), NetworkView (..), PortfolioView (..), createPortfolio, nextPortfolioIndex, poolAccountOf, seedWallet)
+import Haskoin.Wallet.Database.Address (AddressBalance (..), AddressView (..))
 import Haskoin.Wallet.Database.Coin (JsonCoin (..), LeftCoin)
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Placed (..), Portfolio (..), PortfolioRef (..), PortfolioShown (..), WalletShown (..), getWallets, insertWallet, placedAt, portfolioAt, portfolioPool, walletIndex)
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), HeldElsewhere (..), MyInputs (..), MyOutputs (..), PendingStatus (..), TxInfo (..), TxStatus (..), TxSummary (..), TxTags (..), TxType (..), noTxTags, pendingSigned, summaryFeeRate)
@@ -615,15 +616,15 @@ legacyKeys, segwitKeys :: AccountKeys
 legacyKeys = AccountKeys Bip44 (Deriv :| idx 44 :| idx 0 :| idx 0) testAccountXPub ("pkh([bc560f95/44h/0h/0h]" <> testAccountXPub <> "/<0;1>/*)#vq597j87") (Just testAccountXPub)
 segwitKeys = AccountKeys Bip84 (Deriv :| idx 84 :| idx 0 :| idx 0) testSegwitAccountXPub ("wpkh([bc560f95/84h/0h/0h]" <> testSegwitAccountXPub <> "/<0;1>/*)#5nktextl") (Just testSegwitAccountZPub)
 
--- | The first receiving address of that account as its row holds it,
--- labelled "Invoice 42": paid 50000 in one transaction, which it still
+-- | The first receiving address of that account as an answer gives
+-- it, labelled "Invoice 42": paid 50000 in one transaction, which it still
 -- holds in one coin, created at 'seenTime'
-paidAddressRow :: DBAddress
-paidAddressRow = DBAddress (toSqlKey 1) False 0 (externalAddrsText !! 0) "Invoice 42" 50000 0 1 1 50000 seenTime
+paidAddressRow :: AddressView
+paidAddressRow = AddressView False 0 (externalAddrsText !! 0) "Invoice 42" (AddressBalance 50000 0 1 1 50000) seenTime
 
 -- | Its second receiving address, which nothing has paid
-unusedAddressRow :: DBAddress
-unusedAddressRow = DBAddress (toSqlKey 1) False 1 (externalAddrsText !! 1) "" 0 0 0 0 0 seenTime
+unusedAddressRow :: AddressView
+unusedAddressRow = AddressView False 1 (externalAddrsText !! 1) "" (AddressBalance 0 0 0 0 0) seenTime
 
 -- | The coin of 50000 at the first receiving address, /0/0, as coins
 -- lists it: in block 800000, 3 confirmations deep, free and spendable,

@@ -5,7 +5,6 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TupleSections #-}
 {-# LANGUAGE TypeApplications #-}
-{-# OPTIONS_GHC -fno-warn-orphans #-}
 
 -- | The addresses of an account: external ones to receive with and internal
 -- ones for change, generated along the two chains of the account within
@@ -54,7 +53,7 @@ import Data.Maybe (catMaybes, fromMaybe, isJust, listToMaybe, mapMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Data.Time (getCurrentTime)
+import Data.Time (UTCTime, getCurrentTime)
 import Data.Word (Word64)
 import Database.Esqueleto.Legacy as E
 import qualified Database.Persist as P
@@ -103,7 +102,49 @@ addrDeriv AddrExternal = extDeriv
 
 {- Addresses in JSON -}
 
-instance ToJSON DBAddress where
+-- | An address as an answer gives it: what the views show of its row,
+-- without the key of its account.
+--
+-- That key is a number of the database. It says nothing to a reader, who
+-- takes it for the index of a BIP44 account, and it changes when the
+-- database is restored or built again. The answer already says where the
+-- address is, by the place of its group or by the account beside it, by
+-- the type of the address and by its path. A row cannot be read back from
+-- an answer without the key, so an answer holds this view, and its JSON
+-- and its screen show the same thing.
+data AddressView = AddressView
+  { -- | Whether it is on the change chain
+    addressViewInternal :: !Bool,
+    -- | Its index on its chain
+    addressViewIndex :: !Int,
+    addressViewAddress :: !Text,
+    addressViewLabel :: !Text,
+    -- | What the store counts at the address, as the last sync left it
+    addressViewBalance :: !AddressBalance,
+    -- | When the wallet created it
+    addressViewCreated :: !UTCTime
+  }
+  deriving (Eq, Show)
+
+-- | The view of an address from its row
+addressView :: DBAddress -> AddressView
+addressView row =
+  AddressView
+    { addressViewInternal = dBAddressInternal row,
+      addressViewIndex = dBAddressIndex row,
+      addressViewAddress = dBAddressAddress row,
+      addressViewLabel = dBAddressLabel row,
+      addressViewBalance =
+        AddressBalance
+          (dBAddressBalanceConfirmed row)
+          (dBAddressBalanceUnconfirmed row)
+          (dBAddressBalanceCoins row)
+          (dBAddressBalanceTxs row)
+          (dBAddressBalanceReceived row),
+      addressViewCreated = dBAddressCreated row
+    }
+
+instance ToJSON AddressView where
   toJSON addr = object (addressPairs addr [])
 
 -- | What hw knows of the funds of an address, as a view of the address
@@ -142,7 +183,7 @@ data AddressFunds
 -- t'AddressFunds'). When it is false, every balance is zero and says
 -- nothing of the chain: a script must read the key before the amounts.
 -- The amounts stay, so that the object has the same keys either way.
-addressWithFunds :: AnyNetwork -> DBAddress -> AddressFunds -> [ShownTag] -> Json.Value
+addressWithFunds :: AnyNetwork -> AddressView -> AddressFunds -> [ShownTag] -> Json.Value
 addressWithFunds net addr funds tags =
   object (addressTypePairs net addr <> addressPairs addr ["total" .= totals.coinsTotal, "spendable" .= totals.coinsSpendable] <> ["synced" .= synced, "tags" .= tags])
   where
@@ -152,10 +193,10 @@ addressWithFunds net addr funds tags =
 
 -- | An address, what hw knows of its funds and its tags, as
 -- 'addressWithFunds' writes them
-parseAddressWithFunds :: Json.Value -> Parser (DBAddress, AddressFunds, [ShownTag])
+parseAddressWithFunds :: Json.Value -> Parser (AddressView, AddressFunds, [ShownTag])
 parseAddressWithFunds value = do
   addr <- parseJSON value
-  funds <- withObject "DBAddress" readFunds value
+  funds <- withObject "AddressView" readFunds value
   tags <- parseAddressTags value
   return (addr, funds, tags)
   where
@@ -166,14 +207,14 @@ parseAddressWithFunds value = do
 
 -- | The tags of an address in JSON, none when the key is missing
 parseAddressTags :: Json.Value -> Parser [ShownTag]
-parseAddressTags = withObject "DBAddress" (\o -> o .:? "tags" .!= [])
+parseAddressTags = withObject "AddressView" (\o -> o .:? "tags" .!= [])
 
 -- | An address of the network in JSON, as balances gives it, with the
 -- balance of its coins among its balances: the total, the spendable and
 -- the unspendable values, and the parts of the unspendable one, as
 -- balances --verbose shows them. The type of its account comes with its
 -- path ('addressTypePairs'), and its tags under "tags".
-addressWithCoinBalance :: AnyNetwork -> DBAddress -> CoinBalance -> [ShownTag] -> Json.Value
+addressWithCoinBalance :: AnyNetwork -> AddressView -> CoinBalance -> [ShownTag] -> Json.Value
 addressWithCoinBalance net addr balance tags =
   object $
     ["tags" .= tags]
@@ -201,10 +242,10 @@ coinBalancePairs balance =
 -- | An address and the balance of its coins, as 'addressWithCoinBalance'
 -- writes them. The unspendable value and the value not spendable yet
 -- follow from the others.
-parseAddressWithCoinBalance :: Json.Value -> Parser (DBAddress, CoinBalance, [ShownTag])
+parseAddressWithCoinBalance :: Json.Value -> Parser (AddressView, CoinBalance, [ShownTag])
 parseAddressWithCoinBalance value = do
   addr <- parseJSON value
-  balance <- withObject "DBAddress" (\o -> o .: "balance" >>= readBalance) value
+  balance <- withObject "AddressView" (\o -> o .: "balance" >>= readBalance) value
   tags <- parseAddressTags value
   return (addr, balance, tags)
   where
@@ -215,48 +256,33 @@ parseAddressWithCoinBalance value = do
 -- accounts of a network, and each has one at \/0\/3. The coins and the
 -- transactions write the path of an address of the wallet with its type
 -- the same way. None for an address that does not read on the network,
--- which hw never stores. The row does not keep the type, so a row read
--- back from JSON ignores it.
-addressTypePairs :: AnyNetwork -> DBAddress -> [Pair]
-addressTypePairs net addr = ["type" .= pathKind path | Just path <- [addrPoolPath net addr]]
+-- which hw never stores. The view does not hold the type, which its
+-- address tells, so a view read back from JSON ignores it.
+addressTypePairs :: AnyNetwork -> AddressView -> [Pair]
+addressTypePairs net addr = ["type" .= pathKind path | Just path <- [addressViewPoolPath net addr]]
 
--- | The keys of an address, with more balances than those it stores when
--- they are given
-addressPairs :: DBAddress -> [Pair] -> [Pair]
+-- | The keys of an address, with more balances than those the store
+-- counts when they are given
+addressPairs :: AddressView -> [Pair] -> [Pair]
 addressPairs addr moreBalances =
-  [ "account" .= fromSqlKey (dBAddressAccount addr),
-    "index" .= dBAddressIndex addr,
-    "derivation" .= pathText (addrPath addr),
-    "address" .= dBAddressAddress addr,
-    "label" .= dBAddressLabel addr,
-    "balance" .= object (balancePairs stored <> moreBalances),
-    "internal" .= dBAddressInternal addr,
-    "created" .= jsonTime (dBAddressCreated addr)
+  [ "index" .= addressViewIndex addr,
+    "derivation" .= pathText (addressViewPath addr),
+    "address" .= addressViewAddress addr,
+    "label" .= addressViewLabel addr,
+    "balance" .= object (balancePairs (addressViewBalance addr) <> moreBalances),
+    "internal" .= addressViewInternal addr,
+    "created" .= jsonTime (addressViewCreated addr)
   ]
-  where
-    stored =
-      AddressBalance
-        (dBAddressBalanceConfirmed addr)
-        (dBAddressBalanceUnconfirmed addr)
-        (dBAddressBalanceCoins addr)
-        (dBAddressBalanceTxs addr)
-        (dBAddressBalanceReceived addr)
 
-instance FromJSON DBAddress where
+instance FromJSON AddressView where
   parseJSON =
-    withObject "DBAddress" $ \o -> do
-      bal <- o .: "balance"
-      DBAddress
-        <$> (toSqlKey <$> o .: "account")
-        <*> o .: "internal"
+    withObject "AddressView" $ \o ->
+      AddressView
+        <$> o .: "internal"
         <*> o .: "index"
         <*> o .: "address"
         <*> o .: "label"
-        <*> bal .: "confirmed"
-        <*> bal .: "unconfirmed"
-        <*> bal .: "coins"
-        <*> bal .: "txs"
-        <*> bal .: "received"
+        <*> o .: "balance"
         <*> o .: "created"
 
 -- | The balance of an address as the store reports it
@@ -1170,6 +1196,10 @@ readTypedChainPath text
 addrPath :: DBAddress -> SoftPath
 addrPath addr = chainPath (dBAddressInternal addr) (dBAddressIndex addr)
 
+-- | The derivation path of an address of an answer
+addressViewPath :: AddressView -> SoftPath
+addressViewPath addr = chainPath (addressViewInternal addr) (addressViewIndex addr)
+
 -- | Where the address of a row is in its portfolio: the type of its account
 -- and its path below the key of that account (the type t'PoolPath'). A
 -- portfolio has up to two accounts on a network, so the path of the row
@@ -1179,10 +1209,15 @@ addrPath addr = chainPath (dBAddressInternal addr) (dBAddressIndex addr)
 -- account. Nothing for an address that does not read on the network given,
 -- which hw never stores.
 addrPoolPath :: AnyNetwork -> DBAddress -> Maybe PoolPath
-addrPoolPath (AnyNetwork (_ :: Network n)) addr = do
-  address <- textToAddr @n (dBAddressAddress addr)
+addrPoolPath net = addressViewPoolPath net . addressView
+
+-- | Where an address of an answer is in its portfolio, told as
+-- 'addrPoolPath' tells it for a row
+addressViewPoolPath :: AnyNetwork -> AddressView -> Maybe PoolPath
+addressViewPoolPath (AnyNetwork (_ :: Network n)) addr = do
+  address <- textToAddr @n (addressViewAddress addr)
   kind <- addressKind address
-  return (PoolPath kind (addrPath addr))
+  return (PoolPath kind (addressViewPath addr))
 
 -- | The address of a row with its derivation path
 fromDBAddr :: (HwNetwork n) => Network n -> DBAddress -> Either String (Address n, SoftPath)

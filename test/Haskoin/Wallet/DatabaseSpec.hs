@@ -229,7 +229,7 @@ indexesSpec =
     it "give the transactions of an address from the index by address, without reading the history" $
       inMemory $ do
         globalMigration
-        plan <- queryPlanOf =<< renderQuerySelect (txidsAtQuery paidAddressRow)
+        plan <- queryPlanOf =<< renderQuerySelect (txidsAtQuery (DBAddress (toSqlKey 1) False 0 (externalAddrsText !! 0) "" 0 0 0 0 0 seenTime))
         liftIO $ plan `shouldBe` ["SEARCH d_b_tx_address USING COVERING INDEX d_b_tx_address_address (account=? AND internal=? AND index=?)"]
 
     -- A listing that keeps the rows of a tag asks about each row by an

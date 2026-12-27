@@ -70,9 +70,8 @@ import Data.Text (Text)
 import Haskoin
 import Haskoin.Wallet.Config.TomlEdit (tomlValue)
 import Haskoin.Wallet.Contacts (Contact, Holder)
-import Haskoin.Wallet.Database (DBAddress)
 import Haskoin.Wallet.Database.Account (PortfolioView)
-import Haskoin.Wallet.Database.Address (AddressFunds, CoinBalance (..), addressWithCoinBalance, addressWithFunds, coinBalancePairs, parseAddressWithCoinBalance, parseAddressWithFunds)
+import Haskoin.Wallet.Database.Address (AddressFunds, AddressView, CoinBalance (..), addressWithCoinBalance, addressWithFunds, coinBalancePairs, parseAddressWithCoinBalance, parseAddressWithFunds)
 import Haskoin.Wallet.Database.Backup (BackupsShown, backupsShownPairs, parseBackupsShown)
 import Haskoin.Wallet.Database.Coin (JsonCoin, LeftCoin)
 import Haskoin.Wallet.Database.File (DatabaseShown, databaseShownPairs, parseDatabaseShown)
@@ -175,7 +174,7 @@ data ChangeFollowed = ChangeFollowed
     followedRetag :: !Retag,
     -- | Each as it is now, with what hw knows of its funds (the type
     -- t'AddressFunds') and its tags, in the order of their paths
-    followedRows :: ![(DBAddress, AddressFunds, [ShownTag])],
+    followedRows :: ![(AddressView, AddressFunds, [ShownTag])],
     -- | Where the tags stopped on their way down, in the order of the
     -- paths. Tags taken off stop nowhere.
     followedStops :: ![ChangeStop]
@@ -190,7 +189,7 @@ data ChangeFollowed = ChangeFollowed
 -- address to tag for the tags to go further.
 data ChangeStop = ChangeStop
   { -- | The change address, as it is now
-    changeStopAt :: !(DBAddress, AddressFunds, [ShownTag]),
+    changeStopAt :: !(AddressView, AddressFunds, [ShownTag]),
     -- | The tags it did not take
     changeStopTags :: ![ShownTag],
     -- | The payment that pays it with a coin from outside the group, by
@@ -199,7 +198,7 @@ data ChangeStop = ChangeStop
     -- | The address that payment spends from and that does not have the
     -- tags, as it is now. Nothing for a coin that is not of the
     -- portfolio.
-    changeStopSource :: !(Maybe (DBAddress, AddressFunds, [ShownTag]))
+    changeStopSource :: !(Maybe (AddressView, AddressFunds, [ShownTag]))
   }
   deriving (Eq, Show)
 
@@ -418,16 +417,16 @@ data Response
     -- portfolio, which may be another one. The answer of tag and of untag
     -- with --with-change also gives the change addresses that followed the
     -- address.
-    ResponseAddress !AccountRef !DBAddress !AddressFunds ![ShownTag] !(Maybe Contact) !(Maybe ChangeFollowed) !(Maybe PortfolioRef)
+    ResponseAddress !AccountRef !AddressView !AddressFunds ![ShownTag] !(Maybe Contact) !(Maybe ChangeFollowed) !(Maybe PortfolioRef)
   | -- | Addresses, grouped by account, each with what hw knows of its
     -- funds (the type t'AddressFunds') and its tags
-    ResponseAddresses ![Group (DBAddress, AddressFunds, [ShownTag])]
+    ResponseAddresses ![Group (AddressView, AddressFunds, [ShownTag])]
   | -- | The addresses that hold coins, grouped by network, each with the
     -- balance of its coins. Each group comes with the total of its
     -- network, which the listing gives before the addresses. The total
     -- counts every coin the listing covers on the network, whatever part
     -- of them a page shows. Each address comes with its tags.
-    ResponseBalances ![(Group (DBAddress, CoinBalance, [ShownTag]), CoinBalance)]
+    ResponseBalances ![(Group (AddressView, CoinBalance, [ShownTag]), CoinBalance)]
   | -- | The address of an account at a path of one of its chains, derived
     -- from the key of the account, which the wallet does not hold: what
     -- show answers for such a path. The address is cut, its middle hidden

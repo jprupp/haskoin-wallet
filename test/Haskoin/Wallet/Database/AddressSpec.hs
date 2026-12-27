@@ -29,7 +29,7 @@ import Database.Persist.Sql (toSqlKey)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), defaultIdentityTests, testIdentity)
-import Haskoin.Wallet.Arbitrary (arbitraryAddressBalance, arbitraryDBAddress)
+import Haskoin.Wallet.Arbitrary (arbitraryAddressBalance, arbitraryAddressView)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
@@ -55,7 +55,7 @@ spec = do
   derivingSpec
   jsonSpec
   -- An address and its balance read back as they were written
-  testIdentity defaultIdentityTests {jsonTests = [JsonBox (arbitraryDBAddress btc), JsonBox arbitraryAddressBalance]}
+  testIdentity defaultIdentityTests {jsonTests = [JsonBox (arbitraryAddressView btc), JsonBox arbitraryAddressBalance]}
 
 -- | The account of these tests
 account :: ExceptT String (DB IO) DBAccountId
@@ -94,6 +94,10 @@ balanceOf a =
 -- left in two coins
 fixtureRow :: DBAddress
 fixtureRow = DBAddress (toSqlKey 1) False 3 "1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1" "Savings" 5000 300 2 3 9000 fixtureTime
+
+-- | The same address as an answer gives it
+fixtureView :: AddressView
+fixtureView = AddressView False 3 "1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1" "Savings" (AddressBalance 5000 300 2 3 9000) fixtureTime
 
 receivingGap, changeGap :: String
 -- No receiving address is used: the twenty after the last used one are
@@ -879,7 +883,6 @@ jsonSpec =
       let json :: String
           json =
             [r|{
-              "account": 1,
               "index": 3,
               "derivation": "/0/3",
               "address": "1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1",
@@ -888,8 +891,8 @@ jsonSpec =
               "internal": false,
               "created": "2023-11-01T00:00:00Z"
             }|]
-      eitherDecode (cs json) `shouldBe` Right (toJSON fixtureRow)
-      eitherDecode (cs json) `shouldBe` Right fixtureRow
+      eitherDecode (cs json) `shouldBe` Right (toJSON (addressView fixtureRow))
+      eitherDecode (cs json) `shouldBe` Right fixtureView
 
     -- 1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1 is P2PKH: an address of a bip44
     -- account
@@ -898,7 +901,6 @@ jsonSpec =
       let json :: String
           json =
             [r|{
-              "account": 1,
               "index": 3,
               "type": "bip44",
               "derivation": "/0/3",
@@ -910,8 +912,8 @@ jsonSpec =
               "internal": false,
               "created": "2023-11-01T00:00:00Z"
             }|]
-      eitherDecode (cs json) `shouldBe` Right (addressWithFunds (AnyNetwork btc) fixtureRow (Holds (CoinTotals 5300 4800)) [])
-      (parseEither parseAddressWithFunds =<< eitherDecode (cs json)) `shouldBe` Right (fixtureRow, Holds (CoinTotals 5300 4800), [])
+      eitherDecode (cs json) `shouldBe` Right (addressWithFunds (AnyNetwork btc) fixtureView (Holds (CoinTotals 5300 4800)) [])
+      (parseEither parseAddressWithFunds =<< eitherDecode (cs json)) `shouldBe` Right (fixtureView, Holds (CoinTotals 5300 4800), [])
 
     -- 1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg is /0/1 of the bip44 account.
     -- Its balances are those of its row, all zero, with the totals of
@@ -921,7 +923,6 @@ jsonSpec =
       let json :: String
           json =
             [r|{
-              "account": 1,
               "index": 1,
               "type": "bip44",
               "derivation": "/0/1",
@@ -942,7 +943,6 @@ jsonSpec =
       let json :: String
           json =
             [r|{
-              "account": 1,
               "index": 3,
               "type": "bip44",
               "derivation": "/0/3",
@@ -953,5 +953,5 @@ jsonSpec =
               "internal": false,
               "created": "2023-11-01T00:00:00Z"
             }|]
-      eitherDecode (cs json) `shouldBe` Right (addressWithCoinBalance (AnyNetwork btc) fixtureRow (CoinBalance 5300 5000 0 0 0 0) [])
-      (parseEither parseAddressWithCoinBalance =<< eitherDecode (cs json)) `shouldBe` Right (fixtureRow, CoinBalance 5300 5000 0 0 0 0, [])
+      eitherDecode (cs json) `shouldBe` Right (addressWithCoinBalance (AnyNetwork btc) fixtureView (CoinBalance 5300 5000 0 0 0 0) [])
+      (parseEither parseAddressWithCoinBalance =<< eitherDecode (cs json)) `shouldBe` Right (fixtureView, CoinBalance 5300 5000 0 0 0 0, [])

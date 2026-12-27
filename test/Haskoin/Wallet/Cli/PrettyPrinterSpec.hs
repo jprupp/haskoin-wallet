@@ -35,9 +35,8 @@ import Haskoin.Wallet.Cli.Style (Style, errorDoc, renderPlain)
 import Haskoin.Wallet.Config (NetworkHost (..), Server (..))
 import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Contacts (Contact (..), Holder (..))
-import Haskoin.Wallet.Database (DBAddress (..))
 import Haskoin.Wallet.Database.Account (CoinTotals (..), NetworkView (..), PortfolioView (..))
-import Haskoin.Wallet.Database.Address (AddressFunds (..), CoinBalance (..))
+import Haskoin.Wallet.Database.Address (AddressBalance (..), AddressFunds (..), AddressView (..), CoinBalance (..))
 import Haskoin.Wallet.Database.Backup (BackupsShown (..), CopiesShown (..))
 import Haskoin.Wallet.Database.Coin (CoinLock (..), HeldBack (..), JsonCoin (..), LeftCoin (..), LeftReason (..))
 import Haskoin.Wallet.Database.File (DatabaseShown (..))
@@ -169,8 +168,8 @@ wholePortfolioView =
 -- | The second receiving address of the bip84 account of portfolio 0 on
 -- btc, which nothing has paid: bc1qqdensnp26rdechmq669tjk4s2wsyjr04nw3mc2,
 -- /0/1 of m/84'/0'/0'
-segwitAddressRow :: DBAddress
-segwitAddressRow = unusedAddressRow {dBAddressAddress = segwitExternalAddrsText !! 1}
+segwitAddressRow :: AddressView
+segwitAddressRow = unusedAddressRow {addressViewAddress = segwitExternalAddrsText !! 1}
 
 -- | The lines hw prints for an answer, as it prints them on stdout when
 -- stdout is a file: plain, without colours, 80 columns wide
@@ -1347,13 +1346,13 @@ addressSpec =
     -- Two coins hold 80000, and one of 30000 is locked:
     -- 80000 - 50000 = 30000
     it "counts as unspendable the part of the total that the address cannot spend now" $
-      drop 1 (renderedLines (compactAddressDoc (AnyNetwork btc) UnitBitcoin 9 paidAddressRow {dBAddressBalanceConfirmed = 80000, dBAddressBalanceCoins = 2, dBAddressBalanceTxs = 2, dBAddressBalanceReceived = 80000} (Holds (CoinTotals 80000 50000)) []))
+      drop 1 (renderedLines (compactAddressDoc (AnyNetwork btc) UnitBitcoin 9 paidAddressRow {addressViewBalance = AddressBalance 80000 0 2 2 80000} (Holds (CoinTotals 80000 50000)) []))
         `shouldBe` ["  total 0.00080000 btc, unspendable 0.00030000 btc, received 0.00080000 btc, 2 transactions"]
 
     -- The address was paid 50000 once, and a payment spent that coin: two
     -- transactions, of which one paid it
     it "gives an address that a payment emptied a total of zero, and counts its transactions apart from what it received, since some of them spent from it" $
-      drop 1 (renderedLines (compactAddressDoc (AnyNetwork btc) UnitBitcoin 9 paidAddressRow {dBAddressBalanceConfirmed = 0, dBAddressBalanceCoins = 0, dBAddressBalanceTxs = 2} (Holds (CoinTotals 0 0)) []))
+      drop 1 (renderedLines (compactAddressDoc (AnyNetwork btc) UnitBitcoin 9 paidAddressRow {addressViewBalance = AddressBalance 0 0 0 2 50000} (Holds (CoinTotals 0 0)) []))
         `shouldBe` ["  total 0.00000000 btc, received 0.00050000 btc, 2 transactions"]
 
     it "says an address no transaction has paid is unused" $
@@ -1417,7 +1416,7 @@ addressSpec =
     -- of change went to /1/0, which the tag followed. The lines come
     -- after the fields of the address, of which the account is the last.
     it "lists the change addresses that took the tags of tag with the address, after an empty line" $ do
-      let changeRow = paidAddressRow {dBAddressInternal = True, dBAddressAddress = internalAddrsText !! 0, dBAddressLabel = "", dBAddressBalanceReceived = 27740}
+      let changeRow = paidAddressRow {addressViewInternal = True, addressViewAddress = internalAddrsText !! 0, addressViewLabel = "", addressViewBalance = AddressBalance 50000 0 1 1 27740}
       shown <- addressAnswerDoc WithoutWallets WithoutCode (DefaultUnit UnitBitcoin) (Just mainPortfolioRef) mainAccountRef paidAddressRow (Holds (CoinTotals 0 0)) [plainTag kycTag] Nothing (Just (ChangeFollowed AddTags [(changeRow, Holds (CoinTotals 27740 27740), [plainTag kycTag])] []))
       dropWhile (/= "") (renderedLines shown)
         `shouldBe` [ "",
@@ -1430,8 +1429,8 @@ addressSpec =
     -- it, of the short id 00000000, also spends a coin at /0/1, which has
     -- no tag kyc
     it "lists apart the change addresses where the tags stopped, each with the payment and the address that stopped them" $ do
-      let changeRow = paidAddressRow {dBAddressInternal = True, dBAddressAddress = internalAddrsText !! 0, dBAddressLabel = "", dBAddressBalanceReceived = 27740}
-          sourceRow = paidAddressRow {dBAddressIndex = 1, dBAddressAddress = "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", dBAddressLabel = ""}
+      let changeRow = paidAddressRow {addressViewInternal = True, addressViewAddress = internalAddrsText !! 0, addressViewLabel = "", addressViewBalance = AddressBalance 50000 0 1 1 27740}
+          sourceRow = paidAddressRow {addressViewIndex = 1, addressViewAddress = "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", addressViewLabel = ""}
           stop = ChangeStop (changeRow, Holds (CoinTotals 27740 27740), []) [plainTag kycTag] (fakeTxHash 7) (Just (sourceRow, Holds (CoinTotals 0 0), []))
       shown <- addressAnswerDoc WithoutWallets WithoutCode (DefaultUnit UnitBitcoin) (Just mainPortfolioRef) mainAccountRef paidAddressRow (Holds (CoinTotals 0 0)) [plainTag kycTag] Nothing (Just (ChangeFollowed AddTags [] [stop]))
       dropWhile (/= "") (renderedLines shown)
@@ -1447,14 +1446,14 @@ addressSpec =
     -- The coin from outside the group is not of the portfolio: it has no
     -- address to tag
     it "says of a stop whose other coin is not of the portfolio that the coin has no tag" $ do
-      let changeRow = paidAddressRow {dBAddressInternal = True, dBAddressAddress = internalAddrsText !! 0, dBAddressLabel = "", dBAddressBalanceReceived = 27740}
+      let changeRow = paidAddressRow {addressViewInternal = True, addressViewAddress = internalAddrsText !! 0, addressViewLabel = "", addressViewBalance = AddressBalance 50000 0 1 1 27740}
           stop = ChangeStop (changeRow, Holds (CoinTotals 27740 27740), []) [plainTag coldTag, plainTag kycTag] (fakeTxHash 7) Nothing
       shown <- addressAnswerDoc WithoutWallets WithoutCode (DefaultUnit UnitBitcoin) (Just mainPortfolioRef) mainAccountRef paidAddressRow (Holds (CoinTotals 0 0)) [plainTag kycTag] Nothing (Just (ChangeFollowed AddTags [] [stop]))
       last (renderedLines shown) `shouldBe` "  The payment 00000000 also spends a coin that is not of the portfolio, and has no tag"
 
     -- The same address after untag: the change address has no tag left
     it "says the change addresses lost the tags of untag with the address" $ do
-      let changeRow = paidAddressRow {dBAddressInternal = True, dBAddressAddress = internalAddrsText !! 0, dBAddressLabel = "", dBAddressBalanceReceived = 27740}
+      let changeRow = paidAddressRow {addressViewInternal = True, addressViewAddress = internalAddrsText !! 0, addressViewLabel = "", addressViewBalance = AddressBalance 50000 0 1 1 27740}
       shown <- addressAnswerDoc WithoutWallets WithoutCode (DefaultUnit UnitBitcoin) (Just mainPortfolioRef) mainAccountRef paidAddressRow (Holds (CoinTotals 0 0)) [] Nothing (Just (ChangeFollowed RemoveTags [(changeRow, Holds (CoinTotals 27740 27740), [])] []))
       dropWhile (/= "") (renderedLines shown)
         `shouldBe` [ "",
@@ -1527,7 +1526,7 @@ balanceSpec = do
     -- balances lists both kinds of addresses, where a change address takes
     -- no label. addresses lists one kind at a time, and says nothing.
     it "says a change address is one, where its label would be, which addresses does not" $ do
-      let changeRow = paidAddressRow {dBAddressInternal = True, dBAddressAddress = internalAddrsText !! 0, dBAddressLabel = ""}
+      let changeRow = paidAddressRow {addressViewInternal = True, addressViewAddress = internalAddrsText !! 0, addressViewLabel = ""}
       (renderedLines (coinBalanceDoc (AnyNetwork btc) UnitBitcoin 9 changeRow (CoinBalance 80000 50000 30000 0 0 0) []) !! 0)
         `shouldBe` "bip44/1/0  17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn  change address"
       (renderedLines (compactAddressDoc (AnyNetwork btc) UnitBitcoin 9 changeRow (Holds (CoinTotals 50000 50000)) []) !! 0)
@@ -1537,7 +1536,7 @@ balanceSpec = do
   -- transaction spends, 6000 the user locked, and the rest is unconfirmed:
   -- 80000 - 50000 - 20000 - 6000 = 4000
   describe "An address as balances --verbose shows it" $ do
-    let fourCoins = paidAddressRow {dBAddressBalanceCoins = 4}
+    let fourCoins = paidAddressRow {addressViewBalance = AddressBalance 50000 0 4 1 50000}
 
     it "gives its first line, then its total, its coins, its spendable amount, and its unspendable amount in four parts" $
       renderedLines (verboseBalanceDoc (AnyNetwork btc) UnitBitcoin 9 fourCoins (CoinBalance 80000 50000 20000 6000 0 0) [])
@@ -2877,7 +2876,7 @@ addressTableSpec :: Spec
 addressTableSpec = do
   describe "The table of addresses --tabular" $ do
     let receiving = addressTableColumns UnitBitcoin (AnyNetwork btc) [Bip44] 9 12 False
-        changeAddressRow = paidAddressRow {dBAddressInternal = True, dBAddressAddress = "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", dBAddressLabel = ""}
+        changeAddressRow = paidAddressRow {addressViewInternal = True, addressViewAddress = "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", addressViewLabel = ""}
 
     -- Under a heading, the line has a dash for each character and the
     -- space on each side: 9 + 1 = 10 under Path, 34 + 2 = 36 under
@@ -2900,7 +2899,7 @@ addressTableSpec = do
         `shouldBe` ["bip44/0/0 │ 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj │     0.00050000 btc │     0.00000000 btc │     0.00050000 btc │     1 │              │ \"Invoice 42\""]
 
     it "gives a long label whole, in the last column" $
-      renderedLines (addressRowDoc UnitBitcoin (AnyNetwork btc) receiving paidAddressRow {dBAddressLabel = "Deposit for the flat in Lyon, paid by bank and card, the rest in cash next month"} (Holds (CoinTotals 50000 50000)) [])
+      renderedLines (addressRowDoc UnitBitcoin (AnyNetwork btc) receiving paidAddressRow {addressViewLabel = "Deposit for the flat in Lyon, paid by bank and card, the rest in cash next month"} (Holds (CoinTotals 50000 50000)) [])
         `shouldBe` ["bip44/0/0 │ 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj │     0.00050000 btc │     0.00050000 btc │     0.00050000 btc │     1 │              │ \"Deposit for the flat in Lyon, paid by bank and card, the rest in cash next month\""]
 
     it "leaves the amounts of an address no transaction paid empty, and ends its row without a label" $
@@ -2915,7 +2914,7 @@ addressTableSpec = do
 
     -- 1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1 has 33 characters
     it "pads a base58 address shorter than the longest, so that the columns after it line up" $ do
-      let shorter = unusedAddressRow {dBAddressIndex = 3, dBAddressAddress = "1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1"}
+      let shorter = unusedAddressRow {addressViewIndex = 3, addressViewAddress = "1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1"}
       renderedLines (addressRowDoc UnitBitcoin (AnyNetwork btc) receiving shorter (Holds (CoinTotals 0 0)) [])
         `shouldBe` ["bip44/0/3 │ 1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1  │                    │                    │                    │     0 │              │"]
 
@@ -2977,7 +2976,7 @@ addressTableSpec = do
     -- one tag and an address with none: their labels start in one column.
     it "gives its column of tags the width of the widest tags of the database, so that the labels line up" $ do
       let tagged = (paidAddressRow, Holds (CoinTotals 50000 50000), [plainTag kycTag])
-          bare = (paidAddressRow {dBAddressIndex = 1, dBAddressAddress = "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", dBAddressLabel = "Savings"}, Holds (CoinTotals 50000 50000), [])
+          bare = (paidAddressRow {addressViewIndex = 1, addressViewAddress = "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", addressViewLabel = "Savings"}, Holds (CoinTotals 50000 50000), [])
       doc <- chunkDoc (DefaultUnit UnitBitcoin) Table WithoutWallets (TagWidths 15 0 0) (ChunkAt True True False) (ResponseAddresses [mainGroup [tagged, bare]])
       renderedLines doc
         `shouldBe` [ "portfolio0  btc  bip44",
@@ -3103,7 +3102,7 @@ balanceTableSpec :: Spec
 balanceTableSpec =
   describe "The table of balances --tabular" $ do
     let headed = balanceTableColumns UnitBitcoin (AnyNetwork btc) [Bip44] 9 12
-        changeAddressRow = paidAddressRow {dBAddressInternal = True, dBAddressAddress = "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", dBAddressLabel = ""}
+        changeAddressRow = paidAddressRow {addressViewInternal = True, addressViewAddress = "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", addressViewLabel = ""}
 
     -- 9 + 1 = 10 under Path, 34 + 2 = 36 under Address, 18 + 2 = 20 under
     -- each of Total, Spendable and Unspendable, 12 + 2 = 14 under Tags,
@@ -3121,7 +3120,7 @@ balanceTableSpec =
         `shouldBe` ["bip44/0/0 │ 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj │     0.00080000 btc │     0.00050000 btc │     0.00030000 btc │              │ \"Invoice 42\""]
 
     it "gives a long label whole, in the last column" $
-      renderedLines (balanceRowDoc UnitBitcoin (AnyNetwork btc) headed paidAddressRow {dBAddressLabel = "Deposit for the flat in Lyon, paid by bank and card, the rest in cash next month"} (CoinBalance 80000 50000 30000 0 0 0) [])
+      renderedLines (balanceRowDoc UnitBitcoin (AnyNetwork btc) headed paidAddressRow {addressViewLabel = "Deposit for the flat in Lyon, paid by bank and card, the rest in cash next month"} (CoinBalance 80000 50000 30000 0 0 0) [])
         `shouldBe` ["bip44/0/0 │ 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj │     0.00080000 btc │     0.00050000 btc │     0.00030000 btc │              │ \"Deposit for the flat in Lyon, paid by bank and card, the rest in cash next month\""]
 
     it "says a change address is one, in place of a label" $
@@ -5213,10 +5212,10 @@ screenFixtures =
     ("verbose tx transfer", verboseTxDoc paths UnitBitcoin [] Nothing (Just seenTimeInCet) Nothing transfer),
     ("wallet compact", walletDoc Compact unitB (NonEmpty.fromList [(seenTimeInCet, mainPortfolioView {viewNetworks = [btcView, cashView, notSyncedOn (AnyNetwork bchTest4)]})])),
     ("wallet verbose", walletDoc Verbose unitB (NonEmpty.fromList [(seenTimeInCet, mainPortfolioView {viewNetworks = [btcView {networkViewAccounts = [legacyKeys, segwitKeys]}]})])),
-    ("address compact", compactAddressDoc (AnyNetwork btc) UnitBitcoin 9 segwitAddressRow {dBAddressLabel = "Wages 2027", dBAddressBalanceTxs = 2, dBAddressBalanceReceived = 80000} (Holds (CoinTotals 80000 50000)) [plainTag kycTag]),
+    ("address compact", compactAddressDoc (AnyNetwork btc) UnitBitcoin 9 segwitAddressRow {addressViewLabel = "Wages 2027", addressViewBalance = AddressBalance 0 0 0 2 80000} (Holds (CoinTotals 80000 50000)) [plainTag kycTag]),
     ("address verbose", verboseAddressDoc ownPathsAlone (AnyNetwork btc) UnitBitcoin 9 seenTimeInCet segwitAddressRow (Holds (CoinTotals 80000 50000)) []),
     ("balance title", balanceTitle WithoutWallets UnitBitcoin mainPlace (CoinBalance 130000 100000 30000 0 0 0)),
-    ("balance", coinBalanceDoc (AnyNetwork btc) UnitBitcoin 9 segwitAddressRow {dBAddressLabel = "Wages 2027"} (CoinBalance 80000 50000 30000 0 0 0) []),
+    ("balance", coinBalanceDoc (AnyNetwork btc) UnitBitcoin 9 segwitAddressRow {addressViewLabel = "Wages 2027"} (CoinBalance 80000 50000 30000 0 0 0) []),
     ("coin compact", compactCoinDoc ownPathsAlone UnitBitcoin (Just seenTimeInCet) atChange {jsonCoinAddressLabel = "Wages"}),
     ("coin verbose", verboseCoinDoc ownPathsAlone UnitBitcoin (Just seenTimeInCet) atChange),
     ("mnemonic", mnemonicDoc NumberedColumns "/dev/random" (Text.words (mnemonicWords testMnemonic))),

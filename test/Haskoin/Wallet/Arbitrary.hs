@@ -156,19 +156,15 @@ arbitraryChainPath = chainPath <$> arbitrary <*> choose (0, 0x7fffffff)
 arbitraryAddressText :: forall n. (HwNetwork n) => Network n -> Gen Text
 arbitraryAddressText _ = addrToText <$> arbitraryAddress @n
 
-arbitraryDBAddress :: (HwNetwork n) => Network n -> Gen DBAddress
-arbitraryDBAddress net =
-  DBAddress
-    <$> (toSqlKey <$> arbitraryPositive)
-    <*> arbitrary
+-- | An address of the network, as an answer gives it
+arbitraryAddressView :: (HwNetwork n) => Network n -> Gen AddressView
+arbitraryAddressView net =
+  AddressView
+    <$> arbitrary
     <*> arbitraryPositive
     <*> arbitraryAddressText net
     <*> arbitraryText
-    <*> arbitraryPositive
-    <*> arbitraryPositive
-    <*> arbitraryPositive
-    <*> arbitraryPositive
-    <*> arbitraryPositive
+    <*> arbitraryAddressBalance
     <*> arbitraryUTCTime
 
 -- | The balance of the coins at an address: what can be spent now, what
@@ -237,7 +233,7 @@ arbitraryChangeFollowed net = do
   stops <- if retag == AddTags then resize 2 (listOf stop) else return []
   return (ChangeFollowed retag rows stops)
   where
-    shown = (,,) <$> arbitraryDBAddress net <*> arbitraryAddressFunds <*> arbitraryShownTags
+    shown = (,,) <$> arbitraryAddressView net <*> arbitraryAddressFunds <*> arbitraryShownTags
     stop = ChangeStop <$> shown <*> arbitraryShownTags <*> arbitraryTxHash <*> arbitraryMaybe shown
 
 -- | What hw knows of the funds of an address: the totals of its coins,
@@ -517,11 +513,11 @@ arbitraryResponse net =
       ResponsePortfolios <$> resize 5 (listOf arbitraryPortfolioView),
       -- The JSON of an answer about one thing leaves out the active
       -- portfolio, and reads back as naming none
-      ResponseAddress <$> arbitraryAccountRef net <*> arbitraryDBAddress net <*> arbitraryAddressFunds <*> arbitraryShownTags <*> arbitraryMaybe (arbitraryContact net) <*> arbitraryMaybe (arbitraryChangeFollowed net) <*> pure Nothing,
+      ResponseAddress <$> arbitraryAccountRef net <*> arbitraryAddressView net <*> arbitraryAddressFunds <*> arbitraryShownTags <*> arbitraryMaybe (arbitraryContact net) <*> arbitraryMaybe (arbitraryChangeFollowed net) <*> pure Nothing,
       ResponseAddresses
-        <$> resize 3 (listOf $ arbitraryGroup net ((,,) <$> arbitraryDBAddress net <*> arbitraryAddressFunds <*> arbitraryShownTags)),
+        <$> resize 3 (listOf $ arbitraryGroup net ((,,) <$> arbitraryAddressView net <*> arbitraryAddressFunds <*> arbitraryShownTags)),
       ResponseBalances
-        <$> resize 3 (listOf $ (,) <$> arbitraryGroup net ((,,) <$> arbitraryDBAddress net <*> arbitraryCoinBalance <*> arbitraryShownTags) <*> arbitraryCoinBalance),
+        <$> resize 3 (listOf $ (,) <$> arbitraryGroup net ((,,) <$> arbitraryAddressView net <*> arbitraryCoinBalance <*> arbitraryShownTags) <*> arbitraryCoinBalance),
       ResponseTags <$> resize 5 (listOf arbitraryTagUse),
       ResponseTagRenamed <$> arbitraryTag <*> arbitraryTagUse,
       ResponseTagMerged <$> arbitraryTag <*> arbitraryTagUse,

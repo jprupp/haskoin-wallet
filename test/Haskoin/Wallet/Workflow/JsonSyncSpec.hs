@@ -270,7 +270,6 @@ partialBalancesText =
       ],
       "addresses": [
         {
-          "account": 1,
           "address": "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj",
           "balance": {
             "coins": 1,
@@ -423,7 +422,6 @@ partialAddressesText =
       ],
       "addresses": [
         {
-          "account": 1,
           "address": "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj",
           "balance": {
             "coins": 1,
@@ -459,7 +457,6 @@ partialAddressesText =
       ],
       "addresses": [
         {
-          "account": 3,
           "address": "bitcoincash:qzvzk6v4gdxt705vcmt3nxwwl7j3pfzercknlz3k4u",
           "balance": {
             "coins": 0,

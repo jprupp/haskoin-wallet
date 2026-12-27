@@ -169,9 +169,8 @@ import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Cli.Response (Group (..), GroupOf (..), Response (..))
 import Haskoin.Wallet.Contacts (Contact (..), inFours)
-import Haskoin.Wallet.Database (DBAddress (..))
 import Haskoin.Wallet.Database.Account (AccountKeys (..), CoinTotals (..), NetworkView (..), PortfolioView (..))
-import Haskoin.Wallet.Database.Address (AddressFunds (..), CoinBalance (..), addrPoolPath, coinBalanceNotSpendableYet, isIntPath)
+import Haskoin.Wallet.Database.Address (AddressBalance (..), AddressFunds (..), AddressView (..), CoinBalance (..), addressViewPoolPath, coinBalanceNotSpendableYet, isIntPath)
 import Haskoin.Wallet.Database.Coin (JsonCoin (..), LockWords (..), coinStateText, coinText)
 import Haskoin.Wallet.Database.Portfolio (Place (..), Placed (..), PortfolioRef (..), placedAt, portfolioName, walletName)
 import Haskoin.Wallet.Database.TxInfo
@@ -496,14 +495,14 @@ portfolioColumns zoneAt =
 -- name an address, since each account of the portfolio has one at
 -- \/0\/3. The tags of the address come right after its label
 -- ('tagsCell').
-addressNameColumns :: [Column (Place, DBAddress, [ShownTag])]
+addressNameColumns :: [Column (Place, AddressView, [ShownTag])]
 addressNameColumns =
   through (\(place, _, _) -> place) placeColumns
-    <> [ typeColumn (\(place, addr, _) -> maybe [] (pure . pathKind) (addrPoolPath (placeNetwork place) addr)),
-         Column "Address" (\(_, addr, _) -> TextCell (dBAddressAddress addr)),
-         Column "Path" (\(place, addr, _) -> maybe EmptyCell pathCell (addrPoolPath (placeNetwork place) addr)),
-         chainColumn (\(_, addr, _) -> dBAddressInternal addr),
-         Column "Address label" (\(_, addr, _) -> textCell (dBAddressLabel addr)),
+    <> [ typeColumn (\(place, addr, _) -> maybe [] (pure . pathKind) (addressViewPoolPath (placeNetwork place) addr)),
+         Column "Address" (\(_, addr, _) -> TextCell (addressViewAddress addr)),
+         Column "Path" (\(place, addr, _) -> maybe EmptyCell pathCell (addressViewPoolPath (placeNetwork place) addr)),
+         chainColumn (\(_, addr, _) -> addressViewInternal addr),
+         Column "Address label" (\(_, addr, _) -> textCell (addressViewLabel addr)),
          Column "Address tags" (\(_, _, tags) -> tagsCell tags)
        ]
 
@@ -519,24 +518,24 @@ tagsCell = textCell . shownTagsText
 -- balances end with them. They give its confirmed and unconfirmed
 -- balances, all it ever received, its coins and its transactions. Then
 -- come the columns of when the wallet created the address.
-addressStoreColumns :: ZoneAt -> [Column DBAddress]
+addressStoreColumns :: ZoneAt -> [Column AddressView]
 addressStoreColumns zoneAt = addressCountColumns <> addressCreatedColumns zoneAt
 
 -- | The first of the 'addressStoreColumns': what the store counts at an
 -- address
-addressCountColumns :: [Column DBAddress]
+addressCountColumns :: [Column AddressView]
 addressCountColumns =
-  [ Column "Confirmed (sats)" (satoshiCell . dBAddressBalanceConfirmed),
-    Column "Unconfirmed (sats)" (satoshiCell . dBAddressBalanceUnconfirmed),
-    Column "Received (sats)" (satoshiCell . dBAddressBalanceReceived),
-    Column "Coins" (countCell . dBAddressBalanceCoins),
-    Column "Transactions" (countCell . dBAddressBalanceTxs)
+  [ Column "Confirmed (sats)" (satoshiCell . addrBalanceConfirmed . addressViewBalance),
+    Column "Unconfirmed (sats)" (satoshiCell . addrBalanceUnconfirmed . addressViewBalance),
+    Column "Received (sats)" (satoshiCell . addrBalanceReceived . addressViewBalance),
+    Column "Coins" (countCell . addrBalanceCoins . addressViewBalance),
+    Column "Transactions" (countCell . addrBalanceTxs . addressViewBalance)
   ]
 
 -- | The last of the 'addressStoreColumns': when the wallet created the
 -- address
-addressCreatedColumns :: ZoneAt -> [Column DBAddress]
-addressCreatedColumns zoneAt = timeColumns zoneAt "Created" (Just . dBAddressCreated)
+addressCreatedColumns :: ZoneAt -> [Column AddressView]
+addressCreatedColumns zoneAt = timeColumns zoneAt "Created" (Just . addressViewCreated)
 
 -- | The columns of the addresses, each with what its coins are worth and
 -- what it can spend of them now. They give what the verbose view gives.
@@ -545,7 +544,7 @@ addressCreatedColumns zoneAt = timeColumns zoneAt "Created" (Just . dBAddressCre
 -- count empty, as the views of the screen leave them out (the type
 -- t'AddressFunds'): hw asked no server about it, and a zero in a sheet
 -- reads as a fact.
-addressColumns :: ZoneAt -> [Column (Place, (DBAddress, AddressFunds, [ShownTag]))]
+addressColumns :: ZoneAt -> [Column (Place, (AddressView, AddressFunds, [ShownTag]))]
 addressColumns zoneAt =
   through (\(place, (addr, _, tags)) -> (place, addr, tags)) addressNameColumns
     <> onceSynced
@@ -573,7 +572,7 @@ addressColumns zoneAt =
 -- the store that the sheet of the addresses has too. The two sheets
 -- split the same coins two ways, by what the wallet can spend and by what
 -- is confirmed. This one alone gives the parts of what it cannot spend.
-balanceColumns :: ZoneAt -> [Column (Place, (DBAddress, CoinBalance, [ShownTag]))]
+balanceColumns :: ZoneAt -> [Column (Place, (AddressView, CoinBalance, [ShownTag]))]
 balanceColumns zoneAt =
   through (\(place, (addr, _, tags)) -> (place, addr, tags)) addressNameColumns
     <> through

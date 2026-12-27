@@ -267,7 +267,6 @@ balancesText =
       ],
       "addresses": [
         {
-          "account": 1,
           "address": "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn",
           "balance": {
             "coins": 1,

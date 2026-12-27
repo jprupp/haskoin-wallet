@@ -43,8 +43,7 @@ import Haskoin.Wallet.Cli.PrettyPrinter.Transaction (listedTxDoc, localTxTime, p
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Config.View (View (..))
-import Haskoin.Wallet.Database
-import Haskoin.Wallet.Database.Address (CoinBalance (..), chainPath)
+import Haskoin.Wallet.Database.Address (AddressView (..), CoinBalance (..), chainPath)
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag (TagWidths (..))
@@ -118,9 +117,9 @@ sectionsPrinter choice view naming tagsWide = \case
       let net = placeNetwork (groupPlace g)
           unit = unitOn net choice
           addrs = groupRows g
-          pad = longestPathWidth (groupAccounts g) (nub [dBAddressInternal addr | (addr, _, _) <- addrs])
+          pad = longestPathWidth (groupAccounts g) (nub [addressViewInternal addr | (addr, _, _) <- addrs])
           -- addresses lists the addresses of one chain
-          internal = or [dBAddressInternal addr | (addr, _, _) <- addrs]
+          internal = or [addressViewInternal addr | (addr, _, _) <- addrs]
           headed = addressTableColumns unit net (countsKind <$> groupAccounts g) pad tagsWide.addressTagsWidth internal
           title = [maybe (placeLine naming (groupPlace g)) (accountRefLine naming) (groupAccountRef g)]
       if view == Table

@@ -19,9 +19,18 @@ what a program may rely on. The memory `json-answers` has the decisions.
 - A sent transaction that stays pending: `withChainAwayAfterSending`. The next
   `sync` finds it, and moves it from `pendingtxs` to `txs`.
 
+## What an answer holds
+
+- A view of a row, never the row: `AddressView` (`Database/Address.hs`, made by
+  `addressView` in `Commands/`), as `JsonCoin` for a coin. `ResponseSpec` reads
+  each answer back, so a value that the JSON leaves out cannot be in its type.
+- No row number of the database (`fromSqlKey`): `wallet` and `portfolio` are the
+  indexes of `PortfolioRef`, and an account is an `AccountRef`.
+
 ## When a key changes
 
 - The files of `~/src/audits/coordination/examples/` named in `json.md` there
   are the same bytes as the literals of the specs. Write them again from a run
   of the tests (let `jsonText` write its text to a file for one run), never by
-  hand.
+  hand. A spec runs the same arguments twice in one home: number the files, and
+  find each example by its content.

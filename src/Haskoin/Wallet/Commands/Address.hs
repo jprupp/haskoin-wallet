@@ -81,8 +81,8 @@ addressesListing cfg portfolio target internal kept paging = do
                   addrs <- lift $ keptAddressesAfter (listedOrder paging) accId addrType kept afterM countM
                   totals <- coinTotalsAtAddresses net accId (dBAddressAddress <$> addrs)
                   tagsOf <- lift $ tagsOfAddressRows addrs
-                  return [(addr, fundsAt state.sectionEverSynced totals addr, tagsOf addr) | addr <- addrs],
-                listingCursor = \(addr, _, _) -> Right (dBAddressIndex addr),
+                  return [(addressView addr, fundsAt state.sectionEverSynced totals addr, tagsOf addr) | addr <- addrs],
+                listingCursor = \(addr, _, _) -> Right (addressViewIndex addr),
                 listingAnswer = grouped state ResponseAddresses (groupOf portfolio (AnyNetwork net) [(accId, acc)] state),
                 listingWhole = False,
                 listingShownEmpty = False
@@ -136,7 +136,7 @@ balancesListing cfg portfolio target kept paging = do
             tagsOf <- lift $ tagsOfAddressRows (fst <$> rows)
             return [(addr, balance, tagsOf addr) | (addr, balance) <- rows],
           listingCursor = \(addr, balance, _) -> Right (addr, balance),
-          listingAnswer = grouped state ResponseBalances (\rows -> (groupOf portfolio (AnyNetwork net) onNet state rows, total)),
+          listingAnswer = grouped state ResponseBalances (\rows -> (groupOf portfolio (AnyNetwork net) onNet state [(addressView addr, balance, tags) | (addr, balance, tags) <- rows], total)),
           listingWhole = False,
           listingShownEmpty = state.sectionShownNotSynced
         }

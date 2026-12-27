@@ -37,9 +37,8 @@ import Data.Word (Word64)
 import Database.Persist.Sql (rawExecute)
 import Haskoin
 import Haskoin.Wallet.Cli.Response (ActiveShown (..), Group (..), GroupOf (..), JournalSwitch (..), Response (..))
-import Haskoin.Wallet.Database (DBAddress (..))
 import Haskoin.Wallet.Database.Account (CoinTotals (..), NetworkView (..), PortfolioView (..))
-import Haskoin.Wallet.Database.Address (AddressFunds (..), CoinBalance (..), coinBalanceUnspendable)
+import Haskoin.Wallet.Database.Address (AddressFunds (..), AddressView (..), CoinBalance (..), coinBalanceUnspendable)
 import Haskoin.Wallet.Database.Coin (JsonCoin (..))
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), PortfolioRef (..), placedAt)
 import Haskoin.Wallet.Database.TxInfo
@@ -159,8 +158,8 @@ rowsOf other = Left (show other)
 -- the coin, the txid, or the hash of a pending transaction as shown. The
 -- sections of a listing come one after the other.
 keysOf :: Response -> Either String [String]
-keysOf (ResponseAddresses groups) = Right [Text.unpack (dBAddressAddress addr) | g <- groups, (addr, _, _) <- groupRows g]
-keysOf (ResponseBalances groups) = Right [Text.unpack (dBAddressAddress addr) | (g, _) <- groups, (addr, _, _) <- groupRows g]
+keysOf (ResponseAddresses groups) = Right [Text.unpack (addressViewAddress addr) | g <- groups, (addr, _, _) <- groupRows g]
+keysOf (ResponseBalances groups) = Right [Text.unpack (addressViewAddress addr) | (g, _) <- groups, (addr, _, _) <- groupRows g]
 keysOf (ResponseTxs groups) = Right [Text.unpack (txHashToHex (chainTxid status)) | ListedTx info _ <- listedRows groups, OnChain status <- [txInfoStatus info]]
 keysOf (ResponsePendingTxs _ held) = Right [Text.unpack (txHashToHex (pendingShownHash status)) | Pending status <- txInfoStatus . placedInfo <$> held]
 keysOf answered@(ResponseCoins _) = map (\outpoint -> Text.unpack (txHashToHex outpoint.hash) <> ":" <> show outpoint.index) <$> coinRowsOf jsonCoinOutpoint answered
@@ -1106,7 +1105,7 @@ pendingListSpec =
 -- the listing one after the other
 balancesOf :: Response -> Either String [(Text, Word64, Word64, Word64)]
 balancesOf (ResponseBalances groups) =
-  Right [(dBAddressAddress addr, coinBalanceTotal b, coinBalanceSpendable b, coinBalanceUnspendable b) | (g, _) <- groups, (addr, b, _) <- groupRows g]
+  Right [(addressViewAddress addr, coinBalanceTotal b, coinBalanceSpendable b, coinBalanceUnspendable b) | (g, _) <- groups, (addr, b, _) <- groupRows g]
 balancesOf other = Left (show other)
 
 -- | The total balances gives each network of the listing, with what can

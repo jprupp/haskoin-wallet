@@ -14,9 +14,8 @@ import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Cli.Response (AccountCounts (..), Group (..), GroupOf (..), Response (..))
 import Haskoin.Wallet.Contacts (Contact (..))
-import Haskoin.Wallet.Database (DBAddress (..))
 import Haskoin.Wallet.Database.Account (CoinTotals (..), NetworkView (..), PortfolioView (..))
-import Haskoin.Wallet.Database.Address (AddressFunds (..), CoinBalance (..))
+import Haskoin.Wallet.Database.Address (AddressFunds (..), AddressView (..), CoinBalance (..))
 import Haskoin.Wallet.Database.Coin (CoinLock (..), JsonCoin (..))
 import Haskoin.Wallet.Database.Portfolio (Place (..), Placed (..), PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
@@ -212,14 +211,14 @@ addressSheetSpec =
 
     -- 17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn is /1/0 of m/44'/0'/0'
     it "says change in the column Chain of a change address" $ do
-      let changeRow = unusedAddressRow {dBAddressInternal = True, dBAddressIndex = 0, dBAddressAddress = "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn"}
+      let changeRow = unusedAddressRow {addressViewInternal = True, addressViewIndex = 0, addressViewAddress = "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn"}
       (cellsUnder ["Address", "Path", "Chain"] <$> cetSheet (ResponseAddresses [mainGroup [(changeRow, Holds (CoinTotals 0 0), [])]]))
         `shouldBe` Just [[TextCell "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", TextCell "bip44/1/0", TextCell "change"]]
 
     -- bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc is /0/0 of m/84'/0'/0':
     -- both accounts of the portfolio have an address at /0/0
     it "gives a native SegWit address the type bip84, which tells it from the bip44 address at the same path" $ do
-      let segwitRow = unusedAddressRow {dBAddressIndex = 0, dBAddressAddress = "bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc"}
+      let segwitRow = unusedAddressRow {addressViewIndex = 0, addressViewAddress = "bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc"}
           groups = [mainGroup [(paidAddressRow, Holds (CoinTotals 50000 50000), [])], Group mainPlace [AccountCounts Bip84 2 0] True [(segwitRow, Holds (CoinTotals 0 0), [])]]
       (cellsUnder ["Network", "Type", "Address", "Path"] <$> cetSheet (ResponseAddresses groups))
         `shouldBe` Just
@@ -228,7 +227,7 @@ addressSheetSpec =
           ]
 
     it "gives the addresses of each network after those of the network before, each with its network" $ do
-      let bchRow = unusedAddressRow {dBAddressIndex = 0, dBAddressAddress = "bitcoincash:qzvzk6v4gdxt705vcmt3nxwwl7j3pfzercknlz3k4u"}
+      let bchRow = unusedAddressRow {addressViewIndex = 0, addressViewAddress = "bitcoincash:qzvzk6v4gdxt705vcmt3nxwwl7j3pfzercknlz3k4u"}
           groups = [mainGroup [(paidAddressRow, Holds (CoinTotals 50000 50000), [])], Group (Place mainPortfolioRef (AnyNetwork bch)) [AccountCounts Bip44 1 0] True [(bchRow, Holds (CoinTotals 0 0), [])]]
       (cellsUnder ["Network", "Type", "Address", "Path"] <$> cetSheet (ResponseAddresses groups))
         `shouldBe` Just

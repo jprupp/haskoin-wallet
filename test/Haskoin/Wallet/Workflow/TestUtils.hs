@@ -232,9 +232,8 @@ import Data.Word (Word32, Word64, Word8)
 import Database.Persist.Sql (rawExecute)
 import Haskoin
 import Haskoin.Wallet.Cli.Response (Group (..), GroupOf (..), Prepared (..), Response (..), Swept (..), groupAccountRef)
-import Haskoin.Wallet.Database (DBAddress (..))
 import Haskoin.Wallet.Database.Account (AccountKeys (..), NetworkView (..), PortfolioView (..))
-import Haskoin.Wallet.Database.Address (AddressFunds)
+import Haskoin.Wallet.Database.Address (AddressFunds, AddressView (..))
 import Haskoin.Wallet.Database.Coin (CoinLock (..), JsonCoin (..), LeftCoin (..), LeftReason (..))
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Placed (..), PortfolioRef (..), WalletShown (..), placedAt)
 import Haskoin.Wallet.Database.Tag (TagUse (..))
@@ -1016,22 +1015,22 @@ accountRefOf = \case
 -- | The addresses of an answer, with their labels, the sections of a
 -- listing one after the other
 addressesOf :: Response -> Either String [(Text, Text)]
-addressesOf (ResponseAddress _ addr _ _ _ _ _) = Right [(dBAddressAddress addr, dBAddressLabel addr)]
-addressesOf (ResponseAddresses groups) = Right [(dBAddressAddress addr, dBAddressLabel addr) | g <- groups, (addr, _, _) <- groupRows g]
+addressesOf (ResponseAddress _ addr _ _ _ _ _) = Right [(addressViewAddress addr, addressViewLabel addr)]
+addressesOf (ResponseAddresses groups) = Right [(addressViewAddress addr, addressViewLabel addr) | g <- groups, (addr, _, _) <- groupRows g]
 addressesOf other = Left (show other)
 
 -- | The addresses of a listing, each with what hw knows of its funds:
 -- the totals of its coins, what they are worth and what it can spend of
 -- them now, or that its pool was never synced
 addressFundsOf :: Response -> Either String [(Text, AddressFunds)]
-addressFundsOf (ResponseAddresses groups) = Right [(dBAddressAddress addr, funds) | g <- groups, (addr, funds, _) <- groupRows g]
+addressFundsOf (ResponseAddresses groups) = Right [(addressViewAddress addr, funds) | g <- groups, (addr, funds, _) <- groupRows g]
 addressFundsOf other = Left (show other)
 
 -- | The addresses of a listing section by section: each section by its
 -- account, with its addresses and their labels
 addressGroupsOf :: Response -> Either String [(AccountRef, [(Text, Text)])]
 addressGroupsOf (ResponseAddresses groups) =
-  traverse (\g -> maybe (Left "A group of addresses of no one account") (\ref -> Right (ref, [(dBAddressAddress addr, dBAddressLabel addr) | (addr, _, _) <- groupRows g])) (groupAccountRef g)) groups
+  traverse (\g -> maybe (Left "A group of addresses of no one account") (\ref -> Right (ref, [(addressViewAddress addr, addressViewLabel addr) | (addr, _, _) <- groupRows g])) (groupAccountRef g)) groups
 addressGroupsOf other = Left (show other)
 
 -- | The address that show derives at a path the wallet does not hold, cut,

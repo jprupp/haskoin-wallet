@@ -104,13 +104,13 @@ retaggedAnswer :: Retag -> Maybe ChainRetagged -> DBAccountId -> DBAddress -> Ex
 retaggedAnswer retag followedM accId addr = do
   acc <- getAccountById accId
   ref <- accountRefOf acc
-  (_, funds, tags) <- addressShown addr
+  (shown, funds, tags) <- addressShown addr
   -- The address book keeps a contact by the text the wallet keeps its
   -- own address by, on the same network
   contactM <- lift $ contactAt (accountNetwork acc) (dBAddressAddress addr)
   changeM <- forM followedM $ \followed ->
     ChangeFollowed retag <$> mapM addressShown followed.chainChanged <*> mapM stopShown followed.chainStops
-  ResponseAddress ref addr funds tags contactM changeM <$> activePortfolioRef
+  ResponseAddress ref shown funds tags contactM changeM <$> activePortfolioRef
   where
     stopShown :: ChainStop -> ExceptT String (DB IO) ChangeStop
     stopShown stop =
@@ -123,14 +123,14 @@ retaggedAnswer retag followedM accId addr = do
 -- | An address as an answer shows it: with what hw knows of its funds,
 -- the totals of its coins, what they are worth and what it can spend
 -- now, or that its pool was never synced ('fundsAt'), and its tags
-addressShown :: DBAddress -> ExceptT String (DB IO) (DBAddress, AddressFunds, [ShownTag])
+addressShown :: DBAddress -> ExceptT String (DB IO) (AddressView, AddressFunds, [ShownTag])
 addressShown addr = do
   acc <- getAccountById (dBAddressAccount addr)
   On net pool <- return (accountPool acc)
   everSynced <- lift $ poolEverSynced pool
   totals <- coinTotalsAtAddresses net (dBAddressAccount addr) [dBAddressAddress addr]
   tags <- lift $ addressTags addr
-  return (addr, fundsAt everSynced totals addr, tags)
+  return (addressView addr, fundsAt everSynced totals addr, tags)
 
 -- | The answer showing a transaction of a portfolio on a network. The
 -- portfolio may be another one than the active one, when the command

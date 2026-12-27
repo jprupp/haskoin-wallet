@@ -21,8 +21,7 @@ import qualified Data.Text as Text
 import Data.Word (Word64)
 import Haskoin
 import Haskoin.Wallet.Cli.Response (ChangeFollowed (..), ChangeStop (..), Group (..), GroupOf (..), Response (..))
-import Haskoin.Wallet.Database (DBAddress (..))
-import Haskoin.Wallet.Database.Address (CoinBalance (..))
+import Haskoin.Wallet.Database.Address (AddressView (..), CoinBalance (..))
 import Haskoin.Wallet.Database.Coin (CoinLock (..), JsonCoin (..), LeftReason (..))
 import Haskoin.Wallet.Database.PendingTx (Retag (..))
 import Haskoin.Wallet.Database.Tag (TagUse (..))
@@ -61,8 +60,8 @@ spec = do
 
 -- | The addresses of an answer, each with its tags
 addressTagsOf :: Response -> Either String [(Text, [Text])]
-addressTagsOf (ResponseAddress _ addr _ tags _ _ _) = Right [(dBAddressAddress addr, namesOf tags)]
-addressTagsOf (ResponseAddresses groups) = Right [(dBAddressAddress addr, namesOf tags) | g <- groups, (addr, _, tags) <- groupRows g]
+addressTagsOf (ResponseAddress _ addr _ tags _ _ _) = Right [(addressViewAddress addr, namesOf tags)]
+addressTagsOf (ResponseAddresses groups) = Right [(addressViewAddress addr, namesOf tags) | g <- groups, (addr, _, tags) <- groupRows g]
 addressTagsOf other = Left (show other)
 
 -- | The change addresses an answer of tag says took tags with its
@@ -81,7 +80,7 @@ changeUntaggedOf = changeFollowedOf RemoveTags
 changeStopsOf :: Response -> Either String [(Text, [Text], String, Maybe Text)]
 changeStopsOf (ResponseAddress _ _ _ _ _ followedM _) =
   Right
-    [ (dBAddressAddress addr, namesOf stop.changeStopTags, Text.unpack (txHashToHex stop.changeStopPayment), (\(source, _, _) -> dBAddressAddress source) <$> stop.changeStopSource)
+    [ (addressViewAddress addr, namesOf stop.changeStopTags, Text.unpack (txHashToHex stop.changeStopPayment), (\(source, _, _) -> addressViewAddress source) <$> stop.changeStopSource)
     | Just followed <- [followedM],
       stop@ChangeStop {changeStopAt = (addr, _, _)} <- followed.followedStops
     ]
@@ -89,7 +88,7 @@ changeStopsOf other = Left (show other)
 
 changeFollowedOf :: Retag -> Response -> Either String [(Text, [Text])]
 changeFollowedOf retag (ResponseAddress _ _ _ _ _ followedM _) =
-  Right [(dBAddressAddress addr, namesOf tags) | Just (ChangeFollowed did rows _) <- [followedM], did == retag, (addr, _, tags) <- rows]
+  Right [(addressViewAddress addr, namesOf tags) | Just (ChangeFollowed did rows _) <- [followedM], did == retag, (addr, _, tags) <- rows]
 changeFollowedOf _ other = Left (show other)
 
 -- | The addresses balances lists, each with the value of its coins, then
@@ -97,7 +96,7 @@ changeFollowedOf _ other = Left (show other)
 balancesOf :: Response -> Either String ([(Text, Word64)], [Word64])
 balancesOf (ResponseBalances groups) =
   Right
-    ( [(dBAddressAddress addr, coinBalanceTotal balance) | (g, _) <- groups, (addr, balance, _) <- groupRows g],
+    ( [(addressViewAddress addr, coinBalanceTotal balance) | (g, _) <- groups, (addr, balance, _) <- groupRows g],
       [coinBalanceTotal total | (_, total) <- groups]
     )
 balancesOf other = Left (show other)

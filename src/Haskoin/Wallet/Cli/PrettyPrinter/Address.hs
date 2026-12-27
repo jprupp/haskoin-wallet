@@ -43,9 +43,8 @@ import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Contacts (Contact)
-import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
-import Haskoin.Wallet.Database.Address (AddressFunds (..), CoinBalance (..), addrPath, addrPoolPath, coinBalanceNotSpendableYet, coinBalanceUnspendable, pathText)
+import Haskoin.Wallet.Database.Address (AddressBalance (..), AddressFunds (..), AddressView (..), CoinBalance (..), addressViewPath, addressViewPoolPath, coinBalanceNotSpendableYet, coinBalanceUnspendable, pathText)
 import Haskoin.Wallet.Database.PendingTx (Retag (..), intercalateAnd)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), poolPathText)
@@ -62,9 +61,9 @@ import System.IO
 -- for, the time it was created in the time zone of the computer. Its path
 -- is padded to the given width, that of the longest path of its section
 -- (@longestPathWidth@ of "Haskoin.Wallet.Cli.PrettyPrinter.Listing").
-listedAddressDoc :: View -> AnyNetwork -> AmountUnit -> Natural -> DBAddress -> AddressFunds -> [ShownTag] -> IO (Doc Style)
+listedAddressDoc :: View -> AnyNetwork -> AmountUnit -> Natural -> AddressView -> AddressFunds -> [ShownTag] -> IO (Doc Style)
 listedAddressDoc view net unit pad addr funds tags = do
-  created <- utcToLocalZonedTime (dBAddressCreated addr)
+  created <- utcToLocalZonedTime (addressViewCreated addr)
   return $ case view of
     Compact -> compactAddressDoc net unit pad addr funds tags
     -- A listing is of the active portfolio
@@ -84,12 +83,12 @@ listedAddressDoc view net unit pad addr funds tags = do
 -- brackets ('tagMarks'), in the compact view and in the verbose one
 -- alike: they are few and short, and say which groups the address is in
 -- as the label says what it is for.
-addressLine :: PathNaming -> AnyNetwork -> Bool -> Natural -> DBAddress -> [ShownTag] -> Doc Style
+addressLine :: PathNaming -> AnyNetwork -> Bool -> Natural -> AddressView -> [ShownTag] -> Doc Style
 addressLine paths net mixed pad addr tags =
   cellsLine $
-    [leftCell (fromIntegral pad) path (text path), plainCell (pretty (dBAddressAddress addr))]
-      <> [plainCell (labelWord label) | let label = dBAddressLabel addr, not (Text.null label)]
-      <> [plainCell changeWord | mixed, dBAddressInternal addr]
+    [leftCell (fromIntegral pad) path (text path), plainCell (pretty (addressViewAddress addr))]
+      <> [plainCell (labelWord label) | let label = addressViewLabel addr, not (Text.null label)]
+      <> [plainCell changeWord | mixed, addressViewInternal addr]
       <> [plainCell (flow (tagMarks tags)) | not (null tags)]
   where
     path = cs (rowPathText net addr) <> ownSuffix paths
@@ -101,8 +100,8 @@ addressLine paths net mixed pad addr tags =
 -- costs five columns, and saves the user from reading the address to
 -- tell them apart. The path is alone for an address that does not read on
 -- the network, which hw never stores.
-rowPathText :: AnyNetwork -> DBAddress -> Text
-rowPathText net addr = maybe (pathText (addrPath addr)) poolPathText (addrPoolPath net addr)
+rowPathText :: AnyNetwork -> AddressView -> Text
+rowPathText net addr = maybe (pathText (addressViewPath addr)) poolPathText (addressViewPoolPath net addr)
 
 -- | An address in two lines: its first line, then what it holds, what
 -- it received and how many transactions it has, or that it is unused.
@@ -129,17 +128,17 @@ rowPathText net addr = maybe (pathText (addrPath addr)) poolPathText (addrPoolPa
 -- stands apart, after a comma. It followed the amount received as "in 2
 -- transactions", which said of an address paid once, then emptied, that
 -- two payments had made up its amount.
-compactAddressDoc :: AnyNetwork -> AmountUnit -> Natural -> DBAddress -> AddressFunds -> [ShownTag] -> Doc Style
+compactAddressDoc :: AnyNetwork -> AmountUnit -> Natural -> AddressView -> AddressFunds -> [ShownTag] -> Doc Style
 compactAddressDoc = compactAddressDocOf ownPathsAlone
 
 -- | 'compactAddressDoc', with the path of the address written as the
 -- paths of the view are: an answer may be about another portfolio than
 -- the active one, and its paths then name theirs
-compactAddressDocOf :: PathNaming -> AnyNetwork -> AmountUnit -> Natural -> DBAddress -> AddressFunds -> [ShownTag] -> Doc Style
+compactAddressDocOf :: PathNaming -> AnyNetwork -> AmountUnit -> Natural -> AddressView -> AddressFunds -> [ShownTag] -> Doc Style
 compactAddressDocOf paths net unit pad addr funds tags =
   vcat [addressLine paths net False pad addr tags, indent 2 activity]
   where
-    txs = fromIntegral (dBAddressBalanceTxs addr)
+    txs = fromIntegral (addrBalanceTxs (addressViewBalance addr))
     activity = case funds of
       NotSynced -> notSyncedWords
       Holds totals
@@ -148,7 +147,7 @@ compactAddressDocOf paths net unit pad addr funds tags =
             commaList $
               [totalFigure unit totals.coinsTotal]
                 <> [unspendableFigure unit rest | let rest = coinsUnspendable totals, rest > 0]
-                <> [ flow ["received", amountPrinter unit (dBAddressBalanceReceived addr)],
+                <> [ flow ["received", amountPrinter unit (addrBalanceReceived (addressViewBalance addr))],
                      text (counted txs "transaction" "transactions")
                    ]
 
@@ -163,21 +162,21 @@ compactAddressDocOf paths net unit pad addr funds tags =
 -- these eight, which says that it is not synced ('notSyncedWords'):
 -- eight zeros would say that nobody paid it, and hw never asked (the
 -- type t'AddressFunds').
-verboseAddressDoc :: PathNaming -> AnyNetwork -> AmountUnit -> Natural -> ZonedTime -> DBAddress -> AddressFunds -> [ShownTag] -> Doc Style
+verboseAddressDoc :: PathNaming -> AnyNetwork -> AmountUnit -> Natural -> ZonedTime -> AddressView -> AddressFunds -> [ShownTag] -> Doc Style
 verboseAddressDoc paths net unit pad created addr funds tags =
   vcat (addressLine paths net False pad addr tags : (indent 2 <$> (held <> [field 12 "Created" <> text (secondText created)])))
   where
     held = case funds of
       NotSynced -> [field 12 "Balance" <> notSyncedWords]
       Holds totals ->
-        [ field 12 "Transactions" <> countPrinter (fromIntegral (dBAddressBalanceTxs addr)),
-          field 12 "Received" <> amountPrinter unit (dBAddressBalanceReceived addr),
+        [ field 12 "Transactions" <> countPrinter (fromIntegral (addrBalanceTxs (addressViewBalance addr))),
+          field 12 "Received" <> amountPrinter unit (addrBalanceReceived (addressViewBalance addr)),
           field 12 "Total" <> amountPrinter unit totals.coinsTotal,
           field 12 "Spendable" <> amountPrinter unit totals.coinsSpendable,
           field 12 "Unspendable" <> waitingAmount unit (coinsUnspendable totals),
-          field 12 "Confirmed" <> amountPrinter unit (dBAddressBalanceConfirmed addr),
-          field 12 "Unconfirmed" <> waitingAmount unit (dBAddressBalanceUnconfirmed addr),
-          field 12 "Coins" <> countPrinter (fromIntegral (dBAddressBalanceCoins addr))
+          field 12 "Confirmed" <> amountPrinter unit (addrBalanceConfirmed (addressViewBalance addr)),
+          field 12 "Unconfirmed" <> waitingAmount unit (addrBalanceUnconfirmed (addressViewBalance addr)),
+          field 12 "Coins" <> countPrinter (fromIntegral (addrBalanceCoins (addressViewBalance addr)))
         ]
 
 -- | An address as an answer shows it, with where it is, and with its QR code
@@ -198,9 +197,9 @@ verboseAddressDoc paths net unit pad created addr funds tags =
 -- With --with-change, tag and untag end the answer with the change
 -- addresses that followed the address, after an empty line
 -- (@changeFollowedDoc@).
-addressAnswerDoc :: WalletNaming -> AddressCode -> UnitChoice -> Maybe PortfolioRef -> AccountRef -> DBAddress -> AddressFunds -> [ShownTag] -> Maybe Contact -> Maybe ChangeFollowed -> IO (Doc Style)
+addressAnswerDoc :: WalletNaming -> AddressCode -> UnitChoice -> Maybe PortfolioRef -> AccountRef -> AddressView -> AddressFunds -> [ShownTag] -> Maybe Contact -> Maybe ChangeFollowed -> IO (Doc Style)
 addressAnswerDoc naming code choice activeM ref addr funds tags contactM followedM = do
-  created <- utcToLocalZonedTime (dBAddressCreated addr)
+  created <- utcToLocalZonedTime (addressViewCreated addr)
   let net = accountRefNetwork ref
       unit = unitOn net choice
       paths = pathsSeenFrom naming (SeenFrom (placePortfolio (accountRefPlace ref)) activeM)
@@ -208,10 +207,10 @@ addressAnswerDoc naming code choice activeM ref addr funds tags contactM followe
       details = verboseAddressDoc paths net unit 0 created addr funds tags
   terminal <- hIsTerminalDevice stdout
   let rows
-        | code == WithCode && terminal = fromMaybe [] (qrRows (paymentUri net (dBAddressAddress addr)))
+        | code == WithCode && terminal = fromMaybe [] (qrRows (paymentUri net (addressViewAddress addr)))
         | otherwise = []
       fields = accountRefField naming 12 activeM ref : [alsoContactField 12 contact | Just contact <- [contactM]]
-      answered = withCodeDoc (vcat (details : (indent 2 <$> fields))) rows (dBAddressAddress addr)
+      answered = withCodeDoc (vcat (details : (indent 2 <$> fields))) rows (addressViewAddress addr)
   return (vcat (answered : concat [[mempty, changeFollowedDoc paths net unit followed] | Just followed <- [followedM]]))
 
 -- | The change addresses that followed the address tag or untag was
@@ -240,7 +239,7 @@ changeFollowedDoc paths net unit followed =
       (RemoveTags, True) -> prose "No change address down the chain of its payments was untagged with it"
 
 -- | The width that lines up the paths of the addresses, as in a listing
-pathPad :: PathNaming -> AnyNetwork -> [DBAddress] -> Natural
+pathPad :: PathNaming -> AnyNetwork -> [AddressView] -> Natural
 pathPad paths net addrs = maximum (0 : [fromIntegral (Text.length (rowPathText net addr) + length (ownSuffix paths)) | addr <- addrs])
 
 -- | The change addresses where the tags of tag --with-change stopped:
@@ -340,7 +339,7 @@ cutAddressNote path =
 -- | An address as balances lists it, in the view asked for. The table
 -- needs the account for the widths of its columns: rowsPrinter lays it
 -- out ('balanceRowDoc').
-listedBalanceDoc :: View -> AnyNetwork -> AmountUnit -> Natural -> DBAddress -> CoinBalance -> [ShownTag] -> Doc Style
+listedBalanceDoc :: View -> AnyNetwork -> AmountUnit -> Natural -> AddressView -> CoinBalance -> [ShownTag] -> Doc Style
 listedBalanceDoc view net unit pad addr balance tags = case view of
   Verbose -> verboseBalanceDoc net unit pad addr balance tags
   _ -> coinBalanceDoc net unit pad addr balance tags
@@ -348,7 +347,7 @@ listedBalanceDoc view net unit pad addr balance tags = case view of
 -- | An address as balances shows it: its first line, with a change
 -- address marked as one among the receiving addresses, then the value of
 -- its coins, what it can spend now, and the rest, which waits
-coinBalanceDoc :: AnyNetwork -> AmountUnit -> Natural -> DBAddress -> CoinBalance -> [ShownTag] -> Doc Style
+coinBalanceDoc :: AnyNetwork -> AmountUnit -> Natural -> AddressView -> CoinBalance -> [ShownTag] -> Doc Style
 coinBalanceDoc net unit pad addr balance tags =
   vcat
     [ addressLine ownPathsAlone net True pad addr tags,
@@ -365,13 +364,13 @@ coinBalanceDoc net unit pad addr balance tags =
 -- The coins that hold tokens of Bitcoin Cash have a line too, only at an
 -- address that has some: no other network has tokens, and few addresses
 -- of Bitcoin Cash do, so the line would be a zero nearly everywhere.
-verboseBalanceDoc :: AnyNetwork -> AmountUnit -> Natural -> DBAddress -> CoinBalance -> [ShownTag] -> Doc Style
+verboseBalanceDoc :: AnyNetwork -> AmountUnit -> Natural -> AddressView -> CoinBalance -> [ShownTag] -> Doc Style
 verboseBalanceDoc net unit pad addr balance tags =
   vcat $
     addressLine ownPathsAlone net True pad addr tags
       : ( indent 2
             <$> [ field 17 "Total" <> amountPrinter unit (coinBalanceTotal balance),
-                  field 17 "Coins" <> countPrinter (fromIntegral (dBAddressBalanceCoins addr)),
+                  field 17 "Coins" <> countPrinter (fromIntegral (addrBalanceCoins (addressViewBalance addr))),
                   field 17 "Spendable" <> amountPrinter unit (coinBalanceSpendable balance),
                   field 17 "Locked by tx" <> waitingAmount unit (coinBalanceLockedByTx balance),
                   field 17 "Locked by you" <> waitingAmount unit (coinBalanceLockedByUser balance),
@@ -425,25 +424,25 @@ txCountWidth = 5
 -- transactions empty too: a zero there would say that nobody paid it,
 -- and hw never asked (the type t'AddressFunds'). The column is too
 -- narrow for the words of the other views.
-addressRowDoc :: AmountUnit -> AnyNetwork -> [Column] -> DBAddress -> AddressFunds -> [ShownTag] -> Doc Style
+addressRowDoc :: AmountUnit -> AnyNetwork -> [Column] -> AddressView -> AddressFunds -> [ShownTag] -> Doc Style
 addressRowDoc unit net headed addr funds tags =
   tableLine (zip headed cells)
   where
     cells =
-      [text (cs (rowPathText net addr)), pretty (dBAddressAddress addr)]
+      [text (cs (rowPathText net addr)), pretty (addressViewAddress addr)]
         <> figures
         <> [tagsCell tags]
-        <> [labelCell | not (dBAddressInternal addr)]
+        <> [labelCell | not (addressViewInternal addr)]
     -- The three amounts, then the number of transactions
     figures = case funds of
       NotSynced -> replicate 4 mempty
       Holds totals
-        | dBAddressBalanceTxs addr > 0 -> (heldAmountCell unit <$> [totals.coinsTotal, totals.coinsSpendable, dBAddressBalanceReceived addr]) <> [txCount]
+        | addrBalanceTxs (addressViewBalance addr) > 0 -> (heldAmountCell unit <$> [totals.coinsTotal, totals.coinsSpendable, addrBalanceReceived (addressViewBalance addr)]) <> [txCount]
         | otherwise -> replicate 3 mempty <> [txCount]
-    txCount = text (show (dBAddressBalanceTxs addr))
+    txCount = text (show (addrBalanceTxs (addressViewBalance addr)))
     labelCell
-      | Text.null (dBAddressLabel addr) = mempty
-      | otherwise = labelWord (dBAddressLabel addr)
+      | Text.null (addressViewLabel addr) = mempty
+      | otherwise = labelWord (addressViewLabel addr)
 
 {- The table of balances -}
 
@@ -469,13 +468,13 @@ balanceTableColumns unit net kinds pad tagsWide =
 -- given: its path, the address, the value of its coins and what it can
 -- spend, in green unless zero, the rest in yellow unless zero, then its
 -- label, or that it is a change address
-balanceRowDoc :: AmountUnit -> AnyNetwork -> [Column] -> DBAddress -> CoinBalance -> [ShownTag] -> Doc Style
+balanceRowDoc :: AmountUnit -> AnyNetwork -> [Column] -> AddressView -> CoinBalance -> [ShownTag] -> Doc Style
 balanceRowDoc unit net headed addr balance tags =
   tableLine $
     zip
       headed
       [ text (cs (rowPathText net addr)),
-        pretty (dBAddressAddress addr),
+        pretty (addressViewAddress addr),
         heldAmountCell unit (coinBalanceTotal balance),
         heldAmountCell unit (coinBalanceSpendable balance),
         waitingAmountCell unit (coinBalanceUnspendable balance),
@@ -484,6 +483,6 @@ balanceRowDoc unit net headed addr balance tags =
       ]
   where
     labelCell
-      | not (Text.null (dBAddressLabel addr)) = labelWord (dBAddressLabel addr)
-      | dBAddressInternal addr = changeWord
+      | not (Text.null (addressViewLabel addr)) = labelWord (addressViewLabel addr)
+      | addressViewInternal addr = changeWord
       | otherwise = mempty

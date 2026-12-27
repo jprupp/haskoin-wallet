@@ -14,10 +14,12 @@ import Haskoin (bch, btc, btcTest4)
 import Haskoin.Util.Arbitrary (IdentityTests (..), JsonBox (..), defaultIdentityTests, testIdentity)
 import Haskoin.Wallet.Arbitrary (arbitraryResponse)
 import Haskoin.Wallet.Cli.Response (Response (..), responseFailed)
+import Haskoin.Wallet.Database.Account (CoinTotals (..))
+import Haskoin.Wallet.Database.Address (AddressFunds (..))
 import Haskoin.Wallet.Database.Portfolio (ActiveAfter (..), PortfolioRef (..))
 import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Sync (SyncAfter (..))
-import Haskoin.Wallet.TestUtils (fakeTxHash, mainPortfolioRef, ownOutputsIn, quietSync, seenTime, shownPortfolio, shownWallet)
+import Haskoin.Wallet.TestUtils (fakeTxHash, mainAccountRef, mainPortfolioRef, ownOutputsIn, paidAddressRow, quietSync, seenTime, shownPortfolio, shownWallet)
 import Haskoin.Wallet.Tx.FeeRates (FeeRates (..))
 import Haskoin.Wallet.Util (encodeJsonPretty)
 import Test.Hspec
@@ -41,6 +43,47 @@ spec = do
     prop "says of one address at most that it is the change" $
       forAll (arbitraryResponse btc) $ \response ->
         [length [() | (_, _, Just True) <- paid] | paid <- ownOutputsIn (toJSON response)] `shouldSatisfy` all (<= 1)
+
+  -- An account has a number in the database, which looks like the index of
+  -- a BIP44 account, is not one, and changes when the database is built
+  -- again. The network, the type and the path place an address.
+  -- 'seenTime' is 14 Nov 2023 22:13:20 UTC.
+  describe "An address in an answer, in JSON" $
+    it "has no key account: its account stands beside it, named by its wallet, portfolio, network and type" $
+      cs (encodeJsonPretty (ResponseAddress mainAccountRef paidAddressRow (Holds (CoinTotals 50000 50000)) [] Nothing Nothing Nothing))
+        `shouldBe` ( [r|{
+  "account": {
+    "derivation": "/44'/0'/0'",
+    "network": "btc",
+    "portfolio": 0,
+    "type": "bip44",
+    "wallet": 0
+  },
+  "address": {
+    "address": "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj",
+    "balance": {
+      "coins": 1,
+      "confirmed": 50000,
+      "received": 50000,
+      "spendable": 50000,
+      "total": 50000,
+      "txs": 1,
+      "unconfirmed": 0
+    },
+    "created": "2023-11-14T22:13:20Z",
+    "derivation": "/0/0",
+    "index": 0,
+    "internal": false,
+    "label": "Invoice 42",
+    "synced": true,
+    "tags": [],
+    "type": "bip44"
+  },
+  "type": "address"
+}
+|] ::
+                       Text
+                   )
 
   -- The key of the Bitcoin wiki's "Wallet import format" page
   describe "An error in JSON" $
