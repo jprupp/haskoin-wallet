@@ -1,0 +1,384 @@
+{-# LANGUAGE DuplicateRecordFields #-}
+{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE NoFieldSelectors #-}
+
+-- | The activity of a portfolio on a network, month by month: what the
+-- command activity answers. For each of the last calendar months, how
+-- many transactions the portfolio had, what it received, what it sent,
+-- the fees it paid, and what it held at the end. Then the balance at the
+-- end of each day on which it changed, over the whole life of the
+-- portfolio.
+--
+-- A program that draws the wallet, as the desktop app does, shows a
+-- chart of the months and a curve of the balance. It could add up the
+-- transactions of txs itself. Its figures would then differ from the
+-- account statement of report, which a reader checks them against, each
+-- time a block is dated out of order near the end of a month, and
+-- whenever its own rule for a fee or a transfer differs. So hw works the
+-- figures out, by the rules of the statement, and nothing here is a
+-- second copy of them.
+--
+-- = The figures are those of the account statement
+--
+-- The figures of a month are those of the account statement of that
+-- month for the same portfolio
+-- ("Haskoin.Wallet.Report.AccountStatement"): its lines, what it
+-- received, what it sent, its fees, and its closing balance. Three things
+-- make them agree:
+--
+-- * A month is cut by blocks, as a statement cuts its period
+--   ('firstDaysCounted'): a block counts for a day when it, or a higher
+--   block, is dated on that day or before. The rule looks at the
+--   confirmed transactions of every portfolio on the network, so the
+--   function takes the blocks of them all.
+--
+-- * The amount and the fee of a transaction are those of its line
+--   ('Haskoin.Wallet.Report.AccountStatement.accountEntry'), in the order
+--   of the chain ('inChainOrder'). They are those of the account of the
+--   portfolio: a payment to another portfolio of the holder is sent here,
+--   and received there.
+--
+-- * Only confirmed live transactions count. What the unconfirmed ones
+--   would change is given apart (the type t'LeftOut').
+--
+-- The balance at the end of a day is then the balance that the balance
+-- statement gives the portfolio for that day
+-- ("Haskoin.Wallet.Report.BalanceStatement").
+--
+-- = What the wallet knows
+--
+-- A statement for a day is refused when the last sync reached a block
+-- dated on that day or before
+-- ('Haskoin.Wallet.Report.Statement.refuseStale'): the wallet does not
+-- know the whole of that day. A program that shows the wallet cannot be
+-- refused the whole answer for that. So each month says what the wallet
+-- knows of it (the type t'Coverage'), by the same rule, from the day the
+-- portfolio knows the network up to:
+--
+-- * A month that ended before that day is whole.
+--
+-- * The month of that day has the figures up to the last sync, as a
+--   statement of now has them. For a portfolio synced today, it is the
+--   running month.
+--
+-- * A later month has no figures. A zero there would say that nothing
+--   happened, which the wallet does not know.
+--
+-- That day is the day of the block the last sync of the portfolio
+-- reached, whose time the database keeps for each portfolio and network
+-- ('Haskoin.Wallet.Database.BestBlock.syncedTime'). It is not the day of
+-- the best block of the network, which the newest sync of any portfolio
+-- there reached: a sync that fails for one portfolio, and the sync that
+-- follows a sending, leave a portfolio at an older block. A statement
+-- goes by the best block of the network for every portfolio, and does
+-- not see a portfolio that is behind it.
+--
+-- A transaction counts on the first day its block counts for, and on the
+-- day the figures stop at the latest: the wallet knows no later day. So
+-- every figure follows from one list, the confirmed transactions each
+-- with the day it counts on, and the months and the days agree with each
+-- other.
+--
+-- A month before the first transaction of the portfolio is known: it has
+-- no transaction, and a closing balance of zero.
+module Haskoin.Wallet.Activity
+  ( -- * Calendar months
+    CalendarMonth (..),
+    monthOf,
+    firstDayOf,
+    lastDayOf,
+    monthsUpTo,
+
+    -- * The activity of a portfolio on a network
+    Activity (..),
+    MonthActivity (..),
+    Coverage (..),
+    MonthFigures (..),
+    BalancePoint (..),
+    LeftOut (..),
+    monthlyActivity,
+
+    -- * JSON
+    activityPairs,
+    parseActivity,
+    notSyncedPairs,
+  )
+where
+
+import Control.Monad (join, unless)
+import Data.Bytewise.Json (Object, Pair, Parser, Value (..), object, withObject, (.:), (.=))
+import qualified Data.Map.Strict as Map
+import Data.Text (Text)
+import qualified Data.Text as Text
+import Data.Time (Day, UTCTime, addGregorianMonthsClip, defaultTimeLocale, formatTime, fromGregorian, gregorianMonthLength, parseTimeM, toGregorian)
+import Haskoin (BlockHeight)
+import Haskoin.Wallet.Database.Portfolio (PortfolioRef)
+import Haskoin.Wallet.Network (NetworkRecord)
+import Haskoin.Wallet.Report.AccountStatement (AccountEntry (..), balancesAfter, belowZeroRefusal, inChainOrder)
+import Haskoin.Wallet.Report.Statement (dayAt, firstDaysCounted)
+import Haskoin.Wallet.Util (ZoneAt)
+import Numeric.Natural (Natural)
+
+{- Calendar months -}
+
+-- | A month of a year on the calendar, as in December 2026. The months
+-- are those of the clock of the computer, as the days of a statement
+-- are.
+data CalendarMonth = CalendarMonth
+  { year :: !Integer,
+    -- | From 1 for January to 12 for December
+    month :: !Int
+  }
+  deriving (Eq, Ord, Show)
+
+-- | The month a day is in
+monthOf :: Day -> CalendarMonth
+monthOf day = let (year, month, _) = toGregorian day in CalendarMonth year month
+
+-- | The first day of a month
+firstDayOf :: CalendarMonth -> Day
+firstDayOf named = fromGregorian named.year named.month 1
+
+-- | The last day of a month
+lastDayOf :: CalendarMonth -> Day
+lastDayOf named = fromGregorian named.year named.month (gregorianMonthLength named.year named.month)
+
+-- | As many months as given, one after the other, the oldest first, the
+-- last of which is the month given: the months activity lists, up to the
+-- running one
+monthsUpTo :: Natural -> CalendarMonth -> [CalendarMonth]
+monthsUpTo count lastMonth =
+  [monthOf (addGregorianMonthsClip (negate before) (firstDayOf lastMonth)) | before <- [toInteger count - 1, toInteger count - 2 .. 0]]
+
+{- The activity of a portfolio on a network -}
+
+-- | What happened to a portfolio on a network that it synced with, as
+-- 'monthlyActivity' works it out
+data Activity = Activity
+  { -- | The months asked for, the oldest first, each with its figures
+    months :: ![MonthActivity],
+    -- | The day the portfolio knows the network up to: the figures stop
+    -- there. It is the day the block of its last sync is dated on.
+    through :: !Day,
+    -- | What the figures leave out
+    unconfirmed :: !LeftOut,
+    -- | The balance at the end of each day on which it changed, the
+    -- oldest first, over the whole life of the portfolio, whatever the
+    -- months asked for. The portfolio held nothing before the first one,
+    -- and each balance holds up to the next one, the last up to the day
+    -- the figures stop.
+    balances :: ![BalancePoint]
+  }
+  deriving (Eq, Show)
+
+-- | A month, with its figures when the wallet knows some of it
+data MonthActivity = MonthActivity
+  { month :: !CalendarMonth,
+    -- | Nothing for a month after the day the figures stop: the wallet
+    -- knows nothing of it
+    figures :: !(Maybe (Coverage, MonthFigures))
+  }
+  deriving (Eq, Show)
+
+-- | How much of a month its figures cover
+data Coverage
+  = -- | The whole month: the figures stop on a later day. The figures
+    -- are those of the account statement of the month.
+    WholeMonth
+  | -- | The month up to the last sync of the portfolio: the figures
+    -- stop on a day of the month. They are those of an account statement
+    -- of the month made right after that sync, up to then.
+    UpToSync
+  deriving (Eq, Show)
+
+-- | The figures of a month, in satoshis: those of the account of the
+-- portfolio in the account statement of the month
+data MonthFigures = MonthFigures
+  { -- | How many confirmed transactions the month counts
+    transactions :: !Natural,
+    -- | What the portfolio received: its gains added up
+    incoming :: !Natural,
+    -- | What the portfolio sent, fees included: its losses added up
+    outgoing :: !Natural,
+    -- | The fees of the transactions the portfolio made, which are part
+    -- of what it sent
+    fees :: !Natural,
+    -- | What the portfolio held at the end of the month, or at the last
+    -- sync for a month the sync stopped in
+    closing :: !Natural
+  }
+  deriving (Eq, Show)
+
+-- | What a portfolio held at the end of a day, in satoshis: what the
+-- balance statement of that day gives it. On the day the figures stop,
+-- it is what the portfolio held at the last sync.
+data BalancePoint = BalancePoint
+  { day :: !Day,
+    balance :: !Natural
+  }
+  deriving (Eq, Show)
+
+-- | The unconfirmed transactions of the portfolio on the network, which
+-- no figure counts: how many, and what they would add to the balance, in
+-- satoshis, or take from it below zero
+-- ('Haskoin.Wallet.Report.Statement.unconfirmedLeftOut')
+data LeftOut = LeftOut
+  { count :: !Natural,
+    amount :: !Integer
+  }
+  deriving (Eq, Show)
+
+-- | The activity of a portfolio on a network over the months given, the
+-- oldest first. It is worked out from:
+--
+-- * the zone of the clock of the computer at a time, which says the day a
+--   block is dated on
+-- * the time of the block that the last sync of the portfolio reached
+-- * the block of every confirmed transaction of the other portfolios on
+--   the network, with its time: the rule that cuts the months looks at
+--   the blocks of them all ('firstDaysCounted'), and those of this
+--   portfolio are in its entries
+-- * what the figures leave out
+-- * the entries of the account of the portfolio
+--   ('Haskoin.Wallet.Report.AccountStatement.accountEntry'), in the order
+--   the history lists its transactions, the newest first
+--
+-- The figures stop on the day of the block that the last sync of the
+-- portfolio reached, whatever the other portfolios synced since.
+--
+-- The portfolio and the network are named for the one refusal: a history
+-- that takes the balance below zero, which a sound history never does,
+-- and which the statements refuse too.
+monthlyActivity :: (NetworkRecord net) => PortfolioRef -> net -> ZoneAt -> [CalendarMonth] -> UTCTime -> [(BlockHeight, Maybe UTCTime)] -> LeftOut -> [AccountEntry] -> Either String Activity
+monthlyActivity ref net zoneAt asked reachedTime blocks leftOut newestFirst = do
+  unless (all (>= 0) held) . Left $ belowZeroRefusal ref net
+  return
+    Activity
+      { months = monthActivity <$> asked,
+        through = reached,
+        unconfirmed = leftOut,
+        balances = changes 0 (Map.toAscList dayEnds)
+      }
+  where
+    reached = dayAt zoneAt reachedTime
+    entries = inChainOrder entryBlock newestFirst
+    held = balancesAfter entries
+    firstDays = firstDaysCounted zoneAt (blocks <> [(entryBlock entry, entryTime entry) | entry <- entries])
+    -- The day an entry counts on: the first day its block counts for,
+    -- and the day the figures stop at the latest. A block dated after
+    -- the block of the last sync was read by that sync, and so was a
+    -- block without a day.
+    countedOn entry = maybe reached (min reached) (join (Map.lookup (entryBlock entry) firstDays))
+    counted = [(countedOn entry, entry, after) | (entry, after) <- zip entries held]
+    -- The balance after the last entry of each day
+    dayEnds = Map.fromList [(countedDay, after) | (countedDay, _, after) <- counted]
+    -- The entries of each month, in no order: they are added up
+    byMonth = Map.fromListWith (<>) [(monthOf countedDay, [entry]) | (countedDay, entry, _) <- counted]
+    -- The days on which the balance is another one than on the day before
+    changes _ [] = []
+    changes before ((ended, after) : later)
+      | after == before = changes before later
+      | otherwise = BalancePoint ended (fromInteger after) : changes after later
+    monthActivity named
+      | reached < firstDayOf named = MonthActivity named Nothing
+      | reached <= lastDayOf named = MonthActivity named (Just (UpToSync, monthFigures named))
+      | otherwise = MonthActivity named (Just (WholeMonth, monthFigures named))
+    monthFigures named =
+      let inMonth = Map.findWithDefault [] named byMonth
+       in MonthFigures
+            { transactions = fromIntegral (length inMonth),
+              incoming = fromInteger (sum [entryAmount entry | entry <- inMonth, entryAmount entry > 0]),
+              outgoing = fromInteger (sum [negate (entryAmount entry) | entry <- inMonth, entryAmount entry < 0]),
+              fees = sum [fee | entry <- inMonth, Just fee <- [entryFee entry]],
+              closing = maybe 0 (fromInteger . snd) (Map.lookupLE (lastDayOf named) dayEnds)
+            }
+
+{- JSON -}
+
+-- | The keys of the activity of a portfolio on a network that it synced
+-- with, beside the keys that say where it is: the day the figures stop,
+-- what they leave out, the months and the balances. The amounts are in
+-- satoshis. The days are days of the clock of the computer, as the
+-- months are, written as 2026-12-28.
+activityPairs :: Activity -> [Pair]
+activityPairs activity =
+  [ "synced" .= True,
+    "through" .= dayText activity.through,
+    "unconfirmed" .= object ["count" .= activity.unconfirmed.count, "amount" .= activity.unconfirmed.amount],
+    "months" .= (monthJson <$> activity.months),
+    "balances" .= [object ["day" .= dayText point.day, "balance" .= point.balance] | point <- activity.balances]
+  ]
+
+-- | The same keys for a network where the portfolio never synced. hw
+-- asked no server what happened there, so no key states a figure: no
+-- month, no balance, and null for the others.
+notSyncedPairs :: [Pair]
+notSyncedPairs =
+  [ "synced" .= False,
+    "through" .= Null,
+    "unconfirmed" .= Null,
+    "months" .= ([] :: [Value]),
+    "balances" .= ([] :: [Value])
+  ]
+
+-- | A month in JSON: its year and its month, from 1 to 12, how much of
+-- it the figures cover, and the figures. A month the wallet knows
+-- nothing of has no key for a figure: a zero would say that nothing
+-- happened.
+monthJson :: MonthActivity -> Value
+monthJson listed =
+  object $
+    ["year" .= listed.month.year, "month" .= listed.month.month]
+      <> case listed.figures of
+        Nothing -> ["coverage" .= ("none" :: Text)]
+        Just (coverage, figures) ->
+          [ "coverage" .= coverageText coverage,
+            "transactions" .= figures.transactions,
+            "incoming" .= figures.incoming,
+            "outgoing" .= figures.outgoing,
+            "fees" .= figures.fees,
+            "closing" .= figures.closing
+          ]
+
+-- | How much of a month its figures cover, as JSON says it
+coverageText :: Coverage -> Text
+coverageText = \case
+  WholeMonth -> "whole"
+  UpToSync -> "partial"
+
+-- | The activity of a portfolio on a network back from the keys of
+-- 'activityPairs' and 'notSyncedPairs': nothing for a network where the
+-- portfolio never synced
+parseActivity :: Object -> Parser (Maybe Activity)
+parseActivity o = do
+  synced <- o .: "synced"
+  if synced
+    then do
+      through <- parseDay =<< o .: "through"
+      unconfirmed <- withObject "unconfirmed transactions" (\left -> LeftOut <$> left .: "count" <*> left .: "amount") =<< o .: "unconfirmed"
+      months <- mapM parseMonth =<< o .: "months"
+      balances <- mapM (withObject "balance of a day" (\point -> BalancePoint <$> (parseDay =<< point .: "day") <*> point .: "balance")) =<< o .: "balances"
+      return (Just (Activity months through unconfirmed balances))
+    else return Nothing
+
+-- | A month back from 'monthJson'
+parseMonth :: Value -> Parser MonthActivity
+parseMonth = withObject "month" $ \o -> do
+  named <- CalendarMonth <$> o .: "year" <*> o .: "month"
+  coverage <- o .: "coverage"
+  let figures = MonthFigures <$> o .: "transactions" <*> o .: "incoming" <*> o .: "outgoing" <*> o .: "fees" <*> o .: "closing"
+  MonthActivity named <$> case coverage :: Text of
+    "none" -> return Nothing
+    "whole" -> Just . (,) WholeMonth <$> figures
+    "partial" -> Just . (,) UpToSync <$> figures
+    other -> fail ("Unknown coverage of a month: " <> show other)
+
+-- | A day as JSON writes it, as in 2026-12-28
+dayText :: Day -> Text
+dayText = Text.pack . formatTime defaultTimeLocale "%Y-%m-%d"
+
+-- | A day back from 'dayText'
+parseDay :: Text -> Parser Day
+parseDay written = maybe (fail ("Not a day: " <> show written)) return (parseTimeM False defaultTimeLocale "%Y-%m-%d" (Text.unpack written))

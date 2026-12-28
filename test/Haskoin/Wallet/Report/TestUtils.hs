@@ -3,7 +3,9 @@
 
 -- | What the specs of the statements of report share: the story of
 -- their transactions, the days and the times they are made at, and how
--- they read a report. And how any spec reads a page that is laid out.
+-- they read a report. The specs of activity share that story, and the
+-- figures of a month as they write them. And how any spec reads a page
+-- that is laid out.
 module Haskoin.Wallet.Report.TestUtils
   ( received,
     spent,
@@ -15,6 +17,8 @@ module Haskoin.Wallet.Report.TestUtils
     day14,
     day13,
     syncedInJanuary,
+    whole,
+    upToSync,
     preparedAt,
     hashOfBlock2,
     labelWords,
@@ -34,6 +38,7 @@ import qualified Data.Text as Text
 import Data.Time (Day, LocalTime (..), TimeOfDay (..), UTCTime (..), ZonedTime (..), fromGregorian)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Wallet.Activity (Coverage (..), MonthFigures (..))
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Network (On (..))
@@ -43,6 +48,7 @@ import Haskoin.Wallet.Report.Statement
 -- The rows of a table are those of a report here, not those of a
 -- table of the database
 import Haskoin.Wallet.TestUtils hiding (tableRows)
+import Numeric.Natural (Natural)
 
 -- The story is that of the shared summaries. portfolio0 of wallet0
 -- receives 50000 at its first receiving address,
@@ -104,6 +110,16 @@ day13 = fromGregorian 2023 11 13
 -- Europe: a sync that reached it knows the whole of 2023
 syncedInJanuary :: SyncedTo
 syncedInJanuary = SyncedTo 800002 (fakeBlockHash 2) (Just (UTCTime (fromGregorian 2024 1 2) (12 * 3600)))
+
+-- | The figures of a month the wallet knows whole, as activity gives
+-- them: how many transactions, what came in, what went out, the fees, and
+-- the closing balance
+whole :: Natural -> Natural -> Natural -> Natural -> Natural -> Maybe (Coverage, MonthFigures)
+whole transactions incoming outgoing fees closing = Just (WholeMonth, MonthFigures transactions incoming outgoing fees closing)
+
+-- | The figures of the month the figures stop in, up to the last sync
+upToSync :: Natural -> Natural -> Natural -> Natural -> Natural -> Maybe (Coverage, MonthFigures)
+upToSync transactions incoming outgoing fees closing = Just (UpToSync, MonthFigures transactions incoming outgoing fees closing)
 
 -- | 15 Nov 2026 at 14:32:07 on a clock of Central Europe in winter
 preparedAt :: ZonedTime

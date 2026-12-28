@@ -21,8 +21,9 @@
 -- = What is here
 --
 -- * The date a statement stops at (the type t'StatementDate'), and the rule
---   that says which transactions count up to it ('lastBlockCounted'). The
---   rule is explained in "Haskoin.Wallet.Report.BalanceStatement".
+--   that says which transactions count up to it ('lastBlockCounted',
+--   'firstDaysCounted'). The rule is explained in
+--   "Haskoin.Wallet.Report.BalanceStatement".
 --
 -- * What a statement is made from: the history of each portfolio
 --   (the type t'PortfolioHistory') and the block the last sync reached
@@ -47,6 +48,7 @@ module Haskoin.Wallet.Report.Statement
     PortfolioHistory (..),
     PoolHistory (..),
     SyncedTo (..),
+    syncedTo,
     BlockNamed (..),
     Valuation (..),
     walletsOf,
@@ -63,6 +65,7 @@ module Haskoin.Wallet.Report.Statement
     refuseStale,
     dayAt,
     confirmedIn,
+    firstDaysCounted,
     lastBlockCounted,
     unconfirmedLeftOut,
     syncedBlock,
@@ -102,10 +105,11 @@ module Haskoin.Wallet.Report.Statement
   )
 where
 
+import Control.Applicative ((<|>))
 import Control.Monad (forM_, unless)
 import Crypto.Hash (SHA256 (..), hashWith)
 import Data.Containers.ListUtils (nubOrd)
-import Data.List (nub, (\\))
+import Data.List (mapAccumL, nub, (\\))
 import qualified Data.Map.Strict as Map
 import Data.Maybe (listToMaybe, mapMaybe)
 import Data.String.Conversions (cs)
@@ -113,9 +117,11 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (encodeUtf8)
 import Data.Time (Day, LocalTime (..), TimeZone, UTCTime, ZonedTime (..), defaultTimeLocale, formatTime, utcToLocalTime)
+import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts (showCoins)
+import Haskoin.Wallet.Database.BestBlock (BestBlock (..))
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), WalletNaming (..), portfolioRefName, walletName, walletNamingOf)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Network (AnyNetwork, NetworkRecord, On (..))
@@ -158,6 +164,11 @@ data SyncedTo = SyncedTo
     syncedToTime :: !(Maybe UTCTime)
   }
   deriving (Eq, Show)
+
+-- | The block the last sync of a network reached, from the best block
+-- the database keeps of it
+syncedTo :: BestBlock -> SyncedTo
+syncedTo best = SyncedTo best.blockHeight best.blockHash (posixSecondsToUTCTime . fromIntegral <$> best.blockTime)
 
 -- | The prices a statement values the balances at: the currency, the
 -- price of a coin of each network that has one, and where the prices
@@ -273,17 +284,26 @@ scopeStated scope = case scope of
 -- statement would leave it out without a word.
 refuseStale :: (NetworkRecord net) => ZoneAt -> StatementDate -> net -> Maybe SyncedTo -> Either String ()
 refuseStale zoneAt date net synced =
-  case (date, synced >>= syncedToTime) of
-    (AtEndOf day _, Just time) ->
-      unless (dayAt zoneAt time > day) . Left $
+  case (date, syncedDay zoneAt synced) of
+    (AtEndOf day _, Just reached) ->
+      unless (reached > day) . Left $
         "The last sync of "
           <> net.name
           <> " reached a block dated "
-          <> cs (longDate (dayAt zoneAt time))
+          <> cs (longDate reached)
           <> ", and the statement is for the end of "
           <> cs (longDate day)
           <> ": it could miss transactions. Run hw sync first"
     _ -> Right ()
+
+-- | The day the wallet knows a network up to: the day the block its last
+-- sync reached is dated on, on the clock of the computer. The wallet
+-- knows every day before that one whole, and that day in part: later
+-- blocks may be dated on it too. Nothing for a network that was never
+-- synced, and for a block the database has no time of, which holds
+-- nothing back.
+syncedDay :: ZoneAt -> Maybe SyncedTo -> Maybe Day
+syncedDay zoneAt synced = dayAt zoneAt <$> (synced >>= syncedToTime)
 
 -- | The day a time falls on, on the clock of the computer
 dayAt :: ZoneAt -> UTCTime -> Day
@@ -300,6 +320,35 @@ confirmedIn info = case txInfoStatus info of
         Just (height, chainTime status)
   _ -> Nothing
 
+-- | The first day each block counts for, given the blocks of the confirmed
+-- transactions of every portfolio on a network, each with its time: the
+-- lowest day among its own and those of the higher blocks, on the clock
+-- of the computer. A statement that stops at the end of a day counts the
+-- block when that day is this one or a later one. No day for a block that
+-- has no time, when no higher block has one: only a statement of now
+-- counts it.
+--
+-- This is the one rule that says which transactions count
+-- ('lastBlockCounted'). A block counts as soon as it, or a block above
+-- it, is dated in time: the dates of the blocks do not always follow
+-- their order, and a statement that left such a block out would show a
+-- state the chain never had. Stated by block, the rule answers every day
+-- in one pass over the blocks, which the figures of every month and the
+-- balance of every day need ("Haskoin.Wallet.Activity").
+firstDaysCounted :: ZoneAt -> [(BlockHeight, Maybe UTCTime)] -> Map.Map BlockHeight (Maybe Day)
+firstDaysCounted zoneAt blocks =
+  Map.fromDistinctDescList (snd (mapAccumL lowest Nothing (Map.toDescList dated)))
+  where
+    -- A block has one time, whichever transaction gives it
+    dated = Map.fromListWith earliest [(height, dayAt zoneAt <$> time) | (height, time) <- blocks]
+    -- From the highest block down, the lowest day so far
+    lowest above (height, own) = let firstDay = earliest above own in (firstDay, (height, firstDay))
+
+-- | The earlier of two days, where one may not be known
+earliest :: Maybe Day -> Maybe Day -> Maybe Day
+earliest (Just one) (Just other) = Just (min one other)
+earliest one other = one <|> other
+
 -- | The last block a statement counts on a network, given the
 -- transactions of every portfolio there: the highest block that is
 -- dated on the day of the statement or before, among those of the
@@ -308,29 +357,27 @@ confirmedIn info = case txInfoStatus info of
 --
 -- Every block up to that one counts, even one dated after the day: the
 -- dates of the blocks do not always follow their order, and a statement
--- that left such a block out would show a state the chain never had.
+-- that left such a block out would show a state the chain never had
+-- ('firstDaysCounted').
 lastBlockCounted :: ZoneAt -> StatementDate -> [TxInfo n] -> Maybe BlockHeight
-lastBlockCounted zoneAt date transactions =
-  case [height | (height, timeM) <- mapMaybe confirmedIn transactions, datedInTime timeM] of
-    [] -> Nothing
-    heights -> Just (maximum heights)
+lastBlockCounted zoneAt date transactions = fst <$> Map.lookupMax inTime
   where
-    datedInTime timeM = case date of
-      AtPreparation -> True
-      -- A block without a time cannot be said to be dated in time. It
-      -- still counts when a later block is.
-      AtEndOf day _ -> maybe False (\time -> dayAt zoneAt time <= day) timeM
+    firstDays = firstDaysCounted zoneAt (mapMaybe confirmedIn transactions)
+    inTime = case date of
+      AtPreparation -> firstDays
+      -- A block without a day cannot be said to be dated in time
+      AtEndOf day _ -> Map.filter (maybe False (<= day)) firstDays
 
--- | The unconfirmed transactions of a network: how many, each counted
--- once even when two portfolios see it, and what they add up to over
--- the portfolios. A payment from one portfolio to another adds up to
--- its fee.
-unconfirmedLeftOut :: [ListedTx n] -> (Int, Integer)
+-- | The unconfirmed transactions among those given, of one portfolio or
+-- of several on a network: how many, each counted once even when two
+-- portfolios see it, and what they add up to over the portfolios. A
+-- payment from one portfolio to another adds up to its fee.
+unconfirmedLeftOut :: [TxInfo n] -> (Int, Integer)
 unconfirmedLeftOut transactions = (length (nubOrd (fst <$> unconfirmed)), sum (snd <$> unconfirmed))
   where
     unconfirmed =
       [ (chainTxid status, summaryAmount (txInfoSummary info))
-      | info <- listedTxInfo <$> transactions,
+      | info <- transactions,
         OnChain status <- [txInfoStatus info],
         not (chainDead status),
         Store.MemRef _ <- [chainBlock status]

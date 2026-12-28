@@ -80,6 +80,7 @@ flag static-c-libraries
 library
   exposed-modules:
       Haskoin.Wallet
+      Haskoin.Wallet.Activity
       Haskoin.Wallet.Amounts
       Haskoin.Wallet.CashTokens
       Haskoin.Wallet.Cli.Command
@@ -89,6 +90,7 @@ library
       Haskoin.Wallet.Cli.Listing
       Haskoin.Wallet.Cli.Pager
       Haskoin.Wallet.Cli.Parser
+      Haskoin.Wallet.Cli.Parser.Activity
       Haskoin.Wallet.Cli.Parser.Address
       Haskoin.Wallet.Cli.Parser.Args
       Haskoin.Wallet.Cli.Parser.Backup
@@ -118,6 +120,7 @@ library
       Haskoin.Wallet.Cli.Parser.Transaction
       Haskoin.Wallet.Cli.Parser.WalletFile
       Haskoin.Wallet.Cli.PrettyPrinter
+      Haskoin.Wallet.Cli.PrettyPrinter.Activity
       Haskoin.Wallet.Cli.PrettyPrinter.Address
       Haskoin.Wallet.Cli.PrettyPrinter.AddressWords
       Haskoin.Wallet.Cli.PrettyPrinter.Backup
@@ -151,6 +154,7 @@ library
       Haskoin.Wallet.Cli.Style
       Haskoin.Wallet.Cli.Wrap
       Haskoin.Wallet.Commands
+      Haskoin.Wallet.Commands.Activity
       Haskoin.Wallet.Commands.Address
       Haskoin.Wallet.Commands.Answer
       Haskoin.Wallet.Commands.Backup
@@ -390,6 +394,7 @@ test-suite spec
   type: exitcode-stdio-1.0
   main-is: Spec.hs
   other-modules:
+      Haskoin.Wallet.ActivitySpec
       Haskoin.Wallet.AmountsSpec
       Haskoin.Wallet.Arbitrary
       Haskoin.Wallet.CashTokensSpec
@@ -409,6 +414,7 @@ test-suite spec
       Haskoin.Wallet.Cli.SetConfigSpec
       Haskoin.Wallet.Cli.SetupSpec
       Haskoin.Wallet.Cli.WrapSpec
+      Haskoin.Wallet.Commands.ActivitySpec
       Haskoin.Wallet.Commands.IndexerSpec
       Haskoin.Wallet.CommandsSpec
       Haskoin.Wallet.Config.JournalAccountsSpec
@@ -497,12 +503,14 @@ test-suite spec
       Haskoin.Wallet.UtilSpec
       Haskoin.Wallet.WalletFile.Bip329Spec
       Haskoin.Wallet.WalletFileSpec
+      Haskoin.Wallet.Workflow.ActivitySpec
       Haskoin.Wallet.Workflow.BumpFeeSpec
       Haskoin.Wallet.Workflow.CommandLineSpec
       Haskoin.Wallet.Workflow.ContactSpec
       Haskoin.Wallet.Workflow.DatabaseLockSpec
       Haskoin.Wallet.Workflow.HiddenNetworksSpec
       Haskoin.Wallet.Workflow.IndexerSpec
+      Haskoin.Wallet.Workflow.JsonActivitySpec
       Haskoin.Wallet.Workflow.JsonAnswerSpec
       Haskoin.Wallet.Workflow.JsonChangeSpec
       Haskoin.Wallet.Workflow.JsonHistorySpec

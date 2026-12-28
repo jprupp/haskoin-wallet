@@ -158,6 +158,14 @@ module Haskoin.Wallet.Report.AccountStatement
     AssetActivity (..),
     PortfolioActivity (..),
     StatementLine (..),
+    activityReceived,
+    activitySent,
+    activityClosing,
+    AccountEntry (..),
+    accountEntry,
+    inChainOrder,
+    balancesAfter,
+    belowZeroRefusal,
     accountStatement,
     accountsSelected,
     accountsValued,
@@ -169,6 +177,7 @@ module Haskoin.Wallet.Report.AccountStatement
   )
 where
 
+import Control.DeepSeq (rnf)
 import Control.Monad (forM, unless)
 import Data.Containers.ListUtils (nubOrd)
 import Data.List (sortOn)
@@ -178,7 +187,7 @@ import Data.Maybe (isNothing)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Data.Time (Day, LocalTime (..), TimeZone, ZonedTime (..), defaultTimeLocale, formatTime)
+import Data.Time (Day, LocalTime (..), TimeZone, UTCTime, ZonedTime (..), defaultTimeLocale, formatTime)
 import Data.Type.Equality ((:~:) (..))
 import Haskoin
 import Haskoin.Wallet.Amounts (showCoins)
@@ -186,7 +195,7 @@ import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), WalletNaming (..), 
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Export.Journal (paymentReceived, paymentSent, saysWhatItDid, transactionName)
 import Haskoin.Wallet.Export.TxSelection (TxSelection (..), keepsTx)
-import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), sameNetwork)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, NetworkRecord, On (..), sameNetwork)
 import Haskoin.Wallet.Report.Layout
 import Haskoin.Wallet.Report.Price (priceText, valueAt, valueText)
 import Haskoin.Wallet.Report.Statement
@@ -385,7 +394,7 @@ accountStatement asked zoneAt start@(PeriodStart firstDay startZone) end network
           activityOpeningBlock = countedBlock zoneAt synced everyTransaction <$> openingBlock,
           activityLastBlock = countedBlock zoneAt synced everyTransaction <$> lastBlock,
           activityUnconfirmed = case end of
-            AtPreparation -> unconfirmedLeftOut (concatMap snd pools)
+            AtPreparation -> unconfirmedLeftOut (concatMap (map listedTxInfo . snd) pools)
             AtEndOf _ _ -> (0, 0),
           activityPortfolios = portfolios
         }
@@ -413,51 +422,43 @@ accountStatement asked zoneAt start@(PeriodStart firstDay startZone) end network
 -- sees each transaction of the network, which the lines name as the
 -- database names its wallets.
 --
--- The confirmed transactions are put in the order of the chain. Those
--- up to the last block of the opening balance add up to the opening
--- balance. Those above it, up to the last block counted, are the lines,
--- each with the balance after it.
+-- The confirmed transactions are put in the order of the chain
+-- ('inChainOrder'), each with the balance after it ('balancesAfter').
+-- Those up to the last block of the opening balance add up to the
+-- opening balance. Those above it, up to the last block counted, are the
+-- lines.
 portfolioActivity :: (HwNetwork n) => ZoneAt -> WalletNaming -> Network n -> Map.Map TxHash [(PortfolioRef, TxInfo n)] -> Maybe BlockHeight -> Maybe BlockHeight -> PortfolioHistory -> [ListedTx n] -> Either String PortfolioActivity
 portfolioActivity zoneAt naming net seenBy openingBlock lastBlock history transactions = do
-  unless (all (>= 0) (opening : balances)) . Left $
-    "The transactions of "
-      <> cs (portfolioRefName WithWallets ref)
-      <> " on "
-      <> net.name
-      <> " take its balance below zero: hw sync --full reads them again"
+  unless (all (>= 0) (opening : map snd inPeriod)) . Left $ belowZeroRefusal ref net
   return
     PortfolioActivity
       { activityRef = ref,
         activityDescription = historyDescription history,
         activityOpening = fromInteger opening,
-        activityLines = zipWith line inPeriod balances
+        activityLines = uncurry line <$> inPeriod
       }
   where
     ref = historyRef history
-    -- The history lists the newest first. Turned around, a transaction
-    -- comes after the ones it spends from, and the sort by block keeps
-    -- that order inside a block.
     confirmed =
-      sortOn
-        (\(height, _, _, _) -> height)
-        [ (height, time, status, info)
-        | info <- reverse (listedTxInfo <$> transactions),
-          Just (height, time) <- [confirmedIn info],
+      inChainOrder
+        (\(entry, _, _) -> entryBlock entry)
+        [ (entry, status, info)
+        | info <- listedTxInfo <$> transactions,
+          Just entry <- [accountEntry info],
           OnChain status <- [txInfoStatus info]
         ]
-    amountOf (_, _, _, info) = summaryAmount (txInfoSummary info)
-    opening = sum [amountOf row | row@(height, _, _, _) <- confirmed, Just height <= openingBlock]
-    inPeriod = [row | row@(height, _, _, _) <- confirmed, Just height > openingBlock, Just height <= lastBlock]
-    -- The balance after each line
-    balances = drop 1 (scanl (+) opening (amountOf <$> inPeriod))
-    line (height, time, status, info) balance =
+    -- Each confirmed transaction with the balance after it
+    settled = zip confirmed (balancesAfter [entry | (entry, _, _) <- confirmed])
+    opening = last (0 : [balance | ((entry, _, _), balance) <- settled, Just (entryBlock entry) <= openingBlock])
+    inPeriod = [row | row@((entry, _, _), _) <- settled, Just (entryBlock entry) > openingBlock, Just (entryBlock entry) <= lastBlock]
+    line (entry, status, info) balance =
       StatementLine
-        { lineDay = dayAt zoneAt <$> time,
-          lineName = lineDescription (transferOf naming summary others) (summaryAmount summary) (transactionName net status ((ref, info) NonEmpty.:| others)),
+        { lineDay = dayAt zoneAt <$> entryTime entry,
+          lineName = lineDescription (transferOf naming summary others) (entryAmount entry) (transactionName net status ((ref, info) NonEmpty.:| others)),
           lineTxid = chainTxid status,
-          lineBlock = height,
-          lineAmount = summaryAmount summary,
-          lineFee = if ownTransaction summary then Just (summaryFee summary) else Nothing,
+          lineBlock = entryBlock entry,
+          lineAmount = entryAmount entry,
+          lineFee = entryFee entry,
           lineBalance = fromInteger balance
         }
       where
@@ -465,6 +466,62 @@ portfolioActivity zoneAt naming net seenBy openingBlock lastBlock history transa
         -- The other portfolios that see the transaction. This one comes
         -- first, so that its own label names the line.
         others = [seen | seen@(other, _) <- Map.findWithDefault [] (chainTxid status) seenBy, other /= ref]
+
+{- The entries of an account -}
+
+-- | What a confirmed transaction is to the account of its portfolio, in
+-- figures: its block, the time of that block, what the portfolio gains,
+-- or loses below zero, fee included, and the fee when the portfolio paid
+-- it, which is part of the amount. The portfolio paid the fee when every
+-- input of the transaction is one of its coins.
+--
+-- A line of the statement states these figures (the type
+-- t'StatementLine'), and the figures of a month add them up
+-- ("Haskoin.Wallet.Activity"). Both take them from here, so that a month
+-- and its statement agree.
+data AccountEntry = AccountEntry
+  { entryBlock :: !BlockHeight,
+    entryTime :: !(Maybe UTCTime),
+    entryAmount :: !Integer,
+    entryFee :: !(Maybe Natural)
+  }
+  deriving (Eq, Show)
+
+-- | The entry of a transaction in the account of its portfolio. Nothing
+-- for a transaction a statement leaves out: an unconfirmed one, a dead
+-- one and one in preparation ('confirmedIn').
+--
+-- The entry is worked out whole, and holds nothing of the transaction: a
+-- reader of a long history keeps the entries and lets each transaction
+-- go ('Haskoin.Wallet.Database.TxInfo.settledHistoryWith').
+accountEntry :: TxInfo n -> Maybe AccountEntry
+accountEntry info = do
+  (height, time) <- confirmedIn info
+  let summary = txInfoSummary info
+      fee = if ownTransaction summary then Just $! summaryFee summary else Nothing
+  return $! rnf time `seq` AccountEntry height time (summaryAmount summary) fee
+
+-- | The rows of an account in the order of the chain, given the block of
+-- each, and the rows as the history lists them, the newest first. Turned
+-- around, a transaction comes after the ones it spends from, and the
+-- sort by block keeps that order inside a block.
+inChainOrder :: (row -> BlockHeight) -> [row] -> [row]
+inChainOrder blockOf = sortOn blockOf . reverse
+
+-- | The balance of an account after each of its entries, in their order,
+-- from an account that holds nothing
+balancesAfter :: [AccountEntry] -> [Integer]
+balancesAfter = drop 1 . scanl (+) 0 . map entryAmount
+
+-- | Why the figures of an account are refused: its transactions take its
+-- balance below zero, which a sound history never does
+belowZeroRefusal :: (NetworkRecord net) => PortfolioRef -> net -> String
+belowZeroRefusal ref net =
+  "The transactions of "
+    <> cs (portfolioRefName WithWallets ref)
+    <> " on "
+    <> net.name
+    <> " take its balance below zero: hw sync --full reads them again"
 
 {- A payment from one portfolio to another -}
 

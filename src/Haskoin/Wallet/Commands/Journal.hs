@@ -191,6 +191,7 @@ changesJournal = \case
   CommandAddresses {} -> False
   CommandBalances {} -> False
   CommandTxs {} -> False
+  CommandActivity _ _ -> False
   CommandPendingTxs {} -> False
   CommandCoins {} -> False
   CommandTags -> False

@@ -35,6 +35,7 @@
 -- * "Haskoin.Wallet.Cli.Parser.Coin": coins, lockcoin and unlockcoin
 -- * "Haskoin.Wallet.Cli.Parser.Transaction": txs, pendingtxs, exporttx,
 --   importtx and deletetx
+-- * "Haskoin.Wallet.Cli.Parser.Activity": activity
 -- * "Haskoin.Wallet.Cli.Parser.Payment": preparetx, preparesendall and fees
 -- * "Haskoin.Wallet.Cli.Parser.Signing": signtx
 -- * "Haskoin.Wallet.Cli.Parser.Send": send, sendall and broadcast
@@ -70,6 +71,7 @@ import Data.String.Conversions (cs)
 import Data.Version (showVersion)
 import Haskoin.Wallet.Amounts (AmountUnit, readUnit)
 import Haskoin.Wallet.Cli.Command
+import Haskoin.Wallet.Cli.Parser.Activity (activityCommand)
 import Haskoin.Wallet.Cli.Parser.Address (addressesCommand, balancesCommand, receiveCommand)
 import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Backup (backupCommand, restoreDatabaseCommand, showBackupsCommand)
@@ -324,6 +326,7 @@ Type hw COMMAND --help for the help of a command.
           CommandGroup
             "Transactions"
             [ txsCommand,
+              activityCommand,
               pendingTxsCommand,
               exportTxCommand,
               importTxCommand,

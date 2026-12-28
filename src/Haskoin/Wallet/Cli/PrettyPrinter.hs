@@ -48,6 +48,7 @@
 -- * "Haskoin.Wallet.Cli.PrettyPrinter.Coin": coins and their table
 -- * "Haskoin.Wallet.Cli.PrettyPrinter.Transaction": transactions, the
 --   tables of txs and pendingtxs
+-- * "Haskoin.Wallet.Cli.PrettyPrinter.Activity": the months of activity
 -- * "Haskoin.Wallet.Cli.PrettyPrinter.Payment": what a command says before
 --   it prepares a payment, and fee rates
 -- * "Haskoin.Wallet.Cli.PrettyPrinter.Sweep": sweeps
@@ -78,6 +79,7 @@ module Haskoin.Wallet.Cli.PrettyPrinter
     module Haskoin.Wallet.Cli.PrettyPrinter.Address,
     module Haskoin.Wallet.Cli.PrettyPrinter.Coin,
     module Haskoin.Wallet.Cli.PrettyPrinter.Transaction,
+    module Haskoin.Wallet.Cli.PrettyPrinter.Activity,
     module Haskoin.Wallet.Cli.PrettyPrinter.Payment,
     module Haskoin.Wallet.Cli.PrettyPrinter.Sweep,
     module Haskoin.Wallet.Cli.PrettyPrinter.BumpFee,
@@ -96,6 +98,7 @@ import Data.Time (getCurrentTime)
 import Haskoin
 import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.Command (AddressCode (..), CoinsListed, TxShown (..), WordsLayout (..))
+import Haskoin.Wallet.Cli.PrettyPrinter.Activity
 import Haskoin.Wallet.Cli.PrettyPrinter.Address
 import Haskoin.Wallet.Cli.PrettyPrinter.AddressWords
 import Haskoin.Wallet.Cli.PrettyPrinter.Backup
@@ -294,6 +297,7 @@ responsePrinter choice view naming code shown listed layout answer =
           <> [bitcoinLeftOutDoc | bitcoinLeftOut]
           <> [noServerDoc notServed | not (null notServed)]
           <> [failedNetworksDoc "left out" notSearched | not (null notSearched)]
+    ResponseActivity groups -> renderIO $ activityDoc choice naming groups
     ResponseFees net rates -> do
       now <- getCurrentTime
       renderIO $ feeRatesDoc net now rates

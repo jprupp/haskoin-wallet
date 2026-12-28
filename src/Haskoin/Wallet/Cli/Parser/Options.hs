@@ -57,6 +57,7 @@ module Haskoin.Wallet.Cli.Parser.Options
     yesOption,
     fileArgument,
     fileCompletion,
+    notANumberFrom,
   )
 where
 
@@ -599,3 +600,12 @@ fileArgument desc =
 -- | The shell completes a file name with the files and directories
 fileCompletion :: (HasCompleter f) => Mod f a
 fileCompletion = completer (mkCompleter completeFile)
+
+{- Numbers -}
+
+-- | The refusal of a number option that has limits, in one form for
+-- every one of them: the value typed, and the numbers the option takes,
+-- as its help gives them. A word that is no number gets it too: the
+-- limits tell what to type.
+notANumberFrom :: String -> String -> String
+notANumberFrom limits typed = typed <> " is not a number " <> limits

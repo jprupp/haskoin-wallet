@@ -27,7 +27,7 @@ import Haskoin.Wallet.Database.ChangeChain (txidsAtQuery)
 import Haskoin.Wallet.Database.Coin (accountCoinsQuery)
 import Haskoin.Wallet.Database.RawTx (insertRawTx, lookupRawTx, unsoundRawTxs)
 import Haskoin.Wallet.Database.Tag (TagFilter (..), TxTagFilter (..), coinAtKept)
-import Haskoin.Wallet.Database.TxInfo (Standing (..), amountsThroughQuery, blockSummariesQuery, liveAmountsQuery, liveSummariesQuery, settledSummariesQuery, standingBytes, unconfirmedSummariesQuery)
+import Haskoin.Wallet.Database.TxInfo (Standing (..), amountsThroughQuery, blockSummariesQuery, confirmedBlocksQuery, liveAmountsQuery, liveSummariesQuery, settledSummariesQuery, standingBytes, unconfirmedSummariesQuery)
 import Haskoin.Wallet.TestUtils
 import System.FilePath ((</>))
 import Test.Hspec
@@ -242,6 +242,15 @@ indexesSpec =
         globalMigration
         plan <- queryPlanOf =<< renderQuerySelect (unconfirmedSummariesQuery pool)
         liftIO $ plan `shouldBe` ["SEARCH d_b_tx_info USING INDEX d_b_tx_info_pool_block_ref (portfolio=? AND network=? AND block_ref<?)"]
+
+    -- activity asks for the blocks of each other portfolio on a network.
+    -- The transactions of the active portfolio, and the summaries of
+    -- every other pool, stay unread.
+    it "find the blocks of the confirmed transactions of a portfolio on a network from the index on the block references" $
+      inMemory $ do
+        globalMigration
+        plan <- queryPlanOf =<< renderQuerySelect (confirmedBlocksQuery pool)
+        liftIO $ plan `shouldBe` ["SEARCH d_b_tx_info USING INDEX d_b_tx_info_pool_block_ref (portfolio=? AND network=? AND block_ref>?)"]
 
     -- tag follows the payments of an address down to their change, and
     -- asks for the transactions of each address on the way. An address

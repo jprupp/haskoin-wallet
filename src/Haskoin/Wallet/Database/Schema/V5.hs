@@ -424,6 +424,7 @@ DBSyncedBlock
   network Text
   block Text
   height Int
+  time Int
   settledBlock Text
   settledHeight Int
   Primary portfolio network

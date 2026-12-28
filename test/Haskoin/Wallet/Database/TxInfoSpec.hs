@@ -67,6 +67,7 @@ spec = do
   balanceSpec
   historySpec
   wholeHistorySpec
+  summedHistorySpec
   -- A transaction, its summary and the parts of the summary read back as
   -- they were written
   testIdentity
@@ -2057,6 +2058,92 @@ wholeHistorySpec =
           `dbShouldBeE` Map.fromList [(fakeTxHash 1, []), (fakeTxHash 2, [fakeTxHash 3]), (fakeTxHash 3, [])]
         (replacements . map listedTxInfo <$> wholeHistory pool)
           `dbShouldBeE` Map.fromList [(fakeTxHash 1, []), (fakeTxHash 2, []), (fakeTxHash 3, [])]
+
+-- The story is the one above: the pool is paid 50000 in block 800000, and
+-- spends 41000 of it in block 800001, fee included.
+summedHistorySpec :: Spec
+summedHistorySpec =
+  describe "The history of a pool, as a command that adds it up reads it" $ do
+    let paidAndSpent = do
+          pool <- testPool
+          _ <- record pool payment
+          _ <- record pool spend
+          return pool
+        -- A second payment of 70000 that no block holds yet
+        unconfirmedPayment = incomingTx (fakeTxHash 3) (Store.MemRef 1700000600) (externalAddr 0) 70000
+        amountOf = summaryAmount . txInfoSummary
+
+    it "gives what is kept of each transaction, the newest first" $
+      inDatabaseE $ do
+        pool <- paidAndSpent
+        settledHistoryWith (Just . amountOf) pool `dbShouldBeE` [-41000, 50000]
+
+    it "gives each transaction with its block and the time of that block" $
+      inDatabaseE $ do
+        pool <- paidAndSpent
+        settledHistoryWith (\info -> Just (chainBlock (chainOf info), chainTime (chainOf info))) pool
+          `dbShouldBeE` [(Store.BlockRef 800001 1, Just seenTime), (Store.BlockRef 800000 1, Just seenTime)]
+
+    it "leaves out a transaction that nothing is kept of" $
+      inDatabaseE $ do
+        pool <- paidAndSpent
+        settledHistoryWith (\info -> if amountOf info > 0 then Just (amountOf info) else Nothing) pool `dbShouldBeE` [50000]
+
+    it "leaves the unconfirmed transactions out, which are read apart" $
+      inDatabaseE $ do
+        pool <- paidAndSpent
+        _ <- record pool unconfirmedPayment
+        settledHistoryWith (Just . amountOf) pool `dbShouldBeE` [-41000, 50000]
+        (map amountOf <$> bareUnconfirmed pool) `dbShouldBeE` [70000]
+
+    it "leaves the transactions of another portfolio out" $
+      inDatabaseE $ do
+        pool <- paidAndSpent
+        otherPool <- (`portfolioPool` btc) <$> portfolioOf testMnemonic2
+        _ <- lift $ repsertSummary otherPool (fakeTxHash 8) (Store.BlockRef 800002 1) seenTime paymentSummary Nothing
+        settledHistoryWith (Just . amountOf) pool `dbShouldBeE` [-41000, 50000]
+
+    it "reads forty transactions in one statement, as it reads four" $
+      inDatabaseE $ do
+        pool <- testPool
+        let paidAndSpentAgain n = do
+              _ <- record pool (incomingTx (fakeTxHash (2 * n - 1)) (Store.BlockRef (800000 + fromIntegral n) 1) (externalAddr 0) 50000)
+              record pool (spendingStoreTx (fakeTxHash (2 * n)) (Store.BlockRef (800000 + fromIntegral n) 2) (fakeTxHash (2 * n - 1), 0) (externalAddr 0) [(otherAddr 0, 49000)])
+            statementsOfRead = snd <$> lift (countingStatements (runExceptT (settledHistoryWith (Just . amountOf) pool)))
+        mapM_ paidAndSpentAgain [1, 2]
+        statementsOfRead `dbShouldBeE` 1
+        mapM_ paidAndSpentAgain [3 .. 20]
+        statementsOfRead `dbShouldBeE` 1
+
+    it "says that a pool has no transaction when another portfolio alone has one" $
+      inDatabaseE $ do
+        pool <- testPool
+        otherPool <- (`portfolioPool` btc) <$> portfolioOf testMnemonic2
+        _ <- lift $ repsertSummary otherPool (fakeTxHash 8) (Store.BlockRef 800002 1) seenTime paymentSummary Nothing
+        lift (poolHasTxs pool) `dbShouldBeE` False
+
+    it "says that a pool has a transaction when its one transaction is dead, as txs lists it" $
+      inDatabaseE $ do
+        pool <- testPool
+        _ <- record pool unconfirmedPayment
+        lift $ markTxInfoDead pool 800002 (fakeTxHash 3)
+        lift (poolHasTxs pool) `dbShouldBeE` True
+
+    -- The block 800000 holds two transactions of the pool
+    it "gives each block of the confirmed transactions of a pool once, with its time, the lowest first" $
+      inDatabaseE $ do
+        pool <- paidAndSpent
+        _ <- record pool (incomingTx (fakeTxHash 4) (Store.BlockRef 800000 2) (externalAddr 0) 70000)
+        confirmedBlocksOf pool `dbShouldBeE` [(800000, seenTime), (800001, seenTime)]
+
+    it "gives no block for an unconfirmed transaction, for a dead one, or for one of another portfolio" $
+      inDatabaseE $ do
+        pool <- paidAndSpent
+        _ <- record pool unconfirmedPayment
+        lift $ markTxInfoDead pool 800002 (fakeTxHash 2)
+        otherPool <- (`portfolioPool` btc) <$> portfolioOf testMnemonic2
+        _ <- lift $ repsertSummary otherPool (fakeTxHash 8) (Store.BlockRef 800002 1) seenTime paymentSummary Nothing
+        confirmedBlocksOf pool `dbShouldBeE` [(800000, seenTime)]
 
 historySpec :: Spec
 historySpec =

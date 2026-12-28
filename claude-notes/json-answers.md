@@ -19,6 +19,7 @@ rely on. The memory `json-answers` has the decisions.
   pending transaction, in two portfolios: `everyPendingState`.
 - A sent transaction that stays pending: `withChainAwayAfterSending`. The next
   `sync` finds it, and moves it from `pendingtxs` to `txs`.
+- An answer that changes with the day (`activity`): `activity.md`, "Tests".
 
 ## What an answer holds
 

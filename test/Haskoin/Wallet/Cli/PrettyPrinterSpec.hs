@@ -21,10 +21,11 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Data.Time (addUTCTime)
+import Data.Time (addUTCTime, fromGregorian)
 import GHC.IO.Handle (hDuplicate, hDuplicateTo)
 import Haskoin hiding (network, onChain)
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Wallet.Activity
 import Haskoin.Wallet.Amounts (AmountUnit (..), UnitChoice (..))
 import Haskoin.Wallet.Cli.Listing (ChunkAt (..))
 import Haskoin.Wallet.Cli.Parser (AddressCode (..), CoinsListed (..), Command (..), NewPortfolio (..), Recover (..), TxShown (..), WordsLayout (..))
@@ -94,6 +95,7 @@ spec = do
   outsideTextSpec
   hiddenKeySpec
   addressBookSpec
+  activitySpec
   screenSpec
 
 {- Fixtures of this spec -}
@@ -5247,12 +5249,98 @@ screenFixtures =
     ("quiet syncs", syncResultsPrinter unitB [shownWallet [shownPortfolio], (shownWallet [shownPortfolio {portfolioShownIndex = 1, portfolioShownActive = False}]) {walletShownIndex = 2, walletShownFingerprint = testFingerprint2}] [quietSync, quietOn mainPortfolioRef (AnyNetwork bch), quietOn otherRef (AnyNetwork btc)]),
     ("sync", syncResultsPrinter unitB [(shownWallet [shownPortfolio {portfolioShownDescription = "daily spending"}]) {walletShownDescription = "Family"}] [quietSync {syncResTxUpdates = 2, syncResCoinUpdates = 3}, (quietOn mainPortfolioRef (AnyNetwork btcTest4)) {syncResConfirmed = 80000, syncResCoins = 2, syncResTotal = 80000, syncResSpendable = 50000, syncResCoinUpdates = 2}]),
     ("held contacts", heldContactsDoc WithoutWallets [(AnyNetwork btc, [(Contact "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4" "Alice" [plainTag kycTag, plainTag rentTag] seenTime, Holder (PortfolioRef 0 1) (PoolPath Bip84 (Deriv :/ idx 0 :/ idx 3)))])]),
-    ("first contact", maybe mempty id (firstStepDoc (ResponseContacts [])))
+    ("first contact", maybe mempty id (firstStepDoc (ResponseContacts []))),
+    ("activity", activityDoc unitB WithoutWallets [(mainPlace, Just monthsShown), (Place mainPortfolioRef (AnyNetwork bch), Nothing)])
   ]
   where
     unitB = DefaultUnit UnitBitcoin
     paths = activePaths WithoutWallets
     labelled = spendingLabelled "Rent of October"
+
+-- | What portfolio0 did on btc from October 2026 to January 2027, as a
+-- sync of 28 Dec 2026 knows it. Nothing in October. In November, 12
+-- transactions bring 150000 and take 41000, of which 1000 of fees:
+-- 150000 - 41000 = 109000. In December, 1 transaction takes 9000, of
+-- which 500 of fees: 109000 - 9000 = 100000. Two unconfirmed
+-- transactions would take 20000 more.
+monthsShown :: Activity
+monthsShown =
+  Activity
+    { months =
+        [ MonthActivity (CalendarMonth 2026 10) (Just (WholeMonth, MonthFigures 0 0 0 0 0)),
+          MonthActivity (CalendarMonth 2026 11) (Just (WholeMonth, MonthFigures 12 150000 41000 1000 109000)),
+          MonthActivity (CalendarMonth 2026 12) (Just (UpToSync, MonthFigures 1 0 9000 500 100000)),
+          MonthActivity (CalendarMonth 2027 1) Nothing
+        ],
+      through = fromGregorian 2026 12 28,
+      unconfirmed = LeftOut 2 (-20000),
+      balances = [BalancePoint (fromGregorian 2026 11 3) 109000, BalancePoint (fromGregorian 2026 12 9) 100000]
+    }
+
+activitySpec :: Spec
+activitySpec =
+  describe "The months of activity, as hw shows them" $ do
+    let shown = activityDoc (DefaultUnit UnitBitcoin) WithoutWallets
+    it "gives each month on a line: its transactions, what came in, what went out, the fees and the balance at its end, in columns" $
+      take 4 (renderedLines (shown [(mainPlace, Just monthsShown)]))
+        `shouldBe` [ "portfolio0  btc",
+                     "Oct 2026  no transactions      0.00000000 btc      0.00000000 btc  fees 0.00000000 btc  balance 0.00000000 btc",
+                     "Nov 2026  12 transactions     +0.00150000 btc     -0.00041000 btc  fees 0.00001000 btc  balance 0.00109000 btc",
+                     "Dec 2026    1 transaction      0.00000000 btc     -0.00009000 btc  fees 0.00000500 btc  balance 0.00100000 btc"
+                   ]
+
+    it "says of a month after the last sync that it is one, with no figure" $
+      [line | line <- renderedLines (shown [(mainPlace, Just monthsShown)]), "Jan 2027" `isPrefixOf` line] `shouldBe` ["Jan 2027  after the last sync"]
+
+    it "says below the months where the figures stop, and what the unconfirmed transactions would change" $
+      drop 5 (renderedLines (shown [(mainPlace, Just monthsShown)]))
+        `shouldBe` [ "The figures stop at the last sync, which reached a block dated 28 December 2026.",
+                     "2 unconfirmed transactions are left out, which would change the balance by -0.00020000 btc."
+                   ]
+
+    it "says nothing of unconfirmed transactions when there are none" $
+      drop 5 (renderedLines (shown [(mainPlace, Just monthsShown {unconfirmed = LeftOut 0 0})]))
+        `shouldBe` ["The figures stop at the last sync, which reached a block dated 28 December 2026."]
+
+    it "counts one unconfirmed transaction as one, with a plus when it would add to the balance" $
+      drop 6 (renderedLines (shown [(mainPlace, Just monthsShown {unconfirmed = LeftOut 1 50000})]))
+        `shouldBe` ["1 unconfirmed transaction is left out, which would change the balance by +0.00050000 btc."]
+
+    -- The last sync of the portfolio reached a block dated 25 Nov 2026
+    it "says where the figures stop under the months when no month has a figure" $
+      renderedLines (shown [(mainPlace, Just (Activity [MonthActivity (CalendarMonth 2026 12) Nothing, MonthActivity (CalendarMonth 2027 1) Nothing] (fromGregorian 2026 11 25) (LeftOut 0 0) []))])
+        `shouldBe` [ "portfolio0  btc",
+                     "Dec 2026  after the last sync",
+                     "Jan 2027  after the last sync",
+                     "The figures stop at the last sync, which reached a block dated 25 November 2026."
+                   ]
+
+    it "gives the amounts in the unit asked for" $
+      take 1 (drop 2 (renderedLines (activityDoc (AskedUnit UnitSatoshi) WithoutWallets [(mainPlace, Just monthsShown)])))
+        `shouldBe` ["Nov 2026  12 transactions         +150000 sats          -41000 sats  fees 1000 sats  balance 109000 sats"]
+
+    it "says of a network where the portfolio never synced that it is not synced, with no month, under the months of the network before it" $
+      drop 7 (renderedLines (shown [(mainPlace, Just monthsShown), (Place mainPortfolioRef (AnyNetwork bch), Nothing)]))
+        `shouldBe` ["", "portfolio0  bch  not synced"]
+
+    it "names the wallet of the portfolio when the database has several wallets" $
+      take 1 (renderedLines (activityDoc (DefaultUnit UnitBitcoin) WithWallets [(mainPlace, Just monthsShown)])) `shouldBe` ["portfolio0 of wallet0  btc"]
+
+    it "says that there is no activity to display for an answer that has no network" $
+      renderedLines (shown []) `shouldBe` ["There is no activity to display"]
+
+    -- The month, its transactions and the two amounts take 65 columns,
+    -- and the fees would end at column 86. October takes two lines too,
+    -- after the line of the title.
+    it "puts the fees and the balance of a month on a second line on a screen of 80 columns" $
+      take 2 (drop 3 (linesOnScreen 80 (shown [(mainPlace, Just monthsShown)])))
+        `shouldBe` [ "Nov 2026  12 transactions     +0.00150000 btc     -0.00041000 btc",
+                     "  fees 0.00001000 btc  balance 0.00109000 btc"
+                   ]
+
+    it "keeps a month on one line in a file, whatever its width" $
+      take 1 (drop 2 (linesInFile (shown [(mainPlace, Just monthsShown)])))
+        `shouldBe` ["Nov 2026  12 transactions     +0.00150000 btc     -0.00041000 btc  fees 0.00001000 btc  balance 0.00109000 btc"]
 
 -- | A view by its name among 'screenFixtures'
 screenFixture :: String -> PP.Doc Style

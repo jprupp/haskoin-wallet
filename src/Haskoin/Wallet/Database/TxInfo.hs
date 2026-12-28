@@ -134,6 +134,11 @@ module Haskoin.Wallet.Database.TxInfo
     listedTxsAfter,
     withBalance,
     wholeHistory,
+    settledHistoryWith,
+    bareUnconfirmed,
+    poolHasTxs,
+    confirmedBlocksOf,
+    confirmedBlocksQuery,
     keptTxsAfter,
     keptLookedUpAtMost,
     keptTxsAfterBy,
@@ -203,7 +208,7 @@ module Haskoin.Wallet.Database.TxInfo
   )
 where
 
-import Conduit (MonadUnliftIO)
+import Conduit (MonadUnliftIO, await, runConduit, (.|))
 import Control.DeepSeq (rnf)
 import Control.Monad
 import Control.Monad.Except
@@ -1669,6 +1674,88 @@ wholeHistory pool = do
   infos <- chainTxInfosBy (\_ _ -> return []) pool heightM rows
   total <- lift $ poolTotal pool
   return $! fst <$> withBalances UsualOrder total infos
+
+-- | The transactions of the pool as their rows alone tell them, for a
+-- command that adds up a whole history and shows no transaction of it:
+-- what the function given keeps of each transaction that is not
+-- unconfirmed, in the order of txs, the newest first. The dead ones are
+-- among them.
+--
+-- A transaction comes without its label, its tags, its contacts and the
+-- addresses other portfolios hold, which a view needs and a sum does not
+-- ('fillTxInfos'), and with no count of confirmations. So the read is
+-- one query, where 'wholeHistory' asks several more about every row.
+--
+-- The rows come from the database one at a time, and each is let go of
+-- as soon as the function has what it keeps of it, which must hold
+-- nothing of the transaction: neither the rows nor the summaries of a
+-- long history are ever in memory together.
+settledHistoryWith :: (MonadUnliftIO m, HwNetwork n) => (TxInfo n -> Maybe a) -> Pool n -> ExceptT String (DB m) [a]
+settledHistoryWith kept pool =
+  ExceptT . runConduit $
+    selectSource (settledSummariesQuery UsualOrder pool Nothing Nothing Nothing) .| keptSoFar []
+  where
+    keptSoFar found =
+      await >>= \case
+        Nothing -> return (Right (reverse found))
+        Just row -> case decodedRow pool.poolNetwork (entityVal row) of
+          Left failure -> return (Left failure)
+          Right decoded -> case kept (bareTx decoded) of
+            Nothing -> keptSoFar found
+            Just one -> one `seq` keptSoFar (one : found)
+
+-- | The unconfirmed transactions of the pool as their rows alone tell
+-- them, in the order of txs: those 'settledHistoryWith' leaves out. They
+-- are few.
+bareUnconfirmed :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT String (DB m) [TxInfo n]
+bareUnconfirmed pool = do
+  rows <- unconfirmedSummaryRows pool
+  liftEither $ map bareTx <$> mapM (decodedRow pool.poolNetwork) rows
+
+-- | A transaction on the chain as its row alone tells it: no label, no
+-- replacement, no count of confirmations
+bareTx :: DecodedRow n -> TxInfo n
+bareTx row = chainTx Nothing row "" []
+
+-- | Whether the pool has a transaction, in whatever state: confirmed,
+-- unconfirmed or dead. txs then has a section for its network, and a
+-- command that sums up the history of the pool has one too.
+poolHasTxs :: (MonadUnliftIO m) => Pool n -> DB m Bool
+poolHasTxs pool =
+  fmap (not . null) . select . from $ \t -> do
+    where_ $ ofPool pool t
+    limit 1
+    return (t ^. DBTxInfoTxid)
+
+-- | The block of each confirmed live transaction of the pool, each block
+-- once: its height and its time. The rule that says which transactions a
+-- statement counts up to a day looks at the blocks of every portfolio on
+-- the network ('Haskoin.Wallet.Report.Statement.firstDaysCounted'), and
+-- a command that shows one portfolio asks for those of the others here.
+--
+-- Nothing else of a row is read: no summary is decoded. 'wholeHistory'
+-- of every portfolio gives the same blocks, at the cost of every
+-- transaction of the database, which a command that shows one portfolio
+-- must not pay. The index by block reference finds the rows of the pool,
+-- so the transactions of the other pools cost nothing.
+confirmedBlocksOf :: (MonadUnliftIO m) => Pool n -> ExceptT String (DB m) [(BlockHeight, UTCTime)]
+confirmedBlocksOf pool = do
+  rows <- lift . select $ confirmedBlocksQuery pool
+  refs <- liftEither . forM rows $ \(Value refBytes, Value time) -> (\ref -> (ref, time)) <$> decodeSerial refBytes
+  -- The query gives the references of blocks alone
+  return $ Map.toAscList (Map.fromList [(height, time) | (Store.BlockRef height _, time) <- refs])
+
+-- | The query of 'confirmedBlocksOf': the block reference and the time
+-- of every live summary of the pool that is not in the mempool
+-- ('firstBlockRef')
+confirmedBlocksQuery :: Pool n -> SqlQuery (SqlExpr (E.Value BS.ByteString), SqlExpr (E.Value UTCTime))
+confirmedBlocksQuery pool =
+  from $ \t -> do
+    where_ $
+      ofPool pool t
+        &&. t ^. DBTxInfoBlockRef >=. val firstBlockRef
+        &&. t ^. DBTxInfoDead ==. val False
+    return (t ^. DBTxInfoBlockRef, t ^. DBTxInfoTime)
 
 -- | The transactions of txs that a filter of tags keeps, after the
 -- cursor, or the first ones, up to the count, or all of them, in the

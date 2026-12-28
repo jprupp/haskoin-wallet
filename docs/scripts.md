@@ -255,9 +255,10 @@ question, and that it needs a person at a terminal.
 ## Reading a listing
 
 A program that shows the wallet, as a desktop application does, reads
-`portfolios`, `balances`, `txs`, `pendingtxs`, `coins` and `addresses` with
-`--json`. The section of each command says what its rows are. This section says
-how to put the answers together without a wrong amount or a second sending.
+`portfolios`, `balances`, `txs`, `activity`, `pendingtxs`, `coins` and
+`addresses` with `--json`. The section of each command says what its rows
+are. This section says how to put the answers together without a wrong amount
+or a second sending.
 
 **A listing answers while a `sync` runs.** These commands do not wait for
 another `hw` command, and show the wallet as it was before that command: see
@@ -283,6 +284,7 @@ zeros with `synced` at `true`. Read that key first:
 |---|---|---|
 | `portfolios` | The network has `"synced": false` and a balance of zeros | The network has `"synced": true` and a balance of zeros |
 | `balances`, `txs`, `coins` | A group with `"synced": false` and no row | No group |
+| `activity` | A group with `"synced": false` and no month | No group |
 | `addresses` | Each address has `"synced": false` and a balance of zeros | Each address has `"synced": true` and a balance of zeros |
 
 A network where the portfolio has no address has no group, synced or not. A
@@ -300,6 +302,18 @@ than one `amount`. Do not add up the amounts of a filtered list to find a
 balance. The total of `balances` is another matter: under `--tag`, it adds up
 the addresses that have the tag, and on a page, it is still the total of the
 whole network.
+
+**The months and the balance over time.** [`activity`](transactions.md#hw-activity)
+gives the figures of each calendar month and the balance at the end of each
+day on which it changed, in one answer that reads no transaction in full. Its
+groups are those of `txs`. Its figures are those of an account statement:
+they count confirmed transactions only, and stop at the day of `through`.
+Read `coverage` before the figures of a month. A month with `"none"` is one
+that `hw` knows nothing of, and has no figure: do not draw it as zero.
+`through` is the day of the last sync of that portfolio, which can be older
+than the last sync of another portfolio on the same network. No figure counts
+what `unconfirmed` holds. Add its `amount` to the last `closing` for what the
+portfolio holds with its unconfirmed transactions.
 
 **One page after another.** Give `--network`, `--max`, and `--after` with the
 last row that you read: its `txid` for `txs`, and the `txid` and the `index`

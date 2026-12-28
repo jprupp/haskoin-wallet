@@ -1347,6 +1347,17 @@ spec = do
         syncedBlock mainPool `dbShouldBeE` Just (SyncedBlock (headerHash (blockAt 800002 1).header) 800002)
         syncedBlock secondPool `dbShouldBeE` Nothing
 
+    -- The block 800002 was mined at 1700000000, 14 Nov 2023 at 22:13:20
+    -- UTC, and the block 800003 at 1704196800, 2 Jan 2024 at 12:00 UTC
+    it "is stored with the time of its header for each portfolio: a later sync of another portfolio leaves the time of the first" $
+      inDatabaseE $ do
+        (mainPool, secondPool) <- twoAccounts
+        let laterChain = twoWalletsStore {fakeBest = blockMinedAt 800003 7 1704196800 0, fakeBlocks = [blockAt 800002 1, blockMinedAt 800003 7 1704196800 0]}
+        _ <- syncWith twoWalletsStore mainPool
+        _ <- syncWith laterChain secondPool
+        syncedTime mainPool `dbShouldBeE` Just 1700000000
+        syncedTime secondPool `dbShouldBeE` Just 1704196800
+
     it "is what the incremental sync of each portfolio asks the store about" $
       inDatabaseE $ do
         (mainPool, secondPool) <- twoAccounts

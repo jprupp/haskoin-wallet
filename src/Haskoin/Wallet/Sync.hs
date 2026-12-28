@@ -775,7 +775,7 @@ sync cfg plainStore pool mode watch = do
   pruneRawTxs full refreshed resending.nowRetired
   lift $ do
     updateBest net (headerHash best.header) best.height best.header.timestamp
-    updateSyncedBlock pool (SyncedBlock (headerHash best.header) best.height) seen.settledNow
+    updateSyncedBlock pool (SyncedBlock (headerHash best.header) best.height) best.header.timestamp seen.settledNow
   -- After the best block, which matures the coins of a coinbase
   totals <- coinTotals pool
   return

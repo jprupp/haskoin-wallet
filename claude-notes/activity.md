@@ -1,0 +1,63 @@
+# Monthly activity
+
+`activity`: the figures of each month and the balance of each day. The rules
+are in the header of `Activity.hs` (pure), the reads in `Commands/Activity.hs`,
+the keys of `--json` in `docs/transactions.md`.
+
+## The figures
+
+- A month must equal the account statement of its first to its last day. Both
+  take the amount and the fee of a transaction from `accountEntry`, and the
+  day a block counts on from `firstDaysCounted` (`Report/`): change a rule
+  there, never on one side. `ActivitySpec` states the agreement as a property.
+- The groups are those of `txs`: a network has one when the portfolio has
+  any row there, dead ones too (`poolHasTxs`), and says `not synced` when it
+  has an address and never synced (`sectionSync`).
+
+## Where the figures stop
+
+- On the day of the block that the last sync of the pool reached: `time` of
+  `d_b_synced_block` (`syncedTime`), which `sync` writes with that block.
+  `activity` reads nothing of the best block of the network (`d_b_best`).
+- A pool is behind the best block after each sending from another portfolio
+  (`syncAfterSending` reads the touched pools alone), after a `sync` whose
+  store failed partway (`syncEach`), and when a block comes between the
+  syncs of two pools of one `sync`. Its figures go up to its own sync.
+- `report` goes by the best block of the network for every portfolio
+  (`refuseStale`): a statement does not see a pool that is behind.
+
+## What it costs
+
+- Measure on the home of 25000 transactions of
+  `~/src/audits/coordination/performance` (`prepare.py`), with `/usr/bin/time`:
+  0.67 s and 70 MiB, where `txs --network btc --json` takes 1.46 s and 173 MiB.
+- `--months` changes nothing to the cost: the balance of each day covers the
+  whole history, so every confirmed transaction is read at each run.
+- Without the read of the entries, a run takes 0.23 s. The rest decodes the
+  summary of each transaction, which alone says the fee and whether the
+  portfolio made the transaction: most of it is the parse of the JSON, not
+  the addresses. To read less, these would need a column, a schema change.
+- Do not read with `wholeHistory` or keep a `TxInfo`: 1.29 s and 144 MiB.
+  `settledHistoryWith` streams the rows and keeps the entry of each alone.
+- The blocks of the other portfolios come from an index alone
+  (`confirmedBlocksOf`, its plan pinned in `DatabaseSpec`). One query over
+  the table for every portfolio took 0.2 s.
+
+## Tests
+
+- hw has no option that sets its clock. A test through hw states what holds
+  on any day (`Workflow/ActivitySpec`). A whole answer is made in the test
+  process on a clock of the test: `activityTextOn`, after `lastSyncInJanuary`
+  (`Workflow/TestUtils.hs`), in `Workflow/JsonActivitySpec`.
+- The fake store dates every transaction 14 Nov 2023, and its best block
+  three minutes before the test: the months a run of hw asks for hold no
+  transaction, and the running month has no figure in the first three
+  minutes of a month. A test through hw reads the months before it.
+- The day the figures stop on, through hw: `lastSyncInJanuary` first, and
+  `TZ` set (`linesIn`). The sentence is 81 columns wide with "September".
+- A portfolio whose last sync is older than that of another: through hw,
+  `portfolio1LeftOut` then `portfolio1SyncInNovember`; in a database,
+  `poolSyncedTo` (`TestUtils.hs`) for each pool, with its own time.
+- An example of the manual with months that differ: copy the `.hw` of a test
+  home to a scratch home, then set `time` of `d_b_tx_info` and `time` of
+  `d_b_synced_block` with `sqlite3`, and run hw there.

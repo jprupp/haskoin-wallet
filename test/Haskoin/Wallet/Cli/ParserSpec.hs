@@ -86,7 +86,7 @@ spec = do
                      ("Addresses", ["receive", "show", "addresses", "balances", "label"]),
                      ("Coins", ["coins", "lockcoin", "unlockcoin"]),
                      ("Payments", ["fees", "send", "sendall", "preparetx", "preparesendall", "signtx", "broadcast", "bumpfee"]),
-                     ("Transactions", ["txs", "pendingtxs", "exporttx", "importtx", "deletetx"]),
+                     ("Transactions", ["txs", "activity", "pendingtxs", "exporttx", "importtx", "deletetx"]),
                      ("Tags", ["tag", "untag", "tags", "renametag", "deletetag"]),
                      ("Address book", ["newcontact", "contacts", "deletecontact"]),
                      ("Sweeps", ["sweep", "preparesweep", "signsweep"]),
@@ -933,6 +933,31 @@ spec = do
       parsedLine ["signtx", "--input", "unsigned.psbt", "-y"]
         `shouldBe` Right (CommandSignTx Signing {nosigHash = Nothing, input = Just "unsigned.psbt", output = Nothing, yes = True})
 
+  describe "The options of activity" $ do
+    it "shows six months on every shown network when given nothing" $
+      parsedLine ["activity"] `shouldBe` Right (CommandActivity Nothing 6)
+
+    it "takes the number of months and the one network" $
+      parsedLine ["activity", "--months", "14", "--network", "bch"] `shouldBe` Right (CommandActivity (Just (AnyNetwork bch)) 14)
+
+    it "takes one month, the running one" $
+      parsedLine ["activity", "--months", "1"] `shouldBe` Right (CommandActivity Nothing 1)
+
+    -- A hundred years of twelve months
+    it "takes 1200 months at most" $
+      parsedLine ["activity", "--months", "1200"] `shouldBe` Right (CommandActivity Nothing 1200)
+
+    it "refuses more than 1200 months" $ do
+      parsedLine ["activity", "--months", "1201"] `shouldBe` Left "option --months: 1201 is not a number from 1 to 1200"
+      parsedLine ["activity", "--months", "4000000000"] `shouldBe` Left "option --months: 4000000000 is not a number from 1 to 1200"
+
+    it "refuses no month at all" $
+      parsedLine ["activity", "--months", "0"] `shouldBe` Left "option --months: 0 is not a number from 1 to 1200"
+
+    it "refuses what is not a whole number" $ do
+      parsedLine ["activity", "--months", "six"] `shouldBe` Left "option --months: six is not a number from 1 to 1200"
+      parsedLine ["activity", "--months", "1.5"] `shouldBe` Left "option --months: 1.5 is not a number from 1 to 1200"
+
   describe "The options of exportjournal" $ do
     it "name the file alone for the journal of every transaction" $
       parsedLine ["exportjournal", "hw.ledger"] `shouldBe` Right (CommandExportJournal "hw.ledger" noTxTagFilter)
@@ -1719,6 +1744,7 @@ everyCommandLine =
     ("broadcast", ["a1075db5"]),
     ("bumpfee", ["a1075db5"]),
     ("txs", []),
+    ("activity", []),
     ("pendingtxs", []),
     ("exporttx", ["a1075db5", "tx.psbt"]),
     ("importtx", ["tx.psbt"]),

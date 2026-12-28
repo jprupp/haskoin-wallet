@@ -117,6 +117,9 @@ data Command
     -- keep by their tags, how to show each transaction or the CSV file
     -- to write them to, and the page
     CommandTxs !(Maybe AnyNetwork) !TxTagFilter !ListingOutput !(Paging HashRef)
+  | -- | The one network to give the activity of, or every one, and how
+    -- many months, up to the running one
+    CommandActivity !(Maybe AnyNetwork) !Natural
   | CommandPrepareTx !PrepareTx
   | -- | The payment to prepare, sign and send in one command, with the
     -- options of preparetx. It writes no file, so the options name no
@@ -352,6 +355,9 @@ onlyReads = \case
   CommandTxs {} -> True
   CommandPendingTxs {} -> True
   CommandContacts {} -> True
+  -- The figures of the months, which a program asks for as it asks for
+  -- the listings
+  CommandActivity _ _ -> True
   -- The tags and their uses, and the settings with the active portfolio
   CommandTags -> True
   CommandShowConfig _ -> True
@@ -460,6 +466,7 @@ networkNamedBy = \case
   CommandContacts netM _ _ _ -> netM
   CommandDeleteContact _ netM _ -> netM
   CommandTxs netM _ _ _ -> netM
+  CommandActivity netM _ -> netM
   CommandPrepareTx opts -> opts.network
   CommandSend opts -> opts.network
   CommandSendAll opts -> opts.network

@@ -129,7 +129,7 @@ filled portfolio addr n = do
   _ <- lift $ repsertSummary pool (fakeTxHash n) (Store.BlockRef 800000 1) fixtureTime paymentSummary Nothing
   lift $ setTxLabel pool (fakeTxHash n) "rent"
   lift $ P.insert_ $ pendingRow pool (spendingTx [(fakeTxHash n, 0)] [(otherAddr 0, 900)])
-  lift $ updateSyncedBlock pool (SyncedBlock (fakeBlockHash n) 800000) (SyncedBlock (fakeBlockHash 0) 799900)
+  lift $ updateSyncedBlock pool (SyncedBlock (fakeBlockHash n) 800000) 1700000000 (SyncedBlock (fakeBlockHash 0) 799900)
 
 -- | The keys of the accounts of a portfolio, read while it has them
 accountIds :: Portfolio -> ExceptT String (DB IO) [DBAccountId]
@@ -799,7 +799,7 @@ balanceSpec =
           _ <- genExtAddress def accId ""
           _ <- refreshCoins btc accId (const seenTime) [externalAddr 0] [storeCoin (fakeTxHash 1, 0) (Just 800000) (externalAddr 0) 50000]
           -- The sync that brought the coin finished, at its block
-          lift $ updateSyncedBlock (valueOn btc (accountPool acc)) (SyncedBlock (fakeBlockHash 1) 800000) (SyncedBlock (fakeBlockHash 0) 799900)
+          lift $ updateSyncedBlock (valueOn btc (accountPool acc)) (SyncedBlock (fakeBlockHash 1) 800000) 1700000000 (SyncedBlock (fakeBlockHash 0) 799900)
         -- Newest first: the second address holds nothing
         addressFunds <$> commandResponse wallet (DefaultUnit UnitBitcoin) (CommandAddresses (Target (Just (AnyNetwork btc)) (Just Bip44)) False noTagFilter (OnScreen Nothing) (Paging Nothing Nothing Nothing))
           `shouldReturn` Right [("1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", Holds (CoinTotals 0 0)), ("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", Holds (CoinTotals 50000 50000))]
@@ -909,7 +909,7 @@ viewSpec =
       inDatabaseE $ do
         portfolio <- testPortfolio
         earlier <- viewNow
-        lift $ updateSyncedBlock (portfolioPool portfolio btc) (SyncedBlock (fakeBlockHash 1) 800000) (SyncedBlock (fakeBlockHash 0) 799900)
+        lift $ updateSyncedBlock (portfolioPool portfolio btc) (SyncedBlock (fakeBlockHash 1) 800000) 1700000000 (SyncedBlock (fakeBlockHash 0) 799900)
         later <- viewNow
         liftIO $
           (networkViewSynced <$> figuresOn (AnyNetwork btc) earlier, networkViewSynced <$> figuresOn (AnyNetwork btc) later, networkViewSynced <$> figuresOn (AnyNetwork bch) later)

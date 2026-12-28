@@ -4,8 +4,9 @@
 -- confirmations are counted from, and what the lock time of a new
 -- transaction is drawn from. Also the two blocks each pool keeps of its
 -- last sync: the block the sync reached, which tells that pool whether the
--- chain moved under it, and a settled block below it, which tells whether
--- the store is still on the chain of that sync at all.
+-- chain moved under it, and whose time says up to when the pool knows the
+-- network, and a settled block below it, which tells whether the store is
+-- still on the chain of that sync at all.
 module Haskoin.Wallet.Database.BestBlock
   ( BestBlock (..),
     getBest,
@@ -13,6 +14,7 @@ module Haskoin.Wallet.Database.BestBlock
     updateBest,
     SyncedBlock (..),
     syncedBlock,
+    syncedTime,
     settledBlock,
     settledDepth,
     settledHeightBelow,
@@ -107,6 +109,23 @@ data SyncedBlock = SyncedBlock
 syncedBlock :: (MonadUnliftIO m) => Pool n -> ExceptT String (DB m) (Maybe SyncedBlock)
 syncedBlock = storedBlock dBSyncedBlockBlock dBSyncedBlockHeight
 
+-- | When the block the last sync of a pool reached was mined, by its
+-- header, in seconds of Unix time, or nothing before its first sync: the
+-- time the portfolio knows the network up to. It is refused like the
+-- block when it does not read.
+--
+-- The best block of a network has a time too ('getBest'), and it is not
+-- this one: it is the block of the newest sync of any portfolio there. A
+-- sync reads the portfolios one after the other, and the sync that
+-- follows a sending reads those of the payment alone, so a portfolio is
+-- often behind the best block of its network. What it knows stops at its
+-- own block.
+--
+-- The settled block has no time: it is compared with the chain of the
+-- store by its hash, and nothing dates it.
+syncedTime :: (MonadUnliftIO m) => Pool n -> ExceptT String (DB m) (Maybe Word32)
+syncedTime = storedOf (word32 . dBSyncedBlockTime)
+
 -- | The settled block of a pool: the block of the main chain that stood
 -- 'settledDepth' blocks below the one its last sync reached, or nothing
 -- before its first sync. It is stored with the block the sync reached, and
@@ -141,11 +160,14 @@ settledHeightBelow height = height - min height settledDepth
 
 -- | One of the two blocks the row of a pool holds, read by its columns
 storedBlock :: (MonadUnliftIO m) => (DBSyncedBlock -> Text) -> (DBSyncedBlock -> Int) -> Pool n -> ExceptT String (DB m) (Maybe SyncedBlock)
-storedBlock hashOf heightOf pool = do
+storedBlock hashOf heightOf = storedOf (\row -> SyncedBlock <$> hexToBlockHash (hashOf row) <*> word32 (heightOf row))
+
+-- | What the function given reads in the row of a pool, or nothing before
+-- the first sync of the pool. A row in which it reads nothing is refused.
+storedOf :: (MonadUnliftIO m) => (DBSyncedBlock -> Maybe a) -> Pool n -> ExceptT String (DB m) (Maybe a)
+storedOf readIn pool = do
   rowM <- lift $ P.get (syncedBlockKey pool)
-  forM rowM $ \row ->
-    liftMaybe "The block the last sync of the portfolio reached does not read: sync --full stores it again" $
-      SyncedBlock <$> hexToBlockHash (hashOf row) <*> word32 (heightOf row)
+  forM rowM $ liftMaybe "The block the last sync of the portfolio reached does not read: sync --full stores it again" . readIn
 
 -- | Whether a sync of the pool ever finished. Before the first one, hw
 -- has asked no server about the addresses of the pool, and what the
@@ -160,16 +182,18 @@ storedBlock hashOf heightOf pool = do
 poolEverSynced :: (MonadUnliftIO m) => Pool n -> DB m Bool
 poolEverSynced pool = isJust <$> P.get (syncedBlockKey pool)
 
--- | Store the block a sync of a pool reached and its settled block, in
--- place of the ones before: the sync does so once it is done
-updateSyncedBlock :: (MonadUnliftIO m) => Pool n -> SyncedBlock -> SyncedBlock -> DB m ()
-updateSyncedBlock pool reached settled =
+-- | Store the block a sync of a pool reached, with the time its header
+-- gives, and its settled block, in place of the ones before: the sync
+-- does so once it is done
+updateSyncedBlock :: (MonadUnliftIO m) => Pool n -> SyncedBlock -> Word32 -> SyncedBlock -> DB m ()
+updateSyncedBlock pool reached time settled =
   P.repsert (syncedBlockKey pool) $
     DBSyncedBlock
       { dBSyncedBlockPortfolio = pool.poolPortfolio,
         dBSyncedBlockNetwork = poolNetworkName pool,
         dBSyncedBlockBlock = blockHashToHex reached.syncedHash,
         dBSyncedBlockHeight = fromIntegral reached.syncedHeight,
+        dBSyncedBlockTime = fromIntegral time,
         dBSyncedBlockSettledBlock = blockHashToHex settled.syncedHash,
         dBSyncedBlockSettledHeight = fromIntegral settled.syncedHeight
       }

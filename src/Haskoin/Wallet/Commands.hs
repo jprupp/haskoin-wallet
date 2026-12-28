@@ -51,6 +51,7 @@
 -- * "Haskoin.Wallet.Commands.Coin": coins, lockcoin and unlockcoin
 -- * "Haskoin.Wallet.Commands.Transaction": txs, pendingtxs, importtx,
 --   exporttx and deletetx
+-- * "Haskoin.Wallet.Commands.Activity": activity
 -- * "Haskoin.Wallet.Commands.Payment": preparetx, preparesendall and fees
 -- * "Haskoin.Wallet.Commands.Signing": signtx
 -- * "Haskoin.Wallet.Commands.Send": send, sendall and broadcast
@@ -135,6 +136,7 @@ module Haskoin.Wallet.Commands
     cmdImportTx,
     cmdExportTx,
     cmdDeleteTx,
+    cmdActivity,
 
     -- * Payments: preparing, signing and sending
     cmdSend,
@@ -173,6 +175,7 @@ import Haskoin.Wallet.Amounts (UnitChoice)
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Listing
 import Haskoin.Wallet.Cli.Response
+import Haskoin.Wallet.Commands.Activity (cmdActivity)
 import Haskoin.Wallet.Commands.Address (addressesListing, balancesListing, cmdReceive)
 import Haskoin.Wallet.Commands.Backup (backUpDatabase, backUpLabels, backsUpBefore, changesLabels, changesPortfolios, cmdBackup, cmdRestoreDatabase, cmdShowBackups)
 import Haskoin.Wallet.Commands.BumpFee (cmdBumpFee)
@@ -284,6 +287,7 @@ commandAnswer cfg choice = \case
   CommandImportTx file -> cmdImportTx cfg file
   CommandExportTx named file -> cmdExportTx cfg named file
   CommandDeleteTx named yes -> cmdDeleteTx cfg named yes
+  CommandActivity netM months -> cmdActivity cfg netM months
   CommandPrepareTx opts -> cmdPrepareTx cfg choice opts
   CommandSend opts -> cmdSend cfg choice opts
   CommandSendAll opts -> cmdSendAll cfg choice opts

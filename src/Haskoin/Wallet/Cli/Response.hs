@@ -68,6 +68,7 @@ import Data.Kind (Type)
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import Haskoin
+import Haskoin.Wallet.Activity (Activity, activityPairs, notSyncedPairs, parseActivity)
 import Haskoin.Wallet.Config.TomlEdit (tomlValue)
 import Haskoin.Wallet.Contacts (Contact, Holder)
 import Haskoin.Wallet.Database.Account (PortfolioView)
@@ -435,6 +436,11 @@ data Response
     ResponseDerivedAddr !AccountRef !SoftPath !Text
   | -- | Transactions, grouped by network, as the portfolio sees them
     ResponseTxs ![On (GroupOf ListedTx)]
+  | -- | The activity of the active portfolio month by month, on each
+    -- network: what activity answers. A network where the portfolio
+    -- never synced has no activity: hw asked no server what happened
+    -- there, and states no figure for it.
+    ResponseActivity ![(Place, Maybe Activity)]
   | -- | Pending transactions, each with where it is, and the active
     -- portfolio. The listing covers every portfolio, and the screen names
     -- the portfolio after the paths of a transaction of another one than
@@ -741,6 +747,10 @@ instance ToJSON Response where
       typed "derivedaddr" ["account" .= ref, "derivation" .= path, "cutaddress" .= cut]
     ResponseTxs groups ->
       typed "txs" ["groups" .= [object (groupPairs g <> ["txs" .= groupRows g]) | On _ (GroupOf g) <- groups]]
+    -- A group has no key "accounts": the figures are those of the whole
+    -- portfolio on the network, whatever its accounts
+    ResponseActivity groups ->
+      typed "activity" ["groups" .= [object (placePairs place <> maybe notSyncedPairs activityPairs activity) | (place, activity) <- groups]]
     -- The active portfolio is left out, as in the answers about one thing
     ResponsePendingTxs _ held -> typed "pendingtxs" ["txs" .= (heldTxJson <$> held)]
     -- The active portfolio is left out of the answers about one thing:
@@ -833,6 +843,7 @@ instance FromJSON Response where
       "balances" -> ResponseBalances <$> (mapM balanceGroup =<< o .: "groups")
       "derivedaddr" -> ResponseDerivedAddr <$> o .: "account" <*> o .: "derivation" <*> o .: "cutaddress"
       "txs" -> ResponseTxs <$> (mapM (groupOf "txs") =<< o .: "groups")
+      "activity" -> ResponseActivity <$> (mapM (withObject "activity of a network" (\g -> (,) <$> parsePlace g <*> parseActivity g)) =<< o .: "groups")
       "tx" -> do
         placed <- placedTx o
         -- A transaction just sent comes with the sync that followed

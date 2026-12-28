@@ -27,7 +27,6 @@ import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (Day, LocalTime (..), TimeZone, UTCTime, ZonedTime (..), addDays, fromGregorian, getTimeZone, getZonedTime, localTimeToUTC, midnight, toGregorian, utc)
-import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Cli.Command
@@ -38,7 +37,7 @@ import Haskoin.Wallet.Commands.ShortId (shownViews, walletTxHashOf)
 import Haskoin.Wallet.Commands.TagFilter (addressSelection, txSelection)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
-import Haskoin.Wallet.Database.BestBlock (BestBlock (..), getBest)
+import Haskoin.Wallet.Database.BestBlock (getBest)
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
@@ -49,7 +48,7 @@ import Haskoin.Wallet.Report.AccountStatement (AccountStatement (..), PeriodStar
 import Haskoin.Wallet.Report.BalanceStatement (Statement (..), balanceStatement, holdingsSelected, lastBlocksUnnamed, namingLastBlocks, statementReport, valued)
 import Haskoin.Wallet.Report.Layout (reportPdf)
 import Haskoin.Wallet.Report.PaymentConfirmation (PaymentConfirmation (paymentCounterparty, paymentHolder, paymentPurpose), namingPaymentBlock, paymentBlocksUnnamed, paymentConfirmation, paymentReport, paymentValued)
-import Haskoin.Wallet.Report.Statement (PoolHistory (..), PortfolioHistory (..), StatementDate (..), StatementScope (..), SyncedTo (..), Valuation (..), longDate, statementTimes)
+import Haskoin.Wallet.Report.Statement (PoolHistory (..), PortfolioHistory (..), StatementDate (..), StatementScope (..), SyncedTo (..), Valuation (..), longDate, statementTimes, syncedTo)
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Util
@@ -309,7 +308,7 @@ statementOf histories worked = do
   let shown = nub (concatMap (map onNetwork . historyPools) histories)
   networks <- forM shown $ \net -> do
     best <- getBest net
-    return (net, (\block -> SyncedTo block.blockHeight block.blockHash (posixSecondsToUTCTime . fromIntegral <$> block.blockTime)) <$> best)
+    return (net, syncedTo <$> best)
   zones <- liftIO $ Map.fromList <$> mapM (\time -> (time,) <$> getTimeZone time) (statementTimes networks histories)
   liftEither $ worked (\time -> Map.findWithDefault utc time zones) networks histories
 

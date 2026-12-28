@@ -320,6 +320,7 @@ changesLabels = \case
   CommandAddresses {} -> False
   CommandBalances {} -> False
   CommandTxs {} -> False
+  CommandActivity _ _ -> False
   CommandPendingTxs {} -> False
   CommandCoins {} -> False
   CommandExportTx _ _ -> False

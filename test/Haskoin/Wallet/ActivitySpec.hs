@@ -1,0 +1,374 @@
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE OverloadedStrings #-}
+
+-- | The activity of a portfolio month by month, as activity works it
+-- out: the months it lists, the figures of a month, how a month is cut,
+-- what the wallet knows of a month, of a portfolio whose last sync is
+-- older than that of another portfolio too, and the balance of each day.
+-- The story of the transactions is that of
+-- "Haskoin.Wallet.Report.TestUtils".
+module Haskoin.Wallet.ActivitySpec (spec) where
+
+import Data.Maybe (mapMaybe)
+import Data.Time (UTCTime (..), fromGregorian, utc)
+import Haskoin
+import qualified Haskoin.Store.Data as Store
+import Haskoin.Wallet.Activity
+import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..))
+import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
+import Haskoin.Wallet.Report.AccountStatement
+import Haskoin.Wallet.Report.BalanceStatement
+import Haskoin.Wallet.Report.Statement
+import Haskoin.Wallet.Report.TestUtils
+import Haskoin.Wallet.TestUtils hiding (tableRows)
+import Haskoin.Wallet.Util (ZoneAt)
+import Test.Hspec
+import Test.Hspec.QuickCheck (prop)
+import Test.QuickCheck (Gen, choose, elements, forAll, vectorOf)
+
+-- portfolio0 receives 50000 in block 800000, and spends 41000 of it in
+-- block 800001: 40000 to another address and 1000 of fee. It then holds
+-- 50000 - 41000 = 9000. Both blocks are dated 14 Nov 2023 at 22:13:20
+-- UTC, 23:13:20 on a clock of Central Europe, unless a test dates them
+-- otherwise. A history lists its transactions the newest first.
+
+-- | Months of 2023 and 2024
+september, october, november, december, january, february, march :: CalendarMonth
+september = CalendarMonth 2023 9
+october = CalendarMonth 2023 10
+november = CalendarMonth 2023 11
+december = CalendarMonth 2023 12
+january = CalendarMonth 2024 1
+february = CalendarMonth 2024 2
+march = CalendarMonth 2024 3
+
+-- | 30 Nov 2023 at 23:30 UTC, which a clock of Central Europe reads as
+-- 1 Dec 2023 at 00:30
+lateOnNovember30 :: UTCTime
+lateOnNovember30 = UTCTime (fromGregorian 2023 11 30) (23 * 3600 + 30 * 60)
+
+-- | The block 800002, dated at the time given, as the best block of
+-- btc: what a statement reads of the last sync
+syncedAt :: UTCTime -> SyncedTo
+syncedAt time = SyncedTo 800002 (fakeBlockHash 2) (Just time)
+
+-- | 5 Mar 2024 at 12:00 UTC: a sync that reached a block of that time
+-- knows the whole of February 2024 and of every month before
+inMarch :: UTCTime
+inMarch = noonOf 2024 3 5
+
+-- | 2 Jan 2024 at 12:00 UTC: a sync that reached a block of that time
+-- knows January 2024 in part, and nothing of a later month
+inJanuary :: UTCTime
+inJanuary = noonOf 2024 1 2
+
+-- | The activity of portfolio0 on btc over the months given, on the
+-- clock given: after a sync of portfolio0 that reached a block of the
+-- time given, with the confirmed transactions of the other portfolios
+-- given, and with its own transactions, the newest first. No unconfirmed
+-- transaction is counted as left out.
+activityOn :: ZoneAt -> [TxInfo 'Btc] -> [CalendarMonth] -> UTCTime -> [TxInfo 'Btc] -> Either String Activity
+activityOn zoneAt others asked reached transactions =
+  monthlyActivity mainPortfolioRef btc zoneAt asked reached (mapMaybe confirmedIn others) (LeftOut 0 0) (mapMaybe accountEntry transactions)
+
+-- | A transaction of another portfolio in the block at the height given,
+-- dated at the time given
+otherIn :: BlockHeight -> UTCTime -> TxInfo 'Btc
+otherIn height time = datedAt time (txOnChain spendSeenByPortfolio1 2 (Store.BlockRef height 1) 2 False "")
+
+-- | That activity on a clock of Central Europe in winter, in a database
+-- with no other portfolio
+activityOver :: [CalendarMonth] -> UTCTime -> [TxInfo 'Btc] -> Either String Activity
+activityOver = activityOn (const cet) []
+
+-- | What an activity says of each month: nothing, or how much of the
+-- month the figures cover and the figures
+figuresOf :: Either String Activity -> Either String [Maybe (Coverage, MonthFigures)]
+figuresOf = fmap (\activity -> map (.figures) activity.months)
+
+-- | The balance of each day of an activity
+balancesOf :: Either String Activity -> Either String [BalancePoint]
+balancesOf = fmap (.balances)
+
+-- | The payment of 'spent' as portfolio1 sees it: it gains the 40000
+seenByPortfolio1 :: TxInfo 'Btc
+seenByPortfolio1 = txOnChain spendSeenByPortfolio1 2 (Store.BlockRef 800001 1) 2 False ""
+
+spec :: Spec
+spec = do
+  describe "The months activity lists" $ do
+    it "are the month given alone for one month" $
+      monthsUpTo 1 (CalendarMonth 2026 12) `shouldBe` [CalendarMonth 2026 12]
+
+    it "are the months before the one given and that one, the oldest first, into the year before" $
+      monthsUpTo 3 (CalendarMonth 2026 1) `shouldBe` [CalendarMonth 2025 11, CalendarMonth 2025 12, CalendarMonth 2026 1]
+
+    -- 14 months that end with December 2026 start with November 2025
+    it "are as many as asked, more than a year too" $
+      monthsUpTo 14 (CalendarMonth 2026 12)
+        `shouldBe` [ CalendarMonth 2025 11,
+                     CalendarMonth 2025 12,
+                     CalendarMonth 2026 1,
+                     CalendarMonth 2026 2,
+                     CalendarMonth 2026 3,
+                     CalendarMonth 2026 4,
+                     CalendarMonth 2026 5,
+                     CalendarMonth 2026 6,
+                     CalendarMonth 2026 7,
+                     CalendarMonth 2026 8,
+                     CalendarMonth 2026 9,
+                     CalendarMonth 2026 10,
+                     CalendarMonth 2026 11,
+                     CalendarMonth 2026 12
+                   ]
+
+    it "each run from the first day of the month to its last day, the 29th for February of a leap year" $
+      (monthOf (fromGregorian 2024 2 14), firstDayOf february, lastDayOf february)
+        `shouldBe` (CalendarMonth 2024 2, fromGregorian 2024 2 1, fromGregorian 2024 2 29)
+
+  describe "The figures of a month" $ do
+    -- 2 transactions. 50000 came in. 40000 + 1000 of fee = 41000 went
+    -- out. 50000 - 41000 = 9000 are left.
+    it "are its transactions, what the portfolio received, what it sent with the fees, the fees it paid, and what it held at the end" $
+      figuresOf (activityOver [november] inMarch [spent, received]) `shouldBe` Right [whole 2 50000 41000 1000 9000]
+
+    it "are zeros for a month before the first transaction of the portfolio, which held nothing" $
+      figuresOf (activityOver [september, october] inMarch [spent, received]) `shouldBe` Right [whole 0 0 0 0 0, whole 0 0 0 0 0]
+
+    -- The 50000 of November stay through December, and 41000 go in
+    -- January: 50000 - 41000 = 9000
+    it "are zeros with the balance of the month before for a quiet month between two active ones" $
+      figuresOf (activityOver [november, december, january] inMarch [datedAt (noonOf 2024 1 20) spent, received])
+        `shouldBe` Right [whole 1 50000 0 0 50000, whole 0 0 0 0 50000, whole 1 0 41000 1000 9000]
+
+    it "leave out an unconfirmed transaction" $
+      figuresOf (activityOver [november] inMarch [spentUnconfirmed, received]) `shouldBe` Right [whole 1 50000 0 0 50000]
+
+    it "leave out a dead transaction, even one that was in a block" $
+      figuresOf (activityOver [november] inMarch [txOnChain spendSummary 2 (Store.BlockRef 800001 1) 0 True "", received])
+        `shouldBe` Right [whole 1 50000 0 0 50000]
+
+    it "are refused when the transactions take the balance below zero: such a history is not sound" $
+      activityOver [november] inMarch [spent]
+        `shouldBe` Left "The transactions of portfolio0 of wallet0 on btc take its balance below zero: hw sync --full reads them again"
+
+  describe "A payment from one portfolio to another" $ do
+    -- portfolio0 pays 40000 to portfolio1 with 1000 of fee: 41000 leave
+    -- portfolio0, and 40000 reach portfolio1, which pays no fee
+    it "is sent with its fee by the portfolio that pays, and received without the fee by the portfolio it pays" $
+      ( figuresOf (activityOver [november] inMarch [spent, received]),
+        figuresOf (monthlyActivity (PortfolioRef 0 1) btc (const cet) [november] inMarch (mapMaybe confirmedIn [spent, received]) (LeftOut 0 0) (mapMaybe accountEntry [seenByPortfolio1]))
+      )
+        `shouldBe` (Right [whole 2 50000 41000 1000 9000], Right [whole 1 40000 0 0 40000])
+
+  describe "A month is cut by the blocks, on the clock of the computer" $ do
+    -- The block 800001 is dated 30 Nov at 23:30 UTC, which is 1 Dec at
+    -- 00:30 one hour ahead of UTC
+    it "counts a block dated after midnight on the clock of the computer in the new month" $
+      figuresOf (activityOver [november, december] inMarch [datedAt lateOnNovember30 spent, received])
+        `shouldBe` Right [whole 1 50000 0 0 50000, whole 1 0 41000 1000 9000]
+
+    it "counts the same block in the old month on a clock at UTC" $
+      figuresOf (activityOn (const utc) [] [november, december] inMarch [datedAt lateOnNovember30 spent, received])
+        `shouldBe` Right [whole 2 50000 41000 1000 9000, whole 0 0 0 0 9000]
+
+    -- The block 800000 is dated 1 Dec, and the block 800001 after it 30
+    -- Nov: the chain had both at the end of November
+    it "counts a block dated in the new month in the old one when a later block is dated in the old one" $
+      figuresOf (activityOver [november, december] inMarch [datedAt (noonOf 2023 11 30) spent, datedAt (noonOf 2023 12 1) received])
+        `shouldBe` Right [whole 2 50000 41000 1000 9000, whole 0 0 0 0 9000]
+
+    -- The later block, 800001, holds a transaction of portfolio1 alone
+    it "counts it in the old month too when the later block holds a transaction of another portfolio" $
+      figuresOf (activityOn (const cet) [datedAt (noonOf 2023 11 30) seenByPortfolio1] [november, december] inMarch [datedAt (noonOf 2023 12 1) received])
+        `shouldBe` Right [whole 1 50000 0 0 50000, whole 0 0 0 0 50000]
+
+  describe "What the wallet knows of a month" $ do
+    -- The last sync reached a block dated 2 Jan 2024: November and
+    -- December are known whole, January up to that sync, and nothing of
+    -- February and March
+    it "is all of a month before the last sync, the month of the last sync up to it, and nothing of a later month" $
+      figuresOf (activityOver [november, december, january, february, march] inJanuary [spent, received])
+        `shouldBe` Right [whole 2 50000 41000 1000 9000, whole 0 0 0 0 9000, upToSync 0 0 0 0 9000, Nothing, Nothing]
+
+    it "has the transactions up to the last sync in the month of that sync" $
+      figuresOf (activityOver [december, january] inJanuary [datedAt (noonOf 2024 1 1) spent, received])
+        `shouldBe` Right [whole 0 0 0 0 50000, upToSync 1 0 41000 1000 9000]
+
+    it "stops on the day the block of the last sync is dated on" $
+      fmap (.through) (activityOver [january] inJanuary [spent, received]) `shouldBe` Right (fromGregorian 2024 1 2)
+
+    -- 31 Dec 2023 at 23:30 UTC is 1 Jan 2024 at 00:30 one hour ahead of
+    -- UTC: December is then over
+    it "reads the day of the last sync on the clock of the computer" $ do
+      let lateOnDecember31 = UTCTime (fromGregorian 2023 12 31) (23 * 3600 + 30 * 60)
+          known zoneAt = fmap (\activity -> (activity.through, map (fmap fst . (.figures)) activity.months)) (activityOn zoneAt [] [december, january] lateOnDecember31 [spent, received])
+      (known (const cet), known (const utc))
+        `shouldBe` ( Right (fromGregorian 2024 1 1, [Just WholeMonth, Just UpToSync]),
+                     Right (fromGregorian 2023 12 31, [Just UpToSync, Nothing])
+                   )
+
+    -- The sync reached the block 800002, dated 31 Jan at 23:50 UTC. The
+    -- block 800001 under it is dated 1 Feb at 00:10 UTC: the wallet knew
+    -- it at that sync, and knows nothing of February.
+    it "counts a block dated after the block of the last sync in the month of that sync" $
+      figuresOf (activityOn (const utc) [] [january, february] (UTCTime (fromGregorian 2024 1 31) (23 * 3600 + 50 * 60)) [datedAt (UTCTime (fromGregorian 2024 2 1) 600) spent, received])
+        `shouldBe` Right [upToSync 1 0 41000 1000 9000, Nothing]
+
+    it "comes with the unconfirmed transactions counted as left out" $
+      fmap (.unconfirmed) (monthlyActivity mainPortfolioRef btc (const cet) [november] inMarch [] (LeftOut 1 (-41000)) (mapMaybe accountEntry [received]))
+        `shouldBe` Right (LeftOut 1 (-41000))
+
+  describe "What the wallet knows of a portfolio whose last sync is older than that of another portfolio" $ do
+    -- The last sync of portfolio0 reached a block dated 20 Nov 2023.
+    -- Another portfolio synced later, and has a transaction in the block
+    -- 800005, dated 20 Dec 2023.
+    it "is the month of its own last sync up to that sync, and nothing of a later month, whatever the other portfolio read since" $
+      fmap (\activity -> (activity.through, map (.figures) activity.months)) (activityOn (const cet) [otherIn 800005 (noonOf 2023 12 20)] [november, december, january] (noonOf 2023 11 20) [spent, received])
+        `shouldBe` Right (fromGregorian 2023 11 20, [upToSync 2 50000 41000 1000 9000, Nothing, Nothing])
+
+    -- The payment made is in the block 800001, which has no time here.
+    -- The last sync of portfolio0 reached a block dated 20 Nov 2023, and
+    -- the block 800005 of another portfolio is dated 20 Dec 2023.
+    it "counts a block without a time on the day of its own last sync, not on the day of a later block of another portfolio" $
+      fmap
+        (\activity -> (map (.figures) activity.months, activity.balances))
+        ( monthlyActivity
+            mainPortfolioRef
+            btc
+            (const cet)
+            [november, december, january]
+            (noonOf 2023 11 20)
+            (mapMaybe confirmedIn [otherIn 800005 (noonOf 2023 12 20)])
+            (LeftOut 0 0)
+            [AccountEntry 800001 Nothing (-41000) (Just 1000), AccountEntry 800000 (Just seenTime) 50000 Nothing]
+        )
+        `shouldBe` Right ([upToSync 2 50000 41000 1000 9000, Nothing, Nothing], [BalancePoint day14 50000, BalancePoint (fromGregorian 2023 11 20) 9000])
+
+  describe "The balance of each day" $ do
+    it "is given for each day on which it changed, the oldest first" $
+      balancesOf (activityOver [november] inMarch [datedAt (noonOf 2024 1 20) spent, received])
+        `shouldBe` Right [BalancePoint (fromGregorian 2023 11 14) 50000, BalancePoint (fromGregorian 2024 1 20) 9000]
+
+    -- 50000 came and 41000 went on the same day
+    it "is the balance at the end of the day, after every transaction of that day" $
+      balancesOf (activityOver [november] inMarch [spent, received]) `shouldBe` Right [BalancePoint day14 9000]
+
+    -- On 20 Nov, 20000 go in block 800001 and 20000 come in block 800002
+    it "is not given for a day whose transactions leave the portfolio with what it held the day before" $
+      balancesOf
+        ( monthlyActivity
+            mainPortfolioRef
+            btc
+            (const cet)
+            [november]
+            inMarch
+            []
+            (LeftOut 0 0)
+            [ AccountEntry 800002 (Just (noonOf 2023 11 20)) 20000 Nothing,
+              AccountEntry 800001 (Just (noonOf 2023 11 20)) (-20000) (Just 1000),
+              AccountEntry 800000 (Just seenTime) 50000 Nothing
+            ]
+        )
+        `shouldBe` Right [BalancePoint day14 50000]
+
+    it "covers the whole life of the portfolio, whatever months are asked" $
+      balancesOf (activityOver [march] inMarch [datedAt (noonOf 2024 1 20) spent, received])
+        `shouldBe` Right [BalancePoint (fromGregorian 2023 11 14) 50000, BalancePoint (fromGregorian 2024 1 20) 9000]
+
+    it "is that of the day the clock of the computer reads" $
+      balancesOf (activityOver [november] inMarch [datedAt lateOnNovember30 spent, received])
+        `shouldBe` Right [BalancePoint day14 50000, BalancePoint (fromGregorian 2023 12 1) 9000]
+
+    -- The block 800000 is dated 1 Dec, and the block 800001 after it 30
+    -- Nov: both count from 30 Nov
+    it "counts a block from the day a later block is dated on, when that day comes first" $
+      balancesOf (activityOver [november] inMarch [datedAt (noonOf 2023 11 30) spent, datedAt (noonOf 2023 12 1) received])
+        `shouldBe` Right [BalancePoint (fromGregorian 2023 11 30) 9000]
+
+    it "stops on the day of the last sync, with what the portfolio held at that sync" $
+      balancesOf (activityOn (const utc) [] [january] (UTCTime (fromGregorian 2024 1 31) (23 * 3600 + 50 * 60)) [datedAt (UTCTime (fromGregorian 2024 2 1) 600) spent, received])
+        `shouldBe` Right [BalancePoint day14 50000, BalancePoint (fromGregorian 2024 1 31) 9000]
+
+  describe "The activity and the statements of report" $ do
+    -- 50000 are held at the end of November, and 41000 go on 20 Dec
+    it "closes a month with the balance the account statement of the next month opens with" $ do
+      let history = [datedAt (noonOf 2023 12 20) spent, received]
+          opening = fmap (map activityOpening . concatMap activityPortfolios . accountsAssets)
+      ( figuresOf (activityOver [november] inMarch history),
+        opening (accountStatement EveryWallet (const cet) (PeriodStart (fromGregorian 2023 12 1) cet) (AtEndOf (fromGregorian 2023 12 31) cet) [(AnyNetwork btc, Just (syncedAt inMarch))] [savings history])
+        )
+        `shouldBe` (Right [whole 1 50000 0 0 50000], Right [50000])
+
+    -- 50000 - 41000 = 9000 at the first change address at the end of 14 Nov
+    it "gives a day the balance the balance statement of that day gives the portfolio" $ do
+      let held = fmap (map (sum . map holdingBalance . holdingsAddresses) . concatMap assetPortfolios . statementAssets)
+      ( balancesOf (activityOver [november] inMarch [spent, received]),
+        held (balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) [(AnyNetwork btc, Just (syncedAt inMarch))] [savings [spent, received]])
+        )
+        `shouldBe` (Right [BalancePoint day14 9000], Right [9000])
+
+    -- The months are those the activity gives as whole. Which months are
+    -- whole is stated above, month by month.
+    prop "gives a month that it knows whole the figures of the account statement of that month, whatever the dates of the blocks and of the last sync" $
+      forAll datedHistory $ \(own, others, reached) ->
+        let wholeMonths = fmap (\activity -> [(listed.month, figures) | listed@(MonthActivity _ (Just (WholeMonth, figures))) <- activity.months]) (activityOn (const cet) others months reached own)
+         in wholeMonths `shouldBe` fmap (map (\(month, _) -> (month, statedFigures own others reached month))) wholeMonths
+  where
+    months = [october, november, december, january, february]
+
+-- | A history of portfolio0, the newest first, the confirmed
+-- transactions of another portfolio, and the time of the block of the
+-- last sync.
+--
+-- portfolio0 receives 50000 up to five times, each in a block of its
+-- own, and spends 41000 after each but the last in the next block. The
+-- other portfolio has up to three transactions in blocks between those.
+-- Each block is dated at any minute from 25 Oct 2023 to 5 Feb 2024,
+-- whatever its height, so the dates do not follow the order of the
+-- blocks. The last sync reached a block above them all, dated on any
+-- day from 1 Nov 2023 to 5 Mar 2024.
+datedHistory :: Gen ([TxInfo 'Btc], [TxInfo 'Btc], UTCTime)
+datedHistory = do
+  receipts <- choose (1, 5)
+  let own = take (2 * receipts - 1) (cycle [paymentSummary, spendSummary])
+  ownTimes <- vectorOf (length own) anyMinute
+  otherCount <- choose (0, 3)
+  otherBlocks <- vectorOf otherCount (elements [0 .. length own])
+  otherTimes <- vectorOf otherCount anyMinute
+  syncedDays <- choose (0, 125)
+  return
+    ( reverse [datedAt time (txOnChain summary (fromIntegral number) (Store.BlockRef (800000 + 2 * fromIntegral number) 1) 2 False "") | (number, summary, time) <- zip3 [0 :: Int ..] own ownTimes],
+      [datedAt time (txOnChain paymentSummary (100 + fromIntegral number) (Store.BlockRef (799999 + 2 * fromIntegral block) 1) 2 False "") | (number, block, time) <- zip3 [0 :: Int ..] otherBlocks otherTimes],
+      UTCTime (toEnum (fromEnum (fromGregorian 2023 11 1) + syncedDays)) (12 * 3600)
+    )
+  where
+    -- 104 days of 1440 minutes from 25 Oct 2023 at 00:00 UTC
+    anyMinute = do
+      minutes <- choose (0, 104 * 1440 - 1 :: Integer)
+      return (UTCTime (fromGregorian 2023 10 25) (fromInteger (60 * minutes)))
+
+-- | What the account statement of report says of a month for
+-- portfolio0, from the first day of the month to its last day, as
+-- activity gives the figures of a month, when the last sync of btc
+-- reached the block 800100 at the time given
+statedFigures :: [TxInfo 'Btc] -> [TxInfo 'Btc] -> UTCTime -> CalendarMonth -> MonthFigures
+statedFigures own others reached month =
+  case accountStatement (OnePortfolio mainPortfolioRef) (const cet) (PeriodStart (firstDayOf month) cet) (AtEndOf (lastDayOf month) cet) [(AnyNetwork btc, Just (SyncedTo 800100 (fakeBlockHash 9) (Just reached)))] histories of
+    Right statement
+      | [account] <- concatMap activityPortfolios (accountsAssets statement) ->
+          MonthFigures
+            { transactions = fromIntegral (length (activityLines account)),
+              incoming = fromInteger (activityReceived account),
+              outgoing = fromInteger (activitySent account),
+              fees = sum [fee | line <- activityLines account, Just fee <- [lineFee line]],
+              closing = activityClosing account
+            }
+    other -> error ("No account statement of the month: " <> show (() <$ other))
+  where
+    histories =
+      [ savings own,
+        PortfolioHistory (PortfolioRef 0 1) "" "Spending" [On btc (PoolHistory [ListedTx info Nothing | info <- others])]
+      ]

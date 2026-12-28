@@ -25,7 +25,7 @@ import Data.Text (Text)
 import Haskoin.Wallet.Cli.Command (CheckMnemonic (..), Command (..), MnemonicSheetOptions (..), NewPortfolio (..), Recover (..))
 import Haskoin.Wallet.Cli.Completion (portfolioIndexes, walletIndexes)
 import Haskoin.Wallet.Cli.Parser.Args
-import Haskoin.Wallet.Cli.Parser.Options (deleteYesOption, fileArgument, indexNamed, listingOutputOption, portfolioIndexOption, walletOptionWith)
+import Haskoin.Wallet.Cli.Parser.Options (deleteYesOption, fileArgument, indexNamed, listingOutputOption, notANumberFrom, portfolioIndexOption, walletOptionWith)
 import Haskoin.Wallet.Util (readNatural)
 import Numeric.Natural (Natural)
 import Text.RawString.QQ (r)
@@ -299,13 +299,6 @@ upToSixteen limits typed =
   case readNatural typed of
     Just n | n >= 1 && n <= 16 -> Right n
     _ -> Left (notANumberFrom limits (cs typed))
-
--- | The refusal of a number option, in one form for every one of them:
--- the value typed, and the numbers the option takes, as its help gives
--- them. A word that is no number gets it too: the limits tell what to
--- type.
-notANumberFrom :: String -> String -> String
-notANumberFrom limits typed = typed <> " is not a number " <> limits
 
 {- recover -}
 

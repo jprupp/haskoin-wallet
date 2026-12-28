@@ -712,7 +712,7 @@ commandLineSpec = do
     -- The commands work in the active portfolio, which switch changes
     it "refuses --wallet and --portfolio for the commands that work in the active portfolio" $
       withHome $ \home ->
-        refusesOptions home ["--wallet", "--portfolio"] ["receive", "addresses", "balances", "coins", "txs", "pendingtxs", "send", "sendall", "preparetx", "preparesendall", "checkmnemonic", "setconfig"]
+        refusesOptions home ["--wallet", "--portfolio"] ["receive", "addresses", "balances", "coins", "txs", "activity", "pendingtxs", "send", "sendall", "preparetx", "preparesendall", "checkmnemonic", "setconfig"]
 
     it "refuses --wallet and --portfolio for the commands that cover every portfolio" $
       withHome $ \home ->

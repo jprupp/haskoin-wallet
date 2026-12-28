@@ -36,6 +36,7 @@ import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (LocalTime (..), TimeOfDay (..), TimeZone (..), UTCTime (UTCTime), ZonedTime, fromGregorian, utcToZonedTime)
+import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import Data.Type.Equality ((:~:) (..))
 import Data.Word (Word32, Word64, Word8)
 import qualified Database.Persist as P
@@ -58,6 +59,7 @@ import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database (DB, DBAccount (..), DBAccountId, DBPendingTx (..), DBVersion (..), DBWallet (..), DBWalletId, Pool (..), hashBytes, migrateAll, poolNetworkName, runDBWith)
 import Haskoin.Wallet.Database.Account (AccountKeys (..), NetworkView (..), PortfolioView (..), createPortfolio, nextPortfolioIndex, poolAccountOf, seedWallet)
 import Haskoin.Wallet.Database.Address (AddressBalance (..), AddressView (..))
+import Haskoin.Wallet.Database.BestBlock (SyncedBlock (..), updateBest, updateSyncedBlock)
 import Haskoin.Wallet.Database.Coin (JsonCoin (..), LeftCoin)
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Placed (..), Portfolio (..), PortfolioRef (..), PortfolioShown (..), WalletShown (..), getWallets, insertWallet, placedAt, portfolioAt, portfolioPool, walletIndex)
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), HeldElsewhere (..), MyInputs (..), MyOutputs (..), PendingStatus (..), TxInfo (..), TxStatus (..), TxSummary (..), TxTags (..), TxType (..), noTxTags, pendingSigned, summaryFeeRate)
@@ -65,6 +67,7 @@ import Haskoin.Wallet.Export.Sheet (Cell (..), Sheet (..))
 import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), MnemonicPass (..), PoolPath (..), PublicSeed (..), SeedSecret (..), foreignAddress, keyAddress, kindNamed, legacyPath, pathStep, seedOf, signingKey)
 import Haskoin.Wallet.Keys.Entropy (Sources (..), systemEntropy)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, NetworkRecord, On (..), networkNamed, portfolioNetworks, sameNetwork)
+import Haskoin.Wallet.Report.Statement (SyncedTo (..))
 import Haskoin.Wallet.ShortId (ShortId, readShortId)
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Sync (ScanQuestion, SyncRes (..), Watcher (Watcher))
@@ -230,6 +233,11 @@ fixtureTime = UTCTime (fromGregorian 2023 11 1) 0
 -- after 1970: 14 Nov 2023 22:13:20 UTC
 seenTime :: UTCTime
 seenTime = UTCTime (fromGregorian 2023 11 14) (22 * 3600 + 13 * 60 + 20)
+
+-- | Noon in UTC on a day, given as its year, its month and its day: 13:00
+-- on a clock of Central Europe in winter
+noonOf :: Integer -> Int -> Int -> UTCTime
+noonOf year month day = UTCTime (fromGregorian year month day) (12 * 3600)
 
 -- | The zone of a clock of Central Europe in winter, an hour ahead of UTC
 cet :: TimeZone
@@ -558,6 +566,19 @@ testPortfolio = portfolioOf testMnemonic
 -- | What portfolio 0 of the test wallet holds on Bitcoin: its pool there
 testPool :: ExceptT String (DB IO) (Pool 'Btc)
 testPool = (`portfolioPool` btc) <$> testPortfolio
+
+-- | Store what a sync of a pool leaves when it ends at the block given,
+-- which has a time: the block as the best one of the network, with that
+-- time, and as the block the pool reached, with that time too, which is
+-- its settled block. A sync of another pool of the network that ends at a
+-- later block leaves this pool behind it, with its own time.
+poolSyncedTo :: SyncedTo -> Pool n -> ExceptT String (DB IO) ()
+poolSyncedTo to pool = lift $ do
+  updateBest pool.poolNetwork (syncedToHash to) (syncedToHeight to) time
+  updateSyncedBlock pool reached time reached
+  where
+    reached = SyncedBlock (syncedToHash to) (syncedToHeight to)
+    time = maybe (error "poolSyncedTo: a block with no time") (floor . utcTimeToPOSIXSeconds) (syncedToTime to)
 
 -- | The BIP44 account of portfolio 0 of the test wallet on Bitcoin,
 -- m/44'/0'/0', the portfolio created when missing

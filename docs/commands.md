@@ -45,6 +45,7 @@ it asks for private keys only with `--key-file`.
 | [`bumpfee`](payments.md#hw-bumpfee) | Replace a stuck payment with one that pays a higher fee |
 | **[Transactions](transactions.md#transactions)** | |
 | [`txs`](transactions.md#hw-txs) | List the transactions of a portfolio |
+| [`activity`](transactions.md#hw-activity) | Show what the portfolio received, sent and held each month |
 | [`pendingtxs`](transactions.md#hw-pendingtxs) | List the pending transactions |
 | [`exporttx`](transactions.md#hw-exporttx) | Write a pending transaction to a file |
 | [`importtx`](transactions.md#hw-importtx) | Add a transaction file to the pending transactions |

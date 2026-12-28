@@ -16,6 +16,10 @@ The schema of the SQLite database and the queries on it.
 - A row written with a column the table lacks fails with "table T has no
   column named C", not "no such column": `databaseFailure` takes both for a
   database of another build. Test a new column in `otherBuildSpec`.
+- A new column needs no change in `restoredatabase` or the backups: the rows
+  are copied by the column names of both files (`replaceRowsFromAttached`).
+  What gives a row by position does: a spec that pins a raw row (`tableRows`),
+  and `prepare.py` of `~/src/audits/coordination/performance`.
 
 ## The bytes of a row
 

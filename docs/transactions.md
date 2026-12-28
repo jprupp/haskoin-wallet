@@ -443,6 +443,167 @@ hw txs --reverse                            # the oldest transaction first
 >   above the one it spends from, and moves no other, so the balance stays
 >   right. `coins` keeps the order of the block.
 
+## `hw activity`
+
+Shows what the active portfolio received, sent and held in each of the last
+calendar months, on each network: a summary of the history that
+[`txs`](#hw-txs) lists. The months run up to the month of today on the clock
+of this computer, the oldest first. `--months N` sets how many, from 1 to
+1200: six without it. `--network` shows one network only.
+
+```console
+$ hw activity --months 4
+portfolio0  btc
+Sep 2026    1 transaction     +0.00050000 btc      0.00000000 btc  fees 0.00000000 btc  balance 0.00050000 btc
+Oct 2026   2 transactions     +0.00030000 btc     -0.00041000 btc  fees 0.00001000 btc  balance 0.00039000 btc
+Nov 2026   2 transactions     +0.00040000 btc      0.00000000 btc  fees 0.00000000 btc  balance 0.00079000 btc
+Dec 2026  no transactions      0.00000000 btc      0.00000000 btc  fees 0.00000000 btc  balance 0.00079000 btc
+The figures stop at the last sync, which reached a block dated 28 December 2026.
+1 unconfirmed transaction is left out, which would change the balance by
++0.00020000 btc.
+```
+
+Each line gives a month, then:
+
+- the number of transactions of the portfolio in that month;
+- what the portfolio received, with a plus;
+- what it sent, with a minus. This amount includes the fees;
+- the fees of the transactions that the portfolio made;
+- the balance of the portfolio at the end of the month.
+
+On a screen too narrow for the line, the figures that do not fit go to the
+next line. A month before the first transaction of the portfolio has zeros.
+
+**The figures are those of an account statement.** A month counts the
+transactions that the account statement of
+[`report --transactions`](the-wallet.md#hw-report) lists for the same
+portfolio, from the first day of that month to its last day, and its balance
+is the closing balance of that statement. So `activity` counts confirmed
+transactions only, and cuts a month as a statement cuts its period: by
+blocks, as the note on the dates of blocks under `report` explains. A payment
+to another portfolio of yours counts as sent in this portfolio, with its fee,
+and as received in the other one. Below the months, `activity` says how many
+unconfirmed transactions it left out, and what they would change.
+
+**The figures stop at the last sync of the portfolio.** `activity` asks no
+server. It works from the transactions that the last
+[`sync`](wallets-and-portfolios.md#hw-sync) of the active portfolio stored,
+and says the day on which the last block of that sync is dated. The month of
+that day has the figures up to that sync. `hw` knows nothing of a later
+month, so such a month has no figure:
+
+```console
+$ hw activity --months 3
+portfolio0  btc
+Oct 2026  2 transactions     +0.00030000 btc     -0.00041000 btc  fees 0.00001000 btc  balance 0.00039000 btc
+Nov 2026  2 transactions     +0.00040000 btc      0.00000000 btc  fees 0.00000000 btc  balance 0.00079000 btc
+Dec 2026  after the last sync
+The figures stop at the last sync, which reached a block dated 25 November 2026.
+```
+
+Run `sync`, then `activity` again.
+
+**The networks are those of `txs`.** A network where the portfolio has a
+transaction has its months, even when no transaction there is confirmed: an
+unconfirmed one is left out, and one that `txs` lists as dead counts for
+nothing. A network where the portfolio has addresses and never synced has one
+line, `portfolio0  btc  not synced`, as in `txs`. A network where the
+portfolio has no transaction has no line. When no network has one, `activity`
+answers `There is no activity to display`.
+
+**Each portfolio has its own last sync.** A `sync` reads every portfolio. The
+sync that follows a payment reads only the portfolios of that payment, and a
+`sync` whose server fails partway keeps the portfolios that it had read. The
+figures of a portfolio stop at its own last sync, whatever the other
+portfolios read since.
+
+**With `--json`**, each network is a group, as in `txs`:
+
+| Key | What it holds |
+|---|---|
+| `wallet`, `portfolio`, `network` | Where the figures are from |
+| `synced` | `false` for a network where the portfolio never synced. The group then has no month and no balance, and `through` and `unconfirmed` are `null`. |
+| `through` | The day on which the figures stop, as `2026-12-28`: the day on which the last block of the last sync of this portfolio is dated |
+| `unconfirmed` | The unconfirmed transactions left out: their `count`, and the `amount` they would add to the balance, which is negative when they take from it |
+| `months` | The months, the oldest first. Each has its `year`, its `month` from 1 to 12, and its `coverage`. |
+| `balances` | The balance at the end of each day on which it changed, the oldest first: a `day` and a `balance` |
+
+`coverage` says what `hw` knows of a month: `whole` for a month that ended
+before the day of `through`, `partial` for the month of that day, and `none`
+for a later month. A month has the keys `transactions`, `incoming`,
+`outgoing`, `fees` and `closing`, unless its `coverage` is `none`. `outgoing`
+includes `fees`, and `closing` is the balance at the end of the month. Every
+amount is in satoshis.
+
+`balances` covers the whole history of the portfolio, whatever `--months`
+says, so a program can draw the balance over time from one answer. A day is
+a day on the clock of this computer. The balance of a day is the one that
+[`report --balances --date`](the-wallet.md#hw-report) gives for that day, and
+it stays the balance of the days that follow, up to the next day of the
+list. The days stop at `through` too. The view on the screen leaves the
+balances of the days out.
+
+```console
+$ hw activity --months 1 --json
+{
+  "groups": [
+    {
+      "balances": [
+        {
+          "balance": 50000,
+          "day": "2026-09-18"
+        },
+        {
+          "balance": 39000,
+          "day": "2026-10-05"
+        },
+        {
+          "balance": 79000,
+          "day": "2026-11-21"
+        }
+      ],
+      "months": [
+        {
+          "closing": 79000,
+          "coverage": "partial",
+          "fees": 0,
+          "incoming": 0,
+          "month": 12,
+          "outgoing": 0,
+          "transactions": 0,
+          "year": 2026
+        }
+      ],
+      "network": "btc",
+      "portfolio": 0,
+      "synced": true,
+      "through": "2026-12-28",
+      "unconfirmed": {
+        "amount": 20000,
+        "count": 1
+      },
+      "wallet": 0
+    }
+  ],
+  "type": "activity"
+}
+```
+
+> **Good to know**
+>
+> - **The figures of the running month change with the next sync.** They
+>   are those of the last sync, and its `coverage` is `partial`. A block may
+>   be dated up to two hours ahead of the clock: in the last hours of a
+>   month, the last block of a sync may be dated in the next month, and the
+>   running month is then `whole`.
+> - **On the first day of a month, the running month may have no figure.**
+>   The last block that the sync reached may be dated the day before. The
+>   next block dated today changes that.
+> - **A day whose transactions cancel out is not in `balances`.** The list
+>   has a day only when the balance at its end differs from the one before.
+> - **`activity` answers while a `sync` runs**, with the figures of the sync
+>   before it: see [One command at a time](command-line.md#one-command-at-a-time).
+
 ## `hw pendingtxs`
 
 Lists the pending transactions of every portfolio of every wallet. A pending

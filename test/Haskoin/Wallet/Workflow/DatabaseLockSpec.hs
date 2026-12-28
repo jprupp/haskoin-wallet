@@ -35,7 +35,7 @@ spec = do
 -- by no word, by its path and by itself
 readingLines :: [[String]]
 readingLines =
-  concat [[[command], [command, "--json"]] | command <- ["portfolios", "balances", "txs", "pendingtxs", "coins", "addresses", "contacts", "tags", "showconfig"]]
+  concat [[[command], [command, "--json"]] | command <- ["portfolios", "balances", "txs", "activity", "pendingtxs", "coins", "addresses", "contacts", "tags", "showconfig"]]
     <> [["addresses", "--tag", "rent"], ["show"], ["show", "bip44/0/0"], ["show", "bip44/0/0", "--json"], ["show", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"]]
 
 {- The commands that only read -}

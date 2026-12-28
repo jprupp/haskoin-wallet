@@ -3711,6 +3711,39 @@ otherBuildSpec =
             )
         run `shouldNotSatisfy` printed "xception"
 
+    -- An earlier build kept no time for the block that the last sync of a
+    -- portfolio reached, which says where the figures of activity stop.
+    -- The row does not read.
+    it "is refused by activity when the block of the last sync of the portfolio has no column for its time, with no trace of an exception" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        inDatabaseFile (databaseOf home) (rawExecute "alter table d_b_synced_block drop column time" [])
+        run <- hw home ["activity"] []
+        runExit run `shouldBe` ExitFailure 1
+        run
+          `shouldSatisfy` printedSentence
+            ( "The database "
+                <> Text.pack (databaseOf home)
+                <> " does not have the tables of this hw (its table d_b_synced_block has other columns), so another build of hw made it."
+            )
+        run `shouldNotSatisfy` printed "xception"
+
+    -- The first sync of the portfolio stores the block it reached, with
+    -- its time
+    it "is refused by a first sync when the block of the last sync has no column for its time, with no trace of an exception" $
+      withChain paidChain $ \home _ -> do
+        newTestPortfolio home
+        inDatabaseFile (databaseOf home) (rawExecute "alter table d_b_synced_block drop column time" [])
+        run <- hw home ["sync"] []
+        runExit run `shouldBe` ExitFailure 1
+        run
+          `shouldSatisfy` printedSentence
+            ( "The database "
+                <> Text.pack (databaseOf home)
+                <> " does not have the tables of this hw (table d_b_synced_block has no column named time), so another build of hw made it."
+            )
+        run `shouldNotSatisfy` printed "xception"
+
     -- An earlier build kept no raw transaction with the summary of a
     -- payment. SQLite says "no such column" of a column that a statement
     -- reads, and "has no column named" of one that a new row gives.

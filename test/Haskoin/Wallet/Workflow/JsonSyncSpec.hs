@@ -13,9 +13,7 @@
 module Haskoin.Wallet.Workflow.JsonSyncSpec (spec) where
 
 import Data.Text (Text)
-import Haskoin
 import Haskoin.Wallet.HwTestUtils
-import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Workflow.TestUtils
 import System.Exit (ExitCode (..))
 import Test.Hspec
@@ -27,19 +25,8 @@ spec = do
   unavailableSpec
   zeroSpec
 
--- | Run a test in the home, whose server of btc has the chain given and
--- whose server of bch is down, before its first sync
-withBchDown :: Chain -> (FilePath -> IO a) -> IO a
-withBchDown chain test =
-  withChainDownOn [AnyNetwork bch] chain $ \home _ -> do
-    setShownNetworks home ["btc", "bch"]
-    newTestPortfolio home
-    _ <- answer home ["receive"] []
-    _ <- answer home ["receive", "--network", "bch"] []
-    datedAsFixtures home
-    test home
-
--- | What hw answers in that home, once a sync has read btc alone
+-- | What hw answers in the home of 'withBchDown', once a sync has read
+-- btc alone
 answerAfterSync :: Chain -> [String] -> IO (ExitCode, Text)
 answerAfterSync chain args =
   withBchDown chain $ \home -> do

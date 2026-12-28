@@ -305,7 +305,7 @@ balanceStatement asked zoneAt date networks histories = do
           assetSynced = syncedBlock zoneAt <$> synced,
           assetLastBlock = countedBlock zoneAt synced everyTransaction <$> lastBlock,
           assetUnconfirmed = case date of
-            AtPreparation -> unconfirmedLeftOut (concatMap snd pools)
+            AtPreparation -> unconfirmedLeftOut (concatMap (map listedTxInfo . snd) pools)
             AtEndOf _ _ -> (0, 0),
           assetPortfolios = portfolios
         }

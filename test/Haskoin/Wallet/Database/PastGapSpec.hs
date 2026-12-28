@@ -134,7 +134,7 @@ fillPastGapSpec =
     -- The same, after a sync
     syncedWithChangeInUse = do
       pool <- withChangeInUse
-      lift $ updateSyncedBlock pool (SyncedBlock (fakeBlockHash 1) 800000) (SyncedBlock (fakeBlockHash 0) 799900)
+      lift $ updateSyncedBlock pool (SyncedBlock (fakeBlockHash 1) 800000) 1700000000 (SyncedBlock (fakeBlockHash 0) 799900)
       return pool
     addrAt :: SoftPath -> Address 'Btc
     addrAt path = fromJust (keyAddress Bip44 (pubAt path testAccountPub))

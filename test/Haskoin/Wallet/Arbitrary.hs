@@ -10,13 +10,14 @@ module Haskoin.Wallet.Arbitrary where
 import qualified Data.Map.Strict as Map
 import Data.String.Conversions (cs)
 import Data.Text (Text)
-import Data.Time (UTCTime)
+import Data.Time (UTCTime, addDays, fromGregorian)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Data.Word
 import Database.Persist.Sql (toSqlKey)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Util.Arbitrary hiding (arbitraryNetwork)
+import Haskoin.Wallet.Activity
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Config (NetworkHost (..), Server (..))
 import Haskoin.Wallet.Contacts (Contact (..), Holder (..))
@@ -534,6 +535,7 @@ arbitraryResponse net =
       ResponsePendingTxs Nothing <$> resize 10 (listOf (arbitraryHeldTx net)),
       ResponseTxs
         <$> resize 3 (listOf $ On net . GroupOf <$> arbitraryGroup net (ListedTx <$> arbitraryTxInfo <*> arbitraryMaybe arbitrary)),
+      ResponseActivity <$> resize 3 (listOf ((,) <$> arbitraryPlace net <*> arbitraryMaybe arbitraryActivity)),
       ResponseTx <$> arbitraryHeldTx net <*> pure Nothing,
       ResponseSentPending <$> arbitraryHeldTx net <*> arbitrarySyncAfter net <*> pure Nothing,
       ResponseLabelledTxs <$> elements [TxLabelled, TxTagged, TxUntagged] <*> resize 3 (listOf (arbitraryHeldTx net)) <*> pure Nothing,
@@ -581,6 +583,21 @@ arbitraryResponse net =
         <*> arbitraryMaybe arbitraryText,
       ResponseFees (AnyNetwork net) <$> arbitraryFeeRates
     ]
+
+-- | The activity of a portfolio on a network that it synced with: a few
+-- months, with figures or without, and the balance of a few days
+arbitraryActivity :: Gen Activity
+arbitraryActivity =
+  Activity
+    <$> resize 4 (listOf (MonthActivity <$> arbitraryMonth <*> arbitraryMaybe ((,) <$> elements [WholeMonth, UpToSync] <*> arbitraryFigures)))
+    <*> arbitraryDay
+    <*> (LeftOut <$> arbitraryNatural <*> arbitrary)
+    <*> resize 4 (listOf (BalancePoint <$> arbitraryDay <*> arbitraryNatural))
+  where
+    arbitraryMonth = CalendarMonth <$> choose (2009, 2100) <*> choose (1, 12)
+    arbitraryFigures = MonthFigures <$> arbitraryNatural <*> arbitraryNatural <*> arbitraryNatural <*> arbitraryNatural <*> arbitraryNatural
+    -- A day from 2009 to 2100, of four digits for its year
+    arbitraryDay = (`addDays` fromGregorian 2009 1 1) <$> choose (0, 33000)
 
 -- | The sync that follows a sending: the syncs of a few portfolios, and
 -- a failure or none

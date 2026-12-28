@@ -50,6 +50,7 @@ module Haskoin.Wallet.Workflow.TestUtils
     twoUnconfirmed,
     syncedBothTypes,
     syncedTwoPortfolios,
+    portfolio1LeftOut,
     paymentOfSecondWallet,
     testnetCoinSynced,
     signerAndOnline,
@@ -80,6 +81,10 @@ module Haskoin.Wallet.Workflow.TestUtils
     datedAsFixtures,
     fundedLedger,
     answerInLedger,
+    withBchDown,
+    lastSyncInJanuary,
+    portfolio1SyncInNovember,
+    activityTextOn,
     pendingPayments,
     everyPendingState,
 
@@ -223,18 +228,24 @@ module Haskoin.Wallet.Workflow.TestUtils
 where
 
 import Control.Monad (forM_, unless, void)
+import Control.Monad.Except (runExceptT)
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Lazy as BL
 import Data.IORef (IORef, modifyIORef)
 import Data.List (sort, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Data.Time (UTCTime)
+import Data.Text.Encoding (decodeUtf8)
+import qualified Data.Text.IO as Text.IO
+import Data.Time (Day, UTCTime, utc)
 import Data.Word (Word32, Word64, Word8)
 import Database.Persist.Sql (rawExecute)
 import Haskoin
 import Haskoin.Wallet.Cli.Response (Group (..), GroupOf (..), Prepared (..), Response (..), Swept (..), groupAccountRef)
+import Haskoin.Wallet.Commands.Activity (Clock (..), activityAnswer)
+import Haskoin.Wallet.Config (Config (..), configOfFile)
 import Haskoin.Wallet.Database (inWalMode, runDBReadOnly)
 import Haskoin.Wallet.Database.Account (AccountKeys (..), NetworkView (..), PortfolioView (..))
 import Haskoin.Wallet.Database.Address (AddressFunds, AddressView (..))
@@ -251,6 +262,7 @@ import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.PsbtFile (FileAccount (..), hwIdentifier, networkField, psbtTxFile, txFilePsbt)
 import Haskoin.Wallet.Tx.SignData (TxFile (..), TxSignData (..), noLabel)
 import Haskoin.Wallet.Tx.Sweep (UnsweptCoin)
+import Haskoin.Wallet.Util (encodeJsonPrettyLazy)
 import Haskoin.Wallet.WalletFile (AccountImport (..), ImportReport (..), PortfolioImport (..), WalletImport (..))
 import Numeric.Natural (Natural)
 import System.Directory (copyFile)
@@ -422,6 +434,19 @@ syncedTwoPortfolios home = do
   _ <- answer home ["receive"] []
   switchTo home 0 0
   void $ answer home ["sync"] []
+
+-- | 'syncedTwoPortfolios' on 'paidToPortfolio1Chain', then a sync that
+-- leaves portfolio1 out. A block is mined, the block 800003. portfolio0
+-- then pays 5000 to another wallet from its 9000, at 10 satoshis a byte,
+-- and the sync that follows a sending reads the portfolios of the
+-- payment alone: portfolio0. The last sync of portfolio0 then reached the
+-- block 800003, the best block of btc, and the last sync of portfolio1
+-- the block 800002: each portfolio has the time of its own block.
+portfolio1LeftOut :: FilePath -> IORef Chain -> IO ()
+portfolio1LeftOut home chain = do
+  syncedTwoPortfolios home
+  modifyIORef chain mine
+  void $ paidWith WithSend home [fixedTo (otherAddr 0) "0.00005", "--fee-rate", "10"] []
 
 -- | A home with the test wallet, wallet0, and the wallet of the second
 -- test mnemonic, wallet1, whose first receiving address 'chainPaying'
@@ -695,6 +720,56 @@ answerInLedger args =
   withChain ledgerChain $ \home _ -> do
     fundedLedger home
     jsonText home args
+
+-- | Run a test in a home that shows btc and bch, with portfolio0 and a
+-- receiving address on each network, whose server of btc has the chain
+-- given and whose server of bch is down, before its first sync. A sync
+-- there reads btc alone, and bch stays a network that never synced.
+withBchDown :: Chain -> (FilePath -> IO a) -> IO a
+withBchDown chain test =
+  withChainDownOn [AnyNetwork bch] chain $ \home _ -> do
+    setShownNetworks home ["btc", "bch"]
+    newTestPortfolio home
+    _ <- answer home ["receive"] []
+    _ <- answer home ["receive", "--network", "bch"] []
+    datedAsFixtures home
+    test home
+
+-- | Date the block that the last sync of each portfolio of a home reached
+-- at 2 Jan 2024, 12:00 UTC, which is 1704196800 seconds after 1970, on
+-- every network it synced with. The fake store dates its best block from
+-- the clock, and activity stops the figures of a portfolio at the day of
+-- the block its last sync reached: without this, an answer of activity
+-- differs from day to day. The best block of each network keeps the time
+-- of the fake store, which activity does not read.
+lastSyncInJanuary :: FilePath -> IO ()
+lastSyncInJanuary home = inDatabaseFile (databaseOf home) $ rawExecute "update d_b_synced_block set time = 1704196800" []
+
+-- | Date the block that the last sync of portfolio1 reached at 20 Nov
+-- 2023, 12:00 UTC, which is 1700481600 seconds after 1970, on every
+-- network it synced with. The other portfolios keep the time of their
+-- own last sync.
+portfolio1SyncInNovember :: FilePath -> IO ()
+portfolio1SyncInNovember home =
+  inDatabaseFile (databaseOf home) $
+    rawExecute "update d_b_synced_block set time = 1700481600 where portfolio in (select id from d_b_portfolio where \"index\" = 1)" []
+
+-- | What activity writes with --json in a home, for as many months as
+-- given and on the one network given or on each shown one, on a computer
+-- whose clock is in UTC and reads the day given.
+--
+-- hw has no option that sets its clock, and the months of activity end
+-- with the month of the clock: a run of hw answers with other months each
+-- month. So the answer is made here by the code of the command
+-- ('activityAnswer'), from the configuration file and the database of the
+-- home, and written as hw writes an answer ('encodeJsonPrettyLazy').
+activityTextOn :: Day -> FilePath -> Maybe AnyNetwork -> Natural -> IO Text
+activityTextOn today home netM months = do
+  cfg <- either fail (return . fst) . configOfFile =<< Text.IO.readFile (configOf home)
+  answered <-
+    inDatabaseFile (databaseOf home) . runExceptT $
+      activityAnswer cfg {configDataDirectory = home </> ".hw"} (Clock today (const (return utc))) netM months
+  either fail (return . decodeUtf8 . BL.toStrict . encodeJsonPrettyLazy) answered
 
 -- | A home that shows btc alone, with portfolio0 and portfolio1, synced
 -- with 'pendingChain', and with a pending transaction in each state before
