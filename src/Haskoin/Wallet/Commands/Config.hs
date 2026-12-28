@@ -33,7 +33,7 @@ import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Listing
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Cli.SetConfig (askSetConfig)
-import Haskoin.Wallet.Commands.Run (runDBResponse)
+import Haskoin.Wallet.Commands.Run (readDBResponse, runDBResponse)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Config.View (viewName)
 import Haskoin.Wallet.Database
@@ -164,7 +164,7 @@ checkOneHostEach hosts = case [net | (net, _) <- hosts, length (filter ((== net)
 -- the answer says. It is no failure: the question has an answer.
 cmdShowConfig :: Config -> ShowConfig -> IO Response
 cmdShowConfig cfg opts =
-  runDBResponse cfg $ do
+  readDBResponse cfg $ do
     active <- activeShownNow
     let file = configFile (configDataDirectory cfg)
     return $ ResponseShowConfig keys file active

@@ -109,7 +109,7 @@ Read a file before any work on what its line names.
 - `claude-notes/sweeps.md`: `sweep`, `preparesweep`, `signsweep`.
 - `claude-notes/wallet-files.md`: `importwallet`, `exportwallet`, BIP 329 records.
 - `claude-notes/networks.md`: code that holds a network, an address, a transaction; JSON.
-- `claude-notes/database.md`: schema changes, the bytes of a row, new queries.
+- `claude-notes/database.md`: schema changes, the bytes of a row, new queries, the lock, a read-only command.
 - `claude-notes/coins.md`: coins in `sync`, `lockcoin`, replaced payments.
 - `claude-notes/listings.md`: section titles, empty listings, pager, `--after`.
 - `claude-notes/address-gap.md`: the gap of `receive`, the address scan of `sync`/`recover`.

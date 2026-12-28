@@ -3461,6 +3461,25 @@ keptJournalSpec =
                            "    Assets:hw:wallet0:portfolio0   0.00000000 BTC = 0.00050000 BTC"
                          ]
 
+    -- A listing answers beside a command that holds the database, a sync
+    -- for instance, and the journal is written under the lock of the
+    -- commands: the listing does not wait for it
+    it "is not written by a listing while another command holds the database, and the listing says nothing of it" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        keepJournalIn home
+        run <- whileHeld (databaseOf home) (return ()) (hw home ["txs", "--json"] [])
+        written <- doesFileExist (keptJournalOf home)
+        (runExit run, runErr run, written) `shouldBe` (ExitSuccess, "", False)
+
+    -- A command that waits for the database waits three seconds for it
+    it "does not make a listing wait while another command holds the database" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        keepJournalIn home
+        (_, seconds) <- whileHeld (databaseOf home) (return ()) (secondsOf (hw home ["txs", "--json"] []))
+        seconds `shouldSatisfy` (< 3)
+
     -- The payment of 50000 has the tag salary, and the journal holds it
     -- as coming from Income:Unknown. The table journal-accounts is then
     -- written in the configuration file by hand. portfolios changes

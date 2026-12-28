@@ -6,6 +6,12 @@
 -- answer is read whole, then printed, on the screen or in JSON
 -- ('jsonPrinter').
 --
+-- A command that may change the database opens it to write, under the
+-- lock of the commands, before it runs. A command that only reads
+-- ('onlyReads') opens no connection that writes when the database file is
+-- ready (the type t'FileState'): it then takes no lock at all, and
+-- answers while another command holds the database.
+--
 -- Help, --version and a usage error stop before the configuration is
 -- read: they work without a wallet, and leave the data directory as it is.
 module Haskoin.Wallet.Main where
@@ -23,7 +29,7 @@ import Data.Maybe (isJust, isNothing, maybeToList)
 import Data.String.Conversions (cs)
 import GHC.IO.Encoding (setFileSystemEncoding, setLocaleEncoding, utf8)
 import Haskoin.Wallet.Amounts (UnitChoice)
-import Haskoin.Wallet.Cli.Command (Command (..), addressCodeOf, coinsListedOf, csvFileOf, namesFirstStep, txShownOf, viewOf, wordsLayoutOf, wrapsLines)
+import Haskoin.Wallet.Cli.Command (Command (..), addressCodeOf, coinsListedOf, csvFileOf, namesFirstStep, onlyReads, txShownOf, viewOf, wordsLayoutOf, wrapsLines)
 import Haskoin.Wallet.Cli.HiddenInput (forgetTypedSecrets, hideInputAgain, stoppedWithInputShown)
 import Haskoin.Wallet.Cli.Listing (ChunkAt (..), KeptTags, Sections, configListingOrder, streamListing)
 import Haskoin.Wallet.Cli.Pager (Paged (..), Shown (..), pagerCommand, tableShown, withPager)
@@ -42,7 +48,7 @@ import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Database (DB, DatabaseFailure (..), runDB, tryDatabase)
 import Haskoin.Wallet.Database.Backup (backupDatabase, migrationBackupDirectory)
 import Haskoin.Wallet.Database.Failure (databaseFailureExplained)
-import Haskoin.Wallet.Database.Migration (Hooks (..), checkDatabaseFile, migrateDB)
+import Haskoin.Wallet.Database.Migration (FileState (..), Hooks (..), checkDatabaseFile, migrateDB)
 import Haskoin.Wallet.Database.Portfolio (WalletNaming)
 import Haskoin.Wallet.Database.Tag (TagWidths)
 import Haskoin.Wallet.Indexer.Run (runIndexer)
@@ -208,18 +214,27 @@ runCommand = do
   -- A database of an earlier version is refused, untouched, and the
   -- refusal names its file. Its version is read without a connection
   -- that writes, which would change the journal mode of its file.
+  --
+  -- The database is then opened to write, under the lock of the
+  -- commands: its tables are made, or migrated, and its file is put in
+  -- WAL mode. A command that only reads skips that when the file needs
+  -- none of it, so that it takes no lock and answers beside a command
+  -- that holds the database. On a file that is not ready it waits for
+  -- the lock as any command, and is refused when the database stays held.
   let database = databaseFile cfg
   opened <- tryDatabase . runExceptT $ do
-    ExceptT (checkDatabaseFile database)
-    ExceptT (runDB cfg (migrateDB (migrationHooks json cfg) database))
+    state <- ExceptT (checkDatabaseFile database)
+    unless (onlyReads cmd && state == ReadyToRead) $
+      ExceptT (runDB cfg (migrateDB (migrationHooks json cfg) database))
   case opened of
     -- The journal hw keeps for ledger is written now when the
     -- configuration asks for one and the file is not there: the key
     -- was set by hand or in the setup, or the file was deleted. It is
     -- also written now when the accounts of the tags changed in the
     -- configuration file since it was written. Every command passes
-    -- here, a listing too.
-    Right checked -> either (refuseWith json) return checked >> journalBeforeCommand cfg
+    -- here, a listing too, which leaves the journal alone while another
+    -- command holds the database.
+    Right checked -> either (refuseWith json) return checked >> journalBeforeCommand cfg cmd
     -- A database SQLite cannot read stops every command but those that
     -- bring a backup back, and show of a database file, which says what a
     -- backup holds. They run without it. Any other failure of SQLite

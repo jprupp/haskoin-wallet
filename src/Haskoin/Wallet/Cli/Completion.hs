@@ -95,7 +95,7 @@ import qualified Data.Text as Text
 import Haskoin (ChainFamily (..), OutPoint (..), Tx, TxHash, allNets, txHash, txHashToHex)
 import Haskoin.Wallet.Cli.Parser.Completion (completionParts)
 import Haskoin.Wallet.Config (Config (..), configAsItIs, databaseFile, isShown)
-import Haskoin.Wallet.Database (DB, DBAccount, DBAccountId, Pool (..), runDBReadOnly)
+import Haskoin.Wallet.Database (DB, DBAccount, DBAccountId, Pool (..), readOnlyBusyTimeout, runDBReadOnly)
 import Haskoin.Wallet.Database.Account (CoinTotals (..), accountKind, accountNetwork, accountPool, getAccounts)
 import Haskoin.Wallet.Database.Address (AddrType (..), addressesStarting)
 import Haskoin.Wallet.Database.Coin (CoinLock (..), JsonCoin (..), coinAddressesStarting, coinText, coinTotalsAtAddresses, coinsStarting, coinsWith, spendingOf, toJsonCoin)
@@ -850,7 +850,7 @@ readForCompletion action = handleAny (const (return [])) $ do
     Just cfg -> do
       let file = databaseFile cfg
       exists <- D.doesFileExist file
-      if exists then runDBReadOnly file (readCurrent cfg) else return []
+      if exists then runDBReadOnly readOnlyBusyTimeout file (readCurrent cfg) else return []
   where
     -- A database of another version is refused by every command. Its
     -- tables may differ.

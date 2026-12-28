@@ -259,6 +259,12 @@ A program that shows the wallet, as a desktop application does, reads
 `--json`. The section of each command says what its rows are. This section says
 how to put the answers together without a wrong amount or a second sending.
 
+**A listing answers while a `sync` runs.** These commands do not wait for
+another `hw` command, and show the wallet as it was before that command: see
+[One command at a time](command-line.md#one-command-at-a-time). A command that
+changes the wallet waits three seconds, then fails with the error "The
+database is in use by another hw command".
+
 **Whose a row is.** The rows of `balances`, `txs`, `coins` and `addresses` are
 in `groups`. Each group has the keys `wallet`, `portfolio` and `network`, and
 all its groups are of the [active portfolio](wallets-and-portfolios.md#the-active-portfolio).

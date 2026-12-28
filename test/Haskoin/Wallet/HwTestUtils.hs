@@ -23,6 +23,7 @@ module Haskoin.Wallet.HwTestUtils
     hwRunsFile,
     withNewHome,
     configOf,
+    databaseOf,
     setDefaultNetwork,
     setShownNetworks,
     configKeysOf,
@@ -91,6 +92,8 @@ module Haskoin.Wallet.HwTestUtils
     withChainNotListing,
     withChainAskedToTake,
     withChainAskedToList,
+    withChainAskedForBalances,
+    whileSyncWaits,
     withChainLosingAnswer,
     withChainAwayOnceItTook,
     withChainNotPublishing,
@@ -310,6 +313,10 @@ serverOf home = Text.pack <$> readFile (storeUrlFile home)
 -- | The configuration file of a home
 configOf :: FilePath -> FilePath
 configOf home = home </> ".hw" </> "config.toml"
+
+-- | The database of a home
+databaseOf :: FilePath -> FilePath
+databaseOf home = home </> ".hw" </> "portfolios.sqlite"
 
 -- | Set the default network of the configuration file of a home, or take
 -- it away
@@ -1540,6 +1547,38 @@ withChainHolding alter chain test = do
   asked <- newEmptyMVar
   let hold = tryPutMVar asked () >> forever (threadDelay 1000000)
   withChainStore (alter hold) [] 180 chain $ \home ref -> test home ref (takeMVar asked)
+
+-- | 'withChain', for a test that looks at the wallet while a sync waits
+-- for the store, and again once the sync is done. The store keeps every
+-- question about the balances of addresses, which a sync asks as it
+-- starts on a pool, until the test lets it answer. The test gets an
+-- action that returns once the store was asked, and the action that lets
+-- the store answer, from then on.
+withChainAskedForBalances :: Chain -> (FilePath -> IORef Chain -> IO () -> IO () -> IO a) -> IO a
+withChainAskedForBalances chain test = do
+  asked <- newEmptyMVar
+  answering <- newEmptyMVar
+  let answerNow = void (tryPutMVar answering ())
+      waiting :: Store n -> Store n
+      waiting store = store {storeBalances = \addrs -> liftIO (tryPutMVar asked () >> readMVar answering) >> storeBalances store addrs}
+  -- The store answers at the end whatever the test did, so that no
+  -- question keeps the server from closing
+  withChainStore waiting [] 180 chain $ \home ref -> test home ref (readMVar asked) answerNow `finally` answerNow
+
+-- | Run a test while hw sync runs in a home and waits for its store:
+-- the test starts once the moment given has come, as when the store was
+-- asked a question that it keeps ('withChainAskedForBalances'). The
+-- sync holds the database meanwhile. The test gets the action that
+-- waits for the sync to end, with what it wrote on its output: it must
+-- first let the store answer. A sync that ends before the moment fails
+-- the test.
+whileSyncWaits :: FilePath -> IO () -> (IO Run -> IO a) -> IO a
+whileSyncWaits home moment test =
+  withAsync (hw home ["sync"] []) $ \sync -> do
+    started <- race (wait sync) moment
+    case started of
+      Left ended -> fail ("hw sync ended before it waited for the store: " <> show ended)
+      Right () -> test (wait sync)
 
 -- | 'withChain', with a store whose answer to a transaction is lost: the
 -- store takes each transaction it is handed, which joins its mempool, and

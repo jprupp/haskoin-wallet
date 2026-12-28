@@ -10,7 +10,10 @@
 --
 -- A command runs in one transaction of the database: one that fails
 -- leaves the database as it was, and answers with its error
--- ("Haskoin.Wallet.Commands.Run"). It works in the active portfolio,
+-- ("Haskoin.Wallet.Commands.Run"). A command that may change the database
+-- holds it meanwhile, and the next one waits. A command that only reads
+-- holds nothing, and answers beside it
+-- ('Haskoin.Wallet.Cli.Command.onlyReads'). A command works in the active portfolio,
 -- which the database keeps and switch changes, on the networks hw shows
 -- ("Haskoin.Wallet.Commands.Scope"). A --network that names a hidden
 -- network is refused before the command runs ('refusedNetwork').
@@ -380,9 +383,7 @@ refusedNetwork cfg cmd = case networkNamedBy cmd of
 -- newportfolio, recover and importwallet may add a wallet that their
 -- answer names. A failure names no portfolio in a view, so nothing is
 -- read for it: the database may not be there yet, or be held by another
--- command, which is what the failure says. When another command takes
--- the database between the command and this reading, every wallet is
--- named. A name too many is never read wrong.
+-- command, which is what the failure says.
 answerWalletNaming :: Config -> Response -> IO WalletNaming
 answerWalletNaming _ (ResponseError _) = return WithoutWallets
 -- A database file names every wallet it holds by itself, from the file,
@@ -392,10 +393,13 @@ answerWalletNaming cfg _ = listingWalletNaming cfg
 
 -- | How the screen names the wallets in a listing, read before its first
 -- chunk: the same for every chunk, so that the lines of a listing agree.
--- When another command holds the database, or when SQLite fails on it,
--- every wallet is named, and the listing then fails on its first chunk.
+-- It is read as the listing is, without the lock of the commands
+-- ('runDBRead'): another command that holds the database changes nothing
+-- of it. When SQLite fails on the database, every wallet is named, and
+-- the listing then fails on its first chunk. A name too many is never
+-- read wrong.
 listingWalletNaming :: Config -> IO WalletNaming
-listingWalletNaming cfg = either (const WithWallets) id <$> tryDatabase (runDB cfg walletNaming)
+listingWalletNaming cfg = either (const WithWallets) id <$> tryDatabase (runDBRead cfg walletNaming)
 
 -- | How wide the columns of tags of a listing in a table are, read
 -- before its first chunk as 'listingWalletNaming' is, and for the same
@@ -403,4 +407,4 @@ listingWalletNaming cfg = either (const WithWallets) id <$> tryDatabase (runDB c
 -- columns are as wide as their heading, and the listing then fails on
 -- its first chunk.
 listingTagWidths :: Config -> IO TagWidths
-listingTagWidths cfg = either (const (TagWidths 0 0 0)) id <$> tryDatabase (runDB cfg tagWidths)
+listingTagWidths cfg = either (const (TagWidths 0 0 0)) id <$> tryDatabase (runDBRead cfg tagWidths)

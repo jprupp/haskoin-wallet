@@ -470,10 +470,14 @@ cmdRestoreDatabase cfg file yes = do
     (Right copy, Just _) -> either (return . ResponseError . cs) (overDamaged copy) =<< setDamagedAside (databaseFile cfg)
   where
     -- The damaged database is out of the way. The file that takes its
-    -- place gets the tables of hw, then the rows of the copy. A refusal
-    -- now leaves that new database, without a wallet.
+    -- place gets the tables of hw, then the rows of the copy, in one
+    -- transaction: a command that only reads answers beside this one
+    -- ('Haskoin.Wallet.Cli.Command.onlyReads'), and tables that were
+    -- committed first would show it a wallet with nothing in it while
+    -- the rows go in. A refusal now leaves that new database, without a
+    -- wallet: the next command makes its tables.
     overDamaged copy moved = do
-      response <- runDBResponseOn cfg (\action -> runDB cfg createDatabase >> runDBWithAttached cfg file action) (restoring copy (Just moved))
+      response <- runDBResponseOn cfg (runDBWithAttached cfg file) (lift createDatabase >> restoring copy (Just moved))
       return $ case response of
         ResponseError refusal -> ResponseError (refusal <> ". The damaged database was moved to " <> cs moved <> ", and the database is new, without a wallet")
         restored -> restored

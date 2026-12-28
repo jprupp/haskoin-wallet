@@ -46,6 +46,29 @@ The schema of the SQLite database and the queries on it.
 - A test that a read asks no query for each row: `countingStatements`
   (`TestUtils.hs`), as the listing of forty transactions in `TxInfoSpec`.
 
+## The lock, and a command that only reads
+
+- A new command that only reads: run it through `readOnce` (`Cli/Listing.hs`)
+  or `readDBResponse` (`Commands/Run.hs`), and name it `True` in `onlyReads`
+  (`Cli/Command.hs`, no wildcard). Both must agree: `Main.hs` opens the
+  database to write for every command that `onlyReads` does not name.
+- A write on that connection fails with "attempt to write a readonly database"
+  (`DatabaseReadOnly`). `show` of a file stays under the lock for that:
+  `fileShown` imports a file of a wallet and undoes it. `onlyReads` says so.
+- A read beside a writer is safe in WAL mode only: with a rollback journal the
+  commit of the writer fails. `checkDatabaseFile` tells a file that is not
+  `ReadyToRead`, and every command then opens it under the lock. A backup
+  (`vacuum into`) has journal mode `delete`.
+- A command on a held file that is not in WAL mode answers "in use" after 12
+  seconds, not 3 (`Workflow.DatabaseLock`): persistent sets WAL mode with its
+  own retries, before the busy timeout of hw applies.
+- Tests: `whileHeld` (`TestUtils.hs`) holds a database with writes not yet
+  committed. `withChainAskedForBalances` and `whileSyncWaits`
+  (`HwTestUtils.hs`) hold a real `hw sync` at its store.
+- A command that may change the database, on a held database, is refused at
+  startup, before `journalBeforeCommand`: its warning that another command
+  holds the database shows only when the database is taken between the two.
+
 ## A database file of someone else
 
 - A view, a virtual table or a generated column runs the SQL of the file as

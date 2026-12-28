@@ -105,20 +105,36 @@ spec = do
         databaseContent `dbShouldBe` original
 
   describe "The check of a database file before hw opens it to write" $ do
-    it "lets hw create a database where there is no file" $
+    it "has hw create a database where there is no file" $
       inScratchDirectory $ \dir ->
-        checkDatabaseFile (dir </> "portfolios.sqlite") `shouldReturn` Right ()
+        checkDatabaseFile (dir </> "portfolios.sqlite") `shouldReturn` Right NeedsPreparing
 
-    it "lets hw open a database at version 5" $
+    it "has hw give its tables to a database file without tables" $
+      inScratchDirectory $ \dir -> do
+        let file = dir </> "portfolios.sqlite"
+        inDatabaseFile file (return ())
+        checkDatabaseFile file `shouldReturn` Right NeedsPreparing
+
+    -- A connection of persistent, as hw opens one to write, leaves the
+    -- file in WAL mode
+    it "finds a database at version 5 in WAL mode ready for a command that only reads" $
       inScratchDirectory $ \dir -> do
         let file = dir </> "portfolios.sqlite"
         inDatabaseFile file version5Database
-        checkDatabaseFile file `shouldReturn` Right ()
+        checkDatabaseFile file `shouldReturn` Right ReadyToRead
+
+    -- A backup of hw is such a file: a read of it beside a command that
+    -- writes would make the commit of that command fail
+    it "has hw open to write a database at version 5 that keeps a rollback journal" $
+      inScratchDirectory $ \dir -> do
+        let file = dir </> "portfolios.sqlite"
+        journalModeDatabase 5 file
+        checkDatabaseFile file `shouldReturn` Right NeedsPreparing
 
     it "refuses a database of an earlier version with the instructions, naming its file" $
       inScratchDirectory $ \dir -> do
         let file = dir </> "portfolios.sqlite"
-        journalModeDatabase file
+        journalModeDatabase 4 file
         result <- checkDatabaseFile file
         either id (const "") result
           `shouldSatisfy` isPrefixOf ("The database " <> file <> " was made by an earlier version of hw, at format version 4. ")
@@ -127,7 +143,7 @@ spec = do
     it "leaves a refused database file byte for byte as it was, in its own journal mode" $
       inScratchDirectory $ \dir -> do
         let file = dir </> "portfolios.sqlite"
-        journalModeDatabase file
+        journalModeDatabase 4 file
         original <- BS.readFile file
         _ <- checkDatabaseFile file
         BS.readFile file `shouldReturn` original
@@ -179,17 +195,18 @@ spec = do
         version4Database
         migrateWithAndLog 6 [testStep] `dbShouldBe` (Left (olderRefusal "4"), [])
 
--- | A database file of an earlier version, 4, in the journal mode SQLite
--- takes by default, rollback with a journal
--- file: written through SQLite itself, outside any transaction, since a
--- connection of persistent would turn it to WAL mode
-journalModeDatabase :: FilePath -> IO ()
-journalModeDatabase file = do
+-- | A database file at the version given, with a version table and a
+-- table of wallets alone, in the journal mode SQLite takes by default,
+-- rollback with a journal file: written through SQLite itself, outside
+-- any transaction, since a connection of persistent would turn it to WAL
+-- mode
+journalModeDatabase :: Int -> FilePath -> IO ()
+journalModeDatabase version file = do
   connection <- Sqlite.open (cs file)
   forM_
     [ "PRAGMA journal_mode = DELETE",
       "CREATE TABLE d_b_version (version INTEGER NOT NULL)",
-      "INSERT INTO d_b_version VALUES (4)",
+      "INSERT INTO d_b_version VALUES (" <> cs (show version) <> ")",
       "CREATE TABLE d_b_wallet (\"index\" INTEGER NOT NULL)",
       "INSERT INTO d_b_wallet VALUES (0)"
     ]

@@ -17,8 +17,8 @@ module Haskoin.Wallet.Commands.TagFilter
   )
 where
 
-import Control.Monad (forM, guard, join)
-import Control.Monad.Except (ExceptT (..), runExceptT)
+import Control.Monad (forM, guard)
+import Control.Monad.Except (ExceptT (..))
 import Control.Monad.Trans.Class (lift)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isNothing)
@@ -29,7 +29,6 @@ import Haskoin.Wallet.Commands.Scope (listedPools)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
-import Haskoin.Wallet.Database.Failure (catchDatabaseFailure)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Export.AddressSelection (AddressSelection (..))
@@ -54,9 +53,12 @@ import Haskoin.Wallet.Tags (Tag)
 -- the words of its listing: an address or a contact has none, a coin is
 -- at an address that has none, and a transaction has none and is at no
 -- contact that has one (the type t'Haskoin.Wallet.Database.Tag.TxTagFilter').
+--
+-- The tags are read as the listing is, without the lock of the commands
+-- ('readOnce').
 keptTagsOfListing :: Config -> Command -> IO (Either String (Maybe KeptTags))
 keptTagsOfListing cfg cmd =
-  fmap join . catchDatabaseFailure cfg . runDB cfg . runExceptT $ case cmd of
+  readOnce cfg $ case cmd of
     CommandAddresses _ _ kept _ _ -> keptRowTagsNamed "Addresses" kept
     CommandBalances _ kept _ _ -> keptRowTagsNamed "Addresses" kept
     CommandCoins _ _ kept _ _ -> keptTagsNamed "Coins" [] kept.keptTags ("at addresses without a tag" <$ guard kept.keptUntagged)

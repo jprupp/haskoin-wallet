@@ -137,10 +137,6 @@ mainDescriptor = "pkh([bc560f95/44h/0h/0h]" <> testAccountXPub <> "/<0;1>/*)#vq5
 segwitDescriptor :: Text
 segwitDescriptor = "wpkh([bc560f95/84h/0h/0h]" <> testSegwitAccountXPub <> "/<0;1>/*)#5nktextl"
 
--- | The database file of a home
-databaseOf :: FilePath -> FilePath
-databaseOf home = home </> ".hw" </> "portfolios.sqlite"
-
 -- | A signer with portfolio0 and portfolio1 of the test wallet, which
 -- exportwallet wrote to the file given, in the home of the signer
 twoPortfoliosFile :: FilePath -> IO FilePath

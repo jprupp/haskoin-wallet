@@ -500,6 +500,7 @@ test-suite spec
       Haskoin.Wallet.Workflow.BumpFeeSpec
       Haskoin.Wallet.Workflow.CommandLineSpec
       Haskoin.Wallet.Workflow.ContactSpec
+      Haskoin.Wallet.Workflow.DatabaseLockSpec
       Haskoin.Wallet.Workflow.HiddenNetworksSpec
       Haskoin.Wallet.Workflow.IndexerSpec
       Haskoin.Wallet.Workflow.JsonAnswerSpec

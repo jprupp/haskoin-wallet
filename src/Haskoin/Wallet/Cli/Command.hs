@@ -310,6 +310,110 @@ csvFileOf cmd = case listingOutputOf cmd of
   Just (CsvFile file) -> Just file
   _ -> Nothing
 
+-- | Whether a command only reads the database, so that it runs without
+-- the lock of the commands, on a connection that refuses every write
+-- ('Haskoin.Wallet.Database.runDBRead'). Such a command answers while
+-- another command holds the database, a sync for instance, with what was
+-- last committed. --csv of a listing is the same command, and reads the
+-- same way.
+--
+-- hw asks this before a command runs ("Haskoin.Wallet.Main"): a command
+-- that only reads opens no connection that writes, unless the database
+-- file needs one first. The command itself must then read through
+-- 'Haskoin.Wallet.Cli.Listing.readOnce' or
+-- 'Haskoin.Wallet.Commands.Run.readDBResponse'.
+--
+-- Every command is named, with no case for the rest, so that the
+-- compiler asks about each new command whether it only reads. A command
+-- wrongly left out only keeps the lock it had. A command wrongly counted
+-- fails at its first write, since its connection refuses it. So a command
+-- in doubt is not counted.
+--
+-- A command counts only when nothing it runs writes the database, on any
+-- of its paths:
+--
+-- * show reads only, but for a file of a wallet. It takes that file into
+--   the database as importwallet would, reads what became of it, and
+--   undoes that ('Haskoin.Wallet.WalletFile.fileShown'). The bytes of a
+--   file tell its kind, and the command line does not. So show of a file
+--   keeps the lock, whatever the file is, and show of anything else reads
+--   without it.
+--
+-- * The exports, the reports and the backups keep the lock, by a
+--   decision of the maintainer, though they change nothing of the
+--   database.
+onlyReads :: Command -> Bool
+onlyReads = \case
+  -- The listings, on the screen, in JSON and in a CSV file
+  CommandPortfolios _ -> True
+  CommandAddresses {} -> True
+  CommandBalances {} -> True
+  CommandCoins {} -> True
+  CommandTxs {} -> True
+  CommandPendingTxs {} -> True
+  CommandContacts {} -> True
+  -- The tags and their uses, and the settings with the active portfolio
+  CommandTags -> True
+  CommandShowConfig _ -> True
+  -- A path, an address, a coin or a transaction of the wallet. A file may
+  -- be one of a wallet, which is imported, then undone.
+  CommandShow _ _ (Just (ShownFile _)) -> False
+  CommandShow {} -> True
+  -- A file that holds one state of the wallet, or a copy of the database
+  CommandExportWallet {} -> False
+  CommandExportTx _ _ -> False
+  CommandExportSheet _ _ -> False
+  CommandExportJournal _ _ -> False
+  CommandReport _ -> False
+  CommandBackup _ -> False
+  CommandShowBackups -> False
+  -- The other commands that change nothing of the database, or need
+  -- none: nobody asked for them beside another command
+  CommandCheckMnemonic _ -> False
+  CommandMnemonicSheet _ -> False
+  CommandSignMsg _ -> False
+  CommandVerifyMsg _ -> False
+  CommandFees _ -> False
+  -- The commands that change the wallet, its coins or its transactions
+  CommandNewPortfolio _ -> False
+  CommandRecover _ -> False
+  CommandImportWallet _ _ -> False
+  CommandSwitch _ _ -> False
+  CommandSetConfig _ -> False
+  CommandDeletePortfolio _ _ -> False
+  CommandDeleteWallet _ _ -> False
+  CommandRestoreDatabase _ _ -> False
+  CommandReceive _ -> False
+  CommandLabel _ -> False
+  CommandTag _ -> False
+  CommandUntag _ -> False
+  CommandRenameTag _ -> False
+  CommandDeleteTag _ _ -> False
+  CommandNewContact _ -> False
+  CommandDeleteContact {} -> False
+  CommandLockCoin _ _ -> False
+  CommandUnlockCoin _ _ -> False
+  CommandImportTx _ -> False
+  CommandDeleteTx _ _ -> False
+  CommandPrepareTx _ -> False
+  CommandPrepareSendAll _ -> False
+  CommandSend _ -> False
+  CommandSendAll _ -> False
+  CommandSignTx _ -> False
+  CommandBroadcast {} -> False
+  CommandBumpFee _ -> False
+  CommandSweep _ -> False
+  CommandPrepareSweep _ -> False
+  CommandSignSweep {} -> False
+  CommandSync _ _ -> False
+  -- The indexer, whose commands read the accounts to follow
+  CommandStartIndexer _ _ -> False
+  CommandStopIndexer _ -> False
+  CommandIndexerStatus _ -> False
+  CommandResyncIndexer _ _ -> False
+  CommandDeleteIndexer _ _ -> False
+  CommandRunIndexer _ -> False
+
 -- | Whether a listing that has no row says how to get the first one
 -- ('Haskoin.Wallet.Cli.PrettyPrinter.Listing.firstStepDoc'): contacts and
 -- addresses, asked with no --network, no --type, no filter of tags and

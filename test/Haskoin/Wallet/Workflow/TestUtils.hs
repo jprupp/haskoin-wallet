@@ -42,6 +42,9 @@ module Haskoin.Wallet.Workflow.TestUtils
     switchTo,
     activePortfolioIn,
     receiveWith,
+    homeToRead,
+    backupPutInPlace,
+    inWalModeIn,
     synced,
     syncedTagged,
     twoUnconfirmed,
@@ -232,6 +235,7 @@ import Data.Word (Word32, Word64, Word8)
 import Database.Persist.Sql (rawExecute)
 import Haskoin
 import Haskoin.Wallet.Cli.Response (Group (..), GroupOf (..), Prepared (..), Response (..), Swept (..), groupAccountRef)
+import Haskoin.Wallet.Database (inWalMode, runDBReadOnly)
 import Haskoin.Wallet.Database.Account (AccountKeys (..), NetworkView (..), PortfolioView (..))
 import Haskoin.Wallet.Database.Address (AddressFunds, AddressView (..))
 import Haskoin.Wallet.Database.Coin (CoinLock (..), JsonCoin (..), LeftCoin (..), LeftReason (..))
@@ -249,6 +253,7 @@ import Haskoin.Wallet.Tx.SignData (TxFile (..), TxSignData (..), noLabel)
 import Haskoin.Wallet.Tx.Sweep (UnsweptCoin)
 import Haskoin.Wallet.WalletFile (AccountImport (..), ImportReport (..), PortfolioImport (..), WalletImport (..))
 import Numeric.Natural (Natural)
+import System.Directory (copyFile)
 import System.Exit (ExitCode)
 import System.FilePath ((</>))
 
@@ -340,6 +345,31 @@ synced home = do
   newTestPortfolio home
   _ <- answer home ["receive"] []
   void $ answer home ["sync"] []
+
+-- | A home with portfolio0 of the test wallet, the first receiving
+-- address of its bip44 account on btc handed out and tagged rent, and a
+-- contact, Landlord: a row for each listing that needs no sync, and a tag
+-- for tags
+homeToRead :: FilePath -> IO ()
+homeToRead home = do
+  newTestPortfolio home
+  address <- receiveWith home []
+  _ <- answer home ["tag", address, "rent"] []
+  void $ answer home ["newcontact", textOf (otherAddr 0), "Landlord"] []
+
+-- | Put a backup of the database of a home in the place of that
+-- database, as a user does by hand with cp. The backup keeps a rollback
+-- journal, where the database that hw opened is in WAL mode.
+backupPutInPlace :: FilePath -> IO ()
+backupPutInPlace home = do
+  let copy = home </> "copy.sqlite"
+  _ <- answer home ["backup", copy] []
+  copyFile copy (databaseOf home)
+
+-- | Whether the database of a home is in WAL mode, read without
+-- changing the file
+inWalModeIn :: FilePath -> IO Bool
+inWalModeIn home = runDBReadOnly 100 (databaseOf home) inWalMode
 
 -- | A home synced as 'synced' leaves it, on a chain with a coin at each
 -- of the first two receiving addresses of its bip44 account, such as that
@@ -621,7 +651,7 @@ jsonText home args = do
 -- them: the first at 22:21:00 of that day, the second at 22:22:00.
 datedAsFixtures :: FilePath -> IO ()
 datedAsFixtures home =
-  inDatabaseFile (home </> ".hw" </> "portfolios.sqlite") $ do
+  inDatabaseFile (databaseOf home) $ do
     forM_ ["d_b_address", "d_b_portfolio", "d_b_contact"] $ \table ->
       rawExecute ("update " <> table <> " set created = '2023-11-14T22:13:20'") []
     rawExecute "update d_b_pending_tx set created = strftime('%Y-%m-%dT%H:%M:%S', '2023-11-14 22:20:00', '+' || rowid || ' minutes')" []

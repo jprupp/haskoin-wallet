@@ -369,8 +369,10 @@ Using `hw`:
 - **`restoredatabase FILE` replaces `restore`.** It puts a copy of the
   database back, whole, once you confirm. It backs up the database it
   replaces first, so a restore can be undone.
-- **`hw` runs one command at a time on a database.** A second command waits
-  three seconds, then stops.
+- **Only one command changes a database at a time.** A second one waits
+  three seconds, then stops. The listings, `tags`, `showconfig` and `show`
+  do not wait: they answer while a `sync` runs, with the wallet as it was
+  before it.
 - **`hw` never overwrites a file**, and a crash leaves no half-written file.
 - **New mnemonics take their entropy from `/dev/random`** where the system has
   one. `hw` refuses entropy with a visible pattern.

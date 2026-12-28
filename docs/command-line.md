@@ -259,6 +259,31 @@ path, `./-`.
 
 ## One command at a time
 
-Only one `hw` command works on a database at a time. A second command on the
-same database waits three seconds, then stops with the error "The database is
-in use by another hw command".
+Only one `hw` command changes a database at a time. A second command that may
+change the same database waits three seconds, then stops with the error "The
+database is in use by another hw command".
+
+**The commands that only read the wallet do not wait.** These ten answer
+while another command runs, a long `sync` for instance:
+[`portfolios`](wallets-and-portfolios.md#hw-portfolios),
+[`showconfig`](wallets-and-portfolios.md#hw-showconfig),
+[`addresses`](addresses.md#hw-addresses),
+[`balances`](addresses.md#hw-balances), [`coins`](coins.md#hw-coins),
+[`txs`](transactions.md#hw-txs),
+[`pendingtxs`](transactions.md#hw-pendingtxs), [`tags`](tags.md#hw-tags),
+[`contacts`](address-book.md#hw-contacts) and
+[`show`](addresses.md#hw-show) of a path, an address, a coin or a
+transaction. They answer the same way on the screen, with `--json` and with
+`--csv`, and say nothing of the other command.
+
+**They show what the other command has stored.** A `sync` stores all that it
+found as it ends. Until then, a listing shows the wallet as it was before the
+sync. Run the listing again once the sync is done.
+
+> **Good to know**
+>
+> - **Every other command waits, also one that changes nothing.**
+>   `show` of a file, [`report`](the-wallet.md#hw-report),
+>   [`backup`](the-wallet.md#hw-backup) and the exports wait as `label` does.
+> - **The first command of a new database waits too.** `hw` creates the
+>   database then, and that changes it.

@@ -1,11 +1,12 @@
 {-# LANGUAGE ExistentialQuantification #-}
 
--- | A listing of hw: portfolios, addresses, balances, coins, txs and
--- pendingtxs. On the screen, its rows come from the database in chunks.
--- Each chunk is read in a transaction of its own, and holds the rows after
--- the last row of the chunk before. A long listing starts to show at once
--- this way, and the database is free while the user reads. A chunk starts
--- after a cursor: what orders the listing, taken from the row before it.
+-- | A listing of hw: portfolios, addresses, balances, coins, txs,
+-- pendingtxs and contacts. On the screen, its rows come from the database
+-- in chunks. Each chunk is read in a transaction of its own, and holds the
+-- rows after the last row of the chunk before. A long listing starts to
+-- show at once this way, and no transaction stays open while the user
+-- reads. A chunk starts after a cursor: what orders the listing, taken
+-- from the row before it.
 -- A script reads a listing the same way with --after and --max, which
 -- name the row to start after and how many rows to read. --reverse reads
 -- the rows of each section in the reverse order, with a cursor that goes
@@ -33,6 +34,13 @@
 -- size a column to its widest cell, which a listing in chunks cannot: a
 -- later chunk would not line up with the first. portfolios and pendingtxs
 -- are read so.
+--
+-- A listing only reads the database, and every reading of it passes
+-- through 'readOnce', which takes no lock of the commands. So a listing
+-- answers while another command holds the database, a sync for instance,
+-- with what was last committed. A listing in chunks may then show rows
+-- from before a command and rows from after it, as it did when a command
+-- ran between two chunks.
 module Haskoin.Wallet.Cli.Listing
   ( Paging (..),
     ListingOrder (..),
@@ -51,6 +59,7 @@ module Haskoin.Wallet.Cli.Listing
     readListing,
     streamListing,
     wholeListing,
+    readOnce,
   )
 where
 
@@ -65,7 +74,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin.Wallet.Cli.Response (Response (..), joinListings)
 import Haskoin.Wallet.Config (Config (..))
-import Haskoin.Wallet.Database (DB, ListingOrder (..), runDB)
+import Haskoin.Wallet.Database (DB, ListingOrder (..), runDBRead)
 import Haskoin.Wallet.Database.Failure (catchDatabaseFailure)
 import Haskoin.Wallet.Tags (ShownTag (..), tagText)
 import Numeric.Natural (Natural)
@@ -348,7 +357,11 @@ streamListing cfg build onChunk = do
       continue <- onChunk (ChunkAt nothingYet True several) empty
       return . Right $ if continue then SectionRanOut False left else ListingEnds
 
--- | Run a reading of the database in one transaction: its answer, its
--- failure, or that of a database held by another command
+-- | Run a reading of the database in one transaction that changes
+-- nothing and takes no lock ('runDBRead'): its answer, its failure, or
+-- what hw says of a failure of SQLite. It does not wait for a command
+-- that holds the database, and reads what was last committed. Every
+-- command that only reads the database reads through it
+-- ('Haskoin.Wallet.Cli.Command.onlyReads').
 readOnce :: Config -> ExceptT String (DB IO) a -> IO (Either String a)
-readOnce cfg action = join <$> catchDatabaseFailure cfg (runDB cfg (runExceptT action))
+readOnce cfg action = join <$> catchDatabaseFailure cfg (runDBRead cfg (runExceptT action))

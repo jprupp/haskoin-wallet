@@ -10,9 +10,7 @@
 -- behind, and a directory ~/.hw that links to another disk.
 module Haskoin.Wallet.Workflow.CommandLineSpec (spec) where
 
-import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
 import Control.Monad (forM_, replicateM, replicateM_)
-import Control.Monad.IO.Class (liftIO)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
 import Data.IORef (modifyIORef)
@@ -22,7 +20,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (encodeUtf8)
 import Haskoin
-import Haskoin.Wallet.Database (databaseInUse, runDBWith)
+import Haskoin.Wallet.Database (runDBWith)
 import Haskoin.Wallet.Database.Migration (StoredVersion (..), storedVersion)
 import Haskoin.Wallet.Database.Migration.TestUtils (version4Database)
 import Haskoin.Wallet.HwTestUtils
@@ -35,7 +33,6 @@ import System.FilePath ((</>))
 import System.Posix.Files (setFileMode)
 import System.Posix.Signals (sigHUP, sigTERM)
 import Test.Hspec
-import UnliftIO.Async (async, wait)
 
 spec :: Spec
 spec = do
@@ -1735,20 +1732,12 @@ commandLineSpec = do
         dotted <- hw home (tabAfter ["importtx", "."]) []
         runOut dotted `shouldBe` ".hw/\n"
 
-    -- A command holds the database from its first statement to its last,
-    -- as a sync does while it waits on the store
+    -- A command that may change the database holds it from its first
+    -- statement to its last, as a sync does while it waits on the store
     it "offers the indexes of the portfolios while a command holds the database" $
       withHome $ \home -> do
         newTestPortfolio home
-        held <- newEmptyMVar
-        release <- newEmptyMVar
-        holder <- async $ runDBWith 100 (home </> ".hw" </> "portfolios.sqlite") $ do
-          liftIO $ putMVar held ()
-          liftIO $ takeMVar release
-        takeMVar held
-        run <- hw home (tabAfter ["switch", "--portfolio", ""]) []
-        putMVar release ()
-        wait holder
+        run <- whileHeld (databaseOf home) (return ()) (hw home (tabAfter ["switch", "--portfolio", ""]) [])
         runOut run `shouldBe` "0\n"
 
     it "leaves the files of hw as they were" $
@@ -1964,22 +1953,6 @@ commandLineSpec = do
           `shouldReturn` Right ("The file " <> Text.pack file <> " could not be written: no such file or directory")
         (txsOf <$> hwJson home ["pendingtxs"] []) `shouldReturn` Right []
         (addressesOf <$> hwJson home ["addresses", "--change"] []) `shouldReturn` Right []
-
-    -- The other command holds the database the whole time: hw waits its
-    -- three seconds, then gives up
-    it "waits for another command that holds the database, and says so when it does not finish" $
-      withHome $ \home -> do
-        held <- newEmptyMVar
-        release <- newEmptyMVar
-        holder <- async $ runDBWith 100 (home </> ".hw" </> "portfolios.sqlite") $ do
-          liftIO $ putMVar held ()
-          liftIO $ takeMVar release
-        takeMVar held
-        run <- hw home ["portfolios"] []
-        putMVar release ()
-        wait holder
-        runExit run `shouldBe` ExitFailure 1
-        run `shouldSatisfy` printed (Text.pack databaseInUse)
 
   -- A user with a paper wallet may give its key to any command by mistake.
   -- The error of the command quotes what was typed, on the screen and in the

@@ -39,7 +39,7 @@ import Haskoin.Wallet.Commands.Answer (retaggedAnswer)
 import Haskoin.Wallet.Commands.Contact (NamedAddress (..), contactAnswer, namedAddress, notHeldOrKept)
 import Haskoin.Wallet.Commands.Deletion (confirmDeletion, deleteTagNotice)
 import Haskoin.Wallet.Commands.Label (namesNothing)
-import Haskoin.Wallet.Commands.Run (runDBResponse)
+import Haskoin.Wallet.Commands.Run (readDBResponse, runDBResponse)
 import Haskoin.Wallet.Commands.ShortId (shownViews, walletTxHashOf)
 import Haskoin.Wallet.Commands.TagLock (tellingStopped)
 import Haskoin.Wallet.Config
@@ -280,7 +280,7 @@ retagNamed cfg retag word typedTags withChange target = do
 -- addresses and transactions have it, in every portfolio: a tag is of the
 -- whole database
 cmdTags :: Config -> IO Response
-cmdTags cfg = runDBResponse cfg (ResponseTags <$> lift tagUses)
+cmdTags cfg = readDBResponse cfg (ResponseTags <$> lift tagUses)
 
 -- | Give a tag a new name in the whole database: on every address and
 -- every transaction that has it, in every portfolio, and on every contact

@@ -1110,6 +1110,11 @@ command, `hw` compares that comment with the configuration file, and writes
 the journal again when they differ. So a line you add to the table shows in
 ledger after your next command, whatever the command.
 
+**One exception: a command that does not wait for another one.** A listing,
+`tags`, `showconfig` or `show` that runs
+[while another command works on the database](command-line.md#one-command-at-a-time)
+writes no journal, and says nothing of it. The next command writes it.
+
 `hw` does not write a journal that did not change, so the file keeps the time
 of its last real change. `hw` puts the new file in place of the old one in
 one step, so ledger never reads half a journal. `--journal` sets the key

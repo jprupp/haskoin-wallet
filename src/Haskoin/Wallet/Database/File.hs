@@ -198,7 +198,7 @@ readerCommand ReadToRestore = "restoredatabase"
 -- ('runsNoSql').
 databaseRead :: DatabaseReader -> FilePath -> IO (Either String DatabaseShown)
 databaseRead reader file = do
-  result <- tryAny (runDBReadOnly file (runExceptT (runsNoSql >> heldBy reader)))
+  result <- tryAny (runDBReadOnly readOnlyBusyTimeout file (runExceptT (runsNoSql >> heldBy reader)))
   return $ first refused (either (Left . failureReason) id result)
   where
     refused reason = "The SQLite database " <> file <> " cannot be " <> readerVerb reader <> ": " <> reason

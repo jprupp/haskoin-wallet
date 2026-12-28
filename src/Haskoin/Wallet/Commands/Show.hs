@@ -25,7 +25,7 @@ import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Answer (addressAnswer, coinAnswer, txAnswer)
 import Haskoin.Wallet.Commands.Contact (NamedAddress (..), namedAddress, notHeldToShow)
-import Haskoin.Wallet.Commands.Run (runDBResponse, runResponse)
+import Haskoin.Wallet.Commands.Run (readDBResponse, runDBResponse, runResponse)
 import Haskoin.Wallet.Commands.ShortId (shownViews, walletCoinOf, walletTxHashOf)
 import Haskoin.Wallet.Commands.TxFile (TxFileRead (..), fileNetwork, txFileForm, txFileOfBytes)
 import Haskoin.Wallet.Config
@@ -73,6 +73,12 @@ import System.Directory (doesFileExist, doesPathExist)
 -- the command holds no lock of it while it reads a copy, which may be
 -- large, and it runs when the database of hw is damaged, to say what a
 -- backup holds before it is restored ('Haskoin.Wallet.Commands.runsOnDamagedDatabase').
+--
+-- Any other file is read under the lock of the commands: a file of a
+-- wallet is taken into the database, then undone ('fileShown'). What is
+-- no file is only read, without that lock ('readDBResponse'), so show
+-- answers while another command holds the database
+-- ('Haskoin.Wallet.Cli.Command.onlyReads').
 cmdShow :: Config -> Target -> ImportScope -> Maybe Shown -> IO Response
 cmdShow cfg target fileScope (Just (ShownFile file)) = do
   kind <- runExceptT (shownFileKind target file)
@@ -81,7 +87,7 @@ cmdShow cfg target fileScope (Just (ShownFile file)) = do
     Right DatabaseFile -> runResponse (shownDatabaseFile target fileScope file)
     Right OtherFile -> runDBResponse cfg (shownOtherFile cfg target fileScope file)
 cmdShow cfg target fileScope shownM =
-  runDBResponse cfg $ do
+  readDBResponse cfg $ do
     when (fileScope /= wholeFile) $ throwError walletFileScopeOnly
     -- Every file is answered above
     case shownM of

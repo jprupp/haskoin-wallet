@@ -170,6 +170,7 @@ module Haskoin.Wallet.Database.Migration
     Hooks (..),
     migrateDB,
     migrateWith,
+    FileState (..),
     checkDatabaseFile,
     createDatabase,
     recreateSteps,
@@ -178,7 +179,7 @@ module Haskoin.Wallet.Database.Migration
 where
 
 import Conduit (MonadUnliftIO)
-import Control.Monad (forM_, unless, void, when)
+import Control.Monad (forM_, unless, when)
 import Control.Monad.Except
 import Control.Monad.IO.Class (MonadIO (liftIO))
 import Control.Monad.Reader (MonadTrans (lift))
@@ -306,7 +307,8 @@ data Hooks = Hooks
 -- | Bring the database file given to the latest format version with the
 -- steps of this hw, or refuse it ('migrateWith'). The path of the file is
 -- for the refusal of an older database, which says how to move it aside.
--- Every command of hw runs this first.
+-- Every command of hw that may change the database runs this first, and
+-- one that only reads does when the file needs it (the type t'FileState').
 migrateDB :: (MonadUnliftIO m) => Hooks -> FilePath -> DB m (Either String ())
 migrateDB hooks file = migrateWith latestDatabaseVersion steps hooks file
 
@@ -394,18 +396,46 @@ versionToOpen target given file = \case
     | stored < oldestMigrated target given -> Left (olderDatabase file stored)
     | otherwise -> Right (Just stored)
 
+-- | What a database file that this hw opens still needs before a
+-- command reads it ('checkDatabaseFile')
+data FileState
+  = -- | Nothing: the file has the tables of this hw, at its format
+    -- version, and is in WAL mode. A command that only reads opens it as
+    -- it is, without the lock of the commands
+    -- ('Haskoin.Wallet.Database.runDBRead').
+    ReadyToRead
+  | -- | A connection that writes, under the lock of the commands
+    -- ('migrateDB' in 'runDB'): the file is not there, has no tables, is
+    -- at a version that a step migrates, or is not in WAL mode
+    -- ('inWalMode'). Every command takes that way then, one that only reads
+    -- too. Once it is done, the file is ready, and stays so.
+    NeedsPreparing
+  deriving (Eq, Show)
+
 -- | Refuse a database file this hw does not open, before hw opens it to
--- write (@versionToOpen@). The version is read through a connection that
--- writes nothing ('runDBReadOnly'). A connection that writes would set
--- the journal mode of a file that has another one, so a refused database
+-- write (@versionToOpen@), and say of a file hw opens whether a command
+-- that only reads can open it as it is (the type t'FileState'). The
+-- version and the journal mode are read through a connection that writes
+-- nothing ('runDBReadOnly'). A connection that writes would set the
+-- journal mode of a file that has another one, so a refused database
 -- would not stay byte for byte as it was. A file that is not there, or a
 -- database without tables, is no refusal: hw creates its tables.
-checkDatabaseFile :: FilePath -> IO (Either String ())
+--
+-- The read waits 'busyTimeout' while SQLite holds the file alone, as the
+-- command it runs for would: a sync that ends writes its log into the
+-- database as it closes, and a listing may start at that moment.
+checkDatabaseFile :: FilePath -> IO (Either String FileState)
 checkDatabaseFile file = do
   exists <- doesFileExist file
   if not exists
-    then return (Right ())
-    else void . versionToOpen latestDatabaseVersion (steps :: [Step IO]) file <$> runDBReadOnly file storedVersion
+    then return (Right NeedsPreparing)
+    else do
+      (stored, wal) <- runDBReadOnly busyTimeout file ((,) <$> storedVersion <*> inWalMode)
+      return $ stateAt wal <$> versionToOpen latestDatabaseVersion (steps :: [Step IO]) file stored
+  where
+    stateAt wal version
+      | wal && version == Just latestDatabaseVersion = ReadyToRead
+      | otherwise = NeedsPreparing
 
 -- | The refusal of a database that has tables and gives no format
 -- version, with the path of its file: it is not a database of hw, and

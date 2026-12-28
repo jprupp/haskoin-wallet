@@ -13,7 +13,8 @@
 module Haskoin.Wallet.TestUtils where
 
 import Conduit (runConduit, sinkList, (.|))
-import Control.Exception (bracket)
+import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
+import Control.Exception (bracket, finally)
 import Control.Monad (forM, unless, void)
 import Control.Monad.Except (ExceptT, throwError)
 import Control.Monad.Reader (local)
@@ -42,6 +43,8 @@ import Database.Persist.Sql (Migration, PersistValue, Single (..), rawQuery, raw
 import Database.Persist.SqlBackend (emptySqlBackendHooks, setConnHooks)
 import Database.Persist.SqlBackend.Internal (SqlBackendHooks (..))
 import Database.Persist.Sqlite (runSqlite)
+import qualified Database.Sqlite as Sqlite
+import GHC.Clock (getMonotonicTimeNSec)
 import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret (..))
 import qualified Haskoin.Store.Data as Store
@@ -52,7 +55,7 @@ import Haskoin.Wallet.Cli.Response (AccountCounts (..), BackupFiles (..), Group 
 import Haskoin.Wallet.Cli.Style (Output (..), Style, putDoc, renderPlain, renderWithin)
 import Haskoin.Wallet.Config (Config (..), NetworkHost (..), Server (..), configOfText)
 import Haskoin.Wallet.Contacts (Contact (..))
-import Haskoin.Wallet.Database (DB, DBAccount (..), DBAccountId, DBPendingTx (..), DBVersion (..), DBWallet (..), DBWalletId, Pool (..), hashBytes, migrateAll, poolNetworkName)
+import Haskoin.Wallet.Database (DB, DBAccount (..), DBAccountId, DBPendingTx (..), DBVersion (..), DBWallet (..), DBWalletId, Pool (..), hashBytes, migrateAll, poolNetworkName, runDBWith)
 import Haskoin.Wallet.Database.Account (AccountKeys (..), NetworkView (..), PortfolioView (..), createPortfolio, nextPortfolioIndex, poolAccountOf, seedWallet)
 import Haskoin.Wallet.Database.Address (AddressBalance (..), AddressView (..))
 import Haskoin.Wallet.Database.Coin (JsonCoin (..), LeftCoin)
@@ -79,6 +82,7 @@ import qualified System.IO as IO
 import System.Posix.Files (setFileCreationMask)
 import System.Posix.Types (FileMode)
 import Test.Hspec
+import UnliftIO.Async (race, wait, withAsync)
 import UnliftIO.Temporary (withSystemTempDirectory)
 
 {- Either -}
@@ -324,6 +328,50 @@ styledOutput doc =
 -- the tests as several processes.
 inScratchDirectory :: (FilePath -> IO a) -> IO a
 inScratchDirectory = withSystemTempDirectory "hw-database-test"
+
+{- A database that another command holds -}
+
+-- | Run a test while another command holds a database file: a writer that
+-- ran the writes given and has not committed them, with the lock an hw
+-- command that may change the database takes as it begins. The writer
+-- commits once the test is done, so what follows reads its writes. A
+-- writer that fails, fails the test.
+whileHeld :: FilePath -> DB IO () -> IO a -> IO a
+whileHeld database writes = whileHolding $ \hold -> runDBWith 100 database (writes >> liftIO hold)
+
+-- | 'whileHeld' for a database file that keeps a rollback journal: the
+-- writer takes its lock through SQLite itself, and writes nothing, where
+-- a connection of persistent would first turn the file to WAL mode
+whileHeldInItsJournalMode :: FilePath -> IO a -> IO a
+whileHeldInItsJournalMode database = whileHolding $ \hold ->
+  bracket (Sqlite.open (cs database)) Sqlite.close $ \connection -> do
+    let run sql = bracket (Sqlite.prepare connection sql) Sqlite.finalize Sqlite.step
+    _ <- run "BEGIN IMMEDIATE"
+    hold
+    void (run "ROLLBACK")
+
+-- | Run an action, and give its answer with the seconds it took
+secondsOf :: IO a -> IO (a, Double)
+secondsOf action = do
+  started <- getMonotonicTimeNSec
+  result <- action
+  ended <- getMonotonicTimeNSec
+  return (result, fromIntegral (ended - started) / 1e9)
+
+-- | Run a test while a holder runs beside it. The holder is given the
+-- action that keeps it where it is until the test is done, and must run
+-- it once it holds what it holds: the test starts then.
+whileHolding :: (IO () -> IO ()) -> IO a -> IO a
+whileHolding holder test = do
+  held <- newEmptyMVar
+  release <- newEmptyMVar
+  withAsync (holder (putMVar held () >> takeMVar release)) $ \holding -> do
+    started <- race (wait holding) (takeMVar held)
+    case started of
+      Left () -> fail "The holder ended before it held anything"
+      Right () -> do
+        result <- test `finally` putMVar release ()
+        result <$ wait holding
 
 -- | Run the action with the umask given, then put the one before back. The
 -- hw a workflow runs inherits it: what hw makes is shown private whatever
