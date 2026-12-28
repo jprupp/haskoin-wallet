@@ -71,20 +71,20 @@ packages:
     commit: 037a8d709e2d33552dbf2177eae59708a44bea0a
     git: https://github.com/jprupp/warpy
 - completed:
-    commit: e1b29141c00ac7a1b15969da6c5b387a1cc5507e
+    commit: f8964cdebd4f59e079de214818ac74a408ce5e2c
     git: https://github.com/tzwierzbicki/haskoin-indexer.git
     name: haskoin-indexer
     pantry-tree:
-      sha256: d90a35a965b7f3465a73f38f39c0e03924b8afab0b8518faa144e5ea430c4670
+      sha256: 26598e6a9a53de3b704570e5fc8b91b930d4b0e474379d394257e6e258fe34a7
       size: 53853
     subdir: .
     version: 0.1.0
   original:
-    commit: e1b29141c00ac7a1b15969da6c5b387a1cc5507e
+    commit: f8964cdebd4f59e079de214818ac74a408ce5e2c
     git: https://github.com/tzwierzbicki/haskoin-indexer.git
     subdir: .
 - completed:
-    commit: e1b29141c00ac7a1b15969da6c5b387a1cc5507e
+    commit: f8964cdebd4f59e079de214818ac74a408ce5e2c
     git: https://github.com/tzwierzbicki/haskoin-indexer.git
     name: recv
     pantry-tree:
@@ -93,7 +93,7 @@ packages:
     subdir: vendor/recv-0.1.3
     version: 0.1.3
   original:
-    commit: e1b29141c00ac7a1b15969da6c5b387a1cc5507e
+    commit: f8964cdebd4f59e079de214818ac74a408ce5e2c
     git: https://github.com/tzwierzbicki/haskoin-indexer.git
     subdir: vendor/recv-0.1.3
 - completed:
