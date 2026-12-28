@@ -76,15 +76,51 @@ import Numeric.Natural (Natural)
 -- user on the terminal, and --yes does not answer it: a sync nobody
 -- watches must not believe a store that lies. A no stops the scan or the
 -- search, which has written nothing.
-type ScanQuestion m = String -> ExceptT Failure m Bool
+type ScanQuestion m = ScanReport -> ExceptT Failure m Bool
 
--- | Who watches a sync or a search: the user on the terminal, or a test
+-- | What a scan or a search reports at its limit, for the question of
+-- whether to go on. A person reads the sentence. A program that puts
+-- the question to its user (sync --events) also shows where the report
+-- is from, and must not take the sentence apart for that: so the count
+-- of the sentence and the chain are here as values too.
+data ScanReport = ScanReport
+  { -- | What the store reports, in a sentence
+    reportSentence :: !String,
+    -- | The count that the sentence gives: how far the used addresses
+    -- that a scan found reach past the addresses the chain has, which is
+    -- how many addresses the chain takes for them, or how many accounts
+    -- or portfolios a search found paid
+    reportCount :: !Natural,
+    -- | The chain the scan is on, when it is a chain of an account of the
+    -- wallet ('watchGap'). A search over a seed is of no account that the
+    -- wallet has.
+    reportChain :: !(Maybe ScannedChain)
+  }
+  deriving (Eq, Show)
+
+-- | A chain of an account of the wallet that a sync scans: the account as
+-- the answers name it, and its receiving or its change chain
+data ScannedChain = ScannedChain
+  { scannedAccount :: !AccountRef,
+    scannedType :: !AddrType
+  }
+  deriving (Eq, Show)
+
+-- | Who watches a sync or a search: the user on the terminal, a program
+-- that reads events, or a test
 data Watcher m = Watcher
   { -- | What decides at a limit
     question :: ScanQuestion m,
     -- | Where the steps go, for the line of "Haskoin.Wallet.Sync.Status"
+    -- or for the events of "Haskoin.Wallet.Sync.Events"
     status :: Status
   }
+
+-- | The watcher, told that the reports of a scan are of the chain given.
+-- The scan itself knows its chain by a public key and a place in words
+-- ('usedChainAddresses'), as it also scans the chains of a seed.
+aboutChain :: ScannedChain -> Watcher m -> Watcher m
+aboutChain chain watch = watch {question = \report -> watch.question report {reportChain = Just chain}}
 
 -- | What the wallet knows of a chain before a scan asks the store about
 -- it. A chain of a seed that has no account in the database is a
@@ -163,8 +199,9 @@ usedChainAddresses store addressOf pub chain gap known place watch = go known.ch
     -- The question of the limit, once the scan found used addresses up
     -- to the given index
     confirm used = do
-      let found = reportedUsed (used - known.chainHeld) place
-      goOn <- watch.question found
+      let far = used - known.chainHeld
+          found = reportedUsed far place
+      goOn <- watch.question (ScanReport found far Nothing)
       unless goOn $ failBecause Declined (stoppedAt "scan" found)
 
 -- | The error of a scan or of a search that the user stopped with a no,
@@ -176,6 +213,27 @@ usedChainAddresses store addressOf pub chain gap known place watch = go known.ch
 stoppedAt :: String -> String -> String
 stoppedAt what reported =
   reported <> " The " <> what <> " stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time."
+
+-- | What the user reads between the report of the store and the question
+-- of a scan or a search. With an honest store, a yes always ends: the
+-- scan stops at the gap. So a no is for a report the user does not
+-- believe, and what was found so far is that report: nothing of it is
+-- kept.
+--
+-- 'scanQuestionWords' alone reads as "more, or is this enough?", and a
+-- user who answered no to keep what was found lost it. So the question
+-- comes after why it is asked, when a yes is right, and that a no keeps
+-- nothing, a sentence a line.
+scanNotice :: [String]
+scanNotice =
+  [ "A store that lies can report this without end.",
+    "If the report is right for this wallet, answer yes. A no stops here, and nothing of what was found is kept."
+  ]
+
+-- | The question of a scan or a search at its limit, which comes after
+-- the report of the store and 'scanNotice'
+scanQuestionWords :: String
+scanQuestionWords = "Keep looking?"
 
 -- | What a scan reports when it reaches 'scanLimit': how far the store
 -- reports used addresses, and where
@@ -189,19 +247,23 @@ reportedUsed far place = "The store reports used addresses as far as " <> show f
 -- paying the wallet from its public key, or another wallet of the same
 -- seed, uses addresses this one has not generated yet. The account is
 -- named for the question of the limit, as in "the bip84 account of
--- portfolio0 on btc". Returns how many addresses were generated.
-watchGap :: (MonadUnliftIO m, HwNetwork n) => Config -> Store n -> String -> DBAccountId -> Watcher (DB m) -> ExceptT Failure (DB m) Natural
-watchGap cfg store name accId watch = do
+-- portfolio0 on btc" ('accountPlaceName'), and the watcher is told which
+-- chain each question is about ('aboutChain'). Returns how many addresses
+-- were generated.
+watchGap :: (MonadUnliftIO m, HwNetwork n) => Config -> Store n -> WalletNaming -> Place -> DBAccountId -> Watcher (DB m) -> ExceptT Failure (DB m) Natural
+watchGap cfg store naming place accId watch = do
   acc <- getAccountById accId
   let pub = accountXPubKey acc
+      name = accountPlaceName naming place acc
       extend addrType = do
         used <- lift $ afterLastUsed accId addrType
         let have = fromIntegral $ dBAccountCount addrType acc
             -- Where the scan is, for the question of the limit
-            place
+            placeWords
               | have == 0 = "on the " <> chainWord addrType <> " chain of " <> name
               | otherwise = "past the " <> show have <> " " <> chainWord addrType <> (if have == 1 then " address " else " addresses ") <> name <> " has"
-        next <- scanChain store (accountKind acc) pub (addrDeriv addrType) (configGap cfg) (ChainState used have) place watch
+            chain = ScannedChain (AccountRef place (accountKind acc)) addrType
+        next <- scanChain store (accountKind acc) pub (addrDeriv addrType) (configGap cfg) (ChainState used have) placeWords (aboutChain chain watch)
         extendChainTo accId addrType next
         return (next - have)
   (+) <$> extend AddrExternal <*> extend AddrInternal
@@ -261,7 +323,7 @@ searchIndexes gap tell reported watch look = go 0 0 0
     onward index found = do
       when (found `mod` accountLimit == 0) $ do
         let said = reported found index
-        goOn <- watch.question said
+        goOn <- watch.question (ScanReport said found Nothing)
         unless goOn $ failBecause Declined (stoppedAt "search" said)
       go (index + 1) 0 found
 
@@ -590,7 +652,7 @@ nothingToSyncAfter = SyncAfter [] Nothing
 -- sync fails ('requireSomeNetwork').
 syncPools :: (MonadUnliftIO m) => Config -> Stores -> [On Pool] -> SyncMode -> Watcher (DB m) -> ExceptT Failure (DB m) Synced
 syncPools cfg stores pools mode watch = do
-  served <- liftIO $ servedNetworks (networkHost cfg) (checkingHealth (watch.status "sync") stores) networks
+  served <- liftIO $ servedNetworks (networkHost cfg) (checkingHealth (watch.status (wholeRun "sync")) stores) networks
   unless (null pools) $ liftEither $ requireSomeNetwork served
   (results, failed) <- syncEach cfg stores [pool | pool <- pools, onNetwork pool `elem` servedUp served] mode watch
   return (Synced results (servedNot served) (servedDown served <> failed))
@@ -718,7 +780,7 @@ sync cfg plainStore pool mode watch = do
   naming <- lift walletNaming
   accounts <- lift $ poolAccounts pool
   -- The questions to these stores tell the steps of the sync
-  let tell = watch.status (poolLabel naming place)
+  let tell = watch.status (Subject (poolLabel naming place) (Just place))
       store = tellingStore tell plainStore
   scanStore <- liftIO $ scanningStore tell plainStore
   fromStore $ checkHealth store
@@ -728,7 +790,7 @@ sync cfg plainStore pool mode watch = do
   seen <- seenChain cfg store pool mode best
   -- A full sync looks at everything anyway
   let everything = full || seen.chainMoved
-  found <- sum <$> forM accounts (\(accId, acc) -> watchGap cfg scanStore (accountPlaceName naming place acc) accId watch)
+  found <- sum <$> forM accounts (\(accId, _) -> watchGap cfg scanStore naming place accId watch)
   -- The addresses of the pool with their stored balances, and those to
   -- look at: every one, or those the store reports changed and those a
   -- transaction in the mempool touches

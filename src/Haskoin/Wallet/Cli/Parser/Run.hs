@@ -155,7 +155,8 @@ data Parsed a
     HelpAsked
   | -- | A request of the shell for what completes a word
     Completion O.CompletionResult
-  | -- | A command line it cannot parse, and what it says of it
+  | -- | A command line it cannot parse, or one that the program refuses
+    -- once it is read ('optionLacking'), and what is said of it
     Unparsed ParserSaid
 
 -- | Have optparse-applicative parse the arguments of the program: pure,
@@ -168,7 +169,11 @@ data Parsed a
 parseArguments :: Program cmd opts -> [String] -> Parsed (cmd, opts)
 parseArguments program args =
   case O.runP (O.runParserInfo withCompletion args) parserPrefs of
-    (Right (Right (helpTyped, result)), _) -> if helpTyped then HelpAsked else Parsed result
+    (Right (Right (helpTyped, result)), _)
+      | helpTyped -> HelpAsked
+      -- The program refuses a line that the parser reads
+      | Just (typed, other) <- uncurry program.optionLacking result -> Unparsed (Lacks typed other)
+      | otherwise -> Parsed result
     (Right (Left completion), _) -> Completion completion
     (Left failure, context) -> Unparsed (said failure context)
   where

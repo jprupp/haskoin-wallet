@@ -43,7 +43,9 @@ import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Haskoin.Wallet.Cli.Parser.Args (Args (..), CommandGroup (..), CommandSpec (..), Name (..), OptDoc (..), Program (..), Usage (..), nameText)
 import Options.Applicative.Help.Levenshtein (editDistance)
 
--- | What optparse-applicative says of a command line it cannot parse
+-- | What the parse says of a command line that is refused:
+-- optparse-applicative of one that it cannot parse, or the program of one
+-- that reads and still cannot run ('Lacks')
 data ParserSaid
   = -- | A word it reads as an option and cannot place. For letters typed
     -- as one word, as -vt, it is what is left of the word: -t.
@@ -55,6 +57,11 @@ data ParserSaid
     LacksValue String
   | -- | What the command needs and did not get, as the parser lists it
     Missing String
+  | -- | An option of the command typed without the option of the program
+    -- that it goes with, then that option: the program says so, of a
+    -- line that the parser reads
+    -- ('Haskoin.Wallet.Cli.Parser.Args.optionLacking')
+    Lacks String String
   | -- | Anything else, in its words: what the reader of a value refuses.
     -- Empty when it says nothing.
     Said String
@@ -94,6 +101,9 @@ data Refusal
   | -- | An option that takes a value, typed without one, and the name of
     -- that value
     NeedsValue String (Maybe String)
+  | -- | An option that goes only with another, typed without it, then
+    -- that other option
+    GoesOnlyWith String String
   | -- | An option of the command that the parser refuses for a reason hw
     -- does not find
     NotHere String
@@ -131,6 +141,7 @@ refusalSentence = \case
   NotWithArguments option arguments -> option <> " and the " <> argumentsNamed arguments <> " cannot go together"
   TooManyArguments word excess -> quoted word <> " is one argument too many" <> excessText excess
   NeedsValue option valueName -> option <> " needs a value" <> maybe "" (\v -> ": " <> option <> " " <> v) valueName
+  GoesOnlyWith option other -> option <> " goes only with " <> other
   NotHere option -> option <> " cannot be used here"
   AsParserSays text -> text
   where
@@ -170,6 +181,7 @@ refusalOf program command args said
         | isJust command -> TooManyArguments word (excess word)
         | otherwise -> NoSuchCommand program.name word (commandSuggestions word)
       LacksValue word -> valueRefusal word
+      Lacks option other -> GoesOnlyWith option other
       Missing text -> AsParserSays text
       Said text -> AsParserSays text
   where

@@ -79,3 +79,15 @@ rely on. The memory `json-answers` has the decisions.
   of the tests (let `jsonText` write its text to a file for one run), never by
   hand. A spec runs the same arguments twice in one home: number the files, and
   find each example by its content.
+
+## The events of sync --events
+
+- With `--events`, stderr holds events alone. A new sentence on stderr must go
+  through `warn` (`Cli/Wrap.hs`): `warningsThrough` makes it a notice. A new
+  `Step` needs its word in `syncProgress` (`Sync/Events.hs`).
+- A test talks to hw through pipes with `syncByEvents` (`Workflow/TestUtils.hs`,
+  over `hwPiped`): one action a question, then the input ends. The question:
+  `withScanQuestion`. `withLyingChain` lies for good, and its sync never ends.
+- Never compare every line of stderr: the counts of `lookingforaddresses`
+  after the first are written ten a second at most (`paced`). Leave them out.
+- A fake store that needs its network: `network @n` (`withChainLyingOn`).

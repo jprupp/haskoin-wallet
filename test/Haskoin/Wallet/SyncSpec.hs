@@ -1069,7 +1069,7 @@ spec = do
         pool <- account
         steps <- liftIO $ newIORef []
         _ <- syncWith mempoolStore pool
-        _ <- sync cfg (toStore forgottenStore) pool Incremental noQuestion {status = notingSteps steps}
+        _ <- sync cfg (toStore forgottenStore) pool Incremental noQuestion {status = notingStepsOf steps}
         liftIO $ (filter ((== CheckingStore) . snd) <$> readIORef steps) `shouldReturn` [("portfolio0 btc", CheckingStore), ("portfolio0 btc", CheckingStore)]
 
     it "leaves the network out of the sync when it fails, with the failure of the store" $
@@ -2290,7 +2290,7 @@ spec = do
       inDatabaseE $ do
         (mainPool, cashPool) <- twoNetworks
         steps <- liftIO $ newIORef []
-        _ <- syncPools cfg (sameStores (toStore emptyStore)) [On btc mainPool, On bch cashPool] Incremental noQuestion {status = notingSteps steps}
+        _ <- syncPools cfg (sameStores (toStore emptyStore)) [On btc mainPool, On bch cashPool] Incremental noQuestion {status = notingStepsOf steps}
         liftIO $ (take 2 <$> readIORef steps) `shouldReturn` [("sync", CheckingHealth (AnyNetwork btc)), ("sync", CheckingHealth (AnyNetwork bch))]
 
     it "fails with the failure of the first store when the store of every network is down" $
@@ -2403,7 +2403,7 @@ spec = do
         rawTransactionCount `dbShouldBeE` 3
 
   describe "The steps a sync tells" $ do
-    let watching steps = noQuestion {status = notingSteps steps}
+    let watching steps = noQuestion {status = notingStepsOf steps}
         -- What a sync tells of the pool, in the order told
         toldOf steps = map snd <$> readIORef steps
         -- A request of the scan of each chain that finds nothing: the
@@ -2706,7 +2706,7 @@ spec = do
     it "tells each portfolio it looks at, with the portfolios found paid so far" $
       inDatabaseE $ do
         steps <- liftIO $ newIORef []
-        _ <- recoverSeed cfg paidAccounts [AnyNetwork btc] testSeed 2 noQuestion {status = notingSteps steps}
+        _ <- recoverSeed cfg paidAccounts [AnyNetwork btc] testSeed 2 noQuestion {status = notingStepsOf steps}
         told <- liftIO $ readIORef steps
         liftIO $
           [statusText name step | (name, step) <- told, name == "recover"]

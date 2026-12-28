@@ -24,6 +24,7 @@ import qualified Data.Bytewise.Json as JSON
 import qualified Data.Bytewise.Json.KeyMap as KeyMap
 import Data.Char (GeneralCategory (..), generalCategory, isAlpha, isAlphaNum, isAscii, isDigit, isHexDigit, isSpace)
 import Data.Int (Int64)
+import Data.List (intersperse)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust, mapMaybe)
@@ -120,9 +121,7 @@ prettyJson :: Int -> JSON.Value -> Builder
 prettyJson depth = \case
   JSON.Array items -> compound "[" "]" (prettyJson inner) items
   JSON.Object fields -> compound "{" "}" field (wholeList (KeyMap.toAscList fields))
-  JSON.String text -> jsonString text
-  JSON.Number number | abs number > JSON.scientific 1 19 -> exponentForm number
-  leaf -> JSON.fromEncoding (JSON.value leaf)
+  leaf -> jsonLeaf leaf
   where
     inner = depth + 1
     field (name, item) = jsonString name <> ": " <> prettyJson inner item
@@ -132,6 +131,46 @@ prettyJson depth = \case
       open <> "\n" <> line first <> foldr (\item more -> ",\n" <> line item <> more) ("\n" <> indent depth <> close) rest
       where
         line item = indent inner <> write item
+
+-- | A JSON value that holds no other: a text, a number, a truth value or
+-- null, written the same in every layout. A text has its hidden
+-- characters written out ('jsonString'), and a number past 10^19 has a
+-- power of ten ('exponentForm').
+jsonLeaf :: JSON.Value -> Builder
+jsonLeaf = \case
+  JSON.String text -> jsonString text
+  JSON.Number number | abs number > JSON.scientific 1 19 -> exponentForm number
+  leaf -> JSON.fromEncoding (JSON.value leaf)
+
+-- | A JSON object on one line that ends with a new line, with no space,
+-- its fields in the order given: one event of sync --events
+-- ("Haskoin.Wallet.Cli.Events"). A program reads such lines one by one as
+-- they come, which the layout of an answer ('encodeJsonPretty') does not
+-- allow: a line there is a part of a value.
+--
+-- The fields keep their order, where an answer sorts them, so that a
+-- person who reads the lines of a log finds the kind of each event first.
+-- The texts are written as those of an answer are, hidden characters
+-- written out ('jsonString').
+encodeJsonLine :: [JSON.Pair] -> BS.ByteString
+encodeJsonLine fields = BL.toStrict (Builder.toLazyByteString (compactObject fields <> "\n"))
+
+-- | A JSON object with no space and no line break, its fields in the
+-- order given
+compactObject :: [JSON.Pair] -> Builder
+compactObject fields = "{" <> commaSeparated [jsonString name <> ":" <> compactJson item | (name, item) <- fields] <> "}"
+
+-- | A JSON value with no space and no line break. The fields of an
+-- object inside it come in the order of 'prettyJson'.
+compactJson :: JSON.Value -> Builder
+compactJson = \case
+  JSON.Array items -> "[" <> commaSeparated (compactJson <$> items) <> "]"
+  JSON.Object fields -> compactObject (KeyMap.toAscList fields)
+  leaf -> jsonLeaf leaf
+
+-- | The pieces, with a comma between two of them
+commaSeparated :: [Builder] -> Builder
+commaSeparated = mconcat . intersperse ","
 
 -- | A text between double quotes, as a value or as the name of a field of
 -- a JSON document, with each character that cannot stand for itself

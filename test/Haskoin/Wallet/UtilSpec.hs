@@ -31,6 +31,7 @@ import Text.RawString.QQ (r)
 spec :: Spec
 spec = do
   jsonSpec
+  jsonLineSpec
   jsonLayoutSpec
   jsonNumberSpec
   jsonStringSpec
@@ -123,6 +124,26 @@ jsonSpec =
     it "gives its first bytes before the items far below them are worked out" $
       BL.take 12 (encodeJsonPrettyLazy (Array (replicate 10000 (Number 1) <> [error "The last item was worked out"])))
         `shouldBe` "[\n  1,\n  1,\n"
+
+-- | A JSON object written on one line
+jsonLineSpec :: Spec
+jsonLineSpec =
+  describe "A JSON object on one line, as an event of sync --events is written" $ do
+    it "has its fields in the order given, no space, and ends with a newline" $
+      encodeJsonLine ["event" .= String "progress", "done" .= (3 :: Int), "total" .= (4 :: Int)]
+        `shouldBe` "{\"event\":\"progress\",\"done\":3,\"total\":4}\n"
+
+    it "keeps a list and an object inside it on the same line" $
+      encodeJsonLine ["answers" .= [String "yes", String "no"], "about" .= object ["network" .= String "btc"], "none" .= ([] :: [Value])]
+        `shouldBe` "{\"answers\":[\"yes\",\"no\"],\"about\":{\"network\":\"btc\"},\"none\":[]}\n"
+
+    -- A line break inside a text would cut the event in two lines
+    it "writes a line break of a text as its escape, so that the object stays one line" $
+      encodeJsonLine ["text" .= String "one\ntwo"] `shouldBe` "{\"text\":\"one\\ntwo\"}\n"
+
+    -- é is the two bytes C3 A9 in UTF-8
+    it "writes a letter outside ASCII as its bytes in UTF-8" $
+      encodeJsonLine ["text" .= String "caf\233"] `shouldBe` "{\"text\":\"caf\xC3\xA9\"}\n"
 
 -- | Where the line breaks, the spaces and the keys of a document go
 jsonLayoutSpec :: Spec

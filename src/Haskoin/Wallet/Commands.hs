@@ -301,7 +301,7 @@ commandAnswer cfg choice = \case
   CommandPrepareSweep opts -> cmdPrepareSweep cfg choice opts
   CommandSignSweep signing keysM netM -> cmdSignSweep cfg choice signing keysM netM
   -- Sync, messages and backups
-  CommandSync netM mode -> cmdSync cfg netM mode
+  CommandSync netM mode watch -> cmdSync cfg netM mode watch
   CommandFees netM -> cmdFees cfg netM
   CommandSignMsg opts -> cmdSignMsg cfg opts
   CommandVerifyMsg opts -> cmdVerifyMsg cfg opts

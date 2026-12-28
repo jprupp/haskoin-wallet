@@ -21,12 +21,14 @@ module Haskoin.Wallet.Cli.Wrap
     shownWidth,
     wrapOn,
     warn,
+    warningsThrough,
     dieWith,
   )
 where
 
 import Control.Exception (IOException, catch)
 import Data.Char (isSpace)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (dropWhileEnd, intercalate)
 import Data.List.Split (splitOn)
 import qualified Data.Text as Text
@@ -34,6 +36,7 @@ import Haskoin.Wallet.Util (visibleLines)
 import qualified System.Console.Terminal.Size as Terminal
 import System.Exit (die)
 import System.IO (Handle, hPutStrLn, stderr)
+import System.IO.Unsafe (unsafePerformIO)
 import Text.DocLayout (realLength)
 
 -- | The widest hw writes a sentence, in columns, and the width it writes
@@ -153,10 +156,31 @@ wrapOn h message = do
   width <- screenWidthOf h
   return (wrapTextWithin (proseColumns width) (Text.unpack (visibleLines (Text.pack message))))
 
--- | Write a message for the user on stderr, wrapped: a warning that
--- stops nothing
+-- | Tell the user a message that stops nothing, a warning: on stderr,
+-- wrapped, unless the run of hw tells its warnings another way
+-- ('warningsThrough')
 warn :: String -> IO ()
-warn message = hPutStrLn stderr =<< wrapOn stderr message
+warn message = readIORef warningWriter >>= ($ message)
+
+-- | Have every warning of this run of hw go through the function, and no
+-- longer to stderr in words. hw sync --json --events sets it as soon as
+-- its command line is read: its stderr then holds events alone, and a
+-- warning is a notice among them
+-- ('Haskoin.Wallet.Cli.Events.Channel.writeNotice').
+--
+-- The warnings come from many places: the configuration, the migration
+-- of the database, the copies and the journal that hw makes around a
+-- command. A function handed to each of them could be forgotten in one,
+-- and a sentence in words then breaks the reader of the events. So it is
+-- one setting of the process, as the stream it writes to is.
+warningsThrough :: (String -> IO ()) -> IO ()
+warningsThrough = writeIORef warningWriter
+
+-- | How 'warn' tells a message: in words on stderr, until
+-- 'warningsThrough' says otherwise
+warningWriter :: IORef (String -> IO ())
+warningWriter = unsafePerformIO (newIORef (\message -> hPutStrLn stderr =<< wrapOn stderr message))
+{-# NOINLINE warningWriter #-}
 
 -- | End hw as a failure, with a message on stderr, wrapped
 dieWith :: String -> IO a

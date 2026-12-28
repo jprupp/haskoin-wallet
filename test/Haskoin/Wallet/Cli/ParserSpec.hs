@@ -12,7 +12,7 @@ import Data.Either (isLeft, isRight)
 import Data.Maybe (isJust)
 import Data.Time (fromGregorian)
 import Haskoin (bch, bchTest4, btc, btcRegTest, txHashToHex)
-import Haskoin.Wallet.Cli.Command (SetConfig (..), noSettings)
+import Haskoin.Wallet.Cli.Command (SetConfig (..), SyncWatch (..), noSettings)
 import Haskoin.Wallet.Cli.Listing (ListingOrder (..), Paging (..))
 import Haskoin.Wallet.Cli.Parser
   ( BumpFee (..),
@@ -536,7 +536,7 @@ spec = do
       parsedLine ["sync", "-n", "btc", "--", "-n"] `shouldBe` Left "\"-n\" is one argument too many: hw sync takes no argument"
 
     it "takes the first word after -- as the command, when none comes before" $ do
-      parsedLine ["--", "sync"] `shouldBe` Right (CommandSync Nothing Incremental)
+      parsedLine ["--", "sync"] `shouldBe` Right (CommandSync Nothing Incremental OnTerminal)
       parsedLine ["--", "txs", "foo"] `shouldBe` Left "\"foo\" is one argument too many: hw txs takes no argument"
 
     -- hw txs -vh ran txs before, and showed no help
@@ -588,8 +588,8 @@ spec = do
 
   describe "The name of a network" $ do
     it "is read with capitals as with small letters, as a unit is" $ do
-      parsedLine ["sync", "--network", "BTC"] `shouldBe` Right (CommandSync (Just (AnyNetwork btc)) Incremental)
-      parsedLine ["sync", "-n", "BchTest4"] `shouldBe` Right (CommandSync (Just (AnyNetwork bchTest4)) Incremental)
+      parsedLine ["sync", "--network", "BTC"] `shouldBe` Right (CommandSync (Just (AnyNetwork btc)) Incremental OnTerminal)
+      parsedLine ["sync", "-n", "BchTest4"] `shouldBe` Right (CommandSync (Just (AnyNetwork bchTest4)) Incremental OnTerminal)
 
     -- haskoin-core reads bchchip, the chipnet of Bitcoin Cash, on which a
     -- portfolio has no account
@@ -623,17 +623,39 @@ spec = do
 
   describe "The options of sync" $ do
     it "sync what changed on every network, with no option" $
-      parsedLine ["sync"] `shouldBe` Right (CommandSync Nothing Incremental)
+      parsedLine ["sync"] `shouldBe` Right (CommandSync Nothing Incremental OnTerminal)
 
     it "sync everything again with --full" $
-      parsedLine ["sync", "--full"] `shouldBe` Right (CommandSync Nothing Full)
+      parsedLine ["sync", "--full"] `shouldBe` Right (CommandSync Nothing Full OnTerminal)
 
     it "follow the new chain of the network named with --new-chain" $
-      parsedLine ["sync", "--network", "bch", "--new-chain"] `shouldBe` Right (CommandSync (Just (AnyNetwork bch)) NewChain)
+      parsedLine ["sync", "--network", "bch", "--new-chain"] `shouldBe` Right (CommandSync (Just (AnyNetwork bch)) NewChain OnTerminal)
 
     -- A sync on a new chain is a full one already
     it "follow a new chain with --new-chain and --full together" $
-      parsedLine ["sync", "--network", "bch", "--full", "--new-chain"] `shouldBe` Right (CommandSync (Just (AnyNetwork bch)) NewChain)
+      parsedLine ["sync", "--network", "bch", "--full", "--new-chain"] `shouldBe` Right (CommandSync (Just (AnyNetwork bch)) NewChain OnTerminal)
+
+    it "write events for a program with --events, beside --json" $
+      parsedLine ["sync", "--json", "--events"] `shouldBe` Right (CommandSync Nothing Incremental ByEvents)
+
+    -- The events are lines for a program, which reads its answer in JSON
+    it "refuse --events without --json" $
+      parsedLine ["sync", "--events"] `shouldBe` Left "--events goes only with --json"
+
+    it "refuse --events without --json wherever --events is written" $
+      parsedLine ["sync", "--events", "--network", "btc"] `shouldBe` Left "--events goes only with --json"
+
+  describe "The option --events on another command than sync" $ do
+    it "is not an option of txs, with --json too" $
+      parsedLine ["txs", "--json", "--events"] `shouldBe` Left "--events is not an option of hw txs"
+
+    -- recover scans as sync does, and asks the same question
+    it "is not an option of recover" $
+      parsedLine ["recover", "--json", "--events"] `shouldBe` Left "--events is not an option of hw recover"
+
+    -- send syncs after a sending
+    it "is not an option of send" $
+      parsedLine ["send", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj:0.001", "--json", "--events"] `shouldBe` Left "--events is not an option of hw send"
 
   describe "The options of the commands of the indexer" $ do
     -- Without --network, the default network of the configuration

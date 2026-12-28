@@ -28,7 +28,8 @@ import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.Maybe (isJust, isNothing, maybeToList)
 import GHC.IO.Encoding (setFileSystemEncoding, setLocaleEncoding, utf8)
 import Haskoin.Wallet.Amounts (UnitChoice)
-import Haskoin.Wallet.Cli.Command (Command (..), addressCodeOf, coinsListedOf, csvFileOf, namesFirstStep, onlyReads, txShownOf, viewOf, wordsLayoutOf, wrapsLines)
+import Haskoin.Wallet.Cli.Command (Command (..), addressCodeOf, coinsListedOf, csvFileOf, namesFirstStep, onlyReads, txShownOf, viewOf, wordsLayoutOf, wrapsLines, writesEvents)
+import Haskoin.Wallet.Cli.Events.Channel (writeNotice)
 import Haskoin.Wallet.Cli.HiddenInput (forgetTypedSecrets, hideInputAgain, stoppedWithInputShown)
 import Haskoin.Wallet.Cli.Listing (ChunkAt (..), KeptTags, Sections, configListingOrder, streamListing)
 import Haskoin.Wallet.Cli.Pager (Paged (..), Shown (..), pagerCommand, tableShown, withPager)
@@ -39,7 +40,7 @@ import Haskoin.Wallet.Cli.PrettyPrinter.NextSteps (printNextSteps)
 import Haskoin.Wallet.Cli.Response (Response (..), responseFailed)
 import Haskoin.Wallet.Cli.Setup (needsSetup, setupMain)
 import Haskoin.Wallet.Cli.Style (Style, renderWithin)
-import Haskoin.Wallet.Cli.Wrap (dieWith, screenWidthOf, warn)
+import Haskoin.Wallet.Cli.Wrap (dieWith, screenWidthOf, warn, warningsThrough)
 import Haskoin.Wallet.Commands (answerWalletNaming, commandListing, commandResponse, journalBeforeCommand, keptTagsOfListing, listingTagWidths, listingWalletNaming, refusedNetwork, runsOnDamagedDatabase)
 import Haskoin.Wallet.Commands.MessageSigning (showCheckedMessage)
 import Haskoin.Wallet.Config (Config (..), commandUnit, databaseFile, initConfig)
@@ -179,6 +180,9 @@ runCommand = do
   optionsOnly <- generalOptionsAlone <$> getArgs
   when optionsOnly $ either (dieWith . failureText) (const (return ())) =<< initConfig
   (cmd, GlobalOptions unitGiven json noPager) <- parserMain
+  -- sync --events: from here on stderr holds events alone, so each
+  -- warning of this run is a notice among them
+  when (writesEvents cmd) $ warningsThrough writeNotice
   -- Only a command reads the configuration and touches the database:
   -- help, --version and usage errors leave ~/.hw as it is, and a
   -- database newer than this hw still gets help. A command run before

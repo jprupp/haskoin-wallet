@@ -159,9 +159,9 @@ data Command
     -- of a file that names none and that the wallet does not hold
     CommandBroadcast !(Maybe HashRef) !(Maybe FilePath) !Bool !(Maybe AnyNetwork)
   | CommandBumpFee !BumpFee
-  | -- | The one network to sync, or every one, and whether to sync from
-    -- the start. Every portfolio is synced.
-    CommandSync !(Maybe AnyNetwork) !SyncMode
+  | -- | The one network to sync, or every one, whether to sync from
+    -- the start, and who watches the sync. Every portfolio is synced.
+    CommandSync !(Maybe AnyNetwork) !SyncMode !SyncWatch
   | -- | The network of the indexer of hw to set up and start, and whether
     -- --yes answers the question of its set-up
     CommandStartIndexer !(Maybe AnyNetwork) !Bool
@@ -411,7 +411,7 @@ onlyReads = \case
   CommandSweep _ -> False
   CommandPrepareSweep _ -> False
   CommandSignSweep {} -> False
-  CommandSync _ _ -> False
+  CommandSync {} -> False
   -- The indexer, whose commands read the accounts to follow
   CommandStartIndexer _ _ -> False
   CommandStopIndexer _ -> False
@@ -480,7 +480,7 @@ networkNamedBy = \case
   CommandLockCoin _ netM -> netM
   CommandUnlockCoin _ netM -> netM
   CommandBroadcast _ _ _ netM -> netM
-  CommandSync netM _ -> netM
+  CommandSync netM _ _ -> netM
   CommandStartIndexer netM _ -> netM
   CommandStopIndexer netM -> netM
   CommandIndexerStatus netM -> netM
@@ -620,6 +620,26 @@ txShownOf _ = FullTx
 -- copied whole. Cut, its end would be off the screen.
 wrapsLines :: View -> Bool
 wrapsLines view = view /= Table
+
+-- | Who watches a sync, and so where its steps and its question go
+data SyncWatch
+  = -- | The user: a status line on the terminal, and the question in
+    -- words
+    OnTerminal
+  | -- | The program that runs hw, which asked with --events: both as
+    -- events on stderr, the reply to the question on stdin
+    -- ("Haskoin.Wallet.Cli.Events")
+    ByEvents
+  deriving (Eq, Show)
+
+-- | Whether a command writes events on stderr, and so nothing else
+-- there: no warning in words, which is then a notice
+-- ("Haskoin.Wallet.Cli.Events"). sync --events does, and no other
+-- command takes the option.
+writesEvents :: Command -> Bool
+writesEvents = \case
+  CommandSync _ _ ByEvents -> True
+  _ -> False
 
 -- | The options of newportfolio
 data NewPortfolio = NewPortfolio

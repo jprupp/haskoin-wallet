@@ -229,6 +229,11 @@ data ScriptAnswer
     -- terminal, for the reason given as the end of a sentence: "to see
     -- what the store reports".
     NoScriptOption String
+  | -- | No option answers the question, on purpose, and no terminal is
+    -- there: a program that runs hw asked for the questions as events
+    -- ("Haskoin.Wallet.Cli.Events"), and puts them to a person itself.
+    -- The reason is given as for 'NoScriptOption'.
+    ProgramAsks String
   | -- | A line of the input answers the question, as a script writes the
     -- answers of the setup: nothing to add
     ScriptLine
@@ -241,8 +246,11 @@ data ScriptAnswer
 cancelledIn :: ScriptAnswer -> Failure
 cancelledIn inScript = case inScript of
   ScriptOption option -> reworded (<> ". In a script, " <> option <> " answers this question.") cancelled
-  NoScriptOption why -> reworded (<> ". No option answers this question: it needs a person at a terminal, " <> why <> ".") cancelled
+  NoScriptOption why -> needsPerson " at a terminal" why
+  ProgramAsks why -> needsPerson "" why
   ScriptLine -> cancelled
+  where
+    needsPerson place why = reworded (<> ". No option answers this question: it needs a person" <> place <> ", " <> why <> ".") cancelled
 
 -- | A line typed in answer to a question, shown as it is typed. The end
 -- of the input cancels the command, with how a script answers the

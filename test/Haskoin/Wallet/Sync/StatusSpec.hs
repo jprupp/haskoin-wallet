@@ -135,14 +135,14 @@ spec = do
     -- It names no network: a portfolio is looked for on every network
     it "are told as those of recover, for the search over the portfolios of a seed" $ do
       steps <- newIORef []
-      tellPortfolioSearch (notingSteps steps) 3 1
+      tellPortfolioSearch (notingStepsOf steps) 3 1
       readIORef steps `shouldReturn` [("recover", LookingAtPortfolio 3 1)]
 
     -- A path alone does not tell the networks apart: m/44'/0' is searched
     -- on Bitcoin Cash too
     it "are told as those of recover on a network, for the search over the accounts hw does not hold" $ do
       steps <- newIORef []
-      tellSearch (notingSteps steps) bch (Deriv :| idx 44 :| idx 0 :| idx 2) 1
+      tellSearch (notingStepsOf steps) bch (Deriv :| idx 44 :| idx 0 :| idx 2) 1
       readIORef steps `shouldReturn` [("recover on bch", LookingAtAccount (Deriv :| idx 44 :| idx 0 :| idx 2) 1)]
 
   describe "The store of a first health check" $ do

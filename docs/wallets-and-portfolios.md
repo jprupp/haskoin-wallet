@@ -2551,6 +2551,7 @@ hw sync
 hw sync --network btc                       # one network only
 hw sync --full
 hw sync --network btctest4 --new-chain      # after the test network was reset
+hw sync --json --events                     # for a program: what sync is doing, on stderr
 ```
 
 `sync` covers every portfolio of every wallet, on every network, the test
@@ -2738,6 +2739,13 @@ bar for the steps whose size it knows. The line starts with the network whose
 server `sync` is checking. With several wallets in the
 database, it names the wallet of each portfolio too. The line goes to stderr
 and is gone when `sync` ends, so scripts never see it.
+
+A program that runs `sync` shows no status line, and cannot answer the
+question that `sync` asks after a thousand used addresses in a row. With
+`--json --events`, `sync` writes what it is doing on stderr while it works,
+one JSON object a line, and puts its question there. The program answers
+with one line on stdin. `--events` goes only with `--json`, and no other
+command takes it. See [The events of a sync](scripts.md#the-events-of-a-sync).
 
 > **Good to know**
 >

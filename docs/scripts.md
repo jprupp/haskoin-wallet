@@ -250,7 +250,9 @@ question, and that it needs a person at a terminal.
   paid. A server that lies can report used addresses without end, so `--yes`
   does not answer this question. Run the command on a terminal then, to see
   what the server reports. Answer yes if the report is right for your wallet.
-  A no keeps nothing of what the command found.
+  A no keeps nothing of what the command found. A program that can put the
+  question of `sync` to its user runs `sync --json --events`: see
+  [The events of a sync](#the-events-of-a-sync).
 - `bumpfee` asks which recipient pays alone when equal shares would leave one
   below the dust limit. `--yes` picks no recipient. Run it on a terminal then,
   to choose who pays.
@@ -380,6 +382,177 @@ virtual byte, is the one number here that can have a fraction. `type` and
 
 A sending is the exception of the third line: see
 [above](#scripts) what a 1 from `broadcast` can mean.
+
+## The events of a sync
+
+A program that runs `hw sync --json` reads one answer, when `sync` ends. A
+sync can take minutes, and it can ask a question that no option answers. So
+the program has nothing to show while it waits, and its user cannot answer.
+With `--events`, `sync` writes what it is doing on stderr while it works, and
+puts its question there. The program answers on stdin. Here a portfolio has
+one address on btc and none on bch:
+
+```console
+$ hw sync --json --events >answer.json
+{"event":"progress","operation":"sync","network":"btc","step":"checkinghealth"}
+{"event":"progress","operation":"sync","network":"bch","step":"checkinghealth"}
+{"event":"progress","operation":"sync","wallet":0,"portfolio":0,"network":"btc","step":"checkingstore"}
+{"event":"progress","operation":"sync","wallet":0,"portfolio":0,"network":"btc","step":"lookingforaddresses","found":0}
+{"event":"progress","operation":"sync","wallet":0,"portfolio":0,"network":"btc","step":"readingbalances","done":0,"total":1}
+{"event":"progress","operation":"sync","wallet":0,"portfolio":0,"network":"btc","step":"readingbalances","done":1,"total":1}
+{"event":"progress","operation":"sync","wallet":0,"portfolio":0,"network":"btc","step":"listingtransactions","done":0,"total":1}
+{"event":"progress","operation":"sync","wallet":0,"portfolio":0,"network":"btc","step":"listingtransactions","done":1,"total":1}
+{"event":"progress","operation":"sync","wallet":0,"portfolio":0,"network":"btc","step":"fetchingtransactions","done":0,"total":1}
+{"event":"progress","operation":"sync","wallet":0,"portfolio":0,"network":"btc","step":"fetchingtransactions","done":1,"total":1}
+{"event":"progress","operation":"sync","wallet":0,"portfolio":0,"network":"btc","step":"readingcoins","done":0,"total":1}
+{"event":"progress","operation":"sync","wallet":0,"portfolio":0,"network":"btc","step":"readingcoins","done":1,"total":1}
+{"event":"progress","operation":"sync","wallet":0,"portfolio":0,"network":"btc","step":"fetchingrawtransactions","done":0,"total":1}
+{"event":"progress","operation":"sync","wallet":0,"portfolio":0,"network":"btc","step":"fetchingrawtransactions","done":1,"total":1}
+{"event":"progress","operation":"sync","wallet":0,"portfolio":0,"network":"bch","step":"checkingstore"}
+{"event":"progress","operation":"sync","wallet":0,"portfolio":0,"network":"bch","step":"lookingforaddresses","found":0}
+```
+
+**What changes, and what does not.** `--events` is an option of `sync` alone,
+and goes only with `--json`. Without it, nothing changes. With it, stdout is
+as before: one answer at the end, the same exit code, and the networks that
+synced when another one failed. stderr then holds events and nothing else: no
+status line, no warning in plain words, no question for a person. A command
+line that `hw` cannot read is the one exception: its error and the usage go
+to stderr as text, as for any command.
+
+**How to read the events.**
+
+- An event is one JSON object on one line, in UTF-8, written at once. Read
+  stderr line by line while `sync` runs, and to its end: `sync` waits when
+  nobody reads.
+- Read stdout at the same time as stderr. A program that reads one to its end
+  before the other can wait forever: `hw` stops at an answer larger than a
+  pipe holds until somebody reads it, and stderr ends only when `hw` ends.
+- A line of stderr that is not JSON is a crash report of `hw`. Keep it in a
+  log.
+- The key `"event"` names the kind of the event: `"progress"`, `"notice"` or
+  `"question"`. Skip an event of a kind that the program does not know, and
+  a key that it does not know. A later `hw` may have more.
+- A sentence in an event is written for a person. Show it, and never look
+  for words in it.
+
+**`progress`** says what `sync` is doing. `"operation"` is `"sync"`, and
+`"step"` is one word:
+
+| `step` | What `sync` is doing | Other keys |
+|---|---|---|
+| `checkinghealth` | Asks the server of a network whether it is up, before the work starts | `network` |
+| `checkingstore` | Asks the server where its chain is | the pool |
+| `lookingforaddresses` | Looks for used addresses past the last one of each account | the pool, and `found`: the used addresses found so far |
+| `readingbalances` | Reads the balances of the addresses | the pool, `done` and `total`, in addresses |
+| `listingtransactions` | Lists the transactions of the addresses | the pool, `done` and `total`, in addresses |
+| `fetchingtransactions` | Fetches the transactions | the pool, `done` and `total`, in transactions |
+| `readingcoins` | Reads the coins of the addresses | the pool, `done` and `total`, in addresses |
+| `fetchingrawtransactions` | Fetches the raw transactions, which signing needs | the pool, `done` and `total`, in transactions |
+| `sendingagain` | Sends again a payment of yours that the server does not list | the pool |
+
+- The pool is the portfolio and the network that the step works on, under
+  `"wallet"`, `"portfolio"` and `"network"`: the same values as in the row of
+  that pool under `syncres` in the answer.
+- There is no figure for the whole sync. `sync` learns how much there is to
+  do as it works, so a share of the whole would go backwards. Show the step
+  and its count.
+- A step can come more than once for a pool, and a step that has nothing to
+  do does not come. A skipped step is not a failure.
+- `sync` writes ten counts a second at most for a step. The first event of a
+  step is always written, and so is its last count, where `done` is `total`,
+  also for a step that comes twice in a row.
+- A step that the program does not know is a step to show by its word, or
+  not at all.
+
+**`notice`** has one key, `"text"`: a sentence that `hw` writes on stderr for
+a person when it runs without `--events`: a warning about the configuration,
+the news that `hw` made a backup of the database, or work beside the sync
+that `hw` could not do, such as the update of the journal. The text can hold
+line breaks. A notice asks nothing. Show it, or keep it in a log:
+
+```json
+{"event":"notice","text":"Other users of this computer can open the directory /home/example/.hw (mode 755), where hw keeps every address and balance of your portfolios. Make it yours alone with this command:\n  chmod 700 /home/example/.hw"}
+```
+
+**`question`** is the question that `sync` asks after a thousand used
+addresses in a row. `sync` then waits for the reply:
+
+```json
+{"event":"question","id":1,"kind":"scanlimit","context":["The store reports used addresses as far as 1000 on the receiving chain of the bip44 account of portfolio0 on btc, and more beyond.","A store that lies can report this without end.","If the report is right for this wallet, answer yes. A no stops here, and nothing of what was found is kept."],"question":"Keep looking?","answers":["yes","no"],"default":"no","wallet":0,"portfolio":0,"network":"btc","type":"bip44","derivation":"/44'/0'/0'","internal":false,"discovered":1000}
+```
+
+| Key | What it holds |
+|---|---|
+| `id` | The number of the question in this run, from 1. The reply names it |
+| `kind` | What is asked, in one word: `scanlimit` |
+| `context` | What a person must read before the answer, one sentence an item: what the server reports, then what a yes and a no mean. These are the words of the terminal |
+| `question` | The question, in the words of the terminal |
+| `answers` | Every answer that a reply can give |
+| `default` | What an empty line answers on a terminal: the safe answer. A reply still names its answer |
+| `wallet`, `portfolio`, `network` | The pool, as in a `progress` event |
+| `type`, `derivation` | The account whose addresses the server reports: `bip44` or `bip84`, and its path |
+| `internal` | `true` for the change chain of the account, `false` for the receiving chain, as for an address |
+| `discovered` | How far the used addresses that the server reports reach past the addresses the wallet has on that chain: how many addresses a yes adds so far, the unused ones between them too |
+
+Put the sentences of `context` and the question to the user. The answer is
+the user's: a server that lies reports used addresses without end, so no
+program can answer for a person.
+
+**The reply** is one line of JSON on stdin, with the `id` of the question and
+one of its `answers`:
+
+```json
+{"id":1,"answer":"yes"}
+```
+
+- `yes`: `sync` keeps looking. It asks again a thousand addresses further,
+  under the next `id`, when the server still reports more.
+- `no`: `sync` ends as it does on a terminal. The answer is an error with
+  the [reason](#the-reason-of-a-failure) `declined`, `hw` exits with 1, and
+  the wallet keeps nothing of this sync, not even what it read on the
+  networks before the question:
+
+  ```json
+  {
+    "error": "The store reports used addresses as far as 1000 on the receiving chain of the bip44 account of portfolio0 on btc, and more beyond. The scan stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time.",
+    "reason": "declined",
+    "type": "error"
+  }
+  ```
+
+- A stdin that ends at the question: the same, with the reason `cancelled`.
+- A reply that is not JSON, that names another `id`, or whose answer is not
+  one of `answers`, an empty one too: `sync` ends at once with an error that
+  has no reason, and `hw` exits with 1. There is no second attempt: a program
+  that writes a wrong reply writes it again. The wallet keeps nothing.
+
+  ```json
+  {
+    "error": "The reply to question 1 gives the answer \"maybe\", and the question takes one of: yes, no",
+    "type": "error"
+  }
+  ```
+
+- Write a reply after its question, never before. No option answers the
+  question in advance.
+- While a question is open, `hw` holds the database. A command that changes
+  the wallet waits three seconds, then fails with the reason `databasebusy`.
+  A command that only reads still answers, with the wallet as it was before
+  the sync.
+
+**What `sync` sent stays sent.** `sync` sends again a payment of yours that
+the server lost, as a step of its pool. When a no, a wrong reply or a stop
+comes after that step, the wallet is as before the sync, and the network has
+the payment again. The next sync finds it there.
+
+**To stop a sync**, send `SIGTERM` to `hw`. `hw` ends by the signal, while it
+waits for the server and while it waits for a reply: there is no answer on
+stdout, and the program that started `hw` sees the signal, where a shell
+gives the exit code 143. A sync changes the wallet in one step, at its end.
+So a stop keeps nothing, unless it comes when `sync` has just finished: read
+the wallet again after a stop, and never take a stop for a failure of the
+wallet.
 
 ## The reason of a failure
 

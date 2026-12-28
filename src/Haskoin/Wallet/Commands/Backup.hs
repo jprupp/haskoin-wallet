@@ -307,7 +307,7 @@ changesLabels = \case
   CommandPrepareSweep _ -> False
   CommandBumpFee _ -> False
   -- What the chain says alone
-  CommandSync _ _ -> False
+  CommandSync {} -> False
   -- Neither the wallets nor their labels
   CommandCheckMnemonic _ -> False
   CommandMnemonicSheet _ -> False

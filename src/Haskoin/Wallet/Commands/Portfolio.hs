@@ -63,7 +63,7 @@ import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Report.MnemonicSheet (SheetKind (..), SheetWallet (..), sheetKindOf, sheetOptions, sheetPdf, walletSheetFile)
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Sync
-import Haskoin.Wallet.Sync.Status (StatusLine (..), checkingHealth, withStatusLine)
+import Haskoin.Wallet.Sync.Status (StatusLine (..), checkingHealth, wholeRun, withStatusLine)
 import Haskoin.Wallet.Util
 import Numeric.Natural (Natural)
 import System.Directory (removeFile)
@@ -310,7 +310,7 @@ cmdRecover cfg opts =
       stores <- liftIO $ webStores cfg
       let watch = terminalWatcher line
       -- An offline computer hears it before the mnemonic is typed
-      served <- liftIO $ servedNetworks (networkHost cfg) (checkingHealth (watch.status "recover") stores) (shownNetworks cfg)
+      served <- liftIO $ servedNetworks (networkHost cfg) (checkingHealth (watch.status (wholeRun "recover")) stores) (shownNetworks cfg)
       liftEither $ first (reworded (indexerRecovery cfg served)) (requireSomeNetwork served)
       -- The question for the mnemonic starts on a clean line
       liftIO $ eraseStatus line

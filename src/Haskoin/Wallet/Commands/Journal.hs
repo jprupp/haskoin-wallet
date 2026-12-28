@@ -140,7 +140,7 @@ changesJournal = \case
   -- What the chain says: new transactions, confirmations, transactions
   -- replaced or dropped, and the blocks of a reorganisation. recover
   -- syncs the portfolios it finds.
-  CommandSync _ _ -> True
+  CommandSync {} -> True
   CommandRecover _ -> True
   -- The labels and the tags of transactions, the labels of addresses
   -- and the contacts, which name the entries. A label or a tag of

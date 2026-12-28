@@ -367,5 +367,11 @@ data Program cmd opts = Program
     -- off, without its dashes: no-pager. A help is shown before the
     -- options are parsed, so the runner looks for this name itself.
     noPagerName :: String,
+    -- | An option of the command that goes only with an option of the
+    -- program which was not typed, then that option, both as they are
+    -- typed: --events of sync without --json. The parser of a command
+    -- does not see the options of the program, so it reads such a line,
+    -- and the program refuses it once both are read.
+    optionLacking :: cmd -> opts -> Maybe (String, String),
     groups :: [CommandGroup cmd]
   }

@@ -13,6 +13,7 @@
 module Haskoin.Wallet.Workflow.JsonSyncSpec (spec) where
 
 import Data.Text (Text)
+import qualified Data.Text as Text
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Workflow.TestUtils
 import System.Exit (ExitCode (..))
@@ -46,6 +47,30 @@ partialSpec = do
     -- fees asks the server of one network, and fails as that sync does
     it "is the same error, with the reason and the network, for another command on bch alone" $
       withBchDown paidChain (`jsonText` ["fees", "--network", "bch"]) `shouldReturn` (ExitFailure 1, nothingSyncedText)
+
+  describe "The same sync with --events" $ do
+    it "gives the same answer on stdout, and hw exits with 1" $
+      withBchDown paidChain (\home -> (\run -> (eventsExit run, eventsOut run)) <$> syncByEvents home [] [])
+        `shouldReturn` (ExitFailure 1, partialSyncText)
+
+    -- The counts of the addresses found are left out: how many of them
+    -- hw writes depends on the speed of the run
+    it "names the health check of both networks, then the steps of btc alone: no event is about the pool of bch" $
+      withBchDown paidChain (\home -> filter (not . ("\"step\":\"lookingforaddresses\"" `Text.isInfixOf`)) . eventsErr <$> syncByEvents home [] [])
+        `shouldReturn` [ "{\"event\":\"progress\",\"operation\":\"sync\",\"network\":\"btc\",\"step\":\"checkinghealth\"}",
+                         "{\"event\":\"progress\",\"operation\":\"sync\",\"network\":\"bch\",\"step\":\"checkinghealth\"}",
+                         "{\"event\":\"progress\",\"operation\":\"sync\",\"wallet\":0,\"portfolio\":0,\"network\":\"btc\",\"step\":\"checkingstore\"}",
+                         "{\"event\":\"progress\",\"operation\":\"sync\",\"wallet\":0,\"portfolio\":0,\"network\":\"btc\",\"step\":\"readingbalances\",\"done\":0,\"total\":1}",
+                         "{\"event\":\"progress\",\"operation\":\"sync\",\"wallet\":0,\"portfolio\":0,\"network\":\"btc\",\"step\":\"readingbalances\",\"done\":1,\"total\":1}",
+                         "{\"event\":\"progress\",\"operation\":\"sync\",\"wallet\":0,\"portfolio\":0,\"network\":\"btc\",\"step\":\"listingtransactions\",\"done\":0,\"total\":1}",
+                         "{\"event\":\"progress\",\"operation\":\"sync\",\"wallet\":0,\"portfolio\":0,\"network\":\"btc\",\"step\":\"listingtransactions\",\"done\":1,\"total\":1}",
+                         "{\"event\":\"progress\",\"operation\":\"sync\",\"wallet\":0,\"portfolio\":0,\"network\":\"btc\",\"step\":\"fetchingtransactions\",\"done\":0,\"total\":1}",
+                         "{\"event\":\"progress\",\"operation\":\"sync\",\"wallet\":0,\"portfolio\":0,\"network\":\"btc\",\"step\":\"fetchingtransactions\",\"done\":1,\"total\":1}",
+                         "{\"event\":\"progress\",\"operation\":\"sync\",\"wallet\":0,\"portfolio\":0,\"network\":\"btc\",\"step\":\"readingcoins\",\"done\":0,\"total\":1}",
+                         "{\"event\":\"progress\",\"operation\":\"sync\",\"wallet\":0,\"portfolio\":0,\"network\":\"btc\",\"step\":\"readingcoins\",\"done\":1,\"total\":1}",
+                         "{\"event\":\"progress\",\"operation\":\"sync\",\"wallet\":0,\"portfolio\":0,\"network\":\"btc\",\"step\":\"fetchingrawtransactions\",\"done\":0,\"total\":1}",
+                         "{\"event\":\"progress\",\"operation\":\"sync\",\"wallet\":0,\"portfolio\":0,\"network\":\"btc\",\"step\":\"fetchingrawtransactions\",\"done\":1,\"total\":1}"
+                       ]
 
   describe "The whole answer of sync when the address of bch is that of the store of btc, with --json" $ do
     it "gives the sync of btc, and names bch with the reason wrongnetwork, and hw exits with 1" $

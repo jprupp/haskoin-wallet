@@ -28,7 +28,7 @@ import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Activity
 import Haskoin.Wallet.Amounts (AmountUnit (..), UnitChoice (..))
 import Haskoin.Wallet.Cli.Listing (ChunkAt (..))
-import Haskoin.Wallet.Cli.Parser (AddressCode (..), CoinsListed (..), Command (..), NewPortfolio (..), Recover (..), TxShown (..), WordsLayout (..))
+import Haskoin.Wallet.Cli.Parser (AddressCode (..), CoinsListed (..), Command (..), NewPortfolio (..), Recover (..), SyncWatch (..), TxShown (..), WordsLayout (..))
 import Haskoin.Wallet.Cli.PrettyPrinter
 import Haskoin.Wallet.Cli.PrettyPrinter.Indexer (indexerAnswerDoc)
 import Haskoin.Wallet.Cli.Response (AccountCounts (..), BackupFiles (..), ChangeFollowed (..), ChangeStop (..), Group (..), JournalSwitch (..), NewSecret (..), Prepared (..), Response (..), TxEdit (..))
@@ -4178,7 +4178,7 @@ nextStepsSpec = do
 
   describe "The next steps after a sync" $ do
     -- portfolio0 of wallet0 is the active portfolio
-    let synced results = renderedLines <$> nextStepsPrinter (CommandSync Nothing Incremental) (ResponseSync results [] [] [] [shownWallet [shownPortfolio]])
+    let synced results = renderedLines <$> nextStepsPrinter (CommandSync Nothing Incremental OnTerminal) (ResponseSync results [] [] [] [shownWallet [shownPortfolio]])
         holdingIn ref = quietSync {syncResPlace = Place ref (AnyNetwork btc)}
         conflictIn ref net = quietSync {syncResPlace = Place ref net, syncResConflicted = 1}
         updatedIn ref = quietSync {syncResPlace = Place ref (AnyNetwork btc), syncResTxUpdates = 2}
@@ -5243,7 +5243,7 @@ screenFixtures =
     ("bumpfee reduced", reducedDoc UnitBitcoin 25 (Just (HeldBack 2 5000)) [Reduction (OneRecipient 0) 300 [(account1Addr, 50000, 49700), (account2Addr, 20000, 20000)], Reduction AllRecipients 300 [(account1Addr, 50000, 49850), (account2Addr, 20000, 19850)]]),
     ("bumpfee children", childrenDoc []),
     ("next steps", maybe mempty id (nextStepsPrinter (CommandImportWallet wholeFile "wallet.jsonl") (ResponseImport ((importedWith [] []) {reportCoinsMissing = 1}) Nothing))),
-    ("address with change", maybe mempty id (nextStepsPrinter (CommandSync Nothing Incremental) (ResponseSync [quietSync {syncResTxUpdates = 2}] [] [] [] [shownWallet [shownPortfolio {portfolioShownActive = False}, shownPortfolio {portfolioShownIndex = 1}]]))),
+    ("address with change", maybe mempty id (nextStepsPrinter (CommandSync Nothing Incremental OnTerminal) (ResponseSync [quietSync {syncResTxUpdates = 2}] [] [] [] [shownWallet [shownPortfolio {portfolioShownActive = False}, shownPortfolio {portfolioShownIndex = 1}]]))),
     ("setconfig", PP.vcat (keyRowsDoc [("host-btctest4", "offline"), ("host-btc", "https://btc.haskoin.com/api")] <> [journalSwitchDoc (JournalSwitch True "/home/someone/.hw/journal.ledger")])),
     ("recovered", recoveredDoc [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTest4] 10 (Just 0) [0, 1, 2]),
     ("recovered none", recoveredDoc [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTest4] 10 Nothing []),

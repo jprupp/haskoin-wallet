@@ -72,8 +72,8 @@ import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, NetworkRecord, On (..
 import Haskoin.Wallet.Report.Statement (SyncedTo (..))
 import Haskoin.Wallet.ShortId (ShortId, readShortId)
 import Haskoin.Wallet.Store
-import Haskoin.Wallet.Sync (ScanQuestion, SyncRes (..), Watcher (Watcher))
-import Haskoin.Wallet.Sync.Status (Status, Step, noStatus)
+import Haskoin.Wallet.Sync (ScanReport (..), SyncRes (..), Watcher (Watcher))
+import Haskoin.Wallet.Sync.Status (Status, Step, Subject (..), Tell, noStatus)
 import Haskoin.Wallet.Tags (Tag, readTag)
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), noLabel, nosigHash)
 import Haskoin.Wallet.Tx.Signing (signWalletTx)
@@ -1886,9 +1886,10 @@ bchTestSignature = "ILNWjYXGHOixt5iBiawVAHWUXQ2QcXjm8XeaiYF+FrzsRV9EPsyYx0xqXG1e
 
 {- Who watches a sync -}
 
--- | A watcher with the answers given, and no status line
-answeringWith :: ScanQuestion m -> Watcher m
-answeringWith answer = Watcher answer noStatus
+-- | A watcher with the answers given to what the store reports, in a
+-- sentence, and no status line
+answeringWith :: (String -> ExceptT Failure m Bool) -> Watcher m
+answeringWith answer = Watcher (answer . reportSentence) noStatus
 
 -- | The answers to the question of a scan that reaches its limit: none
 -- expected, which fails the scan, or yes, or no
@@ -1897,9 +1898,15 @@ noQuestion = answeringWith $ \found -> failWith ("The scan asked a question: " <
 keepLooking = answeringWith $ \_ -> return True
 stopLooking = answeringWith $ \_ -> return False
 
--- | A status that notes each step with what it is of, in the order told
-notingSteps :: IORef [(Text, Step)] -> Status
+-- | Where the steps of what the label names go: each is noted with the
+-- label, in the order told
+notingSteps :: IORef [(Text, Step)] -> Text -> Tell
 notingSteps steps name step = modifyIORef steps (<> [(name, step)])
+
+-- | A status that notes each step with the label of what it is of, in the
+-- order told
+notingStepsOf :: IORef [(Text, Step)] -> Status
+notingStepsOf steps = notingSteps steps . subjectLabel
 
 {- The scripted store -}
 

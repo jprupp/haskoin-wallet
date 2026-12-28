@@ -26,6 +26,8 @@ module Haskoin.Wallet.Sync.Status
 
     -- * Telling the steps
     Tell,
+    Subject (..),
+    wholeRun,
     Status,
     noStatus,
     tellSearch,
@@ -59,6 +61,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin (HardPath, pathToStr)
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Wallet.Database.Portfolio (Place)
 import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Network (AnyNetwork (..), NetworkRecord)
 import Haskoin.Wallet.Store (Store (..), Stores (..), inParallel, requestBatch)
@@ -197,15 +200,36 @@ bar width done total = "[" <> replicate filled '#' <> replicate (width - filled)
 -- | Where the steps of one sync or one search go
 type Tell = Step -> IO ()
 
--- | Where the steps go, given what they are of: a portfolio and its
--- network, as in "portfolio0 btc", "recover" for the search over the
--- portfolios of a seed, or "recover on" a network for a search over the
--- accounts hw does not hold. The first health checks are of "sync" or
--- "recover", and their step names the network ('CheckingHealth').
-type Status = Text -> Tell
+-- | What a step is of: a portfolio on a network, the whole run of sync or
+-- recover for the first health checks, whose step names the network
+-- ('CheckingHealth'), or a search of recover.
+--
+-- The line shows the label alone. A program that reads the steps as
+-- events ("Haskoin.Wallet.Sync.Events") needs the pool as the answers
+-- name it, by its wallet, its portfolio and its network: the label
+-- leaves the wallet out when the database has one, and a program must
+-- not take a name apart.
+data Subject = Subject
+  { -- | How the line names it: "portfolio0 btc", "sync", "recover", or
+    -- "recover on" a network for a search over the accounts hw does not
+    -- hold
+    subjectLabel :: !Text,
+    -- | The pool, when the step is the work of one
+    subjectPool :: !(Maybe Place)
+  }
+  deriving (Eq, Show)
 
--- | Nowhere: for the tests, and off a terminal
-noStatus :: Status
+-- | The whole run of a command, or a search of it, which is the work of
+-- no pool
+wholeRun :: Text -> Subject
+wholeRun label = Subject label Nothing
+
+-- | Where the steps go, given what they are of
+type Status = Subject -> Tell
+
+-- | Nowhere, whatever names what the steps are of: for the tests, and
+-- for the line off a terminal
+noStatus :: subject -> Tell
 noStatus _ _ = return ()
 
 -- | Tell that a search is looking at the account at the path on the
@@ -213,14 +237,14 @@ noStatus _ _ = return ()
 -- "recover on btc: looking at \/44'\/0'\/0', 0 accounts paid so far". It names
 -- the network, since recover searches two in one run.
 tellSearch :: (NetworkRecord net) => Status -> net -> HardPath -> Natural -> IO ()
-tellSearch status net path paid = status ("recover on " <> Text.pack net.name) (LookingAtAccount path paid)
+tellSearch status net path paid = status (wholeRun ("recover on " <> Text.pack net.name)) (LookingAtAccount path paid)
 
 -- | Tell that the search of recover is looking at the portfolio at the
 -- index, with how many portfolios it found paid so far. The line reads
 -- "recover: looking at portfolio3, 1 portfolio paid so far". It names no
 -- network: a portfolio is looked for on every network in turn.
 tellPortfolioSearch :: Status -> Natural -> Natural -> IO ()
-tellPortfolioSearch status index paid = status "recover" (LookingAtPortfolio index paid)
+tellPortfolioSearch status index paid = status (wholeRun "recover") (LookingAtPortfolio index paid)
 
 {- The store that tells -}
 
@@ -309,8 +333,9 @@ counting tell task total = do
 
 -- | The line, for the command that runs a sync
 data StatusLine = StatusLine
-  { -- | Put a step on the line, in place of the one before
-    showStep :: Status,
+  { -- | Put a step on the line, in place of the one before, after the
+    -- label of what it is of ('subjectLabel')
+    showStep :: Text -> Tell,
     -- | Take the line off the screen, before a question or a message. The
     -- next step brings it back.
     eraseStatus :: IO ()

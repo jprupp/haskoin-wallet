@@ -9,7 +9,7 @@ module Haskoin.Wallet.Cli.Parser.Sync
   )
 where
 
-import Haskoin.Wallet.Cli.Command (Command (..))
+import Haskoin.Wallet.Cli.Command (Command (..), SyncWatch (..))
 import Haskoin.Wallet.Cli.Parser.Args
 import Haskoin.Wallet.Cli.Parser.Options (networkOptionWith)
 import Haskoin.Wallet.Sync (SyncMode (..))
@@ -34,6 +34,12 @@ block it is synced to, and what changed. --network syncs one network only.
 On a terminal, a status line says what `sync` is doing while it works, with a
 bar for the steps whose size it knows. The line goes to stderr and is gone
 when `sync` ends, so scripts never see it.
+
+A program that runs `sync` with --json gets one answer at the end. With
+--events, `sync` also writes what it is doing on stderr while it works, one
+JSON object a line, and stderr then holds nothing else. The question that
+`sync` may ask, below, is one of these lines, and the program answers it with
+one line of JSON on stdin. The manual lists the events under Scripts.
 
 `sync` also works on a network that hw hides, when it has a server, so that
 the network is up to date the day you show it with setconfig --show-network.
@@ -126,7 +132,23 @@ reset or when the server of the last sync was wrong, --new-chain follows it.
         CommandSync
           <$> networkOptionWith "Sync only this network. Without it, sync every network that has a server, the hidden ones too."
           <*> (syncMode <$> fullOption <*> newChainOption)
+          <*> eventsOption
     }
+
+-- | --events of sync: the steps and the question of the sync as events,
+-- for the program that runs hw. It goes with --json alone, which the
+-- program refuses it without
+-- ('Haskoin.Wallet.Cli.Parser.Args.optionLacking').
+eventsOption :: Args SyncWatch
+eventsOption =
+  flag OnTerminal ByEvents $
+    long "events"
+      <> help
+        [r|
+For a program that runs `sync` with --json: write what `sync` is doing on
+stderr as it works, one JSON object a line, and put its question there the
+same way. The program answers with one line of JSON on stdin.
+|]
 
 -- | The sync that --full and --new-chain ask for. A sync on a new chain
 -- is a full one already, so --full adds nothing to it.

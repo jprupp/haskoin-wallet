@@ -80,6 +80,11 @@ module Haskoin.Wallet.Workflow.TestUtils
     -- * The whole text of an answer
     jsonText,
     jsonTextTyping,
+    EventsRun (..),
+    syncByEvents,
+    eventsNamed,
+    withScanQuestion,
+    withForgottenPaymentAndQuestion,
     datedAsFixtures,
     fundedLedger,
     answerInLedger,
@@ -686,13 +691,83 @@ jsonText home args = jsonTextTyping home args []
 jsonTextTyping :: FilePath -> [String] -> [Text] -> IO (ExitCode, Text)
 jsonTextTyping home args typed = do
   run <- hw home (args <> ["--json"]) typed
+  (,) run.runExit <$> fixedText home run.runOut
+
+-- | What hw wrote in a home, with a fixed text in the place of each value
+-- that differs from run to run, as 'jsonText' says: the address of the
+-- fake store, the hash of its best block, and the home
+fixedText :: FilePath -> Text -> IO Text
+fixedText home written = do
   server <- serverOf home
-  return (run.runExit, foldr withoutHashAfter (inExampleHome (Text.replace server "http://127.0.0.1:1/" run.runOut)) ["\"bestblock\": \"", "does not have the block "])
+  return (foldr withoutHashAfter (inExampleHome (Text.replace server "http://127.0.0.1:1/" written)) ["\"bestblock\": \"", "does not have the block "])
   where
     inExampleHome = Text.replace (Text.pack home) "/home/example"
     withoutHashAfter before text = case Text.splitOn before text of
       start : after -> Text.concat (start : [before <> Text.replicate 64 "0" <> Text.drop 64 rest | rest <- after])
       [] -> text
+
+-- | What a run of sync --json --events left: the code hw exited with, the
+-- text of its output, and the lines of its error output, one event each
+data EventsRun = EventsRun
+  { eventsExit :: ExitCode,
+    eventsOut :: Text,
+    eventsErr :: [Text]
+  }
+  deriving (Eq, Show)
+
+-- | Run hw sync --json --events in a home with the options given, as a
+-- program does that talks to hw through pipes, and reply to its
+-- questions. Each action is run when hw has asked the next question, the
+-- first at the first one, and gives the line written on the input of hw
+-- as the reply. At a question that no action is left for, the input
+-- ends. The texts have the fixed values of 'jsonText'.
+syncByEvents :: FilePath -> [String] -> [IO Text] -> IO EventsRun
+syncByEvents home options replies =
+  hwPiped home (["sync", "--json", "--events"] <> options) $ \run -> do
+    events <- conversation run replies
+    (code, out) <- pipedEnd run
+    EventsRun code <$> fixedText home out <*> mapM (fixedText home) events
+  where
+    conversation run left = do
+      next <- nextErrorLine run
+      case (next, left) of
+        (Nothing, _) -> return []
+        (Just line, _) | eventsNamed "question" [line] == [] -> (line :) <$> conversation run left
+        (Just line, reply : later) -> (reply >>= writeLine run) >> (line :) <$> conversation run later
+        (Just line, []) -> endInput run >> (line :) <$> conversation run []
+
+-- | Run a test with a home whose sync asks the question of a scan at its
+-- limit, on the paid chain. The home shows btc alone, and has portfolio0
+-- of the test wallet, with no address yet. Its store reports every
+-- address used: after a thousand on the receiving chain of the bip44
+-- account, the first chain a sync looks at, sync asks whether to keep
+-- looking, and asks again a thousand further after a yes. The test gets
+-- the action that has the store tell the truth from then on, so that a
+-- sync ends.
+withScanQuestion :: (FilePath -> IO () -> IO a) -> IO a
+withScanQuestion test =
+  withChainLyingOn ["btc"] paidChain $ \home _ lie -> do
+    setShownNetworks home ["btc"]
+    newTestPortfolio home
+    lie True
+    test home (lie False)
+
+-- | Run a test with a home whose next sync sends a payment again on btc,
+-- then asks the question of a scan at its limit on bch. The home shows
+-- every network, and has the payment of 'forgottenPayment', on the paid
+-- chain. Its store reports every address of bch used: a sync works on
+-- the pool of btc first, so it has sent the payment when it asks.
+withForgottenPaymentAndQuestion :: (FilePath -> IORef Chain -> IO a) -> IO a
+withForgottenPaymentAndQuestion test =
+  withChainLyingOn ["bch"] paidChain $ \home chain lie -> do
+    _ <- forgottenPayment home chain
+    lie True
+    test home chain
+
+-- | The events of one kind among the lines of sync --events: the kind is
+-- the value of the first key of a line, event
+eventsNamed :: Text -> [Text] -> [Text]
+eventsNamed kind = filter (("{\"event\":\"" <> kind <> "\",") `Text.isPrefixOf`)
 
 -- | Date what a home holds at fixed times, so that the answers give the
 -- same times at each run, and list the pending transactions in one order.

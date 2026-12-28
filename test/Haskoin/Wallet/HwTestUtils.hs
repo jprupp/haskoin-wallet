@@ -40,6 +40,7 @@ module Haskoin.Wallet.HwTestUtils
     hwWithEnv,
     ClosedStream (..),
     hwWithClosed,
+    hwReadingFrom,
     hwOnTerminal,
     hwOnTerminalOfRows,
     hwOnScreen,
@@ -53,6 +54,10 @@ module Haskoin.Wallet.HwTestUtils
     hwThenShellTyping,
     hwThenShellErrorsIn,
     whileHwWaitsAt,
+    Piped (..),
+    hwPiped,
+    errorLinesTo,
+    hwPipedSignalledOnce,
     hwSignalledAt,
     hwInterruptedOnce,
     hwSignalledTwiceInPaste,
@@ -105,6 +110,7 @@ module Haskoin.Wallet.HwTestUtils
     withServerAnswering,
     misnameStore,
     withChainStore,
+    withChainLyingOn,
     withServerSending,
     withServerHolding,
     withServerCountingConnections,
@@ -124,6 +130,7 @@ import Control.Monad (filterM, forM_, forever, join, unless, void, when)
 import Control.Monad.Except (ExceptT, runExceptT, throwError, withExceptT)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as C8
 import qualified Data.ByteString.Lazy as BL
 import qualified Data.Bytewise.Json as Json
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef, newIORef, readIORef, writeIORef)
@@ -161,7 +168,7 @@ import System.Posix.Signals (Signal, sigCONT, sigINT, sigKILL, sigTSTP, signalPr
 import System.Posix.Terminal (TerminalMode (EnableEcho, ProcessInput), getTerminalAttributes, openPseudoTerminal, terminalMode)
 import System.Posix.Types (Fd, ProcessID)
 import qualified System.Process as Process
-import System.Process.Typed (Process, ProcessConfig, byteStringInput, byteStringOutput, closed, createPipe, getStderr, getStdout, nullStream, proc, readProcess, readProcessStderr, readProcessStdout, runProcess_, setCreateGroup, setEnv, setNewSession, setStderr, setStdin, setStdout, setWorkingDir, unsafeProcessHandle, useHandleClose, useHandleOpen, waitExitCode, waitExitCodeSTM, withProcessTerm, withProcessWait)
+import System.Process.Typed (Process, ProcessConfig, byteStringInput, byteStringOutput, closed, createPipe, getExitCode, getStderr, getStdin, getStdout, nullStream, proc, readProcess, readProcessStderr, readProcessStdout, runProcess_, setCreateGroup, setEnv, setNewSession, setStderr, setStdin, setStdout, setWorkingDir, unsafeProcessHandle, useHandleClose, useHandleOpen, waitExitCode, waitExitCodeSTM, withProcessTerm, withProcessWait)
 import System.Timeout (timeout)
 import qualified Toml
 import UnliftIO.Async (race, wait, withAsync)
@@ -457,6 +464,20 @@ hwWithClosed stream home args = do
       Run <$> waitExitCodeSTM running <*> pure "" <*> (textOf <$> getStderr running)
     ClosedErrorOutput -> runOrKill (setStderr closed process) $ \running ->
       Run <$> waitExitCodeSTM running <*> (textOf <$> getStdout running) <*> pure ""
+
+-- | Run hw as 'hw' does, with its input read from the path given, as a
+-- shell does with @hw \< path@: a file, whose text hw gets as it is, with
+-- no new line added, or a directory, which cannot be read
+hwReadingFrom :: FilePath -> FilePath -> [String] -> IO Run
+hwReadingFrom input home args = do
+  binary <- hwRunIn home args
+  let process =
+        setEnv [("HOME", home), ("HW_INPUT", input)]
+          . setWorkingDir home
+          $ proc "bash" (["-c", "exec \"$0\" \"$@\" < \"$HW_INPUT\"", binary] <> args)
+  withinAMinute args $ do
+    (code, out, err) <- readProcess process
+    return $ Run code (textOf out) (textOf err)
 
 -- | The process of a run of 'hwWithEnv', with the lines typed on its input
 hwProcess :: [(String, String)] -> FilePath -> [String] -> [Text] -> IO (ProcessConfig () () ())
@@ -800,6 +821,75 @@ whileHwWaitsAt home args prompt look = do
       (Just seen, Just waiting) | prompt `shownIn` seen -> look waiting
       (Just seen, _) -> fail $ "hw " <> unwords args <> " ended without asking, after: " <> show seen
       (Nothing, _) -> fail $ "hw " <> unwords args <> " did not ask within a minute"
+
+-- | hw while it runs with a pipe on each of its three streams, as a
+-- program that starts it has it: there is no terminal
+data Piped = Piped
+  { -- | Its process, for a signal
+    pipedProcess :: ProcessID,
+    -- | Wait for the next line of its error output, and give it without
+    -- its new line: nothing once that output has ended
+    nextErrorLine :: IO (Maybe Text),
+    -- | Write a line on its input
+    writeLine :: Text -> IO (),
+    -- | End its input, as a program that closes the pipe does
+    endInput :: IO (),
+    -- | Whether hw still runs
+    stillRuns :: IO Bool,
+    -- | Wait for hw to end: how it ended, and all it wrote on its output
+    pipedEnd :: IO (ExitCode, Text)
+  }
+
+-- | Run hw in a home with a pipe on each of its three streams, and run
+-- the test while it runs: the test reads its error output line by line
+-- as hw writes it, writes on its input, and waits for its end. hw is
+-- killed when the test is done with it, if it still runs. A test that
+-- takes more than a minute fails.
+hwPiped :: FilePath -> [String] -> (Piped -> IO a) -> IO a
+hwPiped home args test = do
+  binary <- hwRunIn home args
+  let process =
+        setStdin createPipe
+          . setStdout byteStringOutput
+          . setStderr createPipe
+          . setEnv [("HOME", home)]
+          . setWorkingDir home
+          $ proc binary args
+  withinAMinute args . withHwRunning process $ \running -> do
+    pid <- maybe (fail ("hw " <> unwords args <> " has no process")) return =<< Process.getPid (unsafeProcessHandle running)
+    test
+      Piped
+        { pipedProcess = pid,
+          nextErrorLine = either (const Nothing) (Just . decodeUtf8) <$> (try (C8.hGetLine (getStderr running)) :: IO (Either IOException BS.ByteString)),
+          writeLine = \line -> BS.hPut (getStdin running) (encodeUtf8 line <> "\n") >> IO.hFlush (getStdin running),
+          endInput = IO.hClose (getStdin running),
+          stillRuns = (== Nothing) <$> getExitCode running,
+          pipedEnd = (,) <$> waitExitCode running <*> (textOf <$> atomically (getStdout running))
+        }
+
+-- | The lines hw writes on its error output from now on, up to the first
+-- one the test names, which is the last of them. An output that ends
+-- before that line fails the test, with the lines it had.
+errorLinesTo :: Piped -> (Text -> Bool) -> IO [Text]
+errorLinesTo run isLast = go []
+  where
+    go seen = do
+      next <- nextErrorLine run
+      case next of
+        Just line | isLast line -> return (seen <> [line])
+        Just line -> go (seen <> [line])
+        Nothing -> fail ("The error output of hw ended before the line the test waits for, after: " <> show seen)
+
+-- | Run hw as 'hwPiped' does, and send it the signal once the action
+-- given returns, as the program that started it does to stop it: how hw
+-- ended, and all it wrote on its output. The action gets the run, to
+-- wait for a line of the error output.
+hwPipedSignalledOnce :: Signal -> (Piped -> IO ()) -> FilePath -> [String] -> IO (ExitCode, Text)
+hwPipedSignalledOnce signal moment home args =
+  hwPiped home args $ \run -> do
+    moment run
+    signalProcess signal (pipedProcess run)
+    pipedEnd run
 
 -- | Start hw, and end it when the test is done with it, if it still runs.
 -- hw is killed, and seen to be gone, before anything else is cleaned up.
@@ -1497,6 +1587,23 @@ awayOnce away app req respond = do
 -- that lies does
 withLyingChain :: Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
 withLyingChain = withChainStore everyAddressUsed [] 180
+
+-- | 'withChain', with a store that reports every address used on the
+-- networks given while the test has it lie. The store tells the truth
+-- at first, so that a test sets up its home, and the test gets the
+-- action that turns the lie on, or off again: a sync against a store
+-- that lies for good asks its question without end, and never completes.
+withChainLyingOn :: [String] -> Chain -> (FilePath -> IORef Chain -> (Bool -> IO ()) -> IO a) -> IO a
+withChainLyingOn liars chain test = do
+  lying <- newIORef False
+  let lyingNow :: forall n. (HwNetwork n) => Store n -> Store n
+      lyingNow store =
+        store
+          { storeBalances = \addrs -> do
+              lies <- liftIO (readIORef lying)
+              storeBalances (if lies && (network @n).name `elem` liars then everyAddressUsed store else store) addrs
+          }
+  withChainStore lyingNow [] 180 chain $ \home ref -> test home ref (writeIORef lying)
 
 -- | 'withChain', with a store that reports each transaction changed by
 -- the function, as a store that lies does: its raw transactions stay

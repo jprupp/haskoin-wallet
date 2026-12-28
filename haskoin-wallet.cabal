@@ -85,6 +85,8 @@ library
       Haskoin.Wallet.CashTokens
       Haskoin.Wallet.Cli.Command
       Haskoin.Wallet.Cli.Completion
+      Haskoin.Wallet.Cli.Events
+      Haskoin.Wallet.Cli.Events.Channel
       Haskoin.Wallet.Cli.HiddenInput
       Haskoin.Wallet.Cli.Layout
       Haskoin.Wallet.Cli.Listing
@@ -250,6 +252,7 @@ library
       Haskoin.Wallet.ShortId
       Haskoin.Wallet.Store
       Haskoin.Wallet.Sync
+      Haskoin.Wallet.Sync.Events
       Haskoin.Wallet.Sync.Status
       Haskoin.Wallet.Tags
       Haskoin.Wallet.Testnet3
@@ -400,6 +403,7 @@ test-suite spec
       Haskoin.Wallet.Arbitrary
       Haskoin.Wallet.CashTokensSpec
       Haskoin.Wallet.Cli.CompletionSpec
+      Haskoin.Wallet.Cli.EventsSpec
       Haskoin.Wallet.Cli.HiddenInputSpec
       Haskoin.Wallet.Cli.LayoutSpec
       Haskoin.Wallet.Cli.ListingSpec
@@ -483,6 +487,7 @@ test-suite spec
       Haskoin.Wallet.Report.TestUtils
       Haskoin.Wallet.ShortIdSpec
       Haskoin.Wallet.StoreSpec
+      Haskoin.Wallet.Sync.EventsSpec
       Haskoin.Wallet.Sync.StatusSpec
       Haskoin.Wallet.SyncSpec
       Haskoin.Wallet.TagsSpec
@@ -534,6 +539,7 @@ test-suite spec
       Haskoin.Wallet.Workflow.SigningSpec
       Haskoin.Wallet.Workflow.SweepCommandSpec
       Haskoin.Wallet.Workflow.SweepSpec
+      Haskoin.Wallet.Workflow.SyncEventsSpec
       Haskoin.Wallet.Workflow.TagSpec
       Haskoin.Wallet.Workflow.TestUtils
       Haskoin.Wallet.Workflow.TokenSpec

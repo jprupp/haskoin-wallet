@@ -281,6 +281,7 @@ Type hw COMMAND --help for the help of a command.
 |],
       globals = GlobalOptions <$> unitOption <*> jsonOption <*> noPagerOption,
       noPagerName = noPagerLongName,
+      optionLacking = eventsWithoutJson,
       groups =
         [ CommandGroup
             "Wallets and portfolios"
@@ -377,6 +378,15 @@ Type hw COMMAND --help for the help of a command.
             ]
         ]
     }
+
+-- | --events without --json, when a command line has the first and not
+-- the second: the events of a sync are for a program that reads its
+-- answer too, and the answer in words beside events on stderr would
+-- serve no reader. The command line is refused before hw does any work.
+eventsWithoutJson :: Command -> GlobalOptions -> Maybe (String, String)
+eventsWithoutJson cmd globals
+  | writesEvents cmd && not globals.globalJson = Just ("--events", "--json")
+  | otherwise = Nothing
 
 -- | --json, an option of every command: the answer as JSON, for scripts
 jsonOption :: Args Bool

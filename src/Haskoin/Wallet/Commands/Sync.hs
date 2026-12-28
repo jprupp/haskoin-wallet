@@ -1,11 +1,12 @@
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
--- | sync, and the user who watches a sync or a recovery on the terminal:
--- the status line, and the question of a scan that finds too many used
--- addresses in a row ('terminalWatcher'). "Haskoin.Wallet.Sync" does the
--- work with the store. recover and the commands that send a transaction
--- sync with the same watcher.
+-- | sync, and who watches a sync or a recovery: the user on the terminal,
+-- with the status line and the question of a scan that finds too many
+-- used addresses in a row ('terminalWatcher'), or a program that runs hw
+-- sync --json --events and reads both as events (@eventsWatcher@).
+-- "Haskoin.Wallet.Sync" does the work with the store. recover and the
+-- commands that send a transaction sync with the watcher of the terminal.
 module Haskoin.Wallet.Commands.Sync
   ( terminalWatcher,
     cmdSync,
@@ -16,6 +17,8 @@ import Control.Monad (forM, when)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Maybe (isNothing)
+import Haskoin.Wallet.Cli.Command (SyncWatch (..))
+import Haskoin.Wallet.Cli.Events.Channel (Channel, ask, newChannel, tellProgress)
 import Haskoin.Wallet.Cli.Prompt
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Run (runDBResponse)
@@ -29,7 +32,8 @@ import Haskoin.Wallet.Failure (failWith)
 import Haskoin.Wallet.Network (AnyNetwork, onNetwork, portfolioNetworks, withAnyNetwork)
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Sync
-import Haskoin.Wallet.Sync.Status (StatusLine (..), withStatusLine)
+import Haskoin.Wallet.Sync.Events (scanLimitQuestion, syncProgress)
+import Haskoin.Wallet.Sync.Status (StatusLine (..), Subject (..), withStatusLine)
 
 -- | The question of a scan that reaches
 -- 'Haskoin.Wallet.Database.Address.scanLimit' used addresses in a row,
@@ -38,30 +42,46 @@ import Haskoin.Wallet.Sync.Status (StatusLine (..), withStatusLine)
 -- has ended cancels the command instead. The status line makes room for
 -- it, and comes back with the next step.
 --
--- "Keep looking?" alone reads as "more, or is this enough?", and a user
--- who answered no to keep what was found lost it. So the question says
--- first why it is asked, when a yes is right, and that a no keeps
--- nothing ('scanNotice'), a sentence a line, as the question of a wallet
--- behind the chain is laid out (@confirmBehind@).
+-- The question comes after why it is asked, when a yes is right, and
+-- that a no keeps nothing ('scanNotice'), a sentence a line, as the
+-- question of a wallet behind the chain is laid out (@confirmBehind@).
 scanQuestion :: StatusLine -> ScanQuestion (DB IO)
-scanQuestion line found = do
+scanQuestion line report = do
   liftIO $ eraseStatus line
-  liftIO $ mapM_ (tell terminal) (found : scanNotice)
-  askYes terminal (NoScriptOption "to see what the store reports") "Keep looking?"
+  liftIO $ mapM_ (tell terminal) (report.reportSentence : scanNotice)
+  askYes terminal (NoScriptOption whyAPerson) scanQuestionWords
 
--- | What the user reads between the report of the store and the question
--- of a scan. With an honest store, a yes always ends: the scan stops at
--- the gap. So a no is for a report the user does not believe, and what
--- was found so far is that report: nothing of it is kept.
-scanNotice :: [String]
-scanNotice =
-  [ "A store that lies can report this without end.",
-    "If the report is right for this wallet, answer yes. A no stops here, and nothing of what was found is kept."
-  ]
+-- | Why no option answers the question of a scan, as the end of a
+-- sentence: the answer is worth what the person who gives it has read
+whyAPerson :: String
+whyAPerson = "to see what the store reports"
 
 -- | The user on the terminal, watching a sync or a search on the line
 terminalWatcher :: StatusLine -> Watcher (DB IO)
-terminalWatcher line = Watcher {question = scanQuestion line, status = showStep line}
+terminalWatcher line = Watcher {question = scanQuestion line, status = showStep line . (.subjectLabel)}
+
+-- | A program that runs hw sync --json --events, watching the sync by the
+-- events of the channel: each step as a progress event, and the question
+-- of a scan as a question event, which the program puts to its user and
+-- answers with a line on stdin ("Haskoin.Wallet.Sync.Events").
+--
+-- A yes goes on, and a no stops the scan as a no on the terminal does.
+-- No option answers the question here either, and an input that ends at
+-- it cancels the command: the program must not answer for its user.
+eventsWatcher :: Channel -> Watcher (DB IO)
+eventsWatcher channel =
+  Watcher
+    { question = \report -> (== "yes") <$> ask channel (ProgramAsks whyAPerson) (scanLimitQuestion report),
+      status = \subject step -> mapM_ (tellProgress channel) (syncProgress subject step)
+    }
+
+-- | Run a sync with who watches it: the user on the status line of the
+-- terminal, which is gone when the sync ends, or the program that reads
+-- the events of a new channel. With events, hw writes no status line,
+-- whatever stderr is: the stream holds events alone.
+watchedBy :: SyncWatch -> (Watcher (DB IO) -> IO a) -> IO a
+watchedBy OnTerminal run = withStatusLine (run . terminalWatcher)
+watchedBy ByEvents run = run . eventsWatcher =<< newChannel
 
 -- | Sync every portfolio, on every network it has an account on, or on the
 -- --network alone. A sync covers every portfolio, the active one or not:
@@ -78,9 +98,9 @@ terminalWatcher line = Watcher {question = scanQuestion line, status = showStep 
 -- their portfolios too, read after the sync: it shows each portfolio
 -- synced under the line of its wallet, and the steps after a sync work
 -- in the active portfolio, which they mark.
-cmdSync :: Config -> Maybe AnyNetwork -> SyncMode -> IO Response
-cmdSync cfg netM mode =
-  withStatusLine $ \line ->
+cmdSync :: Config -> Maybe AnyNetwork -> SyncMode -> SyncWatch -> IO Response
+cmdSync cfg netM mode watch =
+  watchedBy watch $ \watcher ->
     runDBResponse cfg $ do
       -- A new chain is taken on one network at a time, the one the user
       -- names: the stores of the other networks are refused as before
@@ -91,7 +111,7 @@ cmdSync cfg netM mode =
       pools <- concat <$> mapM (lift . portfolioPools . (.portfolioId)) portfolios
       let chosen = [pool | pool <- pools, isShown cfg (onNetwork pool), maybe True (== onNetwork pool) netM]
       stores <- liftIO $ webStores cfg
-      synced <- syncPools cfg stores chosen mode (terminalWatcher line)
+      synced <- syncPools cfg stores chosen mode watcher
       wallets <- lift walletsShown
       held <- lift $ shownHeldContacts cfg netM
       return $

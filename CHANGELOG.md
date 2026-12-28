@@ -304,6 +304,9 @@ Using `hw`:
 - **A logo.** The name `hw` as its bits, a row of eight squares for each
   letter. The help of `hw` starts with it, and each PDF report has it at the
   top right of its first page.
+- **The progress of a sync for a program.** `sync --json --events` writes
+  what it is doing on stderr, one JSON object a line, and puts its question
+  there. The program answers with one line on stdin.
 - **An `hw` for another computer.** `scripts/static-build.sh` builds an `hw`
   with the secp256k1, zlib and GMP libraries inside. One file is then enough
   on a computer that lacks them, such as the offline one.

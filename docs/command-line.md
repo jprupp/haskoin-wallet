@@ -40,7 +40,7 @@ Error: --ful is not an option of hw sync
 Did you mean this?
     --full
 
-Usage: hw sync [-n|--network NETWORK] [--full] [--new-chain]
+Usage: hw sync [-n|--network NETWORK] [--full] [--new-chain] [--events]
 
 Type hw sync --help for the help of sync.
 $ hw txs --verbose --tabular
