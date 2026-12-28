@@ -307,6 +307,9 @@ Using `hw`:
 - **The progress of a sync for a program.** `sync --json --events` writes
   what it is doing on stderr, one JSON object a line, and puts its question
   there. The program answers with one line on stdin.
+- **The time of the last sync.** `portfolios --verbose` says when each
+  portfolio last synced on each network, and which block it reached. So does
+  `portfolios --json`, for a program that shows the wallet before a sync.
 - **An `hw` for another computer.** `scripts/static-build.sh` builds an `hw`
   with the secp256k1, zlib and GMP libraries inside. One file is then enough
   on a computer that lacks them, such as the offline one.

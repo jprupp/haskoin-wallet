@@ -25,6 +25,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Backup (BackupsShown (..), CopiesShown (..))
+import Haskoin.Wallet.Database.BestBlock (LastSync (..))
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.File (DatabaseShown (..))
 import Haskoin.Wallet.Database.PendingTx (Retag (..))
@@ -122,7 +123,7 @@ arbitraryNetworkView :: Gen NetworkView
 arbitraryNetworkView = do
   named@(AnyNetwork net) <- arbitraryNetwork
   NetworkView named
-    <$> arbitrary
+    <$> arbitraryMaybe arbitraryLastSync
     <*> arbitraryPositive
     <*> arbitraryPositive
     <*> arbitraryPositive
@@ -130,6 +131,10 @@ arbitraryNetworkView = do
     <*> arbitraryPositive
     <*> arbitraryNatural
     <*> resize 2 (listOf (arbitraryAccountKeys net))
+
+-- | A last sync of a portfolio on a network
+arbitraryLastSync :: Gen LastSync
+arbitraryLastSync = LastSync <$> arbitraryUTCTime <*> (blockHashToHex <$> arbitraryBlockHash) <*> arbitrary <*> arbitraryUTCTime
 
 arbitraryAccountKeys :: (HwNetwork n) => Network n -> Gen AccountKeys
 arbitraryAccountKeys net = do

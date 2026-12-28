@@ -140,7 +140,7 @@ portfolioSheetSpec =
 
     -- The accounts of portfolio 0 on btc are m/44'/0'/0' and m/84'/0'/0'
     it "names the types of the accounts of the portfolio on the network, and the path of each" $ do
-      let withAccounts = mainPortfolioView {viewNetworks = [NetworkView (AnyNetwork btc) True 5000000 100000 5100000 4900000 3 17 [legacyKeys, segwitKeys]]}
+      let withAccounts = mainPortfolioView {viewNetworks = [NetworkView (AnyNetwork btc) (Just januarySync) 5000000 100000 5100000 4900000 3 17 [legacyKeys, segwitKeys]]}
       (cellsUnder ["Type", "Account paths"] <$> cetSheet (ResponsePortfolios [withAccounts]))
         `shouldBe` Just [[TextCell "bip44, bip84", TextCell "/44'/0'/0', /84'/0'/0'"]]
 
@@ -154,7 +154,7 @@ portfolioSheetSpec =
 
     -- A whole portfolio has an account on eight networks
     it "gives a portfolio a row for each network it has an account on, in the order of its networks" $ do
-      let onBch = NetworkView (AnyNetwork bch) True 0 0 0 0 0 0 []
+      let onBch = NetworkView (AnyNetwork bch) (Just januarySync) 0 0 0 0 0 0 []
           both = mainPortfolioView {viewNetworks = viewNetworks mainPortfolioView <> [onBch]}
       (cellsUnder ["Wallet", "Portfolio", "Network", "Spendable (sats)", "Coins"] <$> cetSheet (ResponsePortfolios [both]))
         `shouldBe` Just
@@ -165,7 +165,7 @@ portfolioSheetSpec =
     -- A zero would be added up as what the portfolio holds, and hw
     -- asked no server. The portfolio has 2 addresses there.
     it "leaves the amounts and the coins of a network empty where the portfolio never synced, and still counts its addresses" $ do
-      let notSynced = mainPortfolioView {viewNetworks = [NetworkView (AnyNetwork btcTest4) False 0 0 0 0 0 2 []]}
+      let notSynced = mainPortfolioView {viewNetworks = [NetworkView (AnyNetwork btcTest4) Nothing 0 0 0 0 0 2 []]}
       (cellsUnder ["Network", "Total (sats)", "Spendable (sats)", "Confirmed (sats)", "Unconfirmed (sats)", "Coins", "Addresses"] <$> cetSheet (ResponsePortfolios [notSynced]))
         `shouldBe` Just [[TextCell "btctest4", EmptyCell, EmptyCell, EmptyCell, EmptyCell, EmptyCell, CountCell 2]]
 

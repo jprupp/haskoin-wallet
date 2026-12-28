@@ -527,6 +527,7 @@ test-suite spec
       Haskoin.Wallet.Workflow.JsonReplacedSpec
       Haskoin.Wallet.Workflow.JsonSyncSpec
       Haskoin.Wallet.Workflow.LabelSpec
+      Haskoin.Wallet.Workflow.LastSyncSpec
       Haskoin.Wallet.Workflow.OutputSpec
       Haskoin.Wallet.Workflow.PaymentSpec
       Haskoin.Wallet.Workflow.PortfolioSpec

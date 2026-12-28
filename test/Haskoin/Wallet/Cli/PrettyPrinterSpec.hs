@@ -137,21 +137,21 @@ transfer =
 -- | What 'mainPortfolioView' holds on btc, without the keys of its
 -- accounts
 btcView :: NetworkView
-btcView = NetworkView (AnyNetwork btc) True 5000000 100000 5100000 4900000 3 17 []
+btcView = NetworkView (AnyNetwork btc) (Just januarySync) 5000000 100000 5100000 4900000 3 17 []
 
 -- | Bitcoin Cash in a portfolio that holds 80000 there, all spendable, in
 -- 2 coins at 1 address
 cashView :: NetworkView
-cashView = NetworkView (AnyNetwork bch) True 80000 0 80000 80000 2 1 []
+cashView = NetworkView (AnyNetwork bch) (Just januarySync) 80000 0 80000 80000 2 1 []
 
 -- | A network of a portfolio where it holds nothing and has no address
 emptyOn :: AnyNetwork -> NetworkView
-emptyOn net = NetworkView net True 0 0 0 0 0 0 []
+emptyOn net = NetworkView net (Just januarySync) 0 0 0 0 0 0 []
 
 -- | A network of a portfolio that never synced there, where it has 2
 -- addresses
 notSyncedOn :: AnyNetwork -> NetworkView
-notSyncedOn net = (emptyOn net) {networkViewSynced = False, networkViewAddresses = 2}
+notSyncedOn net = (emptyOn net) {networkViewLastSync = Nothing, networkViewAddresses = 2}
 
 -- | A whole portfolio 0 of wallet 0, as newportfolio creates it: a bip44
 -- and a bip84 account on btc and on each test network of Bitcoin, a bip44
@@ -435,7 +435,7 @@ placeSpec = do
 portfolioSpec :: Spec
 portfolioSpec = do
   describe "A wallet as portfolios shows it" $ do
-    let walletOf view portfolios = walletDoc view (DefaultUnit UnitBitcoin) (NonEmpty.fromList [(seenTimeInCet, portfolio) | portfolio <- portfolios])
+    let walletOf view portfolios = walletDoc view (DefaultUnit UnitBitcoin) (const cet) (NonEmpty.fromList portfolios)
         unused = mainPortfolioView {viewNetworks = [emptyOn (AnyNetwork btc)]}
 
     -- The fingerprint names the wallet for good, and eight digits alone
@@ -512,7 +512,7 @@ portfolioSpec = do
     -- spent: 5100000 - 4900000 = 200000 cannot. The view is of the active
     -- portfolio.
     it "marks the active portfolio with a *, gives its name and its description, then under them the day it was created and on a line what it holds on each network it has addresses or coins on" $
-      renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) seenTimeInCet mainPortfolioView)
+      renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) (const cet) mainPortfolioView)
         `shouldBe` [ "* portfolio0  \"savings\"",
                      "    created 14 Nov 2023",
                      "    btc  total 0.05100000 btc, spendable 0.04900000 btc, unspendable 0.00200000 btc, 3 coins, 17 addresses"
@@ -522,34 +522,34 @@ portfolioSpec = do
     -- 0.00100000 btc": two amounts that overlap when the wallet can
     -- spend its own unconfirmed change, and no total
     it "starts the line of a network with the total, and gives no unconfirmed amount beside the amounts that add up to it" $ do
-      let figures = Text.pack (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) seenTimeInCet mainPortfolioView) !! 2)
+      let figures = Text.pack (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) (const cet) mainPortfolioView) !! 2)
       ("    btc  total 0.05100000 btc, " `Text.isPrefixOf` figures, "unconfirmed" `Text.isInfixOf` figures) `shouldBe` (True, False)
 
     -- Every coin can be spent: 5100000 of 5100000
     it "leaves out the unspendable amount when the portfolio can spend all it holds" $ do
       let allFree = mainPortfolioView {viewNetworks = [btcView {networkViewSpendable = 5100000}]}
-      drop 2 (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) seenTimeInCet allFree))
+      drop 2 (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) (const cet) allFree))
         `shouldBe` ["    btc  total 0.05100000 btc, spendable 0.05100000 btc, 3 coins, 17 addresses"]
 
     -- The mark takes a column of its own, so that the names line up
     it "starts the first line of a portfolio that is not the active one with a space where the mark goes" $
-      take 1 (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) seenTimeInCet mainPortfolioView {viewActive = False}))
+      take 1 (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) (const cet) mainPortfolioView {viewActive = False}))
         `shouldBe` ["  portfolio0  \"savings\""]
 
     -- The line above the portfolio names the wallet
     it "does not name its wallet on its own line" $
-      take 1 (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) seenTimeInCet mainPortfolioView {viewRef = otherRef}))
+      take 1 (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) (const cet) mainPortfolioView {viewRef = otherRef}))
         `shouldBe` ["* portfolio1  \"savings\""]
 
     it "gives a portfolio without a description its name alone" $
-      take 1 (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) seenTimeInCet mainPortfolioView {viewDescription = ""}))
+      take 1 (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) (const cet) mainPortfolioView {viewDescription = ""}))
         `shouldBe` ["* portfolio0"]
 
     -- A whole portfolio has an account on eight networks: bch holds
     -- nothing here, and btctest4 has 2 addresses and no coin
     it "leaves out the networks where it has neither an address nor a coin, and lines up the figures of the others" $ do
       let three = mainPortfolioView {viewNetworks = [btcView, emptyOn (AnyNetwork bch), (emptyOn (AnyNetwork btcTest4)) {networkViewAddresses = 2}]}
-      drop 2 (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) seenTimeInCet three))
+      drop 2 (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) (const cet) three))
         `shouldBe` [ "    btc       total 0.05100000 btc, spendable 0.04900000 btc, unspendable 0.00200000 btc, 3 coins, 17 addresses",
                      "    btctest4  total 0.00000000 btc, spendable 0.00000000 btc, no coins, 2 addresses"
                    ]
@@ -558,14 +558,14 @@ portfolioSpec = do
     -- asks for whole coins, and each network names its own
     it "gives what it holds on Bitcoin Cash in bch, under its bitcoins in btc" $ do
       let both = mainPortfolioView {viewNetworks = [btcView, cashView]}
-      drop 2 (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) seenTimeInCet both))
+      drop 2 (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) (const cet) both))
         `shouldBe` [ "    btc  total 0.05100000 btc, spendable 0.04900000 btc, unspendable 0.00200000 btc, 3 coins, 17 addresses",
                      "    bch  total 0.00080000 bch, spendable 0.00080000 bch, 2 coins, 1 address"
                    ]
 
     it "gives what it holds on both chains in satoshis under the same name" $ do
       let both = mainPortfolioView {viewNetworks = [btcView, cashView]}
-      drop 2 (renderedLines (compactPortfolioDoc (DefaultUnit UnitSatoshi) seenTimeInCet both))
+      drop 2 (renderedLines (compactPortfolioDoc (DefaultUnit UnitSatoshi) (const cet) both))
         `shouldBe` [ "    btc  total 5100000 sats, spendable 4900000 sats, unspendable 200000 sats, 3 coins, 17 addresses",
                      "    bch  total 80000 sats, spendable 80000 sats, 2 coins, 1 address"
                    ]
@@ -574,18 +574,18 @@ portfolioSpec = do
     -- hw asked no server what they hold
     it "says that a network is not synced in place of its amounts and its coins, for a portfolio that never synced there, and still counts its addresses" $ do
       let two = mainPortfolioView {viewNetworks = [btcView, notSyncedOn (AnyNetwork btcTest4)]}
-      drop 2 (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) seenTimeInCet two))
+      drop 2 (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) (const cet) two))
         `shouldBe` [ "    btc       total 0.05100000 btc, spendable 0.04900000 btc, unspendable 0.00200000 btc, 3 coins, 17 addresses",
                      "    btctest4  not synced, 2 addresses"
                    ]
 
     it "leaves out a network that never synced where the portfolio has no address" $ do
       let two = mainPortfolioView {viewNetworks = [btcView, (notSyncedOn (AnyNetwork btcTest4)) {networkViewAddresses = 0}]}
-      drop 2 (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) seenTimeInCet two))
+      drop 2 (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) (const cet) two))
         `shouldBe` ["    btc  total 0.05100000 btc, spendable 0.04900000 btc, unspendable 0.00200000 btc, 3 coins, 17 addresses"]
 
     it "says a portfolio with no address on any network has none yet" $
-      renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) seenTimeInCet mainPortfolioView {viewNetworks = [emptyOn (AnyNetwork btc), emptyOn (AnyNetwork bch)]})
+      renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) (const cet) mainPortfolioView {viewNetworks = [emptyOn (AnyNetwork btc), emptyOn (AnyNetwork bch)]})
         `shouldBe` [ "* portfolio0  \"savings\"",
                      "    created 14 Nov 2023",
                      "    no addresses yet"
@@ -593,14 +593,14 @@ portfolioSpec = do
 
     -- The portfolio has addresses, on a network the view leaves out
     it "says a portfolio used on hidden networks alone has nothing on the shown networks, and not that it has no addresses" $
-      renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) seenTimeInCet mainPortfolioView {viewNetworks = [emptyOn (AnyNetwork btc), emptyOn (AnyNetwork bch)], viewUsedOnHidden = True})
+      renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) (const cet) mainPortfolioView {viewNetworks = [emptyOn (AnyNetwork btc), emptyOn (AnyNetwork bch)], viewUsedOnHidden = True})
         `shouldBe` [ "* portfolio0  \"savings\"",
                      "    created 14 Nov 2023",
                      "    nothing on the shown networks"
                    ]
 
     it "gives a portfolio used on a shown network and on a hidden one the line of the shown network alone" $
-      drop 2 (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) seenTimeInCet mainPortfolioView {viewUsedOnHidden = True}))
+      drop 2 (renderedLines (compactPortfolioDoc (DefaultUnit UnitBitcoin) (const cet) mainPortfolioView {viewUsedOnHidden = True}))
         `shouldBe` ["    btc  total 0.05100000 btc, spendable 0.04900000 btc, unspendable 0.00200000 btc, 3 coins, 17 addresses"]
 
   describe "A portfolio as portfolios --verbose shows it, under the line of its wallet" $ do
@@ -609,11 +609,16 @@ portfolioSpec = do
     -- The total is split two ways. 4900000 spendable + 200000
     -- unspendable = 5100000, and 5000000 confirmed + 100000 unconfirmed
     -- = 5100000.
-    it "gives the time it was created on the clock given, then each network with its total, the two parts of it by what can be spent and the two by what is confirmed, and under it each account with its path, its descriptor and its SLIP-132 key" $
-      renderedLines (verbosePortfolioDoc (DefaultUnit UnitBitcoin) seenTimeInCet withKeys)
+    --
+    -- 'januarySync' ended at 12:30 UTC, 13:30 in Central Europe, and
+    -- reached a block mined at 12:00 UTC, 13:00 there.
+    it "gives the time it was created on the clock given, then each network with the time its last sync ended, the block it reached with the date of that block, its total, the two parts of it by what can be spent and the two by what is confirmed, and under it each account with its path, its descriptor and its SLIP-132 key" $
+      renderedLines (verbosePortfolioDoc (DefaultUnit UnitBitcoin) (const cet) withKeys)
         `shouldBe` [ "* portfolio0  \"savings\"",
                      "    Created    : 14 Nov 2023 23:13:20 CET",
                      "    btc",
+                     "      Last sync  : 02 Jan 2024 13:30:00 CET",
+                     "      Block      : 800002, dated 02 Jan 2024 13:00:00 CET",
                      "      Total      : 0.05100000 btc",
                      "      Spendable  : 0.04900000 btc",
                      "      Unspendable: 0.00200000 btc",
@@ -630,17 +635,17 @@ portfolioSpec = do
                    ]
 
     it "starts the first line of a portfolio that is not the active one with a space where the mark goes" $
-      take 1 (renderedLines (verbosePortfolioDoc (DefaultUnit UnitBitcoin) seenTimeInCet mainPortfolioView {viewActive = False}))
+      take 1 (renderedLines (verbosePortfolioDoc (DefaultUnit UnitBitcoin) (const cet) mainPortfolioView {viewActive = False}))
         `shouldBe` ["  portfolio0  \"savings\""]
 
     it "gives every network the portfolio has an account on, those that hold nothing too" $
-      filter (`elem` ["    btc", "    bch"]) (renderedLines (verbosePortfolioDoc (DefaultUnit UnitBitcoin) seenTimeInCet mainPortfolioView {viewNetworks = [btcView, emptyOn (AnyNetwork bch)]}))
+      filter (`elem` ["    btc", "    bch"]) (renderedLines (verbosePortfolioDoc (DefaultUnit UnitBitcoin) (const cet) mainPortfolioView {viewNetworks = [btcView, emptyOn (AnyNetwork bch)]}))
         `shouldBe` ["    btc", "    bch"]
 
     -- hw asked no server what the 2 addresses hold: one row stands for
-    -- the five amounts and the coins
-    it "gives a network where the portfolio never synced one row that says so, in place of its amounts and its coins, then its addresses" $
-      drop 2 (renderedLines (verbosePortfolioDoc (DefaultUnit UnitBitcoin) seenTimeInCet mainPortfolioView {viewNetworks = [notSyncedOn (AnyNetwork btcTest4)]}))
+    -- the last sync, the five amounts and the coins
+    it "gives a network where the portfolio never synced one row that says so, in place of its last sync, its amounts and its coins, then its addresses" $
+      drop 2 (renderedLines (verbosePortfolioDoc (DefaultUnit UnitBitcoin) (const cet) mainPortfolioView {viewNetworks = [notSyncedOn (AnyNetwork btcTest4)]}))
         `shouldBe` [ "    btctest4",
                      "      Balance    : not synced",
                      "      Addresses  : 2"
@@ -5214,8 +5219,8 @@ screenFixtures =
     ("compact tx to three payees", compactTxDoc paths btc UnitBitcoin Nothing (Just 1208000) (Just seenTimeInCet) threeWay),
     ("verbose tx", verboseTxDoc paths UnitBitcoin [] (Just 1208000) (Just seenTimeInCet) Nothing labelled),
     ("verbose tx transfer", verboseTxDoc paths UnitBitcoin [] Nothing (Just seenTimeInCet) Nothing transfer),
-    ("wallet compact", walletDoc Compact unitB (NonEmpty.fromList [(seenTimeInCet, mainPortfolioView {viewNetworks = [btcView, cashView, notSyncedOn (AnyNetwork bchTest4)]})])),
-    ("wallet verbose", walletDoc Verbose unitB (NonEmpty.fromList [(seenTimeInCet, mainPortfolioView {viewNetworks = [btcView {networkViewAccounts = [legacyKeys, segwitKeys]}]})])),
+    ("wallet compact", walletDoc Compact unitB (const cet) (NonEmpty.fromList [mainPortfolioView {viewNetworks = [btcView, cashView, notSyncedOn (AnyNetwork bchTest4)]}])),
+    ("wallet verbose", walletDoc Verbose unitB (const cet) (NonEmpty.fromList [mainPortfolioView {viewNetworks = [btcView {networkViewAccounts = [legacyKeys, segwitKeys]}]}])),
     ("address compact", compactAddressDoc (AnyNetwork btc) UnitBitcoin 9 segwitAddressRow {addressViewLabel = "Wages 2027", addressViewBalance = AddressBalance 0 0 0 2 80000} (Holds (CoinTotals 80000 50000)) [plainTag kycTag]),
     ("address verbose", verboseAddressDoc ownPathsAlone (AnyNetwork btc) UnitBitcoin 9 seenTimeInCet segwitAddressRow (Holds (CoinTotals 80000 50000)) []),
     ("balance title", balanceTitle WithoutWallets UnitBitcoin mainPlace (CoinBalance 130000 100000 30000 0 0 0)),

@@ -838,9 +838,10 @@ sync cfg plainStore pool mode watch = do
   refreshed <- syncCoins store pool full lookedAt
   resending <- syncPending store plainStore pool (Set.fromList $ (.txid) <$> listed)
   pruneRawTxs full refreshed resending.nowRetired
+  ended <- liftIO getCurrentTime
   lift $ do
     updateBest net (headerHash best.header) best.height best.header.timestamp
-    updateSyncedBlock pool (SyncedBlock (headerHash best.header) best.height) best.header.timestamp seen.settledNow
+    updateSyncedBlock pool (SyncedBlock (headerHash best.header) best.height) best.header.timestamp seen.settledNow ended
   -- After the best block, which matures the coins of a coinbase
   totals <- coinTotals pool
   return

@@ -9,8 +9,9 @@ rely on. The memory `json-answers` has the decisions.
 
 - `jsonText` (`Workflow/TestUtils.hs`) gives the exit code and the text, with
   what no setup can fix replaced: the port of the fake store, the path of the
-  home (`/home/example`), `bestblock`, and the block hash that an error about
-  another chain names. `jsonTextTyping` types answers to the questions.
+  home (`/home/example`), `bestblock`, the block hash that an error about
+  another chain names, and the hash and the times of `lastsync`.
+  `jsonTextTyping` types answers to the questions.
 - Do not drop the text of `jsonText` (`fst <$>`): its lazy read of `store-url`
   then keeps the file open, and the next write to it fails, "resource busy".
 - `datedAsFixtures` fixes the times that hw writes. Call it after the last

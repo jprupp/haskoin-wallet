@@ -27,7 +27,7 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
 import qualified Data.Set as Set
 import Data.Text (Text)
-import Data.Time (UTCTime (..), fromGregorian)
+import Data.Time (UTCTime (..), fromGregorian, getCurrentTime)
 import Data.Word (Word32, Word64, Word8)
 import qualified Database.Persist as P
 import Haskoin
@@ -1359,6 +1359,20 @@ spec = do
         syncedTime mainPool `dbShouldBeE` Just 1700000000
         syncedTime secondPool `dbShouldBeE` Just 1704196800
 
+    -- The hash is that of the 80 bytes of the header of the block 800002,
+    -- computed apart from hw. The block was mined at 'seenTime'.
+    it "is given with its hash, its height and the time it was mined, beside the time the sync ended by the clock" $
+      inDatabaseE $ do
+        pool <- account
+        start <- liftIO getCurrentTime
+        _ <- syncWith paymentStore pool
+        end <- liftIO getCurrentTime
+        found <- lift $ lastSync pool
+        liftIO $ do
+          [(reached.lastSyncBlock, reached.lastSyncHeight, reached.lastSyncBlockTime) | Just reached <- [found]]
+            `shouldBe` [("bae41a8b76810d8c25e298dc9dc91f9ee1a78f7862de94cc6797b8864c614422", 800002, seenTime)]
+          [reached.lastSyncTime | Just reached <- [found]] `shouldSatisfy` all (\ended -> start <= ended && ended <= end)
+
     it "is what the incremental sync of each portfolio asks the store about" $
       inDatabaseE $ do
         (mainPool, secondPool) <- twoAccounts
@@ -2231,6 +2245,24 @@ spec = do
         summaries mainPool `dbShouldBeE` []
         balances mainPool `dbShouldBeE` (0, 0, 0)
         syncedBlock mainPool `dbShouldBeE` Nothing
+
+    -- Both pools synced once. The store of btc then fails in the middle of
+    -- the next sync, and that of bch does not. The next sync is a full one:
+    -- with nothing new, another asks for no coins, and does not fail.
+    it "leaves the last sync of a network as it was when its store fails, and gives the other network the time of the new one" $
+      inDatabaseE $ do
+        (mainPool, cashPool) <- twoNetworks
+        _ <- syncPools cfg bothUp [On btc mainPool, On bch cashPool] Incremental noQuestion
+        earlier <- lift $ lastSync mainPool
+        between <- liftIO getCurrentTime
+        second <- syncPools cfg bitcoinFailsLater [On btc mainPool, On bch cashPool] Full noQuestion
+        later <- lift $ lastSync mainPool
+        cashSync <- lift $ lastSync cashPool
+        liftIO $ do
+          (fst <$> syncedDown second) `shouldBe` [AnyNetwork btc]
+          later `shouldBe` earlier
+          (lastSyncHeight <$> earlier) `shouldBe` Just 800002
+          (lastSyncTime <$> cashSync) `shouldSatisfy` maybe False (>= between)
 
     -- Portfolios 0 and 1 of the test wallet on btc, each with its first
     -- receiving address: account1Addr is that of portfolio 1

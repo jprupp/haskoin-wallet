@@ -1,4 +1,5 @@
 {-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE OverloadedStrings #-}
 
 -- | The best block of each network the wallet synced with: what the
 -- confirmations are counted from, and what the lock time of a new
@@ -6,7 +7,8 @@
 -- last sync: the block the sync reached, which tells that pool whether the
 -- chain moved under it, and whose time says up to when the pool knows the
 -- network, and a settled block below it, which tells whether the store is
--- still on the chain of that sync at all.
+-- still on the chain of that sync at all. Beside them is the clock time at
+-- which that sync ended, which says when the wallet last asked (the type t'LastSync').
 module Haskoin.Wallet.Database.BestBlock
   ( BestBlock (..),
     getBest,
@@ -19,6 +21,8 @@ module Haskoin.Wallet.Database.BestBlock
     settledBlock,
     settledDepth,
     settledHeightBelow,
+    LastSync (..),
+    lastSync,
     poolEverSynced,
     updateSyncedBlock,
     getConfirmations,
@@ -29,9 +33,12 @@ import Conduit (MonadUnliftIO)
 import Control.Monad (forM)
 import Control.Monad.Except
 import Control.Monad.Reader (MonadTrans (lift))
+import Data.Bytewise.Json (FromJSON (..), ToJSON (..), object, withObject, (.:), (.=))
 import Data.Maybe (isJust)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
+import Data.Time (UTCTime)
+import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Data.Word (Word32)
 import qualified Database.Persist as P
 import Haskoin
@@ -39,7 +46,7 @@ import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Failure (Failure, failureSaying)
 import Haskoin.Wallet.Network (NetworkRecord)
-import Haskoin.Wallet.Util (liftMaybe)
+import Haskoin.Wallet.Util (jsonTime, liftMaybe)
 import Numeric.Natural (Natural)
 
 {- The best block in the database -}
@@ -185,6 +192,57 @@ storedOf readIn pool = do
   rowM <- lift $ P.get (syncedBlockKey pool)
   forM rowM $ liftMaybe (failureSaying "The block the last sync of the portfolio reached does not read: sync --full stores it again") . readIn
 
+-- | The last sync of a pool that worked, as portfolios shows it: when it
+-- ended, and the block it reached.
+--
+-- The two times answer two questions, and neither stands for the other.
+-- The time of the block says how far the wallet read the chain. The time
+-- of the sync says when the wallet last asked. They differ by hours on a
+-- chain that finds few blocks, and by any length of time with a server
+-- that is behind: the wallet then asked a moment ago, and knows an old
+-- chain. A program that shows the wallet after a restart needs both.
+--
+-- The hash is the text the row holds, and is not read as a hash: a view
+-- only shows it, and must not fail on one that does not read, as for
+-- 'poolEverSynced'. What goes by the block reads it with 'syncedBlock'.
+data LastSync = LastSync
+  { -- | When the sync ended, by the clock of the computer
+    lastSyncTime :: !UTCTime,
+    -- | The hash of the block it reached, in hexadecimal
+    lastSyncBlock :: !Text,
+    lastSyncHeight :: !BlockHeight,
+    -- | When that block was mined, by its header
+    lastSyncBlockTime :: !UTCTime
+  }
+  deriving (Eq, Show)
+
+instance ToJSON LastSync where
+  toJSON sync =
+    object
+      [ "time" .= jsonTime sync.lastSyncTime,
+        "block" .= sync.lastSyncBlock,
+        "height" .= sync.lastSyncHeight,
+        "blocktime" .= jsonTime sync.lastSyncBlockTime
+      ]
+
+instance FromJSON LastSync where
+  parseJSON = withObject "last sync" $ \o ->
+    LastSync <$> o .: "time" <*> o .: "block" <*> o .: "height" <*> o .: "blocktime"
+
+-- | The last sync of a pool that worked, or nothing before its first
+-- one. A sync that fails writes no row ('updateSyncedBlock'), so it leaves
+-- this one as it was.
+lastSync :: (MonadUnliftIO m) => Pool n -> DB m (Maybe LastSync)
+lastSync pool = fmap ofRow <$> P.get (syncedBlockKey pool)
+  where
+    ofRow row =
+      LastSync
+        { lastSyncTime = dBSyncedBlockSynced row,
+          lastSyncBlock = dBSyncedBlockBlock row,
+          lastSyncHeight = fromIntegral (dBSyncedBlockHeight row),
+          lastSyncBlockTime = posixSecondsToUTCTime (fromIntegral (dBSyncedBlockTime row))
+        }
+
 -- | Whether a sync of the pool ever finished. Before the first one, hw
 -- has asked no server about the addresses of the pool, and what the
 -- database says of them, no transaction and no coin, is not what the
@@ -192,17 +250,19 @@ storedOf readIn pool = do
 -- (the type t'Haskoin.Wallet.Database.Address.AddressFunds'). An offline
 -- computer stays there for good.
 --
--- It asks whether the pool has a block, and does not read it: a view
--- has no use for the block, and must not fail on one that does not read
--- ('syncedBlock').
+-- It asks whether the pool has a block, and does not read it: the views
+-- of the addresses have no use for the block, and must not fail on one
+-- that does not read ('syncedBlock').
 poolEverSynced :: (MonadUnliftIO m) => Pool n -> DB m Bool
 poolEverSynced pool = isJust <$> P.get (syncedBlockKey pool)
 
 -- | Store the block a sync of a pool reached, with the time its header
--- gives, and its settled block, in place of the ones before: the sync
--- does so once it is done
-updateSyncedBlock :: (MonadUnliftIO m) => Pool n -> SyncedBlock -> Word32 -> SyncedBlock -> DB m ()
-updateSyncedBlock pool reached time settled =
+-- gives, its settled block, and the clock time at which the sync ended,
+-- in place of the ones before: the sync does so once it is done. A sync
+-- that fails never comes here, or is undone, so the clock time is always
+-- that of a sync that worked.
+updateSyncedBlock :: (MonadUnliftIO m) => Pool n -> SyncedBlock -> Word32 -> SyncedBlock -> UTCTime -> DB m ()
+updateSyncedBlock pool reached time settled ended =
   P.repsert (syncedBlockKey pool) $
     DBSyncedBlock
       { dBSyncedBlockPortfolio = pool.poolPortfolio,
@@ -211,7 +271,8 @@ updateSyncedBlock pool reached time settled =
         dBSyncedBlockHeight = fromIntegral reached.syncedHeight,
         dBSyncedBlockTime = fromIntegral time,
         dBSyncedBlockSettledBlock = blockHashToHex settled.syncedHash,
-        dBSyncedBlockSettledHeight = fromIntegral settled.syncedHeight
+        dBSyncedBlockSettledHeight = fromIntegral settled.syncedHeight,
+        dBSyncedBlockSynced = ended
       }
 
 -- | The row of the blocks of a pool

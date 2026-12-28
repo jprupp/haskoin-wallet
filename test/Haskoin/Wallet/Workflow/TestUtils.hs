@@ -118,6 +118,9 @@ module Haskoin.Wallet.Workflow.TestUtils
     portfolioRefsOf,
     portfolioViewsOf,
     activePortfoliosOf,
+    lastSyncsIn,
+    lastSyncOf,
+    toSecond,
     networksShownOf,
     spendableOn,
     fingerprintsOf,
@@ -250,6 +253,7 @@ import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8)
 import qualified Data.Text.IO as Text.IO
 import Data.Time (Day, UTCTime, utc)
+import Data.Time.Clock.POSIX (posixSecondsToUTCTime, utcTimeToPOSIXSeconds)
 import Data.Word (Word32, Word64, Word8)
 import Database.Persist.Sql (rawExecute)
 import Haskoin
@@ -259,6 +263,7 @@ import Haskoin.Wallet.Config (Config (..), configOfFile)
 import Haskoin.Wallet.Database (inWalMode, runDBReadOnly)
 import Haskoin.Wallet.Database.Account (AccountKeys (..), NetworkView (..), PortfolioView (..))
 import Haskoin.Wallet.Database.Address (AddressFunds, AddressView (..))
+import Haskoin.Wallet.Database.BestBlock (LastSync)
 import Haskoin.Wallet.Database.Coin (CoinLock (..), JsonCoin (..), LeftCoin (..), LeftReason (..))
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Placed (..), PortfolioRef (..), WalletShown (..), placedAt)
 import Haskoin.Wallet.Database.Tag (TagUse (..))
@@ -678,6 +683,9 @@ shortCoinArg tx i = shortOf (coinArg tx i) <> ":" <> show i
 -- * the hash under "bestblock" is 64 zeros: the fake store dates its best
 --   block from the clock. So is the hash of the block that a store on
 --   another chain does not have, which the error about that store names.
+-- * the last sync of a network, under "lastsync", ended at 14 Nov 2023
+--   22:30:00 UTC, by the clock, and reached a block with a hash of 64
+--   zeros, dated 22:13:20 of that day. Its height stays the one hw gave.
 -- * the home of the test, a folder the system names, reads \/home\/example.
 --   An error about a file of hw names it.
 --
@@ -695,15 +703,25 @@ jsonTextTyping home args typed = do
 
 -- | What hw wrote in a home, with a fixed text in the place of each value
 -- that differs from run to run, as 'jsonText' says: the address of the
--- fake store, the hash of its best block, and the home
+-- fake store, the hash of its best block, the last syncs, and the home
 fixedText :: FilePath -> Text -> IO Text
 fixedText home written = do
   server <- serverOf home
-  return (foldr withoutHashAfter (inExampleHome (Text.replace server "http://127.0.0.1:1/" written)) ["\"bestblock\": \"", "does not have the block "])
+  return . withLastSyncs . fixedAfter "\"bestblock\": \"" noHash . fixedAfter "does not have the block " noHash . inExampleHome $
+    Text.replace server "http://127.0.0.1:1/" written
   where
     inExampleHome = Text.replace (Text.pack home) "/home/example"
-    withoutHashAfter before text = case Text.splitOn before text of
-      start : after -> Text.concat (start : [before <> Text.replicate 64 "0" <> Text.drop 64 rest | rest <- after])
+    noHash = Text.replicate 64 "0"
+    -- The value in the place of the text as long as it that comes after
+    -- the words given, wherever they are
+    fixedAfter before value = afterEach before (\rest -> value <> Text.drop (Text.length value) rest)
+    -- The keys of a last sync have fixed values up to the end of its
+    -- object. Its key time is also a key of other objects.
+    withLastSyncs = afterEach "\"lastsync\": {" $ \rest ->
+      let (keys, after) = Text.breakOn "}" rest
+       in fixedAfter "\"time\": \"" "2023-11-14T22:30:00Z" (fixedAfter "\"blocktime\": \"" "2023-11-14T22:13:20Z" (fixedAfter "\"block\": \"" noHash keys)) <> after
+    afterEach before change text = case Text.splitOn before text of
+      start : after -> Text.concat (start : [before <> change rest | rest <- after])
       [] -> text
 
 -- | What a run of sync --json --events left: the code hw exited with, the
@@ -1047,6 +1065,26 @@ portfolioViewsOf = \case
 -- it in its JSON: one at most
 activePortfoliosOf :: Response -> Either String [PortfolioRef]
 activePortfoliosOf response = fmap viewRef . filter viewActive <$> portfolioViewsOf response
+
+-- | The last sync of each portfolio of a home on each network it shows,
+-- as portfolios gives it with --json: the portfolio, the name of the
+-- network, and the sync, or nothing where the portfolio never synced
+lastSyncsIn :: FilePath -> IO [((PortfolioRef, String), Maybe LastSync)]
+lastSyncsIn home =
+  either fail (return . concatMap ofPortfolio) . portfolioViewsOf =<< hwJson home ["portfolios"] []
+  where
+    ofPortfolio view = [((viewRef view, (networkViewNetwork net).name), networkViewLastSync net) | net <- viewNetworks view]
+
+-- | The last sync of a portfolio of wallet0 on a network, which the test
+-- expects to have synced there
+lastSyncOf :: Int -> String -> FilePath -> IO LastSync
+lastSyncOf portfolio net home =
+  maybe (fail "The portfolio never synced there") return . (>>= id) . lookup (PortfolioRef 0 (fromIntegral portfolio), net) =<< lastSyncsIn home
+
+-- | A time cut to the second, as the JSON of hw gives one: what a test
+-- compares a time of an answer with, when it read the clock itself
+toSecond :: UTCTime -> UTCTime
+toSecond = posixSecondsToUTCTime . fromInteger . floor . utcTimeToPOSIXSeconds
 
 -- | The networks an answer shows of each portfolio, by their names, in
 -- the order it shows them: the lines of portfolios

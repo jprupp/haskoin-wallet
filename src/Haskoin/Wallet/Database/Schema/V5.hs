@@ -102,7 +102,10 @@
 -- block the last sync of a portfolio reached on a network has a table of
 -- its own, with a row once it has synced. The best block of the network
 -- cannot serve: each portfolio is synced apart, and the first one to see a
--- reorganisation of the chain moves that block past it for the others.
+-- reorganisation of the chain moves that block past it for the others. The
+-- row also has the clock time at which that sync ended, in synced: the time
+-- of the block, in time, says how far the wallet read the chain, and not
+-- when it last asked.
 --
 -- The keys are made for large wallets. An address is keyed by its account,
 -- its chain and its index, the order the command addresses lists it in, and
@@ -427,6 +430,7 @@ DBSyncedBlock
   time Int
   settledBlock Text
   settledHeight Int
+  synced UTCTime
   Primary portfolio network
   deriving Show
   deriving Eq

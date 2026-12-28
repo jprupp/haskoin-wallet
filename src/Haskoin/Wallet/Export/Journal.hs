@@ -2,7 +2,6 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE TupleSections #-}
 
 -- | The history of the wallet as a journal of double-entry accounting, in
 -- the plain text format of the ledger command line tool. exportjournal
@@ -158,7 +157,6 @@ module Haskoin.Wallet.Export.Journal
 where
 
 import Data.Char (isAlpha, isSpace)
-import Data.Containers.ListUtils (nubOrd)
 import Data.List (sortOn)
 import Data.List.NonEmpty (NonEmpty)
 import qualified Data.List.NonEmpty as NonEmpty
@@ -169,7 +167,7 @@ import qualified Data.Set as Set
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Data.Time (Day, LocalTime (..), TimeZone, UTCTime, getTimeZone, utc, utcToLocalTime)
+import Data.Time (Day, LocalTime (..), TimeZone, UTCTime, utc, utcToLocalTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Data.Time.Format (defaultTimeLocale, formatTime)
 import Data.Type.Equality ((:~:) (..))
@@ -184,7 +182,7 @@ import Haskoin.Wallet.Export.TxSelection (TxSelection (..), keepsTx)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, NetworkRecord, On (..), sameNetwork)
 import Haskoin.Wallet.ShortId (shortHashText)
 import Haskoin.Wallet.Tags (ShownTag (..), tagText)
-import Haskoin.Wallet.Util (ZoneAt, visibleText)
+import Haskoin.Wallet.Util (ZoneAt, localZonesAt, visibleText)
 
 {- The parts of a journal -}
 
@@ -777,5 +775,5 @@ journalTimes rows = [time | On _ (LiveTxs transactions) <- liveTransactions rows
 -- summer is dated in summer time.
 localJournal :: TagAccounts -> Maybe TxSelection -> [On (Placed ListedTx)] -> IO Text
 localJournal tagAccounts selected rows = do
-  zones <- Map.fromList <$> mapM (\time -> (time,) <$> getTimeZone time) (nubOrd (journalTimes rows))
-  return $ journalText tagAccounts selected (\time -> Map.findWithDefault utc time zones) rows
+  zoneAt <- localZonesAt (journalTimes rows)
+  return $ journalText tagAccounts selected zoneAt rows

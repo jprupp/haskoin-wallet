@@ -130,7 +130,7 @@ filled portfolio addr n = do
   _ <- lift $ repsertSummary pool (fakeTxHash n) (Store.BlockRef 800000 1) fixtureTime paymentSummary Nothing
   lift $ setTxLabel pool (fakeTxHash n) "rent"
   lift $ P.insert_ $ pendingRow pool (spendingTx [(fakeTxHash n, 0)] [(otherAddr 0, 900)])
-  lift $ updateSyncedBlock pool (SyncedBlock (fakeBlockHash n) 800000) 1700000000 (SyncedBlock (fakeBlockHash 0) 799900)
+  lift $ updateSyncedBlock pool (SyncedBlock (fakeBlockHash n) 800000) 1700000000 (SyncedBlock (fakeBlockHash 0) 799900) seenTime
 
 -- | The keys of the accounts of a portfolio, read while it has them
 accountIds :: Portfolio -> ExceptT Failure (DB IO) [DBAccountId]
@@ -800,7 +800,7 @@ balanceSpec =
           _ <- genExtAddress def accId ""
           _ <- refreshCoins btc accId (const seenTime) [externalAddr 0] [storeCoin (fakeTxHash 1, 0) (Just 800000) (externalAddr 0) 50000]
           -- The sync that brought the coin finished, at its block
-          lift $ updateSyncedBlock (valueOn btc (accountPool acc)) (SyncedBlock (fakeBlockHash 1) 800000) 1700000000 (SyncedBlock (fakeBlockHash 0) 799900)
+          lift $ updateSyncedBlock (valueOn btc (accountPool acc)) (SyncedBlock (fakeBlockHash 1) 800000) 1700000000 (SyncedBlock (fakeBlockHash 0) 799900) seenTime
         -- Newest first: the second address holds nothing
         addressFunds <$> commandResponse wallet (DefaultUnit UnitBitcoin) (CommandAddresses (Target (Just (AnyNetwork btc)) (Just Bip44)) False noTagFilter (OnScreen Nothing) (Paging Nothing Nothing Nothing))
           `shouldReturn` Right [("1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", Holds (CoinTotals 0 0)), ("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", Holds (CoinTotals 50000 50000))]
@@ -910,7 +910,7 @@ viewSpec =
       inDatabaseE $ do
         portfolio <- testPortfolio
         earlier <- viewNow
-        lift $ updateSyncedBlock (portfolioPool portfolio btc) (SyncedBlock (fakeBlockHash 1) 800000) 1700000000 (SyncedBlock (fakeBlockHash 0) 799900)
+        lift $ updateSyncedBlock (portfolioPool portfolio btc) (SyncedBlock (fakeBlockHash 1) 800000) 1700000000 (SyncedBlock (fakeBlockHash 0) 799900) seenTime
         later <- viewNow
         liftIO $
           (networkViewSynced <$> figuresOn (AnyNetwork btc) earlier, networkViewSynced <$> figuresOn (AnyNetwork btc) later, networkViewSynced <$> figuresOn (AnyNetwork bch) later)
@@ -1003,7 +1003,7 @@ fixtureView =
       viewNetworks =
         [ NetworkView
             { networkViewNetwork = AnyNetwork btc,
-              networkViewSynced = True,
+              networkViewLastSync = Just januarySync,
               networkViewConfirmed = 5000,
               networkViewUnconfirmed = 300,
               networkViewTotal = 5300,
@@ -1034,6 +1034,7 @@ viewJson =
     {
       "network": "btc",
       "synced": true,
+      "lastsync": {"time": "2024-01-02T12:30:00Z", "block": "0000000000000000000000000000000000000000000000000000000000000002", "height": 800002, "blocktime": "2024-01-02T12:00:00Z"},
       "balance": {"confirmed": 5000, "unconfirmed": 300, "total": 5300, "spendable": 4800, "coins": 2},
       "addresses": 3,
       "accounts": [
@@ -1057,6 +1058,10 @@ viewJson =
   "usedonhidden": false
 }|]
 
+-- | The last sync of the network in 'viewJson'
+januarySyncJson :: Text
+januarySyncJson = [r|{"time": "2024-01-02T12:30:00Z", "block": "0000000000000000000000000000000000000000000000000000000000000002", "height": 800002, "blocktime": "2024-01-02T12:00:00Z"}|]
+
 jsonSpec :: Spec
 jsonSpec =
   describe "A portfolio in JSON" $ do
@@ -1064,9 +1069,11 @@ jsonSpec =
       eitherDecode (cs viewJson) `shouldBe` Right (toJSON fixtureView)
       eitherDecode (cs viewJson) `shouldBe` Right fixtureView
 
-    it "says that the portfolio never synced on a network with synced false" $
-      eitherDecode (cs (Text.replace "\"synced\": true" "\"synced\": false" (cs viewJson)))
-        `shouldBe` Right (toJSON fixtureView {viewNetworks = [figures {networkViewSynced = False} | figures <- viewNetworks fixtureView]})
+    -- The key lastsync is there in both states, so that a reader tells a
+    -- network that never synced from an hw that does not know the key
+    it "says that the portfolio never synced on a network with synced false and a last sync that is null" $
+      eitherDecode (cs (Text.replace "\"synced\": true" "\"synced\": false" (Text.replace januarySyncJson "null" (cs viewJson))))
+        `shouldBe` Right (toJSON fixtureView {viewNetworks = [figures {networkViewLastSync = Nothing} | figures <- viewNetworks fixtureView]})
 
     it "says that the portfolio is the active one with active true" $
       eitherDecode (cs (Text.replace "\"active\": false" "\"active\": true" (cs viewJson))) `shouldBe` Right (toJSON fixtureView {viewActive = True})

@@ -34,11 +34,11 @@ import Data.List (intersperse, sort)
 import Data.List.NonEmpty (NonEmpty)
 import qualified Data.List.NonEmpty as NonEmpty
 import Data.List.Split (chunksOf)
-import Data.Maybe (listToMaybe)
+import Data.Maybe (listToMaybe, mapMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Data.Time (ZonedTime, utcToLocalZonedTime)
+import Data.Time (UTCTime, ZonedTime, utcToZonedTime)
 import Haskoin
 import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.Command (WordsLayout (..))
@@ -50,9 +50,11 @@ import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Database.Account
+import Haskoin.Wallet.Database.BestBlock (LastSync (..))
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Keys (kindName)
 import Haskoin.Wallet.Network (AnyNetwork)
+import Haskoin.Wallet.Util (ZoneAt, localZonesAt)
 import Numeric.Natural (Natural)
 import Prettyprinter (Doc, hsep, indent, pageWidth, pretty, vcat, (<+>))
 
@@ -172,26 +174,26 @@ describedBy description = [labelWord description | not (Text.null description)]
 {- Portfolios -}
 
 -- | The portfolios of a listing, in the view asked for: a document for
--- each wallet, with its portfolios under its line ('walletDoc'), the time
--- each was created in the time zone of the computer.
+-- each wallet, with its portfolios under its line ('walletDoc'), their
+-- times in the time zone of the computer.
 --
 -- The portfolios of a wallet must follow each other, as the listing gives
 -- them, and come in one chunk, as a listing read whole does: a wallet cut
 -- in two would show its line twice.
 listedWalletDocs :: View -> UnitChoice -> [PortfolioView] -> IO [Doc Style]
-listedWalletDocs view choice portfolios =
-  map (walletDoc view choice) . NonEmpty.groupBy ((==) `on` (refWallet . viewRef . snd)) <$> mapM createdLocally portfolios
+listedWalletDocs view choice portfolios = do
+  zoneAt <- localZonesAt (concatMap timesOf portfolios)
+  return $ walletDoc view choice zoneAt <$> NonEmpty.groupBy ((==) `on` (refWallet . viewRef)) portfolios
   where
-    createdLocally portfolio = do
-      created <- utcToLocalZonedTime (viewCreated portfolio)
-      return (created, portfolio)
+    timesOf portfolio = viewCreated portfolio : concatMap syncTimes (mapMaybe networkViewLastSync (viewNetworks portfolio))
+    syncTimes synced = [synced.lastSyncTime, synced.lastSyncBlockTime]
 
 -- | One portfolio as the listing of the portfolios shows it, under the
 -- line of its wallet: what switch and label answer with
 listedPortfolioDoc :: UnitChoice -> PortfolioView -> IO (Doc Style)
 listedPortfolioDoc choice portfolio = vcat <$> listedWalletDocs Compact choice [portfolio]
 
--- | A wallet with its portfolios, each with the time it was created: the
+-- | A wallet with its portfolios, their times in the zones given: the
 -- line of the wallet, with its fingerprint and its description when it
 -- has one ('walletLine'), then its portfolios under it, indented, in the
 -- view asked for, a blank line between two of them.
@@ -201,18 +203,18 @@ listedPortfolioDoc choice portfolio = vcat <$> listedWalletDocs Compact choice [
 -- fingerprint in the verbose view alone, among the descriptors. A
 -- fingerprint and a description are of the wallet, so they are said once,
 -- on its line, in every view.
-walletDoc :: View -> UnitChoice -> NonEmpty (ZonedTime, PortfolioView) -> Doc Style
-walletDoc view choice portfolios =
+walletDoc :: View -> UnitChoice -> ZoneAt -> NonEmpty PortfolioView -> Doc Style
+walletDoc view choice zoneAt portfolios =
   vcat $
     walletLine (refWallet (viewRef first)) (viewFingerprint first) (describedBy (viewWalletDescription first))
-      : intersperse mempty [indent 2 (portfolioDoc created portfolio) | (created, portfolio) <- NonEmpty.toList portfolios]
+      : intersperse mempty (indent 2 . portfolioDoc <$> NonEmpty.toList portfolios)
   where
     -- Any of them names the wallet
-    first = snd (NonEmpty.head portfolios)
+    first = NonEmpty.head portfolios
     portfolioDoc = case view of
-      Verbose -> verbosePortfolioDoc choice
+      Verbose -> verbosePortfolioDoc choice zoneAt
       -- The table is laid out by sectionsPrinter ('portfolioRowDocs')
-      _ -> compactPortfolioDoc choice
+      _ -> compactPortfolioDoc choice zoneAt
 
 -- | The first line of a portfolio, given whether it is the active one,
 -- its index and its description: the mark of the active one, its name,
@@ -273,11 +275,11 @@ networkFigures choice net
 -- no addresses yet, or it has some on hidden networks alone
 -- ('viewUsedOnHidden'): it then has nothing on the shown networks, which
 -- is true and names no hidden network.
-compactPortfolioDoc :: UnitChoice -> ZonedTime -> PortfolioView -> Doc Style
-compactPortfolioDoc choice created portfolio =
+compactPortfolioDoc :: UnitChoice -> ZoneAt -> PortfolioView -> Doc Style
+compactPortfolioDoc choice zoneAt portfolio =
   vcat $
     viewLine portfolio
-      : (indent 4 <$> (flow ["created", text (dayText created)] : networks))
+      : (indent 4 <$> (flow ["created", text (dayText (onClock zoneAt (viewCreated portfolio)))] : networks))
   where
     active = activeNetworks portfolio
     pad = maximum (0 : (length . (.name) . networkViewNetwork <$> active))
@@ -290,13 +292,20 @@ compactPortfolioDoc choice created portfolio =
       | otherwise = [text (block (fromIntegral pad) (networkViewNetwork net).name) <> "  " <> networkFigures choice net | net <- active]
 
 -- | A portfolio with every detail: its first line, the time it was
--- created, then every network it has an account on, with each of its
--- balances, and under each network its accounts, each with its path and
--- the keys another wallet takes it by. The output descriptor comes whole,
--- with its origin, the fingerprint of the line of the wallet and the path
--- of the account. Each account adds its key in the form of SLIP-132, a
+-- created, then every network it has an account on, with its last sync and
+-- each of its balances, and under each network its accounts, each with its
+-- path and the keys another wallet takes it by. The output descriptor comes
+-- whole, with its origin, the fingerprint of the line of the wallet and the
+-- path of the account. Each account adds its key in the form of SLIP-132, a
 -- zpub or a vpub for a bip84 account, for the wallets that take only that
 -- form.
+--
+-- The last sync comes first on a network, since hw knows the balances and
+-- the coins below it from that sync. It has two rows, one for each of its
+-- times (the type t'LastSync'): when the wallet last asked, and the block
+-- it reached, with the date of that block, which says how far the wallet
+-- knows the chain. The short view has neither: its line of a network is
+-- for what the portfolio holds.
 --
 -- A descriptor row takes 148 columns or more, and a zpub row 126. On a
 -- screen narrower than that, the descriptor goes below the name of its
@@ -304,14 +313,15 @@ compactPortfolioDoc choice created portfolio =
 -- most screens: the terminal wraps it, and the pager does not cut it
 -- ('Haskoin.Wallet.Cli.Command.wrapsLines'), so that the user can copy
 -- it whole.
-verbosePortfolioDoc :: UnitChoice -> ZonedTime -> PortfolioView -> Doc Style
-verbosePortfolioDoc choice created portfolio =
+verbosePortfolioDoc :: UnitChoice -> ZoneAt -> PortfolioView -> Doc Style
+verbosePortfolioDoc choice zoneAt portfolio =
   vcat $
     viewLine portfolio
       : ( indent 4
-            <$> ((field 11 "Created" <> text (secondText created)) : concatMap networkBlock (viewNetworks portfolio))
+            <$> ((field 11 "Created" <> text (timeText (viewCreated portfolio))) : concatMap networkBlock (viewNetworks portfolio))
         )
   where
+    timeText = secondText . onClock zoneAt
     networkBlock net =
       styled Field (networkViewNetwork net).name
         : ( indent 2
@@ -320,11 +330,13 @@ verbosePortfolioDoc choice created portfolio =
                       <> concatMap accountBlock (networkViewAccounts net)
                   )
           )
-    -- One row stands for the amounts and the coins of a network that
-    -- never synced, as in the verbose view of an address
+    -- One row stands for the last sync, the amounts and the coins of a
+    -- network that never synced, as in the verbose view of an address
     holdings net
-      | networkViewSynced net =
-          [ field 11 "Total" <> amountPrinter unit (networkViewTotal net),
+      | Just synced <- networkViewLastSync net =
+          [ field 11 "Last sync" <> text (timeText synced.lastSyncTime),
+            field 11 "Block" <> flow (wordsOf (show synced.lastSyncHeight <> ", dated " <> timeText synced.lastSyncBlockTime)),
+            field 11 "Total" <> amountPrinter unit (networkViewTotal net),
             field 11 "Spendable" <> amountPrinter unit (networkViewSpendable net),
             field 11 "Unspendable" <> waitingAmount unit (networkViewUnspendable net),
             field 11 "Confirmed" <> amountPrinter unit (networkViewConfirmed net),
@@ -341,6 +353,10 @@ verbosePortfolioDoc choice created portfolio =
                       <> [field 10 "SLIP-132" <> text (cs key) | Just key <- [keysSlip132 keys]]
                   )
           )
+
+-- | A time as the clock of the zones given reads it
+onClock :: ZoneAt -> UTCTime -> ZonedTime
+onClock zoneAt time = utcToZonedTime (zoneAt time) time
 
 {- The table of portfolios -}
 

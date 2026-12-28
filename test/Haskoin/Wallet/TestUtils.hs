@@ -60,7 +60,7 @@ import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database (DB, DBAccount (..), DBAccountId, DBPendingTx (..), DBVersion (..), DBWallet (..), DBWalletId, Pool (..), hashBytes, migrateAll, poolNetworkName, runDBWith)
 import Haskoin.Wallet.Database.Account (AccountKeys (..), NetworkView (..), PortfolioView (..), createPortfolio, nextPortfolioIndex, poolAccountOf, seedWallet)
 import Haskoin.Wallet.Database.Address (AddressBalance (..), AddressView (..))
-import Haskoin.Wallet.Database.BestBlock (SyncedBlock (..), updateBest, updateSyncedBlock)
+import Haskoin.Wallet.Database.BestBlock (LastSync (..), SyncedBlock (..), updateBest, updateSyncedBlock)
 import Haskoin.Wallet.Database.Coin (JsonCoin (..), LeftCoin)
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Placed (..), Portfolio (..), PortfolioRef (..), PortfolioShown (..), WalletShown (..), getWallets, insertWallet, placedAt, portfolioAt, portfolioPool, walletIndex)
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), HeldElsewhere (..), MyInputs (..), MyOutputs (..), PendingStatus (..), TxInfo (..), TxStatus (..), TxSummary (..), TxTags (..), TxType (..), noTxTags, pendingSigned, summaryFeeRate)
@@ -572,12 +572,13 @@ testPool = (`portfolioPool` btc) <$> testPortfolio
 -- | Store what a sync of a pool leaves when it ends at the block given,
 -- which has a time: the block as the best one of the network, with that
 -- time, and as the block the pool reached, with that time too, which is
--- its settled block. A sync of another pool of the network that ends at a
--- later block leaves this pool behind it, with its own time.
+-- its settled block. The sync ended at that time by the clock as well. A
+-- sync of another pool of the network that ends at a later block leaves
+-- this pool behind it, with its own time.
 poolSyncedTo :: SyncedTo -> Pool n -> ExceptT Failure (DB IO) ()
 poolSyncedTo to pool = lift $ do
   updateBest pool.poolNetwork (syncedToHash to) (syncedToHeight to) time
-  updateSyncedBlock pool reached time reached
+  updateSyncedBlock pool reached time reached (syncedToTime to)
   where
     reached = SyncedBlock (syncedToHash to) (syncedToHeight to)
     time = floor (utcTimeToPOSIXSeconds (syncedToTime to))
@@ -663,7 +664,7 @@ preparedAtMainPlace info left = On btc (Prepared mainPortfolioRef info left)
 -- created at 'seenTime'. On Bitcoin it holds 0.05 btc confirmed and
 -- 0.001 btc unconfirmed in 3 coins, 0.051 btc in all, can spend 0.049 btc
 -- now, and has 17 addresses, 12 + 3 of the BIP44 account and 2 of the
--- BIP84 one. A
+-- BIP84 one. Its last sync there is 'januarySync'. A
 -- portfolio has every network: the view leaves the others out, as the
 -- printers show only the networks a view gives them.
 mainPortfolioView :: PortfolioView
@@ -678,7 +679,7 @@ mainPortfolioView =
       viewNetworks =
         [ NetworkView
             { networkViewNetwork = AnyNetwork btc,
-              networkViewSynced = True,
+              networkViewLastSync = Just januarySync,
               networkViewConfirmed = 5000000,
               networkViewUnconfirmed = 100000,
               networkViewTotal = 5100000,
@@ -690,6 +691,11 @@ mainPortfolioView =
         ],
       viewUsedOnHidden = False
     }
+
+-- | A last sync that ended on 2 Jan 2024 at 12:30:00 UTC, and reached the
+-- block 800002, mined half an hour before, at 12:00:00
+januarySync :: LastSync
+januarySync = LastSync (UTCTime (fromGregorian 2024 1 2) (12 * 3600 + 30 * 60)) "0000000000000000000000000000000000000000000000000000000000000002" 800002 (noonOf 2024 1 2)
 
 -- | The keys of the two accounts of portfolio 0 on btc, as portfolios
 -- --verbose gives them. The checksums of the descriptors were computed

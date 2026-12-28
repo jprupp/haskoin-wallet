@@ -1766,12 +1766,13 @@ wallet0  fingerprint bc560f95
 signs offline never syncs, so its portfolios stay `not synced`. A network
 without a server stays `not synced` too. The other views say
 the same thing in their own way. `--verbose` shows one row,
-`Balance: not synced`, in place of the amounts and the coins. `--tabular`
-writes `not synced` under the total, and leaves the other amounts and the
-coins empty. `--csv` leaves them all empty. With `--json`, each network has
-the key `synced`, which is then `false`: its balances are all zero, and say
-nothing of what the portfolio holds. [`switch`](#hw-switch) and
-[`label`](addresses.md#hw-label) show a portfolio the same way.
+`Balance: not synced`, in place of the last sync, the amounts and the coins.
+`--tabular` writes `not synced` under the total, and leaves the other amounts
+and the coins empty. `--csv` leaves them all empty. With `--json`, each network
+has the key `synced`, which is then `false`: its balances are all zero, and say
+nothing of what the portfolio holds. Its key `lastsync` is then `null`.
+[`switch`](#hw-switch) and [`label`](addresses.md#hw-label) show a portfolio
+the same way.
 
 On `btc`, each figure adds up the `bip44` account and the `bip84` account,
 since a payment spends both. A network that the portfolio never used has no
@@ -1788,9 +1789,9 @@ addresses or coins on a hidden network. It names no network.
 `--verbose` keeps the line of each wallet, and shows every detail of each
 portfolio under it. It gives the time the portfolio was created. It lists
 every [shown network](#shown-and-hidden-networks) of the portfolio, each with
-its total, its spendable and unspendable amounts, its confirmed and
-unconfirmed balances, its coins and its addresses. The confirmed
-and the unconfirmed balances are those that the server gave at the last sync.
+its last sync, its total, its spendable and unspendable amounts, its confirmed
+and unconfirmed balances, its coins and its addresses. The confirmed and the
+unconfirmed balances are those that the server gave at the last sync.
 They also add up to the total: they split it by what a block has confirmed,
 and not by what the portfolio can spend. Under each network come its accounts,
 each with its type, its derivation path, its output descriptor and its key in
@@ -1828,7 +1829,7 @@ and no descriptor. With them, anyone who gets the file could see every address
 and every payment of the portfolio. `--json` says whether each portfolio is the
 active one, as `"active": true` or `false`. It gives the amounts of each
 network under `"balance"`, in satoshis: `total`, `spendable`, `confirmed` and
-`unconfirmed`.
+`unconfirmed`. It gives the last sync of each network under `"lastsync"`.
 
 ```console
 hw portfolios
@@ -1837,6 +1838,36 @@ hw portfolios --tabular
 hw portfolios --csv portfolios.csv
 hw portfolios --unit sat
 ```
+
+**The last sync.** What `hw` shows of a network is what the last sync found
+there. `--verbose` says how old that is, in two rows under each network that
+has synced:
+
+- `Last sync` is the time when the last sync of the portfolio on that network
+  ended, by the clock of the computer.
+- `Block` is the height of the block that this sync reached, and the date of
+  that block.
+
+The two times answer two questions. The first says when `hw` last asked the
+server. The second says how far `hw` knows the chain. They differ when the
+network found no block for a while, or when the server was behind the chain:
+`hw` then asked a moment ago, and what it knows is older.
+
+A `sync` that fails on a network changes neither row there, so they still
+describe what `hw` shows. Each portfolio has its own last sync on each network.
+Two portfolios can differ on one network, since the sync after a payment reads
+the portfolios of that payment only.
+
+`--json` gives both as the key `lastsync` of each network:
+
+| Key | What it holds |
+|---|---|
+| `time` | When the last sync ended, by the clock of the computer, in UTC |
+| `block` | The hash of the block that it reached |
+| `height` | The height of that block |
+| `blocktime` | The date of that block, in UTC |
+
+`lastsync` is `null` for a network where the portfolio never synced.
 
 **The descriptor.** A `bip44` account gives
 `pkh([bc560f95/44h/0h/0h]xpub.../<0;1>/*)#vq597j87`. The descriptor carries the

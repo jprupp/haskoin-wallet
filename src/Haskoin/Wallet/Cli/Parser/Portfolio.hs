@@ -578,12 +578,14 @@ holds there. The line of the network then reads not synced in place of the
 amounts and the coins, which does not say that the portfolio holds nothing.
 --verbose shows one row, Balance: not synced. --tabular writes not synced
 under the total, --csv leaves the amounts and the coins empty, and --json
-gives the network "synced": false. A computer that signs offline never
-syncs: read what a portfolio holds on the online computer.
+gives the network "synced": false and "lastsync": null. A computer that signs
+offline never syncs: read what a portfolio holds on the online computer.
 
 --verbose shows every detail of each portfolio. It gives the time the
 portfolio was created, and it lists every network that hw shows. Each network
-has the total, the spendable amount and the unspendable amount, then the
+has the time the last sync of the portfolio there ended, and the block it
+reached with the date of that block. A sync that fails changes neither. Then
+come the total, the spendable amount and the unspendable amount, then the
 confirmed and unconfirmed balances that the server gave at the last sync.
 These two also add up to the total: they split it by what a block has
 confirmed, and not by what the portfolio can spend. Under each network come
@@ -638,7 +640,7 @@ every payment of the portfolio.
       args =
         CommandPortfolios
           <$> listingOutputOption
-            "Show every detail of each portfolio: the time it was created, every network with each of its balances, and the path, output descriptor and SLIP-132 key of every account."
+            "Show every detail of each portfolio: the time it was created, every network with its last sync and each of its balances, and the path, output descriptor and SLIP-132 key of every account."
             "Show each network of each portfolio on one row of a table: the wallet, its fingerprint, the portfolio, the network, the total it holds, what it can spend, what it cannot spend, its coins and its addresses."
             "portfolios"
     }

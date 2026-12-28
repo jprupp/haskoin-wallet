@@ -20,12 +20,11 @@ import Control.Monad (forM, when)
 import Control.Monad.Except (ExceptT (..), liftEither, runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
-import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Data.Time (Day, LocalTime (..), TimeZone, UTCTime, ZonedTime (..), addDays, fromGregorian, getTimeZone, getZonedTime, localTimeToUTC, midnight, toGregorian, utc)
+import Data.Time (Day, LocalTime (..), TimeZone, ZonedTime (..), addDays, fromGregorian, getTimeZone, getZonedTime, localTimeToUTC, midnight, toGregorian, utc)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
@@ -132,7 +131,7 @@ cmdReport cfg opts =
         txid <- walletTxHashOf named
         histories <- paymentHistories cfg portfolios named txid
         best <- forM (networksOf histories) $ \net -> (net,) <$> getBest net
-        zoneAt <- zonesAt (paymentTimes best histories)
+        zoneAt <- liftIO $ localZonesAt (paymentTimes best histories)
         counted <- orFail $ paymentConfirmation scope zoneAt txid opts.addresses best histories
         priced <- orFail $ maybe Right paymentValued valuation counted
         hashes <- blockHashesAt cfg (paymentBlocksUnnamed priced)
@@ -308,7 +307,7 @@ statementAt cfg portfolios worked = do
   histories <- forM portfolios $ \portfolio -> do
     pools <- listedPools cfg portfolio Nothing
     historyOf portfolio <$> forM pools (\(On _ pool) -> poolHistory portfolio pool =<< wholeHistory pool)
-  zoneAt <- zonesAt (statementTimes histories)
+  zoneAt <- liftIO $ localZonesAt (statementTimes histories)
   liftEither (worked zoneAt histories)
 
 -- | A portfolio as a report reads it, with what is given for each
@@ -338,14 +337,6 @@ poolSync portfolio pool = do
       accounts <- lift $ poolAccounts pool
       state <- sectionSync portfolio pool.poolNetwork accounts
       return (if state.sectionShownNotSynced then PoolNeverSynced else PoolWithoutAddress)
-
--- | The zone of the clock of this computer at each of the times given,
--- which are those a report reads a day or a time of day from. The
--- computer is asked once for each.
-zonesAt :: [UTCTime] -> ExceptT Failure (DB IO) ZoneAt
-zonesAt times = do
-  zones <- liftIO $ Map.fromList <$> mapM (\time -> (time,) <$> getTimeZone time) times
-  return (\time -> Map.findWithDefault utc time zones)
 
 -- | The portfolios as a payment confirmation reads them: each with the
 -- one transaction named, as the portfolio sees it, on the networks hw

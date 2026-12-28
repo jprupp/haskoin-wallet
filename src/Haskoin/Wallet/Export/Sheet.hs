@@ -156,20 +156,18 @@ module Haskoin.Wallet.Export.Sheet
 where
 
 import Control.Monad (mfilter, (<=<))
-import Data.Containers.ListUtils (nubOrd)
 import Data.List (sortOn)
-import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isNothing, listToMaybe)
 import Data.Ord (Down (..))
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Data.Time (LocalTime, UTCTime, getTimeZone, utc, utcToLocalTime)
+import Data.Time (LocalTime, UTCTime, utc, utcToLocalTime)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Cli.Response (Group (..), GroupOf (..), Response (..))
 import Haskoin.Wallet.Contacts (Contact (..), inFours)
-import Haskoin.Wallet.Database.Account (AccountKeys (..), CoinTotals (..), NetworkView (..), PortfolioView (..))
+import Haskoin.Wallet.Database.Account (AccountKeys (..), CoinTotals (..), NetworkView (..), PortfolioView (..), networkViewSynced)
 import Haskoin.Wallet.Database.Address (AddressBalance (..), AddressFunds (..), AddressView (..), CoinBalance (..), addressViewPoolPath, coinBalanceNotSpendableYet, isIntPath)
 import Haskoin.Wallet.Database.Coin (JsonCoin (..), LockWords (..), coinStateText, coinText)
 import Haskoin.Wallet.Database.Portfolio (Place (..), Placed (..), PortfolioRef (..), placedAt, portfolioName, walletName)
@@ -180,7 +178,7 @@ import Haskoin.Wallet.ShortId (shortCoinText, shortHashText)
 import Haskoin.Wallet.Tags (ShownTag, shownTagsText)
 import Haskoin.Wallet.Tx.Addresses (HeldAddress (..), TxAddress (..), eachOutput, paidTo, spentFrom)
 import Haskoin.Wallet.Tx.Size (PaidRate)
-import Haskoin.Wallet.Util (ZoneAt, offsetText)
+import Haskoin.Wallet.Util (ZoneAt, localZonesAt, offsetText)
 import Numeric.Natural (Natural)
 
 -- | A cell of a sheet, with the kind of what it holds. A spreadsheet
@@ -315,8 +313,8 @@ withLocalZones :: (ZoneAt -> Response -> Maybe Sheet) -> Response -> IO (Maybe S
 withLocalZones sheetWith answer = case sheetWith (const utc) answer of
   Nothing -> return Nothing
   Just inUtc -> do
-    zones <- Map.fromList <$> mapM (\time -> (time,) <$> getTimeZone time) (nubOrd (sheetTimes inUtc))
-    return $ sheetWith (\time -> Map.findWithDefault utc time zones) answer
+    zoneAt <- localZonesAt (sheetTimes inUtc)
+    return $ sheetWith zoneAt answer
 
 -- | The sheet of the answer of a listing, its local times on the clock of
 -- this computer ('listingSheet')
@@ -454,8 +452,10 @@ portfolioRows portfolio = (portfolio,) <$> viewNetworks portfolio
 -- The column Active says yes or no. A filter of the spreadsheet picks
 -- those words. It could not pick the * of the screen and an empty cell.
 --
--- The sheet gives what the verbose view gives, but the keys of the
--- accounts and the fingerprint of the mnemonic. A key in a spreadsheet
+-- The sheet gives what the verbose view gives, but the last sync of each
+-- network, the keys of the accounts and the fingerprint of the mnemonic.
+-- The last sync says how fresh the wallet was, and not what a portfolio
+-- holds, which is what a sheet is made for. A key in a spreadsheet
 -- would let anyone it reaches see every address and every payment of the
 -- account. A fingerprint has 8 hexadecimal digits, and about one in 40
 -- has no letter. A spreadsheet would read such a one as a number, and

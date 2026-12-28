@@ -299,6 +299,14 @@ So `"groups": []` does not say that a network is synced: `portfolios` does.
 Once a network has synced, `synced` stays `true` when a later sync fails. The
 listings then give what the last sync that worked has seen.
 
+**How old an answer is.** Each network of `portfolios` has the key `lastsync`,
+which says when the last sync that worked ended, and which block it reached.
+Read it when your program starts, to say how old the amounts are before the
+first `sync`. It is `null` when `synced` is `false`. `time` says when `hw` last
+asked the server, and `blocktime` how far it knows the chain: do not show one
+for the other. A sync that fails moves neither. The section of
+[`portfolios`](wallets-and-portfolios.md#hw-portfolios) has the keys.
+
 **The balance beside a transaction is that of the whole history.** `balance`
 in a row of `txs` is what the portfolio held on that network after the
 transaction. A filter (`--tag`, `--address-tag`, `--untagged`) and a page

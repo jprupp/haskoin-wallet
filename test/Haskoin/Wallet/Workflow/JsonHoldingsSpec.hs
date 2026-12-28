@@ -819,6 +819,12 @@ portfoliosText =
             "total": 99000,
             "unconfirmed": 20000
           },
+          "lastsync": {
+            "block": "0000000000000000000000000000000000000000000000000000000000000000",
+            "blocktime": "2023-11-14T22:13:20Z",
+            "height": 800002,
+            "time": "2023-11-14T22:30:00Z"
+          },
           "network": "btc",
           "synced": true
         },
@@ -839,6 +845,12 @@ portfoliosText =
             "spendable": 0,
             "total": 0,
             "unconfirmed": 0
+          },
+          "lastsync": {
+            "block": "0000000000000000000000000000000000000000000000000000000000000000",
+            "blocktime": "2023-11-14T22:13:20Z",
+            "height": 800002,
+            "time": "2023-11-14T22:30:00Z"
           },
           "network": "bch",
           "synced": true

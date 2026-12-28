@@ -11,6 +11,7 @@
 module Haskoin.Wallet.Database.BestBlockSpec (spec) where
 
 import Control.Monad.Trans (lift)
+import Data.Time (UTCTime (..), fromGregorian)
 import qualified Database.Persist as P
 import Database.Persist.Sql (PersistValue (..))
 import Haskoin
@@ -26,6 +27,7 @@ spec :: Spec
 spec = do
   storedSpec
   syncedSpec
+  lastSyncSpec
   settledSpec
   confirmationsSpec
 
@@ -130,22 +132,22 @@ syncedSpec =
     it "is read back as it was stored" $
       inDatabaseE $ do
         pool <- testPool
-        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin
+        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin seenTime
         syncedBlock pool `dbShouldBeE` Just (SyncedBlock bitcoinBlock 814037)
 
     it "is replaced by the next one, a single row for the pool" $
       inDatabaseE $ do
         pool <- testPool
-        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin
-        lift $ updateSyncedBlock pool (SyncedBlock nextBitcoinBlock 814038) 1698523063 (SyncedBlock (fakeBlockHash 3) 813938)
+        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin seenTime
+        lift $ updateSyncedBlock pool (SyncedBlock nextBitcoinBlock 814038) 1698523063 (SyncedBlock (fakeBlockHash 3) 813938) seenTime
         syncedBlock pool `dbShouldBeE` Just (SyncedBlock nextBitcoinBlock 814038)
         lift (P.count ([] :: [P.Filter DBSyncedBlock])) `dbShouldBeE` 1
 
     it "is kept apart for each network of a portfolio" $
       inDatabaseE $ do
         portfolio <- testPortfolio
-        lift $ updateSyncedBlock (portfolioPool portfolio btc) reachedBitcoin 1698522463 settledBitcoin
-        lift $ updateSyncedBlock (portfolioPool portfolio btcTestnet3) (SyncedBlock testnetBlock 2535443) 1698522000 (SyncedBlock (fakeBlockHash 4) 2535343)
+        lift $ updateSyncedBlock (portfolioPool portfolio btc) reachedBitcoin 1698522463 settledBitcoin seenTime
+        lift $ updateSyncedBlock (portfolioPool portfolio btcTestnet3) (SyncedBlock testnetBlock 2535443) 1698522000 (SyncedBlock (fakeBlockHash 4) 2535343) seenTime
         syncedBlock (portfolioPool portfolio btc) `dbShouldBeE` Just (SyncedBlock bitcoinBlock 814037)
         syncedBlock (portfolioPool portfolio btcTestnet3) `dbShouldBeE` Just (SyncedBlock testnetBlock 2535443)
         syncedBlock (portfolioPool portfolio bch) `dbShouldBeE` Nothing
@@ -156,7 +158,7 @@ syncedSpec =
       inDatabaseE $ do
         first <- testPortfolio
         second <- nextPortfolioOf testMnemonic
-        lift $ updateSyncedBlock (portfolioPool first btc) reachedBitcoin 1698522463 settledBitcoin
+        lift $ updateSyncedBlock (portfolioPool first btc) reachedBitcoin 1698522463 settledBitcoin seenTime
         syncedBlock (portfolioPool first btc) `dbShouldBeE` Just (SyncedBlock bitcoinBlock 814037)
         syncedBlock (portfolioPool second btc) `dbShouldBeE` Nothing
 
@@ -164,7 +166,7 @@ syncedSpec =
       inDatabaseE $ do
         pool <- testPool
         lift (poolEverSynced pool) `dbShouldBeE` False
-        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin
+        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin seenTime
         lift (poolEverSynced pool) `dbShouldBeE` True
 
     -- Portfolio 1 of the wallet, and the same portfolio on Bitcoin Cash,
@@ -173,7 +175,7 @@ syncedSpec =
       inDatabaseE $ do
         first <- testPortfolio
         second <- nextPortfolioOf testMnemonic
-        lift $ updateSyncedBlock (portfolioPool first btc) reachedBitcoin 1698522463 settledBitcoin
+        lift $ updateSyncedBlock (portfolioPool first btc) reachedBitcoin 1698522463 settledBitcoin seenTime
         lift (poolEverSynced (portfolioPool second btc)) `dbShouldBeE` False
         lift (poolEverSynced (portfolioPool first bch)) `dbShouldBeE` False
 
@@ -181,7 +183,7 @@ syncedSpec =
     it "does not move with the best block of its network" $
       inDatabaseE $ do
         pool <- testPool
-        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin
+        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin seenTime
         lift $ updateBest btc nextBitcoinBlock 814038 1698523063
         syncedBlock pool `dbShouldBeE` Just (SyncedBlock bitcoinBlock 814037)
 
@@ -190,7 +192,7 @@ syncedSpec =
       inDatabaseE $ do
         pool <- testPool
         syncedTime pool `dbShouldBeE` Nothing
-        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin
+        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin seenTime
         syncedTime pool `dbShouldBeE` Just 1698522463
 
     -- A statement names the block and dates it: it reads both at once
@@ -198,7 +200,7 @@ syncedSpec =
       inDatabaseE $ do
         pool <- testPool
         syncedBlockAt pool `dbShouldBeE` Nothing
-        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin
+        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin seenTime
         syncedBlockAt pool `dbShouldBeE` Just (SyncedBlock bitcoinBlock 814037, 1698522463)
 
     -- Portfolio 1 synced ten minutes after portfolio 0, at the next
@@ -207,8 +209,8 @@ syncedSpec =
       inDatabaseE $ do
         first <- testPortfolio
         second <- nextPortfolioOf testMnemonic
-        lift $ updateSyncedBlock (portfolioPool first btc) reachedBitcoin 1698522463 settledBitcoin
-        lift $ updateSyncedBlock (portfolioPool second btc) (SyncedBlock nextBitcoinBlock 814038) 1698523063 (SyncedBlock (fakeBlockHash 3) 813938)
+        lift $ updateSyncedBlock (portfolioPool first btc) reachedBitcoin 1698522463 settledBitcoin seenTime
+        lift $ updateSyncedBlock (portfolioPool second btc) (SyncedBlock nextBitcoinBlock 814038) 1698523063 (SyncedBlock (fakeBlockHash 3) 813938) seenTime
         lift $ updateBest btc nextBitcoinBlock 814038 1698523063
         syncedTime (portfolioPool first btc) `dbShouldBeE` Just 1698522463
         syncedTime (portfolioPool second btc) `dbShouldBeE` Just 1698523063
@@ -216,16 +218,16 @@ syncedSpec =
     it "is refused when its stored time is no Unix time" $
       inDatabaseE $ do
         pool <- testPool
-        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin
+        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin seenTime
         lift $ P.update (DBSyncedBlockKey pool.poolPortfolio (poolNetworkName pool)) [DBSyncedBlockTime P.=. (-1)]
         lift $
           dbShouldFailWith "The block the last sync of the portfolio reached does not read: sync --full stores it again" $
             syncedTime pool
 
-    it "is stored under its portfolio and the name of its network, with the hash as it is displayed and the time in seconds" $
+    it "is stored under its portfolio and the name of its network, with the hash as it is displayed, the time of the block in seconds and the time the sync ended in UTC" $
       inDatabaseE $ do
         pool <- testPool
-        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin
+        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin seenTime
         lift (tableRows "d_b_synced_block")
           `dbShouldBeE` [ [ PersistInt64 1,
                             PersistText "btc",
@@ -233,9 +235,37 @@ syncedSpec =
                             PersistInt64 814037,
                             PersistInt64 1698522463,
                             PersistText "000000000003ba27aa200b1cecaad478d2b00432346c3f1f3986da1afd33e506",
-                            PersistInt64 813937
+                            PersistInt64 813937,
+                            PersistText "2023-11-14T22:13:20Z"
                           ]
                         ]
+
+{- The last sync of a pool -}
+
+-- The block 814037 was mined at 1698522463, 28 Oct 2023 at 19:47:43 UTC,
+-- and the syncs of these tests end at noon on a later day
+lastSyncSpec :: Spec
+lastSyncSpec =
+  describe "The last sync of a pool" $ do
+    it "is none before the first sync of the pool" $
+      inDatabaseE $ do
+        pool <- testPool
+        lift (lastSync pool) `dbShouldBeE` Nothing
+
+    it "gives the time the sync ended apart from the time of the block it reached, with the hash and the height of the block" $
+      inDatabaseE $ do
+        pool <- testPool
+        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin (noonOf 2023 10 30)
+        lift (lastSync pool)
+          `dbShouldBeE` Just (LastSync (noonOf 2023 10 30) "00000000000000000004727b3cc0946dc2054f59e362369e0437325c0a992efb" 814037 (UTCTime (fromGregorian 2023 10 28) (19 * 3600 + 47 * 60 + 43)))
+
+    -- A chain finds no block for a while, and the user syncs again
+    it "has the time of the newest sync when two of them reached the same block" $
+      inDatabaseE $ do
+        pool <- testPool
+        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin (noonOf 2023 10 30)
+        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin (noonOf 2023 10 31)
+        lift (fmap lastSyncTime <$> lastSync pool) `dbShouldBeE` Just (noonOf 2023 10 31)
 
 {- The settled block of a pool -}
 
@@ -250,20 +280,20 @@ settledSpec =
     it "is read back as it was stored with the block the sync reached" $
       inDatabaseE $ do
         pool <- testPool
-        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin
+        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin seenTime
         settledBlock pool `dbShouldBeE` Just (SyncedBlock "000000000003ba27aa200b1cecaad478d2b00432346c3f1f3986da1afd33e506" 813937)
 
     it "is replaced by the next one with the block the next sync reached" $
       inDatabaseE $ do
         pool <- testPool
-        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin
-        lift $ updateSyncedBlock pool (SyncedBlock nextBitcoinBlock 814038) 1698523063 (SyncedBlock (fakeBlockHash 3) 813938)
+        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin seenTime
+        lift $ updateSyncedBlock pool (SyncedBlock nextBitcoinBlock 814038) 1698523063 (SyncedBlock (fakeBlockHash 3) 813938) seenTime
         settledBlock pool `dbShouldBeE` Just (SyncedBlock (fakeBlockHash 3) 813938)
 
     it "is refused when its stored height is no height" $
       inDatabaseE $ do
         pool <- testPool
-        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin
+        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin seenTime
         lift $ P.update (DBSyncedBlockKey pool.poolPortfolio (poolNetworkName pool)) [DBSyncedBlockSettledHeight P.=. (-1)]
         lift $
           dbShouldFailWith "The block the last sync of the portfolio reached does not read: sync --full stores it again" $

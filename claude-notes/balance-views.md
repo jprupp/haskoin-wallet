@@ -34,9 +34,10 @@ The amounts `hw` shows for a portfolio on a network: the line of
   `Database/Address.hs`), set by `fundsAt` of `Commands/Answer.hs` from
   `poolEverSynced`. Each address view, `addressColumns` of `Export/Sheet.hs` and
   the JSON (`addressWithFunds`, key `synced`) branch on it.
-- `portfolios`: `networkViewSynced` of `NetworkView`, a plain flag, set by
-  `portfolioView`. `networkFigures`, `verbosePortfolioDoc`, `portfolioRowDocs`,
-  `portfolioColumns` and the JSON key `synced` branch on it.
+- `portfolios`: `networkViewLastSync` of `NetworkView`, from `lastSync`
+  (`Database/BestBlock.hs`). `networkFigures`, `verbosePortfolioDoc`,
+  `portfolioRowDocs`, `portfolioColumns` and the JSON key `synced` branch on it
+  or on `networkViewSynced`, which says whether there is one.
 - `portfolios` nests: `listedWalletDocs` (`Cli/PrettyPrinter/Portfolio.hs`)
   groups the views by wallet, and `walletDoc` puts the portfolios under
   `walletLine`. That line is also the one of `show FILE`, `importwallet`,

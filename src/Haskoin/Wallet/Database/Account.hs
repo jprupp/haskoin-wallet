@@ -55,7 +55,7 @@ import qualified Database.Persist as P
 import Haskoin
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
-import Haskoin.Wallet.Database.BestBlock (poolEverSynced)
+import Haskoin.Wallet.Database.BestBlock (LastSync, lastSync)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag (deleteAccountTags, deletePortfolioTxAddresses, deletePortfolioTxTags)
 import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, orFail)
@@ -600,10 +600,9 @@ data PortfolioView = PortfolioView
 -- address (the type t'Haskoin.Wallet.Database.Address.AddressFunds').
 data NetworkView = NetworkView
   { networkViewNetwork :: !AnyNetwork,
-    -- | Whether a sync of the portfolio on the network ever finished
-    -- ('poolEverSynced'). When it is false, the views leave out the
-    -- amounts and the number of coins.
-    networkViewSynced :: !Bool,
+    -- | The last sync of the portfolio on the network that worked, or
+    -- nothing before the first one ('networkViewSynced')
+    networkViewLastSync :: !(Maybe LastSync),
     -- | The two balances the store gave at the last sync. They split
     -- what the portfolio holds by what a block has confirmed.
     networkViewConfirmed :: !Word64,
@@ -619,6 +618,11 @@ data NetworkView = NetworkView
     networkViewAccounts :: ![AccountKeys]
   }
   deriving (Eq, Show)
+
+-- | Whether a sync of the portfolio on the network ever finished. When
+-- it is false, the views leave out the amounts and the number of coins.
+networkViewSynced :: NetworkView -> Bool
+networkViewSynced = isJust . networkViewLastSync
 
 -- | Whether the portfolio is used on the network: it has addresses or
 -- coins there. A view of a portfolio has a line for such a network
@@ -692,11 +696,11 @@ portfolioView portfolio totalsOf = do
     let onNet = [acc | (_, acc) <- accounts, accountNetwork acc == named]
     let pool = portfolioPool portfolio net
     totals <- totalsOf pool
-    synced <- lift $ poolEverSynced pool
+    lastSynced <- lift $ lastSync pool
     return
       NetworkView
         { networkViewNetwork = named,
-          networkViewSynced = synced,
+          networkViewLastSync = lastSynced,
           networkViewConfirmed = sum (dBAccountBalanceConfirmed <$> onNet),
           networkViewUnconfirmed = sum (dBAccountBalanceUnconfirmed <$> onNet),
           networkViewTotal = totals.coinsTotal,
@@ -741,6 +745,7 @@ instance ToJSON NetworkView where
     object
       [ "network" .= (networkViewNetwork view).name,
         "synced" .= networkViewSynced view,
+        "lastsync" .= networkViewLastSync view,
         "balance"
           .= object
             [ "confirmed" .= networkViewConfirmed view,
@@ -758,7 +763,7 @@ instance FromJSON NetworkView where
     net <- networkNamedIn =<< o .: "network"
     balance <- o .: "balance"
     NetworkView net
-      <$> o .: "synced"
+      <$> o .: "lastsync"
       <*> balance .: "confirmed"
       <*> balance .: "unconfirmed"
       <*> balance .: "total"

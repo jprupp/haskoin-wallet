@@ -2,6 +2,7 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE TupleSections #-}
 -- The instance that reads a time from JSON: see it below
 {-# OPTIONS_GHC -Wno-orphans #-}
 
@@ -23,6 +24,7 @@ import Data.Bytewise.Json (Parser)
 import qualified Data.Bytewise.Json as JSON
 import qualified Data.Bytewise.Json.KeyMap as KeyMap
 import Data.Char (GeneralCategory (..), generalCategory, isAlpha, isAlphaNum, isAscii, isDigit, isHexDigit, isSpace)
+import Data.Containers.ListUtils (nubOrd)
 import Data.Int (Int64)
 import Data.List (intersperse)
 import Data.Map.Strict (Map)
@@ -32,7 +34,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (encodeUtf8Builder)
 import qualified Data.Text.Read as Read
-import Data.Time (TimeZone, UTCTime, defaultTimeLocale, formatTime, zonedTimeToUTC)
+import Data.Time (TimeZone, UTCTime, defaultTimeLocale, formatTime, getTimeZone, utc, zonedTimeToUTC)
 import Data.Time.Format.ISO8601 (iso8601ParseM)
 import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (slip39WordListMap)
@@ -683,6 +685,14 @@ parseTxidLabels value = do
 -- take it as a function, so that they are made without asking the
 -- computer.
 type ZoneAt = UTCTime -> TimeZone
+
+-- | The zones of the clock of this computer at the times given, which are
+-- those a view, a sheet or a report shows. The computer is asked once for
+-- each. Any other time reads as UTC.
+localZonesAt :: [UTCTime] -> IO ZoneAt
+localZonesAt times = do
+  zones <- Map.fromList <$> mapM (\time -> (time,) <$> getTimeZone time) (nubOrd times)
+  return (\time -> Map.findWithDefault utc time zones)
 
 -- | How far the clock of a zone is from UTC, as UTC+01:00 or UTC-03:30.
 -- The letters come first for the sake of the spreadsheet. It would read

@@ -265,7 +265,13 @@ portfoliosAnswer btcBalance =
           "addresses": 1,
 |]
     <> btcBalance
-    <> [r|          "network": "btc",
+    <> [r|          "lastsync": {
+            "block": "0000000000000000000000000000000000000000000000000000000000000000",
+            "blocktime": "2023-11-14T22:13:20Z",
+            "height": 800002,
+            "time": "2023-11-14T22:30:00Z"
+          },
+          "network": "btc",
           "synced": true
         },
         {
@@ -286,6 +292,7 @@ portfoliosAnswer btcBalance =
             "total": 0,
             "unconfirmed": 0
           },
+          "lastsync": null,
           "network": "bch",
           "synced": false
         }

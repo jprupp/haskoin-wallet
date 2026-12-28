@@ -37,7 +37,7 @@ import Data.Word (Word64)
 import Database.Persist.Sql (rawExecute)
 import Haskoin
 import Haskoin.Wallet.Cli.Response (ActiveShown (..), Group (..), GroupOf (..), JournalSwitch (..), Response (..))
-import Haskoin.Wallet.Database.Account (CoinTotals (..), NetworkView (..), PortfolioView (..))
+import Haskoin.Wallet.Database.Account (CoinTotals (..), NetworkView (..), PortfolioView (..), networkViewSynced)
 import Haskoin.Wallet.Database.Address (AddressFunds (..), AddressView (..), CoinBalance (..), coinBalanceUnspendable)
 import Haskoin.Wallet.Database.Coin (JsonCoin (..))
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), PortfolioRef (..), placedAt)

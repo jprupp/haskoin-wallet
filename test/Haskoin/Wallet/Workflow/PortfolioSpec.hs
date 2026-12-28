@@ -1393,8 +1393,7 @@ portfoliosSpec =
         _ <- hw home ["sync"] []
         run <- hw home ["portfolios", "--verbose"] []
         Text.lines (runOut run)
-          `shouldContain` [ "      btc",
-                            "        Total      : 0.00047740 btc",
+          `shouldContain` [ "        Total      : 0.00047740 btc",
                             "        Spendable  : 0.00027740 btc",
                             "        Unspendable: 0.00020000 btc",
                             "        Confirmed  : 0.00000000 btc",
@@ -3719,6 +3718,22 @@ otherBuildSpec =
         synced home
         inDatabaseFile (databaseOf home) (rawExecute "alter table d_b_synced_block drop column time" [])
         run <- hw home ["activity"] []
+        runExit run `shouldBe` ExitFailure 1
+        run
+          `shouldSatisfy` printedSentence
+            ( "The database "
+                <> Text.pack (databaseOf home)
+                <> " does not have the tables of this hw (its table d_b_synced_block has other columns), so another build of hw made it."
+            )
+        run `shouldNotSatisfy` printed "xception"
+
+    -- An earlier build kept no clock time for the last sync, which
+    -- portfolios gives
+    it "is refused by portfolios when the last sync has no column for the time it ended, with no trace of an exception" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        inDatabaseFile (databaseOf home) (rawExecute "alter table d_b_synced_block drop column synced" [])
+        run <- hw home ["portfolios"] []
         runExit run `shouldBe` ExitFailure 1
         run
           `shouldSatisfy` printedSentence
