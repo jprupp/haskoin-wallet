@@ -26,6 +26,10 @@ __pycache__/
 # The work folder of the documentation (haskell-dev docs, of jprupp/tools)
 .stack-work-docs/
 
+# The work folder of the build with the flags of a release, apart from the
+# development build (haskell-dev test --release, and an install from it)
+.stack-work-release/
+
 # The work folder of the build that puts the C libraries inside hw
 # (scripts/static-build.sh), there while the script runs. The hw it builds
 # goes to dist-static/, which dist-* above covers.
