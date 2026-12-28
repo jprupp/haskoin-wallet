@@ -193,6 +193,14 @@ syncedSpec =
         lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin
         syncedTime pool `dbShouldBeE` Just 1698522463
 
+    -- A statement names the block and dates it: it reads both at once
+    it "is read with its time at once, and is nothing with it before the first sync of the pool" $
+      inDatabaseE $ do
+        pool <- testPool
+        syncedBlockAt pool `dbShouldBeE` Nothing
+        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin
+        syncedBlockAt pool `dbShouldBeE` Just (SyncedBlock bitcoinBlock 814037, 1698522463)
+
     -- Portfolio 1 synced ten minutes after portfolio 0, at the next
     -- block, which is then the best block of the network
     it "keeps its own time when another portfolio of the network syncs later" $

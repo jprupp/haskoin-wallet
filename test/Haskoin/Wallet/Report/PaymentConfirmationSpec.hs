@@ -13,6 +13,7 @@ import Data.Time (LocalTime (..), TimeOfDay (..), fromGregorian)
 import Data.Word (Word8)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Wallet.Database.BestBlock (BestBlock (..))
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
@@ -36,10 +37,10 @@ import Test.Hspec
 
 -- | The confirmation of a transaction, by the last byte of its txid,
 -- from the side of a scope, listing the addresses given, on a clock of
--- Central Europe in winter. btc was synced in January 2024, up to block
--- 800002.
+-- Central Europe in winter. The best block of btc is the block 800002,
+-- of January 2024.
 confirming :: StatementScope -> Word8 -> [Text] -> [PortfolioHistory] -> Either String PaymentConfirmation
-confirming scope txid listed = paymentConfirmation scope (const cet) (fakeTxHash txid) listed [(AnyNetwork btc, Just syncedInJanuary)]
+confirming scope txid listed = paymentConfirmation scope (const cet) (fakeTxHash txid) listed [(AnyNetwork btc, Just bestInJanuary)]
 
 -- | The confirmation of the payment made, the transaction 2, and that
 -- of the payment received, the transaction 1, of portfolio0 alone
@@ -143,7 +144,7 @@ spec = do
     -- portfolio0 pays 40000 to an address of portfolio1, with 9000 of
     -- change and 1000 of fee
     let both = [savings [spent, received], spending]
-        till = PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [On btc (PoolHistory [])]
+        till = PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [On btc (PoolHistory PoolNeverSynced [])]
 
     it "is no payment from the side of every wallet, and the refusal says how to confirm it" $
       confirming EveryWallet 2 [] both
@@ -189,7 +190,7 @@ spec = do
       fmap paymentBlocksUnnamed ofSpent `shouldBe` Right [(AnyNetwork btc, 800001)]
 
     it "has its hash already when the last sync stopped at it" $
-      fmap paymentBlocksUnnamed (paymentConfirmation EveryWallet (const cet) (fakeTxHash 2) [] [(AnyNetwork btc, Just (SyncedTo 800001 (fakeBlockHash 2) (Just seenTime)))] [savings [spent, received]])
+      fmap paymentBlocksUnnamed (paymentConfirmation EveryWallet (const cet) (fakeTxHash 2) [] [(AnyNetwork btc, Just (BestBlock (fakeBlockHash 2) 800001 (Just 1700000000)))] [savings [spent, received]])
         `shouldBe` Right []
 
     it "is named in the report by its height, its date and the hash the server gave" $

@@ -51,6 +51,7 @@ module Haskoin.Wallet.Workflow.TestUtils
     syncedBothTypes,
     syncedTwoPortfolios,
     portfolio1LeftOut,
+    portfolio1WithAddress,
     paymentOfSecondWallet,
     testnetCoinSynced,
     signerAndOnline,
@@ -84,6 +85,7 @@ module Haskoin.Wallet.Workflow.TestUtils
     withBchDown,
     lastSyncInJanuary,
     portfolio1SyncInNovember,
+    portfolio1StoppedAt800000,
     activityTextOn,
     pendingPayments,
     everyPendingState,
@@ -448,6 +450,18 @@ portfolio1LeftOut home chain = do
   modifyIORef chain mine
   void $ paidWith WithSend home [fixedTo (otherAddr 0) "0.00005", "--fee-rate", "10"] []
 
+-- | Add portfolio1 of the test wallet to a home that has portfolio0, and
+-- hand out its first receiving address on btc,
+-- 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo, without a sync: portfolio1 then
+-- has an address on btc and never synced there. portfolio0 is the active
+-- portfolio afterwards, as it was before.
+portfolio1WithAddress :: FilePath -> IO ()
+portfolio1WithAddress home = do
+  newTestPortfolio home
+  switchTo home 0 1
+  _ <- answer home ["receive"] []
+  switchTo home 0 0
+
 -- | A home with the test wallet, wallet0, and the wallet of the second
 -- test mnemonic, wallet1, whose first receiving address 'chainPaying'
 -- pays. portfolio0 of wallet1 is active, synced, and has a payment
@@ -753,6 +767,17 @@ portfolio1SyncInNovember :: FilePath -> IO ()
 portfolio1SyncInNovember home =
   inDatabaseFile (databaseOf home) $
     rawExecute "update d_b_synced_block set time = 1700481600 where portfolio in (select id from d_b_portfolio where \"index\" = 1)" []
+
+-- | Set the block that the last sync of portfolio1 reached to the block
+-- 800000, on every network it synced with: its hash and its time stay
+-- those of its own last sync. The other portfolios keep their block.
+-- portfolio1 is then under the block 800001, which holds a transaction
+-- in the chains of the tests: a state that takes two payments and a
+-- block between them to reach through hw.
+portfolio1StoppedAt800000 :: FilePath -> IO ()
+portfolio1StoppedAt800000 home =
+  inDatabaseFile (databaseOf home) $
+    rawExecute "update d_b_synced_block set height = 800000 where portfolio in (select id from d_b_portfolio where \"index\" = 1)" []
 
 -- | What activity writes with --json in a home, for as many months as
 -- given and on the one network given or on each shown one, on a computer

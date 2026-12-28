@@ -20,35 +20,37 @@ import Control.Monad (forM, when)
 import Control.Monad.Except (ExceptT (..), liftEither, runExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
-import Data.List (nub)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (Day, LocalTime (..), TimeZone, UTCTime, ZonedTime (..), addDays, fromGregorian, getTimeZone, getZonedTime, localTimeToUTC, midnight, toGregorian, utc)
+import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Response
+import Haskoin.Wallet.Commands.Answer (SectionSync (..), sectionSync)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
 import Haskoin.Wallet.Commands.Scope (listedPools)
 import Haskoin.Wallet.Commands.ShortId (shownViews, walletTxHashOf)
 import Haskoin.Wallet.Commands.TagFilter (addressSelection, txSelection)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
-import Haskoin.Wallet.Database.BestBlock (getBest)
+import Haskoin.Wallet.Database.Account (poolAccounts)
+import Haskoin.Wallet.Database.BestBlock (SyncedBlock (..), getBest, syncedBlockAt)
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.FileIO
-import Haskoin.Wallet.Network (AnyNetwork (..), On (..), onNetwork)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
 import Haskoin.Wallet.Report.AccountStatement (AccountStatement (..), PeriodStart (..), accountBlocksUnnamed, accountStatement, accountStatementReport, accountsSelected, accountsValued, namingAccountBlocks)
 import Haskoin.Wallet.Report.BalanceStatement (Statement (..), balanceStatement, holdingsSelected, lastBlocksUnnamed, namingLastBlocks, statementReport, valued)
 import Haskoin.Wallet.Report.Layout (reportPdf)
-import Haskoin.Wallet.Report.PaymentConfirmation (PaymentConfirmation (paymentCounterparty, paymentHolder, paymentPurpose), namingPaymentBlock, paymentBlocksUnnamed, paymentConfirmation, paymentReport, paymentValued)
-import Haskoin.Wallet.Report.Statement (PoolHistory (..), PortfolioHistory (..), StatementDate (..), StatementScope (..), SyncedTo (..), Valuation (..), longDate, statementTimes, syncedTo)
+import Haskoin.Wallet.Report.PaymentConfirmation (PaymentConfirmation (paymentCounterparty, paymentHolder, paymentPurpose), namingPaymentBlock, paymentBlocksUnnamed, paymentConfirmation, paymentReport, paymentTimes, paymentValued)
+import Haskoin.Wallet.Report.Statement (PoolHistory (..), PoolSync (..), PortfolioHistory (..), StatementDate (..), StatementScope (..), SyncedTo (..), Valuation (..), longDate, networksOf, statementTimes)
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Util
@@ -83,8 +85,16 @@ import Numeric.Natural (Natural)
 -- of the payment it is on
 -- ("Haskoin.Wallet.Report.PaymentConfirmation").
 --
+-- A statement goes by the last sync of each portfolio it covers, and
+-- not by the newest sync of each network (@poolSync@): a portfolio that
+-- is behind the day of the statement refuses it, and --wallet and
+-- --portfolio give the statement of those that are up to date
+-- ('Haskoin.Wallet.Report.Statement.refuseBehind'). So does a
+-- portfolio whose last sync stopped under a block the statement counts
+-- ('Haskoin.Wallet.Report.Statement.refuseAhead').
+--
 -- Everything that can refuse the report comes first: the options that do
--- not go together, the days, the last sync, a missing price. The server
+-- not go together, the days, the last syncs, a missing price. The server
 -- is asked last, for the hashes of the blocks the report names, and a
 -- server that does not answer refuses nothing (@blockHashesAt@).
 --
@@ -120,7 +130,9 @@ cmdReport cfg opts =
       PaymentReport named -> do
         txid <- walletTxHashOf named
         histories <- paymentHistories cfg portfolios named txid
-        counted <- statementOf histories (\zoneAt -> paymentConfirmation scope zoneAt txid opts.addresses)
+        best <- forM (networksOf histories) $ \net -> (net,) <$> getBest net
+        zoneAt <- zonesAt (paymentTimes best histories)
+        counted <- liftEither $ paymentConfirmation scope zoneAt txid opts.addresses best histories
         priced <- liftEither $ maybe Right paymentValued valuation counted
         hashes <- blockHashesAt cfg (paymentBlocksUnnamed priced)
         let payment =
@@ -275,42 +287,64 @@ zoneAtEndOf day = do
 
 -- | A statement of the portfolios, as the database has them now, on the
 -- networks hw shows. The statement is worked out by the function given,
--- from the zone of the clock at each time, the block the last sync of
--- each network reached, and the history of each portfolio: that of the
--- balance statement or that of the account statement
--- ("Haskoin.Wallet.Report.Statement").
+-- from the zone of the clock at each time and the history of each
+-- portfolio, which says how far the last sync of the portfolio went on
+-- each network: that of the balance statement or that of the account
+-- statement ("Haskoin.Wallet.Report.Statement").
 --
 -- The transactions of every portfolio are read whole, in the
 -- transaction the caller runs ('wholeHistory'), so that the two sides of
--- a payment between portfolios agree. The best block of each network is
--- the one its last sync left. The days are read on the clock of this
--- computer, each with the zone the computer had on that day.
-statementAt :: Config -> [Portfolio] -> ((UTCTime -> TimeZone) -> [(AnyNetwork, Maybe SyncedTo)] -> [PortfolioHistory] -> Either String statement) -> ExceptT String (DB IO) statement
+-- a payment between portfolios agree. The days are read on the clock of
+-- this computer, each with the zone the computer had on that day.
+--
+-- The best block of a network is not read for the statement: it is that
+-- of the newest sync of any portfolio there, and a statement says of
+-- each portfolio no more than its own last sync knows (@poolSync@).
+-- 'wholeHistory' still reads its height, for the confirmations of each
+-- transaction, a count that a statement does not show.
+statementAt :: Config -> [Portfolio] -> (ZoneAt -> [PortfolioHistory] -> Either String statement) -> ExceptT String (DB IO) statement
 statementAt cfg portfolios worked = do
   histories <- forM portfolios $ \portfolio -> do
     pools <- listedPools cfg portfolio Nothing
-    historyOf portfolio <$> forM pools (\(On net pool) -> On net . PoolHistory <$> wholeHistory pool)
-  statementOf histories worked
+    historyOf portfolio <$> forM pools (\(On _ pool) -> poolHistory portfolio pool =<< wholeHistory pool)
+  zoneAt <- zonesAt (statementTimes histories)
+  liftEither (worked zoneAt histories)
 
--- | A portfolio as a report reads it, with the transactions given for
--- each network
+-- | A portfolio as a report reads it, with what is given for each
+-- network
 historyOf :: Portfolio -> [On PoolHistory] -> PortfolioHistory
 historyOf portfolio = PortfolioHistory (portfolioRef portfolio) (dBWalletDescription portfolio.portfolioWallet) (dBPortfolioDescription portfolio.portfolioRow)
 
--- | What a report is worked out from, given the histories of the
--- portfolios: the function given gets the zone of the clock at each
--- time, the block the last sync of each network of the histories
--- reached, and the histories.
-statementOf :: [PortfolioHistory] -> ((UTCTime -> TimeZone) -> [(AnyNetwork, Maybe SyncedTo)] -> [PortfolioHistory] -> Either String statement) -> ExceptT String (DB IO) statement
-statementOf histories worked = do
-  -- The networks of the histories, each once, in the order they come.
-  -- In a statement every portfolio has the same ones.
-  let shown = nub (concatMap (map onNetwork . historyPools) histories)
-  networks <- forM shown $ \net -> do
-    best <- getBest net
-    return (net, syncedTo <$> best)
-  zones <- liftIO $ Map.fromList <$> mapM (\time -> (time,) <$> getTimeZone time) (statementTimes networks histories)
-  liftEither $ worked (\time -> Map.findWithDefault utc time zones) networks histories
+-- | A portfolio on a network as a report reads it: the transactions
+-- given, with how far the last sync of the portfolio went there
+poolHistory :: (HwNetwork n) => Portfolio -> Pool n -> [ListedTx n] -> ExceptT String (DB IO) (On PoolHistory)
+poolHistory portfolio pool transactions = do
+  sync <- poolSync portfolio pool
+  return (On pool.poolNetwork (PoolHistory sync transactions))
+
+-- | How far a portfolio knows a network: the block its own last sync
+-- reached there, with the time of that block, which the sync stores
+-- with it ('syncedBlockAt'). A portfolio that never synced there counts
+-- as not synced when it has an address on the network, by the rule of
+-- the views ('sectionSync'): one without an address holds nothing.
+poolSync :: Portfolio -> Pool n -> ExceptT String (DB IO) PoolSync
+poolSync portfolio pool = do
+  reached <- syncedBlockAt pool
+  case reached of
+    Just (block, seconds) ->
+      return (PoolReached (SyncedTo block.syncedHeight block.syncedHash (posixSecondsToUTCTime (fromIntegral seconds))))
+    Nothing -> do
+      accounts <- lift $ poolAccounts pool
+      state <- sectionSync portfolio pool.poolNetwork accounts
+      return (if state.sectionShownNotSynced then PoolNeverSynced else PoolWithoutAddress)
+
+-- | The zone of the clock of this computer at each of the times given,
+-- which are those a report reads a day or a time of day from. The
+-- computer is asked once for each.
+zonesAt :: [UTCTime] -> ExceptT String (DB IO) ZoneAt
+zonesAt times = do
+  zones <- liftIO $ Map.fromList <$> mapM (\time -> (time,) <$> getTimeZone time) times
+  return (\time -> Map.findWithDefault utc time zones)
 
 -- | The portfolios as a payment confirmation reads them: each with the
 -- one transaction named, as the portfolio sees it, on the networks hw
@@ -323,13 +357,21 @@ statementOf histories worked = do
 -- and not with the whole history, which a statement needs and a
 -- confirmation does not. A transaction the wallet does not have is
 -- refused, and so is one on hidden networks alone.
+--
+-- Each history says how far its portfolio is synced, as every history
+-- does (@poolHistory@). A confirmation does not go by it: it counts the
+-- confirmations up to the best block of the network
+-- ('paymentConfirmation').
 paymentHistories :: Config -> [Portfolio] -> HashRef -> TxHash -> ExceptT String (DB IO) [PortfolioHistory]
 paymentHistories cfg portfolios named txid = do
   views <- shownViews cfg named =<< transactionViews txid
-  return
-    [ historyOf portfolio [On net (PoolHistory [ListedTx view.viewInfo Nothing]) | On net view <- views, placePortfolio view.viewPlace == portfolioRef portfolio]
-    | portfolio <- portfolios
-    ]
+  forM portfolios $ \portfolio ->
+    historyOf portfolio
+      <$> sequence
+        [ poolHistory portfolio (portfolioPool portfolio net) [ListedTx view.viewInfo Nothing]
+        | On net view <- views,
+          placePortfolio view.viewPlace == portfolioRef portfolio
+        ]
 
 -- | The hashes of the blocks given, each on its network at its height,
 -- as the server has them: those a statement names and the database does

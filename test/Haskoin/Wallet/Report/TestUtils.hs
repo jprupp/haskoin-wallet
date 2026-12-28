@@ -17,6 +17,8 @@ module Haskoin.Wallet.Report.TestUtils
     day14,
     day13,
     syncedInJanuary,
+    bestInJanuary,
+    reaching,
     whole,
     upToSync,
     preparedAt,
@@ -39,6 +41,7 @@ import Data.Time (Day, LocalTime (..), TimeOfDay (..), UTCTime (..), ZonedTime (
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Activity (Coverage (..), MonthFigures (..))
+import Haskoin.Wallet.Database.BestBlock (BestBlock (..))
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Network (On (..))
@@ -82,13 +85,13 @@ datedAt time info = case txInfoStatus info of
 -- | portfolio0 of wallet0, described as "Savings", with the transactions
 -- given on btc
 savings :: [TxInfo 'Btc] -> PortfolioHistory
-savings transactions = PortfolioHistory mainPortfolioRef "" "Savings" [On btc (PoolHistory [ListedTx info Nothing | info <- transactions])]
+savings transactions = PortfolioHistory mainPortfolioRef "" "Savings" [On btc (PoolHistory PoolNeverSynced [ListedTx info Nothing | info <- transactions])]
 
 -- | portfolio1 of wallet0, described as "Spending", which the payment
 -- made pays: it sees the 40000 of the transaction 2 come to one of its
 -- addresses ('spendSeenByPortfolio1')
 spending :: PortfolioHistory
-spending = PortfolioHistory (PortfolioRef 0 1) "" "Spending" [On btc (PoolHistory [ListedTx (txOnChain spendSeenByPortfolio1 2 (Store.BlockRef 800001 1) 2 False "") Nothing])]
+spending = PortfolioHistory (PortfolioRef 0 1) "" "Spending" [On btc (PoolHistory PoolNeverSynced [ListedTx (txOnChain spendSeenByPortfolio1 2 (Store.BlockRef 800001 1) 2 False "") Nothing])]
 
 -- | The two portfolios when portfolio0 pays portfolio1 and somebody else
 -- at once ('batchSummary'). portfolio0 receives 50000 twice in block
@@ -98,7 +101,7 @@ spending = PortfolioHistory (PortfolioRef 0 1) "" "Spending" [On btc (PoolHistor
 paidInPart :: [PortfolioHistory]
 paidInPart =
   [ savings [txOnChain batchSummary 5 (Store.BlockRef 800001 1) 2 False "", txOnChain paymentSummary 3 (Store.BlockRef 800000 2) 3 False "", received],
-    PortfolioHistory (PortfolioRef 0 1) "" "Spending" [On btc (PoolHistory [ListedTx (txOnChain batchSeenByPortfolio1 5 (Store.BlockRef 800001 1) 2 False "") Nothing])]
+    PortfolioHistory (PortfolioRef 0 1) "" "Spending" [On btc (PoolHistory PoolNeverSynced [ListedTx (txOnChain batchSeenByPortfolio1 5 (Store.BlockRef 800001 1) 2 False "") Nothing])]
   ]
 
 -- | 14 Nov 2023, the day of seenTime on a clock of Central Europe
@@ -109,7 +112,20 @@ day13 = fromGregorian 2023 11 13
 -- | The block 800002, dated 2 Jan 2024 at 12:00 UTC, 13:00 in Central
 -- Europe: a sync that reached it knows the whole of 2023
 syncedInJanuary :: SyncedTo
-syncedInJanuary = SyncedTo 800002 (fakeBlockHash 2) (Just (UTCTime (fromGregorian 2024 1 2) (12 * 3600)))
+syncedInJanuary = SyncedTo 800002 (fakeBlockHash 2) (UTCTime (fromGregorian 2024 1 2) (12 * 3600))
+
+-- | The same block as the best block of a network, which the newest
+-- sync of any portfolio reached: 2 Jan 2024 at 12:00 UTC is 1704196800
+-- seconds after 1970
+bestInJanuary :: BestBlock
+bestInJanuary = BestBlock (fakeBlockHash 2) 800002 (Just 1704196800)
+
+-- | A portfolio whose last sync reached the block given on each of its
+-- networks. The portfolios of the story have an address on each of
+-- their networks and never synced, until a test says so with this.
+reaching :: SyncedTo -> PortfolioHistory -> PortfolioHistory
+reaching reached history =
+  history {historyPools = [On net (PoolHistory (PoolReached reached) transactions) | On net (PoolHistory _ transactions) <- historyPools history]}
 
 -- | The figures of a month the wallet knows whole, as activity gives
 -- them: how many transactions, what came in, what went out, the fees, and

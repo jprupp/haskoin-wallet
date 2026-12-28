@@ -245,8 +245,9 @@ data AccountStatement = AccountStatement
 -- | What happened to the portfolios on a network over the period
 data AssetActivity = AssetActivity
   { activityNetwork :: !AnyNetwork,
-    -- | The block the last sync reached. Nothing for a network that was
-    -- never synced.
+    -- | The block the last sync of every portfolio of the statement
+    -- reached ('reachedByAll'). Nothing for a network that none of them
+    -- ever synced with.
     activitySynced :: !(Maybe BlockNamed),
     -- | The last block the opening balances count. The transactions of
     -- the period are in the blocks above it. Nothing when no
@@ -358,24 +359,28 @@ assetTransactions asset = length (nubOrd [lineTxid line | activity <- activityPo
 {- Working it out -}
 
 -- | The account statement of the portfolios a scope covers, over the period
--- that starts and stops as given, on the networks given, each with the
--- block its last sync reached. The histories are those of every portfolio
--- of the database, covered or not: the blocks at both ends of the period
--- are found among them all, and a payment to a portfolio the statement
--- leaves out is still known as a transfer (the type t'StatementScope'). The
--- function gives the zone of the clock of the computer at a time, which
--- says the day a block is dated on. The period must not stop before it
--- starts, which the command checks.
+-- that starts and stops as given, on the networks of the histories. The
+-- histories are those of every portfolio of the database, covered or not,
+-- each with how far its last sync went on each network: the blocks at both
+-- ends of the period are found among them all, and a payment to a portfolio
+-- the statement leaves out is still known as a transfer (the type
+-- t'StatementScope'). The function gives the zone of the clock of the
+-- computer at a time, which says the day a block is dated on. The period
+-- must not stop before it starts, which the command checks.
 --
--- A statement that stops at the end of a day is refused when a network
--- was last synced on that day or before ('refuseStale'). Any statement
--- is refused when the history takes the balance of a portfolio below
--- zero, which a sound history never does.
-accountStatement :: StatementScope -> ZoneAt -> PeriodStart -> StatementDate -> [(AnyNetwork, Maybe SyncedTo)] -> [PortfolioHistory] -> Either String AccountStatement
-accountStatement asked zoneAt start@(PeriodStart firstDay startZone) end networks histories = do
-  mapM_ (uncurry (refuseStale zoneAt end)) networks
-  assets <- forM networks $ \(AnyNetwork net, synced) -> do
-    let onNetwork shown = [(history, transactions) | history <- shown, On poolNet (PoolHistory transactions) <- historyPools history, Just Refl <- [sameNetwork poolNet net]]
+-- A statement is refused when a portfolio it covers holds it back
+-- ('refuseBehind'): one last synced on the last day of the period or
+-- before, when the statement stops at the end of a day, and for any
+-- statement, one that has an address on a network and never synced
+-- there. It is refused too when it counts a block above the block that
+-- a portfolio it covers reached ('refuseAhead'). Any statement is
+-- refused when the history takes the balance of a portfolio below zero,
+-- which a sound history never does.
+accountStatement :: StatementScope -> ZoneAt -> PeriodStart -> StatementDate -> [PortfolioHistory] -> Either String AccountStatement
+accountStatement asked zoneAt start@(PeriodStart firstDay startZone) end histories = do
+  refuseBehind scope zoneAt end histories
+  assets <- forM (networksOf histories) $ \(AnyNetwork net) -> do
+    let onNetwork shown = [(history, transactions) | history <- shown, On poolNet (PoolHistory _ transactions) <- historyPools history, Just Refl <- [sameNetwork poolNet net]]
         everyPool = onNetwork histories
         everyTransaction = concatMap (map listedTxInfo . snd) everyPool
         -- The opening balance is the balance at the end of the day
@@ -385,12 +390,15 @@ accountStatement asked zoneAt start@(PeriodStart firstDay startZone) end network
         -- Every portfolio that sees each transaction, to name it
         seenBy = Map.fromListWith (flip (<>)) [(txid, [(historyRef history, info)]) | (history, transactions) <- everyPool, info <- listedTxInfo <$> transactions, Just txid <- [txInfoHash info]]
         pools = onNetwork covered
+        synced = syncedBlock zoneAt <$> reachedByAll (AnyNetwork net) covered
+    -- The block before the period is no higher than the last one
+    refuseAhead scope (AnyNetwork net) lastBlock histories
     portfolios <- forM pools $ \(history, transactions) ->
       portfolioActivity zoneAt naming net seenBy openingBlock lastBlock history transactions
     return
       AssetActivity
         { activityNetwork = AnyNetwork net,
-          activitySynced = syncedBlock zoneAt <$> synced,
+          activitySynced = synced,
           activityOpeningBlock = countedBlock zoneAt synced everyTransaction <$> openingBlock,
           activityLastBlock = countedBlock zoneAt synced everyTransaction <$> lastBlock,
           activityUnconfirmed = case end of
@@ -414,7 +422,7 @@ accountStatement asked zoneAt start@(PeriodStart firstDay startZone) end network
     scope = scopeAmong histories asked
     naming = databaseNaming histories
     -- The portfolios the statement shows
-    covered = [history | history <- histories, covers scope (historyRef history)]
+    covered = coveredBy scope histories
 
 -- | The account of a portfolio on a network, given its transactions as
 -- the history lists them, the newest first, the last block of the

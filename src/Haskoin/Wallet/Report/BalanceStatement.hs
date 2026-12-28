@@ -27,7 +27,8 @@
 --
 -- The balances are worked out from the database alone, in one reading,
 -- as the spreadsheet and the journal are. They are as good as the last
--- sync, and the statement says which block that sync reached.
+-- sync of each portfolio, and the statement says which block those
+-- syncs reached.
 --
 -- = Which transactions count
 --
@@ -57,14 +58,36 @@
 --
 -- = A sync that is too old
 --
--- A statement for a day is refused when the last sync of a network
--- stopped on that day or before it ('refuseStale'). The wallet then does
--- not know what happened up to the end of the day, and a statement
--- would leave it out without a word. The fix is a sync.
+-- Each portfolio has a last sync of its own on each network (the type
+-- t'PoolSync'), and a statement goes by those of the portfolios it
+-- covers, not by the newest sync of the network: a portfolio is often
+-- behind it.
+--
+-- A statement for a day is refused when the last sync of a portfolio it
+-- covers stopped on that day or before it ('refuseBehind'). The
+-- portfolio then does not know what happened up to the end of the day,
+-- and a statement would leave it out without a word. The refusal names
+-- the portfolio. The fix is a sync, or a statement narrowed down to the
+-- portfolios that are up to date.
 --
 -- A statement of now cannot be refused that way: every sync is in the
--- past. It names the block the sync reached, and its date, for the
--- reader to judge.
+-- past. It names the block that every portfolio it covers has reached,
+-- the lowest of those their syncs stopped at ('reachedByAll'), and its
+-- date, for the reader to judge.
+--
+-- A statement, for a day or of now, is refused when the last block it
+-- counts is above the block that a portfolio it covers reached
+-- ('refuseAhead'). That portfolio may have a transaction in a block
+-- between the two, which hw has not read, and the statement would mix
+-- two states of the chain. The block counted is that of every portfolio
+-- of the database, so a statement narrowed down to the portfolio that
+-- is behind is refused too.
+--
+-- Any statement is refused when a portfolio it covers has an address on
+-- a network and never synced there, while another portfolio did: it
+-- would be shown with nothing, under a block it never reached. A
+-- network that no portfolio ever synced with refuses nothing, so that
+-- an offline computer gets its statements.
 --
 -- = Who it is of, and who made it
 --
@@ -226,12 +249,13 @@ data Statement = Statement
 -- | What the portfolios hold on a network at the date of the statement
 data AssetHoldings = AssetHoldings
   { assetNetwork :: !AnyNetwork,
-    -- | The block the last sync reached. Nothing for a network that was
-    -- never synced.
+    -- | The block the last sync of every portfolio of the statement
+    -- reached ('reachedByAll'). Nothing for a network that none of them
+    -- ever synced with.
     assetSynced :: !(Maybe BlockNamed),
     -- | The last block the statement counts, the highest one that holds
     -- a transaction it counts. Nothing when it counts no transaction on
-    -- the network. Its hash is known when it is the block the last sync
+    -- the network. Its hash is known when it is the block the last syncs
     -- reached, and is otherwise asked of the server
     -- ('namingLastBlocks').
     assetLastBlock :: !(Maybe BlockNamed),
@@ -277,32 +301,37 @@ assetFunded = sum . map (length . holdingsAddresses) . assetPortfolios
 {- Working it out -}
 
 -- | The statement of the portfolios a scope covers at a date, on the
--- networks given, each with the block its last sync reached. The histories
--- are those of every portfolio of the database, covered or not: the last
--- block counted is found among them all, so that a portfolio has the same
--- balance in every statement (the type t'StatementScope'). The function
--- gives the zone of the clock of the computer at a time, which says the day
--- a block is dated on.
+-- networks of the histories. The histories are those of every portfolio
+-- of the database, covered or not, each with how far its last sync went
+-- on each network: the last block counted is found among them all, so
+-- that a portfolio has the same balance in every statement (the type
+-- t'StatementScope'). The function gives the zone of the clock of the
+-- computer at a time, which says the day a block is dated on.
 --
--- A statement for a day is refused when a network was last synced on
--- that day or before ('refuseStale'), and any statement is refused when
--- the history spends more from an address than it received, which a
--- sound history never does.
-balanceStatement :: StatementScope -> ZoneAt -> StatementDate -> [(AnyNetwork, Maybe SyncedTo)] -> [PortfolioHistory] -> Either String Statement
-balanceStatement asked zoneAt date networks histories = do
-  mapM_ (uncurry (refuseStale zoneAt date)) networks
-  assets <- forM networks $ \(AnyNetwork net, synced) -> do
-    let onNetwork shown = [(history, transactions) | history <- shown, On poolNet (PoolHistory transactions) <- historyPools history, Just Refl <- [sameNetwork poolNet net]]
+-- A statement is refused when a portfolio it covers holds it back
+-- ('refuseBehind'): one last synced on the day of the statement or
+-- before, and for any statement, one that has an address on a network
+-- and never synced there. It is refused too when it counts a block above
+-- the block that a portfolio it covers reached ('refuseAhead'). Any
+-- statement is refused when the history spends more from an address
+-- than it received, which a sound history never does.
+balanceStatement :: StatementScope -> ZoneAt -> StatementDate -> [PortfolioHistory] -> Either String Statement
+balanceStatement asked zoneAt date histories = do
+  refuseBehind scope zoneAt date histories
+  assets <- forM (networksOf histories) $ \(AnyNetwork net) -> do
+    let onNetwork shown = [(history, transactions) | history <- shown, On poolNet (PoolHistory _ transactions) <- historyPools history, Just Refl <- [sameNetwork poolNet net]]
         everyTransaction = concatMap (map listedTxInfo . snd) (onNetwork histories)
         lastBlock = lastBlockCounted zoneAt date everyTransaction
         pools = onNetwork covered
+        synced = syncedBlock zoneAt <$> reachedByAll (AnyNetwork net) covered
+    refuseAhead scope (AnyNetwork net) lastBlock histories
     portfolios <- forM pools $ \(history, transactions) ->
       PortfolioHoldings (historyRef history) (historyDescription history)
         <$> addressHoldings net (historyRef history) (countedSummaries lastBlock transactions)
     return
       AssetHoldings
         { assetNetwork = AnyNetwork net,
-          assetSynced = syncedBlock zoneAt <$> synced,
+          assetSynced = synced,
           assetLastBlock = countedBlock zoneAt synced everyTransaction <$> lastBlock,
           assetUnconfirmed = case date of
             AtPreparation -> unconfirmedLeftOut (concatMap (map listedTxInfo . snd) pools)
@@ -323,7 +352,7 @@ balanceStatement asked zoneAt date networks histories = do
   where
     scope = scopeAmong histories asked
     -- The portfolios the statement shows
-    covered = [history | history <- histories, covers scope (historyRef history)]
+    covered = coveredBy scope histories
 
 -- | The summaries of the transactions of a pool that a statement counts:
 -- the live confirmed ones up to the last block counted

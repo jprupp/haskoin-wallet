@@ -15,6 +15,7 @@ module Haskoin.Wallet.Database.BestBlock
     SyncedBlock (..),
     syncedBlock,
     syncedTime,
+    syncedBlockAt,
     settledBlock,
     settledDepth,
     settledHeightBelow,
@@ -126,6 +127,15 @@ syncedBlock = storedBlock dBSyncedBlockBlock dBSyncedBlockHeight
 syncedTime :: (MonadUnliftIO m) => Pool n -> ExceptT String (DB m) (Maybe Word32)
 syncedTime = storedOf (word32 . dBSyncedBlockTime)
 
+-- | The block the last sync of a pool reached with the time it was mined
+-- ('syncedBlock', 'syncedTime'), or nothing before its first sync: what a
+-- statement of report names as the block a portfolio knows the network up
+-- to, and dates ("Haskoin.Wallet.Report.Statement"). The two come from
+-- one read of the row, so that a block always has its time. They are
+-- refused when either does not read.
+syncedBlockAt :: (MonadUnliftIO m) => Pool n -> ExceptT String (DB m) (Maybe (SyncedBlock, Word32))
+syncedBlockAt = storedOf (\row -> (,) <$> blockOf dBSyncedBlockBlock dBSyncedBlockHeight row <*> word32 (dBSyncedBlockTime row))
+
 -- | The settled block of a pool: the block of the main chain that stood
 -- 'settledDepth' blocks below the one its last sync reached, or nothing
 -- before its first sync. It is stored with the block the sync reached, and
@@ -160,7 +170,12 @@ settledHeightBelow height = height - min height settledDepth
 
 -- | One of the two blocks the row of a pool holds, read by its columns
 storedBlock :: (MonadUnliftIO m) => (DBSyncedBlock -> Text) -> (DBSyncedBlock -> Int) -> Pool n -> ExceptT String (DB m) (Maybe SyncedBlock)
-storedBlock hashOf heightOf = storedOf (\row -> SyncedBlock <$> hexToBlockHash (hashOf row) <*> word32 (heightOf row))
+storedBlock hashOf heightOf = storedOf (blockOf hashOf heightOf)
+
+-- | A block as two columns of the row of a pool hold it, or nothing when
+-- one of them does not read
+blockOf :: (DBSyncedBlock -> Text) -> (DBSyncedBlock -> Int) -> DBSyncedBlock -> Maybe SyncedBlock
+blockOf hashOf heightOf row = SyncedBlock <$> hexToBlockHash (hashOf row) <*> word32 (heightOf row)
 
 -- | What the function given reads in the row of a pool, or nothing before
 -- the first sync of the pool. A row in which it reads nothing is refused.

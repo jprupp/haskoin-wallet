@@ -26,8 +26,13 @@
 --   "Haskoin.Wallet.Report.BalanceStatement".
 --
 -- * What a statement is made from: the history of each portfolio
---   (the type t'PortfolioHistory') and the block the last sync reached
---   (the type t'SyncedTo').
+--   (the type t'PortfolioHistory'), and with it how far the last sync of
+--   that portfolio went on each network (the type t'PoolSync').
+--
+-- * How far a statement knows each network: the block every portfolio it
+--   covers has reached ('reachedByAll'), the portfolio that holds a
+--   statement back ('refuseBehind'), and the portfolio that stopped under
+--   a block the statement counts ('refuseAhead').
 --
 -- * What a statement covers (the type t'StatementScope'): every wallet, one
 --   wallet, or one portfolio.
@@ -47,22 +52,28 @@ module Haskoin.Wallet.Report.Statement
     StatementDate (..),
     PortfolioHistory (..),
     PoolHistory (..),
+    PoolSync (..),
     SyncedTo (..),
-    syncedTo,
     BlockNamed (..),
     Valuation (..),
     walletsOf,
+    networksOf,
     statementTimes,
 
     -- * What a statement covers
     StatementScope (..),
     covers,
+    coveredBy,
     scopeAmong,
     databaseNaming,
     scopeStated,
 
+    -- * How far a statement knows a network
+    refuseBehind,
+    refuseAhead,
+    reachedByAll,
+
     -- * Which transactions count
-    refuseStale,
     dayAt,
     confirmedIn,
     firstDaysCounted,
@@ -106,10 +117,10 @@ module Haskoin.Wallet.Report.Statement
 where
 
 import Control.Applicative ((<|>))
-import Control.Monad (forM_, unless)
+import Control.Monad (forM_, unless, when)
 import Crypto.Hash (SHA256 (..), hashWith)
 import Data.Containers.ListUtils (nubOrd)
-import Data.List (mapAccumL, nub, (\\))
+import Data.List (mapAccumL, nub, sortOn, (\\))
 import qualified Data.Map.Strict as Map
 import Data.Maybe (listToMaybe, mapMaybe)
 import Data.String.Conversions (cs)
@@ -117,14 +128,12 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (encodeUtf8)
 import Data.Time (Day, LocalTime (..), TimeZone, UTCTime, ZonedTime (..), defaultTimeLocale, formatTime, utcToLocalTime)
-import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts (showCoins)
-import Haskoin.Wallet.Database.BestBlock (BestBlock (..))
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), WalletNaming (..), portfolioRefName, walletName, walletNamingOf)
 import Haskoin.Wallet.Database.TxInfo
-import Haskoin.Wallet.Network (AnyNetwork, NetworkRecord, On (..))
+import Haskoin.Wallet.Network (AnyNetwork, NetworkRecord, On (..), onNetwork)
 import Haskoin.Wallet.Report.Layout (Fact (..))
 import Haskoin.Wallet.Report.Price (Price, priceText)
 import Haskoin.Wallet.Util (ZoneAt, offsetText)
@@ -151,24 +160,46 @@ data PortfolioHistory = PortfolioHistory
   }
   deriving (Eq, Show)
 
--- | The transactions of a portfolio on one network, as the history gives
--- them: what a t'PortfolioHistory' holds for each network, with it
-newtype PoolHistory n = PoolHistory [ListedTx n]
+-- | A portfolio on one network: how far its last sync went there, and
+-- its transactions, as the history gives them. It is what a
+-- t'PortfolioHistory' holds for each network, with it.
+data PoolHistory n = PoolHistory !PoolSync ![ListedTx n]
   deriving (Eq, Show)
 
--- | The block the last sync of a network reached, with its hash, and
--- the time of that block when the database has it
+-- | How far a portfolio knows a network: the block its own last sync
+-- reached there, or that it never synced there.
+--
+-- Each portfolio has its own. The database also keeps the best block of
+-- each network, which the newest sync of any portfolio wrote, and a
+-- statement does not go by it: a portfolio is often behind that block.
+-- The sync that follows a sending reads the portfolios of the payment
+-- alone, a block can come between the syncs of two portfolios of one
+-- sync, and a sync that fails for one portfolio keeps the others. What
+-- a portfolio knows stops at its own block, so a statement goes by the
+-- sync of each portfolio it covers ('refuseBehind', 'refuseAhead',
+-- 'reachedByAll').
+data PoolSync
+  = -- | The last sync of the portfolio on the network reached this block
+    PoolReached !SyncedTo
+  | -- | The portfolio has an address on the network and never synced
+    -- there. hw asked no server about that address, and the views say
+    -- that it is not synced.
+    PoolNeverSynced
+  | -- | The portfolio never synced on the network and has no address
+    -- there, so it holds nothing there. Most portfolios use one network
+    -- of the several that hw shows.
+    PoolWithoutAddress
+  deriving (Eq, Show)
+
+-- | The block the last sync of a portfolio reached on a network: its
+-- height, its hash, and the time of the block, which the sync stores
+-- with it
 data SyncedTo = SyncedTo
   { syncedToHeight :: !BlockHeight,
     syncedToHash :: !BlockHash,
-    syncedToTime :: !(Maybe UTCTime)
+    syncedToTime :: !UTCTime
   }
   deriving (Eq, Show)
-
--- | The block the last sync of a network reached, from the best block
--- the database keeps of it
-syncedTo :: BestBlock -> SyncedTo
-syncedTo best = SyncedTo best.blockHeight best.blockHash (posixSecondsToUTCTime . fromIntegral <$> best.blockTime)
 
 -- | The prices a statement values the balances at: the currency, the
 -- price of a coin of each network that has one, and where the prices
@@ -198,19 +229,23 @@ walletsOf histories =
   | (index, description) <- Map.toAscList (Map.fromList [(refWallet (historyRef history), historyWalletDescription history) | history <- histories])
   ]
 
+-- | The networks of the histories, each once, in the order they come:
+-- those hw shows. In a statement every portfolio has the same ones.
+networksOf :: [PortfolioHistory] -> [AnyNetwork]
+networksOf = nub . concatMap (map onNetwork . historyPools)
+
 -- | Every time a statement reads a day or a time of day from, in UTC:
 -- those of the confirmed transactions, and those of the blocks the last
--- syncs reached. The caller asks the computer for the zone at each
--- ('ZoneAt').
-statementTimes :: [(AnyNetwork, Maybe SyncedTo)] -> [PortfolioHistory] -> [UTCTime]
-statementTimes networks histories =
-  nubOrd $
-    [time | (_, Just synced) <- networks, Just time <- [syncedToTime synced]]
-      <> [ time
-         | history <- histories,
-           On _ (PoolHistory transactions) <- historyPools history,
-           Just (_, Just time) <- confirmedIn . listedTxInfo <$> transactions
-         ]
+-- syncs of the portfolios reached. The caller asks the computer for the
+-- zone at each ('ZoneAt').
+statementTimes :: [PortfolioHistory] -> [UTCTime]
+statementTimes histories =
+  nubOrd . concat $
+    [ [syncedToTime reached | PoolReached reached <- [sync]]
+        <> [time | Just (_, Just time) <- confirmedIn . listedTxInfo <$> transactions]
+    | history <- histories,
+      On _ (PoolHistory sync transactions) <- historyPools history
+    ]
 
 {- What a statement covers -}
 
@@ -249,6 +284,10 @@ covers scope ref = case scope of
   OneWallet wallet -> refWallet ref == wallet
   OnePortfolio portfolio -> ref == portfolio
 
+-- | The portfolios a statement of a scope covers, among those given
+coveredBy :: StatementScope -> [PortfolioHistory] -> [PortfolioHistory]
+coveredBy scope = filter (covers scope . historyRef)
+
 -- | The scope of a statement among the portfolios of the database: a
 -- scope that covers every one of them is that of every wallet. The one
 -- wallet of a database, or its one portfolio, is the whole of it, and
@@ -276,34 +315,142 @@ scopeStated scope = case scope of
   where
     shown = Text.pack . show
 
-{- Which transactions count -}
+{- How far a statement knows a network -}
+
+-- | Refuse a statement that a portfolio it covers holds back, given the
+-- scope of the statement, the date it stops at, and the histories of
+-- every portfolio of the database. The networks are looked at in their
+-- order, and on each the portfolios in theirs: the refusal names the
+-- first portfolio that is behind, as the views name a portfolio
+-- ('portfolioRefName').
+--
+-- A statement for the end of a day needs every portfolio it covers to
+-- know that day whole (@refuseStale@). A statement of now does not: a
+-- portfolio is behind the others in normal use (the type t'PoolSync'),
+-- and the statement then names the block they all reached
+-- ('reachedByAll'). It is still refused when it counts a block above
+-- that one ('refuseAhead').
+--
+-- Any statement is refused when a portfolio it covers has an address on
+-- a network, and never synced there, while another portfolio of the
+-- database did. hw asked no server about that address: the statement
+-- would show the portfolio with a balance of zero and no transaction,
+-- under a block that its sync never reached, and a reader would take the
+-- zero for what the chain says.
+--
+-- Two cases refuse nothing. A portfolio without an address on a network
+-- holds nothing there. And a network that no portfolio of the database
+-- ever synced with holds no statement back: an offline computer never
+-- syncs, and must still get its statements. The statement is made, and
+-- says that the network was never synced.
+--
+-- A portfolio the statement leaves out holds nothing back: --wallet and
+-- --portfolio give the statement of the portfolios that are up to date.
+refuseBehind :: StatementScope -> ZoneAt -> StatementDate -> [PortfolioHistory] -> Either String ()
+refuseBehind scope zoneAt date histories =
+  forM_ (networksOf histories) $ \net -> do
+    let everSynced = not (null [() | (_, PoolReached _) <- syncsOn net histories])
+    forM_ (syncsOn net (coveredBy scope histories)) $ \(ref, sync) -> case sync of
+      PoolReached reached -> refuseStale zoneAt date (portfolioRefName naming ref) net reached
+      PoolNeverSynced ->
+        when everSynced . Left $
+          "The addresses of "
+            <> cs (portfolioRefName naming ref)
+            <> " on "
+            <> net.name
+            <> " were never synced: the statement could miss their transactions. Run hw sync first"
+      PoolWithoutAddress -> Right ()
+  where
+    naming = databaseNaming histories
 
 -- | Refuse a statement that stops at the end of a day when the last sync
--- of a network reached a block dated on that day or before. The wallet
--- then does not know what happened up to the end of the day, and the
--- statement would leave it out without a word.
-refuseStale :: (NetworkRecord net) => ZoneAt -> StatementDate -> net -> Maybe SyncedTo -> Either String ()
-refuseStale zoneAt date net synced =
-  case (date, syncedDay zoneAt synced) of
-    (AtEndOf day _, Just reached) ->
-      unless (reached > day) . Left $
-        "The last sync of "
-          <> net.name
-          <> " reached a block dated "
-          <> cs (longDate reached)
-          <> ", and the statement is for the end of "
-          <> cs (longDate day)
-          <> ": it could miss transactions. Run hw sync first"
-    _ -> Right ()
+-- of a portfolio, named as given, reached a block of the network dated
+-- on that day or before, on the clock of the computer. The portfolio
+-- knows every day before the day of that block whole, and that day in
+-- part: later blocks may be dated on it too. So it does not know what
+-- happened up to the end of the day of the statement, and the statement
+-- would leave it out without a word.
+refuseStale :: (NetworkRecord net) => ZoneAt -> StatementDate -> Text -> net -> SyncedTo -> Either String ()
+refuseStale zoneAt date portfolio net reached = case date of
+  AtEndOf day _ ->
+    unless (reachedDay > day) . Left $
+      "The last sync of "
+        <> cs portfolio
+        <> " on "
+        <> net.name
+        <> " reached a block dated "
+        <> cs (longDate reachedDay)
+        <> ", and the statement is for the end of "
+        <> cs (longDate day)
+        <> ": it could miss transactions. Run hw sync first"
+  AtPreparation -> Right ()
+  where
+    reachedDay = dayAt zoneAt (syncedToTime reached)
 
--- | The day the wallet knows a network up to: the day the block its last
--- sync reached is dated on, on the clock of the computer. The wallet
--- knows every day before that one whole, and that day in part: later
--- blocks may be dated on it too. Nothing for a network that was never
--- synced, and for a block the database has no time of, which holds
--- nothing back.
-syncedDay :: ZoneAt -> Maybe SyncedTo -> Maybe Day
-syncedDay zoneAt synced = dayAt zoneAt <$> (synced >>= syncedToTime)
+-- | Refuse a statement that counts a block above the block that a
+-- portfolio it covers reached on a network, given the scope of the
+-- statement, the network, the last block the statement counts there
+-- ('lastBlockCounted') and the histories of every portfolio of the
+-- database. The refusal names the first such portfolio, in the order of
+-- 'refuseBehind'.
+--
+-- A statement must show one state of the chain for each portfolio it
+-- covers. The last block counted is found among the transactions of
+-- every portfolio of the database, so that a portfolio has the same
+-- balance in every statement. A portfolio whose last sync stopped under
+-- that block was never asked about the blocks between the two: it may
+-- have a transaction there that hw has not read. The statement would
+-- then show one portfolio as of the higher block and another as of a
+-- lower one, which is a state the chain never had. A portfolio the
+-- statement leaves out can set that block too: the refusal then holds
+-- for a statement narrowed down to a portfolio that is behind.
+--
+-- When every portfolio the statement covers reached the last block
+-- counted, nothing is refused, whatever blocks they stopped at: a
+-- statement of now is made with a portfolio behind another
+-- ('reachedByAll'). A portfolio that never synced on the network, or
+-- has no address there, is the matter of 'refuseBehind'.
+refuseAhead :: StatementScope -> AnyNetwork -> Maybe BlockHeight -> [PortfolioHistory] -> Either String ()
+refuseAhead scope net lastBlock histories =
+  forM_ lastBlock $ \height ->
+    forM_ (syncsOn net (coveredBy scope histories)) $ \(ref, sync) -> case sync of
+      PoolReached reached
+        | syncedToHeight reached < height ->
+            Left $
+              "The last sync of "
+                <> cs (portfolioRefName (databaseNaming histories) ref)
+                <> " on "
+                <> net.name
+                <> " stopped at block "
+                <> show (syncedToHeight reached)
+                <> ", and the statement counts a transaction of block "
+                <> show height
+                <> ": it could miss transactions. Run hw sync first"
+      _ -> Right ()
+
+-- | The block every portfolio given has reached on a network: the
+-- lowest of the blocks their last syncs reached there, which is what a
+-- statement of these portfolios names as the block it is synced to.
+-- Nothing when none of them ever synced there.
+--
+-- The portfolios are those a statement covers. One that is ahead of the
+-- others knows more, and the statement still says no more than what
+-- holds for each of them: it must not name a block that one of its
+-- portfolios never reached. When they all stopped at one block, it is
+-- that block. No block the statement counts is above it ('refuseAhead').
+reachedByAll :: AnyNetwork -> [PortfolioHistory] -> Maybe SyncedTo
+reachedByAll net histories = listToMaybe (sortOn syncedToHeight [reached | (_, PoolReached reached) <- syncsOn net histories])
+
+-- | How far each of the portfolios given knows a network, in their order
+syncsOn :: AnyNetwork -> [PortfolioHistory] -> [(PortfolioRef, PoolSync)]
+syncsOn net histories =
+  [ (historyRef history, sync)
+  | history <- histories,
+    pool@(On _ (PoolHistory sync _)) <- historyPools history,
+    onNetwork pool == net
+  ]
+
+{- Which transactions count -}
 
 -- | The day a time falls on, on the clock of the computer
 dayAt :: ZoneAt -> UTCTime -> Day
@@ -383,21 +530,24 @@ unconfirmedLeftOut transactions = (length (nubOrd (fst <$> unconfirmed)), sum (s
         Store.MemRef _ <- [chainBlock status]
       ]
 
--- | The block the last sync reached, as a statement names it, with its
+-- | The block the last syncs reached, as a statement names it, with its
 -- time on the clock of the computer
 syncedBlock :: ZoneAt -> SyncedTo -> BlockNamed
-syncedBlock zoneAt to =
-  BlockNamed (syncedToHeight to) (Just (syncedToHash to)) ((\time -> utcToLocalTime (zoneAt time) time) <$> syncedToTime to)
+syncedBlock zoneAt reached =
+  BlockNamed (syncedToHeight reached) (Just (syncedToHash reached)) (Just (utcToLocalTime (zoneAt time) time))
+  where
+    time = syncedToTime reached
 
--- | A block a statement counts up to, at the height given, as the
--- statement names it. Its time is that of the transactions it holds,
--- among those given. Its hash is known when it is the block the last
--- sync reached, and is otherwise asked of the server ('withBlockHash').
-countedBlock :: ZoneAt -> Maybe SyncedTo -> [TxInfo n] -> BlockHeight -> BlockNamed
+-- | A block a report counts up to, at the height given, as the report
+-- names it. Its time is that of the transactions it holds, among those
+-- given. Its hash is known when it is the block the report names as the
+-- one the last sync reached, which is given when there is one, and is
+-- otherwise asked of the server ('withBlockHash').
+countedBlock :: ZoneAt -> Maybe BlockNamed -> [TxInfo n] -> BlockHeight -> BlockNamed
 countedBlock zoneAt synced transactions height =
   BlockNamed
     height
-    (listToMaybe [syncedToHash to | Just to <- [synced], syncedToHeight to == height])
+    (listToMaybe [hash | Just reached <- [synced], blockNamedHeight reached == height, Just hash <- [blockNamedHash reached]])
     (listToMaybe [utcToLocalTime (zoneAt time) time | (confirmedAt, Just time) <- mapMaybe confirmedIn transactions, confirmedAt == height])
 
 -- | A block of a network with the hash given for its network and its
@@ -575,8 +725,9 @@ valuationFacts valuation =
   | Just prices <- [valuation]
   ]
 
--- | The fact that says how far each network was synced: the block its
--- last sync reached, with its date, or that it was never synced
+-- | The fact that says how far each network was synced: the block the
+-- last syncs of the portfolios of the statement reached
+-- ('reachedByAll'), with its date, or that it was never synced
 syncFacts :: [(AnyNetwork, Maybe BlockNamed)] -> [Fact]
 syncFacts networks = [Fact "Blockchain data" (syncedLine <$> networks)]
   where

@@ -578,7 +578,7 @@ poolSyncedTo to pool = lift $ do
   updateSyncedBlock pool reached time reached
   where
     reached = SyncedBlock (syncedToHash to) (syncedToHeight to)
-    time = maybe (error "poolSyncedTo: a block with no time") (floor . utcTimeToPOSIXSeconds) (syncedToTime to)
+    time = floor (utcTimeToPOSIXSeconds (syncedToTime to))
 
 -- | The BIP44 account of portfolio 0 of the test wallet on Bitcoin,
 -- m/44'/0'/0', the portfolio created when missing

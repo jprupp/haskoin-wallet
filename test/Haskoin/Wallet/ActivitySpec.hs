@@ -17,7 +17,7 @@ import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Activity
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
-import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
+import Haskoin.Wallet.Network (On (..))
 import Haskoin.Wallet.Report.AccountStatement
 import Haskoin.Wallet.Report.BalanceStatement
 import Haskoin.Wallet.Report.Statement
@@ -52,7 +52,7 @@ lateOnNovember30 = UTCTime (fromGregorian 2023 11 30) (23 * 3600 + 30 * 60)
 -- | The block 800002, dated at the time given, as the best block of
 -- btc: what a statement reads of the last sync
 syncedAt :: UTCTime -> SyncedTo
-syncedAt time = SyncedTo 800002 (fakeBlockHash 2) (Just time)
+syncedAt time = SyncedTo 800002 (fakeBlockHash 2) time
 
 -- | 5 Mar 2024 at 12:00 UTC: a sync that reached a block of that time
 -- knows the whole of February 2024 and of every month before
@@ -298,7 +298,7 @@ spec = do
       let history = [datedAt (noonOf 2023 12 20) spent, received]
           opening = fmap (map activityOpening . concatMap activityPortfolios . accountsAssets)
       ( figuresOf (activityOver [november] inMarch history),
-        opening (accountStatement EveryWallet (const cet) (PeriodStart (fromGregorian 2023 12 1) cet) (AtEndOf (fromGregorian 2023 12 31) cet) [(AnyNetwork btc, Just (syncedAt inMarch))] [savings history])
+        opening (accountStatement EveryWallet (const cet) (PeriodStart (fromGregorian 2023 12 1) cet) (AtEndOf (fromGregorian 2023 12 31) cet) [reaching (syncedAt inMarch) (savings history)])
         )
         `shouldBe` (Right [whole 1 50000 0 0 50000], Right [50000])
 
@@ -306,7 +306,7 @@ spec = do
     it "gives a day the balance the balance statement of that day gives the portfolio" $ do
       let held = fmap (map (sum . map holdingBalance . holdingsAddresses) . concatMap assetPortfolios . statementAssets)
       ( balancesOf (activityOver [november] inMarch [spent, received]),
-        held (balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) [(AnyNetwork btc, Just (syncedAt inMarch))] [savings [spent, received]])
+        held (balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) [reaching (syncedAt inMarch) (savings [spent, received])])
         )
         `shouldBe` (Right [BalancePoint day14 9000], Right [9000])
 
@@ -356,7 +356,7 @@ datedHistory = do
 -- reached the block 800100 at the time given
 statedFigures :: [TxInfo 'Btc] -> [TxInfo 'Btc] -> UTCTime -> CalendarMonth -> MonthFigures
 statedFigures own others reached month =
-  case accountStatement (OnePortfolio mainPortfolioRef) (const cet) (PeriodStart (firstDayOf month) cet) (AtEndOf (lastDayOf month) cet) [(AnyNetwork btc, Just (SyncedTo 800100 (fakeBlockHash 9) (Just reached)))] histories of
+  case accountStatement (OnePortfolio mainPortfolioRef) (const cet) (PeriodStart (firstDayOf month) cet) (AtEndOf (lastDayOf month) cet) (reaching (SyncedTo 800100 (fakeBlockHash 9) reached) <$> histories) of
     Right statement
       | [account] <- concatMap activityPortfolios (accountsAssets statement) ->
           MonthFigures
@@ -370,5 +370,5 @@ statedFigures own others reached month =
   where
     histories =
       [ savings own,
-        PortfolioHistory (PortfolioRef 0 1) "" "Spending" [On btc (PoolHistory [ListedTx info Nothing | info <- others])]
+        PortfolioHistory (PortfolioRef 0 1) "" "Spending" [On btc (PoolHistory PoolNeverSynced [ListedTx info Nothing | info <- others])]
       ]

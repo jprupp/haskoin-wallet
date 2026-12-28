@@ -71,6 +71,7 @@ module Haskoin.Wallet.Report.PaymentConfirmation
     PaidAddress (..),
     PaymentConfirmation (..),
     paymentConfirmation,
+    paymentTimes,
     paymentValued,
     paymentBlocksUnnamed,
     namingPaymentBlock,
@@ -87,11 +88,13 @@ import Data.Ord (Down (..))
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Data.Time (LocalTime (..), TimeZone, ZonedTime (..), utcToLocalTime)
+import Data.Time (LocalTime (..), TimeZone, UTCTime, ZonedTime (..), utcToLocalTime)
+import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Data.Type.Equality ((:~:) (..))
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts (showCoins)
+import Haskoin.Wallet.Database.BestBlock (BestBlock (..))
 import Haskoin.Wallet.Database.Portfolio (Placed (..), PortfolioRef (..), WalletNaming (..), portfolioRefName, walletName)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), sameNetwork)
@@ -136,7 +139,8 @@ data PaymentConfirmation = PaymentConfirmation
     paymentBlock :: !BlockNamed,
     -- | That block and the blocks built on it, up to the last sync
     paymentConfirmations :: !Natural,
-    -- | The block the last sync of the network reached
+    -- | The best block of the network, which the newest sync of any
+    -- portfolio reached: the confirmations are counted up to it
     paymentSynced :: !(Maybe BlockNamed),
     -- | The addresses the confirmation lists, the one paid the most
     -- first: those of others for a payment sent, and those of the
@@ -184,14 +188,19 @@ paymentPartial payment = paymentLeftOut payment > 0
 -- those of every portfolio of the database, covered or not, each with
 -- the transaction as the portfolio sees it when it does. They may hold
 -- other transactions, which are left aside. The networks come each with
--- the block the last sync reached. The function gives the zone of the
--- clock of the computer at a time.
+-- its best block, the one the newest sync of any portfolio reached: the
+-- confirmations of the transaction are counted up to it, so it is the
+-- block the confirmation names for them. A statement goes by the sync
+-- of each portfolio instead ('refuseBehind'), which a confirmation has
+-- no use for: it states one transaction, and nothing of what a
+-- portfolio holds. The function gives the zone of the clock of the
+-- computer at a time.
 --
 -- It is refused when the wallet does not have the transaction, when the
 -- transaction is not in a block, when the scope has no part in it, when
 -- it has no single payer, when it pays nobody, and when an address
 -- given is not one it pays. Each refusal says which.
-paymentConfirmation :: StatementScope -> ZoneAt -> TxHash -> [Text] -> [(AnyNetwork, Maybe SyncedTo)] -> [PortfolioHistory] -> Either String PaymentConfirmation
+paymentConfirmation :: StatementScope -> ZoneAt -> TxHash -> [Text] -> [(AnyNetwork, Maybe BestBlock)] -> [PortfolioHistory] -> Either String PaymentConfirmation
 paymentConfirmation asked zoneAt txid listed networks histories =
   case everyView of
     [] -> Left ("The wallet has no transaction " <> named)
@@ -255,7 +264,7 @@ paymentConfirmation asked zoneAt txid listed networks histories =
             paymentTime = (\time -> (utcToLocalTime (zoneAt time) time, zoneAt time)) <$> chainTime status,
             paymentBlock = countedBlock zoneAt (syncedOn (AnyNetwork net)) [firstInfo] height,
             paymentConfirmations = chainConfirmations status,
-            paymentSynced = syncedBlock zoneAt <$> syncedOn (AnyNetwork net),
+            paymentSynced = syncedOn (AnyNetwork net),
             paymentPaid = paidOf kept,
             paymentUnaddressed = keptBesides,
             paymentLeftOut = leftOut,
@@ -276,7 +285,7 @@ paymentConfirmation asked zoneAt txid listed networks histories =
     everyView =
       [ On net (Placed (historyRef history) info)
       | history <- histories,
-        On net (PoolHistory transactions) <- historyPools history,
+        On net (PoolHistory _ transactions) <- historyPools history,
         info <- listedTxInfo <$> transactions,
         namedBy info
       ]
@@ -287,8 +296,9 @@ paymentConfirmation asked zoneAt txid listed networks histories =
     namedBy info = case txInfoStatus info of
       OnChain status -> chainTxid status == txid
       Pending status -> pendingNosigHash status == txid || pendingTxid status == Just txid
-    syncedOn :: AnyNetwork -> Maybe SyncedTo
-    syncedOn net = listToMaybe [synced | (syncedNet, Just synced) <- networks, syncedNet == net]
+    -- The best block of a network, as the confirmation names it
+    syncedOn :: AnyNetwork -> Maybe BlockNamed
+    syncedOn net = listToMaybe [bestNamed zoneAt best | (bestNet, Just best) <- networks, bestNet == net]
     -- A transaction in a block, with the height of the block, or why it
     -- is not one
     confirmedStatus :: TxInfo n -> Either String (ChainStatus, BlockHeight)
@@ -315,6 +325,24 @@ paymentConfirmation asked zoneAt txid listed networks histories =
     transferHint scoped
       | length scoped > 1 = " To confirm it as a payment between " <> cs (namesOf (fst <$> scoped)) <> ", name the one that paid, or the one that was paid, with --wallet and --portfolio"
       | otherwise = ""
+
+-- | The best block of a network as a confirmation names it, with its
+-- time on the clock of the computer when the database has it
+bestNamed :: ZoneAt -> BestBlock -> BlockNamed
+bestNamed zoneAt best =
+  BlockNamed best.blockHeight (Just best.blockHash) ((\time -> utcToLocalTime (zoneAt time) time) <$> bestTime best)
+
+-- | When the best block of a network was mined, when the database has
+-- its time
+bestTime :: BestBlock -> Maybe UTCTime
+bestTime best = posixSecondsToUTCTime . fromIntegral <$> best.blockTime
+
+-- | Every time a confirmation reads a day or a time of day from, in
+-- UTC: those of the best blocks of the networks, and those the
+-- histories give ('statementTimes'). The caller asks the computer for
+-- the zone at each ('ZoneAt').
+paymentTimes :: [(AnyNetwork, Maybe BestBlock)] -> [PortfolioHistory] -> [UTCTime]
+paymentTimes networks histories = [time | (_, Just best) <- networks, Just time <- [bestTime best]] <> statementTimes histories
 
 -- | The addresses of a map as a confirmation lists them: the one paid
 -- the most first, and those paid the same in the order of their text

@@ -2,7 +2,26 @@
 
 The layout of `report` (`Report/Layout.hs`): page breaks, items cut across
 pages, the measure of text. The module header says how blocks and items are
-placed; the mnemonic sheet has its own note.
+placed; the mnemonic sheet has its own note. Also the sync a statement goes
+by.
+
+## The sync a statement goes by
+
+- Each pool of a history comes with its own last sync (`PoolSync`), which
+  `poolSync` of `Commands/Report.hs` reads from `d_b_synced_block`. The rules
+  are `refuseBehind` and `reachedByAll` (`Report/Statement.hs`). The payment
+  confirmation alone reads the best block (`getBest`), for its confirmations.
+- `refuseAhead` refuses a statement whose last block counted, that of every
+  portfolio of the database, is above the block a covered portfolio reached:
+  each statement calls it per network, after `refuseBehind`. Through hw:
+  `portfolio1LeftOut`, then `portfolio1StoppedAt800000`.
+- Tests: a pool of the builders (`savings`, `spending`) never synced, which
+  refuses nothing until another pool of its network has a block. `reaching`
+  (`Report/TestUtils.hs`) gives a portfolio one. Through hw:
+  `portfolio1LeftOut`, `portfolio1SyncInNovember`, `portfolio1WithAddress`.
+- A console block of the manual with the refusal for a day: the day must be
+  over when hw runs. Copy a test home and set `time` of `d_b_synced_block`,
+  as the last entry of `activity.md` says.
 
 ## Checking a page break
 
@@ -13,9 +32,10 @@ placed; the mnemonic sheet has its own note.
 - Lay out many lengths with `reportPages` and look at the lowest text of each
   page: a `pdftotext` sweep missed a bug. To see a page, a temporary spec
   writes a PDF to the scratchpad; `pdftoppm -r 80 -png`, then read the PNG.
-- A change of the layout that must leave every report as it is: write sample
-  reports with `reportPdf` before and after, and compare the bytes. The file
-  is deterministic (no clock, no random id).
+- A change that must leave every report as it is: write sample reports with
+  `reportPdf` before and after, and compare the bytes (no clock, no random
+  id). A temporary `it` of the Report specs writes them to a folder an
+  environment variable names: run it before the first edit, no second build.
 
 ## Measuring text
 

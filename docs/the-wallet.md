@@ -1480,9 +1480,78 @@ or a past period keeps its reference however often you make it, as long as
 nothing in it changes. So does a payment confirmation, while its transaction
 gains confirmations.
 
+**The last sync.** A statement goes by the last sync of each portfolio it
+covers, on each network. A portfolio can be behind the others: the sync that
+follows a payment reads only the portfolios of that payment, and a sync
+leaves a portfolio out when its server fails. `hw` refuses a statement for
+the end of a day when the last sync of one of its portfolios stopped on that
+day or before it. That portfolio knows nothing of the rest of the day, and
+the statement could miss a payment. The message names the portfolio and the
+network:
+
+```console
+$ hw report balances-2025.pdf --balances --date 2025-12-31
+Error: The last sync of portfolio1 on btc reached a block dated 14 November
+2025, and the statement is for the end of 31 December 2025: it could miss
+transactions. Run hw sync first
+```
+
+Run [`sync`](wallets-and-portfolios.md#hw-sync) without options, which brings every portfolio up to
+date, then `report` again. Or narrow the statement down with `--wallet` and
+`--portfolio`, to the portfolios that are up to date: a portfolio that the
+statement leaves out does not hold it back.
+
+```console
+$ hw report savings-2025.pdf --balances --date 2025-12-31 --portfolio 0
+Written to savings-2025.pdf
+```
+
+The same holds for the last day of an account statement, the day of `--to`.
+A statement for now is not refused for the day of a sync: it names the block
+that every portfolio it covers has reached.
+
+`hw` refuses a statement, for a day or for now, when it counts a transaction
+of a block above the block where the last sync of one of its portfolios
+stopped. That portfolio could have a transaction between the two blocks that
+`hw` has not read, and the statement would show its portfolios at two
+different states of the chain:
+
+```console
+$ hw report balances.pdf --balances
+Error: The last sync of portfolio1 on btc stopped at block 800002, and the
+statement counts a transaction of block 800003: it could miss transactions. Run
+hw sync first
+```
+
+Run `sync` without options, then `report` again. The block that counts is the
+last one with a transaction of any portfolio, so the statement of
+`portfolio1` alone is refused too. A statement narrowed down to the
+portfolios that reached that block is made. When no transaction lies above
+the block of the portfolio that is behind, the statement is made.
+
+`hw` also refuses a statement, for a day or for now, when a portfolio it
+covers has an address on a network and never synced there, while another
+portfolio did:
+
+```console
+$ hw report balances.pdf --balances
+Error: The addresses of portfolio1 on btc were never synced: the statement could
+miss their transactions. Run hw sync first
+```
+
+The statement would show that portfolio with a balance of zero, which `hw`
+never asked a server about. A portfolio without an address on a network
+holds nothing there, and holds no statement back. Neither does a network
+that no portfolio ever synced with, as on an offline computer: the statement
+is made, and says that the network is not synchronised.
+
 **The blocks.** A report names the blocks it rests on, on each network, by
 their height and their hash: the block the last sync reached, and the last
-block with a transaction of your wallets that it counts. That block can be
+block with a transaction of your wallets that it counts. When the portfolios
+of a statement stopped at different blocks, the block of the last sync is the
+lowest of them, the one that every portfolio has reached. A payment
+confirmation names the block the newest sync of the network reached, which
+its confirmations are counted up to. The last block with a transaction can be
 dated days before the date of the report: the blocks after it hold nothing of
 yours, and a note of the report says so. An account statement also names the
 last such block before its period. A payment confirmation names the block of its transaction. The hash
@@ -1515,10 +1584,17 @@ whose text is in the folder `fonts` of the source.
 >   end of last year lists the addresses that have the tag today, with what
 >   they held that day. An address you tagged since then is in it, and an
 >   address you took the tag off is not.
-> - **`hw` refuses a statement for a day when the last sync stopped on that
->   day or before it.** The wallet then knows nothing of the rest of the day,
->   and the statement could miss a payment. Run `sync`, then `report` again.
->   The same holds for the last day of an account statement.
+> - **`hw` refuses a statement for a day when the last sync of a portfolio it
+>   covers stopped on that day or before it.** That portfolio then knows
+>   nothing of the rest of the day, and the statement could miss a payment.
+>   Run `sync`, then `report` again, or narrow the statement down to the
+>   portfolios that are up to date, as **The last sync** explains above. The
+>   same holds for the last day of an account statement.
+> - **`hw` refuses a statement that counts a transaction above the block
+>   where the last sync of a portfolio it covers stopped.** A statement for
+>   now is refused that way too. Run `sync`, then `report` again, as **The
+>   last sync** explains above. The last block with a transaction that a
+>   statement names is then never higher than the block of the last sync.
 > - **`--date` is the day of a balance statement, and `--from` and `--to` the
 >   period of an account statement.** `hw` refuses a date option that does
 >   not go with the report, so that it never ignores one without telling

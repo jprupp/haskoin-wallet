@@ -49,13 +49,13 @@
 --
 -- = What the wallet knows
 --
--- A statement for a day is refused when the last sync reached a block
--- dated on that day or before
--- ('Haskoin.Wallet.Report.Statement.refuseStale'): the wallet does not
--- know the whole of that day. A program that shows the wallet cannot be
--- refused the whole answer for that. So each month says what the wallet
--- knows of it (the type t'Coverage'), by the same rule, from the day the
--- portfolio knows the network up to:
+-- A statement for a day is refused when the last sync of a portfolio it
+-- covers reached a block dated on that day or before
+-- ('Haskoin.Wallet.Report.Statement.refuseBehind'): the portfolio does
+-- not know the whole of that day. A program that shows the wallet cannot
+-- be refused the whole answer for that. So each month says what the
+-- wallet knows of it (the type t'Coverage'), by the same rule, from the
+-- day the portfolio knows the network up to:
 --
 -- * A month that ended before that day is whole.
 --
@@ -72,8 +72,9 @@
 -- the best block of the network, which the newest sync of any portfolio
 -- there reached: a sync that fails for one portfolio, and the sync that
 -- follows a sending, leave a portfolio at an older block. A statement
--- goes by the best block of the network for every portfolio, and does
--- not see a portfolio that is behind it.
+-- goes by the same block of each portfolio it covers
+-- (the type t'Haskoin.Wallet.Report.Statement.PoolSync'), so the two
+-- agree on what a portfolio knows.
 --
 -- A transaction counts on the first day its block counts for, and on the
 -- day the figures stop at the latest: the wallet knows no later day. So

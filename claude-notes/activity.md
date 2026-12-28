@@ -23,8 +23,8 @@ the keys of `--json` in `docs/transactions.md`.
   (`syncAfterSending` reads the touched pools alone), after a `sync` whose
   store failed partway (`syncEach`), and when a block comes between the
   syncs of two pools of one `sync`. Its figures go up to its own sync.
-- `report` goes by the best block of the network for every portfolio
-  (`refuseStale`): a statement does not see a pool that is behind.
+- A statement of `report` goes by the same row, for each pool it covers:
+  `claude-notes/pdf-reports.md`, "The sync a statement goes by".
 
 ## What it costs
 

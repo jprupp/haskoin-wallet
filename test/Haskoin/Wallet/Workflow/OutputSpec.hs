@@ -3935,8 +3935,88 @@ reportSpec =
         tenDaysAgo <- showGregorian . addDays (-10) . utctDay <$> getCurrentTime
         let file = home </> "balances.pdf"
         run <- hwWithEnv [("TZ", "UTC")] home ["report", file, "--balances", "--date", tenDaysAgo] []
+        run `shouldSatisfy` printedSentence "The last sync of portfolio0 on btc reached a block dated"
         run `shouldSatisfy` printedSentence "it could miss transactions. Run hw sync first"
         doesFileExist file `shouldReturn` False
+
+    -- The sync that followed a payment of portfolio0 left portfolio1 at
+    -- the block 800002, which is dated 20 Nov 2023 at 12:00 UTC here.
+    -- portfolio0 synced minutes ago, up to the block 800003.
+    it "is refused for a day one portfolio was last synced on, though the other synced after it, names that portfolio, and writes no file" $
+      withChain paidToPortfolio1Chain $ \home chain -> do
+        portfolio1LeftOut home chain
+        portfolio1SyncInNovember home
+        let file = home </> "balances.pdf"
+        run <- hwWithEnv [("TZ", "UTC0")] home ["report", file, "--balances", "--date", "2023-11-20"] []
+        run `shouldSatisfy` printedSentence "The last sync of portfolio1 on btc reached a block dated 20 November 2023, and the statement is for the end of 20 November 2023: it could miss transactions. Run hw sync first"
+        doesFileExist file `shouldReturn` False
+
+    -- portfolio0 received 50000, then paid 40000 to portfolio1 with a fee
+    -- of 1000: 50000 - 41000 = 9000 on 20 Nov 2023. Its payment of 5000
+    -- is in no block.
+    it "is made for that day with --portfolio, for the portfolio that synced after it" $
+      withChain paidToPortfolio1Chain $ \home chain -> do
+        portfolio1LeftOut home chain
+        portfolio1SyncInNovember home
+        let file = home </> "balances.pdf"
+        _ <- hwWithEnv [("TZ", "UTC0")] home ["report", file, "--balances", "--date", "2023-11-20", "--portfolio", "0"] []
+        bitcoinRow file `shouldReturn` ["Bitcoin", "BTC", "1", "0.00009000"]
+
+    -- Both last syncs are dated 2 Jan 2024 at 12:00 UTC here: that of
+    -- portfolio0 reached the block 800003, the best block of btc, and
+    -- that of portfolio1 the block 800002
+    it "is made for now when a portfolio is behind another, and names the lower of the blocks their last syncs reached" $
+      withChain paidToPortfolio1Chain $ \home chain -> do
+        portfolio1LeftOut home chain
+        lastSyncInJanuary home
+        let file = home </> "balances.pdf"
+        _ <- hwWithEnv [("TZ", "UTC0")] home ["report", file, "--balances"] []
+        texts <- textsOf file
+        take 1 (filter ("Bitcoin: " `Text.isPrefixOf`) texts) `shouldBe` ["Bitcoin: synchronised to block 800002, dated 2 January 2024, 12:00"]
+
+    -- The last sync of portfolio0 reached the block 800003. That of
+    -- portfolio1 stopped at the block 800000 here, and the payment of
+    -- portfolio0 to portfolio1 is in the block 800001.
+    it "is refused for now when it counts a transaction of a block above the block the last sync of a portfolio stopped at, names that portfolio and both blocks, and writes no file" $
+      withChain paidToPortfolio1Chain $ \home chain -> do
+        portfolio1LeftOut home chain
+        portfolio1StoppedAt800000 home
+        let file = home </> "balances.pdf"
+        run <- hw home ["report", file, "--balances"] []
+        run `shouldSatisfy` printedSentence "The last sync of portfolio1 on btc stopped at block 800000, and the statement counts a transaction of block 800001: it could miss transactions. Run hw sync first"
+        doesFileExist file `shouldReturn` False
+
+    -- portfolio0 synced. portfolio1 was created after that sync, and has
+    -- a receiving address on btc.
+    it "is refused when a portfolio has an address on a network and never synced there, beside a portfolio that did, and writes no file" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        synced home
+        portfolio1WithAddress home
+        let file = home </> "balances.pdf"
+        run <- hw home ["report", file, "--balances"] []
+        run `shouldSatisfy` printedSentence "The addresses of portfolio1 on btc were never synced: the statement could miss their transactions. Run hw sync first"
+        doesFileExist file `shouldReturn` False
+
+    -- portfolio1 has no address on any network: it holds nothing
+    it "is made when the portfolio that never synced has no address, with a balance of zero for it" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        newTestPortfolio home
+        let file = home </> "balances.pdf"
+        _ <- answer home ["report", file, "--balances"] []
+        texts <- textsOf file
+        texts `shouldSatisfy` isInfixOf ["portfolio0", "1", "0.00050000", "portfolio1", "0", "0.00000000", "Total Bitcoin", "1", "0.00050000"]
+
+    -- No portfolio ever synced, as on an offline computer
+    it "is made when no portfolio ever synced, though each has an address, and says that the network is not synchronised" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        portfolio1WithAddress home
+        let file = home </> "balances.pdf"
+        _ <- answer home ["report", file, "--balances"] []
+        texts <- textsOf file
+        take 1 (filter ("Bitcoin: " `Text.isPrefixOf`) texts) `shouldBe` ["Bitcoin: not synchronised"]
 
     it "is refused a file that exists, and the file is kept" $
       withHome $ \home -> do
@@ -4162,7 +4242,20 @@ accountReportSpec =
         tenDaysAgo <- showGregorian . addDays (-10) . utctDay <$> getCurrentTime
         let file = home </> "statement.pdf"
         run <- hwWithEnv [("TZ", "UTC")] home ["report", file, "--transactions", "--from", "2023-11-01", "--to", tenDaysAgo] []
+        run `shouldSatisfy` printedSentence "The last sync of portfolio0 on btc reached a block dated"
         run `shouldSatisfy` printedSentence "it could miss transactions. Run hw sync first"
+        doesFileExist file `shouldReturn` False
+
+    -- The sync that followed a payment of portfolio0 left portfolio1 at
+    -- the block 800002, which is dated 20 Nov 2023 at 12:00 UTC here.
+    -- portfolio0 synced minutes ago, up to the block 800003.
+    it "is refused a period that ends on the day one portfolio was last synced on, though the other synced after it, and names that portfolio" $
+      withChain paidToPortfolio1Chain $ \home chain -> do
+        portfolio1LeftOut home chain
+        portfolio1SyncInNovember home
+        let file = home </> "statement.pdf"
+        run <- hwWithEnv [("TZ", "UTC0")] home ["report", file, "--transactions", "--from", "2023-11-01", "--to", "2023-11-20"] []
+        run `shouldSatisfy` printedSentence "The last sync of portfolio1 on btc reached a block dated 20 November 2023, and the statement is for the end of 20 November 2023: it could miss transactions. Run hw sync first"
         doesFileExist file `shouldReturn` False
 
     it "is answered in --json by the file written" $

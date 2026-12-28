@@ -96,8 +96,14 @@ that day, on the clock of this computer. So --date 2025-12-31 gives what the
 wallet held as the year 2025 ended. The day must be over.
 
 For a day in the past, the statement counts the blocks dated on that day or
-before. hw refuses the statement when the last sync stopped on that day or
-before it, since the statement could miss transactions.
+before. hw refuses the statement when the last sync of a portfolio it covers
+stopped on that day or before it, since the statement could miss
+transactions. Run sync, or give the portfolios that are up to date with
+--wallet and --portfolio.
+
+hw also refuses a statement, for a day or for now, that counts a transaction
+of a block above the block where the last sync of a portfolio it covers
+stopped. Run sync, which brings every portfolio up to date.
 
 With --tag, the balance statement lists only the addresses that have a tag.
 With --untagged, it lists only the addresses that have none. These are the

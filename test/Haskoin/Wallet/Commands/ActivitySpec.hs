@@ -298,7 +298,7 @@ spec =
         Nothing
         ( do
             pool <- paidAndSpentAt seenTime (UTCTime (fromGregorian 2024 1 31) (23 * 3600 + 10 * 60))
-            poolSyncedTo (SyncedTo 800002 (fakeBlockHash 2) (Just (UTCTime (fromGregorian 2024 1 31) (22 * 3600 + 50 * 60)))) pool
+            poolSyncedTo (SyncedTo 800002 (fakeBlockHash 2) (UTCTime (fromGregorian 2024 1 31) (22 * 3600 + 50 * 60))) pool
         )
         `shouldReturn` ResponseActivity
           [ ( mainPlace,
@@ -331,10 +331,10 @@ spec =
     -- 12:00 UTC. portfolio0 stays the active one.
     oneSyncedInNovember = do
       pool <- paidAndSpent
-      poolSyncedTo (SyncedTo 800001 (fakeBlockHash 1) (Just (noonOf 2023 11 20))) pool
+      poolSyncedTo (SyncedTo 800001 (fakeBlockHash 1) (noonOf 2023 11 20)) pool
       second <- nextPortfolioOf testMnemonic
       (account, _) <- accountOf second btc Bip44
       _ <- genExtAddress def account ""
       _ <- lift $ repsertSummary (portfolioPool second btc) (fakeTxHash 2) (Store.BlockRef 800001 1) seenTime spendSeenByPortfolio1 Nothing
-      poolSyncedTo (SyncedTo 800002 (fakeBlockHash 2) (Just (noonOf 2024 1 15))) (portfolioPool second btc)
+      poolSyncedTo (SyncedTo 800002 (fakeBlockHash 2) (noonOf 2024 1 15)) (portfolioPool second btc)
       return second

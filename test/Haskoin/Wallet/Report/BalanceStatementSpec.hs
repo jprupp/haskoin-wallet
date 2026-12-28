@@ -36,7 +36,7 @@ import Test.Hspec
 -- | The statement of the portfolios at a date on a clock of Central
 -- Europe in winter, on btc alone, which was never synced
 statementAt :: StatementDate -> [PortfolioHistory] -> Either String Statement
-statementAt date = balanceStatement EveryWallet (const cet) date [(AnyNetwork btc, Nothing)]
+statementAt date = balanceStatement EveryWallet (const cet) date
 
 -- | The addresses with a balance of each portfolio of a statement, on
 -- its first network
@@ -57,8 +57,7 @@ statementOfYear transactions =
     EveryWallet
     (const cet)
     (AtEndOf (fromGregorian 2023 12 31) cet)
-    [(AnyNetwork btc, Just syncedInJanuary), (AnyNetwork bch, Just syncedInJanuary)]
-    [PortfolioHistory mainPortfolioRef "" "Savings" [On btc (PoolHistory [ListedTx info Nothing | info <- transactions]), On bch (PoolHistory [])]]
+    [reaching syncedInJanuary (PortfolioHistory mainPortfolioRef "" "Savings" [On btc (PoolHistory PoolNeverSynced [ListedTx info Nothing | info <- transactions]), On bch (PoolHistory PoolNeverSynced [])])]
 
 -- | The report of that statement, made at 'preparedAt'
 reportOfYear :: [TxInfo 'Btc] -> Either String Report
@@ -149,7 +148,7 @@ spec = do
     -- of UTC
     it "reads the day of a block on the clock of the computer" $ do
       let twoHoursAhead = TimeZone 120 False "EET"
-      heldBy (balanceStatement EveryWallet (const twoHoursAhead) (AtEndOf day14 cet) [(AnyNetwork btc, Nothing)] [savings [received]]) `shouldBe` Right [[]]
+      heldBy (balanceStatement EveryWallet (const twoHoursAhead) (AtEndOf day14 cet) [savings [received]]) `shouldBe` Right [[]]
 
     -- Block 800000 is dated 00:05 on the 15th in Central Europe, 23:05
     -- UTC on the 14th. Block 800001, which spends its coin, is dated
@@ -172,7 +171,7 @@ spec = do
       -- transaction of block 800001, dated a week after the 14th
       let aWeekLater = UTCTime (fromGregorian 2023 11 21) (10 * 3600)
           receivedBy1 = paymentSummary {summaryAmount = 40000, summaryMyOutputs = Map.fromList [(otherAddr 0, MyOutputs 40000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "")]}
-          holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory [ListedTx (datedAt aWeekLater (txOnChain receivedBy1 2 (Store.BlockRef 800001 1) 2 False "")) Nothing])]
+          holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory PoolNeverSynced [ListedTx (datedAt aWeekLater (txOnChain receivedBy1 2 (Store.BlockRef 800001 1) 2 False "")) Nothing])]
           both = [savings [datedAt aWeekLater spent, received], holidays]
           paidTo1 = AddressHolding "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" (legacyPath (Deriv :/ idx 0 :/ idx 0)) "" 40000
       (heldBy (statementAt (AtEndOf day14 cet) both), heldBy (statementAt (AtEndOf (fromGregorian 2023 11 21) cet) both))
@@ -191,29 +190,118 @@ spec = do
     -- 1000 is what the wallet loses
     it "counts an unconfirmed payment between two portfolios once, for its fee" $ do
       let receivedBy1 = paymentSummary {summaryAmount = 40000, summaryMyOutputs = Map.fromList [(otherAddr 0, MyOutputs 40000 (legacyPath (Deriv :/ idx 0 :/ idx 0)) "")]}
-          holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory [ListedTx (txOnChain receivedBy1 2 (Store.MemRef 1700000000) 0 False "") Nothing])]
+          holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory PoolNeverSynced [ListedTx (txOnChain receivedBy1 2 (Store.MemRef 1700000000) 0 False "") Nothing])]
       fmap (map assetUnconfirmed . statementAssets) (statementAt AtPreparation [savings [spentUnconfirmed, received], holidays]) `shouldBe` Right [(1, -1000)]
 
   describe "A statement and the last sync" $ do
     -- The last sync reached a block dated 23:13 on the 14th: what
     -- happened later that day is unknown
-    it "is refused for a day when the last sync reached a block dated on that day" $
-      balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) [(AnyNetwork btc, Just (SyncedTo 800002 (fakeBlockHash 2) (Just seenTime)))] [savings [received]]
-        `shouldBe` Left "The last sync of btc reached a block dated 14 November 2023, and the statement is for the end of 14 November 2023: it could miss transactions. Run hw sync first"
+    it "is refused for a day when the last sync of its portfolio reached a block dated on that day, and names the portfolio" $
+      balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) [reaching (SyncedTo 800002 (fakeBlockHash 2) seenTime) (savings [received])]
+        `shouldBe` Left "The last sync of portfolio0 on btc reached a block dated 14 November 2023, and the statement is for the end of 14 November 2023: it could miss transactions. Run hw sync first"
 
     it "is made for a day when the last sync reached a block dated after it" $
-      heldBy (balanceStatement EveryWallet (const cet) (AtEndOf day13 cet) [(AnyNetwork btc, Just (SyncedTo 800002 (fakeBlockHash 2) (Just seenTime)))] [savings [received]]) `shouldBe` Right [[]]
+      heldBy (balanceStatement EveryWallet (const cet) (AtEndOf day13 cet) [reaching (SyncedTo 800002 (fakeBlockHash 2) seenTime) (savings [received])]) `shouldBe` Right [[]]
 
     it "is made for now however old the last sync is" $
-      balanceStatement EveryWallet (const cet) AtPreparation [(AnyNetwork btc, Just (SyncedTo 800002 (fakeBlockHash 2) (Just seenTime)))] [savings [received]] `shouldSatisfy` isRight
+      balanceStatement EveryWallet (const cet) AtPreparation [reaching (SyncedTo 800002 (fakeBlockHash 2) seenTime) (savings [received])] `shouldSatisfy` isRight
 
     it "tells the block the last sync reached, and its time on the clock of the computer" $
-      fmap (map assetSynced . statementAssets) (balanceStatement EveryWallet (const cet) AtPreparation [(AnyNetwork btc, Just (SyncedTo 800002 (fakeBlockHash 2) (Just seenTime)))] [savings [received]])
+      fmap (map assetSynced . statementAssets) (balanceStatement EveryWallet (const cet) AtPreparation [reaching (SyncedTo 800002 (fakeBlockHash 2) seenTime) (savings [received])])
         `shouldBe` Right [Just (BlockNamed 800002 (Just (fakeBlockHash 2)) (Just seenLocalInCet))]
+
+  describe "A statement of portfolios whose last syncs differ" $ do
+    -- portfolio0 synced in January 2024, up to the block 800002.
+    -- portfolio1 stopped at the block 800001, dated 23:13 on 14 Nov 2023.
+    let behindOn14th = [reaching syncedInJanuary (savings [spent, received]), reaching (SyncedTo 800001 (fakeBlockHash 1) seenTime) spending]
+        -- portfolio0 synced up to the block 800009 instead, dated 2 Jan
+        -- 2024 at 12:00 UTC, and portfolio1 stopped at the block 800005,
+        -- dated 20 Nov 2023 at 12:00 UTC: 13:00 in Central Europe
+        behindOn20th = [reaching (SyncedTo 800009 (fakeBlockHash 9) (noonOf 2024 1 2)) (savings [spent, received]), reaching (SyncedTo 800005 (fakeBlockHash 5) (noonOf 2023 11 20)) spending]
+        block800005 = BlockNamed 800005 (Just (fakeBlockHash 5)) (Just (LocalTime (fromGregorian 2023 11 20) (TimeOfDay 13 0 0)))
+
+    it "is refused for a day when one portfolio was last synced on that day, though the other synced after it, and names that portfolio" $
+      balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) behindOn14th
+        `shouldBe` Left "The last sync of portfolio1 on btc reached a block dated 14 November 2023, and the statement is for the end of 14 November 2023: it could miss transactions. Run hw sync first"
+
+    -- portfolio0 received 50000 and spent them, with 9000 of change
+    it "is made for that day when it is narrowed down to the portfolio that synced after it" $
+      heldBy (balanceStatement (OnePortfolio mainPortfolioRef) (const cet) (AtEndOf day14 cet) behindOn14th) `shouldBe` Right [[changeAddress]]
+
+    it "is made for a day when every portfolio synced after it, and names the lower of the blocks they reached" $
+      fmap (map assetSynced . statementAssets) (balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) behindOn20th) `shouldBe` Right [Just block800005]
+
+    it "is made for now with one portfolio behind, and names the lower of the blocks they reached" $
+      fmap (map assetSynced . statementAssets) (balanceStatement EveryWallet (const cet) AtPreparation behindOn14th)
+        `shouldBe` Right [Just (BlockNamed 800001 (Just (fakeBlockHash 1)) (Just seenLocalInCet))]
+
+    it "names the block of its one portfolio when it is narrowed down to the portfolio that is ahead" $
+      fmap (map assetSynced . statementAssets) (balanceStatement (OnePortfolio mainPortfolioRef) (const cet) AtPreparation behindOn20th)
+        `shouldBe` Right [Just (BlockNamed 800009 (Just (fakeBlockHash 9)) (Just (LocalTime (fromGregorian 2024 1 2) (TimeOfDay 13 0 0))))]
+
+    it "names the portfolio that is behind with its wallet when the database has several wallets" $ do
+      let till = PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [On btc (PoolHistory (PoolReached (SyncedTo 800001 (fakeBlockHash 1) seenTime)) [])]
+      balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) [reaching syncedInJanuary (savings [received]), till]
+        `shouldBe` Left "The last sync of portfolio0 of wallet1 on btc reached a block dated 14 November 2023, and the statement is for the end of 14 November 2023: it could miss transactions. Run hw sync first"
+
+  describe "A statement that counts a block above the block a portfolio reached" $ do
+    -- portfolio0 synced up to the block 800003, and has a payment
+    -- received in that block. portfolio1, without a transaction, stopped
+    -- at the block 800002. Both blocks are dated 2 Jan 2024.
+    let inBlock800003 = txOnChain paymentSummary 3 (Store.BlockRef 800003 1) 1 False ""
+        ahead = reaching (SyncedTo 800003 (fakeBlockHash 3) (noonOf 2024 1 2)) (savings [inBlock800003, received])
+        holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory (PoolReached syncedInJanuary) [])]
+        refusal = "The last sync of portfolio1 on btc stopped at block 800002, and the statement counts a transaction of block 800003: it could miss transactions. Run hw sync first"
+
+    it "is refused for now when a portfolio has a transaction in a block above the block another portfolio reached, and names the portfolio that is behind and both blocks" $
+      balanceStatement EveryWallet (const cet) AtPreparation [ahead, holidays] `shouldBe` Left refusal
+
+    it "is refused when it is narrowed down to the portfolio that is behind: the block of the other portfolio counts for it too" $
+      balanceStatement (OnePortfolio (PortfolioRef 0 1)) (const cet) AtPreparation [ahead, holidays] `shouldBe` Left refusal
+
+    -- portfolio0 received 50000 twice at its first address
+    it "is made when it is narrowed down to the portfolio that reached that block" $
+      fmap (map (map (map holdingBalance . holdingsAddresses) . assetPortfolios) . statementAssets) (balanceStatement (OnePortfolio mainPortfolioRef) (const cet) AtPreparation [ahead, holidays])
+        `shouldBe` Right [[[100000]]]
+
+    -- The block 800001, with the payment made by portfolio0, is dated
+    -- 23:13 on 14 Nov 2023 in Central Europe. The block 800000 under it
+    -- is dated 23:05 UTC that day, which is 00:05 on the 15th there:
+    -- portfolio1 stopped at it, and so knows the 14th whole.
+    it "is refused for a day when a block dated on that day lies above the block a portfolio reached, which is dated after the day" $ do
+      let fiveAfterMidnight = UTCTime (fromGregorian 2023 11 14) (23 * 3600 + 300)
+          stoppedAt800000 = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory (PoolReached (SyncedTo 800000 (fakeBlockHash 0) fiveAfterMidnight)) [])]
+      balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) [reaching syncedInJanuary (savings [spent, datedAt fiveAfterMidnight received]), stoppedAt800000]
+        `shouldBe` Left "The last sync of portfolio1 on btc stopped at block 800000, and the statement counts a transaction of block 800001: it could miss transactions. Run hw sync first"
+
+  describe "A statement with a portfolio that never synced on a network" $ do
+    -- portfolio0 synced in January 2024. portfolio1 never synced.
+    let neverSynced state = [reaching syncedInJanuary (savings [received]), PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory state [])]]
+        refusal = "The addresses of portfolio1 on btc were never synced: the statement could miss their transactions. Run hw sync first"
+
+    it "is refused for a day when the portfolio has an address there and another portfolio synced, and names the portfolio and the network" $
+      balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) (neverSynced PoolNeverSynced) `shouldBe` Left refusal
+
+    it "is refused for now too" $
+      balanceStatement EveryWallet (const cet) AtPreparation (neverSynced PoolNeverSynced) `shouldBe` Left refusal
+
+    it "is made when the portfolio has no address on the network, with nothing for it" $
+      heldBy (balanceStatement EveryWallet (const cet) AtPreparation (neverSynced PoolWithoutAddress)) `shouldBe` Right [[paidAddress], []]
+
+    it "is made when it leaves that portfolio out" $
+      heldBy (balanceStatement (OnePortfolio mainPortfolioRef) (const cet) (AtEndOf day14 cet) (neverSynced PoolNeverSynced)) `shouldBe` Right [[paidAddress]]
+
+    it "is refused when it is narrowed down to that portfolio" $
+      balanceStatement (OnePortfolio (PortfolioRef 0 1)) (const cet) AtPreparation (neverSynced PoolNeverSynced) `shouldBe` Left refusal
+
+    -- An offline computer never syncs, and still gets its statements
+    it "is made for a day when no portfolio ever synced on the network, and says that the network was never synced" $ do
+      let holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory PoolNeverSynced [])]
+      fmap (map assetSynced . statementAssets) (statementAt (AtEndOf day14 cet) [savings [received], holidays]) `shouldBe` Right [Nothing]
 
   describe "The portfolios of a statement" $ do
     it "are all there on every network, with or without a balance" $ do
-      let empty = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory [])]
+      let empty = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory PoolNeverSynced [])]
       fmap (map (map holdingsRef . assetPortfolios) . statementAssets) (statementAt AtPreparation [savings [received], empty])
         `shouldBe` Right [[PortfolioRef 0 0, PortfolioRef 0 1]]
 
@@ -221,18 +309,18 @@ spec = do
       fmap statementNaming (statementAt AtPreparation [savings [received]]) `shouldBe` Right WithoutWallets
 
     it "are named with their wallet when the statement covers several" $ do
-      let ofWallet1 = PortfolioHistory (PortfolioRef 1 0) "Company" "" [On btc (PoolHistory [])]
+      let ofWallet1 = PortfolioHistory (PortfolioRef 1 0) "Company" "" [On btc (PoolHistory PoolNeverSynced [])]
       fmap (\statement -> (statementNaming statement, statementWallets statement)) (statementAt AtPreparation [savings [received], ofWallet1])
         `shouldBe` Right (WithWallets, [(0, "", 1), (1, "Company", 1)])
 
   describe "A statement of one wallet or of one portfolio" $ do
     -- wallet0 is described as "Personal" and wallet1 as "Business". Each
     -- has a portfolio0 that received the payment of 50000.
-    let personal = PortfolioHistory mainPortfolioRef "Personal" "Savings" [On btc (PoolHistory [ListedTx received Nothing])]
-        business = PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [On btc (PoolHistory [ListedTx received Nothing])]
+    let personal = PortfolioHistory mainPortfolioRef "Personal" "Savings" [On btc (PoolHistory PoolNeverSynced [ListedTx received Nothing])]
+        business = PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [On btc (PoolHistory PoolNeverSynced [ListedTx received Nothing])]
         -- portfolio1 of wallet0, which received the payment too
-        holidays = PortfolioHistory (PortfolioRef 0 1) "Personal" "Holidays" [On btc (PoolHistory [ListedTx received Nothing])]
-        ofScope scope = balanceStatement scope (const cet) AtPreparation [(AnyNetwork btc, Nothing)]
+        holidays = PortfolioHistory (PortfolioRef 0 1) "Personal" "Holidays" [On btc (PoolHistory PoolNeverSynced [ListedTx received Nothing])]
+        ofScope scope = balanceStatement scope (const cet) AtPreparation
         portfoliosOf = fmap (map holdingsRef . concatMap assetPortfolios . statementAssets)
 
     it "holds the portfolios of the one wallet it is of" $
@@ -263,13 +351,13 @@ spec = do
     -- 50000 on the 15th. A statement of wallet0 alone must say the same.
     it "gives a portfolio the balance it has in the statement of everything, whatever blocks the portfolios left out count" $ do
       let on20th = UTCTime (fromGregorian 2023 11 20) (12 * 3600)
-          early = PortfolioHistory mainPortfolioRef "Personal" "Savings" [On btc (PoolHistory [ListedTx (datedAt on20th received) Nothing])]
-          later = PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [On btc (PoolHistory [ListedTx (txOnChain paymentSummary 3 (Store.BlockRef 800001 1) 2 False "") Nothing])]
-      fmap (map (map holdingBalance . holdingsAddresses) . concatMap assetPortfolios . statementAssets) (balanceStatement (OneWallet 0) (const cet) (AtEndOf (fromGregorian 2023 11 15) cet) [(AnyNetwork btc, Nothing)] [early, later])
+          early = PortfolioHistory mainPortfolioRef "Personal" "Savings" [On btc (PoolHistory PoolNeverSynced [ListedTx (datedAt on20th received) Nothing])]
+          later = PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [On btc (PoolHistory PoolNeverSynced [ListedTx (txOnChain paymentSummary 3 (Store.BlockRef 800001 1) 2 False "") Nothing])]
+      fmap (map (map holdingBalance . holdingsAddresses) . concatMap assetPortfolios . statementAssets) (balanceStatement (OneWallet 0) (const cet) (AtEndOf (fromGregorian 2023 11 15) cet) [early, later])
         `shouldBe` Right [[50000]]
 
     it "leaves out of its note the unconfirmed transactions of the portfolios it does not cover" $ do
-      let unconfirmedTill = PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [On btc (PoolHistory [ListedTx spentUnconfirmed Nothing, ListedTx received Nothing])]
+      let unconfirmedTill = PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [On btc (PoolHistory PoolNeverSynced [ListedTx spentUnconfirmed Nothing, ListedTx received Nothing])]
       fmap (map assetUnconfirmed . statementAssets) (ofScope (OneWallet 0) [personal, unconfirmedTill]) `shouldBe` Right [(0, 0)]
 
     it "is the statement of everything when its wallet is the only one, to the reference" $
@@ -280,7 +368,7 @@ spec = do
     -- "btc 1 0 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj 50000", hashed with
     -- sha256sum
     it "has a reference that states its scope" $
-      fmap (statementReference preparedAt) (balanceStatement (OneWallet 1) (const cet) (AtEndOf (fromGregorian 2023 12 31) cet) [(AnyNetwork btc, Nothing)] [personal, business])
+      fmap (statementReference preparedAt) (balanceStatement (OneWallet 1) (const cet) (AtEndOf (fromGregorian 2023 12 31) cet) [personal, business])
         `shouldBe` Right "8AA7-3FC3"
 
   -- portfolio0 holds the 50000 it received at
@@ -346,8 +434,8 @@ spec = do
     -- The portfolio holds 50000 on btc and 50000 on bch, and the tag is
     -- on its address of btc alone
     it "needs a price only for the assets the addresses kept hold" $ do
-      let onBoth = PortfolioHistory mainPortfolioRef "" "Savings" [On btc (PoolHistory [ListedTx received Nothing]), On bch (PoolHistory [ListedTx (infoOn received) Nothing])]
-          selected = holdingsSelected (taggedKyc ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"]) <$> balanceStatement EveryWallet (const cet) AtPreparation [(AnyNetwork btc, Nothing), (AnyNetwork bch, Nothing)] [onBoth]
+      let onBoth = PortfolioHistory mainPortfolioRef "" "Savings" [On btc (PoolHistory PoolNeverSynced [ListedTx received Nothing]), On bch (PoolHistory PoolNeverSynced [ListedTx (infoOn received) Nothing])]
+          selected = holdingsSelected (taggedKyc ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"]) <$> balanceStatement EveryWallet (const cet) AtPreparation [onBoth]
       fmap statementValuation (valued (Valuation "CHF" [(AnyNetwork btc, Price 87500 0)] "") =<< selected)
         `shouldBe` Right (Just (Valuation "CHF" [(AnyNetwork btc, Price 87500 0)] ""))
 
@@ -394,7 +482,7 @@ spec = do
     -- The clock is two hours ahead of UTC at the midnight that ends the
     -- day, and one hour ahead when the statement is made
     it "states the end of its day with the zone the clock has at that midnight" $
-      fmap (factsNamed "Statement date" . statementReport preparedAt) (balanceStatement EveryWallet (const cet) (AtEndOf (fromGregorian 2023 6 30) (TimeZone 120 True "CEST")) [(AnyNetwork btc, Nothing)] [savings []])
+      fmap (factsNamed "Statement date" . statementReport preparedAt) (balanceStatement EveryWallet (const cet) (AtEndOf (fromGregorian 2023 6 30) (TimeZone 120 True "CEST")) [savings []])
         `shouldBe` Right [["30 June 2023, 24:00 (UTC+02:00)"]]
 
     it "names the holder first, when it has one" $
@@ -485,7 +573,7 @@ spec = do
       fmap (any (Text.isInfixOf "On Bitcoin, 1 unconfirmed transaction was left out, which would change the balance by -0.00041000 BTC.") . notesOf) report `shouldBe` Right True
 
     it "names each wallet with its description when it covers several, and each portfolio with its wallet" $ do
-      let ofWallet1 = PortfolioHistory (PortfolioRef 1 0) "Company" "" [On btc (PoolHistory [])]
+      let ofWallet1 = PortfolioHistory (PortfolioRef 1 0) "Company" "" [On btc (PoolHistory PoolNeverSynced [])]
           report = statementReport preparedAt <$> statementAt AtPreparation [savings [received], ofWallet1]
       fmap (\made -> ([factLines fact | FactsBlock facts <- reportBlocks made, fact <- facts, factName fact == "Wallets"], take 1 (drop 1 (tablesOf made)))) report
         `shouldBe` Right
@@ -526,8 +614,8 @@ spec = do
     -- 50000 satoshis of bitcoin at 87500 are 43.75, and 50000 satoshis
     -- of Bitcoin Cash at 400 are 0.20: 43.95 in all
     it "adds up the values of the assets" $ do
-      let onBoth = [PortfolioHistory mainPortfolioRef "" "Savings" [On btc (PoolHistory [ListedTx received Nothing]), On bch (PoolHistory [ListedTx (infoOn received) Nothing])]]
-          statement = valued (Valuation "CHF" [(AnyNetwork btc, Price 87500 0), (AnyNetwork bch, Price 400 0)] "") =<< balanceStatement EveryWallet (const cet) AtPreparation [(AnyNetwork btc, Nothing), (AnyNetwork bch, Nothing)] onBoth
+      let onBoth = [PortfolioHistory mainPortfolioRef "" "Savings" [On btc (PoolHistory PoolNeverSynced [ListedTx received Nothing]), On bch (PoolHistory PoolNeverSynced [ListedTx (infoOn received) Nothing])]]
+          statement = valued (Valuation "CHF" [(AnyNetwork btc, Price 87500 0), (AnyNetwork bch, Price 400 0)] "") =<< balanceStatement EveryWallet (const cet) AtPreparation onBoth
       fmap (map last . take 1 . tablesOf . statementReport preparedAt) statement `shouldBe` Right [["Total value", "", "", "", "", "43.95"]]
 
     it "says in its facts and in a note that the holder gave the prices, and where they came from" $
@@ -586,8 +674,8 @@ spec = do
       fmap lastBlocksUnnamed (statementOfYear [received]) `shouldBe` Right [(AnyNetwork btc, 800000)]
 
     it "is known when that block is the one the last sync reached" $ do
-      let syncedAtPayment = SyncedTo 800000 (fakeBlockHash 2) (Just (UTCTime (fromGregorian 2024 1 2) (12 * 3600)))
-          statement = balanceStatement EveryWallet (const cet) AtPreparation [(AnyNetwork btc, Just syncedAtPayment)] [savings [received]]
+      let syncedAtPayment = SyncedTo 800000 (fakeBlockHash 2) (UTCTime (fromGregorian 2024 1 2) (12 * 3600))
+          statement = balanceStatement EveryWallet (const cet) AtPreparation [reaching syncedAtPayment (savings [received])]
       fmap (\made -> (lastBlocksUnnamed made, map (fmap blockNamedHash . assetLastBlock) (statementAssets made))) statement
         `shouldBe` Right ([], [Just (Just (fakeBlockHash 2))])
 
