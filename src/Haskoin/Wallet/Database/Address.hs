@@ -65,6 +65,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Portfolio (Portfolio (..), portfolioText)
 import Haskoin.Wallet.Database.Tag (TagFilter (..), addressKept, isTagFiltered, noTagFilter)
+import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, orFail)
 import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), addressKind, checkKindOnNetwork, keyAddress, kindName, kindNamed, kindNames, pathStep, poolPathText, readingNetworks)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), withAnyNetwork)
 import Haskoin.Wallet.Tags (ShownTag, Tag, tagText)
@@ -381,7 +382,7 @@ coinBalanceNotSpendableYet balance =
 -- | A new receiving address, with its label. Every call gives the next
 -- address of the external chain, within the gap: once the gap of them await
 -- a payment, one of those is to be reused.
-genExtAddress :: (MonadUnliftIO m) => Config -> DBAccountId -> Text -> ExceptT String (DB m) DBAddress
+genExtAddress :: (MonadUnliftIO m) => Config -> DBAccountId -> Text -> ExceptT Failure (DB m) DBAddress
 genExtAddress cfg accId label = do
   addr <- genNextAddress cfg accId AddrExternal
   setAddrLabel accId (dBAddressIndex addr) label
@@ -392,7 +393,7 @@ genExtAddress cfg accId label = do
 -- address of the chain when there is none. An address is available again as
 -- soon as nothing holds it, so a deleted pending transaction gives its
 -- change address back.
-nextChangeAddress :: (MonadUnliftIO m) => Config -> DBAccountId -> [SoftPath] -> ExceptT String (DB m) DBAddress
+nextChangeAddress :: (MonadUnliftIO m) => Config -> DBAccountId -> [SoftPath] -> ExceptT Failure (DB m) DBAddress
 nextChangeAddress cfg accId reserved = do
   found <- lift . selectOne . from $ \a -> do
     where_ $
@@ -406,7 +407,7 @@ nextChangeAddress cfg accId reserved = do
   maybe (genNextAddress cfg accId AddrInternal) (return . entityVal) found
 
 -- | The next address of a chain, within the gap
-genNextAddress :: (MonadUnliftIO m) => Config -> DBAccountId -> AddrType -> ExceptT String (DB m) DBAddress
+genNextAddress :: (MonadUnliftIO m) => Config -> DBAccountId -> AddrType -> ExceptT Failure (DB m) DBAddress
 genNextAddress cfg accId addrType = do
   checkGap cfg accId addrType
   appendAddress accId addrType
@@ -414,7 +415,7 @@ genNextAddress cfg accId addrType = do
 -- | Generate the addresses of a chain up to the given index, as a scan of
 -- the store found them used, or as the key path of a record of a file
 -- says: the gap does not apply to used addresses
-extendChainTo :: (MonadUnliftIO m) => DBAccountId -> AddrType -> Natural -> ExceptT String (DB m) ()
+extendChainTo :: (MonadUnliftIO m) => DBAccountId -> AddrType -> Natural -> ExceptT Failure (DB m) ()
 extendChainTo accId addrType next = do
   acc <- getAccountById accId
   when (fromIntegral (dBAccountCount addrType acc) < next) $ do
@@ -424,7 +425,7 @@ extendChainTo accId addrType next = do
 -- | Add the next address of a chain to the account, whatever the gap. An
 -- index whose child key is invalid is passed over, as BIP32 asks: the
 -- chain moves on to the next index and the skipped one has no row.
-appendAddress :: (MonadUnliftIO m) => DBAccountId -> AddrType -> ExceptT String (DB m) DBAddress
+appendAddress :: (MonadUnliftIO m) => DBAccountId -> AddrType -> ExceptT Failure (DB m) DBAddress
 appendAddress accId addrType = do
   acc <- getAccountById accId
   let next = dBAccountCount addrType acc
@@ -435,13 +436,13 @@ appendAddress accId addrType = do
 
 -- | Refuse to generate past the gap of BIP44: no more than the gap of unused
 -- addresses beyond the highest used one of the chain
-checkGap :: (MonadUnliftIO m) => Config -> DBAccountId -> AddrType -> ExceptT String (DB m) ()
+checkGap :: (MonadUnliftIO m) => Config -> DBAccountId -> AddrType -> ExceptT Failure (DB m) ()
 checkGap cfg accId addrType = do
   acc <- getAccountById accId
   used <- lift $ afterLastUsed accId addrType
   let gap = configGap cfg
   when (fromIntegral (dBAccountCount addrType acc) >= used + gap) $
-    throwError (gapReached (configDefaultNetwork cfg) addrType (accountNetwork acc) (accountKind acc) gap used)
+    failWith (gapReached (configDefaultNetwork cfg) addrType (accountNetwork acc) (accountKind acc) gap used)
 
 -- | The refusal of an address past the gap, for a chain whose first
 -- address after the last used one has the index given. The gap is of one
@@ -539,7 +540,7 @@ highestUsedWhere accId addrType kept = do
   return $ fromIntegral <$> resM
 
 -- | Store an address of a chain, at its index, without a label or balances
-insertAddress :: (MonadUnliftIO m, HwNetwork n) => DBAccountId -> AddrType -> Int -> Address n -> ExceptT String (DB m) DBAddress
+insertAddress :: (MonadUnliftIO m, HwNetwork n) => DBAccountId -> AddrType -> Int -> Address n -> ExceptT Failure (DB m) DBAddress
 insertAddress accId addrType index addr = do
   time <- liftIO getCurrentTime
   let addrT = addrToText addr
@@ -548,19 +549,19 @@ insertAddress accId addrType index addr = do
   return row
 
 -- | Label a receiving address of the account, by its index
-setAddrLabel :: (MonadUnliftIO m) => DBAccountId -> Int -> Text -> ExceptT String (DB m) DBAddress
+setAddrLabel :: (MonadUnliftIO m) => DBAccountId -> Int -> Text -> ExceptT Failure (DB m) DBAddress
 setAddrLabel accId position label = do
   let key = DBAddressKey accId False position
-  row <- lift (P.get key) >>= liftMaybe ("Address " <> show position <> " does not exist")
+  row <- lift (P.get key) >>= liftMaybe (failureSaying ("Address " <> show position <> " does not exist"))
   lift $ P.update key [DBAddressLabel P.=. label]
   return row {dBAddressLabel = label}
 
 -- | Label a receiving address of an account, given its row. A change
 -- address takes no label.
-labelAddress :: (MonadUnliftIO m) => DBAddress -> Text -> ExceptT String (DB m) DBAddress
+labelAddress :: (MonadUnliftIO m) => DBAddress -> Text -> ExceptT Failure (DB m) DBAddress
 labelAddress addr label = do
   when (dBAddressInternal addr) $
-    throwError changeTakesNoLabel
+    failWith changeTakesNoLabel
   setAddrLabel (dBAddressAccount addr) (dBAddressIndex addr) label
 
 -- | The refusal of a label for a change address. Its payments are the
@@ -608,22 +609,22 @@ findAddressByText addrTxt = do
 -- --network, with the networks named: hw does not guess which chain an
 -- address is meant on. An address the wallet has on hidden networks alone
 -- is refused, with the way to show its network ('chooseOnNetwork').
-addressByText :: (MonadUnliftIO m) => Config -> Maybe AnyNetwork -> Text -> ExceptT String (DB m) (Portfolio, DBAccountId, DBAddress)
+addressByText :: (MonadUnliftIO m) => Config -> Maybe AnyNetwork -> Text -> ExceptT Failure (DB m) (Portfolio, DBAccountId, DBAddress)
 addressByText cfg netM addrTxt = addressByTextOr ("The wallet has no address " <> cs addrTxt) cfg netM addrTxt
 
 -- | 'addressByText', with the refusal of an address the wallet does not
 -- have given: a command can say there what the user may do instead
-addressByTextOr :: (MonadUnliftIO m) => String -> Config -> Maybe AnyNetwork -> Text -> ExceptT String (DB m) (Portfolio, DBAccountId, DBAddress)
+addressByTextOr :: (MonadUnliftIO m) => String -> Config -> Maybe AnyNetwork -> Text -> ExceptT Failure (DB m) (Portfolio, DBAccountId, DBAddress)
 addressByTextOr notHeld cfg netM addrTxt = do
   found <- lift $ findAddressByText addrTxt
   onNetworks <- forM found $ \row@(_, accId, _) -> (row,) . accountNetwork <$> getAccountById accId
   case chooseOnNetwork cfg netM onNetworks of
     Right row -> return row
-    Left FoundNowhere -> throwError notHeld
-    Left (OnHiddenNetworks networks) -> throwError (onHiddenNetworks ("The address " <> cs addrTxt) networks)
+    Left FoundNowhere -> failWith notHeld
+    Left (OnHiddenNetworks networks) -> failWith (onHiddenNetworks ("The address " <> cs addrTxt) networks)
     Left (NotOnGivenNetwork net networks) ->
-      throwError $ "The address " <> cs addrTxt <> " is on " <> networksText networks <> ", not on the --network " <> net.name
-    Left (OnSeveralNetworks networks) -> throwError (onSeveralNetworks addrTxt networks)
+      failWith $ "The address " <> cs addrTxt <> " is on " <> networksText networks <> ", not on the --network " <> net.name
+    Left (OnSeveralNetworks networks) -> failWith (onSeveralNetworks addrTxt networks)
 
 -- | The row of the address at a path of a portfolio, with its account:
 -- what label and signmsg take for a path, such as bip84\/0\/3. The account
@@ -639,20 +640,20 @@ addressByTextOr notHeld cfg netM addrTxt = do
 -- default network, as for an address ('chooseOnNetwork'). A type given
 -- that the network given does not have is refused, as 'chooseKind'
 -- refuses it.
-heldAddressAt :: (MonadUnliftIO m) => Config -> Portfolio -> Maybe AnyNetwork -> Maybe AccountKind -> AddrType -> KeyIndex -> ExceptT String (DB m) (DBAccountId, DBAddress)
+heldAddressAt :: (MonadUnliftIO m) => Config -> Portfolio -> Maybe AnyNetwork -> Maybe AccountKind -> AddrType -> KeyIndex -> ExceptT Failure (DB m) (DBAccountId, DBAddress)
 heldAddressAt cfg portfolio netM kindM addrType index = do
-  forM_ ((,) <$> netM <*> kindM) $ \(net, kind) -> liftEither (checkKindOnNetwork net kind)
+  forM_ ((,) <$> netM <*> kindM) $ \(net, kind) -> orFail (checkKindOnNetwork net kind)
   found <- lift $ rowsAtPath cfg portfolio kindM addrType index
   case chooseOnNetwork cfg netM found of
     Right held -> return held
     Left FoundNowhere ->
-      throwError $ owner <> " has no address at " <> typedPath <> ": " <> listedBy
+      failWith $ owner <> " has no address at " <> typedPath <> ": " <> listedBy
     Left (OnHiddenNetworks networks) ->
-      throwError $ onHiddenNetworks ("The address of " <> owner <> " at " <> typedPath) networks
+      failWith $ onHiddenNetworks ("The address of " <> owner <> " at " <> typedPath) networks
     Left (NotOnGivenNetwork net networks) ->
-      throwError $ owner <> " has an address at " <> typedPath <> " on " <> networksText networks <> ", not on the --network " <> net.name
+      failWith $ owner <> " has an address at " <> typedPath <> " on " <> networksText networks <> ", not on the --network " <> net.name
     Left (OnSeveralNetworks networks) ->
-      throwError $ owner <> " has an address at " <> typedPath <> " on " <> networksText networks <> ": give the --network"
+      failWith $ owner <> " has an address at " <> typedPath <> " on " <> networksText networks <> ": give the --network"
   where
     owner = portfolioText portfolio
     typedPath = chainPathText kindM addrType index
@@ -730,16 +731,16 @@ addressNamedText = \case
 -- | The address of a pool that the user named, when the pool holds it. An
 -- address is read on the network of the pool, and found whatever its
 -- form ('inPool'). A path is that of the account of its type in the pool.
-poolAddressNamed :: (MonadUnliftIO m, HwNetwork n) => Pool n -> AddressNamed -> ExceptT String (DB m) (Maybe (Address n))
+poolAddressNamed :: (MonadUnliftIO m, HwNetwork n) => Pool n -> AddressNamed -> ExceptT Failure (DB m) (Maybe (Address n))
 poolAddressNamed pool = \case
   NamedByAddress typed -> do
-    addr <- liftEither $ textToAddrE pool.poolNetwork typed
+    addr <- orFail $ textToAddrE pool.poolNetwork typed
     held <- lift $ inPool pool addr
     return (if held then Just addr else Nothing)
   NamedByPath kind addrType index -> do
     accountM <- lift $ poolAccount pool kind
     rowM <- lift $ maybe (return Nothing) (\(accId, _) -> addressAt accId addrType index) accountM
-    traverse (liftEither . textToAddrE pool.poolNetwork . dBAddressAddress) rowM
+    traverse (orFail . textToAddrE pool.poolNetwork . dBAddressAddress) rowM
 
 -- | Why none of the rows found, each on its network, is the one a command
 -- means ('chooseOnNetwork')
@@ -820,7 +821,7 @@ sectionOfAddress addrTxt sections =
 -- | The accounts that have some of the addresses each account reads on its
 -- network, each once, with their portfolios: the addresses of a text that
 -- reads differently on each network, such as a recipient with its amount
-accountsHolding :: (MonadUnliftIO m) => (forall n. (HwNetwork n) => Network n -> [Address n]) -> ExceptT String (DB m) [(Portfolio, DBAccountId, DBAccount)]
+accountsHolding :: (MonadUnliftIO m) => (forall n. (HwNetwork n) => Network n -> [Address n]) -> ExceptT Failure (DB m) [(Portfolio, DBAccountId, DBAccount)]
 accountsHolding readOn = lift $ filterM holds =<< getAccounts
   where
     holds (_, accId, acc) = withAnyNetwork (accountNetwork acc) $ \net ->
@@ -1016,28 +1017,28 @@ taggedAddressesQuery order accId addrType tags afterM countM =
 
 -- | The row of an address of the account on the chain, the one --after
 -- names, or why there is none
-listedAddress :: (MonadUnliftIO m, HwNetwork n) => Network n -> DBAccountId -> AddrType -> Text -> ExceptT String (DB m) DBAddress
+listedAddress :: (MonadUnliftIO m, HwNetwork n) => Network n -> DBAccountId -> AddrType -> Text -> ExceptT Failure (DB m) DBAddress
 listedAddress net accId addrType text = do
-  _ <- liftEither $ textToAddrE net text
+  _ <- orFail $ textToAddrE net text
   rowM <- lift $ P.getBy (UniqueAddress accId text)
   case rowM of
     Just (Entity _ row)
       | dBAddressAccount row == accId && dBAddressInternal row == isInternal addrType -> return row
-    _ -> throwError $ "The address " <> cs text <> " is not a " <> kind <> " address of the account"
+    _ -> failWith $ "The address " <> cs text <> " is not a " <> kind <> " address of the account"
   where
     kind = case addrType of
       AddrExternal -> "receiving"
       AddrInternal -> "change"
 
 -- | Every address of the account, with its derivation path and its balance
-allAddressesMap :: (MonadUnliftIO m, HwNetwork n) => Network n -> DBAccountId -> ExceptT String (DB m) (Map (Address n) SoftPath, Map (Address n) AddressBalance)
+allAddressesMap :: (MonadUnliftIO m, HwNetwork n) => Network n -> DBAccountId -> ExceptT Failure (DB m) (Map (Address n) SoftPath, Map (Address n) AddressBalance)
 allAddressesMap net accId = do
   rows <- lift . select . from $ \a -> do
     where_ $
       a ^. DBAddressAccount ==. val accId
     return a
   res <- forM rows $ \(Entity _ row) -> do
-    (addr, path) <- liftEither $ fromDBAddr net row
+    (addr, path) <- orFail $ fromDBAddr net row
     let bal = AddressBalance (dBAddressBalanceConfirmed row) (dBAddressBalanceUnconfirmed row) (dBAddressBalanceCoins row) (dBAddressBalanceTxs row) (dBAddressBalanceReceived row)
     return ((addr, path), (addr, bal))
   return (Map.fromList $ fst <$> res, Map.fromList $ snd <$> res)
@@ -1059,7 +1060,7 @@ addressPath accId addr = do
 -- the addresses of each account of the portfolio on the network, of
 -- either kind. A summary of a transaction is made against all of them, so
 -- that it tells what the transaction means to the portfolio.
-poolAddressesMap :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT String (DB m) (Map (Address n) PoolPath, Map (Address n) AddressBalance)
+poolAddressesMap :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT Failure (DB m) (Map (Address n) PoolPath, Map (Address n) AddressBalance)
 poolAddressesMap pool = do
   accounts <- lift $ poolAccounts pool
   maps <- forM accounts $ \(accId, acc) -> do
@@ -1069,7 +1070,7 @@ poolAddressesMap pool = do
 
 -- | The path in the pool of an address of one of its accounts, with that
 -- account, or Nothing for an address that is not the pool's
-poolAddressPath :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Address n -> ExceptT String (DB m) (Maybe (DBAccountId, PoolPath))
+poolAddressPath :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Address n -> ExceptT Failure (DB m) (Maybe (DBAccountId, PoolPath))
 poolAddressPath pool addr = lift $ do
   accounts <- poolAccounts pool
   found <- forM accounts $ \(accId, acc) ->
@@ -1077,7 +1078,7 @@ poolAddressPath pool addr = lift $ do
   return (listToMaybe (catMaybes found))
 
 -- | The addresses that belong to the pool, with their paths in it
-poolPaths :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [Address n] -> ExceptT String (DB m) (Map (Address n) PoolPath)
+poolPaths :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [Address n] -> ExceptT Failure (DB m) (Map (Address n) PoolPath)
 poolPaths pool addrs = Map.fromList . catMaybes <$> mapM pathOf (nub addrs)
   where
     pathOf addr = fmap (\(_, path) -> (addr, path)) <$> poolAddressPath pool addr
@@ -1243,9 +1244,9 @@ fromDBAddr net row = (,addrPath row) <$> textToAddrE net (dBAddressAddress row)
 -- that never gave the address out, such as the offline one. An index
 -- whose child key is invalid has no address, as BIP32 says, and is
 -- refused.
-derivedAddressAt :: (Monad m) => DBAccount -> AddrType -> KeyIndex -> ExceptT String m (On Address)
+derivedAddressAt :: (Monad m) => DBAccount -> AddrType -> KeyIndex -> ExceptT Failure m (On Address)
 derivedAddressAt acc addrType index =
-  liftMaybe invalidIndex (derivedAddress acc addrType index)
+  liftMaybe (failureSaying invalidIndex) (derivedAddress acc addrType index)
   where
     kind = accountKind acc
     invalidIndex =

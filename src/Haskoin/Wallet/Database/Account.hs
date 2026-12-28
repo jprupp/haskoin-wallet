@@ -58,6 +58,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.BestBlock (poolEverSynced)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag (deleteAccountTags, deletePortfolioTxAddresses, deletePortfolioTxTags)
+import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, orFail)
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Keys.Descriptor (accountDescriptor, descriptorText, slip132Key)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, NetworkRecord, On (..), networkNamed, withAnyNetwork)
@@ -133,11 +134,11 @@ accountTotal acc = toInteger (dBAccountBalanceConfirmed acc) + toInteger (dBAcco
 
 -- | The account of the id, or a failure when the database has none
 getAccountById ::
-  (MonadUnliftIO m) => DBAccountId -> ExceptT String (DB m) DBAccount
+  (MonadUnliftIO m) => DBAccountId -> ExceptT Failure (DB m) DBAccount
 getAccountById accId = liftMaybe "Invalid account" =<< lift (P.get accId)
 
 -- | The accounts of the ids, each with its id
-getAccountsById :: (MonadUnliftIO m) => [DBAccountId] -> ExceptT String (DB m) [(DBAccountId, DBAccount)]
+getAccountsById :: (MonadUnliftIO m) => [DBAccountId] -> ExceptT Failure (DB m) [(DBAccountId, DBAccount)]
 getAccountsById = mapM (\accId -> (,) accId <$> getAccountById accId)
 
 -- | The account that holds the key on the network, if any: the same
@@ -182,9 +183,9 @@ poolAccount pool kind =
   fmap entityPair <$> P.getBy (UniqueAccount pool.poolPortfolio (poolNetworkName pool) (fromIntegral (kindPurpose kind)))
 
 -- | The account of a pool that has an address of the kind of the path
-poolAccountOf :: (MonadUnliftIO m) => Pool n -> AccountKind -> ExceptT String (DB m) (DBAccountId, DBAccount)
+poolAccountOf :: (MonadUnliftIO m) => Pool n -> AccountKind -> ExceptT Failure (DB m) (DBAccountId, DBAccount)
 poolAccountOf pool kind =
-  liftMaybe ("The portfolio has no " <> cs (kindName kind) <> " account on " <> pool.poolNetwork.name) =<< lift (poolAccount pool kind)
+  liftMaybe (failureSaying ("The portfolio has no " <> cs (kindName kind) <> " account on " <> pool.poolNetwork.name)) =<< lift (poolAccount pool kind)
 
 -- | The pools of a portfolio: one for each network it has an account on,
 -- in the order of the networks of a portfolio, which is all eight
@@ -213,11 +214,11 @@ getAccounts = do
     map (\(accId, acc) -> (portfolio, accId, acc)) <$> portfolioAccountRows portfolio.portfolioId
 
 -- | The portfolio of an account, with its wallet
-portfolioOfAccount :: (MonadUnliftIO m) => DBAccount -> ExceptT String (DB m) Portfolio
+portfolioOfAccount :: (MonadUnliftIO m) => DBAccount -> ExceptT Failure (DB m) Portfolio
 portfolioOfAccount = getPortfolio . dBAccountPortfolio
 
 -- | How the answers name the account of a row
-accountRefOf :: (MonadUnliftIO m) => DBAccount -> ExceptT String (DB m) AccountRef
+accountRefOf :: (MonadUnliftIO m) => DBAccount -> ExceptT Failure (DB m) AccountRef
 accountRefOf acc = (`accountRef` acc) <$> portfolioOfAccount acc
 
 {- The account and the pool a command works on -}
@@ -254,9 +255,9 @@ chooseAccount ::
   Portfolio ->
   Maybe AnyNetwork ->
   Maybe AccountKind ->
-  ExceptT String (DB m) (DBAccountId, DBAccount)
+  ExceptT Failure (DB m) (DBAccountId, DBAccount)
 chooseAccount cfg portfolio netM kindM = withAnyNetwork (commandNetwork cfg netM) $ \net -> do
-  kind <- liftEither $ chooseKind cfg net kindM
+  kind <- orFail $ chooseKind cfg net kindM
   poolAccountOf (portfolioPool portfolio net) kind
 
 {- Storing accounts -}
@@ -274,9 +275,9 @@ insertAccount ::
   AccountKind ->
   Network n ->
   XPubKey ->
-  ExceptT String (DB m) (DBAccountId, DBAccount)
+  ExceptT Failure (DB m) (DBAccountId, DBAccount)
 insertAccount wallet portfolioKey kind net xpub = do
-  liftEither $ checkKindOnNetwork net kind
+  orFail $ checkKindOnNetwork net kind
   checkKeyFree wallet net xpub
   checkSharedPath portfolioKey kind net xpub
   time <- liftIO getCurrentTime
@@ -307,7 +308,7 @@ insertAccount wallet portfolioKey kind net xpub = do
 -- newportfolio then run into. The refusal names both fingerprints and the
 -- way out, deletewallet. Before, it named neither, and the user could not
 -- tell what was wrong.
-checkKeyFree :: (MonadUnliftIO m, NetworkRecord net) => DBWallet -> net -> XPubKey -> ExceptT String (DB m) ()
+checkKeyFree :: (MonadUnliftIO m, NetworkRecord net) => DBWallet -> net -> XPubKey -> ExceptT Failure (DB m) ()
 checkKeyFree wallet net xpub = do
   holderM <- lift $ accountWithKey net xpub
   forM_ holderM $ \(_, holder) -> do
@@ -315,7 +316,7 @@ checkKeyFree wallet net xpub = do
     let holding = cs (walletName (walletIndex owner.portfolioWallet)) :: String
         shown = cs . fingerprintToText :: Fingerprint -> String
         held = cs (portfolioName (portfolioIndex owner.portfolioRow)) <> " of " <> holding <> " already has this key on " <> net.name
-    throwError $
+    failWith $
       if portfolioFingerprint owner == walletFingerprint wallet
         then held
         else
@@ -333,7 +334,7 @@ checkKeyFree wallet net xpub = do
 -- addresses on two networks that must give the same. A file of a wallet
 -- that does so is refused. The refusal names the path and the two
 -- networks.
-checkSharedPath :: (MonadUnliftIO m, NetworkRecord net) => DBPortfolioId -> AccountKind -> net -> XPubKey -> ExceptT String (DB m) ()
+checkSharedPath :: (MonadUnliftIO m, NetworkRecord net) => DBPortfolioId -> AccountKind -> net -> XPubKey -> ExceptT Failure (DB m) ()
 checkSharedPath portfolioKey kind net xpub = do
   held <- lift $ portfolioAccountRows portfolioKey
   let differing =
@@ -348,7 +349,7 @@ checkSharedPath portfolioKey kind net xpub = do
   forM_ (take 1 differing) $ \other -> do
     portfolio <- getPortfolio portfolioKey
     let path = accountDeriv kind net (portfolioIndex portfolio.portfolioRow)
-    throwError $
+    failWith $
       "The "
         <> cs (kindName kind)
         <> " account "
@@ -390,10 +391,10 @@ updateAccountBalances accId = do
 -- with the keys the seed of the wallet derives there: every account of
 -- 'portfolioAccounts'. An index whose child key is invalid, which BIP32
 -- says to skip, is refused: 'nextPortfolioIndex' passes it over.
-createPortfolio :: (MonadUnliftIO m) => PublicSeed -> (DBWalletId, DBWallet) -> Natural -> ExceptT String (DB m) Portfolio
+createPortfolio :: (MonadUnliftIO m) => PublicSeed -> (DBWalletId, DBWallet) -> Natural -> ExceptT Failure (DB m) Portfolio
 createPortfolio seed held index = do
   keys <-
-    liftMaybe ("The seed has no keys for " <> cs (portfolioName index) <> ": a key at that index is invalid, and BIP32 skips it") $
+    liftMaybe (failureSaying ("The seed has no keys for " <> cs (portfolioName index) <> ": a key at that index is invalid, and BIP32 skips it")) $
       seedPortfolioKeys seed index
   createPortfolioWith held index "" keys
 
@@ -421,15 +422,15 @@ createPortfolioWith ::
   Natural ->
   Text ->
   [(AnyNetwork, AccountKind, XPubKey)] ->
-  ExceptT String (DB m) Portfolio
+  ExceptT Failure (DB m) Portfolio
 createPortfolioWith (walletId, wallet) index description keys = do
   let given = [(net, kind) | (net, kind, _) <- keys]
       name = cs (portfolioName index) <> " of " <> cs (walletName (walletIndex wallet)) :: String
   unless (length given == length portfolioAccounts && all (`elem` given) portfolioAccounts) $
-    throwError (name <> " cannot be created without a key for each of its twelve accounts, one for every network and type")
+    failWith (name <> " cannot be created without a key for each of its twelve accounts, one for every network and type")
   forM_ keys $ \(net, _, key) -> checkKeyFree wallet net key
   forM_ (take 1 (sharedPathClashes keys)) $ \(kind, one, other) ->
-    throwError $
+    failWith $
       "The "
         <> cs (kindName kind)
         <> " account "
@@ -487,7 +488,7 @@ seedDerives seed portfolio acc =
 -- portfolios of the wallet must hold the keys the seed derives at their
 -- indexes: a wallet of the fingerprint with other keys is of another
 -- seed, and is refused rather than given the portfolios of this one.
-seedWallet :: (MonadUnliftIO m) => PublicSeed -> ExceptT String (DB m) (Maybe (DBWalletId, DBWallet))
+seedWallet :: (MonadUnliftIO m) => PublicSeed -> ExceptT Failure (DB m) (Maybe (DBWalletId, DBWallet))
 seedWallet seed = do
   foundM <- lift $ walletWithFingerprint (seedFingerprint seed)
   forM_ foundM $ \held@(_, wallet) -> do
@@ -495,7 +496,7 @@ seedWallet seed = do
     accounts <- fmap concat . forM portfolios $ \portfolio ->
       map ((portfolio,) . snd) <$> lift (portfolioAccountRows portfolio.portfolioId)
     unless (all (uncurry (seedDerives seed)) accounts) $
-      throwError (cs (walletName (walletIndex wallet)) <> " has the fingerprint of this seed and other keys: it is of another seed with the same fingerprint. Nothing was changed")
+      failWith (cs (walletName (walletIndex wallet)) <> " has the fingerprint of this seed and other keys: it is of another seed with the same fingerprint. Nothing was changed")
   return foundM
 
 {- Deleting -}
@@ -683,7 +684,7 @@ coinsUnspendable totals = totals.coinsTotal - totals.coinsSpendable
 -- compute: see 'Haskoin.Wallet.Database.Coin.coinTotals'. No network is
 -- left out, so 'viewUsedOnHidden' is false: the caller that leaves the
 -- hidden networks out sets it.
-portfolioView :: (MonadUnliftIO m) => Portfolio -> (forall n. (HwNetwork n) => Pool n -> ExceptT String (DB m) CoinTotals) -> ExceptT String (DB m) PortfolioView
+portfolioView :: (MonadUnliftIO m) => Portfolio -> (forall n. (HwNetwork n) => Pool n -> ExceptT Failure (DB m) CoinTotals) -> ExceptT Failure (DB m) PortfolioView
 portfolioView portfolio totalsOf = do
   activeM <- lift activePortfolioId
   accounts <- lift $ portfolioAccountRows portfolio.portfolioId

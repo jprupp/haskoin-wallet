@@ -82,7 +82,7 @@ where
 
 import Conduit (MonadUnliftIO)
 import Control.Monad (forM, forM_)
-import Control.Monad.Except (ExceptT, throwError)
+import Control.Monad.Except (ExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Containers.ListUtils (nubOrd)
@@ -103,6 +103,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Address (addrPoolPath, heldRowsOnNetwork)
 import Haskoin.Wallet.Database.Portfolio (portfolioRef)
 import Haskoin.Wallet.Database.Tag (TagFilter, ensureTag, keepsTagged, noTagFilter, storedTag)
+import Haskoin.Wallet.Failure (Failure, failWith)
 import Haskoin.Wallet.Keys (readingNetworks)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, NetworkRecord, On (..))
 import Haskoin.Wallet.Tags
@@ -130,19 +131,19 @@ contactText = addrToText
 -- The caller checks that the address is of no wallet of the database
 -- ("Haskoin.Wallet.Commands"). That check needs the accounts, which this
 -- module does not read.
-addContact :: (MonadUnliftIO m, HwNetwork n) => Network n -> Address n -> Text -> ExceptT String (DB m) ()
+addContact :: (MonadUnliftIO m, HwNetwork n) => Network n -> Address n -> Text -> ExceptT Failure (DB m) ()
 addContact net addr label = addContactDated net addr label =<< liftIO getCurrentTime
 
 -- | Add an address to the address book as 'addContact' does, dated at
 -- the time given, not at this one: importwallet gives a contact it
 -- creates the date its file has for it, the day the user added the
 -- contact on the computer that wrote the file.
-addContactDated :: (MonadUnliftIO m, HwNetwork n) => Network n -> Address n -> Text -> UTCTime -> ExceptT String (DB m) ()
+addContactDated :: (MonadUnliftIO m, HwNetwork n) => Network n -> Address n -> Text -> UTCTime -> ExceptT Failure (DB m) ()
 addContactDated net addr label added = do
   let address = contactText addr
   heldM <- lift $ P.get (DBContactKey (networkKey net) address)
   forM_ heldM $ \held ->
-    throwError $
+    failWith $
       cs address
         <> " is in the address book already"
         <> (if Text.null (dBContactLabel held) then "" else ", as " <> cs (quotedText (dBContactLabel held)))

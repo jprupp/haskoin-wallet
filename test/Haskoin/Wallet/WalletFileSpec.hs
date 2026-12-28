@@ -17,6 +17,7 @@ module Haskoin.Wallet.WalletFileSpec (spec) where
 import Control.Monad.Except (ExceptT, runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans (lift)
+import qualified Data.Bifunctor as Bifunctor
 import qualified Data.Bytewise.Json as Json
 import Data.Default (def)
 import qualified Data.Map.Strict as Map
@@ -38,6 +39,7 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag (TagSettings (..), accountAddressTags, lockingTags, setTagColor, setTagLocksCoins, tagAddress, tagSettings, untagAddress)
 import Haskoin.Wallet.Database.TxInfo (repsertSummary)
 import Haskoin.Wallet.Database.TxLabel (setTxLabel, txLabel)
+import Haskoin.Wallet.Failure (Failure, failureText)
 import Haskoin.Wallet.Keys (AccountKind (..), PublicSeed (..), seedPortfolioKeys)
 import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Tags (ShownTag (..), TagColor (..), colorName, readTagColor, tagText)
@@ -243,7 +245,7 @@ coinLocked accId = fmap dBCoinLockedByUser <$> P.get (DBCoinKey accId (outpointB
 
 -- | The bip44 account of portfolio 0 of the test wallet on Bitcoin, with
 -- its first receiving address. The portfolio is whole.
-mainWithAddress :: ExceptT String (DB IO) (DBAccountId, DBAccount)
+mainWithAddress :: ExceptT Failure (DB IO) (DBAccountId, DBAccount)
 mainWithAddress = do
   held@(accId, _) <- testNewAcc
   _ <- genExtAddress def accId ""
@@ -294,7 +296,7 @@ keptLabelsOf report = fileRecordKeeps <$> reportKeptRecords report
 -- | What a file reports of a key that is left aside, the start of the key
 -- and the reason: the file holds the lines given, then the test wallet,
 -- since a file from which no key is taken is refused
-leftAside :: Text -> ExceptT String (DB IO) [AccountImport]
+leftAside :: Text -> ExceptT Failure (DB IO) [AccountImport]
 leftAside content = do
   report <- importFile wholeFile (content <> testWalletFile)
   return [outcome | outcome@(AccountLeftAside _ _) <- reportAccounts report]
@@ -1306,7 +1308,7 @@ storyFile = do
     lift $ setTxLabel (portfolioPool spending bch) (fakeTxHash 2) "Refund"
     portfolios <- lift getAllPortfolios
     recordsText <$> walletRecords portfolios
-  expectRight exported
+  expectRight (Bifunctor.first failureText exported)
 
 roundTripSpec :: Spec
 roundTripSpec =
@@ -2142,7 +2144,7 @@ wordLineSpec =
 {- Showing a file -}
 
 -- | The file of a wallet of the text, as show shows it
-shownOf :: Text -> ExceptT String (DB IO) FileShown
+shownOf :: Text -> ExceptT Failure (DB IO) FileShown
 shownOf content = fileShown wholeFile (readWalletFile content)
 
 -- | The records of each account of a file as show sorts them, by their

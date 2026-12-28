@@ -76,12 +76,14 @@ import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret, Share)
 import Haskoin.Wallet.Cli.HiddenInput (cutByTerminal, forgetTypedAhead, hideInput, showInput, unmarked)
 import Haskoin.Wallet.Cli.Wrap (wrapOn)
+import Haskoin.Wallet.Failure (Failure, failWith, orFail, reworded)
 import Haskoin.Wallet.FileIO (readTextFile)
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Keys.Descriptor (isPrivateKey)
 import Haskoin.Wallet.Keys.Entropy (diceBits, diceEntropy)
 import Haskoin.Wallet.Keys.Shares (Progress (..), addShare, noShares, progress, readShare, rebuilt)
 import Haskoin.Wallet.Network (NetworkRecord)
+import Haskoin.Wallet.Util (liftEitherIO)
 import Numeric.Natural (Natural)
 import qualified System.IO as IO
 import System.IO.Error (isEOFError)
@@ -91,14 +93,14 @@ import System.IO.Error (isEOFError)
 -- | Where hw asks: a line typed without echo, or one typed as usual, or why
 -- there is none, and a message for the user
 data Terminal = Terminal
-  { askHidden :: String -> IO (Either String Text),
-    askVisible :: String -> IO (Either String Text),
+  { askHidden :: String -> IO (Either Failure Text),
+    askVisible :: String -> IO (Either Failure Text),
     tell :: String -> IO (),
     -- | All that is left of an input that has an end, a pipe or a file,
     -- asked with one prompt, or why it cannot be read: a secret of
     -- several lines, which a script writes as a file has it. Nothing on a
     -- terminal, which has no end: the user is asked line by line there.
-    askToEnd :: String -> IO (Maybe (Either String Text)),
+    askToEnd :: String -> IO (Maybe (Either Failure Text)),
     -- | Forget what was typed ahead on a terminal, and not read yet. Lines
     -- pasted after a secret would otherwise answer the next question, or
     -- reach the shell.
@@ -170,7 +172,7 @@ terminalOn input output =
 -- | Show a prompt and read the line typed after it, as its bytes, or why
 -- there is none: the end of the input. The line is shown as it is typed,
 -- or not, and the echo is afterwards as it was before.
-lineOn :: IO.Handle -> IO.Handle -> Bool -> String -> IO (Either String BS.ByteString)
+lineOn :: IO.Handle -> IO.Handle -> Bool -> String -> IO (Either Failure BS.ByteString)
 lineOn input output shown prompt = do
   echo <- IO.hGetEcho input
   typed <- bracket_ (IO.hSetEcho input shown) (IO.hSetEcho input echo) $ do
@@ -191,19 +193,19 @@ showPrompt output prompt = (IO.hPutStr output =<< wrapOn output prompt) >> IO.hF
 
 -- | The text of a line read as bytes, without the return that ends a line
 -- typed on Windows, or pasted from there
-lineText :: BS.ByteString -> Either String Text
+lineText :: BS.ByteString -> Either Failure Text
 lineText line = utf8Text (fromMaybe line (BS.stripSuffix "\r" line))
 
 -- | The text of bytes that are UTF-8
-utf8Text :: BS.ByteString -> Either String Text
+utf8Text :: BS.ByteString -> Either Failure Text
 utf8Text = either (const $ Left notUtf8) Right . decodeUtf8'
 
 -- | A line typed without echo; the end of the input cancels the command
-hidden :: (MonadIO m) => Terminal -> String -> ExceptT String m Text
+hidden :: (MonadIO m) => Terminal -> String -> ExceptT Failure m Text
 hidden term prompt = liftIO (askHidden term prompt) >>= liftEither
 
 -- | The error when the input ends before the answer
-cancelled :: String
+cancelled :: Failure
 cancelled = "Cancelled: the input ended before the answer"
 
 -- | How a question is answered where nobody types, as in a script. The
@@ -227,30 +229,30 @@ data ScriptAnswer
 -- how a script answers it. It names no command to run again: a sending
 -- asks the question of its sync once the transaction is sent, and must
 -- not be run a second time.
-cancelledIn :: ScriptAnswer -> String
+cancelledIn :: ScriptAnswer -> Failure
 cancelledIn inScript = case inScript of
-  ScriptOption option -> cancelled <> ". In a script, " <> option <> " answers this question."
-  NoScriptOption why -> cancelled <> ". No option answers this question: it needs a person at a terminal, " <> why <> "."
+  ScriptOption option -> reworded (<> ". In a script, " <> option <> " answers this question.") cancelled
+  NoScriptOption why -> reworded (<> ". No option answers this question: it needs a person at a terminal, " <> why <> ".") cancelled
   ScriptLine -> cancelled
 
 -- | A line typed in answer to a question, shown as it is typed. The end
 -- of the input cancels the command, with how a script answers the
 -- question ('cancelledIn').
-answerLine :: (MonadIO m) => Terminal -> ScriptAnswer -> String -> ExceptT String m Text
+answerLine :: (MonadIO m) => Terminal -> ScriptAnswer -> String -> ExceptT Failure m Text
 answerLine term inScript prompt = do
   typed <- liftIO (askVisible term prompt)
   -- A terminal tells the end of its input by this error ('terminalOn')
   either (\problem -> throwError (if problem == cancelled then cancelledIn inScript else problem)) return typed
 
 -- | The error when what was typed is not UTF-8 text
-notUtf8 :: String
+notUtf8 :: Failure
 notUtf8 = "The input is not UTF-8 text"
 
 -- | The error when a hidden line is as long as a terminal lets a line
 -- be: the terminal dropped what came after, without a sign, so hw would
 -- read a part of what was pasted as if it were all of it. Of a list of
 -- 100 private keys on one line, it read the first 77 and swept those.
-lineCut :: String
+lineCut :: Failure
 lineCut = "The line has 4095 bytes, the most that a terminal takes of a line. What came after them is lost, so nothing of the line was read."
 
 -- | The attempts a question allows
@@ -259,7 +261,7 @@ attempts = 3
 
 -- | Ask until an answer is right, 'attempts' times at most: each mistake is
 -- told before the next attempt, and the last one fails the command
-retrying :: (MonadIO m) => Terminal -> ExceptT String m (Either String a) -> ExceptT String m a
+retrying :: (MonadIO m) => Terminal -> ExceptT Failure m (Either String a) -> ExceptT Failure m a
 retrying term ask = go attempts
   where
     go left = do
@@ -267,7 +269,7 @@ retrying term ask = go attempts
       case answer of
         Right a -> return a
         Left mistake
-          | left <= 1 -> throwError mistake
+          | left <= 1 -> failWith mistake
           | otherwise -> liftIO (tell term mistake) >> go (left - 1)
 
 {- Questions -}
@@ -275,7 +277,7 @@ retrying term ask = go attempts
 -- | Whether the user answers yes to the question: y or yes, in any case.
 -- Any other answer is a no, and the end of the input cancels the command,
 -- with how a script answers the question.
-askYes :: (MonadIO m) => Terminal -> ScriptAnswer -> String -> ExceptT String m Bool
+askYes :: (MonadIO m) => Terminal -> ScriptAnswer -> String -> ExceptT Failure m Bool
 askYes term inScript question = do
   answer <- answerLine term inScript (question <> " [y/N] ")
   return $ Text.toLower (Text.strip answer) `elem` ["y", "yes"]
@@ -284,7 +286,7 @@ askYes term inScript question = do
 -- around it. An answer it refuses is a mistake, told with the reason it
 -- gives, and the end of the input cancels the command, with how a script
 -- answers the question.
-askAnswer :: (MonadIO m) => Terminal -> ScriptAnswer -> String -> (Text -> Either String a) -> ExceptT String m a
+askAnswer :: (MonadIO m) => Terminal -> ScriptAnswer -> String -> (Text -> Either String a) -> ExceptT Failure m a
 askAnswer term inScript prompt reader =
   retrying term $ reader . Text.strip <$> answerLine term inScript prompt
 
@@ -294,16 +296,16 @@ askAnswer term inScript prompt reader =
 -- its answer: BIP84 is bip84, and a Bech32 address is the same address
 -- in capitals. An answer that picks none is a mistake, and the end of
 -- the input cancels the command.
-askChoice :: (MonadIO m) => Terminal -> ScriptAnswer -> String -> [([Text], a)] -> ExceptT String m a
+askChoice :: (MonadIO m) => Terminal -> ScriptAnswer -> String -> [([Text], a)] -> ExceptT Failure m a
 askChoice = askChoiceFrom 0
 
 -- | One of the choices, as 'askChoice' asks it, where an empty answer
 -- picks the choice at the place given, from 0, and not the first. A
 -- question about a setting lists its choices in one order whatever the
 -- setting is now, and an empty answer keeps the setting.
-askChoiceFrom :: (MonadIO m) => Int -> Terminal -> ScriptAnswer -> String -> [([Text], a)] -> ExceptT String m a
+askChoiceFrom :: (MonadIO m) => Int -> Terminal -> ScriptAnswer -> String -> [([Text], a)] -> ExceptT Failure m a
 askChoiceFrom at term inScript question choices = case drop at choices of
-  [] -> throwError "There is nothing to choose from"
+  [] -> failWith "There is nothing to choose from"
   (emptyNames, emptyChoice) : _ ->
     askAnswer term inScript (question <> " [" <> shown emptyNames <> "] ") picked
     where
@@ -373,7 +375,7 @@ readSeedWords typed
 -- script, and nobody types 111 characters without seeing them. What does
 -- not read is told and asked again, and so are shares that do not rebuild
 -- a backup.
-askSeedWords :: (MonadIO m) => Terminal -> ExceptT String m SeedWords
+askSeedWords :: (MonadIO m) => Terminal -> ExceptT Failure m SeedWords
 askSeedWords term =
   retrying term $ do
     first <- retrying term $ readSeedWords <$> hidden term "Mnemonic, or a share of a backup: "
@@ -385,8 +387,8 @@ askSeedWords term =
 -- as it takes; or why they do not rebuild one. Before each share hw tells
 -- what is typed of what is needed. A share that does not go with the
 -- others is told and asked again.
-askShares :: (MonadIO m) => Terminal -> Share -> ExceptT String m (Either String EncryptedMasterSecret)
-askShares term share = liftEither (addShare noShares share) >>= collect
+askShares :: (MonadIO m) => Terminal -> Share -> ExceptT Failure m (Either String EncryptedMasterSecret)
+askShares term share = orFail (addShare noShares share) >>= collect
   where
     collect typed = case progress typed of
       Enough shares -> return (rebuilt shares)
@@ -395,12 +397,12 @@ askShares term share = liftEither (addShare noShares share) >>= collect
         collect more
 
 -- | A passphrase, typed once; nothing when the seed has none
-askPassphrase :: (MonadIO m) => Terminal -> ExceptT String m Text
+askPassphrase :: (MonadIO m) => Terminal -> ExceptT Failure m Text
 askPassphrase term = hidden term "Passphrase, or nothing if the seed has none: "
 
 -- | The passphrase of the words typed, typed once. One that does not go
 -- with the words is told and asked again (@passphraseOf@).
-askPassphraseOf :: (MonadIO m) => Terminal -> SeedWords -> ExceptT String m Text
+askPassphraseOf :: (MonadIO m) => Terminal -> SeedWords -> ExceptT Failure m Text
 askPassphraseOf term ws = retrying term (passphraseOf ws <$> askPassphrase term)
 
 -- | The passphrase as it goes with the words of a seed. That of a backup
@@ -442,7 +444,7 @@ secretOfTyped withAskedPassphrase ws = withAskedPassphrase ws
 -- | The words and the passphrase of a seed, typed once each, or its
 -- master private key alone, for a command that checks them: against the
 -- accounts, or on the chain
-askSeedSecret :: (MonadIO m) => Terminal -> ExceptT String m SeedSecret
+askSeedSecret :: (MonadIO m) => Terminal -> ExceptT Failure m SeedSecret
 askSeedSecret term =
   askSeedWords term >>= secretOfTyped (\ws -> withPassphrase ws <$> askPassphraseOf term ws)
 
@@ -458,7 +460,7 @@ askSeedSecret term =
 -- The passphrase is typed twice. One that does not go with the words is
 -- told and asked again, as for every command (@passphraseOf@). None is
 -- asked after a master private key.
-askNewSeedSecret :: (MonadIO m) => Terminal -> ExceptT String m SeedSecret
+askNewSeedSecret :: (MonadIO m) => Terminal -> ExceptT Failure m SeedSecret
 askNewSeedSecret term = confirmedWords >>= secretOfTyped (confirmedPassphraseOf term (askPassphrase term))
   where
     confirmedWords = retrying term $ do
@@ -479,14 +481,14 @@ askNewSeedSecret term = confirmedWords >>= secretOfTyped (confirmedPassphraseOf 
 -- chooses whether the new wallet gets a passphrase, and a question about
 -- one that a seed has reads as a question about something they should
 -- know already.
-askNewPassphraseOf :: (MonadIO m) => Terminal -> SeedWords -> ExceptT String m SeedSecret
+askNewPassphraseOf :: (MonadIO m) => Terminal -> SeedWords -> ExceptT Failure m SeedSecret
 askNewPassphraseOf term = confirmedPassphraseOf term (hidden term "Passphrase for the new wallet, or nothing for none: ")
 
 -- | The secret of the words of a seed a wallet is created from, with
 -- their passphrase, which the given question asks for, typed twice. An
 -- empty passphrase is typed once. One that does not go with the words is
 -- told and asked again (@passphraseOf@), and so are two that differ.
-confirmedPassphraseOf :: (MonadIO m) => Terminal -> ExceptT String m Text -> SeedWords -> ExceptT String m SeedSecret
+confirmedPassphraseOf :: (MonadIO m) => Terminal -> ExceptT Failure m Text -> SeedWords -> ExceptT Failure m SeedSecret
 confirmedPassphraseOf term ask ws =
   fmap (withPassphrase ws) . retrying term $ do
     first <- ask
@@ -519,7 +521,7 @@ backupOfShares = go noShares
 -- decrypts a backup in shares to some seed, and a master key may be that
 -- of another wallet. The refusal names the portfolio of the account, by
 -- the name given (@mismatch@).
-askSigningKey :: (MonadIO m, NetworkRecord net) => Terminal -> String -> AccountKind -> net -> Natural -> XPubKey -> ExceptT String m (PublicSeed, XPrvKey)
+askSigningKey :: (MonadIO m, NetworkRecord net) => Terminal -> String -> AccountKind -> net -> Natural -> XPubKey -> ExceptT Failure m (PublicSeed, XPrvKey)
 askSigningKey term whose kind net index accPub =
   retrying term $ do
     secret <- askSeedSecret term
@@ -536,7 +538,7 @@ askSigningKey term whose kind net index accPub =
 -- With 'askSigningKey', the one place a private key comes out of the
 -- secret of a seed for a command. The refusal names the portfolio, by
 -- the name given (@mismatch@).
-askSigningKeys :: (MonadIO m, NetworkRecord net) => Terminal -> String -> net -> Natural -> [(AccountKind, XPubKey)] -> ExceptT String m (PublicSeed, [(AccountKind, XPrvKey)])
+askSigningKeys :: (MonadIO m, NetworkRecord net) => Terminal -> String -> net -> Natural -> [(AccountKind, XPubKey)] -> ExceptT Failure m (PublicSeed, [(AccountKind, XPrvKey)])
 askSigningKeys term whose net index accounts =
   retrying term $ do
     secret <- askSeedSecret term
@@ -558,7 +560,7 @@ mismatch whose secret = typed <> " not match " <> whose
 -- | The seed and the signing key of an account of a kind that the secret
 -- of a seed gives, if it gives its public key: 'matchAccounts' for one
 -- account
-matchAccount :: (Monad m, NetworkRecord net) => AccountKind -> net -> Natural -> XPubKey -> SeedSecret -> ExceptT String m (Maybe (PublicSeed, XPrvKey))
+matchAccount :: (Monad m, NetworkRecord net) => AccountKind -> net -> Natural -> XPubKey -> SeedSecret -> ExceptT Failure m (Maybe (PublicSeed, XPrvKey))
 matchAccount kind net index accPub secret = do
   matched <- matchAccounts net index [(kind, accPub)] secret
   return $ case matched of
@@ -569,14 +571,14 @@ matchAccount kind net index accPub secret = do
 -- that the secret of a seed gives, if it gives the public key of every
 -- one of them. The passphrase of a mnemonic is normalized as BIP39 asks
 -- ('Haskoin.Wallet.Keys.masterKey').
-matchAccounts :: (Monad m, NetworkRecord net) => net -> Natural -> [(AccountKind, XPubKey)] -> SeedSecret -> ExceptT String m (Maybe (PublicSeed, [(AccountKind, XPrvKey)]))
+matchAccounts :: (Monad m, NetworkRecord net) => net -> Natural -> [(AccountKind, XPubKey)] -> SeedSecret -> ExceptT Failure m (Maybe (PublicSeed, [(AccountKind, XPrvKey)]))
 matchAccounts net index accounts secret = do
-  master <- liftEither (secretMasterKey secret)
+  master <- orFail (secretMasterKey secret)
   let seed = seedOfMaster master
   let derived = map (\(kind, _) -> seedAccountKey seed kind net index) accounts
   if not (null accounts) && derived == map (Just . snd) accounts
     then do
-      keys <- liftEither (forM accounts (\(kind, _) -> (,) kind <$> accountKey kind net master index))
+      keys <- orFail (forM accounts (\(kind, _) -> (,) kind <$> accountKey kind net master index))
       return (Just (seed, keys))
     else return Nothing
 
@@ -597,7 +599,7 @@ readRolls line
 -- faces are typed without echo, as many on a line as the user likes, and
 -- after each line hw tells how many rolls it took and about how many are
 -- left. A line with anything else than faces is told and typed again.
-askDiceEntropy :: (MonadIO m) => Terminal -> Natural -> ExceptT String m BS.ByteString
+askDiceEntropy :: (MonadIO m) => Terminal -> Natural -> ExceptT Failure m BS.ByteString
 askDiceEntropy term bytes = do
   say $ "Roll a die about " <> show (rollsFor needed) <> " times, and type the faces it shows, from 1 to 6"
   say "Type as many faces on a line as you like: they are not shown"
@@ -670,8 +672,8 @@ keysOfCoins addressesOf coins = awaiting coins
 -- likes, until they are complete for what they are wanted for or until an
 -- empty line (@askKeyLines@). Reading one line there, as hw did, left the
 -- next lines of a pasted list to the shell.
-readSecKeys :: (MonadIO m) => Terminal -> Network n -> KeysWanted -> KeySource -> ExceptT String m [SecKey]
-readSecKeys _ net _ (KeysInFile file) = parseKeys net =<< ExceptT (liftIO (readTextFile file))
+readSecKeys :: (MonadIO m) => Terminal -> Network n -> KeysWanted -> KeySource -> ExceptT Failure m [SecKey]
+readSecKeys _ net _ (KeysInFile file) = parseKeys net =<< liftEitherIO (readTextFile file)
 readSecKeys term net wanted KeysOnTerminal = do
   piped <- liftIO $ askToEnd term keysPrompt
   case piped of
@@ -691,18 +693,18 @@ keysPrompt = "Private keys (WIF, minikey or hex, separated by spaces): "
 -- empty one would answer the next question of the command. A line that
 -- the terminal cut is refused with what to do about it: a long list has
 -- other ways in.
-askKeyLines :: (MonadIO m) => Terminal -> Network n -> KeysWanted -> ExceptT String m [SecKey]
+askKeyLines :: (MonadIO m) => Terminal -> Network n -> KeysWanted -> ExceptT Failure m [SecKey]
 askKeyLines term net = go (1 :: Int) [] keysPrompt
   where
     advised problem
-      | problem == lineCut = lineCut <> " Give the keys on several lines, or in a file with --key-file."
+      | problem == lineCut = reworded (<> " Give the keys on several lines, or in a file with --key-file.") problem
       | otherwise = problem
     go number typed prompt wanted = do
       line <- withExceptT advised (hidden term prompt)
       if Text.null (Text.strip line)
         then complete typed
         else do
-          keys <- liftEither $ parseSecKeysOfLine net number line
+          keys <- orFail $ parseSecKeysOfLine net number line
           -- A comment has no key: the same prompt asks again
           let asked
                 | null keys = Just (prompt, wanted)
@@ -711,13 +713,13 @@ askKeyLines term net = go (1 :: Int) [] keysPrompt
             Nothing -> complete (typed <> keys)
             Just (next, still) -> go (number + 1) (typed <> keys) next still
     complete keys = do
-      when (null keys) $ throwError "No private keys were given"
+      when (null keys) $ failWith "No private keys were given"
       liftIO $ forgetTyped term
       return keys
 
 -- | The private keys of a text, at least one
-parseKeys :: (Monad m) => Network n -> Text -> ExceptT String m [SecKey]
+parseKeys :: (Monad m) => Network n -> Text -> ExceptT Failure m [SecKey]
 parseKeys net text = do
-  keys <- liftEither $ parseSecKeys net text
-  when (null keys) $ throwError "No private keys were given"
+  keys <- orFail $ parseSecKeys net text
+  when (null keys) $ failWith "No private keys were given"
   return keys

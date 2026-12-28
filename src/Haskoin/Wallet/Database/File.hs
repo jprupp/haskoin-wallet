@@ -112,7 +112,7 @@ module Haskoin.Wallet.Database.File
 where
 
 import Control.Exception (SomeException, displayException, fromException)
-import Control.Monad.Except (ExceptT, runExceptT, throwError)
+import Control.Monad.Except (ExceptT, runExceptT)
 import Control.Monad.Trans (lift)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
@@ -123,6 +123,7 @@ import Database.Sqlite (Error (..), SqliteException (..))
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Migration (StoredVersion (..), latestDatabaseVersion, storedVersion)
 import Haskoin.Wallet.Database.Portfolio (WalletShown, walletsShown)
+import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, reworded)
 import Haskoin.Wallet.FileIO (readFileStart)
 import Haskoin.Wallet.Util (quotedText)
 import UnliftIO.Exception (tryAny)
@@ -168,14 +169,14 @@ data DatabaseShown = DatabaseShown
 -- not a database of hw at the format version of this hw, or when SQLite
 -- cannot read it. Each refusal names the file as an SQLite database, so
 -- that the user knows how show read it.
-databaseShown :: FilePath -> IO (Either String DatabaseShown)
+databaseShown :: FilePath -> IO (Either Failure DatabaseShown)
 databaseShown = databaseRead ReadToShow
 
 -- | Read the wallets and the portfolios of a database file that
 -- restoredatabase is about to put in place of the database, without
 -- changing it. It is read as show reads it, and refused as show refuses
 -- it. The refusal says that the file cannot be restored.
-databaseToRestore :: FilePath -> IO (Either String DatabaseShown)
+databaseToRestore :: FilePath -> IO (Either Failure DatabaseShown)
 databaseToRestore = databaseRead ReadToRestore
 
 -- | The command a database file is read for, which the refusal of the
@@ -196,10 +197,10 @@ readerCommand ReadToRestore = "restoredatabase"
 -- command, without changing the file. A file whose schema would run SQL
 -- of its own as it is read is refused before any of its tables is read
 -- ('runsNoSql').
-databaseRead :: DatabaseReader -> FilePath -> IO (Either String DatabaseShown)
+databaseRead :: DatabaseReader -> FilePath -> IO (Either Failure DatabaseShown)
 databaseRead reader file = do
   result <- tryAny (runDBReadOnly readOnlyBusyTimeout file (runExceptT (runsNoSql >> heldBy reader)))
-  return $ first refused (either (Left . failureReason) id result)
+  return $ first (reworded refused) (either (Left . failureSaying . failureReason) id result)
   where
     refused reason = "The SQLite database " <> file <> " cannot be " <> readerVerb reader <> ": " <> reason
 
@@ -208,11 +209,11 @@ databaseRead reader file = do
 -- one and SQLite would run its SQL as hw reads it. A name is of the
 -- author of the file, so it is quoted ('quotedText'): a line break of it
 -- cannot start a line of the answer.
-runsNoSql :: ExceptT String (DB IO) ()
+runsNoSql :: ExceptT Failure (DB IO) ()
 runsNoSql = do
   found <- lift (sqlOnReadOf "main")
   case found of
-    object : _ -> throwError (refusal object <> ", which no database of hw holds, so it is not a database of hw")
+    object : _ -> failWith (refusal object <> ", which no database of hw holds, so it is not a database of hw")
     [] -> return ()
   where
     refusal = \case
@@ -226,20 +227,20 @@ runsNoSql = do
 -- restoredatabase reads the database of hw with it, in the transaction
 -- that replaces it. That database is always at this version, since every
 -- command refuses another one first.
-heldNow :: ExceptT String (DB IO) DatabaseShown
+heldNow :: ExceptT Failure (DB IO) DatabaseShown
 heldNow = heldBy ReadToRestore
 
 -- | The wallets and the portfolios of the database of the connection,
 -- read for a command, or why that command does not read it
-heldBy :: DatabaseReader -> ExceptT String (DB IO) DatabaseShown
+heldBy :: DatabaseReader -> ExceptT Failure (DB IO) DatabaseShown
 heldBy reader = do
   stored <- lift storedVersion
   case stored of
-    NoTables -> throwError "it has no tables, so it is not a database of hw"
+    NoTables -> failWith "it has no tables, so it is not a database of hw"
     -- As any database of another program
-    NoVersion -> throwError "it does not give a format version, so it is not a database of hw"
+    NoVersion -> failWith "it does not give a format version, so it is not a database of hw"
     AtVersion version
-      | version /= latestDatabaseVersion -> throwError (otherVersion reader version)
+      | version /= latestDatabaseVersion -> failWith (otherVersion reader version)
       | otherwise -> lift (DatabaseShown version <$> walletsShown)
 
 -- | Why a command does not read a database at another format version

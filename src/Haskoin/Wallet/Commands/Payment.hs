@@ -39,7 +39,7 @@ module Haskoin.Wallet.Commands.Payment
 where
 
 import Control.Monad (filterM, forM, unless, void, when, (<=<))
-import Control.Monad.Except (ExceptT (..), catchError, liftEither, throwError, withExceptT)
+import Control.Monad.Except (ExceptT (..), catchError, throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Either (isLeft)
@@ -76,6 +76,7 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Failure (Failure, failWith, failureText, orFail, reworded)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), onNetwork)
@@ -118,7 +119,7 @@ withLabel labelM tsd = tsd {txSignDataLabel = fromMaybe noLabel labelM}
 -- shows before the mnemonic. A payment takes the next change address,
 -- which a recovery finds, so this speaks of an address of the portfolio
 -- that the user pays far along a chain.
-storePrepared :: (HwNetwork n) => Config -> Pool n -> Maybe (Address n) -> [Tag] -> Maybe FilePath -> TxSignData n -> ExceptT String (DB IO) (TxInfo n)
+storePrepared :: (HwNetwork n) => Config -> Pool n -> Maybe (Address n) -> [Tag] -> Maybe FilePath -> TxSignData n -> ExceptT Failure (DB IO) (TxInfo n)
 storePrepared cfg pool changeBackM opened output tsd = do
   pendingHash <- importPreparedTx pool changeBackM opened tsd
   info <- fillPastGap (configGap cfg) pool =<< pendingSummary =<< requireInPool pool pendingHash
@@ -137,11 +138,11 @@ storePrepared cfg pool changeBackM opened output tsd = do
 -- for a payment of 0.001. So a rate of the store above 'highFeeRate' is
 -- refused with --yes, with the number to give to pay it all the same. A
 -- script then stops, and its owner decides.
-confirmFeeRate :: Bool -> ChosenRate -> ExceptT String (DB IO) ()
+confirmFeeRate :: Bool -> ChosenRate -> ExceptT Failure (DB IO) ()
 confirmFeeRate yes chosen = do
-  liftEither $ checkFeeRate feeByte
+  orFail $ checkFeeRate feeByte
   when (feeByte > highFeeRate) $ case chosen of
-    LevelRate level _ | yes -> throwError (levelAboveYes level feeByte)
+    LevelRate level _ | yes -> failWith (levelAboveYes level feeByte)
     _ -> unless yes $ do
       accepted <-
         askYes terminal (ScriptOption "--yes") $
@@ -150,7 +151,7 @@ confirmFeeRate yes chosen = do
             <> " is above "
             <> show highFeeRate
             <> ", the most hw takes without asking. Prepare the transaction anyway?"
-      unless accepted $ throwError "The transaction was not prepared: give a lower --fee-rate"
+      unless accepted $ failWith "The transaction was not prepared: give a lower --fee-rate"
   where
     feeByte = chosenRate chosen
 
@@ -178,7 +179,7 @@ levelAboveYes level rate =
 -- new transaction is drawn from ('lockTimeFor'), or none before the first
 -- sync: a wallet that never synced has no coins to spend, and no height to
 -- be behind.
-behindTheChain :: AnyNetwork -> ExceptT String (DB IO) (Either [String] (Maybe BlockHeight))
+behindTheChain :: AnyNetwork -> ExceptT Failure (DB IO) (Either [String] (Maybe BlockHeight))
 behindTheChain net = do
   bestM <- getBest net
   now <- liftIO getCurrentTime
@@ -211,12 +212,12 @@ behindTheChain net = do
 -- Each sentence of the reason has a line of its own, and the question
 -- comes on the last line, where the answer is typed. The dust coins of
 -- sendall are told before their question in the same way.
-confirmBehind :: Bool -> [String] -> ExceptT String (DB IO) ()
+confirmBehind :: Bool -> [String] -> ExceptT Failure (DB IO) ()
 confirmBehind yes why =
   unless yes $ do
     liftIO $ mapM_ (tell terminal) why
     agreed <- askYes terminal (ScriptOption "--yes") "Prepare the transaction anyway, with a lock time of 0?"
-    unless agreed $ throwError "The transaction was not prepared: run sync first"
+    unless agreed $ failWith "The transaction was not prepared: run sync first"
 
 -- | Ask before a transaction of the pool is kept that joins groups of
 -- coins the user keeps apart with tags, unless --yes: the coins it spends
@@ -239,21 +240,21 @@ confirmBehind yes why =
 --
 -- --yes says nothing of the groups. The answer of the command shows the
 -- tags under each address the transaction spends from, as it always does.
-confirmMixing :: (HwNetwork n) => Config -> Bool -> AmountUnit -> Pool n -> ([SpentGroup] -> Bool) -> String -> String -> TxSignData n -> ExceptT String (DB IO) ()
+confirmMixing :: (HwNetwork n) => Config -> Bool -> AmountUnit -> Pool n -> ([SpentGroup] -> Bool) -> String -> String -> TxSignData n -> ExceptT Failure (DB IO) ()
 confirmMixing cfg yes unit pool asksAbout asked declined tsd =
   unless yes $ do
     groups <- spentGroups <$> txInfoOf pool tsd
     when (asksAbout groups) $ do
       liftIO $ showBeforeQuestion (configNoPager cfg) (mixingDoc unit groups)
       agreed <- askYes terminal (ScriptOption "--yes") asked
-      unless agreed $ throwError declined
+      unless agreed $ failWith declined
 
 -- | 'confirmMixing' for a payment just built, which preparetx, send,
 -- preparesendall and sendall ask the same way. The tags are those the
 -- payment named with --spend-from-tag: coins that all have them are the
 -- group the user asked for ('joinsOutsideTags'). A no says how to choose
 -- the coins of one group.
-confirmPaymentMixing :: (HwNetwork n) => Config -> Bool -> AmountUnit -> Pool n -> [Tag] -> TxSignData n -> ExceptT String (DB IO) ()
+confirmPaymentMixing :: (HwNetwork n) => Config -> Bool -> AmountUnit -> Pool n -> [Tag] -> TxSignData n -> ExceptT Failure (DB IO) ()
 confirmPaymentMixing cfg yes unit pool named =
   confirmMixing cfg yes unit pool (joinsOutsideTags named) "Prepare the transaction anyway?" $
     "The transaction was not prepared: --spend-from-tag, --spend-from and --coin choose the coins it spends"
@@ -261,7 +262,7 @@ confirmPaymentMixing cfg yes unit pool named =
 -- | The height the lock time of a new transaction is drawn from, which
 -- 'behindTheChain' gives: none when the wallet is behind the chain and the
 -- user agrees to go on ('confirmBehind'), for a lock time of 0
-lockTimeHeight :: Bool -> AnyNetwork -> ExceptT String (DB IO) (Maybe BlockHeight)
+lockTimeHeight :: Bool -> AnyNetwork -> ExceptT Failure (DB IO) (Maybe BlockHeight)
 lockTimeHeight yes net = do
   behind <- behindTheChain net
   case behind of
@@ -278,14 +279,14 @@ lockTimeHeight yes net = do
 -- clean. hw never guesses a rate: without a --fee-rate, a store that
 -- cannot be reached stops the command. The rate comes with who said the
 -- number (the type t'ChosenRate'), for 'confirmFeeRate'.
-chooseFeeRate :: (HwNetwork n) => Config -> Network n -> Store n -> Natural -> Maybe FeeRateChoice -> ExceptT String (DB IO) ChosenRate
+chooseFeeRate :: (HwNetwork n) => Config -> Network n -> Store n -> Natural -> Maybe FeeRateChoice -> ExceptT Failure (DB IO) ChosenRate
 chooseFeeRate _ _ _ _ (Just (FeeRateOf rate)) = return (TypedRate rate)
 chooseFeeRate cfg net store lowest choice = do
-  rates <- fromStore $ withExceptT (<> ". Give a --fee-rate to go on without the rates recent blocks paid") $ recentFeeRates (configParallelRequests cfg) store
+  rates <- fromStore $ withExceptT (reworded (<> ". Give a --fee-rate to go on without the rates recent blocks paid")) $ recentFeeRates (configParallelRequests cfg) store
   case choice of
     Just (FeeLevelOf level) -> do
       let rate = rateAt level rates
-      when (rate < lowest) $ throwError (levelTooLow level rate)
+      when (rate < lowest) $ failWith (levelTooLow level rate)
       liftIO . tell terminal $ "The " <> cs (levelName level) <> " rate recent blocks paid: " <> perByte rate
       return (LevelRate level rate)
     _ -> do
@@ -310,7 +311,7 @@ cmdFees cfg netM =
   runResponse $ do
     AnyNetwork net <- return (commandNetwork cfg netM)
     stores <- liftIO $ webStores cfg
-    rates <- withExceptT goingOn $ recentFeeRates (configParallelRequests cfg) (storeOn stores net)
+    rates <- withExceptT (reworded goingOn) $ recentFeeRates (configParallelRequests cfg) (storeOn stores net)
     return $ ResponseFees (AnyNetwork net) rates
   where
     -- A payment needs no rates of the store: it takes a --fee-rate
@@ -335,7 +336,7 @@ data PreparedTx n = PreparedTx
 -- | Keep a transaction of the pool just prepared, as 'storePrepared' does,
 -- with the coins it leaves in the portfolio. The tags are those the
 -- payment named with --spend-from-tag ('storePrepared').
-keepPreparedLeaving :: (HwNetwork n) => Config -> Pool n -> Maybe (Address n) -> [Tag] -> Maybe FilePath -> TxSignData n -> [(OutPoint, LeftReason)] -> ExceptT String (DB IO) (PreparedTx n)
+keepPreparedLeaving :: (HwNetwork n) => Config -> Pool n -> Maybe (Address n) -> [Tag] -> Maybe FilePath -> TxSignData n -> [(OutPoint, LeftReason)] -> ExceptT Failure (DB IO) (PreparedTx n)
 keepPreparedLeaving cfg pool changeBackM opened output tsd leftOut = do
   left <- leftCoinsOf pool opened leftOut
   info <- storePrepared cfg pool changeBackM opened output tsd
@@ -358,7 +359,7 @@ keepPreparedLeaving cfg pool changeBackM opened output tsd leftOut = do
 -- and send and sendall show the transaction from it before the mnemonic.
 -- The --output file is written before, and holds no tag: a file carries
 -- the label of a transaction alone.
-taggedPrepared :: (HwNetwork n) => [Tag] -> PreparedTx n -> ExceptT String (DB IO) (PreparedTx n)
+taggedPrepared :: (HwNetwork n) => [Tag] -> PreparedTx n -> ExceptT Failure (DB IO) (PreparedTx n)
 taggedPrepared [] prepared = return prepared
 taggedPrepared tags prepared = lift $ do
   tagTx prepared.preparedPool prepared.preparedHash tags
@@ -373,7 +374,7 @@ taggedPrepared tags prepared = lift $ do
 -- that takes no tag, because the coins spent share none, is told on
 -- stderr: the option was typed to keep the change in a group, and the
 -- answer would otherwise look like that of any payment.
-changeTaggedPrepared :: (HwNetwork n) => Bool -> PreparedTx n -> ExceptT String (DB IO) (PreparedTx n)
+changeTaggedPrepared :: (HwNetwork n) => Bool -> PreparedTx n -> ExceptT Failure (DB IO) (PreparedTx n)
 changeTaggedPrepared False prepared = return prepared
 changeTaggedPrepared True prepared = do
   taken <- lift $ changeTakesTags prepared.preparedPool prepared.preparedShown.preparedInfo.txInfoSummary
@@ -384,13 +385,13 @@ changeTaggedPrepared True prepared = do
 
 -- | The answer that shows a transaction just prepared, with the coins it
 -- leaves in the portfolio
-preparedResponse :: On PreparedTx -> ExceptT String (DB IO) Response
+preparedResponse :: On PreparedTx -> ExceptT Failure (DB IO) Response
 preparedResponse (On net prepared) = ResponsePrepared (On net prepared.preparedShown) <$> activePortfolioRef
 
 -- | Keep a transaction of the pool just prepared, as 'storePrepared' does,
 -- and answer with the coins it leaves in the portfolio, each as coins
 -- shows it, and why it stays
-preparedAnswer :: (HwNetwork n) => Config -> Pool n -> Maybe (Address n) -> Maybe FilePath -> TxSignData n -> [(OutPoint, LeftReason)] -> ExceptT String (DB IO) Response
+preparedAnswer :: (HwNetwork n) => Config -> Pool n -> Maybe (Address n) -> Maybe FilePath -> TxSignData n -> [(OutPoint, LeftReason)] -> ExceptT Failure (DB IO) Response
 preparedAnswer cfg pool changeBackM output tsd leftOut =
   preparedResponse . On pool.poolNetwork =<< keepPreparedLeaving cfg pool changeBackM [] output tsd leftOut
 
@@ -435,7 +436,7 @@ data PaidFrom n = PaidFrom !(Pool n) ![Address n] ![Address n]
 -- refuses an address named that is of the other type, since the two
 -- options disagree about it. A tag is a group, which may hold addresses
 -- of both types, so --coin-type narrows it instead ('chosenAddresses').
-controlledPool :: Config -> Maybe AnyNetwork -> [OutPoint] -> [AddressNamed] -> [Tag] -> ExceptT String (DB IO) (On PaidFrom)
+controlledPool :: Config -> Maybe AnyNetwork -> [OutPoint] -> [AddressNamed] -> [Tag] -> ExceptT Failure (DB IO) (On PaidFrom)
 controlledPool cfg netM outpoints spendFrom spendFromTags = do
   portfolio <- requireActivePortfolio
   _ <- requireTags spendFromTags
@@ -443,7 +444,7 @@ controlledPool cfg netM outpoints spendFrom spendFromTags = do
   byTag <- forM spendFromTags $ \tag -> do
     tagged <- lift $ filterM (\(accId, _) -> not . null <$> taggedAddressRows accId [tag]) accounts
     when (null tagged) $
-      throwError ("No address of " <> portfolioText portfolio <> " has the tag " <> cs (tagText tag) <> ": hw addresses --tag " <> cs (tagText tag) <> " lists those of the active portfolio")
+      failWith ("No address of " <> portfolioText portfolio <> " has the tag " <> cs (tagText tag) <> ": hw addresses --tag " <> cs (tagText tag) <> " lists those of the active portfolio")
     return (nub (accountNetwork . snd <$> tagged))
   byCoin <- forM outpoints $ \outpoint -> do
     let what = "The coin " <> shortCoinText outpoint
@@ -455,19 +456,19 @@ controlledPool cfg netM outpoints spendFrom spendFromTags = do
       holders <- shownAmong cfg what onNetwork . map (\(_, _, acc) -> accountPool acc) =<< accountsHolding (\_ -> maybeToList (textToAddr typed))
       networksInActive what portfolio holders
     NamedByPath kind addrType index -> onShownNetworks cfg id . map snd <$> lift (rowsAtPath cfg portfolio (Just kind) addrType index)
-  AnyNetwork net <- liftEither $ paymentNetwork cfg netM (nub (concat (byCoin <> byAddress <> byTag)))
+  AnyNetwork net <- orFail $ paymentNetwork cfg netM (nub (concat (byCoin <> byAddress <> byTag)))
   let pool = portfolioPool portfolio net
       place = portfolioPlace portfolio (AnyNetwork net)
   addrs <- forM spendFrom $ \named -> do
     addrM <- poolAddressNamed pool named
     case (addrM, named) of
       (Just addr, _) -> return addr
-      (Nothing, NamedByAddress typed) -> throwError ("The address " <> cs typed <> " is not in " <> placeText place)
-      (Nothing, NamedByPath {}) -> throwError (placeText place <> " has no address at " <> addressNamedText named)
+      (Nothing, NamedByAddress typed) -> failWith ("The address " <> cs typed <> " is not in " <> placeText place)
+      (Nothing, NamedByPath {}) -> failWith (placeText place <> " has no address at " <> addressNamedText named)
   tagged <- forM spendFromTags $ \tag -> do
     held <- map fst <$> taggedPoolAddresses pool tag
     when (null held) $
-      throwError ("No address of " <> placeText place <> " has the tag " <> cs (tagText tag))
+      failWith ("No address of " <> placeText place <> " has the tag " <> cs (tagText tag))
     return held
   return (On net (PaidFrom pool addrs (nub (concat tagged))))
 
@@ -486,13 +487,13 @@ chosenAddresses coinTypeM named tagged =
 -- | The addresses of a pool that have a tag, each with its path in the
 -- pool, in the order of the accounts and of their paths: what
 -- --spend-from-tag spends from
-taggedPoolAddresses :: (HwNetwork n) => Pool n -> Tag -> ExceptT String (DB IO) [(Address n, PoolPath)]
+taggedPoolAddresses :: (HwNetwork n) => Pool n -> Tag -> ExceptT Failure (DB IO) [(Address n, PoolPath)]
 taggedPoolAddresses pool tag = do
   accounts <- lift $ poolAccounts pool
   fmap concat . forM accounts $ \(accId, acc) -> do
     rows <- lift $ taggedAddressRows accId [tag]
     forM rows $ \(internal, index, text) -> do
-      addr <- liftEither $ textToAddrE pool.poolNetwork text
+      addr <- orFail $ textToAddrE pool.poolNetwork text
       return (addr, PoolPath (accountKind acc) (chainPath internal index))
 
 -- | The networks of the active portfolio that hold a coin or an address
@@ -501,12 +502,12 @@ taggedPoolAddresses pool tag = do
 -- text names what was given, as in "The coin a1075db5:1". Nothing at all
 -- holds a coin the wallet does not have, which coin control refuses
 -- later, with the reason.
-networksInActive :: String -> Portfolio -> [On Pool] -> ExceptT String (DB IO) [AnyNetwork]
+networksInActive :: String -> Portfolio -> [On Pool] -> ExceptT Failure (DB IO) [AnyNetwork]
 networksInActive what active holders =
   case ([AnyNetwork net | On net pool <- holders, pool.poolPortfolio == active.portfolioId], holders) of
     ([], On _ holder : _) -> do
       other <- getPortfolio holder.poolPortfolio
-      throwError (what <> " is in " <> portfolioText other <> ", not in the active portfolio: run " <> switchCommandText (portfolioRef other) <> " first")
+      failWith (what <> " is in " <> portfolioText other <> ", not in the active portfolio: run " <> switchCommandText (portfolioRef other) <> " first")
     (networks, _) -> return networks
 
 -- | The network of a payment: the --network, or else the one the coins
@@ -542,11 +543,11 @@ onChosenNetwork cfg netM controlled net refusal
 -- label an address that is not valid
 -- ('Haskoin.Wallet.Tx.Recipient.recipientByLabel'). The address book is
 -- read after a refusal alone, so a payment that reads costs no query.
-namingContactLabel :: [Text] -> ExceptT String (DB IO) a -> ExceptT String (DB IO) a
+namingContactLabel :: [Text] -> ExceptT Failure (DB IO) a -> ExceptT Failure (DB IO) a
 namingContactLabel typed reading =
   reading `catchError` \refusal -> do
     labels <- lift contactLabels
-    throwError (maybe refusal labelNotAddress (recipientByLabel labels typed))
+    throwError (maybe refusal (\label -> reworded (const (labelNotAddress label)) refusal) (recipientByLabel labels typed))
 
 -- | Refuse the tags of --spend-from-tag whose coins --coin-type all
 -- left out, when no address chosen holds a coin. The user knows that the
@@ -584,11 +585,11 @@ refuseEmptiedByType kindM tags chosen tagged coins =
 -- leaves out. The filter never adds a coin to those the choosers chose.
 -- It only narrows them, and a chosen coin it would drop means the two
 -- options disagree. Dropping the coin without a word would hide that.
-refuseOtherType :: Maybe AccountKind -> [Store.Unspent n] -> ExceptT String (DB IO) ()
+refuseOtherType :: Maybe AccountKind -> [Store.Unspent n] -> ExceptT Failure (DB IO) ()
 refuseOtherType kindM chosen =
   for_ kindM $ \kind ->
     for_ (filter ((/= kind) . coinKind) chosen) $ \coin ->
-      throwError $
+      failWith $
         "The coin " <> shortCoinText coin.outpoint <> " is a " <> cs (kindName (coinKind coin)) <> " coin, and --coin-type " <> cs (kindName kind) <> " spends " <> cs (kindName kind) <> " coins only"
 
 -- | Prepare a payment from the active portfolio on a network, unsigned,
@@ -654,27 +655,27 @@ cmdPrepareTx cfg choice opts =
 -- The amounts are read in the unit of the command, which must be a unit
 -- of the network of the payment: --unit bch is refused on a network of
 -- Bitcoin, and --unit btc on one of Bitcoin Cash ('paymentUnit').
-preparePayment :: Config -> Stores -> UnitChoice -> PrepareTx -> ExceptT String (DB IO) (On PreparedTx)
+preparePayment :: Config -> Stores -> UnitChoice -> PrepareTx -> ExceptT Failure (DB IO) (On PreparedTx)
 preparePayment cfg stores choice opts = do
   coins <- mapM (walletCoinOf cfg) opts.coins
   On net (PaidFrom pool namedAddrs taggedAddrs) <- controlledPool cfg opts.network coins opts.spendFrom opts.spendFromTags
   let spendFrom = chosenAddresses opts.coinType namedAddrs taggedAddrs
       controlled = not (null coins && null namedAddrs && null opts.spendFromTags)
-  unit <- liftEither (paymentUnit net choice)
+  unit <- orFail (paymentUnit net choice)
   when (opts.select && not controlled) $
-    throwError "--select needs coins to select among: give --coin, --spend-from or --spend-from-tag"
+    failWith "--select needs coins to select among: give --coin, --spend-from or --spend-from-tag"
   when (opts.tagChange && isJust opts.changeBack) $
-    throwError "--tag-change tags a new change address, and --change-back sends the change to an address that keeps its tags: give one of them"
+    failWith "--tag-change tags a new change address, and --change-back sends the change to an address that keeps its tags: give one of them"
   -- An address named has a type of its own. largest and smallest pick a
   -- coin of the type of the change, which --change-type may set.
   case (opts.changeBack, opts.changeType) of
     (Just (BackToNamed _), Just _) ->
-      throwError "--change-back ADDRESS names the address of the change, which has a type: it takes no --change-type. --change-back largest and smallest do."
+      failWith "--change-back ADDRESS names the address of the change, which has a type: it takes no --change-type. --change-back largest and smallest do."
     _ -> return ()
   -- A type the network does not have is refused before anything is asked
-  for_ opts.coinType $ liftEither . checkKindOnNetwork net
+  for_ opts.coinType $ orFail . checkKindOnNetwork net
   for_ opts.changeType $ \kind -> do
-    liftEither $ checkKindOnNetwork net kind
+    orFail $ checkKindOnNetwork net kind
     void $ poolAccountOf pool kind
   changeTo <- case opts.changeBack of
     Nothing -> return (NewChangeAddress opts.changeType)
@@ -686,12 +687,12 @@ preparePayment cfg stores choice opts = do
       let refused = "The change can only go back to an address of " <> placeText place <> ", and "
       case (addrM, named) of
         (Just addr, _) -> return (ChangeBackTo addr)
-        (Nothing, NamedByAddress typed) -> throwError (refused <> cs typed <> " is not one")
-        (Nothing, NamedByPath {}) -> throwError (refused <> "it has none at " <> addressNamedText named)
+        (Nothing, NamedByAddress typed) -> failWith (refused <> cs typed <> " is not one")
+        (Nothing, NamedByPath {}) -> failWith (refused <> "it has none at " <> addressNamedText named)
   -- Before the transaction is built, not after
   for_ opts.output checkFileToWrite
-  recipients <- namingContactLabel opts.recipients . withExceptT (onChosenNetwork cfg opts.network controlled (AnyNetwork net)) . liftEither $ readPayments net unit opts.recipients
-  liftEither $ checkPaidOnce opts.repeatAddress recipients
+  recipients <- namingContactLabel opts.recipients . withExceptT (reworded (onChosenNetwork cfg opts.network controlled (AnyNetwork net))) . orFail $ readPayments net unit opts.recipients
+  orFail $ checkPaidOnce opts.repeatAddress recipients
   heightM <- lockTimeHeight opts.yes (AnyNetwork net)
   rateChosen <- chooseFeeRate cfg net (storeOn stores net) 1 opts.feeRate
   confirmFeeRate opts.yes rateChosen
@@ -704,8 +705,8 @@ preparePayment cfg stores choice opts = do
         spendable <- spendableCoinsOpening opts.spendFromTags pool opts.minConf
         unspendable <- unspendableCoinsOpening opts.spendFromTags pool opts.minConf
         named <- lockNames opts.spendFromTags net
-        when (null coins) . liftEither $ refuseEmptiedByType opts.coinType opts.spendFromTags spendFrom taggedAddrs (spendable <> (fst <$> unspendable))
-        (chosen, held) <- liftEither $ chosenCoins coins spendFrom named spendable unspendable
+        when (null coins) . orFail $ refuseEmptiedByType opts.coinType opts.spendFromTags spendFrom taggedAddrs (spendable <> (fst <$> unspendable))
+        (chosen, held) <- orFail $ chosenCoins coins spendFrom named spendable unspendable
         refuseOtherType opts.coinType (chosen <> (fst <$> held))
         let outpoints = (.outpoint) <$> chosen
         return
@@ -717,24 +718,24 @@ preparePayment cfg stores choice opts = do
   let (lockTime, buildGen) = lockTimeFor heightM gen
       -- What the payment sends and what the coins it may spend hold,
       -- then the coins chosen that it may not spend
-      withWhatCoinsHold :: String -> ExceptT String (DB IO) String
+      withWhatCoinsHold :: Failure -> ExceptT Failure (DB IO) Failure
       withWhatCoinsHold failure
-        | failure == chosenDoNotCover =
-            (<> maybe "" (". Other chosen coins cannot be spent now: " <>) heldM) <$> notCovered failure "chosen coins"
-        | failure == coinsDoNotCover = notCovered failure "coins"
+        | failureText failure == chosenDoNotCover =
+            reworded (<> maybe "" (". Other chosen coins cannot be spent now: " <>) heldM) <$> notCovered failure "chosen coins"
+        | failureText failure == coinsDoNotCover = notCovered failure "coins"
         | otherwise = return failure
       -- The coins the payment may spend: those of the type of
       -- --coin-type among the spendable ones, and of coin control
-      notCovered :: String -> String -> ExceptT String (DB IO) String
+      notCovered :: Failure -> String -> ExceptT Failure (DB IO) Failure
       notCovered failure coinsNamed = do
         spendable <- spendableCoinsOpening opts.spendFromTags pool opts.minConf
-        mayPay <- liftEither (candidateCoins (filter (\coin -> maybe True (== coinKind coin) opts.coinType) spendable) control)
-        return (notCoveredRefusal failure coinsNamed unit opts.feePayer (sum (snd <$> recipients)) (sum (fromIntegral . (.value.get) <$> mayPay)))
+        mayPay <- orFail (candidateCoins (filter (\coin -> maybe True (== coinKind coin) opts.coinType) spendable) control)
+        return (reworded (\sentence -> notCoveredRefusal sentence coinsNamed unit opts.feePayer (sum (snd <$> recipients)) (sum (fromIntegral . (.value.get) <$> mayPay))) failure)
   prepared <-
     buildTxSignData cfg buildGen opts.strategy pool opts.coinType recipients feeByte lockTime opts.feePayer opts.minConf opts.spendFromTags control changeTo
       `catchError` (tellingHeldBack unit pool opts.minConf opts.spendFromTags (coinsDoNotCover `isPrefixOf`) <=< withWhatCoinsHold)
   -- The change has its address only now, and nothing is kept yet
-  liftEither $ checkChangeApart opts.repeatAddress recipients prepared.changePaid
+  orFail $ checkChangeApart opts.repeatAddress recipients prepared.changePaid
   confirmPaymentMixing cfg opts.yes unit pool opts.spendFromTags prepared.signData
   fmap (On net) $
     taggedPrepared opts.tags
@@ -778,17 +779,19 @@ notCoveredRefusal failure coinsNamed unit payer sent held =
 -- as spendable, and says nothing of an option of the payment. The coins
 -- that a transaction already sent took have one too, which points to
 -- sync ('takenSentence').
-tellingHeldBack :: (HwNetwork n) => AmountUnit -> Pool n -> Natural -> [Tag] -> (String -> Bool) -> String -> ExceptT String (DB IO) a
+tellingHeldBack :: (HwNetwork n) => AmountUnit -> Pool n -> Natural -> [Tag] -> (String -> Bool) -> Failure -> ExceptT Failure (DB IO) a
 tellingHeldBack unit pool minConf opened forWantOfCoins failure
-  | not (forWantOfCoins failure) = throwError failure
+  | not (forWantOfCoins (failureText failure)) = throwError failure
   | otherwise = do
       held <- notSpendableNow opened pool minConf
       let net = AnyNetwork pool.poolNetwork
-      throwError . intercalate ". " $
-        failure
-          : maybeToList (heldBackSentence unit net <$> held.waitingCoins)
-            <> maybeToList (belowMinConfSentence unit net (isJust held.waitingCoins) <$> held.belowMinConf)
-            <> maybeToList (takenSentence unit net <$> held.takenBySent)
+          withHeldBack sentence =
+            intercalate ". " $
+              sentence
+                : maybeToList (heldBackSentence unit net <$> held.waitingCoins)
+                  <> maybeToList (belowMinConfSentence unit net (isJust held.waitingCoins) <$> held.belowMinConf)
+                  <> maybeToList (takenSentence unit net <$> held.takenBySent)
+      throwError (reworded withHeldBack failure)
 
 -- | What a portfolio holds on a network and cannot spend now, with the
 -- command that says why
@@ -872,21 +875,21 @@ cmdPrepareSendAll cfg choice opts =
 --
 -- The fixed amounts are read in the unit of the command, which must be a
 -- unit of the network, as for preparetx ('paymentUnit').
-prepareSendAll :: Config -> Stores -> UnitChoice -> PrepareSendAll -> ExceptT String (DB IO) (On PreparedTx)
+prepareSendAll :: Config -> Stores -> UnitChoice -> PrepareSendAll -> ExceptT Failure (DB IO) (On PreparedTx)
 prepareSendAll cfg stores choice opts = do
   coins <- mapM (walletCoinOf cfg) opts.coins
   On net (PaidFrom pool namedAddrs taggedAddrs) <- controlledPool cfg opts.network coins opts.spendFrom opts.spendFromTags
   let spendFrom = chosenAddresses opts.coinType namedAddrs taggedAddrs
       controlled = not (null coins && null namedAddrs && null opts.spendFromTags)
-  unit <- liftEither (paymentUnit net choice)
-  for_ opts.coinType $ liftEither . checkKindOnNetwork net
+  unit <- orFail (paymentUnit net choice)
+  for_ opts.coinType $ orFail . checkKindOnNetwork net
   -- Before the transaction is built, not after
   for_ opts.output checkFileToWrite
-  recipients <- namingContactLabel opts.recipients . withExceptT (onChosenNetwork cfg opts.network controlled (AnyNetwork net)) . liftEither $ readRecipients net unit opts.recipients
-  liftEither $ checkSharing recipients
-  liftEither $ checkPaidOnce opts.repeatAddress recipients
+  recipients <- namingContactLabel opts.recipients . withExceptT (reworded (onChosenNetwork cfg opts.network controlled (AnyNetwork net))) . orFail $ readRecipients net unit opts.recipients
+  orFail $ checkSharing recipients
+  orFail $ checkPaidOnce opts.repeatAddress recipients
   when (controlled && isJust opts.dustCoins) $
-    throwError "The coins chosen with --coin, --spend-from or --spend-from-tag are all sent: give --spend-dust or --leave-dust without them"
+    failWith "The coins chosen with --coin, --spend-from or --spend-from-tag are all sent: give --spend-dust or --leave-dust without them"
   heightM <- lockTimeHeight opts.yes (AnyNetwork net)
   rateChosen <- chooseFeeRate cfg net (storeOn stores net) 1 opts.feeRate
   confirmFeeRate opts.yes rateChosen
@@ -897,8 +900,8 @@ prepareSendAll cfg stores choice opts = do
     if controlled
       then do
         named <- lockNames opts.spendFromTags net
-        when (null coins) . liftEither $ refuseEmptiedByType opts.coinType opts.spendFromTags spendFrom taggedAddrs (spendable <> (fst <$> unspendable))
-        (sent, held) <- liftEither $ chosenCoins coins spendFrom named spendable unspendable
+        when (null coins) . orFail $ refuseEmptiedByType opts.coinType opts.spendFromTags spendFrom taggedAddrs (spendable <> (fst <$> unspendable))
+        (sent, held) <- orFail $ chosenCoins coins spendFrom named spendable unspendable
         refuseOtherType opts.coinType (sent <> (fst <$> held))
         return (sent, leftOutpoints [] unspendable (notSent sent spendable))
       else do
@@ -919,7 +922,7 @@ prepareSendAll cfg stores choice opts = do
     -- The report on the dust coins of the portfolio and the question, on
     -- stderr, to keep the --json answer clean. Each coin is shown as coins
     -- shows it.
-    askAboutDust :: (HwNetwork n) => Pool n -> Natural -> [(Address n, Share)] -> Bool -> [Store.Unspent n] -> [Store.Unspent n] -> ExceptT String (DB IO) Bool
+    askAboutDust :: (HwNetwork n) => Pool n -> Natural -> [(Address n, Share)] -> Bool -> [Store.Unspent n] -> [Store.Unspent n] -> ExceptT Failure (DB IO) Bool
     askAboutDust pool feeByte recipients othersStay worth dust = do
       let report = sendAllDustReport feeByte recipients worth dust othersStay
       views <- poolCoinViews pool ((.coin.outpoint) <$> report.dustCoins)

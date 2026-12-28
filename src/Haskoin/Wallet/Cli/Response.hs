@@ -66,6 +66,7 @@ import qualified Data.Bytewise.Json as Json
 import qualified Data.Bytewise.Json.KeyMap as KeyMap
 import Data.Kind (Type)
 import Data.Maybe (isJust)
+import Data.String.Conversions (cs)
 import Data.Text (Text)
 import Haskoin
 import Haskoin.Wallet.Activity (Activity, activityPairs, notSyncedPairs, parseActivity)
@@ -80,6 +81,7 @@ import Haskoin.Wallet.Database.PendingTx (Retag (..))
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), ActiveAfter, Place (..), Placed (..), PortfolioRef (..), WalletShown, accountRefNetwork, parsePlace, parsePortfolioRef, placePairs, placedAt, portfolioRefPairs)
 import Haskoin.Wallet.Database.Tag (TagUse)
 import Haskoin.Wallet.Database.TxInfo (ListedTx, TxInfo)
+import Haskoin.Wallet.Failure (Failure, failureSaying, failureText)
 import Haskoin.Wallet.Indexer.Answer (IndexerAnswer, indexerAnswerPairs, parseIndexerAnswer)
 import Haskoin.Wallet.Keys (AccountKind, foreignKindName, foreignKindNamed)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
@@ -338,8 +340,9 @@ data Swept n = Swept
 -- | The answer of a command: what it did, or why it did nothing, with
 -- where it is. Each answer reads back from its JSON.
 data Response
-  = -- | The command failed, and why
-    ResponseError !Text
+  = -- | The command failed, and why: the failure as the command made it
+    -- ("Haskoin.Wallet.Failure"), so that the answer has all of it
+    ResponseError !Failure
   | -- | What newportfolio did: the secret it made, when it made one, the
     -- portfolio it created, and the active portfolio after it, which is
     -- the new one in a database that had none. Then the warning of
@@ -680,7 +683,7 @@ parseCoinBalance o = CoinBalance <$> o .: "total" <*> o .: "spendable" <*> o .: 
 instance ToJSON Response where
   toJSON = \case
     -- No private key or mnemonic that the error quotes goes to a script
-    ResponseError err -> typed "error" ["error" .= hidingSecrets err]
+    ResponseError err -> typed "error" ["error" .= hidingSecrets (cs (failureText err))]
     -- The master private key is beside the mnemonic under "secret", and
     -- only when it was asked for ('secretsJson'). The warning is a key
     -- only when there is one, and the sheet only when one was written.
@@ -816,7 +819,7 @@ instance FromJSON Response where
   parseJSON = withObject "response" $ \o -> do
     kind <- o .: "type"
     case kind :: Text of
-      "error" -> ResponseError <$> o .: "error"
+      "error" -> ResponseError . failureSaying <$> o .: "error"
       "newportfolio" -> uncurry ResponseNewPortfolio <$> parseSecrets o <*> o .: "portfolio" <*> o .: "activeportfolio" <*> o .:? "warning" <*> o .:? "mnemonicsheet"
       "portfolio" -> ResponsePortfolio <$> o .: "portfolio"
       "switch" -> ResponseSwitched <$> o .: "portfolio"

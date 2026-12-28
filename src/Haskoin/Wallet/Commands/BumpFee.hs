@@ -12,7 +12,7 @@ module Haskoin.Wallet.Commands.BumpFee
 where
 
 import Control.Monad (filterM, forM, forM_, unless, when)
-import Control.Monad.Except (ExceptT (..), liftEither, throwError)
+import Control.Monad.Except (ExceptT (..))
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Foldable (for_)
@@ -39,6 +39,7 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Failure (Failure, failWith, orFail)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), onNetwork)
 import Haskoin.Wallet.ShortId
@@ -81,9 +82,9 @@ cmdBumpFee cfg choice opts =
     let store = storeOn stores net
         unit = unitOn net choice
     unless (net.chain == Bitcoin) $
-      throwError "Bitcoin Cash replaces no transaction: its nodes keep the first one they see"
+      failWith "Bitcoin Cash replaces no transaction: its nodes keep the first one they see"
     stuck <- stuckTransaction store pool bumped
-    liftEither $ checkReplaceable stuck
+    orFail $ checkReplaceable stuck
     case opts.feeRate of
       Just (FeeRateOf _) -> return ()
       _ ->
@@ -95,7 +96,7 @@ cmdBumpFee cfg choice opts =
     rateChosen <- chooseFeeRate cfg net store (minimumRate stuck) opts.feeRate
     let feeByte = chosenRate rateChosen
     when (feeByte < minimumRate stuck) $
-      throwError $
+      failWith $
         "The transaction pays "
           <> paidRateText (summaryFeeRate stuck.sentSummary)
           <> " sat/vB: give a --fee-rate of at least "
@@ -112,11 +113,11 @@ cmdBumpFee cfg choice opts =
     -- The network takes no replacement that adds an unconfirmed coin
     confirmed <- spendableCoins pool 1
     candidates <- forM confirmed $ \coin -> (\(addr, path) -> (coin, addr, path)) <$> coinWithPath pool coin
-    offered <- liftEither $ fundings buildGen plan candidates feeByte opts.recipientsPay
+    offered <- orFail $ fundings buildGen plan candidates feeByte opts.recipientsPay
     built <- forM offered $ \funding -> do
       tsd <- buildBump cfg pool buildGen plan funding feeByte lockTime
       info <- txInfoOf pool tsd
-      liftEither $ checkBumpFee plan info.txInfoSummary
+      orFail $ checkBumpFee plan info.txInfoSummary
       return (funding, tsd)
     -- The questions, once nothing can refuse the replacement any more. A
     -- change address a replacement took is given back if the answer is no,
@@ -126,7 +127,7 @@ cmdBumpFee cfg choice opts =
     unless (null children) $ do
       liftIO $ showBeforeQuestion (configNoPager cfg) (childrenDoc children)
       agreed <- if opts.yes then return True else askYes terminal (ScriptOption "--yes") (childrenQuestion children)
-      unless agreed $ throwError "The transaction was not replaced"
+      unless agreed $ failWith "The transaction was not replaced"
     tsd <- agreedFunding cfg pool unit feeByte opts.yes opts.recipientsPay built
     confirmMixing cfg opts.yes unit pool (addsGroup (addedCoins plan tsd)) "Replace the transaction anyway?" "The transaction was not replaced" tsd
     inheritTags pool tsd
@@ -136,20 +137,20 @@ cmdBumpFee cfg choice opts =
     -- network hw shows, or among several the one that pays it. Among
     -- several that pay it, or several that hold it when none pays, the
     -- one of the active portfolio, when it is one of them.
-    bumpedPool :: TxHash -> ExceptT String (DB IO) (On Pool)
+    bumpedPool :: TxHash -> ExceptT Failure (DB IO) (On Pool)
     bumpedPool bumped = do
       activeM <- lift activePortfolioId
       holders <- shownAmong cfg ("The transaction " <> hashRefText opts.bumped) onNetwork =<< transactionPools bumped
       paying <- filterM (\(On _ pool) -> maybe False (not . Map.null . summaryMyInputs . txInfoSummary) <$> storedTxInfo pool bumped) holders
       let candidates = if null paying then holders else paying
       case candidates of
-        [] -> throwError ("The wallet has no transaction " <> cs (txHashToHex bumped))
+        [] -> failWith ("The wallet has no transaction " <> cs (txHashToHex bumped))
         [only] -> return only
         _
           | [ofActive] <- [holder | holder@(On _ pool) <- candidates, Just pool.poolPortfolio == activeM] -> return ofActive
           | otherwise -> do
               places <- mapM (\(On _ pool) -> poolPlace pool) candidates
-              throwError ("The transaction is in " <> intercalateAnd (placeText <$> places) <> ": switch to the one to use first")
+              failWith ("The transaction is in " <> intercalateAnd (placeText <$> places) <> ": switch to the one to use first")
 
 -- | Give the replacement bumpfee prepared the tags of the transactions
 -- it replaces, as it gets their labels: it is the same payment, and the
@@ -157,7 +158,7 @@ cmdBumpFee cfg choice opts =
 -- network keeps. A replaced transaction on the network is tagged under
 -- its id, and one still pending under its nosigHash. The replacement is
 -- pending, so it takes them under its own nosigHash.
-inheritTags :: Pool n -> TxSignData n -> ExceptT String (DB IO) ()
+inheritTags :: Pool n -> TxSignData n -> ExceptT Failure (DB IO) ()
 inheritTags pool tsd = do
   let replacement = nosigHash (txSignDataTx tsd)
   forM_ tsd.txSignDataReplaces $ \replaced -> do
@@ -180,7 +181,7 @@ inheritTags pool tsd = do
 -- With --recipients-pay, the one replacement built has all the recipients
 -- pay what the higher fee adds, in equal shares ('fundings'). It is told
 -- as the others are, and taken without a question.
-agreedFunding :: (HwNetwork n) => Config -> Pool n -> AmountUnit -> Natural -> Bool -> FeePayer -> [(Funding n, TxSignData n)] -> ExceptT String (DB IO) (TxSignData n)
+agreedFunding :: (HwNetwork n) => Config -> Pool n -> AmountUnit -> Natural -> Bool -> FeePayer -> [(Funding n, TxSignData n)] -> ExceptT Failure (DB IO) (TxSignData n)
 agreedFunding cfg pool unit feeByte yes payer built =
   case built of
     (ChangePays, tsd) : _ -> return tsd

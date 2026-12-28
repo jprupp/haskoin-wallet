@@ -96,6 +96,7 @@ import Haskoin.Wallet.Database.Portfolio (poolPlace)
 import Haskoin.Wallet.Database.RawTx (lookupRawTx)
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), MyInputs (..), TxInfo (..), TxStatus (..), TxSummary (..), allPools, liveSummary, ownTransaction, storedTxInfo, txInfoBlockRefs, txInfoKey)
 import Haskoin.Wallet.Database.TxLabel (txLabel)
+import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, orFail)
 import Haskoin.Wallet.Keys (AccountKind, PoolPath (..))
 import Haskoin.Wallet.Network (HwNetwork, On (..), sameNetwork)
 import Haskoin.Wallet.Store (Store, fromStore, rawTransactions, refusedAnswer)
@@ -130,13 +131,13 @@ sentId s = txHash s.sentTx
 
 -- | The pools that hold a transaction, by its id or, while it is pending,
 -- its nosigHash: among their pending transactions, or in their history
-transactionPools :: forall m. (MonadUnliftIO m) => TxHash -> ExceptT String (DB m) [On Pool]
+transactionPools :: forall m. (MonadUnliftIO m) => TxHash -> ExceptT Failure (DB m) [On Pool]
 transactionPools tid = do
   byNosig <- lookupPendingTx tid
   pools <- lift allPools
   filterM (holds byNosig) pools
   where
-    holds :: Maybe (On PendingTx) -> On Pool -> ExceptT String (DB m) Bool
+    holds :: Maybe (On PendingTx) -> On Pool -> ExceptT Failure (DB m) Bool
     holds byNosig held@(On _ pool) = do
       pending <- sentPending pool tid
       replacement <- pendingReplacementOf pool tid
@@ -144,12 +145,12 @@ transactionPools tid = do
       return $ isJust pending || isJust replacement || inHistory || ([On net p.pendingTxPool | Just (On net p) <- [byNosig]] == [held])
 
 -- | The signed pending transaction of the pool with the id, sent or not
-sentPending :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT String (DB m) (Maybe (PendingTx n))
+sentPending :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT Failure (DB m) (Maybe (PendingTx n))
 sentPending pool tid = find (signedWithId tid) <$> pendingTxs pool
 
 -- | The pending transaction of the pool that replaces the transaction,
 -- if any
-pendingReplacementOf :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT String (DB m) (Maybe (PendingTx n))
+pendingReplacementOf :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT Failure (DB m) (Maybe (PendingTx n))
 pendingReplacementOf pool tid = find names <$> pendingTxs pool
   where
     names p = tid `elem` txSignDataReplaces (pendingTxData p)
@@ -164,11 +165,11 @@ pendingReplacementOf pool tid = find names <$> pendingTxs pool
 -- the refusal still names the replacement ('replacedRefusal'). The user
 -- often types the txid of the stuck payment again, from the history of
 -- the shell.
-stuckTransaction :: (MonadUnliftIO m, HwNetwork n) => Store n -> Pool n -> TxHash -> ExceptT String (DB m) (Sent n)
+stuckTransaction :: (MonadUnliftIO m, HwNetwork n) => Store n -> Pool n -> TxHash -> ExceptT Failure (DB m) (Sent n)
 stuckTransaction store pool tid = do
   replacementM <- pendingReplacementOf pool tid
   forM_ replacementM $ \r ->
-    throwError $
+    failWith $
       if r.pendingTxOnline
         then "The transaction is replaced by " <> hex (txHash (txSignDataTx r.pendingTxData)) <> ", which is sent: bump that one instead"
         else "A replacement of the transaction is pending: " <> hex (shownHash (txSignDataTx r.pendingTxData)) <> ". Send it, or delete it with deletetx"
@@ -177,21 +178,21 @@ stuckTransaction store pool tid = do
   case [p | Just (On net p) <- [byNosig], Just Refl <- [sameNetwork net pool.poolNetwork]] <> maybeToList bySignedId of
     p : _
       | p.pendingTxOnline -> pendingSent p
-      | otherwise -> throwError "The transaction is not sent yet: delete it with deletetx, and prepare it again at the fee rate you want"
+      | otherwise -> failWith "The transaction is not sent yet: delete it with deletetx, and prepare it again at the fee rate you want"
     [] -> do
       live <- liveSummary pool tid
       case live of
         Nothing -> do
           replacements <- replacementsInHistory
-          throwError $
+          failWith $
             if null replacements
               then "The portfolio has no transaction " <> hex tid <> " on the network, which may have dropped it"
               else replacedRefusal replacements
         Just (block, summary)
-          | Store.confirmed block -> throwError "The transaction is in a block already: nothing can replace it"
+          | Store.confirmed block -> failWith "The transaction is in a block already: nothing can replace it"
           -- Before the transactions of its coins are fetched: those of a
           -- payment received are the payer's
-          | not (ownTransaction summary) -> throwError notOwnPayment
+          | not (ownTransaction summary) -> failWith notOwnPayment
           | otherwise -> historySent store pool tid summary
   where
     -- The live transactions that replaced the transaction, when the
@@ -212,10 +213,10 @@ replacedRefusal replacements = "The transaction was replaced by " <> intercalate
 
 -- | A pending transaction the user sent, as bumpfee replaces it, with the
 -- label of its signing data
-pendingSent :: (MonadUnliftIO m, HwNetwork n) => PendingTx n -> ExceptT String (DB m) (Sent n)
+pendingSent :: (MonadUnliftIO m, HwNetwork n) => PendingTx n -> ExceptT Failure (DB m) (Sent n)
 pendingSent p = do
   keys <- lift $ poolKeys p.pendingTxPool
-  info <- liftEither $ parseTxSignData p.pendingTxPool.poolNetwork keys p.pendingTxData
+  info <- orFail $ parseTxSignData p.pendingTxPool.poolNetwork keys p.pendingTxData
   return $ Sent (txSignDataTx p.pendingTxData) info.txInfoSummary p.pendingTxData.txSignDataInputs p.pendingTxData.txSignDataLabel
 
 -- | A transaction of the pool's history, as bumpfee replaces it, with
@@ -232,13 +233,13 @@ pendingSent p = do
 -- the coins it spends ('signaturesHold'), whether it comes from the store
 -- now or an earlier sync kept what the store gave: a raw transaction the
 -- wallet made itself passes.
-historySent :: (MonadUnliftIO m, HwNetwork n) => Store n -> Pool n -> TxHash -> TxSummary n -> ExceptT String (DB m) (Sent n)
+historySent :: (MonadUnliftIO m, HwNetwork n) => Store n -> Pool n -> TxHash -> TxSummary n -> ExceptT Failure (DB m) (Sent n)
 historySent store pool tid summary = do
   raw <- runIdentity <$> rawTxs store (Identity tid)
   parents <- rawTxs store $ nubOrd [input.outpoint.hash | input <- raw.inputs]
   unless (signaturesHold pool.poolNetwork raw parents) $
     refusedAnswer store (Left ("The store returned the raw transaction " <> hex tid <> " with signatures that do not verify"))
-  fee <- liftEither (paidFee raw parents)
+  fee <- orFail (paidFee raw parents)
   label <- lift $ txLabel pool tid
   return $ Sent raw summary {summaryFee = fee, summarySize = signedTxSize raw} parents label
 
@@ -258,7 +259,7 @@ paidFee transaction parents = do
 -- ('rawTransactions'), all asked in one question. Each place holds the
 -- raw transaction kept (Left) or the id to ask (Right), and the store
 -- fills the Right ones: t'Compose' traverses those alone.
-rawTxs :: (Traversable t, MonadUnliftIO m, HwNetwork n) => Store n -> t TxHash -> ExceptT String (DB m) (t (Tx n))
+rawTxs :: (Traversable t, MonadUnliftIO m, HwNetwork n) => Store n -> t TxHash -> ExceptT Failure (DB m) (t (Tx n))
 rawTxs store tids = do
   places <- mapM (\tid -> maybe (Right tid) Left <$> lookupRawTx tid) tids
   filled <- fromStore $ rawTransactions store (Compose places)
@@ -295,7 +296,7 @@ minimumRate s = s.sentSummary.summaryFee `div` s.sentSummary.summarySize + 1
 -- | The transactions of a pool that spend an output of the given ones:
 -- its pending ones, and those of its history not yet in a block, each with
 -- its summary
-spendersIn :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [TxHash] -> ExceptT String (DB m) ([PendingTx n], [(TxHash, TxSummary n)])
+spendersIn :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [TxHash] -> ExceptT Failure (DB m) ([PendingTx n], [(TxHash, TxSummary n)])
 spendersIn pool tids = do
   held <- pendingTxs pool
   let spendsOne :: [OutPoint] -> Bool
@@ -314,7 +315,7 @@ spendersIn pool tids = do
 -- and those that spend theirs, which replacing these removes: sent and
 -- still pending, or in the history and not yet in a block. One prepared
 -- and not sent is refused: it would be left spending a coin that is gone.
-spendingChildren :: (MonadUnliftIO m, HwNetwork n) => Store n -> Pool n -> [Sent n] -> ExceptT String (DB m) [Sent n]
+spendingChildren :: (MonadUnliftIO m, HwNetwork n) => Store n -> Pool n -> [Sent n] -> ExceptT Failure (DB m) [Sent n]
 spendingChildren store pool parents = go (sentId <$> parents) []
   where
     go [] found = return found
@@ -322,7 +323,7 @@ spendingChildren store pool parents = go (sentId <$> parents) []
       (pending, history) <- spendersIn pool tids
       fromPending <- forM pending $ \p -> do
         unless p.pendingTxOnline $
-          throwError $
+          failWith $
             "The pending transaction "
               <> hex (nosigHash (txSignDataTx p.pendingTxData))
               <> " spends the change of the transaction: send it, or delete it with deletetx, before replacing them"
@@ -339,7 +340,7 @@ spendingChildren store pool parents = go (sentId <$> parents) []
 -- builds such a transaction itself: deletetx frees the way while it is
 -- pending, and once it is sent, the payment is replaced from neither
 -- portfolio.
-refuseSpentElsewhere :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [Sent n] -> ExceptT String (DB m) ()
+refuseSpentElsewhere :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [Sent n] -> ExceptT Failure (DB m) ()
 refuseSpentElsewhere pool sents = do
   others <- filter (/= pool) <$> lift (poolsOnNetwork pool.poolNetwork)
   forM_ others $ \other -> do
@@ -347,7 +348,7 @@ refuseSpentElsewhere pool sents = do
     let spenders = [nosigHash (txSignDataTx p.pendingTxData) | p <- pending] <> (fst <$> history)
     forM_ (listToMaybe spenders) $ \spender -> do
       place <- poolPlace other
-      throwError $
+      failWith $
         "The transaction "
           <> hex spender
           <> " of "
@@ -396,7 +397,7 @@ data BumpPlan n = BumpPlan
 -- The change is looked for among what a transaction pays that no other
 -- transaction replaced spends: change that a child spends is gone from
 -- the replacement, which pays the recipients of both.
-bumpPlan :: forall m n. (MonadUnliftIO m, HwNetwork n) => Config -> Pool n -> [Sent n] -> ExceptT String (DB m) (BumpPlan n)
+bumpPlan :: forall m n. (MonadUnliftIO m, HwNetwork n) => Config -> Pool n -> [Sent n] -> ExceptT Failure (DB m) (BumpPlan n)
 bumpPlan cfg pool sents = do
   let net = pool.poolNetwork
       replaced = Set.fromList (sentId <$> sents)
@@ -405,11 +406,11 @@ bumpPlan cfg pool sents = do
       -- What one transaction replaced pays another stays out of both
       within = Set.fromList [outpoint | outpoint <- spent, outpoint.hash `Set.member` replaced]
   planned <- forM (nubOrd [outpoint | outpoint <- spent, outpoint `Set.notMember` within]) $ \outpoint -> do
-    parent <- liftMaybe ("The transaction of the coin " <> coinText outpoint <> " is missing") (Map.lookup outpoint.hash parents)
+    parent <- liftMaybe (failureSaying ("The transaction of the coin " <> coinText outpoint <> " is missing")) (Map.lookup outpoint.hash parents)
     coinOf pool outpoint parent
   plannedPaths <- poolPaths pool (mapMaybe (.address) planned)
   paid <-
-    liftEither $
+    orFail $
       sequence
         [ (,,) s <$> addressOf out <*> pure (fromIntegral out.value.get)
         | s <- sents,
@@ -449,12 +450,12 @@ replacementLabel sents = Text.intercalate "; " (nubOrd [s.sentLabel | s <- sents
 
 -- | The coin of an output of a transaction of the wallet, in the block of
 -- that transaction
-coinOf :: (MonadUnliftIO m, HwNetwork n) => Pool n -> OutPoint -> Tx n -> ExceptT String (DB m) (Store.Unspent n)
+coinOf :: (MonadUnliftIO m, HwNetwork n) => Pool n -> OutPoint -> Tx n -> ExceptT Failure (DB m) (Store.Unspent n)
 coinOf pool outpoint parent = do
-  out <- liftMaybe ("The coin " <> coinText outpoint <> " is missing") (listToMaybe (drop (fromIntegral outpoint.index) parent.outputs))
-  addr <- liftEither $ either (const $ Left ("The coin " <> coinText outpoint <> " pays no address")) Right (scriptToAddressBS out.script)
+  out <- liftMaybe (failureSaying ("The coin " <> coinText outpoint <> " is missing")) (listToMaybe (drop (fromIntegral outpoint.index) parent.outputs))
+  addr <- orFail $ either (const $ Left ("The coin " <> coinText outpoint <> " pays no address")) Right (scriptToAddressBS out.script)
   live <- liveSummary pool outpoint.hash
-  (block, _) <- liftMaybe ("The transaction of the coin " <> coinText outpoint <> " is not in the history: sync first") live
+  (block, _) <- liftMaybe (failureSaying ("The transaction of the coin " <> coinText outpoint <> " is not in the history: sync first")) live
   return
     Store.Unspent
       { Store.block = block,
@@ -717,7 +718,7 @@ buildBump ::
   Natural ->
   -- | Lock time
   Word32 ->
-  ExceptT String (DB m) (TxSignData n)
+  ExceptT Failure (DB m) (TxSignData n)
 buildBump cfg pool gen plan funding feeByte lockTime = do
   let (funded, added) = case funding of
         ChangePays -> (plan, [])
@@ -725,19 +726,19 @@ buildBump cfg pool gen plan funding feeByte lockTime = do
         RecipientsReduced reduction -> (reducedPlan reduction, [])
       found = walletCoinsOf funded added
   addedParents <- coinParents [coin | (coin, _, _) <- added]
-  chosen <- liftEither $ chooseBump gen funded added feeByte
+  chosen <- orFail $ chooseBump gen funded added feeByte
   change <-
     if chosen.selection.changeAmount > 0
       then Just <$> maybe (newChange chosen.changeType) return plan.planChange
       else return Nothing
-  built <- liftEither $ assemblePayment pool.poolNetwork found chosen change lockTime
+  built <- orFail $ assemblePayment pool.poolNetwork found chosen change lockTime
   return $ TxSignData built.tx (nubOrd (plan.planParents <> addedParents)) built.inputPaths built.outputPaths (Just feeByte) Nothing plan.planReplaces plan.planLabel
   where
     -- A new change address of the pool, of the type the fee was counted for
-    newChange :: (MonadUnliftIO m) => AccountKind -> ExceptT String (DB m) (Address n, PoolPath)
+    newChange :: (MonadUnliftIO m) => AccountKind -> ExceptT Failure (DB m) (Address n, PoolPath)
     newChange kind = do
       row <- changeAddress cfg pool kind
-      (addr, path) <- liftEither $ fromDBAddr pool.poolNetwork row
+      (addr, path) <- orFail $ fromDBAddr pool.poolNetwork row
       return (addr, PoolPath kind path)
     -- The plan with the recipients paid what the reduction leaves them
     reducedPlan :: Reduction n -> BumpPlan n

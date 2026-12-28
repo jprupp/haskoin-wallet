@@ -17,6 +17,7 @@ import Haskoin
 import Haskoin.Wallet.Cli.Prompt
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.PendingTx
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Network (On (..))
 import Haskoin.Wallet.ShortId
 
@@ -38,7 +39,7 @@ import Haskoin.Wallet.ShortId
 -- and since this is the moment to delete it (@stoppedNotice@). The
 -- transactions are those refused after the command and not before it,
 -- so a command says nothing of a lock that was there already.
-tellingStopped :: ExceptT String (DB IO) a -> ExceptT String (DB IO) a
+tellingStopped :: ExceptT Failure (DB IO) a -> ExceptT Failure (DB IO) a
 tellingStopped command = do
   before <- stopped
   result <- command

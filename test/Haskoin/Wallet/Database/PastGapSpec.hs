@@ -23,6 +23,7 @@ import Haskoin.Wallet.Database.Address (AddrType (..), extendChainTo, updateAddr
 import Haskoin.Wallet.Database.BestBlock (SyncedBlock (..), updateSyncedBlock)
 import Haskoin.Wallet.Database.PastGap
 import Haskoin.Wallet.Database.TxInfo (MyOutputs (..), PastGap (..), TxInfo (..), TxSummary (..))
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Keys (AccountKind (..), keyAddress, legacyPath)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), noLabel)
@@ -125,7 +126,7 @@ fillPastGapSpec =
     -- The bip44 account of the test wallet on Bitcoin, with its change
     -- addresses /1/0, /1/1 and /1/2 paid once each, and no receiving
     -- address in use
-    withChangeInUse :: ExceptT String (DB IO) (Pool 'Btc)
+    withChangeInUse :: ExceptT Failure (DB IO) (Pool 'Btc)
     withChangeInUse = do
       (accId, acc) <- testNewAcc
       extendChainTo accId AddrInternal 3

@@ -187,6 +187,7 @@ import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Database.Coin (CoinLock)
 import Haskoin.Wallet.Database.Portfolio (Place (..))
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), ListedTx (..), PendingStatus (..), TxInfo (..), TxStatus (..), TxSummary (..), TxType, pendingShownHash, pendingSigned)
+import Haskoin.Wallet.Failure (failureText)
 import Haskoin.Wallet.HwTestUtils (awayOnce, hwJson, hwRunsFile, setConfigKey, setDefaultNetwork, setShownNetworks, useStoreOf, withHome)
 import Haskoin.Wallet.Keys (MnemonicPass)
 import Haskoin.Wallet.RegtestPrograms (cashNodeImage, coreImage, storeImage, valkeyImage)
@@ -1604,7 +1605,7 @@ notSyncedOn chain = \case
 
 -- | The message of a command that failed
 errorOf :: Response -> IO Text
-errorOf (ResponseError message) = return message
+errorOf (ResponseError message) = return (Text.pack (failureText message))
 errorOf other = fail ("The command did not fail: " <> show other)
 
 {- Histories -}

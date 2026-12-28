@@ -73,7 +73,7 @@ module Haskoin.Wallet.Cli.Question
 where
 
 import Control.Monad (unless)
-import Control.Monad.Except (ExceptT, throwError, withExceptT)
+import Control.Monad.Except (ExceptT, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Data.List (elemIndex, intercalate)
 import Data.Text (Text)
@@ -82,6 +82,7 @@ import Haskoin.Wallet.Cli.Layout (proseIn, sentence)
 import Haskoin.Wallet.Cli.Prompt (ScriptAnswer (ScriptLine), Terminal, askAnswer, askChoiceFrom, cancelled, notUtf8, terminal, terminalOn)
 import Haskoin.Wallet.Cli.Question.Menu
 import Haskoin.Wallet.Cli.Style (Style (..), outputOf, putDoc)
+import Haskoin.Wallet.Failure (Failure, failWith, reworded)
 import Prettyprinter
 import System.Console.ANSI (hSupportsANSI)
 import System.IO (hIsTerminalDevice, stderr, stdin)
@@ -181,7 +182,7 @@ cancelledBy :: Asking -> String
 cancelledBy asking = asking.askingFor <> " was cancelled. Nothing was written."
 
 -- | Show something to the user who is asked, where the questions go
-say :: Asking -> Doc Style -> ExceptT String IO ()
+say :: Asking -> Doc Style -> ExceptT Failure IO ()
 say asking doc = liftIO $ case asking.askingWay of
   OnMenus screen -> putDoc screen.screenOutput screen.screenStyle doc
   OnLines _ -> do
@@ -207,7 +208,7 @@ titledDoc number title paragraph =
 -- | Ask a question of which several rows can be chosen, under the number
 -- given, and give those chosen, in the order of the rows. At least one
 -- must be: hw would otherwise show nothing.
-askSeveral :: Asking -> Int -> Question a -> ExceptT String IO [a]
+askSeveral :: Asking -> Int -> Question a -> ExceptT Failure IO [a]
 askSeveral asking number question = do
   say asking (questionDoc number question.questionTitle question.questionWhy)
   case asking.askingWay of
@@ -226,7 +227,7 @@ askSeveral asking number question = do
 -- | Ask a question of which one row is chosen, under the number given,
 -- and give it. Enter alone picks the row the question starts on
 -- ('questionCursor').
-askOne :: Asking -> Int -> Question a -> ExceptT String IO a
+askOne :: Asking -> Int -> Question a -> ExceptT Failure IO a
 askOne asking number question = do
   say asking (questionDoc number question.questionTitle question.questionWhy)
   case asking.askingWay of
@@ -253,7 +254,7 @@ askOne asking number question = do
 --
 -- A script types no line for such a question. It knows that the
 -- question has one answer, since an answer of its own left one row.
-askOneIfSeveral :: Asking -> Int -> (a -> Text) -> Question a -> ExceptT String IO a
+askOneIfSeveral :: Asking -> Int -> (a -> Text) -> Question a -> ExceptT Failure IO a
 askOneIfSeveral asking number settled question = case question.questionRows of
   [only] -> do
     say asking (titledDoc number question.questionTitle (settled only.rowValue))
@@ -265,7 +266,7 @@ askOneIfSeveral asking number settled question = case question.questionRows of
 -- on. It is a line to type in both ways of asking: a menu has no row for
 -- an address or a number. On a terminal, Ctrl-D leaves the questions, as
 -- it leaves a menu.
-askEntry :: Asking -> Int -> Entry a -> ExceptT String IO a
+askEntry :: Asking -> Int -> Entry a -> ExceptT Failure IO a
 askEntry asking number entry = do
   say asking (questionDoc number entry.entryTitle entry.entryWhy)
   case asking.askingWay of
@@ -278,7 +279,7 @@ askEntry asking number entry = do
       | Text.null typed = Right entry.entryNow
       | otherwise = entry.entryRead typed
     leftOnTerminal problem
-      | problem == cancelled = cancelledBy asking
+      | problem == cancelled = reworded (const (cancelledBy asking)) problem
       | otherwise = problem
 
 -- | The menu of a question as it is first shown, with the cursor on the
@@ -288,8 +289,8 @@ menuStart question = (menuOf question.questionRows) {menuCursor = question.quest
 
 -- | The answer of a menu, or the end of the questions when the user left
 -- the menu ('cancelledBy')
-answered :: Asking -> Maybe b -> ExceptT String IO b
-answered asking = maybe (throwError (cancelledBy asking)) return
+answered :: Asking -> Maybe b -> ExceptT Failure IO b
+answered asking = maybe (failWith (cancelledBy asking)) return
 
 -- | The answers that pick a row of a list when typed, in capitals or in
 -- small letters: its name, and the first letter of its name when no
@@ -309,11 +310,11 @@ typedNames rows row = row.rowName : [letter | [_] <- [filter (letter `Text.isPre
 -- as it says when the questions are cancelled ('cancelledBy'). An input
 -- that ended, or that is not text, is no refused answer, and its error
 -- stays as it is.
-typedAnswer :: Asking -> ExceptT String IO a -> ExceptT String IO a
+typedAnswer :: Asking -> ExceptT Failure IO a -> ExceptT Failure IO a
 typedAnswer asking = withExceptT $ \problem ->
   if problem `elem` [cancelled, notUtf8]
     then problem
-    else problem <> ". " <> asking.askingFor <> " stopped after three answers it could not read. Nothing was written."
+    else reworded (<> ". " <> asking.askingFor <> " stopped after three answers it could not read. Nothing was written.") problem
 
 {- Typed answers -}
 

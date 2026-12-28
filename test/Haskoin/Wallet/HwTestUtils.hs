@@ -141,6 +141,7 @@ import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Store.WebCommon (HeightsParam (..), LimitParam (..), Param (..))
 import Haskoin.Wallet.Cli.Response (Response)
+import Haskoin.Wallet.Failure (Failure, failWith, failureText)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, networkNamed, portfolioNetworks, withAnyNetwork)
 import Haskoin.Wallet.Store (PublishFailure (..), Store (..), checkHealth, transactionsOf)
 import Haskoin.Wallet.TestUtils (addressScript, blockMinedAt, keyHashOn, otherAddr, retypedTx, wellReport)
@@ -1843,7 +1844,7 @@ storeAppOn net store req respond = do
     Left (Unpublished (MaybePublished _)) -> responseLBS status500 [(hContentType, "application/json")] (Json.encode Store.ServerError)
   where
     route :: ExceptT Refusal IO (Status, BL.ByteString)
-    route = withExceptT Unanswered ((,) status200 <$> answered) `orPublished` published
+    route = withExceptT (Unanswered . failureText) ((,) status200 <$> answered) `orPublished` published
     -- The transaction posted, when the request posts one
     published :: Maybe (ExceptT Refusal IO (Status, BL.ByteString))
     published = case (requestMethod req, drop 1 (pathInfo req)) of
@@ -1853,7 +1854,7 @@ storeAppOn net store req respond = do
         return (status202, Json.encode (Json.object ["txid" Json..= txHash tx]))
       _ -> Nothing
     orPublished other = fromMaybe other
-    answered :: ExceptT String IO BL.ByteString
+    answered :: ExceptT Failure IO BL.ByteString
     answered = case (requestMethod req, drop 1 (pathInfo req)) of
       ("GET", ["health"]) -> Json.encode healthy <$ checkHealth store
       ("GET", ["block", "best"]) -> Json.encode <$> storeBestBlock store
@@ -1872,21 +1873,21 @@ storeAppOn net store req respond = do
       ("GET", ["address", "unspent"]) -> Json.encode <$> (storeUnspents store =<< query "addresses")
       ("GET", ["transactions"]) -> Json.encode <$> (transactionsOf store =<< query "txids")
       ("GET", ["transactions", "raw"]) -> Json.encode . Store.RawResultList <$> (storeRawTransactions store =<< query "txids")
-      (method, path) -> throwError $ "The fake store does not answer " <> show method <> " " <> show path
+      (method, path) -> failWith $ "The fake store does not answer " <> show method <> " " <> show path
     -- The transaction in the body of a request, which is its hex
     postedTx :: BS.ByteString -> ExceptT String IO (Tx n)
     postedTx body =
       maybe (throwError "The body is not a transaction in hex") return $
         eitherToMaybe . decodeSerial =<< decodeHex (decodeUtf8 body)
-    fromPath :: (Param n p) => Text -> ExceptT String IO p
-    fromPath text = maybe (throwError $ "Unreadable path: " <> show (pathInfo req)) return (parseParam net [text])
-    optionalQuery :: (Param n p) => BS.ByteString -> ExceptT String IO (Maybe p)
+    fromPath :: (Param n p) => Text -> ExceptT Failure IO p
+    fromPath text = maybe (failWith $ "Unreadable path: " <> show (pathInfo req)) return (parseParam net [text])
+    optionalQuery :: (Param n p) => BS.ByteString -> ExceptT Failure IO (Maybe p)
     optionalQuery name = case join (lookup name (queryString req)) of
       Nothing -> return Nothing
-      Just value -> maybe (throwError $ "Unreadable parameter " <> show name) (return . Just) (parseParam net (Text.splitOn "," (decodeUtf8 value)))
-    query :: (Param n p) => BS.ByteString -> ExceptT String IO p
+      Just value -> maybe (failWith $ "Unreadable parameter " <> show name) (return . Just) (parseParam net (Text.splitOn "," (decodeUtf8 value)))
+    query :: (Param n p) => BS.ByteString -> ExceptT Failure IO p
     query name = do
       found <- optionalQuery name
-      maybe (throwError $ "Missing parameter " <> show name) return found
+      maybe (failWith $ "Missing parameter " <> show name) return found
     -- A store that is well, as a keeper of its fleet
     healthy = wellReport (Text.pack net.name)

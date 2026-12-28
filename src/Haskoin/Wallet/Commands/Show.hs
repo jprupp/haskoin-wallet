@@ -13,7 +13,7 @@ module Haskoin.Wallet.Commands.Show
 where
 
 import Control.Monad (unless, when)
-import Control.Monad.Except (ExceptT (..), catchError, liftEither, runExceptT, throwError)
+import Control.Monad.Except (ExceptT (..), catchError, runExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import qualified Data.ByteString as BS
@@ -40,6 +40,7 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Rival (fillRivals)
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Failure (Failure, failWith, orFail, reworded)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Keys (pathStep)
 import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
@@ -88,7 +89,7 @@ cmdShow cfg target fileScope (Just (ShownFile file)) = do
     Right OtherFile -> runDBResponse cfg (shownOtherFile cfg target fileScope file)
 cmdShow cfg target fileScope shownM =
   readDBResponse cfg $ do
-    when (fileScope /= wholeFile) $ throwError walletFileScopeOnly
+    when (fileScope /= wholeFile) $ failWith walletFileScopeOnly
     -- Every file is answered above
     case shownM of
       Nothing -> newestReceiving cfg target
@@ -110,22 +111,23 @@ cmdShow cfg target fileScope shownM =
         held <- orFileNamed (coinRefText named) (walletCoin cfg target.network =<< walletCoinOf cfg named)
         coinAnswer held =<< shownCoin held
   where
+    refuseType :: String -> ExceptT Failure (DB IO) ()
     refuseType what =
       when (isJust target.kind) $
-        throwError ("show takes no --type with " <> what)
+        failWith ("show takes no --type with " <> what)
 
 -- | Look up what a word names in the wallet, and when the wallet refuses
 -- it while a file has the word as its name, say how to show the file. The
 -- shape of the word decides what it names ('readShown'): a file named
 -- like a short id goes with its directory, as .\/a1075db5. A user who
 -- names a transaction file by the short id of its transaction meets this.
-orFileNamed :: String -> ExceptT String (DB IO) a -> ExceptT String (DB IO) a
+orFileNamed :: String -> ExceptT Failure (DB IO) a -> ExceptT Failure (DB IO) a
 orFileNamed word action =
   action `catchError` \refusal -> do
     file <- liftIO $ doesFileExist word
     throwError $
       if file
-        then refusal <> ". A file has that name: to show it, run hw show ./" <> word
+        then reworded (<> ". A file has that name: to show it, run hw show ./" <> word) refusal
         else refusal
 
 -- | The refusal of show --wallet or --portfolio with anything but a file
@@ -137,14 +139,14 @@ walletFileScopeOnly =
 
 -- | The newest receiving address of the account, the first one addresses
 -- lists, to give out again
-newestReceiving :: Config -> Target -> ExceptT String (DB IO) Response
+newestReceiving :: Config -> Target -> ExceptT Failure (DB IO) Response
 newestReceiving cfg target = do
   portfolio <- requireActivePortfolio
   (accId, _) <- chooseAccount cfg portfolio target.network target.kind
   newest <- lift $ addressesAfter accId AddrExternal Nothing (Just 1)
   case newest of
     addr : _ -> addressAnswer accId addr
-    [] -> throwError "The account has no receiving address yet: receive gives out the first one"
+    [] -> failWith "The account has no receiving address yet: receive gives out the first one"
 
 -- | The address of the account at an index of one of its chains, derived
 -- from the public key of the account: what an offline computer shows to
@@ -156,7 +158,7 @@ newestReceiving cfg target = do
 -- out, and it may lie past the gap that a restored wallet looks at, so
 -- nobody must be able to pay it. Its ends are enough to compare it with
 -- the address the online computer shows.
-addressAtPath :: Config -> Target -> AddrType -> KeyIndex -> ExceptT String (DB IO) Response
+addressAtPath :: Config -> Target -> AddrType -> KeyIndex -> ExceptT Failure (DB IO) Response
 addressAtPath cfg target addrType index = do
   portfolio <- requireActivePortfolio
   (accId, acc) <- chooseAccount cfg portfolio target.network target.kind
@@ -188,27 +190,27 @@ data FileKind = DatabaseFile | OtherFile
 -- a short id with a digit missing for instance. The answer then names the
 -- five kinds show takes. A word with a slash is a file path, and gets the
 -- answer of any command that reads a missing file.
-shownFileKind :: Target -> FilePath -> ExceptT String IO FileKind
+shownFileKind :: Target -> FilePath -> ExceptT Failure IO FileKind
 shownFileKind target file = do
   exists <- liftIO $ doesPathExist file
   unless (exists || '/' `elem` file) $
-    throwError $
+    failWith $
       file
         <> " is not a path, an address, a transaction or a coin, and no file has that name: show takes a path such as bip84/0/3,"
         <> " an address of the wallet, a txid or a nosigHash, a coin TXID:INDEX, or a file of a transaction, of a wallet or of a database,"
         <> " each hash in full or by its short id, its first 8 digits"
-  when (isJust target.kind) $ throwError "show takes no --type with a file"
+  when (isJust target.kind) $ failWith "show takes no --type with a file"
   database <- liftEitherIO $ isDatabaseFile file
   return (if database then DatabaseFile else OtherFile)
 
 -- | A file that is no database: a transaction file when its bytes are in
 -- one of its forms ('txFileForm'), or else a file of a wallet
-shownOtherFile :: Config -> Target -> ImportScope -> FilePath -> ExceptT String (DB IO) Response
+shownOtherFile :: Config -> Target -> ImportScope -> FilePath -> ExceptT Failure (DB IO) Response
 shownOtherFile cfg target fileScope file = do
   bytes <- liftEitherIO $ readFileBytes file
   case txFileForm bytes of
     Just _ -> do
-      when (fileScope /= wholeFile) $ throwError walletFileScopeOnly
+      when (fileScope /= wholeFile) $ failWith walletFileScopeOnly
       shownTxFile cfg target file bytes
     Nothing -> shownWalletFile cfg target fileScope file bytes
 
@@ -224,13 +226,13 @@ shownOtherFile cfg target fileScope file = do
 -- refuses any option that does not go with its word. Each refusal says
 -- that the file is an SQLite database: --wallet and --portfolio go with a
 -- file of a wallet, and the user may have taken this file for one.
-shownDatabaseFile :: Target -> ImportScope -> FilePath -> ExceptT String IO Response
+shownDatabaseFile :: Target -> ImportScope -> FilePath -> ExceptT Failure IO Response
 shownDatabaseFile target fileScope file = do
   when (isJust target.network) $
-    throwError (noOption "--network" <> ": its wallets and their portfolios are on every network")
+    failWith (noOption "--network" <> ": its wallets and their portfolios are on every network")
   when (fileScope /= wholeFile) $
-    throwError (noOption "--wallet and no --portfolio" <> ". They name one wallet and one portfolio of a BIP 329 file of a wallet. Every wallet and every portfolio of a database is shown")
-  ResponseDatabaseFile file <$> liftEitherIO (databaseShown file)
+    failWith (noOption "--wallet and no --portfolio" <> ". They name one wallet and one portfolio of a BIP 329 file of a wallet. Every wallet and every portfolio of a database is shown")
+  ResponseDatabaseFile file <$> ExceptT (databaseShown file)
   where
     noOption options = "show takes no " <> options <> " with " <> file <> ", which is an SQLite database"
 
@@ -247,21 +249,21 @@ shownDatabaseFile target fileScope file = do
 -- A transaction that the wallet holds as pending has the time the wallet
 -- created it, as signtx shows it ('asHeldIn'): "from a file" stands where
 -- the time goes for a transaction that the wallet does not hold.
-shownTxFile :: Config -> Target -> FilePath -> BS.ByteString -> ExceptT String (DB IO) Response
+shownTxFile :: Config -> Target -> FilePath -> BS.ByteString -> ExceptT Failure (DB IO) Response
 shownTxFile cfg target file bytes = do
   On _ (TxFileRead asRead _) <- txFileOfBytes (commandNetwork cfg target.network) file bytes
   named <- fileNetwork target.network (AnyNetwork <$> txFileNetwork asRead)
   activeM <- lift activePortfolioId
   On net (PoolOfTx poolM completed) <- transactionPool cfg activeM named (txFileData asRead)
-  txFile <- liftEither $ txFileOnNetwork net asRead
+  txFile <- orFail $ txFileOnNetwork net asRead
   let tsd = txFileData txFile
   case poolM of
     Just pool -> do
       keys <- lift $ poolKeys pool
-      info <- liftEither (parseTxFile net keys txFile {txFileData = completed})
+      info <- orFail (parseTxFile net keys txFile {txFileData = completed})
       txAnswer cfg pool =<< fillRivals net poolM tsd =<< asHeldIn pool tsd =<< lift (fillAddresses pool info)
     Nothing ->
-      ResponseOutsideTx . On net <$> (fillRivals net Nothing tsd =<< lift . fillContacts net =<< liftEither (parseOutsideTxSignData net tsd))
+      ResponseOutsideTx . On net <$> (fillRivals net Nothing tsd =<< lift . fillContacts net =<< orFail (parseOutsideTxSignData net tsd))
 
 -- | A file of a wallet, as importwallet reads it: each wallet and each
 -- portfolio as importwallet would leave it, with the labels and locks of
@@ -274,13 +276,13 @@ shownTxFile cfg target file bytes = do
 -- importwallet still imports them: the file is the whole wallet. An
 -- account importwallet would leave aside is shown whatever its network,
 -- since that is a problem of the file to tell.
-shownWalletFile :: Config -> Target -> ImportScope -> FilePath -> BS.ByteString -> ExceptT String (DB IO) Response
+shownWalletFile :: Config -> Target -> ImportScope -> FilePath -> BS.ByteString -> ExceptT Failure (DB IO) Response
 shownWalletFile cfg target fileScope file bytes = do
   when (isJust target.network) $
-    throwError "show takes no --network with a file of a wallet: each of its records names its network"
-  content <- either (const (throwError neither)) return (decodeUtf8' bytes)
+    failWith "show takes no --network with a file of a wallet: each of its records names its network"
+  content <- either (const (failWith neither)) return (decodeUtf8' bytes)
   let walletFile = readWalletFile content
-  unless (holdsAnything walletFile) $ throwError neither
+  unless (holdsAnything walletFile) $ failWith neither
   shown <- fileShown fileScope walletFile
   return $ ResponseWalletFile file shown {shownAccounts = filter (onShownNetwork . fst) (shownAccounts shown)}
   where
@@ -294,7 +296,7 @@ shownWalletFile cfg target fileScope file bytes = do
 -- portfolio that holds it sees it, on the networks hw shows, or on the
 -- --network when given. The short id is matched among the transactions of
 -- every portfolio, as label matches it.
-shownTxs :: Config -> Target -> HashRef -> ExceptT String (DB IO) Response
+shownTxs :: Config -> Target -> HashRef -> ExceptT Failure (DB IO) Response
 shownTxs cfg target named = do
   hash <- walletTxHashOf named
   views <- shownViews cfg named =<< transactionViews hash
@@ -306,7 +308,7 @@ shownTxs cfg target named = do
         maybe True (== AnyNetwork net) target.network
       ]
   when (null kept) $
-    throwError $
+    failWith $
       "The transaction "
         <> hashRefText named
         <> " is not in the wallet"

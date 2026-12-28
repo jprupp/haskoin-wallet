@@ -37,6 +37,7 @@ import Haskoin.Wallet.Database.Contact (addContactDated)
 import Haskoin.Wallet.Database.File (DatabaseShown (..))
 import Haskoin.Wallet.Database.Migration.TestUtils (version6Database, walletsAsView)
 import Haskoin.Wallet.Database.Portfolio
+import Haskoin.Wallet.Failure (Failure, failureSaying, failureText)
 import Haskoin.Wallet.Keys (AccountKind (..))
 import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.TestUtils
@@ -68,17 +69,17 @@ hwAnswer wallet typed = either fail (commandResponse wallet (DefaultUnit UnitBit
 
 -- | A wallet in the scratch directory, its data directory, with what the
 -- action creates
-inWallet :: FilePath -> ExceptT String (DB IO) a -> IO Config
+inWallet :: FilePath -> ExceptT Failure (DB IO) a -> IO Config
 inWallet = walletInDirectory
 
 -- | Portfolios 0 and 1 of the test wallet, wallet0. Portfolio 0 is the
 -- active one, as the first created.
-twoPortfolios :: ExceptT String (DB IO) ()
+twoPortfolios :: ExceptT Failure (DB IO) ()
 twoPortfolios = testPortfolio >> void (nextPortfolioOf testMnemonic)
 
 -- | Portfolio 0 of the test wallet, wallet0, the active one as the first
 -- created, and portfolio 0 of the second test wallet, wallet1
-twoWallets :: ExceptT String (DB IO) ()
+twoWallets :: ExceptT Failure (DB IO) ()
 twoWallets = testPortfolio >> void (portfolioOf testMnemonic2)
 
 -- | Each portfolio portfolios lists, with whether it is the active one
@@ -95,7 +96,7 @@ shownOf other = Left (show other)
 -- | A coin of 50000 at the first receiving address of portfolio 1 of the
 -- test wallet on btc, 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo: the output 0 of
 -- fakeTxHash 1, which coin control names by its txid in full
-coinOfPortfolio1 :: ExceptT String (DB IO) ()
+coinOfPortfolio1 :: ExceptT Failure (DB IO) ()
 coinOfPortfolio1 = do
   _ <- testPortfolio
   second <- nextPortfolioOf testMnemonic
@@ -700,7 +701,7 @@ backupBeforeSpec =
         writeFile (dir </> "auto-backups") ""
         refused <- hwAnswer wallet ["deletewallet", "1", "--yes"]
         let said = case refused of
-              ResponseError err -> cs err
+              ResponseError err -> cs (failureText err)
               other -> show other
         ( ("Nothing was deleted, since the backup that goes first could not be made. The database could not be copied to " <> (dir </> "auto-backups" </> "portfolios-version-5-")) `isPrefixOf` said,
           ".sqlite: not a directory. To go on without a backup, set autobackup-database to false in the configuration" `isSuffixOf` said
@@ -878,21 +879,21 @@ restoreSpec =
         let labels = dir </> "wallet.jsonl"
         _ <- hwAnswer wallet ["exportwallet", labels]
         hwAnswer wallet ["restoredatabase", labels, "--yes"]
-          `shouldReturn` ResponseError (cs (labels <> " is not an SQLite database. restoredatabase takes a copy of the database, such as the one backup wrote. The file of the labels of a backup goes to importwallet"))
+          `shouldReturn` ResponseError (failureSaying (labels <> " is not an SQLite database. restoredatabase takes a copy of the database, such as the one backup wrote. The file of the labels of a backup goes to importwallet"))
 
     it "refuses the database itself" $
       inScratchDirectory $ \dir -> do
         wallet <- versionedWalletIn dir testPortfolio
         let database = dir </> "portfolios.sqlite"
         hwAnswer wallet ["restoredatabase", database, "--yes"]
-          `shouldReturn` ResponseError (cs (database <> " is the database itself. Give a copy of it"))
+          `shouldReturn` ResponseError (failureSaying (database <> " is the database itself. Give a copy of it"))
 
     it "refuses a file that is not there" $
       inScratchDirectory $ \dir -> do
         wallet <- versionedWalletIn dir testPortfolio
         let missing = dir </> "missing.sqlite"
         hwAnswer wallet ["restoredatabase", missing, "--yes"]
-          `shouldReturn` ResponseError (cs ("The file " <> missing <> " could not be read: no such file or directory"))
+          `shouldReturn` ResponseError (failureSaying ("The file " <> missing <> " could not be read: no such file or directory"))
 
     it "refuses a copy of a newer hw, at format version 6, with its version" $
       inScratchDirectory $ \dir -> do
@@ -900,7 +901,7 @@ restoreSpec =
         let newer = dir </> "newer.sqlite"
         inDatabaseFile newer version6Database
         hwAnswer wallet ["restoredatabase", newer, "--yes"]
-          `shouldReturn` ResponseError (cs ("The SQLite database " <> newer <> " cannot be restored: it is a database of hw at format version 6, made by a newer hw, and restoredatabase reads version 5 only"))
+          `shouldReturn` ResponseError (failureSaying ("The SQLite database " <> newer <> " cannot be restored: it is a database of hw at format version 6, made by a newer hw, and restoredatabase reads version 5 only"))
 
     -- Another build of hw at version 5 gave the wallets one more column
     it "refuses a copy whose tables are not those of this hw, and names the first that differs" $
@@ -909,7 +910,7 @@ restoreSpec =
         copy <- copyOf wallet dir
         inDatabaseFile copy (rawExecute "alter table d_b_wallet add column nickname varchar" [])
         hwAnswer wallet ["restoredatabase", copy, "--yes"]
-          `shouldReturn` ResponseError (cs ("The SQLite database " <> copy <> " cannot be restored: its table \"d_b_wallet\" is not the one of this hw, so it was made by another build of hw"))
+          `shouldReturn` ResponseError (failureSaying ("The SQLite database " <> copy <> " cannot be restored: its table \"d_b_wallet\" is not the one of this hw, so it was made by another build of hw"))
 
     it "refuses a copy whose table of wallets is a view, which SQLite would run" $
       inScratchDirectory $ \dir -> do
@@ -917,7 +918,7 @@ restoreSpec =
         copy <- copyOf wallet dir
         inDatabaseFile copy walletsAsView
         hwAnswer wallet ["restoredatabase", copy, "--yes"]
-          `shouldReturn` ResponseError (cs ("The SQLite database " <> copy <> " cannot be restored: its \"d_b_wallet\" is a view, which no database of hw holds, so it is not a database of hw"))
+          `shouldReturn` ResponseError (failureSaying ("The SQLite database " <> copy <> " cannot be restored: its \"d_b_wallet\" is a view, which no database of hw holds, so it is not a database of hw"))
 
     -- wallet1 was deleted after the copy, and stays deleted
     it "leaves the database as it was when it refuses a copy whose table of wallets is a view" $
@@ -953,7 +954,7 @@ restoreSpec =
         case moved of
           [name] ->
             answered
-              `shouldBe` ResponseError (cs ("The SQLite database " <> copy <> " cannot be restored: its table \"d_b_wallet\" is not the one of this hw, so it was made by another build of hw. The damaged database was moved to " <> (dir </> "broken-databases" </> name) <> ", and the database is new, without a wallet"))
+              `shouldBe` ResponseError (failureSaying ("The SQLite database " <> copy <> " cannot be restored: its table \"d_b_wallet\" is not the one of this hw, so it was made by another build of hw. The damaged database was moved to " <> (dir </> "broken-databases" </> name) <> ", and the database is new, without a wallet"))
           other -> expectationFailure ("Not one damaged database: " <> show other)
 
 -- | A copy of the database of the wallet, as backup FILE writes it,

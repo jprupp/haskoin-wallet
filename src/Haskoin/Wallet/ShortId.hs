@@ -75,7 +75,7 @@ module Haskoin.Wallet.ShortId
 where
 
 import Control.Applicative ((<|>))
-import Control.Monad.Except (ExceptT, liftEither)
+import Control.Monad.Except (ExceptT)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.List (intercalate, nub, sortOn)
@@ -84,6 +84,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word32)
 import Haskoin (OutPoint (..), TxHash, decodeHex, encodeHex, encodeSerial, hexToTxHash, txHashToHex)
+import Haskoin.Wallet.Failure (Failure, orFail)
 
 {- Short ids -}
 
@@ -242,7 +243,7 @@ clashText short named clashing =
 -- the short id. The lookup gives the hashes the command can name that
 -- start with the short id: those of the pending transactions, for
 -- instance. A command then goes on as it would with the full hash.
-fullHashOf :: (Monad m) => String -> Named -> (ShortId -> ExceptT String m [TxHash]) -> HashRef -> ExceptT String m TxHash
+fullHashOf :: (Monad m) => String -> Named -> (ShortId -> ExceptT Failure m [TxHash]) -> HashRef -> ExceptT Failure m TxHash
 fullHashOf none named lookupShort = \case
   FullHash hash -> return hash
-  ShortHash short -> liftEither . pickHash none named short =<< lookupShort short
+  ShortHash short -> orFail . pickHash none named short =<< lookupShort short

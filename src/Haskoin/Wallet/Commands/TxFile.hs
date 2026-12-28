@@ -29,7 +29,7 @@ module Haskoin.Wallet.Commands.TxFile
 where
 
 import Control.Applicative ((<|>))
-import Control.Monad.Except (ExceptT (..), liftEither, throwError)
+import Control.Monad.Except (ExceptT (..))
 import Control.Monad.Trans.Class (lift)
 import Data.Bifunctor (first)
 import qualified Data.ByteString as BS
@@ -47,6 +47,7 @@ import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Failure (Failure, failWith, orFail)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), portfolioNetworks)
 import Haskoin.Wallet.Tx.PsbtFile (FileAccount (..), psbtOnNetwork, psbtTxFile, txFilePsbt)
@@ -71,7 +72,7 @@ fileAccountOf portfolio acc =
   FileAccount (accountXPubKey acc) (accountKind acc) (accountPath portfolio acc) (portfolioFingerprint portfolio) (accountNetwork acc)
 
 -- | The keys of the accounts of a pool, as its files name them
-poolFileAccounts :: Pool n -> ExceptT String (DB IO) [FileAccount]
+poolFileAccounts :: Pool n -> ExceptT Failure (DB IO) [FileAccount]
 poolFileAccounts pool = do
   portfolio <- getPortfolio pool.poolPortfolio
   map (fileAccountOf portfolio . snd) <$> lift (poolAccounts pool)
@@ -106,7 +107,7 @@ heldTxRead (On net held) = On net $ TxFileRead (plainTxFile Nothing held.pending
 -- the configuration. It says how the signatures another signer left in a
 -- PSBT are verified when neither the file nor a portfolio of the wallet
 -- names a network ('psbtTxFile').
-readTxFileIn :: AnyNetwork -> FilePath -> ExceptT String (DB IO) (On TxFileRead)
+readTxFileIn :: AnyNetwork -> FilePath -> ExceptT Failure (DB IO) (On TxFileRead)
 readTxFileIn fallback file = do
   bytes <- liftEitherIO $ readFileBytes file
   txFileOfBytes fallback file bytes
@@ -152,19 +153,19 @@ fileText bytes = C8.strip (fromMaybe bytes (BS.stripPrefix (encodeUtf8 "\xFEFF")
 -- on the others, to find the network its file is on ('psbtTxFile'): the
 -- one the file names, else that of the pool its records name, else the
 -- one given. The PSBT kept is the bytes read on that network.
-txFileOfBytes :: AnyNetwork -> FilePath -> BS.ByteString -> ExceptT String (DB IO) (On TxFileRead)
+txFileOfBytes :: AnyNetwork -> FilePath -> BS.ByteString -> ExceptT Failure (DB IO) (On TxFileRead)
 txFileOfBytes fallback file bytes =
   case txFileForm bytes of
     Just PsbtBytes -> fromPsbt (decodePsbt bytes)
     Just PsbtText -> fromPsbt (decodePsbtBase64 (fileText bytes))
     Just HexTransaction -> fromRawTx (fileText bytes)
-    Nothing -> throwError (couldNotRead file "Not a PSBT, in bytes or in base64 text, nor the hexadecimal of a transaction")
+    Nothing -> failWith (couldNotRead file "Not a PSBT, in bytes or in base64 text, nor the hexadecimal of a transaction")
   where
-    refused :: Either String a -> ExceptT String (DB IO) a
-    refused = liftEither . first (couldNotRead file)
+    refused :: Either String a -> ExceptT Failure (DB IO) a
+    refused = orFail . first (couldNotRead file)
     -- The networks to read a PSBT on, the one given first
     readingNetworks = fallback : filter (/= fallback) portfolioNetworks
-    fromPsbt :: (forall n. (HwNetwork n) => Either String (Psbt n)) -> ExceptT String (DB IO) (On TxFileRead)
+    fromPsbt :: (forall n. (HwNetwork n) => Either String (Psbt n)) -> ExceptT Failure (DB IO) (On TxFileRead)
     fromPsbt decoded = do
       -- The accounts of each pool together: a payment may spend the
       -- coins of both
@@ -208,23 +209,23 @@ txFileOfBytes fallback file bytes =
 
 -- | The network a file is on, when something names it: the file itself,
 -- or --network, which may only repeat what the file names
-fileNetwork :: Maybe AnyNetwork -> Maybe AnyNetwork -> ExceptT String (DB IO) (Maybe AnyNetwork)
+fileNetwork :: Maybe AnyNetwork -> Maybe AnyNetwork -> ExceptT Failure (DB IO) (Maybe AnyNetwork)
 fileNetwork givenM fileM = case (givenM, fileM) of
   (Just given, Just named)
-    | given /= named -> throwError $ "The file is on " <> named.name <> ", not on the --network " <> given.name
+    | given /= named -> failWith $ "The file is on " <> named.name <> ", not on the --network " <> given.name
   _ -> return (fileM <|> givenM)
 
 -- | Write a transaction file as a PSBT, with the keys of the accounts of
 -- its pool when it has one, named by the fingerprint of the mnemonic and
 -- their paths, at a path that must be free
-writeTxFile :: Maybe (Pool n) -> FilePath -> TxFile n -> ExceptT String (DB IO) ()
+writeTxFile :: Maybe (Pool n) -> FilePath -> TxFile n -> ExceptT Failure (DB IO) ()
 writeTxFile poolM file txFile = do
   accounts <- maybe (return []) poolFileAccounts poolM
-  psbt <- liftEither $ txFilePsbt accounts txFile
+  psbt <- orFail $ txFilePsbt accounts txFile
   liftEitherIO $ writeFileBytes file (encodePsbt psbt)
 
 -- | Write a transaction of the network to the --output file, when there is
 -- one, with the labels of its addresses as its summary has them, and the
 -- keys of its pool when it has one
-writeOutput :: Maybe (Pool n) -> Network n -> Maybe FilePath -> TxInfo n -> TxSignData n -> ExceptT String (DB IO) ()
+writeOutput :: Maybe (Pool n) -> Network n -> Maybe FilePath -> TxInfo n -> TxSignData n -> ExceptT Failure (DB IO) ()
 writeOutput poolM net output info tsd = for_ output $ \file -> writeTxFile poolM file (labelledTxFile net info tsd)

@@ -13,7 +13,7 @@ module Haskoin.Wallet.Tx.FeeRates where
 import Control.DeepSeq (force)
 import Control.Exception (evaluate)
 import Control.Monad (when)
-import Control.Monad.Except (ExceptT, throwError)
+import Control.Monad.Except (ExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Data.Bytewise.Json (FromJSON (..), ToJSON (..), object, withObject, (.:), (.=))
 import Data.List (intercalate, maximumBy, sortOn)
@@ -26,6 +26,7 @@ import Data.Time (UTCTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Wallet.Failure (Failure, failWith)
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Tx.Size (checkFeeRate, storeTxSize)
 import Haskoin.Wallet.Util (jsonTime, readNatural)
@@ -276,13 +277,13 @@ blocksRead = 6
 -- times that once decoded: six of them held together could take
 -- gigabytes, for what two numbers per transaction sum up. Only the
 -- answers asked at the same time are held together.
-recentFeeRates :: Natural -> Store n -> ExceptT String IO FeeRates
+recentFeeRates :: Natural -> Store n -> ExceptT Failure IO FeeRates
 recentFeeRates atATime store = do
   latest <- storeLatestBlocks store
   let blocks = take blocksRead [b | b <- latest, b.fee.get > 0]
-  when (null blocks) $ throwError noFeesPaid
+  when (null blocks) $ failWith noFeesPaid
   rates <- inParallel atATime [blockRates (headerHash b.header) | b <- blocks]
-  maybe (throwError noFeesPaid) return (feeRatesOf (zip blocks rates))
+  maybe (failWith noFeesPaid) return (feeRatesOf (zip blocks rates))
   where
     blockRates hash = do
       txs <- storeBlockTransactions store hash

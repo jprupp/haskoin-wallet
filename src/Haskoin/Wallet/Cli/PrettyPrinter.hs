@@ -127,6 +127,7 @@ import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag (TagWidths (..))
+import Haskoin.Wallet.Failure (failureText)
 import Haskoin.Wallet.Keys.MessageSigning (signedMessageText)
 import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.ShortId (shortHashText)
@@ -170,7 +171,7 @@ responsePrinter choice view naming code shown listed layout answer =
     ResponsePendingTxs {} -> listing
     ResponseCoins {} -> listing
     ResponseContacts {} -> listing
-    ResponseError err -> renderIO $ errorDoc err
+    ResponseError err -> renderIO $ errorDoc (cs (failureText err))
     -- The sheet is right below the words it is for. The warning is
     -- apart, below what was created and above the step that switches to
     -- it, so that it is read before the switch.

@@ -25,6 +25,7 @@ import qualified Database.Sqlite as Sqlite
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Migration
 import Haskoin.Wallet.Database.Migration.TestUtils
+import Haskoin.Wallet.Failure (failureSaying, failureText)
 import Haskoin.Wallet.TestUtils
 import System.Directory (listDirectory)
 import System.FilePath ((</>))
@@ -54,7 +55,7 @@ spec = do
     it "refuses a database at an earlier version, 4, with the instructions to create the wallet again" $
       inMemory $ do
         version4Database
-        migrateAndLog databasePath `dbShouldBe` (Left (olderRefusal "4"), [])
+        migrateAndLog databasePath `dbShouldBe` (Left (failureSaying (olderRefusal "4")), [])
 
     it "leaves a database at an earlier version as it was when it refuses it" $
       inMemory $ do
@@ -88,7 +89,7 @@ spec = do
         version4Database
         (result, _) <- migrateAndLog "/home/some one/.hw/portfolios.sqlite"
         liftIO $
-          either id (const "") result
+          either failureText (const "") result
             `shouldSatisfy` isInfixOf "\n  mv '/home/some one/.hw/portfolios.sqlite' '/home/some one/.hw/portfolios-old.sqlite'\n"
 
     it "refuses a database at version 6, of a newer hw" $
@@ -193,7 +194,7 @@ spec = do
     it "refuses a database older than the version the step starts from, with the instructions" $
       inMemory $ do
         version4Database
-        migrateWithAndLog 6 [testStep] `dbShouldBe` (Left (olderRefusal "4"), [])
+        migrateWithAndLog 6 [testStep] `dbShouldBe` (Left (failureSaying (olderRefusal "4")), [])
 
 -- | A database file at the version given, with a version table and a
 -- table of wallets alone, in the journal mode SQLite takes by default,

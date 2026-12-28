@@ -35,6 +35,7 @@ import Data.Time (TimeZone, UTCTime, defaultTimeLocale, formatTime, zonedTimeToU
 import Data.Time.Format.ISO8601 (iso8601ParseM)
 import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (slip39WordListMap)
+import Haskoin.Wallet.Failure (Failure, orFail)
 import Haskoin.Wallet.Network (HwNetwork)
 import Numeric (showHex)
 import Numeric.Natural (Natural)
@@ -336,9 +337,10 @@ withoutByteOrderMark text = fromMaybe text (Text.stripPrefix "\xFEFF" text)
 
 {- Errors -}
 
--- | The result of an IO action that may fail, as an error of the monad
-liftEitherIO :: (MonadIO m) => IO (Either String a) -> ExceptT String m a
-liftEitherIO = liftEither <=< liftIO
+-- | The result of an IO action that answers a sentence when it fails, as
+-- the failure of the action that calls it ('orFail')
+liftEitherIO :: (MonadIO m) => IO (Either String a) -> ExceptT Failure m a
+liftEitherIO = orFail <=< liftIO
 
 {- Addresses -}
 

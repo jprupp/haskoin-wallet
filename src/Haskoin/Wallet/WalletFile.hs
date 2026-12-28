@@ -238,6 +238,7 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag (ChainAddress (..), TagSettings (..), accountAddressTags, chainAddressOf, ensureTag, heldTag, noTagFilter, poolTxTags, setTagColor, setTagLocksCoins, tagChainAddress, tagSettings, tagTx, txTags)
 import Haskoin.Wallet.Database.TxInfo (TxInfo (..), TxSummary (..), allPools, liveSummary, txInfoKey)
 import Haskoin.Wallet.Database.TxLabel (poolTxLabels, setTxLabel, txLabel)
+import Haskoin.Wallet.Failure (Failure, failWith, orFail, reworded)
 import Haskoin.Wallet.Keys (AccountKind (..), accountDeriv, checkKindOnNetwork, kindName, kindOfPurpose, kindPurpose, portfolioAccounts, sameKey, xPubIndex)
 import Haskoin.Wallet.Keys.Descriptor
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), networkNamed, portfolioNetworks, withAnyNetwork)
@@ -254,7 +255,7 @@ import Numeric.Natural (Natural)
 -- each (@accountRecords@). The portfolios may be of several wallets. The
 -- origin of each record names its wallet, by the fingerprint of the
 -- portfolio the record is of.
-walletRecords :: (MonadUnliftIO m) => [Portfolio] -> ExceptT String (DB m) [Record]
+walletRecords :: (MonadUnliftIO m) => [Portfolio] -> ExceptT Failure (DB m) [Record]
 walletRecords portfolios =
   fmap concat . forM portfolios $ \portfolio -> do
     accounts <- lift $ portfolioAccountRows portfolio.portfolioId
@@ -275,12 +276,12 @@ walletRecords portfolios =
 -- written nowhere: the file holds what the addresses and the
 -- transactions have, and a file of one portfolio names no tag of
 -- another.
-accountRecords :: (MonadUnliftIO m) => Portfolio -> Bool -> (DBAccountId, DBAccount) -> ExceptT String (DB m) [Record]
+accountRecords :: (MonadUnliftIO m) => Portfolio -> Bool -> (DBAccountId, DBAccount) -> ExceptT Failure (DB m) [Record]
 accountRecords portfolio withTransactions held@(_, acc) = case accountPool acc of
   On _ pool -> poolAccountRecords pool portfolio withTransactions held
 
 -- | The records of an account ('accountRecords'), given its pool
-poolAccountRecords :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Portfolio -> Bool -> (DBAccountId, DBAccount) -> ExceptT String (DB m) [Record]
+poolAccountRecords :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Portfolio -> Bool -> (DBAccountId, DBAccount) -> ExceptT Failure (DB m) [Record]
 poolAccountRecords pool portfolio withTransactions (accId, acc) = do
   heightM <- bestHeight net
   settings <- lift tagSettings
@@ -321,8 +322,8 @@ poolAccountRecords pool portfolio withTransactions (accId, acc) = do
       else return []
   coins <- lift $ userLockedCoins accId
   coinRecords <- forM coins $ \coin -> do
-    outpoint <- liftEither (coinOutpoint coin)
-    block <- liftEither (readBlock outpoint (dBCoinBlockRef coin))
+    outpoint <- orFail (coinOutpoint coin)
+    block <- orFail (readBlock outpoint (dBCoinBlockRef coin))
     rowM <- lift $ P.getBy (UniqueAddress accId (dBCoinAddress coin))
     return
       (ofAccount (record OutputRecord (outpointText outpoint)))
@@ -394,7 +395,7 @@ contactRecords = do
 --
 -- The first key record also names the tags that no record of the file
 -- has (@namingUnusedTags@), so the file holds every tag of the database.
-databaseRecords :: (MonadUnliftIO m) => [Portfolio] -> ExceptT String (DB m) [Record]
+databaseRecords :: (MonadUnliftIO m) => [Portfolio] -> ExceptT Failure (DB m) [Record]
 databaseRecords portfolios = do
   records <- (<>) <$> walletRecords portfolios <*> lift contactRecords
   settings <- lift tagSettings
@@ -752,7 +753,7 @@ wholeFile = ImportScope Nothing Nothing
 -- it, within the scope given. A file that cannot be imported is refused
 -- whole: the portfolios the import created before it found that out are
 -- undone ('undoneIfRefused'), so that a refused file changes nothing.
-importFile :: (MonadUnliftIO m) => ImportScope -> Text -> ExceptT String (DB m) ImportReport
+importFile :: (MonadUnliftIO m) => ImportScope -> Text -> ExceptT Failure (DB m) ImportReport
 importFile scope content = undoneIfRefused (fst <$> importTelling scope (readWalletFile content))
 
 -- | What a file of a wallet holds, as importwallet reads it, before
@@ -813,9 +814,9 @@ classifyLine (number, line) = case parseLine line of
 -- each with what the import made of it ('recordFate'). importwallet
 -- answers with the report alone. show undoes the import and shows both
 -- ('fileShown'), so the two commands say the same of a file.
-importTelling :: (MonadUnliftIO m) => ImportScope -> WalletFile -> ExceptT String (DB m) (ImportReport, [FileRecord])
+importTelling :: (MonadUnliftIO m) => ImportScope -> WalletFile -> ExceptT Failure (DB m) (ImportReport, [FileRecord])
 importTelling scope file = do
-  liftEither $ checkScopeHeld scope (snd <$> keys) (snd <$> fileRecords file)
+  orFail $ checkScopeHeld scope (snd <$> keys) (snd <$> fileRecords file)
   (wallets, accountImports) <- importKeys scope (fileUnreadable file) keys
   -- The tags a key record names are of the database and of no portfolio,
   -- so they are taken whatever the scope, as the contacts are
@@ -1089,7 +1090,7 @@ readWalletKey r = do
 --
 -- A file from which no key is taken is refused when one of its keys names
 -- a network, as the keys of hw do, and was left aside ('noKeyImported').
-importKeys :: (MonadUnliftIO m) => ImportScope -> [Natural] -> [(Natural, Record)] -> ExceptT String (DB m) ([WalletImport], [AccountImport])
+importKeys :: (MonadUnliftIO m) => ImportScope -> [Natural] -> [(Natural, Record)] -> ExceptT Failure (DB m) ([WalletImport], [AccountImport])
 importKeys scope unreadable records = do
   let readKeys = [(number, r, readWalletKey r) | (number, r) <- records]
       ofPortfolio :: WalletKey -> Bool
@@ -1109,12 +1110,12 @@ importKeys scope unreadable records = do
       -- The keys left aside, by line, each with the reason
       aside = Map.fromList ([(number, why) | (number, _, Left why) <- readKeys] <> [(number, noWalletNamed) | (number, _, Nothing) <- named])
       notRead = linesNotRead (Map.toAscList (aside <> Map.fromList [(number, notARecord) | number <- unreadable]))
-  imported <- withExceptT (concatMap (<> ". ") notRead <>) . forM fingerprints $ \fingerprint ->
+  imported <- withExceptT (reworded (concatMap (<> ". ") notRead <>)) . forM fingerprints $ \fingerprint ->
     importWallet scope fingerprint [key | (_, key, Just other) <- named, other == fingerprint]
   let taken = Map.fromList [(key.walletKeyRecord, outcome) | (key, outcome) <- concatMap snd imported]
       outcomeOf (number, r) = Map.lookup r taken <|> (AccountLeftAside (shownKey r) <$> Map.lookup number aside)
       ofHw = [() | (number, r) <- records, number `Map.member` aside, isJust (recordNetwork r)]
-  when (null taken && not (null ofHw)) $ throwError (noKeyImported notRead)
+  when (null taken && not (null ofHw)) $ failWith (noKeyImported notRead)
   return (fst <$> imported, mapMaybe outcomeOf records)
   where
     noWalletNamed = "The record has no origin, and no account of the database holds its key: nothing says which wallet it is of"
@@ -1162,13 +1163,13 @@ importWallet ::
   ImportScope ->
   Fingerprint ->
   [WalletKey] ->
-  ExceptT String (DB m) (WalletImport, [(WalletKey, AccountImport)])
+  ExceptT Failure (DB m) (WalletImport, [(WalletKey, AccountImport)])
 importWallet scope fingerprint keys = do
   existing <- lift $ walletWithFingerprint fingerprint
   let indexes = sort (nub ((.walletKeyIndex) <$> keys))
       shownFingerprint = cs (fingerprintToText fingerprint) :: String
   when (isNothing existing && 0 `notElem` indexes) $
-    throwError $ case scope.scopePortfolio of
+    failWith $ case scope.scopePortfolio of
       Just index ->
         "The database has no wallet of the fingerprint "
           <> shownFingerprint
@@ -1245,7 +1246,7 @@ importPortfolio ::
   Bool ->
   Natural ->
   [WalletKey] ->
-  ExceptT String (DB m) (PortfolioImport, [(WalletKey, AccountImport)])
+  ExceptT Failure (DB m) (PortfolioImport, [(WalletKey, AccountImport)])
 importPortfolio (walletId, wallet) newWallet index keys = do
   existing <- lift $ portfolioAt walletId index
   let description = firstLabel (recordLabel . (.walletKeyRecord) <$> keys)
@@ -1261,7 +1262,7 @@ importPortfolio (walletId, wallet) newWallet index keys = do
         (_, acc) <- case key.walletKeyNetwork of
           AnyNetwork net -> poolAccountOf (portfolioPool portfolio net) key.walletKeyKind
         unless (accountXPubKey acc == key.walletKeyXPub) $
-          throwError $
+          failWith $
             "The "
               <> cs (kindName key.walletKeyKind)
               <> " account of "
@@ -1273,7 +1274,7 @@ importPortfolio (walletId, wallet) newWallet index keys = do
       label <- takeLabel (dBPortfolioDescription row) description (lift . setPortfolioDescription portfolioKey)
       return (PortfolioImport index False label, outcomes)
     Nothing -> do
-      accountKeys <- liftEither $ wholePortfolioKeys place keys
+      accountKeys <- orFail $ wholePortfolioKeys place keys
       portfolio <- createPortfolioWith (walletId, wallet) index (fromMaybe "" description) accountKeys
       let label = (`LabelImport` Nothing) <$> description
       return (PortfolioImport index True label, [(key, AccountAdded (refOf portfolio key)) | key <- keys])
@@ -1373,7 +1374,7 @@ coinsLockedByUser accIds = do
 -- The coins locked before the import are the locks of the user, which
 -- a record that says a coin is spendable leaves in place
 -- ('lockOutputRecord').
-importRecord :: (MonadUnliftIO m) => [(Portfolio, DBAccountId, DBAccount)] -> Set (DBAccountId, OutPoint) -> ImportReport -> (Natural, Record) -> ExceptT String (DB m) Imported
+importRecord :: (MonadUnliftIO m) => [(Portfolio, DBAccountId, DBAccount)] -> Set (DBAccountId, OutPoint) -> ImportReport -> (Natural, Record) -> ExceptT Failure (DB m) Imported
 importRecord accounts lockedBefore report (number, r) =
   case recordType r of
     AddrRecord
@@ -1425,7 +1426,7 @@ importRecord accounts lockedBefore report (number, r) =
 -- ('recordAdded'), and at the time of the import when the record has no
 -- date. A contact the address book has keeps its date: the user added it
 -- here on that day.
-importContactRecord :: (MonadUnliftIO m) => [(Portfolio, DBAccountId, DBAccount)] -> ImportReport -> Record -> ExceptT String (DB m) Imported
+importContactRecord :: (MonadUnliftIO m) => [(Portfolio, DBAccountId, DBAccount)] -> ImportReport -> Record -> ExceptT Failure (DB m) Imported
 importContactRecord accounts report r =
   case named of
     Nothing -> return (report {reportNotKept = reportNotKept report + 1}, [])
@@ -1493,7 +1494,7 @@ publicKeyAddress kind hex = do
 -- left for a second import, since hw generates no change address on the
 -- word of a file: the sync then found the change of the savings with no
 -- tag on its address, and any payment could spend it.
-labelAddressRecord :: (MonadUnliftIO m) => [(Portfolio, DBAccountId, DBAccount)] -> ImportReport -> Record -> (DBAccount -> Maybe (On Address)) -> ExceptT String (DB m) Imported
+labelAddressRecord :: (MonadUnliftIO m) => [(Portfolio, DBAccountId, DBAccount)] -> ImportReport -> Record -> (DBAccount -> Maybe (On Address)) -> ExceptT Failure (DB m) Imported
 labelAddressRecord accounts report r readOn =
   case (recordLabel r, recordTagsRead r) of
     (Nothing, []) -> return (report, [])
@@ -1561,7 +1562,7 @@ data Placement
 -- account, its chain and its index, which is what its tags need. Its key
 -- path is checked first: the account derives one address at that path,
 -- and it must be the address of the record.
-placeAddress :: (MonadUnliftIO m) => [(DBAccountId, DBAccount)] -> (DBAccount -> Maybe (On Address)) -> Maybe SoftPath -> ExceptT String (DB m) Placement
+placeAddress :: (MonadUnliftIO m) => [(DBAccountId, DBAccount)] -> (DBAccount -> Maybe (On Address)) -> Maybe SoftPath -> ExceptT Failure (DB m) Placement
 placeAddress accounts readIn keypathM = do
   heldM <- firstJust accounts $ \held@(accId, acc) -> do
     rows <- lift $ maybe (return []) (\(On _ addr) -> storedAmong [addr] held) (readIn acc)
@@ -1618,7 +1619,7 @@ firstJust (x : xs) f = do
 -- record go where the record goes, besides the tags the transaction has
 -- there. A pending transaction is tagged under its nosigHash, as tag
 -- does. A record with neither a label nor a tag sets nothing.
-labelTxRecord :: (MonadUnliftIO m) => [(Portfolio, DBAccountId, DBAccount)] -> ImportReport -> Record -> TxHash -> ExceptT String (DB m) Imported
+labelTxRecord :: (MonadUnliftIO m) => [(Portfolio, DBAccountId, DBAccount)] -> ImportReport -> Record -> TxHash -> ExceptT Failure (DB m) Imported
 labelTxRecord accounts report r tid =
   case (recordLabel r, recordTagsRead r) of
     (Nothing, []) -> return (report, [])
@@ -1686,7 +1687,7 @@ labelTxRecord accounts report r tid =
 -- sync brings later is not locked. A record with a label alone is left
 -- aside, whether the wallet has the coin or not: hw keeps no label on a
 -- coin, so no sync would place it.
-lockOutputRecord :: (MonadUnliftIO m) => [(Portfolio, DBAccountId, DBAccount)] -> Set (DBAccountId, OutPoint) -> ImportReport -> Record -> OutPoint -> ExceptT String (DB m) ImportReport
+lockOutputRecord :: (MonadUnliftIO m) => [(Portfolio, DBAccountId, DBAccount)] -> Set (DBAccountId, OutPoint) -> ImportReport -> Record -> OutPoint -> ExceptT Failure (DB m) ImportReport
 lockOutputRecord accounts lockedBefore report r outpoint = do
   rows <- lift $ coinRows outpoint
   let named = map (\(_, accId, _) -> accId) <$> accountsOfRecord accounts r
@@ -1830,7 +1831,7 @@ holdsAnything file = not (null (fileKeys file) && null (fileRecords file) && fil
 -- Importing the file and undoing it gives the very answer importwallet
 -- would give, without its rules written twice, once to do and once to
 -- tell what it would do. The two could not drift apart.
-fileShown :: (MonadUnliftIO m) => ImportScope -> WalletFile -> ExceptT String (DB m) FileShown
+fileShown :: (MonadUnliftIO m) => ImportScope -> WalletFile -> ExceptT Failure (DB m) FileShown
 fileShown scope file = do
   (report, records) <- liftEither =<< lift (undoneAfter (runExceptT (importTelling scope file)))
   return (sortRecords file report records)

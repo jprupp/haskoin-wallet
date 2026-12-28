@@ -106,6 +106,7 @@ import Haskoin.Wallet.Database.Portfolio (Portfolio (..), activePortfolioId, get
 import Haskoin.Wallet.Database.RawTx (lookupRawTx)
 import Haskoin.Wallet.Database.Tag (tagsStarting)
 import Haskoin.Wallet.Database.TxInfo (mempoolSummaries, ownTransaction, txidsStarting)
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Indexer.Address (runsIndexer)
 import Haskoin.Wallet.Keys (AccountKind, indexFits, kindNamed)
 import Haskoin.Wallet.Network (AnyNetwork, HwNetwork, On (..), networkNamed, onNetwork, portfolioNetworks, withAnyNetwork)
@@ -339,7 +340,7 @@ idsToBump typed = do
     mapM (offeredHash walletLookup typed) (fewEnough matching)
 
 -- | The transactions of the pool bumpfee replaces, by their ids
-replaceableOf :: forall n. (HwNetwork n) => Pool n -> ExceptT String (DB IO) [TxHash]
+replaceableOf :: forall n. (HwNetwork n) => Pool n -> ExceptT Failure (DB IO) [TxHash]
 replaceableOf pool = do
   held <- pendingTxs pool
   let replaced = concatMap (txSignDataReplaces . pendingTxData) held
@@ -347,7 +348,7 @@ replaceableOf pool = do
       sentIds = [txHash tx | tx <- sent, txHash tx `notElem` replaced]
   inMempool <- mempoolSummaries pool (Just askedFor)
   own <- forM [tid | (tid, summary) <- inMempool, ownTransaction summary, tid `notElem` replaced, tid `notElem` sentIds] $ \tid -> do
-    rawM <- lookupRawTx tid :: ExceptT String (DB IO) (Maybe (Tx n))
+    rawM <- lookupRawTx tid :: ExceptT Failure (DB IO) (Maybe (Tx n))
     return [tid | maybe True marksReplaceable rawM]
   return (sentIds <> concat own)
 

@@ -29,6 +29,7 @@ import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret (..))
 import Haskoin.Wallet.Database (DB, DBAddress (..))
 import Haskoin.Wallet.Database.Address (genExtAddress, nextChangeAddress)
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Network (AnyNetwork (..), portfolioNetworks)
 import Haskoin.Wallet.TestUtils
@@ -679,7 +680,7 @@ knownWallets =
 -- | The first receiving and change addresses of the first Bitcoin account
 -- of a mnemonic and a passphrase, as hw gives them once portfolio 0 of the
 -- wallet is in the database
-firstAddresses :: Text -> Text -> ExceptT String (DB IO) (Text, Text)
+firstAddresses :: Text -> Text -> ExceptT Failure (DB IO) (Text, Text)
 firstAddresses mnemonic passphrase = do
   (accId, _) <- newAccountOf (MnemonicPass mnemonic passphrase) btc
   receiving <- genExtAddress def accId ""

@@ -50,6 +50,7 @@ import Haskoin.Wallet.Database.Address (AddrType, chainIndex, chainPath, highest
 import Haskoin.Wallet.Database.BestBlock (poolEverSynced)
 import Haskoin.Wallet.Database.PendingTx (PendingTx (..), pendingTxs)
 import Haskoin.Wallet.Database.TxInfo (MyOutputs (..), PastGap (..), TxInfo (..), TxSummary (..), txInPreparation)
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Keys (AccountKind, PoolPath (..))
 import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.Tx.SignData (TxSignData (..))
@@ -74,7 +75,7 @@ import Numeric.Natural (Natural)
 -- in use is not the doing of this transaction. The database is asked for
 -- one address in use for each address that the transactions pay, never
 -- for the whole chain, which may have a hundred thousand addresses.
-fillPastGap :: (MonadUnliftIO m, HwNetwork n) => Natural -> Pool n -> TxInfo n -> ExceptT String (DB m) (TxInfo n)
+fillPastGap :: (MonadUnliftIO m, HwNetwork n) => Natural -> Pool n -> TxInfo n -> ExceptT Failure (DB m) (TxInfo n)
 fillPastGap gap pool info = do
   synced <- lift $ poolEverSynced pool
   past <- if synced && txInPreparation info && not (null paid) then pastGapOf else return []

@@ -59,6 +59,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin (HardPath, pathToStr)
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Network (AnyNetwork (..), NetworkRecord)
 import Haskoin.Wallet.Store (Store (..), Stores (..), inParallel, requestBatch)
 import Numeric.Natural (Natural)
@@ -269,7 +270,7 @@ usedAmong :: [Store.Balance n] -> Natural
 usedAmong bals = genericLength [bal | bal <- bals, bal.txs /= 0]
 
 -- | 'inParallel', counting the answers as a task on the line
-countedInParallel :: Tell -> Task -> Natural -> [ExceptT String IO a] -> ExceptT String IO [a]
+countedInParallel :: Tell -> Task -> Natural -> [ExceptT Failure IO a] -> ExceptT Failure IO [a]
 countedInParallel tell task atATime questions = do
   addDone <- liftIO $ counting tell task (genericLength questions)
   inParallel atATime [question <* liftIO (addDone 1) | question <- questions]

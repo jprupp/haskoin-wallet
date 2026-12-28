@@ -124,7 +124,7 @@ where
 
 import Conduit (MonadUnliftIO, ResourceT, runResourceT)
 import Control.Monad
-import Control.Monad.Except (ExceptT (..), runExceptT, throwError)
+import Control.Monad.Except (ExceptT (..), runExceptT)
 import Control.Monad.IO.Class (MonadIO (liftIO))
 import Control.Monad.Logger (NoLoggingT, runNoLoggingT)
 import Control.Monad.Reader (ReaderT, runReaderT)
@@ -146,6 +146,7 @@ import Haskoin
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database.Schema.KeyBytes
 import Haskoin.Wallet.Database.Schema.V5
+import Haskoin.Wallet.Failure (Failure, failWith)
 import Haskoin.Wallet.FileIO (privateFile)
 import Haskoin.Wallet.Util (quotedText, visibleText)
 import Numeric.Natural (Natural)
@@ -492,7 +493,7 @@ attachedSchema = "restored"
 -- old file while the new one takes its place. Here the rows go in
 -- through the connection and under the lock of every command, so neither
 -- can happen.
-replaceRowsFromAttached :: ExceptT String (DB IO) ()
+replaceRowsFromAttached :: ExceptT Failure (DB IO) ()
 replaceRowsFromAttached = do
   mine <- lift (tablesOf "main")
   theirs <- lift (tablesOf attachedSchema)
@@ -500,7 +501,7 @@ replaceRowsFromAttached = do
   let differing = [table | (table, columns) <- mine <> theirs, lookup table mine /= Just columns || lookup table theirs /= Just columns]
   case differing of
     -- The name is of the copy, which may come from someone else
-    table : _ -> throwError ("its table " <> cs (quotedText table) <> " is not the one of this hw, so it was made by another build of hw")
+    table : _ -> failWith ("its table " <> cs (quotedText table) <> " is not the one of this hw, so it was made by another build of hw")
     [] -> lift . forM_ mine $ \(table, columns) -> do
       let listed = Text.intercalate ", " (quotedName <$> columns)
       rawExecute ("DELETE FROM main." <> quotedName table) []

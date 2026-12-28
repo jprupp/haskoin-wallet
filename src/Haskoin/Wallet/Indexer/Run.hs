@@ -36,9 +36,11 @@ import Data.String.Conversions (cs)
 import Data.Text (Text)
 import GHC.Conc (getNumProcessors)
 import Haskoin (Network)
-import Haskoin.Indexer.Embedded (Failure, Folders (..), IndexState (..), NodeProgram (..), RunOptions (..), findNode, indexState, needsPerson, parseDescriptor, runWalletIndex)
+import Haskoin.Indexer.Embedded (Folders (..), IndexState (..), NodeProgram (..), RunOptions (..), findNode, indexState, needsPerson, parseDescriptor, runWalletIndex)
+import qualified Haskoin.Indexer.Embedded as Indexer (Failure)
 import Haskoin.Wallet.Commands.Indexer (failureSentence, indexerNetwork, indexerSettings, lineOnStderr, noNodeSentence)
 import Haskoin.Wallet.Config (Config)
+import Haskoin.Wallet.Failure (failureText)
 import Haskoin.Wallet.FileIO (readTextFile)
 import Haskoin.Wallet.Indexer.Files (accountsFile, accountsOfFile, indexerFolders, needsPersonExit)
 import Haskoin.Wallet.Network (AnyNetwork (..))
@@ -49,7 +51,7 @@ import System.Exit (ExitCode (..))
 -- nothing when a signal stopped it
 runIndexer :: Config -> Maybe AnyNetwork -> IO (Either (ExitCode, String) ())
 runIndexer cfg netM = runExceptT $ do
-  AnyNetwork net <- withExceptT needsAPerson (indexerNetwork cfg netM)
+  AnyNetwork net <- withExceptT (needsAPerson . failureText) (indexerNetwork cfg netM)
   let folders = indexerFolders cfg net
   liftIO (indexState folders.index) >>= \case
     WalletIndex _ -> return ()
@@ -68,5 +70,5 @@ runIndexer cfg netM = runExceptT $ do
     needsAPerson message = (ExitFailure needsPersonExit, message)
     refused :: Network n -> Text -> String
     refused net why = "The indexer of " <> net.name <> " refuses an account of the file " <> accountsFile cfg net <> ": " <> cs why
-    failed :: Network n -> Failure -> (ExitCode, String)
+    failed :: Network n -> Indexer.Failure -> (ExitCode, String)
     failed net failure = (if needsPerson failure then ExitFailure needsPersonExit else ExitFailure 1, failureSentence net failure)

@@ -5,7 +5,6 @@
 
 module Haskoin.Wallet.Tx.SweepSpec where
 
-import Control.Monad.Except (liftEither)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans (lift)
 import Control.Monad.Trans.Except (ExceptT)
@@ -28,6 +27,7 @@ import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio (portfolioPool)
 import Haskoin.Wallet.Database.TxInfo (MyOutputs (..), TxInfo (..), TxSummary (..), TxType (..))
+import Haskoin.Wallet.Failure (Failure, orFail)
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath, keyAddress, legacyPath)
 import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.TestUtils
@@ -722,7 +722,7 @@ fetchSpec =
     -- Portfolio 0 of the test wallet on Bitcoin, with the first two
     -- receiving addresses of its bip44 account and the first one of its
     -- bip84 account
-    walletPool :: ExceptT String (DB IO) (Pool 'Btc)
+    walletPool :: ExceptT Failure (DB IO) (Pool 'Btc)
     walletPool = do
       (accId, _) <- testNewAcc
       _ <- genExtAddress def accId ""
@@ -762,7 +762,7 @@ sweepIntoWalletSpec =
         -- wallet's second external address and to an outside address. The
         -- wallet holds no coin, so none is locked.
         found <- SweepCoins (coinsOf keyFunding) [] [keyFunding] <$> poolPaths pool [externalAddr 1, otherAddr 0] <*> pure [sweptKeyCompressedAddr]
-        tsd <- liftEither $ buildSweepSignData btc UnitSatoshi (mkStdGen 0) found [(externalAddr 1, Remainder), (otherAddr 0, Remainder)] 10 800002
+        tsd <- orFail $ buildSweepSignData btc UnitSatoshi (mkStdGen 0) found [(externalAddr 1, Remainder), (otherAddr 0, Remainder)] 10 800002
         let pendingHash = nosigHash tsd.txSignDataTx
         importPendingTx pool tsd `dbShouldBeE` pendingHash
         ((pendingFlags <$>) <$> pendingTxsAfter pool Nothing Nothing)
@@ -771,7 +771,7 @@ sweepIntoWalletSpec =
         -- signsweep by nosigHash, with the outside key only
         held <- valueOn btc <$> requirePendingTx pendingHash
         liftIO $ held.pendingTxOnline `shouldBe` False
-        (signed, info) <- liftEither $ signTxWithKeys btc held.pendingTxData [(Bip44, accountPub)] [sweptKey]
+        (signed, info) <- orFail $ signTxWithKeys btc held.pendingTxData [(Bip44, accountPub)] [sweptKey]
         importPendingTx pool signed `dbShouldBeE` pendingHash
         ((pendingFlags <$>) <$> pendingTxsAfter pool Nothing Nothing)
           `dbShouldBeE` [Just ((pendingHash, True, False, False))]

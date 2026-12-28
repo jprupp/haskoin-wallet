@@ -28,6 +28,7 @@ import Haskoin.Wallet.Database.Coin (accountCoinsQuery)
 import Haskoin.Wallet.Database.RawTx (insertRawTx, lookupRawTx, unsoundRawTxs)
 import Haskoin.Wallet.Database.Tag (TagFilter (..), TxTagFilter (..), coinAtKept)
 import Haskoin.Wallet.Database.TxInfo (Standing (..), amountsThroughQuery, blockSummariesQuery, confirmedBlocksQuery, liveAmountsQuery, liveSummariesQuery, settledSummariesQuery, standingBytes, unconfirmedSummariesQuery)
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.TestUtils
 import System.FilePath ((</>))
 import Test.Hspec
@@ -126,7 +127,7 @@ rawTxSpec =
     it "that a network with SegWit stored is read by a network of Bitcoin Cash as the same transaction, without its witness" $
       inDatabaseE $ do
         lift $ insertRawTx (txOf trezorNativeTx)
-        readBack <- lookupRawTx "65047a2b107d6301d72d4a1e49e7aea9cf06903fdc4ae74a4a9bba9bc1a414d2" :: ExceptT String (DB IO) (Maybe (Tx 'BchTest3))
+        readBack <- lookupRawTx "65047a2b107d6301d72d4a1e49e7aea9cf06903fdc4ae74a4a9bba9bc1a414d2" :: ExceptT Failure (DB IO) (Maybe (Tx 'BchTest3))
         liftIO $
           (encodeHex . encodeTx <$> readBack)
             `shouldBe` Just "01000000019e2123e595e20d6aa2c8d227b2b98c781b8b41fda635756eca0768b8ce8067b30000000000ffffffff02409c00000000000017a9147a55d61848e77ca266e79a39bfc85c580a6426c98750c3000000000000160014cd4ee15090b177f15ed0760d85956d93b5990d5f00000000"
@@ -143,7 +144,7 @@ rawTxSpec =
         let key = hashBytes "65047a2b107d6301d72d4a1e49e7aea9cf06903fdc4ae74a4a9bba9bc1a414d2"
         P.insert_ (DBRawTx key (BS.dropEnd 1 (hexBytes trezorNativeTx)))
         dbShouldFailWith "Failed reading: Witness marker and flags after the version, on a network without SegWit (decodeLegacyTx reads a transaction with no inputs and one output) (at byte 0)" $
-          (lookupRawTx "65047a2b107d6301d72d4a1e49e7aea9cf06903fdc4ae74a4a9bba9bc1a414d2" :: ExceptT String (DB IO) (Maybe (Tx 'BchTest3)))
+          (lookupRawTx "65047a2b107d6301d72d4a1e49e7aea9cf06903fdc4ae74a4a9bba9bc1a414d2" :: ExceptT Failure (DB IO) (Maybe (Tx 'BchTest3)))
   where
     txOf :: Text -> Tx 'Btc
     txOf = either error id . decodeSerial . hexBytes

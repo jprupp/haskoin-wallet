@@ -18,6 +18,7 @@ import Data.String.Conversions (cs)
 import qualified Data.Text as Text
 import Data.Time (addUTCTime)
 import Haskoin
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Keys (MnemonicPass (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.Size (paidRate)
@@ -263,7 +264,7 @@ errorSpec =
 
     it "is the error of the monad when the action failed" $
       runExceptT (liftEitherIO (return (Left "The file is not JSON")))
-        `shouldReturn` (Left "The file is not JSON" :: Either String Char)
+        `shouldReturn` (Left "The file is not JSON" :: Either Failure Char)
 
 visibleSpec :: Spec
 visibleSpec =

@@ -1,3 +1,4 @@
+{-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -25,7 +26,7 @@ where
 
 import Control.Applicative ((<|>))
 import Control.Monad (forM_, unless, when)
-import Control.Monad.Except (ExceptT (..), liftEither, throwError)
+import Control.Monad.Except (ExceptT (..))
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Containers.ListUtils (nubOrd)
@@ -52,6 +53,7 @@ import Haskoin.Wallet.Database.Contact
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
+import Haskoin.Wallet.Failure (Failure, failWith, orFail)
 import Haskoin.Wallet.Network (On (..), onNetwork)
 import Haskoin.Wallet.Tags (ShownTag (..), Tag, readTag, tagText)
 
@@ -89,7 +91,7 @@ cmdTag cfg opts =
                 then ("--lock-coins", "To lock one coin, use lockcoin.")
                 else ("--unlock-coins", "To unlock one coin, use unlockcoin.")
             word = cs (tagText tag)
-        throwError $
+        failWith $
           option
             <> " goes with a tag alone, and is about the coins at every address that has the tag: hw tag "
             <> word
@@ -122,32 +124,32 @@ cmdTag cfg opts =
 -- the same reason: tag would otherwise make a tag out of the id of a
 -- transaction. A tag of that shape that exists is coloured as any other.
 -- --network and --type name nothing here, and are refused.
-setUpTag :: TagOptions -> ExceptT String (DB IO) Response
+setUpTag :: TagOptions -> ExceptT Failure (DB IO) Response
 setUpTag opts = do
   let typed = opts.first
       forgotten = "To tag it, give the tags after it: hw tag " <> typed <> " TAG"
   when (opts.lockCoins && opts.unlockCoins) $
-    throwError "--lock-coins and --unlock-coins say opposite things: give one of them"
+    failWith "--lock-coins and --unlock-coins say opposite things: give one of them"
   when (isNothing opts.color && not (opts.lockCoins || opts.unlockCoins)) $
-    throwError $ case labelledShapeOf typed of
+    failWith $ case labelledShapeOf typed of
       Just shape -> typed <> " reads as " <> shape <> ". " <> forgotten
       Nothing -> "tag needs what to tag, then the tags: hw tag ADDRESS|TXID|PATH TAG. To colour the tag " <> typed <> ", add --color COLOR"
   when (isJust opts.target.network) $
-    throwError "tag takes no --network with a tag alone: a tag is the same in the whole database"
+    failWith "tag takes no --network with a tag alone: a tag is the same in the whole database"
   when (isJust opts.target.kind) $
-    throwError "tag takes no --type with a tag alone: a tag is the same in the whole database"
+    failWith "tag takes no --type with a tag alone: a tag is the same in the whole database"
   when opts.withChange $
-    throwError "tag takes no --with-change with a tag alone: nothing is tagged"
+    failWith "tag takes no --with-change with a tag alone: nothing is tagged"
   tag <- case readTag (cs typed) of
     Right tag -> return tag
-    Left refusal -> throwError $ case labelledShapeOf typed of
+    Left refusal -> failWith $ case labelledShapeOf typed of
       Just shape -> typed <> " reads as " <> shape <> ", not as a tag. " <> forgotten
       Nothing -> refusal
   heldM <- lift $ heldTag tag
   for_ (labelledShapeOf typed) $ \shape ->
     when (isNothing heldM) $
-      throwError (typed <> " reads as " <> shape <> ", and is no tag yet. " <> forgotten)
-  when (opts.unlockCoins && isNothing heldM) $ throwError (noSuchTag tag)
+      failWith (typed <> " reads as " <> shape <> ", and is no tag yet. " <> forgotten)
+  when (opts.unlockCoins && isNothing heldM) $ failWith (noSuchTag tag)
   for_ opts.color $ lift . setTagColor tag
   when (opts.lockCoins || opts.unlockCoins) $ lift (setTagLocksCoins tag opts.lockCoins)
   ResponseTags . filter ((== tag) . shownTag . (.tagUseTag)) <$> lift tagUses
@@ -175,14 +177,14 @@ cmdUntag cfg opts =
 -- ("Haskoin.Wallet.Database.ChangeChain"), and the answer lists the
 -- change addresses that did. Only such an address has a chain: the option
 -- is refused with a transaction or a contact.
-retagNamed :: Config -> Retag -> String -> [Tag] -> Bool -> Target -> ExceptT String (DB IO) Response
+retagNamed :: Config -> Retag -> String -> [Tag] -> Bool -> Target -> ExceptT Failure (DB IO) Response
 retagNamed cfg retag word typedTags withChange target = do
-  named <- liftEither (readLabelled word)
+  named <- orFail (readLabelled word)
   case named of
     LabelledAddress typed -> do
       -- The user most likely put a tag first
       unless (readsAsAddress typed) $
-        throwError (namesNothing command "the tags" "ADDRESS|TXID|PATH TAG" typed)
+        failWith (namesNothing command "the tags" "ADDRESS|TXID|PATH TAG" typed)
       refuseType "an address"
       found <- namedAddress (notHeldOrKept cfg typed) cfg target.network typed
       case found of
@@ -199,7 +201,7 @@ retagNamed cfg retag word typedTags withChange target = do
       refuseType "a transaction"
       refuseWithChange "a transaction: the tags that go down the chain of change are those of an address"
       when (isJust target.network) $
-        throwError (command <> " takes no --network with a transaction: its tags are the same in every portfolio that holds it")
+        failWith (command <> " takes no --network with a transaction: its tags are the same in every portfolio that holds it")
       hash <- walletTxHashOf hashNamed
       -- One on hidden networks alone is refused before it is tagged.
       -- Otherwise it is tagged wherever it is, and shown where hw shows
@@ -219,10 +221,10 @@ retagNamed cfg retag word typedTags withChange target = do
       RemoveTags -> TxUntagged
     refuseType what =
       when (isJust target.kind) $
-        throwError (command <> " takes no --type with " <> what)
+        failWith (command <> " takes no --type with " <> what)
     refuseWithChange what =
       when withChange $
-        throwError (command <> " takes no --with-change with " <> what)
+        failWith (command <> " takes no --with-change with " <> what)
     -- untag is refused a tag the address does not have. With
     -- --with-change it still goes down the chain, and is refused only
     -- when no change address had the tags either: a user who forgot
@@ -242,8 +244,8 @@ retagNamed cfg retag word typedTags withChange target = do
       let lacked = "The address " <> cs (dBAddressAddress row) <> " does not have " <> tagsNamed missing
       case (missing, (.chainChanged) <$> followedM) of
         ([], _) -> return ()
-        (_, Nothing) -> throwError (lacked <> onContact)
-        (_, Just []) -> throwError (lacked <> ", and no change address down the chain of its payments has " <> oneOrMore missing "it" "them" <> onContact)
+        (_, Nothing) -> failWith (lacked <> onContact)
+        (_, Just []) -> failWith (lacked <> ", and no change address down the chain of its payments has " <> oneOrMore missing "it" "them" <> onContact)
         (_, Just _) -> liftIO $ tell terminal (lacked <> ": " <> oneOrMore missing "it" "they" <> " came off the change addresses alone")
       retaggedAnswer retag followedM accId row
     -- What the refusal of untag adds for an address of the wallet that
@@ -273,7 +275,7 @@ retagNamed cfg retag word typedTags withChange target = do
         RemoveTags -> do
           missing <- lift $ untagContact net address tags
           unless (null missing) $
-            throwError ("The contact " <> cs address <> " does not have " <> tagsNamed missing)
+            failWith ("The contact " <> cs address <> " does not have " <> tagsNamed missing)
       contactAnswer net address
 
 -- | List every tag of the database, with its colour and with how many
@@ -310,19 +312,19 @@ cmdRenameTag cfg opts =
   runDBResponse cfg . tellingStopped $ do
     _ <- requireTags [opts.oldTag]
     when (opts.oldTag == opts.newTag) $
-      throwError ("The tag is named " <> old <> " already. Capital letters are taken as small ones.")
+      failWith ("The tag is named " <> old <> " already. Capital letters are taken as small ones.")
     takenM <- lift $ heldTag opts.newTag
     case (takenM, opts.merge) of
       (Just _, False) ->
-        throwError ("There is a tag " <> new <> " already. To merge " <> old <> " into it, add --merge: hw renametag " <> old <> " " <> new <> " --merge")
+        failWith ("There is a tag " <> new <> " already. To merge " <> old <> " into it, add --merge: hw renametag " <> old <> " " <> new <> " --merge")
       (Nothing, True) ->
-        throwError ("There is no tag " <> new <> " to merge " <> old <> " into. hw tags lists the tags. To rename " <> old <> ", leave out --merge.")
+        failWith ("There is no tag " <> new <> " to merge " <> old <> " into. hw tags lists the tags. To rename " <> old <> ", leave out --merge.")
       _ -> return ()
     lift $ renameTag opts.oldTag opts.newTag
     uses <- lift tagUses
     use <- case filter ((== opts.newTag) . shownTag . (.tagUseTag)) uses of
       [use] -> return use
-      _ -> throwError (noSuchTag opts.newTag)
+      _ -> failWith (noSuchTag opts.newTag)
     return $ if opts.merge then ResponseTagMerged opts.oldTag use else ResponseTagRenamed opts.oldTag use
   where
     old = cs (tagText opts.oldTag)
@@ -347,7 +349,7 @@ cmdDeleteTag cfg tag yes =
     uses <- lift tagUses
     use <- case filter ((== tag) . shownTag . (.tagUseTag)) uses of
       [use] -> return use
-      _ -> throwError (noSuchTag tag)
+      _ -> failWith (noSuchTag tag)
     confirmDeletion yes (deleteTagNotice use) ("Delete the tag " <> cs (tagText tag) <> "?")
     had <- lift (deleteTag tag)
     -- The counts of what the deletion took the tag off

@@ -46,6 +46,7 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag (noTagFilter)
 import Haskoin.Wallet.Database.TxInfo (markTxInfoDead, repsertSummary)
 import Haskoin.Wallet.Database.TxLabel (setTxLabel)
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.TestUtils
@@ -90,13 +91,13 @@ renumbered child key = XPubKey key.depth key.parent child key.chain key.key
 
 -- | The accounts of a portfolio as its rows hold them, each by the name of
 -- its network and its path, in the order hw lists them
-accountPaths :: Portfolio -> ExceptT String (DB IO) [(Text, String)]
+accountPaths :: Portfolio -> ExceptT Failure (DB IO) [(Text, String)]
 accountPaths portfolio =
   map (\(_, acc) -> (dBAccountNetwork acc, pathToStr (accountPath portfolio acc))) <$> lift (portfolioAccountRows portfolio.portfolioId)
 
 -- | The account a command works on, by the name of its network and its
 -- purpose
-chosenAccount :: Config -> Portfolio -> Maybe AnyNetwork -> Maybe AccountKind -> ExceptT String (DB IO) (Text, Int)
+chosenAccount :: Config -> Portfolio -> Maybe AnyNetwork -> Maybe AccountKind -> ExceptT Failure (DB IO) (Text, Int)
 chosenAccount cfg portfolio netM kindM = (\(_, acc) -> (dBAccountNetwork acc, dBAccountPurpose acc)) <$> chooseAccount cfg portfolio netM kindM
 
 -- | The keys of the twelve accounts of a portfolio of a seed, at an index
@@ -113,14 +114,14 @@ withKeyOf net kind key keys = [(n, k, if n == net && k == kind then key else old
 
 -- | The indexes of the portfolios of the database, each with the index of
 -- its wallet
-portfoliosHeld :: ExceptT String (DB IO) [(Natural, Natural)]
+portfoliosHeld :: ExceptT Failure (DB IO) [(Natural, Natural)]
 portfoliosHeld = map (\p -> (walletIndex p.portfolioWallet, portfolioIndex p.portfolioRow)) <$> lift getAllPortfolios
 
 -- | Give what a portfolio holds on Bitcoin one row of every kind: a
 -- receiving address of its bip44 account, a coin at the address given,
 -- and a summary, a label, a pending transaction and a synced block around
 -- the transaction of the number
-filled :: Portfolio -> Address 'Btc -> Word8 -> ExceptT String (DB IO) ()
+filled :: Portfolio -> Address 'Btc -> Word8 -> ExceptT Failure (DB IO) ()
 filled portfolio addr n = do
   let pool = portfolioPool portfolio btc
   (accId, _) <- accountOf portfolio btc Bip44
@@ -132,13 +133,13 @@ filled portfolio addr n = do
   lift $ updateSyncedBlock pool (SyncedBlock (fakeBlockHash n) 800000) 1700000000 (SyncedBlock (fakeBlockHash 0) 799900)
 
 -- | The keys of the accounts of a portfolio, read while it has them
-accountIds :: Portfolio -> ExceptT String (DB IO) [DBAccountId]
+accountIds :: Portfolio -> ExceptT Failure (DB IO) [DBAccountId]
 accountIds portfolio = map fst <$> lift (portfolioAccountRows portfolio.portfolioId)
 
 -- | How many rows a portfolio has, given the keys its accounts had:
 -- accounts, addresses, coins, summaries, labels of transactions, pending
 -- transactions and synced blocks
-rowsOf :: Portfolio -> [DBAccountId] -> ExceptT String (DB IO) (Int, Int, Int, Int, Int, Int, Int)
+rowsOf :: Portfolio -> [DBAccountId] -> ExceptT Failure (DB IO) (Int, Int, Int, Int, Int, Int, Int)
 rowsOf portfolio accounts =
   lift $
     (,,,,,,)
@@ -842,7 +843,7 @@ figuresOn net view = [figures | figures <- viewNetworks view, networkViewNetwork
 
 -- | The view of portfolio 0 of the test wallet as the database has it
 -- now, without the totals of its coins
-viewNow :: ExceptT String (DB IO) PortfolioView
+viewNow :: ExceptT Failure (DB IO) PortfolioView
 viewNow = do
   portfolio <- testPortfolio
   portfolioView portfolio (\_ -> return (CoinTotals 0 0))
@@ -852,7 +853,7 @@ viewNow = do
 -- addresses and a change address, and holds 5000 confirmed and 300
 -- unconfirmed in 2 coins. Its bip84 account has one receiving address,
 -- and holds 7000 confirmed in 1 coin.
-paidOnBothTypes :: ExceptT String (DB IO) ()
+paidOnBothTypes :: ExceptT Failure (DB IO) ()
 paidOnBothTypes = do
   (legacyId, _) <- testNewAcc
   (segwitId, _) <- testNewSegwitAcc

@@ -18,7 +18,7 @@ where
 
 import Control.Applicative ((<|>))
 import Control.Monad (unless)
-import Control.Monad.Except (ExceptT (..), liftEither, throwError)
+import Control.Monad.Except (ExceptT (..))
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Data.Bifunctor (first)
 import Data.Char (isSpace)
@@ -41,6 +41,7 @@ import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Portfolio
+import Haskoin.Wallet.Failure (Failure, failWith, orFail)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Keys (PoolPath (..), pathStep, poolPathText, readingNetworks)
 import Haskoin.Wallet.Keys.MessageSigning
@@ -73,14 +74,14 @@ cmdSignMsg cfg opts =
     for_ opts.output checkFileToWrite
     (portfolio, acc, path, On net addr) <- case opts.address of
       NamedByAddress typed -> do
-        unless (readsAsAddress typed) $ throwError (notToSignWith typed)
+        unless (readsAsAddress typed) $ failWith (notToSignWith typed)
         -- Without a wallet, the refusal of an address it lacks would
         -- point to a path, which needs a wallet too
         _ <- requireActivePortfolio
         (portfolio, accId, row) <- addressByTextOr (notHeldToSign typed) cfg opts.network typed
         acc <- getAccountById accId
         AnyNetwork net <- return (accountNetwork acc)
-        addr <- liftEither $ textToAddrE net typed
+        addr <- orFail $ textToAddrE net typed
         return (portfolio, acc, addrPath row, On net addr)
       NamedByPath kind addrType index -> do
         portfolio <- requireActivePortfolio
@@ -99,8 +100,8 @@ cmdSignMsg cfg opts =
     -- Last before the question, which does not say whose mnemonic it wants
     liftIO $ tell terminal (signingWith signer (PoolPath (accountKind acc) path) portfolio)
     (_, accountPrvKey) <- askSigningKey terminal (portfolioText portfolio) (accountKind acc) net (portfolioIndex portfolio.portfolioRow) (accountXPubKey acc)
-    addrKey <- liftEither (derivePath path accountPrvKey)
-    signature <- encodeSignature <$> liftEither (signMessage addr addrKey.key message)
+    addrKey <- orFail (derivePath path accountPrvKey)
+    signature <- encodeSignature <$> orFail (signMessage addr addrKey.key message)
     case opts.output of
       Nothing -> return $ ResponseSignMsg message signature signer
       Just file -> do
@@ -133,7 +134,7 @@ signingWith signer path portfolio =
 
 -- | The message signmsg signs: the one typed, or the text of the
 -- --message-file ('fileMessage')
-messageToSign :: (MonadIO m) => MessageSource -> ExceptT String m Text
+messageToSign :: (MonadIO m) => MessageSource -> ExceptT Failure m Text
 messageToSign (MessageTyped message) = return message
 messageToSign (MessageInFile file) = fileMessage <$> liftEitherIO (readTextFile file)
 
@@ -174,7 +175,7 @@ cmdVerifyMsg _ opts =
       -- --signed-message-file may (@signedMessageBlocks@)
       Given address signature message -> NonEmpty.singleton . (,False) . (Text.strip address,Text.filter (not . isSpace) signature,) <$> messageReadings message
       InSignedMessageFile file -> signedMessageFromFile file
-    checked <- liftEither $ signedAmong (checkedMessage opts.network <$> candidates)
+    checked <- orFail $ signedAmong (checkedMessage opts.network <$> candidates)
     -- On stderr, to keep the --json answer clean
     liftIO . mapM_ warn $
       verifyingNotes checked.readings checked.signed
@@ -244,7 +245,7 @@ signedAmong checks = fromMaybe (NonEmpty.head checks) (find isSigned checks <|> 
 
 -- | The readings of the message verifymsg checks: the one typed, or
 -- those of the text of the --message-file ('fileMessage')
-messageReadings :: MessageSource -> ExceptT String IO (NonEmpty Text)
+messageReadings :: MessageSource -> ExceptT Failure IO (NonEmpty Text)
 messageReadings (MessageTyped message) = return (NonEmpty.singleton message)
 messageReadings (MessageInFile file) = lineEndReadings . fileMessage <$> liftEitherIO (readTextFile file)
 
@@ -297,7 +298,7 @@ signerAddress Nothing typed = case readingNetworks typed of
 -- hold, each with its address, its signature, the readings of its
 -- message and whether the file holds text outside it
 -- ('readSignedMessage'), or what is wrong with the file
-signedMessageFromFile :: FilePath -> ExceptT String IO (NonEmpty ((Text, Text, NonEmpty Text), Bool))
+signedMessageFromFile :: FilePath -> ExceptT Failure IO (NonEmpty ((Text, Text, NonEmpty Text), Bool))
 signedMessageFromFile file = do
   content <- liftEitherIO $ readTextFile file
-  liftEither $ first (("The file " <> file <> " ") <>) (readSignedMessage content)
+  orFail $ first (("The file " <> file <> " ") <>) (readSignedMessage content)

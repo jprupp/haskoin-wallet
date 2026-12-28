@@ -26,6 +26,7 @@ import Database.Esqueleto.Legacy as E
 import qualified Database.Persist as P
 import Haskoin
 import Haskoin.Wallet.Database
+import Haskoin.Wallet.Failure (Failure, failureSaying, orFail)
 import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.Util (liftMaybe)
 
@@ -62,17 +63,17 @@ rawTxOn bytes = either (\reason -> maybe (Left reason) Right withoutWitness) Rig
 -- | The raw transaction a coin comes from, which must be stored. The sync
 -- stores it with the coin; a full sync fetches it when it is missing or
 -- damaged.
-getRawTx :: (MonadUnliftIO m, HwNetwork n) => TxHash -> ExceptT String (DB m) (Tx n)
+getRawTx :: (MonadUnliftIO m, HwNetwork n) => TxHash -> ExceptT Failure (DB m) (Tx n)
 getRawTx hash =
   lookupRawTx hash
-    >>= liftMaybe ("The raw transaction " <> cs (txHashToHex hash) <> " of a coin is missing: sync --full fetches it")
+    >>= liftMaybe (failureSaying ("The raw transaction " <> cs (txHashToHex hash) <> " of a coin is missing: sync --full fetches it"))
 
 -- | The raw transaction, if it is stored, as the network of the result
 -- knows it ('rawTxOn')
-lookupRawTx :: (MonadUnliftIO m, HwNetwork n) => TxHash -> ExceptT String (DB m) (Maybe (Tx n))
+lookupRawTx :: (MonadUnliftIO m, HwNetwork n) => TxHash -> ExceptT Failure (DB m) (Maybe (Tx n))
 lookupRawTx hash = do
   rowM <- lift $ P.get (DBRawTxKey $ hashBytes hash)
-  forM rowM $ liftEither . rawTxOn . dBRawTxBlob
+  forM rowM $ orFail . rawTxOn . dBRawTxBlob
 
 -- | Whether the raw transaction is stored
 hasRawTx :: (MonadUnliftIO m) => TxHash -> DB m Bool
@@ -124,12 +125,12 @@ coinComesFrom hash = do
 -- | Drop every raw transaction that no coin comes from, and say how many
 -- went: the sweep of a full sync, which also cleans up after the versions
 -- of hw that kept every raw transaction
-dropOrphanRawTxs :: (MonadUnliftIO m) => ExceptT String (DB m) Int
+dropOrphanRawTxs :: (MonadUnliftIO m) => ExceptT Failure (DB m) Int
 dropOrphanRawTxs = do
   outpoints <- lift . select . from $ \c -> return (c ^. DBCoinOutpoint)
-  parents <- liftEither $ mapM (fmap (.hash) . bytesToOutpoint . unValue) outpoints
+  parents <- orFail $ mapM (fmap (.hash) . bytesToOutpoint . unValue) outpoints
   stored <- lift . select . from $ \r -> return (r ^. DBRawTxHash)
-  hashes <- liftEither $ mapM (bytesToHash . unValue) stored
+  hashes <- orFail $ mapM (bytesToHash . unValue) stored
   let orphans = [hash | hash <- hashes, hash `Set.notMember` Set.fromList parents]
   lift $ forM_ orphans deleteRawTx
   return $ length orphans

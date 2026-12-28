@@ -44,6 +44,7 @@ import Haskoin.Wallet.Database.Rival (fillRivals)
 import Haskoin.Wallet.Database.Tag (setTagLocksCoins, tagAddress, tagTx, txTags)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Database.TxLabel (txLabel)
+import Haskoin.Wallet.Failure (Failure, failureSaying, orFail)
 import Haskoin.Wallet.Keys (AccountKind (..), keyAddress, legacyPath)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
 import Haskoin.Wallet.ShortId (shortHashText, shortIdOf)
@@ -108,16 +109,16 @@ signingDataSpec =
           <> "}"
 
 -- | Nothing before sending: the transaction goes on, as with broadcast --yes
-withoutAsking :: (Monad m) => Network n -> Maybe (Pool n, Place) -> TxInfo n -> ExceptT String m (String -> String)
+withoutAsking :: (Monad m) => Network n -> Maybe (Pool n, Place) -> TxInfo n -> ExceptT Failure m (String -> String)
 withoutAsking _ _ _ = return id
 
 -- | A step before sending that refuses, as the user who answers no
-refusing :: (Monad m) => Network n -> Maybe (Pool n, Place) -> TxInfo n -> ExceptT String m (String -> String)
+refusing :: (Monad m) => Network n -> Maybe (Pool n, Place) -> TxInfo n -> ExceptT Failure m (String -> String)
 refusing _ _ _ = throwError "The transaction was not sent"
 
 -- | A step before sending that notes the network and the flags of the
 -- transaction it is given, then lets it go
-noting :: (MonadIO m, HwNetwork n) => IORef [(String, Maybe (TxHash, Bool, Bool, Bool))] -> Network n -> Maybe (Pool n, Place) -> TxInfo n -> ExceptT String m (String -> String)
+noting :: (MonadIO m, HwNetwork n) => IORef [(String, Maybe (TxHash, Bool, Bool, Bool))] -> Network n -> Maybe (Pool n, Place) -> TxInfo n -> ExceptT Failure m (String -> String)
 noting seen net _ info = id <$ liftIO (modifyIORef seen (<> [(net.name, pendingFlags info)]))
 
 -- | A store that knows the transaction of the signing data, in its mempool
@@ -178,7 +179,7 @@ replacementOfFunding = TxSignData (spendingTx [(txHash funding, 0)] [(otherAddr 
 -- one, it first undoes what the command has not saved, as the end of
 -- the command would, and notes what is pending then. What the test
 -- prepared so far is saved here: only the work of the command is undone.
-endingAtListing :: DBAccountId -> ExceptT String (DB IO) (Store 'Btc -> Store 'Btc, IO [Maybe (TxHash, Bool, Bool, Bool)])
+endingAtListing :: DBAccountId -> ExceptT Failure (DB IO) (Store 'Btc -> Store 'Btc, IO [Maybe (TxHash, Bool, Bool, Bool)])
 endingAtListing accId = do
   lift transactionSave
   runInIO <- lift askRunInIO
@@ -191,58 +192,58 @@ endingAtListing accId = do
 
 -- | The pool an account is a part of: what its portfolio holds on its
 -- network
-poolOf :: DBAccountId -> ExceptT String (DB IO) (Pool 'Btc)
+poolOf :: DBAccountId -> ExceptT Failure (DB IO) (Pool 'Btc)
 poolOf accId = valueOn btc . accountPool <$> getAccountById accId
 
 -- | Store a transaction as pending in the pool of an account
-importTo :: DBAccountId -> TxSignData 'Btc -> ExceptT String (DB IO) TxHash
+importTo :: DBAccountId -> TxSignData 'Btc -> ExceptT Failure (DB IO) TxHash
 importTo accId tsd = do
   pool <- poolOf accId
   importPendingTx pool tsd
 
 -- | The pending transactions of the pool of an account as summaries,
 -- newest first: those after the one given, up to the count
-pendingOf :: DBAccountId -> Maybe (UTCTime, TxHash) -> Maybe Natural -> ExceptT String (DB IO) [TxInfo 'Btc]
+pendingOf :: DBAccountId -> Maybe (UTCTime, TxHash) -> Maybe Natural -> ExceptT Failure (DB IO) [TxInfo 'Btc]
 pendingOf accId afterM countM = do
   pool <- poolOf accId
   pendingTxsAfter pool afterM countM
 
 -- | The coins of an account, as coins lists them
-coinsOfAccount :: DBAccountId -> ExceptT String (DB IO) [JsonCoin 'Btc]
+coinsOfAccount :: DBAccountId -> ExceptT Failure (DB IO) [JsonCoin 'Btc]
 coinsOfAccount accId = do
   pool <- poolOf accId
   coinsAfter pool [accId] AllCoins Nothing Nothing
 
 -- | The change address a new transaction of the pool of an account takes
 -- in its bip44 account
-changeOf :: Config -> DBAccountId -> ExceptT String (DB IO) DBAddress
+changeOf :: Config -> DBAccountId -> ExceptT Failure (DB IO) DBAddress
 changeOf cfg accId = do
   pool <- poolOf accId
   changeAddress cfg pool Bip44
 
 -- | Where the listing of the pools of the accounts goes on after a
 -- pending transaction
-cursorAmong :: [DBAccountId] -> TxHash -> ExceptT String (DB IO) (UTCTime, TxHash)
+cursorAmong :: [DBAccountId] -> TxHash -> ExceptT Failure (DB IO) (UTCTime, TxHash)
 cursorAmong accIds hash = do
   pools <- mapM poolOf accIds
   pendingCursor (Just (On btc <$> pools)) hash
 
 -- | The label of a transaction of the history of the pool of an account
-labelOf :: DBAccountId -> TxHash -> ExceptT String (DB IO) Text
+labelOf :: DBAccountId -> TxHash -> ExceptT Failure (DB IO) Text
 labelOf accId tid = do
   pool <- poolOf accId
   lift $ txLabel pool tid
 
 -- | The row of a pending transaction of the pool of an account, holding
 -- the signing data given, created at 'fixtureTime'
-heldRow :: DBAccountId -> TxSignData 'Btc -> ExceptT String (DB IO) DBPendingTx
+heldRow :: DBAccountId -> TxSignData 'Btc -> ExceptT Failure (DB IO) DBPendingTx
 heldRow accId tsd = do
   pool <- poolOf accId
   return (pendingRow pool tsd.txSignDataTx) {dBPendingTxBlob = blob tsd}
 
 -- | The account with its first external address, its first change address
 -- and the coin of 'funding'
-fundAccount :: Config -> DBAccountId -> ExceptT String (DB IO) ()
+fundAccount :: Config -> DBAccountId -> ExceptT Failure (DB IO) ()
 fundAccount cfg accId = do
   _ <- genExtAddress cfg accId ""
   _ <- changeOf cfg accId
@@ -252,7 +253,7 @@ fundAccount cfg accId = do
 
 -- | Tag the first receiving address of the account kyc, and make kyc
 -- lock its coins: the coin of 'funding' is then locked by a tag
-kycLocksFunding :: DBAccountId -> ExceptT String (DB IO) ()
+kycLocksFunding :: DBAccountId -> ExceptT Failure (DB IO) ()
 kycLocksFunding accId = do
   first <- liftMaybe "The account has no first receiving address" =<< lift (addressAt accId AddrExternal 0)
   lift $ tagAddress first [kycTag]
@@ -260,7 +261,7 @@ kycLocksFunding accId = do
 
 -- | The account funded as by 'fundAccount', with its second external
 -- address and the coin of 'secondFunding' as well
-fundAccountTwice :: Config -> DBAccountId -> ExceptT String (DB IO) ()
+fundAccountTwice :: Config -> DBAccountId -> ExceptT Failure (DB IO) ()
 fundAccountTwice cfg accId = do
   fundAccount cfg accId
   _ <- genExtAddress cfg accId ""
@@ -279,7 +280,7 @@ fundAccountTwice cfg accId = do
 -- | An unsigned payment of the amount to the address, at 1 satoshi per
 -- byte, from the given coins of the pool of the account, or from any of
 -- its coins
-payment :: Config -> DBAccountId -> [OutPoint] -> Address 'Btc -> Natural -> ExceptT String (DB IO) (TxSignData 'Btc)
+payment :: Config -> DBAccountId -> [OutPoint] -> Address 'Btc -> Natural -> ExceptT Failure (DB IO) (TxSignData 'Btc)
 payment cfg accId chosen to amount = do
   pool <- poolOf accId
   (.signData) <$> buildTxSignData cfg (mkStdGen 0) LeastWaste pool Nothing [(to, amount)] 1 800002 SenderPays 0 [] control (NewChangeAddress Nothing)
@@ -288,16 +289,16 @@ payment cfg accId chosen to amount = do
 
 -- | An unsigned payment of 8000 to otherAddr 0 from the coin of the funded
 -- account, with 11774 of change at internalAddr 0
-unsignedPayment :: Config -> DBAccountId -> ExceptT String (DB IO) (TxSignData 'Btc)
+unsignedPayment :: Config -> DBAccountId -> ExceptT Failure (DB IO) (TxSignData 'Btc)
 unsignedPayment cfg accId = do
   fundAccount cfg accId
   payment cfg accId [] (otherAddr 0) 8000
 
 -- | The payment, signed and stored as a pending transaction of the account
-signedPending :: Config -> DBAccountId -> ExceptT String (DB IO) (TxHash, TxSignData 'Btc)
+signedPending :: Config -> DBAccountId -> ExceptT Failure (DB IO) (TxHash, TxSignData 'Btc)
 signedPending cfg accId = do
   unsigned <- unsignedPayment cfg accId
-  (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+  (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
   pendingHash <- importTo accId signed
   return (pendingHash, signed)
 
@@ -305,7 +306,7 @@ signedPending cfg accId = do
 -- from the coin of 20000, with 11774 of change at internalAddr 0, then 7000
 -- to otherAddr 1 from the coin of 10000, with 2774 of change at
 -- internalAddr 1. Their hashes, in that order.
-twoPending :: Config -> DBAccountId -> ExceptT String (DB IO) (TxHash, TxHash)
+twoPending :: Config -> DBAccountId -> ExceptT Failure (DB IO) (TxHash, TxHash)
 twoPending cfg accId = do
   fundAccountTwice cfg accId
   first <- payment cfg accId [OutPoint (txHash funding) 0] (otherAddr 0) 8000
@@ -317,7 +318,7 @@ twoPending cfg accId = do
 -- | The other account of these tests, in another portfolio: the bip44
 -- account of portfolio 0 of the second test wallet on Bitcoin, with its
 -- first external address
-otherAccount :: Config -> ExceptT String (DB IO) DBAccountId
+otherAccount :: Config -> ExceptT Failure (DB IO) DBAccountId
 otherAccount cfg = do
   (otherId, _) <- testNewAcc2
   _ <- genExtAddress cfg otherId ""
@@ -366,7 +367,7 @@ transactionLocked c = jsonCoinLock c == Just LockedByTransaction
 
 -- | The coins of the account, by address, and whether a pending transaction
 -- holds each
-lockedCoins :: DBAccountId -> ExceptT String (DB IO) [(Address 'Btc, Bool)]
+lockedCoins :: DBAccountId -> ExceptT Failure (DB IO) [(Address 'Btc, Bool)]
 lockedCoins accId = map (\c -> (jsonCoinAddress c, transactionLocked c)) <$> coinsOfAccount accId
 
 -- | The payment of 'unsignedPayment' as Bitcoin Core signed and
@@ -467,7 +468,7 @@ importingSpec =
         pendingHash <- importTo accId unsigned
         ((pendingFlags <$>) <$> pendingOf accId Nothing Nothing)
           `dbShouldBeE` [Just ((pendingHash, False, False, False))]
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         importTo accId signed `dbShouldBeE` pendingHash
         ((pendingFlags <$>) <$> pendingOf accId Nothing Nothing)
           `dbShouldBeE` [Just ((pendingHash, True, False, False))]
@@ -488,7 +489,7 @@ importingSpec =
         (accId, _) <- testNewAcc
         pool <- poolOf accId
         unsigned <- unsignedPayment cfg accId
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         (snd <$> importedTx pool unsigned) `dbShouldBeE` NewlyPending
         (snd <$> importedTx pool signed) `dbShouldBeE` NewVersion
         (snd <$> importedTx pool signed) `dbShouldBeE` HeldAlready
@@ -516,7 +517,7 @@ importingSpec =
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
         pendingHash <- importTo accId unsigned
-        (byWallet, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (byWallet, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         byCore <- liftIO $ corePayment
         -- Both versions are valid, with different signatures, so different ids
         liftIO $ do
@@ -556,7 +557,7 @@ importingSpec =
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
         pendingHash <- importTo accId unsigned {txSignDataLabel = "Rent of October"}
-        (signed, _) <- liftEither $ signWalletTx btc unsigned {txSignDataLabel = "Rent"} [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned {txSignDataLabel = "Rent"} [(Bip44, testAccountKey)]
         _ <- importTo accId signed
         ((.pendingTxData.txSignDataLabel) . valueOn btc <$> requirePendingTx pendingHash) `dbShouldBeE` "Rent of October"
 
@@ -565,7 +566,7 @@ importingSpec =
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
         pendingHash <- importTo accId unsigned
-        (signed, _) <- liftEither $ signWalletTx btc unsigned {txSignDataLabel = "Rent"} [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned {txSignDataLabel = "Rent"} [(Bip44, testAccountKey)]
         _ <- importTo accId signed
         ((.pendingTxData.txSignDataLabel) . valueOn btc <$> requirePendingTx pendingHash) `dbShouldBeE` "Rent"
 
@@ -582,7 +583,7 @@ importingSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         let broken = signed {txSignDataTx = withBrokenSignature (txSignDataTx signed)}
         lift $
           dbShouldFailWith "Invalid signature for input 0 (1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj)" $
@@ -594,7 +595,7 @@ importingSpec =
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
         pendingHash <- importTo accId unsigned
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         let broken = signed {txSignDataTx = withBrokenSignature (txSignDataTx signed)}
         lift $
           dbShouldFailWith "Invalid signature for input 0 (1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj)" $
@@ -951,7 +952,7 @@ listingSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         let key = nosigHash unsigned.txSignDataTx
         lift . P.insert_ =<< heldRow accId signed
         cursorAmong [accId] (txHash signed.txSignDataTx) `dbShouldBeE` (fixtureTime, key)
@@ -988,7 +989,7 @@ listingSpec =
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
         lift . P.insert_ =<< heldRow accId unsigned
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         _ <- importTo accId signed
         (map createdOf <$> pendingOf accId Nothing Nothing) `dbShouldBeE` [Just fixtureTime]
 
@@ -1009,7 +1010,7 @@ listingSpec =
         liftIO $ do
           listed `shouldSatisfy` isLeft
           deleted `shouldSatisfy` isLeft
-          deleted `shouldNotBe` Left noPendingTx
+          deleted `shouldNotBe` Left (failureSaying noPendingTx)
 
 -- pendingtxs shows an unsigned transaction by its nosigHash, and a signed
 -- one by its txid. The commands take either.
@@ -1299,7 +1300,7 @@ sendingFileSpec =
         unsigned <- unsignedPayment cfg accId
         pendingHash <- importTo accId unsigned
         -- The file the offline signer returns
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         (sent, _) <- sendSigned cfg (btcStores (toStore (storeKnowing signed))) withoutAsking Nothing Nothing signed
         liftIO $ case sent of
           SentPending (On _ (Placed _ info)) -> pendingFlags info `shouldBe` Just ((pendingHash, True, True, False))
@@ -1314,7 +1315,7 @@ sendingFileSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         pendingHash <- importTo accId signed {txSignDataLabel = "Rent of October"}
         (sent, _) <- sendSigned cfg (btcStores (toStore (storeKnowing signed))) withoutAsking Nothing Nothing signed {txSignDataLabel = "Rent"}
         liftIO $ case sent of
@@ -1327,7 +1328,7 @@ sendingFileSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         (sent, _) <- sendSigned cfg (btcStores (toStore (storeKnowing signed))) withoutAsking Nothing Nothing signed
         liftIO $ case sent of
           SentOutside net txid -> (net.name, txid) `shouldBe` ("btc", txHash (txSignDataTx signed))
@@ -1338,7 +1339,7 @@ sendingFileSpec =
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
         _ <- importTo accId unsigned
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         lift $
           dbShouldFailWith "The transaction is pending on another network" $
             sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking Nothing (Just (AnyNetwork bch)) signed
@@ -1349,7 +1350,7 @@ sendingFileSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         published <- liftIO $ newIORef []
         (sent, listing) <- sendSigned cfg (btcStores (notingPublished published (toStore (storeKnowing signed)))) withoutAsking Nothing (Just (AnyNetwork btc)) signed
         liftIO $ listing `shouldBe` Listed
@@ -1363,7 +1364,7 @@ sendingFileSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         (ending, leftPending) <- endingAtListing accId
         _ <- sendSigned cfg (btcStores (ending (toStore emptyStore))) withoutAsking Nothing (Just (AnyNetwork btc)) signed
         liftIO $ leftPending `shouldReturn` [Just (nosigHash (txSignDataTx signed), True, True, False)]
@@ -1373,7 +1374,7 @@ sendingFileSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         other <- importTo accId =<< payment cfg accId [] (otherAddr 1) 7000
         (ending, leftPending) <- endingAtListing accId
         _ <- sendSigned cfg (btcStores (ending (toStore emptyStore))) withoutAsking Nothing (Just (AnyNetwork btc)) signed
@@ -1383,7 +1384,7 @@ sendingFileSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         (sent, listing) <- sendSigned cfg (btcStores (maybePublishing "The store at https://api.haskoin.com/ could not be reached: it did not answer in time" (toStore emptyStore))) withoutAsking Nothing (Just (AnyNetwork btc)) signed
         liftIO $ listing `shouldBe` NotListed "The store at https://api.haskoin.com/ could not be reached: it did not answer in time. The transaction may have been handed to the network all the same"
         liftIO $ case sent of
@@ -1393,7 +1394,7 @@ sendingFileSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         lift $
           dbShouldFailWith "The store at https://api.haskoin.com/ could not be reached: the connection failed" $
             sendSigned cfg (btcStores (failingToPublish "The store at https://api.haskoin.com/ could not be reached: the connection failed" (toStore emptyStore))) withoutAsking Nothing (Just (AnyNetwork btc)) signed
@@ -1405,7 +1406,7 @@ sendingFileSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         (sent, listing) <- sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking Nothing (Just (AnyNetwork btc)) signed
         liftIO $ listing `shouldBe` NotListed "The transaction was handed to the network but the store has not seen it after 10 seconds"
         liftIO $ case sent of
@@ -1423,7 +1424,7 @@ sendingFileSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         other <- importTo accId =<< payment cfg accId [] (otherAddr 1) 7000
         (sent, listing) <- sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking Nothing (Just (AnyNetwork btc)) signed
         liftIO $ listing `shouldBe` NotListed "The transaction was handed to the network but the store has not seen it after 10 seconds"
@@ -1441,7 +1442,7 @@ sendingFileSpec =
         unsigned <- payment cfg accId [OutPoint (txHash funding) 0] (otherAddr 0) 8000
         other <- payment cfg accId [OutPoint (txHash secondFunding) 0] (otherAddr 1) 9808
         otherHash <- importTo accId other
-        (signed, _) <- liftEither $ signWalletTx btc unsigned {txSignDataReplaces = [txHash (txSignDataTx other)]} [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned {txSignDataReplaces = [txHash (txSignDataTx other)]} [(Bip44, testAccountKey)]
         let pendingHash = nosigHash (txSignDataTx signed)
         (sent, _) <- sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking Nothing (Just (AnyNetwork btc)) signed
         liftIO $ case sent of
@@ -1459,7 +1460,7 @@ sendingFileSpec =
         (accId, _) <- testNewAcc
         (paidHash, paid) <- signedPending cfg accId
         lift (setPendingTxOnline paidHash) `dbShouldBeE` 1
-        (signed, _) <- liftEither $ signWalletTx btc replacementOfFunding {txSignDataReplaces = [txHash (txSignDataTx paid)]} [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc replacementOfFunding {txSignDataReplaces = [txHash (txSignDataTx paid)]} [(Bip44, testAccountKey)]
         _ <- sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking Nothing (Just (AnyNetwork btc)) signed
         ((pendingFlags <$>) <$> pendingOf accId Nothing Nothing)
           `dbShouldBeE` [Just (nosigHash (txSignDataTx signed), True, True, False)]
@@ -1469,7 +1470,7 @@ sendingFileSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         seen <- liftIO $ newIORef []
         _ <- sendSigned cfg (btcStores (toStore (storeKnowing signed))) (noting seen) Nothing (Just (AnyNetwork btc)) signed
         liftIO $ readIORef seen `shouldReturn` [("btc", Just (nosigHash (txSignDataTx signed), True, False, False))]
@@ -1477,7 +1478,7 @@ sendingFileSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         published <- liftIO $ newIORef []
         lift $
           dbShouldFailWith "The transaction was not sent" $
@@ -1487,7 +1488,7 @@ sendingFileSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
-        (signed, _) <- liftEither $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
+        (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         let broken = signed {txSignDataTx = withBrokenSignature (txSignDataTx signed)}
         lift $
           dbShouldFailWith "Invalid signature for input 0 (1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj)" $
@@ -1802,7 +1803,7 @@ fingerprintSpec =
         -- The payment of these tests, signed, its file naming the seed
         signedNaming fingerprint accId = do
           unsigned <- unsignedPayment cfg accId
-          fst <$> liftEither (signWalletTx btc unsigned {txSignDataFingerprint = Just fingerprint} [(Bip44, testAccountKey)])
+          fst <$> orFail (signWalletTx btc unsigned {txSignDataFingerprint = Just fingerprint} [(Bip44, testAccountKey)])
     it "does not change the fingerprint of the wallet, which its seed gave" $
       inDatabaseE $ do
         (accId, _) <- testNewAcc
@@ -1816,8 +1817,8 @@ fingerprintSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         fundAccountTwice cfg accId
-        let signedBy :: Fingerprint -> TxSignData 'Btc -> ExceptT String (DB IO) (TxSignData 'Btc)
-            signedBy fingerprint unsigned = fst <$> liftEither (signWalletTx btc unsigned {txSignDataFingerprint = Just fingerprint} [(Bip44, testAccountKey)])
+        let signedBy :: Fingerprint -> TxSignData 'Btc -> ExceptT Failure (DB IO) (TxSignData 'Btc)
+            signedBy fingerprint unsigned = fst <$> orFail (signWalletTx btc unsigned {txSignDataFingerprint = Just fingerprint} [(Bip44, testAccountKey)])
         first <- importTo accId =<< signedBy testFingerprint2 =<< payment cfg accId [OutPoint (txHash funding) 0] (otherAddr 0) 8000
         second <- importTo accId =<< signedBy testFingerprint =<< payment cfg accId [] (otherAddr 1) 7000
         ((pendingFlags <$>) <$> pendingOf accId Nothing Nothing)
@@ -1863,7 +1864,7 @@ incomingToPortfolio1 = TxSignData (spendingTx [(txHash parent, 0)] [(account1Add
 -- with the paths of portfolio 0 that a file of portfolio 0 names. Gives
 -- the pool of portfolio 0 on Bitcoin, which pays, portfolio 1, and the
 -- transfer.
-transferToPortfolio1 :: Config -> ExceptT String (DB IO) (Pool 'Btc, Portfolio, TxSignData 'Btc)
+transferToPortfolio1 :: Config -> ExceptT Failure (DB IO) (Pool 'Btc, Portfolio, TxSignData 'Btc)
 transferToPortfolio1 cfg = do
   (accId, _) <- testNewAcc
   second <- nextPortfolioOf testMnemonic

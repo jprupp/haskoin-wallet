@@ -48,6 +48,7 @@ import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag (TagWidths (..))
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Failure (failureText)
 import Haskoin.Wallet.Keys (PoolPath (..), poolPathText)
 import Haskoin.Wallet.Network (On (..))
 import Numeric.Natural (Natural)
@@ -293,7 +294,7 @@ chunkOfSections at answer = \case
     | chunkStartsSection at -> vcat ([mempty | not (chunkFirst at)] <> [listingDoc sections])
     | otherwise -> vcat [vcat ([mempty | rowsApart rows] <> [rowsBody rows]) | rows <- sections]
   Nothing -> case answer of
-    ResponseError err -> errorDoc err
+    ResponseError err -> errorDoc (Text.pack (failureText err))
     _ -> errorDoc "The answer is not a listing"
 
 -- | The first lines of the first chunk of a table that the pager can

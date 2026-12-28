@@ -20,6 +20,7 @@ import Haskoin.Wallet.Contacts
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Contact
 import Haskoin.Wallet.Database.Tag
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.Tags
 import Haskoin.Wallet.TestUtils
@@ -50,7 +51,7 @@ cashAddr = "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a"
 
 -- | Add a contact on a network by its address as typed, with its label.
 -- The address must read on the network.
-added :: (HwNetwork n) => Network n -> Text -> Text -> ExceptT String (DB IO) ()
+added :: (HwNetwork n) => Network n -> Text -> Text -> ExceptT Failure (DB IO) ()
 added net typed label = case textToAddr typed of
   Just addr -> addContact net addr label
   Nothing -> error ("The address " <> show typed <> " does not read")

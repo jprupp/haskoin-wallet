@@ -15,7 +15,7 @@ module Haskoin.Wallet.Commands.Address
 where
 
 import Control.Monad (forM)
-import Control.Monad.Except (ExceptT (..), liftEither, runExceptT, throwError)
+import Control.Monad.Except (ExceptT (..), runExceptT, throwError)
 import Control.Monad.Trans.Class (lift)
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.String.Conversions (cs)
@@ -35,6 +35,7 @@ import Haskoin.Wallet.Database.BestBlock (poolEverSynced)
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
+import Haskoin.Wallet.Failure (Failure, failWith, orFail)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), withAnyNetwork)
 
 -- | Give out the next receiving address of the account --network and
@@ -63,7 +64,7 @@ cmdReceive cfg opts =
 -- one of the tags, and those without a tag when asked for
 -- ('keptAddressesAfter'). Each address comes with its tags, all of them,
 -- kept or not.
-addressesListing :: Config -> Portfolio -> Target -> Bool -> TagFilter -> Paging Text -> ExceptT String (DB IO) Sections
+addressesListing :: Config -> Portfolio -> Target -> Bool -> TagFilter -> Paging Text -> ExceptT Failure (DB IO) Sections
 addressesListing cfg portfolio target internal kept paging = do
   _ <- requireTags kept.keptTags
   accounts <- listedAccounts cfg portfolio target.network target.kind
@@ -90,14 +91,14 @@ addressesListing cfg portfolio target internal kept paging = do
   (from, startM) <- case paging.pagingAfter of
     Nothing -> return (listed, Nothing)
     Just text -> do
-      liftEither (afterAnAddress text)
+      orFail (afterAnAddress text)
       tried <- forM accounts $ \(accId, acc) -> lift (withAnyNetwork (accountNetwork acc) (\net -> runExceptT (listedAddress net accId addrType text)))
-      found <- liftEither $ sectionOfAddress text (zip (accountNetwork . snd <$> accounts) (either (const Nothing) Just <$> tried))
+      found <- orFail $ sectionOfAddress text (zip (accountNetwork . snd <$> accounts) (either (const Nothing) Just <$> tried))
       case (found, tried) of
         (Just (i, row), _) -> return (drop i listed, Just (dBAddressIndex row))
         -- The one account of the listing says why the address is not its own
         (Nothing, [Left refusal]) -> throwError refusal
-        (Nothing, _) -> throwError ("The address " <> cs text <> " is not among the addresses listed")
+        (Nothing, _) -> failWith ("The address " <> cs text <> " is not among the addresses listed")
   return $ Sections paging.pagingMax (zipWith section (startM : repeat Nothing) from)
 
 -- | The addresses of a portfolio that hold coins, receiving and change
@@ -118,7 +119,7 @@ addressesListing cfg portfolio target internal kept paging = do
 --
 -- The section of a network where the portfolio never synced says so
 -- (the type t'SectionSync').
-balancesListing :: Config -> Portfolio -> Target -> TagFilter -> Paging Text -> ExceptT String (DB IO) Sections
+balancesListing :: Config -> Portfolio -> Target -> TagFilter -> Paging Text -> ExceptT Failure (DB IO) Sections
 balancesListing cfg portfolio target kept paging = do
   _ <- requireTags kept.keptTags
   accounts <- listedAccounts cfg portfolio target.network target.kind
@@ -143,13 +144,13 @@ balancesListing cfg portfolio target kept paging = do
   (from, startM) <- case paging.pagingAfter of
     Nothing -> return (sections, Nothing)
     Just text -> do
-      liftEither (afterAnAddress text)
+      orFail (afterAnAddress text)
       held <- forM networks $ \(named@(AnyNetwork net), onNet) ->
         (named,) . listToMaybe <$> if readsOn net text then coinBalancesAt net (fst <$> onNet) [text] else return []
-      found <- liftEither $ sectionOfAddress text held
+      found <- orFail $ sectionOfAddress text held
       case found of
         Just (i, row) -> return (drop i sections, Just row)
-        Nothing -> throwError $ "The address " <> cs text <> " holds no coins among those listed"
+        Nothing -> failWith $ "The address " <> cs text <> " holds no coins among those listed"
   return $ Sections paging.pagingMax (zipWith ($) from (startM : repeat Nothing))
   where
     readsOn :: forall n. (HwNetwork n) => Network n -> Text -> Bool

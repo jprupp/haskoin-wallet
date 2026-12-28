@@ -64,7 +64,7 @@ module Haskoin.Wallet.Cli.Listing
 where
 
 import Control.Monad (join)
-import Control.Monad.Except (ExceptT, runExceptT, throwError)
+import Control.Monad.Except (ExceptT, runExceptT)
 import Data.Containers.ListUtils (nubOrd)
 import Data.List (intercalate, intersperse)
 import qualified Data.List.NonEmpty as NonEmpty
@@ -76,6 +76,7 @@ import Haskoin.Wallet.Cli.Response (Response (..), joinListings)
 import Haskoin.Wallet.Config (Config (..))
 import Haskoin.Wallet.Database (DB, ListingOrder (..), runDBRead)
 import Haskoin.Wallet.Database.Failure (catchDatabaseFailure)
+import Haskoin.Wallet.Failure (Failure, failWith, failureSaying)
 import Haskoin.Wallet.Tags (ShownTag (..), tagText)
 import Numeric.Natural (Natural)
 
@@ -196,7 +197,7 @@ data Listing
     listingStart :: Maybe cursor,
     -- | The rows after the cursor, or the first ones, up to the count, or
     -- all of them, in one query
-    listingRows :: Maybe cursor -> Maybe Natural -> ExceptT String (DB IO) [row],
+    listingRows :: Maybe cursor -> Maybe Natural -> ExceptT Failure (DB IO) [row],
     -- | The cursor of a row, after which the next chunk starts, or why
     -- the row has none
     listingCursor :: row -> Either String cursor,
@@ -249,19 +250,19 @@ chunkRows = 100
 
 -- | Read the listing whole, in one transaction, as the answer --json
 -- writes: every row --max allows, after the row --after names
-readListing :: Config -> ExceptT String (DB IO) Sections -> IO Response
-readListing cfg build = either (ResponseError . cs) id <$> readOnce cfg (wholeListing build)
+readListing :: Config -> ExceptT Failure (DB IO) Sections -> IO Response
+readListing cfg build = either ResponseError id <$> readOnce cfg (wholeListing build)
 
 -- | Every row --max allows, after the row --after names, as the answer of
 -- the command, read in the transaction the caller runs: exportsheet reads
 -- its listings in one, so that they agree with each other. The answers of
 -- the sections are joined into one, in their order.
-wholeListing :: ExceptT String (DB IO) Sections -> ExceptT String (DB IO) Response
+wholeListing :: ExceptT Failure (DB IO) Sections -> ExceptT Failure (DB IO) Response
 wholeListing build = do
   Sections most listings <- build
   answers <- sectionAnswers most listings
   case answers of
-    [] -> throwError "The listing has no section"
+    [] -> failWith "The listing has no section"
     first : others -> return (foldl joinListings first others)
   where
     sectionAnswers _ [] = return []
@@ -294,7 +295,7 @@ data SectionEnd = ListingEnds | SectionRanOut !Bool !(Maybe Natural)
 -- one answer without rows, as the first chunk: an empty listing says so.
 -- A section read whole is passed on as one chunk, however many rows it
 -- has.
-streamListing :: Config -> ExceptT String (DB IO) Sections -> (ChunkAt -> Response -> IO Bool) -> IO (Either String ())
+streamListing :: Config -> ExceptT Failure (DB IO) Sections -> (ChunkAt -> Response -> IO Bool) -> IO (Either Failure ())
 streamListing cfg build onChunk = do
   built <- readOnce cfg build
   case built of
@@ -310,7 +311,7 @@ streamListing cfg build onChunk = do
   where
     -- Read the sections left. Answers whether the listing has still
     -- shown nothing.
-    through :: Bool -> Bool -> Maybe Natural -> [Listing] -> IO (Either String Bool)
+    through :: Bool -> Bool -> Maybe Natural -> [Listing] -> IO (Either Failure Bool)
     through _ nothingYet _ [] = return (Right nothingYet)
     through several nothingYet left (listing : others) = do
       ended <- section several nothingYet left listing
@@ -318,7 +319,7 @@ streamListing cfg build onChunk = do
         Left err -> return (Left err)
         Right ListingEnds -> return (Right False)
         Right (SectionRanOut nothingYet' left') -> through several nothingYet' left' others
-    section :: Bool -> Bool -> Maybe Natural -> Listing -> IO (Either String SectionEnd)
+    section :: Bool -> Bool -> Maybe Natural -> Listing -> IO (Either Failure SectionEnd)
     section several nothingYet left (Listing start rows _ answer True shownEmpty) = do
       whole <- readOnce cfg (rows start left)
       case whole of
@@ -346,12 +347,12 @@ streamListing cfg build onChunk = do
                     if taken < count
                       then return (Right (SectionRanOut False remaining'))
                       else case cursorOf (NonEmpty.last (found NonEmpty.:| more)) of
-                        Left err -> return (Left err)
+                        Left err -> return (Left (failureSaying err))
                         Right next -> chunk False False (Just next) remaining'
        in chunk True nothingYet start left
     -- A section ran out of rows before its first one. One that shows
     -- without a row passes its answer on, as its one chunk.
-    withoutRows :: Bool -> Bool -> Bool -> Maybe Natural -> Response -> IO (Either String SectionEnd)
+    withoutRows :: Bool -> Bool -> Bool -> Maybe Natural -> Response -> IO (Either Failure SectionEnd)
     withoutRows False _ nothingYet left _ = return (Right (SectionRanOut nothingYet left))
     withoutRows True several nothingYet left empty = do
       continue <- onChunk (ChunkAt nothingYet True several) empty
@@ -363,5 +364,5 @@ streamListing cfg build onChunk = do
 -- that holds the database, and reads what was last committed. Every
 -- command that only reads the database reads through it
 -- ('Haskoin.Wallet.Cli.Command.onlyReads').
-readOnce :: Config -> ExceptT String (DB IO) a -> IO (Either String a)
+readOnce :: Config -> ExceptT Failure (DB IO) a -> IO (Either Failure a)
 readOnce cfg action = join <$> catchDatabaseFailure cfg (runDBRead cfg (runExceptT action))

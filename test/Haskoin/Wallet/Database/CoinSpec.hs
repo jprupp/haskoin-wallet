@@ -51,6 +51,7 @@ import Haskoin.Wallet.Database.RawTx (insertRawTx)
 import Haskoin.Wallet.Database.Tag (noTagFilter)
 import Haskoin.Wallet.Database.TxInfo (repsertSummary, storeSummary, storeTime)
 import Haskoin.Wallet.Database.TxLabel (setTxLabel)
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), legacyPath)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
 import Haskoin.Wallet.TestUtils
@@ -88,17 +89,17 @@ spec = do
 {- Fixtures -}
 
 -- | The account of these tests
-account :: ExceptT String (DB IO) DBAccountId
+account :: ExceptT Failure (DB IO) DBAccountId
 account = fst <$> testNewAcc
 
 -- | The pool an account is a part of: what its portfolio holds on its
 -- network
-poolOf :: DBAccountId -> ExceptT String (DB IO) (Pool 'Btc)
+poolOf :: DBAccountId -> ExceptT Failure (DB IO) (Pool 'Btc)
 poolOf accId = valueOn btc . accountPool <$> getAccountById accId
 
 -- | A question about the pool of an account of any network, for the
 -- helpers that both Bitcoin and Bitcoin Cash share
-withPoolOf :: DBAccountId -> (forall n. (HwNetwork n) => Pool n -> ExceptT String (DB IO) a) -> ExceptT String (DB IO) a
+withPoolOf :: DBAccountId -> (forall n. (HwNetwork n) => Pool n -> ExceptT Failure (DB IO) a) -> ExceptT Failure (DB IO) a
 withPoolOf accId question = do
   On _ pool <- accountPool <$> getAccountById accId
   question pool
@@ -106,7 +107,7 @@ withPoolOf accId question = do
 -- | The bip44 account on Bitcoin of another portfolio of the wallet:
 -- portfolio 1 of the test seed, whose first receiving address is
 -- 'account1Addr'
-otherAccount :: ExceptT String (DB IO) DBAccountId
+otherAccount :: ExceptT Failure (DB IO) DBAccountId
 otherAccount = do
   _ <- testPortfolio
   second <- nextPortfolioOf testMnemonic
@@ -167,12 +168,12 @@ thirdCoin = OutPoint (fakeTxHash 3) 0
 
 -- | The account with the confirmed payment at 800000, the second payment at
 -- 800001 and the third one in the mempool
-threeCoins :: DBAccountId -> ExceptT String (DB IO) ()
+threeCoins :: DBAccountId -> ExceptT Failure (DB IO) ()
 threeCoins accId = void $ refresh accId [confirmedPayment, secondPayment, thirdPayment]
 
 -- | Refresh the coins of the addresses of these tests with what the store
 -- lists, as the sync does when their balances changed
-refresh :: DBAccountId -> [Store.Unspent 'Btc] -> ExceptT String (DB IO) Refreshed
+refresh :: DBAccountId -> [Store.Unspent 'Btc] -> ExceptT Failure (DB IO) Refreshed
 refresh accId = refreshCoins btc accId (const seenTime) (Map.keys accountPaths)
 
 -- | What a refresh changed: how many coins, and the outpoints of those it
@@ -184,82 +185,82 @@ rowOutpoint :: DBCoin -> OutPoint
 rowOutpoint = forceRight . coinOutpoint
 
 -- | The coin rows stored at an address
-storedAt :: Text -> ExceptT String (DB IO) [DBCoin]
+storedAt :: Text -> ExceptT Failure (DB IO) [DBCoin]
 storedAt addr = lift $ map P.entityVal <$> P.selectList [DBCoinAddress P.==. addr] []
 
 -- | The coins of an account as coins lists them when narrowed to its
 -- type: those after the coin given, or the first ones, up to the count
-accountCoins :: DBAccountId -> CoinFilter -> Maybe (Store.BlockRef, OutPoint) -> Maybe Natural -> ExceptT String (DB IO) [JsonCoin 'Btc]
+accountCoins :: DBAccountId -> CoinFilter -> Maybe (Store.BlockRef, OutPoint) -> Maybe Natural -> ExceptT Failure (DB IO) [JsonCoin 'Btc]
 accountCoins accId shown afterM countM = do
   pool <- poolOf accId
   coinsAfter pool [accId] shown afterM countM
 
 -- | The coins of the account as coins lists them: outpoint, confirmations
 -- and lock
-listed :: DBAccountId -> Maybe (Store.BlockRef, OutPoint) -> Maybe Natural -> ExceptT String (DB IO) [(OutPoint, Natural, Maybe CoinLock)]
+listed :: DBAccountId -> Maybe (Store.BlockRef, OutPoint) -> Maybe Natural -> ExceptT Failure (DB IO) [(OutPoint, Natural, Maybe CoinLock)]
 listed accId afterM countM = withPoolOf accId $ \pool ->
   map (\c -> (jsonCoinOutpoint c, jsonCoinConfirmations c, jsonCoinLock c)) <$> coinsAfter pool [accId] AllCoins afterM countM
 
 -- | The outpoints of the coins of the account as `coins --reverse` lists
 -- them: those after the coin given, or the first ones, up to the count
-listedReversed :: DBAccountId -> Maybe (Store.BlockRef, OutPoint) -> Maybe Natural -> ExceptT String (DB IO) [OutPoint]
+listedReversed :: DBAccountId -> Maybe (Store.BlockRef, OutPoint) -> Maybe Natural -> ExceptT Failure (DB IO) [OutPoint]
 listedReversed accId afterM countM = withPoolOf accId $ \pool ->
   map (jsonCoinOutpoint . fst) <$> listedCoinsAfter ReverseOrder pool [accId] AllCoins noTagFilter afterM countM
 
 -- | The coins of the account as coins lists them, and whether each can be
 -- spent now
-spendableFlags :: DBAccountId -> ExceptT String (DB IO) [(OutPoint, Bool)]
+spendableFlags :: DBAccountId -> ExceptT Failure (DB IO) [(OutPoint, Bool)]
 spendableFlags accId = withPoolOf accId $ \pool ->
   map (\c -> (jsonCoinOutpoint c, jsonCoinSpendable c)) <$> coinsAfter pool [accId] AllCoins Nothing Nothing
 
 -- | The coins of the account as coins lists them: the confirmations of
 -- each, and whether it is a coinbase coin that has not matured
-confirmedAndImmature :: DBAccountId -> ExceptT String (DB IO) [(Natural, Bool)]
+confirmedAndImmature :: DBAccountId -> ExceptT Failure (DB IO) [(Natural, Bool)]
 confirmedAndImmature accId = map (\c -> (jsonCoinConfirmations c, jsonCoinImmature c)) <$> accountCoins accId AllCoins Nothing Nothing
 
 -- | The coins of the pool of an account that are offered to the builder
 -- at a number of confirmations, as the store last reported them
-offered :: DBAccountId -> Natural -> ExceptT String (DB IO) [Store.Unspent 'Btc]
+offered :: DBAccountId -> Natural -> ExceptT Failure (DB IO) [Store.Unspent 'Btc]
 offered accId minConf = do
   pool <- poolOf accId
   spendableCoins pool minConf
 
 -- | The outpoints of the coins of the pool of an account offered to the
 -- builder at a number of confirmations
-spendable :: DBAccountId -> Natural -> ExceptT String (DB IO) [OutPoint]
+spendable :: DBAccountId -> Natural -> ExceptT Failure (DB IO) [OutPoint]
 spendable accId minConf = withPoolOf accId $ \pool -> sort . map (.outpoint) <$> spendableCoins pool minConf
 
 -- | The outpoints of the coins of the pool of an account the builder may
 -- not spend at a number of confirmations, each with why
-unspendable :: DBAccountId -> Natural -> ExceptT String (DB IO) [(OutPoint, LeftReason)]
+unspendable :: DBAccountId -> Natural -> ExceptT Failure (DB IO) [(OutPoint, LeftReason)]
 unspendable accId minConf = withPoolOf accId $ \pool ->
   sortOn fst . map (\(coin, lock) -> (coin.outpoint, lock)) <$> unspendableCoins pool minConf
 
 -- | What the pool of an account can spend now
-spendableOf :: DBAccountId -> ExceptT String (DB IO) Word64
+spendableOf :: DBAccountId -> ExceptT Failure (DB IO) Word64
 spendableOf accId = coinsSpendable <$> withPoolOf accId coinTotals
 
 -- | Lock the coin the user names, as lockcoin does without --network
-lockNamed :: OutPoint -> ExceptT String (DB IO) (Place, JsonCoin 'Btc)
+lockNamed :: OutPoint -> ExceptT Failure (DB IO) (Place, JsonCoin 'Btc)
 lockNamed outpoint = fmap placedOnBtc . lockCoin =<< walletCoin newConfig Nothing outpoint
 
 -- | Unlock the coin the user names, as unlockcoin does without --network
-unlockNamed :: OutPoint -> ExceptT String (DB IO) (Place, JsonCoin 'Btc)
+unlockNamed :: OutPoint -> ExceptT Failure (DB IO) (Place, JsonCoin 'Btc)
 unlockNamed outpoint = fmap placedOnBtc . unlockCoin =<< walletCoin newConfig Nothing outpoint
 
 -- | Label a transaction of the pool of an account
-labelTx :: DBAccountId -> TxHash -> Text -> ExceptT String (DB IO) ()
+labelTx :: DBAccountId -> TxHash -> Text -> ExceptT Failure (DB IO) ()
 labelTx accId tid label = do
   pool <- poolOf accId
   lift $ setTxLabel pool tid label
 
 -- | The best block of Bitcoin at a height
-bestAt :: BlockHeight -> ExceptT String (DB IO) ()
+bestAt :: BlockHeight -> ExceptT Failure (DB IO) ()
 bestAt height = lift $ updateBest btc (fakeBlockHash 1) height 1700000000
 
 -- | A pending transaction of the pool of an account spending the first
 -- payment
-spendingFirst :: DBAccountId -> ExceptT String (DB IO) ()
+spendingFirst :: DBAccountId -> ExceptT Failure (DB IO) ()
 spendingFirst accId = withPoolOf accId $ \pool ->
   lift $ P.insert_ $ pendingRow pool (spendingTx [(fakeTxHash 1, 0)] [(keyHashOn (otherAddr 0), 49000)])
 
@@ -267,7 +268,7 @@ spendingFirst accId = withPoolOf accId $ \pool ->
 -- outpoint of the first payment: from before the fork, the same
 -- transaction would have the same id on both chains, but its coin on one
 -- is not its coin on the other
-spendingFirstOnCash :: ExceptT String (DB IO) ()
+spendingFirstOnCash :: ExceptT Failure (DB IO) ()
 spendingFirstOnCash = do
   (cashId, _) <- testNewAccBch
   spendingFirst cashId
@@ -297,13 +298,13 @@ oddlyWrittenPayment =
 
 -- | Store the summary of a transaction of the store for the pool of the
 -- account of these tests, as the sync does
-summarise :: DBAccountId -> Store.Transaction 'Btc -> ExceptT String (DB IO) ()
+summarise :: DBAccountId -> Store.Transaction 'Btc -> ExceptT Failure (DB IO) ()
 summarise = summariseFor accountPaths
 
 -- | Store the summary of a transaction of the store for the pool of an
 -- account, as the sync does, the addresses of the pool given with their
 -- paths: those of its bip44 account
-summariseFor :: Map (Address 'Btc) SoftPath -> DBAccountId -> Store.Transaction 'Btc -> ExceptT String (DB IO) ()
+summariseFor :: Map (Address 'Btc) SoftPath -> DBAccountId -> Store.Transaction 'Btc -> ExceptT Failure (DB IO) ()
 summariseFor paths accId tx = do
   pool <- poolOf accId
   void $ lift $ repsertSummary pool tx.txid tx.block (storeTime tx.timestamp) (storeSummary (Map.map legacyPath paths) tx) Nothing
@@ -1079,7 +1080,7 @@ balancesSpec =
 
 -- | The account of these tests with the addresses of 'accountPaths' stored,
 -- as the sync stores them before their coins
-accountWithAddresses :: ExceptT String (DB IO) DBAccountId
+accountWithAddresses :: ExceptT Failure (DB IO) DBAccountId
 accountWithAddresses = do
   accId <- account
   extendChainTo accId AddrExternal 2
@@ -1088,12 +1089,12 @@ accountWithAddresses = do
 
 -- | A page of the addresses of the account that hold coins, as balances
 -- lists them: each by its derivation path, with the balance of its coins
-balancesListed :: DBAccountId -> Maybe (DBAddress, CoinBalance) -> Maybe Natural -> ExceptT String (DB IO) [(Text, CoinBalance)]
+balancesListed :: DBAccountId -> Maybe (DBAddress, CoinBalance) -> Maybe Natural -> ExceptT Failure (DB IO) [(Text, CoinBalance)]
 balancesListed accId afterM countM = map (\(addr, balance) -> (pathText (addrPath addr), balance)) <$> coinBalancesAfter UsualOrder btc [accId] noTagFilter afterM countM
 
 -- | The derivation paths of a page of the addresses of the account that
 -- hold coins, as `balances --reverse` lists them
-balancePathsReversed :: DBAccountId -> Maybe (DBAddress, CoinBalance) -> Maybe Natural -> ExceptT String (DB IO) [Text]
+balancePathsReversed :: DBAccountId -> Maybe (DBAddress, CoinBalance) -> Maybe Natural -> ExceptT Failure (DB IO) [Text]
 balancePathsReversed accId afterM countM = map (pathText . addrPath . fst) <$> coinBalancesAfter ReverseOrder btc [accId] noTagFilter afterM countM
 
 -- | A confirmed coin of a value at an address, paid by a transaction
@@ -1395,7 +1396,7 @@ userLocksSpec =
 
 -- | The account on Bitcoin Cash with its first receiving address, which
 -- holds 'plainCashCoin' and 'tokenCoin'
-cashAccountWithTokens :: ExceptT String (DB IO) DBAccountId
+cashAccountWithTokens :: ExceptT Failure (DB IO) DBAccountId
 cashAccountWithTokens = do
   (cashId, _) <- testNewAccBch
   extendChainTo cashId AddrExternal 1

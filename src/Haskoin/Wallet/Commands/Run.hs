@@ -34,7 +34,6 @@ import Control.Monad (join, when)
 import Control.Monad.Except (ExceptT (..), runExceptT)
 import Control.Monad.Trans.Class (lift)
 import Data.Either (isLeft)
-import Data.String.Conversions (cs)
 import Database.Persist.Sqlite (transactionSave, transactionUndo)
 import Haskoin.Wallet.Cli.Listing (readOnce)
 import Haskoin.Wallet.Cli.Response
@@ -42,6 +41,7 @@ import Haskoin.Wallet.Cli.Wrap (warn)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Failure (catchDatabaseFailure, databaseFailureExplained)
+import Haskoin.Wallet.Failure (Failure, failureText)
 import UnliftIO.Exception (tryAny)
 
 -- | Run what hw does by itself after a command, in a transaction of its
@@ -52,7 +52,7 @@ import UnliftIO.Exception (tryAny)
 -- text when another hw held the database for too long. It ends by saying
 -- that the command is done, and with the third text, which says what to
 -- run to do it now.
-afterCommand :: String -> String -> String -> Config -> ExceptT String (DB IO) () -> IO ()
+afterCommand :: String -> String -> String -> Config -> ExceptT Failure (DB IO) () -> IO ()
 afterCommand notDone databaseTaken whatToRun =
   besideCommand notDone (WaitThenWarn databaseTaken) ("The command itself is done. " <> whatToRun)
 
@@ -80,15 +80,15 @@ data WhenHeld
 -- text, which says what this means for the command and what to run. A
 -- database that another hw holds is waited for and then told in the same
 -- way, or left at once without a warning, as the second argument says.
-besideCommand :: String -> WhenHeld -> String -> Config -> ExceptT String (DB IO) () -> IO ()
+besideCommand :: String -> WhenHeld -> String -> Config -> ExceptT Failure (DB IO) () -> IO ()
 besideCommand notDone whenHeld whatNow cfg action = do
   made <- tryAny . tryDatabase . holding $ runExceptT action
   case (made, whenHeld) of
     (Left failure, _) -> notDoneFor (displayException failure)
     (Right (Left DatabaseInUse), WaitThenWarn databaseTaken) -> notDoneFor databaseTaken
     (Right (Left DatabaseInUse), LeaveAtOnce) -> return ()
-    (Right (Left failure), _) -> notDoneFor =<< databaseFailureExplained cfg failure
-    (Right (Right outcome), _) -> either notDoneFor return outcome
+    (Right (Left failure), _) -> notDoneFor . failureText =<< databaseFailureExplained cfg failure
+    (Right (Right outcome), _) -> either (notDoneFor . failureText) return outcome
   where
     notDoneFor reason = warn (notDone <> " " <> reason <> ". " <> whatNow)
     holding = case whenHeld of
@@ -98,7 +98,7 @@ besideCommand notDone whenHeld whatNow cfg action = do
 -- | Run a command in one transaction of the database, which no other
 -- command changes meanwhile. What a command wrote before it failed is
 -- undone, back to where it last called 'keepSoFar', if it did.
-runDBResponse :: Config -> ExceptT String (DB IO) Response -> IO Response
+runDBResponse :: Config -> ExceptT Failure (DB IO) Response -> IO Response
 runDBResponse cfg = runDBResponseOn cfg (runDB cfg)
 
 -- | Run a command that only reads the database, in one transaction that
@@ -108,7 +108,7 @@ runDBResponse cfg = runDBResponseOn cfg (runDB cfg)
 -- ("Haskoin.Wallet.Cli.Listing"). The command must be one that
 -- 'Haskoin.Wallet.Cli.Command.onlyReads' names, since hw opens the
 -- database to write before any other command alone.
-readDBResponse :: Config -> ExceptT String (DB IO) Response -> IO Response
+readDBResponse :: Config -> ExceptT Failure (DB IO) Response -> IO Response
 readDBResponse cfg action = answered <$> readOnce cfg action
 
 -- | Run a command in one transaction of the database, as 'runDBResponse'
@@ -116,7 +116,7 @@ readDBResponse cfg action = answered <$> readOnce cfg action
 -- there for restoredatabase, whose connection also reads a copy of the
 -- database ('runDBWithAttached'). A failure of SQLite is an answer too,
 -- which says what to do ('catchDatabaseFailure').
-runDBResponseOn :: Config -> (DB IO (Either String Response) -> IO (Either String Response)) -> ExceptT String (DB IO) Response -> IO Response
+runDBResponseOn :: Config -> (DB IO (Either Failure Response) -> IO (Either Failure Response)) -> ExceptT Failure (DB IO) Response -> IO Response
 runDBResponseOn cfg run action = do
   result <- catchDatabaseFailure cfg . run $ do
     answer <- runExceptT action
@@ -136,13 +136,13 @@ runDBResponseOn cfg run action = do
 -- broadcast. So the command ends its transaction of the database here,
 -- and goes on in a new one, which takes the lock of the database again at
 -- once.
-keepSoFar :: ExceptT String (DB IO) ()
+keepSoFar :: ExceptT Failure (DB IO) ()
 keepSoFar = lift transactionSave
 
 -- | Run a command that needs no database
-runResponse :: ExceptT String IO Response -> IO Response
+runResponse :: ExceptT Failure IO Response -> IO Response
 runResponse action = answered <$> runExceptT action
 
--- | The answer of a command, or its error
-answered :: Either String Response -> Response
-answered = either (ResponseError . cs) id
+-- | The answer of a command, or its failure as an answer
+answered :: Either Failure Response -> Response
+answered = either ResponseError id

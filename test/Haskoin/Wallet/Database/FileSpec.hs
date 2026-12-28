@@ -26,6 +26,7 @@ import Haskoin.Wallet.Database.Backup (copyDatabase)
 import Haskoin.Wallet.Database.File (DatabaseShown (..), databaseHeaderLength, databaseShown, startsDatabase)
 import Haskoin.Wallet.Database.Migration.TestUtils (otherProgramDatabase, version4Database, version6Database, walletsAsView)
 import Haskoin.Wallet.Database.Portfolio (Portfolio (..), PortfolioShown (..), WalletShown (..), setActivePortfolio, setPortfolioDescription, setWalletDescription)
+import Haskoin.Wallet.Failure (Failure, failureSaying)
 import Haskoin.Wallet.FileIO (readFileStart)
 import Haskoin.Wallet.TestUtils
 import Numeric.Natural (Natural)
@@ -152,21 +153,21 @@ spec = do
         let file = dir </> "old.sqlite"
         inDatabaseFile file version4Database
         databaseShown file
-          `shouldReturn` Left ("The SQLite database " <> file <> " cannot be shown: it is a database of hw at format version 4, made by an earlier hw, and show reads version 5 only")
+          `shouldReturn` Left (failureSaying ("The SQLite database " <> file <> " cannot be shown: it is a database of hw at format version 4, made by an earlier hw, and show reads version 5 only"))
 
     it "is one of a newer hw, at format version 6, refused with its version" $
       inScratchDirectory $ \dir -> do
         let file = dir </> "new.sqlite"
         inDatabaseFile file version6Database
         databaseShown file
-          `shouldReturn` Left ("The SQLite database " <> file <> " cannot be shown: it is a database of hw at format version 6, made by a newer hw, and show reads version 5 only")
+          `shouldReturn` Left (failureSaying ("The SQLite database " <> file <> " cannot be shown: it is a database of hw at format version 6, made by a newer hw, and show reads version 5 only"))
 
     it "is one that gives no format version, as a database of another program" $
       inScratchDirectory $ \dir -> do
         let file = dir </> "other.sqlite"
         inDatabaseFile file otherProgramDatabase
         databaseShown file
-          `shouldReturn` Left ("The SQLite database " <> file <> " cannot be shown: it does not give a format version, so it is not a database of hw")
+          `shouldReturn` Left (failureSaying ("The SQLite database " <> file <> " cannot be shown: it does not give a format version, so it is not a database of hw"))
 
     it "is one without any table" $
       inScratchDirectory $ \dir -> do
@@ -175,14 +176,14 @@ spec = do
           rawExecute "create table notes (line text)" []
           rawExecute "drop table notes" []
         databaseShown file
-          `shouldReturn` Left ("The SQLite database " <> file <> " cannot be shown: it has no tables, so it is not a database of hw")
+          `shouldReturn` Left (failureSaying ("The SQLite database " <> file <> " cannot be shown: it has no tables, so it is not a database of hw"))
 
     it "is one whose table of wallets is a view, refused before any table is read" $
       inScratchDirectory $ \dir -> do
         let file = dir </> "view.sqlite"
         versionedDatabase file (lift walletsAsView)
         databaseShown file
-          `shouldReturn` Left ("The SQLite database " <> file <> " cannot be shown: its \"d_b_wallet\" is a view, which no database of hw holds, so it is not a database of hw")
+          `shouldReturn` Left (failureSaying ("The SQLite database " <> file <> " cannot be shown: its \"d_b_wallet\" is a view, which no database of hw holds, so it is not a database of hw"))
 
     it "is one whose table of portfolios is a virtual table of FTS5" $
       inScratchDirectory $ \dir -> do
@@ -191,7 +192,7 @@ spec = do
           rawExecute "drop table d_b_portfolio" []
           rawExecute "create virtual table d_b_portfolio using fts5(description)" []
         databaseShown file
-          `shouldReturn` Left ("The SQLite database " <> file <> " cannot be shown: its \"d_b_portfolio\" is a virtual table, which no database of hw holds, so it is not a database of hw")
+          `shouldReturn` Left (failureSaying ("The SQLite database " <> file <> " cannot be shown: its \"d_b_portfolio\" is a virtual table, which no database of hw holds, so it is not a database of hw"))
 
     it "is one whose table of wallets has a generated column" $
       inScratchDirectory $ \dir -> do
@@ -200,7 +201,7 @@ spec = do
           rawExecute "drop table d_b_wallet" []
           rawExecute "create table d_b_wallet (id integer primary key, description text generated always as (printf('%.*c', 1000, 'x')))" []
         databaseShown file
-          `shouldReturn` Left ("The SQLite database " <> file <> " cannot be shown: its column \"d_b_wallet\".\"description\" is a generated column, which no database of hw holds, so it is not a database of hw")
+          `shouldReturn` Left (failureSaying ("The SQLite database " <> file <> " cannot be shown: its column \"d_b_wallet\".\"description\" is a generated column, which no database of hw holds, so it is not a database of hw"))
 
     -- Each view reads the one before twice, so v16 reads v0 65536 times.
     -- SQLite gives up as it expands v16, after a while, and would expand
@@ -216,7 +217,7 @@ spec = do
             rawExecute ("create view v" <> cs (show i) <> " as select count(*) as x from v" <> cs (show (i - 1)) <> " a, v" <> cs (show (i - 1)) <> " b") []
           forM_ [1 .. 100 :: Int] $ \i -> rawExecute ("create view t" <> cs (show i) <> " as select 1") []
         timeout 3000000 (databaseShown file)
-          `shouldReturn` Just (Left ("The SQLite database " <> file <> " cannot be shown: its \"t1\" is a view, which no database of hw holds, so it is not a database of hw"))
+          `shouldReturn` Just (Left (failureSaying ("The SQLite database " <> file <> " cannot be shown: its \"t1\" is a view, which no database of hw holds, so it is not a database of hw")))
 
     -- The view is named by its author: a line break there must not start
     -- a line of the answer
@@ -225,7 +226,7 @@ spec = do
         let file = dir </> "named.sqlite"
         versionedDatabase file (lift (rawExecute "create view \"a\nError: b\" as select 1" []))
         databaseShown file
-          `shouldReturn` Left ("The SQLite database " <> file <> " cannot be shown: its \"a\\nError: b\" is a view, which no database of hw holds, so it is not a database of hw")
+          `shouldReturn` Left (failureSaying ("The SQLite database " <> file <> " cannot be shown: its \"a\\nError: b\" is a view, which no database of hw holds, so it is not a database of hw"))
 
     -- A copy that was cut short after its first bytes, as by a full disk
     it "is one SQLite cannot read, refused in the words of SQLite" $
@@ -233,7 +234,7 @@ spec = do
         let file = dir </> "cut.sqlite"
         BS.writeFile file "SQLite format 3\NUL"
         databaseShown file
-          `shouldReturn` Left ("The SQLite database " <> file <> " cannot be shown: SQLite could not read it (file is not a database)")
+          `shouldReturn` Left (failureSaying ("The SQLite database " <> file <> " cannot be shown: SQLite could not read it (file is not a database)"))
 
     -- A row of the schema written by hand, whose SQL SQLite cannot read.
     -- SQLite names the row in its refusal, line break and all.
@@ -244,7 +245,7 @@ spec = do
           rawExecute "PRAGMA writable_schema = ON" []
           rawExecute "insert into sqlite_schema values ('table', 'a\nError: b', 'a\nError: b', 0, 'create table garbage')" []
         databaseShown file
-          `shouldReturn` Left ("The SQLite database " <> file <> " cannot be shown: SQLite could not read it (malformed database schema (a\\nError: b) - incomplete input)")
+          `shouldReturn` Left (failureSaying ("The SQLite database " <> file <> " cannot be shown: SQLite could not read it (malformed database schema (a\\nError: b) - incomplete input)"))
 
   describe "A database file that was shown" $ do
     -- The copy is made as backup makes it
@@ -273,7 +274,7 @@ spec = do
 
 -- | A database of hw at format version 5 in the file given, with the
 -- tables of hw, prepared by the action
-versionedDatabase :: FilePath -> ExceptT String (DB IO) a -> IO ()
+versionedDatabase :: FilePath -> ExceptT Failure (DB IO) a -> IO ()
 versionedDatabase file prepare = do
   preparedDatabase file (lift (P.insert_ (DBVersion 5)) >> prepare)
 

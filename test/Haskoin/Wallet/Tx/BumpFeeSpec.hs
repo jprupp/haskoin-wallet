@@ -28,6 +28,7 @@ import Haskoin.Wallet.Database.Address (AddrType (..), extendChainTo)
 import Haskoin.Wallet.Database.Coin (HeldBack (..))
 import Haskoin.Wallet.Database.RawTx (insertRawTx)
 import Haskoin.Wallet.Database.TxInfo (MyInputs (..), TxInfo (..), TxSummary (..), TxType (..), repsertSummary)
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath, legacyPath)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Tx.BumpFee
@@ -411,7 +412,7 @@ stuckOfBothTypes = do
 -- address of each of its two accounts and the first change address of the
 -- bip84 one, and the two funding transactions in its history, in block
 -- 800000
-poolOfBothTypes :: ExceptT String (DB IO) (Pool 'Btc)
+poolOfBothTypes :: ExceptT Failure (DB IO) (Pool 'Btc)
 poolOfBothTypes = do
   pool <- testPool
   (legacyId, _) <- testNewAcc
@@ -427,7 +428,7 @@ poolOfBothTypes = do
 
 -- | The plan of the replacement of the stuck payment in that portfolio,
 -- with the configuration given
-planOfBothTypes :: Config -> ExceptT String (DB IO) (Pool 'Btc, BumpPlan 'Btc)
+planOfBothTypes :: Config -> ExceptT Failure (DB IO) (Pool 'Btc, BumpPlan 'Btc)
 planOfBothTypes cfg = do
   pool <- poolOfBothTypes
   stuck <- liftIO $ stuckOfBothTypes

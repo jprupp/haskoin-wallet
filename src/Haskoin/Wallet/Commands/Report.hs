@@ -17,7 +17,7 @@ module Haskoin.Wallet.Commands.Report
 where
 
 import Control.Monad (forM, when)
-import Control.Monad.Except (ExceptT (..), liftEither, runExceptT, throwError)
+import Control.Monad.Except (ExceptT (..), runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import qualified Data.Map.Strict as Map
@@ -44,6 +44,7 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Failure (Failure, failWith, orFail)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
 import Haskoin.Wallet.Report.AccountStatement (AccountStatement (..), PeriodStart (..), accountBlocksUnnamed, accountStatement, accountStatementReport, accountsSelected, accountsValued, namingAccountBlocks)
@@ -104,18 +105,18 @@ cmdReport :: Config -> ReportOptions -> IO Response
 cmdReport cfg opts =
   runDBResponse cfg $ do
     checkFileToWrite opts.file
-    liftEither $ checkReportOptions opts
-    valuation <- liftEither $ valuationOf opts
+    orFail $ checkReportOptions opts
+    valuation <- orFail $ valuationOf opts
     now <- liftIO getZonedTime
     portfolios <- lift getAllPortfolios
-    when (null portfolios) $ throwError noWallets
+    when (null portfolios) $ failWith noWallets
     scope <- reportScope opts.wallet opts.portfolio
     report <- case opts.kind of
       BalanceReport -> do
         date <- statementDateAt "--date" "a statement of now" now opts.date
         selected <- addressSelection cfg portfolios (TagFilter opts.kept.keptTxTags opts.kept.keptUntaggedTxs)
         counted <- statementAt cfg portfolios (\zoneAt -> balanceStatement scope zoneAt date)
-        priced <- liftEither $ maybe Right valued valuation (maybe id holdingsSelected selected counted)
+        priced <- orFail $ maybe Right valued valuation (maybe id holdingsSelected selected counted)
         hashes <- blockHashesAt cfg (lastBlocksUnnamed priced)
         let statement = (namingLastBlocks hashes priced) {statementHolder = holderOf opts}
         return (statementReport now statement)
@@ -123,7 +124,7 @@ cmdReport cfg opts =
         (start, end) <- statementPeriodAt now opts.from opts.to
         selected <- txSelection cfg portfolios opts.kept
         counted <- statementAt cfg portfolios (\zoneAt -> accountStatement scope zoneAt start end)
-        priced <- liftEither $ maybe Right accountsValued valuation (maybe id accountsSelected selected counted)
+        priced <- orFail $ maybe Right accountsValued valuation (maybe id accountsSelected selected counted)
         hashes <- blockHashesAt cfg (accountBlocksUnnamed priced)
         let statement = (namingAccountBlocks hashes priced) {accountsHolder = holderOf opts}
         return (accountStatementReport now statement)
@@ -132,8 +133,8 @@ cmdReport cfg opts =
         histories <- paymentHistories cfg portfolios named txid
         best <- forM (networksOf histories) $ \net -> (net,) <$> getBest net
         zoneAt <- zonesAt (paymentTimes best histories)
-        counted <- liftEither $ paymentConfirmation scope zoneAt txid opts.addresses best histories
-        priced <- liftEither $ maybe Right paymentValued valuation counted
+        counted <- orFail $ paymentConfirmation scope zoneAt txid opts.addresses best histories
+        priced <- orFail $ maybe Right paymentValued valuation counted
         hashes <- blockHashesAt cfg (paymentBlocksUnnamed priced)
         let payment =
               (namingPaymentBlock hashes priced)
@@ -153,7 +154,7 @@ cmdReport cfg opts =
 -- (@portfoliosToExport@), so that a user learns them once.
 --
 -- A wallet or a portfolio the database does not have is refused.
-reportScope :: Maybe Natural -> Maybe Natural -> ExceptT String (DB IO) StatementScope
+reportScope :: Maybe Natural -> Maybe Natural -> ExceptT Failure (DB IO) StatementScope
 reportScope walletM portfolioM = case (walletM, portfolioM) of
   (Nothing, Nothing) -> return EveryWallet
   (Just index, Nothing) -> OneWallet index <$ walletNamed index
@@ -228,12 +229,12 @@ valuationOf opts = case (opts.prices, opts.currency, opts.priceSource) of
 --
 -- The end of a day comes with the zone the clock of this computer has
 -- at that midnight, which the report states.
-statementDateAt :: String -> String -> ZonedTime -> Maybe Day -> ExceptT String (DB IO) StatementDate
+statementDateAt :: String -> String -> ZonedTime -> Maybe Day -> ExceptT Failure (DB IO) StatementDate
 statementDateAt _ _ _ Nothing = return AtPreparation
 statementDateAt option without now (Just day)
   | day < today = AtEndOf day <$> liftIO (zoneAtEndOf day)
   | otherwise =
-      throwError $
+      failWith $
         "The day of "
           <> option
           <> " must be over, and today is "
@@ -257,12 +258,12 @@ statementDateAt option without now (Just day)
 -- starts on a day still to come. The start comes with the zone the
 -- clock of this computer has at the midnight that starts its first day,
 -- which is the midnight that ends the day before.
-statementPeriodAt :: ZonedTime -> Maybe Day -> Maybe Day -> ExceptT String (DB IO) (PeriodStart, StatementDate)
+statementPeriodAt :: ZonedTime -> Maybe Day -> Maybe Day -> ExceptT Failure (DB IO) (PeriodStart, StatementDate)
 statementPeriodAt now fromM toM = do
   end <- statementDateAt "--to" "a statement up to now" now toM
   let lastDay = fromMaybe today toM
       firstDay = fromMaybe (firstOfMonth lastDay) fromM
-  when (firstDay > lastDay) . throwError $ case toM of
+  when (firstDay > lastDay) . failWith $ case toM of
     Just _ -> "The period starts on " <> cs (longDate firstDay) <> " and stops on " <> cs (longDate lastDay) <> ": give a day of --from that is not after the day of --to"
     Nothing -> "The day of --from is still to come, and today is " <> cs (longDate today) <> ": give today or an earlier day"
   startZone <- liftIO (zoneAtEndOf (pred firstDay))
@@ -302,13 +303,13 @@ zoneAtEndOf day = do
 -- each portfolio no more than its own last sync knows (@poolSync@).
 -- 'wholeHistory' still reads its height, for the confirmations of each
 -- transaction, a count that a statement does not show.
-statementAt :: Config -> [Portfolio] -> (ZoneAt -> [PortfolioHistory] -> Either String statement) -> ExceptT String (DB IO) statement
+statementAt :: Config -> [Portfolio] -> (ZoneAt -> [PortfolioHistory] -> Either String statement) -> ExceptT Failure (DB IO) statement
 statementAt cfg portfolios worked = do
   histories <- forM portfolios $ \portfolio -> do
     pools <- listedPools cfg portfolio Nothing
     historyOf portfolio <$> forM pools (\(On _ pool) -> poolHistory portfolio pool =<< wholeHistory pool)
   zoneAt <- zonesAt (statementTimes histories)
-  liftEither (worked zoneAt histories)
+  orFail (worked zoneAt histories)
 
 -- | A portfolio as a report reads it, with what is given for each
 -- network
@@ -317,7 +318,7 @@ historyOf portfolio = PortfolioHistory (portfolioRef portfolio) (dBWalletDescrip
 
 -- | A portfolio on a network as a report reads it: the transactions
 -- given, with how far the last sync of the portfolio went there
-poolHistory :: (HwNetwork n) => Portfolio -> Pool n -> [ListedTx n] -> ExceptT String (DB IO) (On PoolHistory)
+poolHistory :: (HwNetwork n) => Portfolio -> Pool n -> [ListedTx n] -> ExceptT Failure (DB IO) (On PoolHistory)
 poolHistory portfolio pool transactions = do
   sync <- poolSync portfolio pool
   return (On pool.poolNetwork (PoolHistory sync transactions))
@@ -327,7 +328,7 @@ poolHistory portfolio pool transactions = do
 -- with it ('syncedBlockAt'). A portfolio that never synced there counts
 -- as not synced when it has an address on the network, by the rule of
 -- the views ('sectionSync'): one without an address holds nothing.
-poolSync :: Portfolio -> Pool n -> ExceptT String (DB IO) PoolSync
+poolSync :: Portfolio -> Pool n -> ExceptT Failure (DB IO) PoolSync
 poolSync portfolio pool = do
   reached <- syncedBlockAt pool
   case reached of
@@ -341,7 +342,7 @@ poolSync portfolio pool = do
 -- | The zone of the clock of this computer at each of the times given,
 -- which are those a report reads a day or a time of day from. The
 -- computer is asked once for each.
-zonesAt :: [UTCTime] -> ExceptT String (DB IO) ZoneAt
+zonesAt :: [UTCTime] -> ExceptT Failure (DB IO) ZoneAt
 zonesAt times = do
   zones <- liftIO $ Map.fromList <$> mapM (\time -> (time,) <$> getTimeZone time) times
   return (\time -> Map.findWithDefault utc time zones)
@@ -362,7 +363,7 @@ zonesAt times = do
 -- does (@poolHistory@). A confirmation does not go by it: it counts the
 -- confirmations up to the best block of the network
 -- ('paymentConfirmation').
-paymentHistories :: Config -> [Portfolio] -> HashRef -> TxHash -> ExceptT String (DB IO) [PortfolioHistory]
+paymentHistories :: Config -> [Portfolio] -> HashRef -> TxHash -> ExceptT Failure (DB IO) [PortfolioHistory]
 paymentHistories cfg portfolios named txid = do
   views <- shownViews cfg named =<< transactionViews txid
   forM portfolios $ \portfolio ->
@@ -382,7 +383,7 @@ paymentHistories cfg portfolios named txid = do
 -- hash for it, and the statement says so. A report is of the balances
 -- and of the transactions, which need no server: a hash that cannot be
 -- had today must not hold it back.
-blockHashesAt :: Config -> [(AnyNetwork, BlockHeight)] -> ExceptT String (DB IO) [(AnyNetwork, BlockHeight, BlockHash)]
+blockHashesAt :: Config -> [(AnyNetwork, BlockHeight)] -> ExceptT Failure (DB IO) [(AnyNetwork, BlockHeight, BlockHash)]
 blockHashesAt cfg blocks = do
   stores <- liftIO $ webStores cfg
   hashes <- forM blocks $ \(named@(AnyNetwork net), height) -> do

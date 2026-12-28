@@ -200,6 +200,7 @@ import Database.Persist.Sql
 -- version: see "Which schema to reference" in the header.
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Backup (CopyStamp (..))
+import Haskoin.Wallet.Failure (Failure, orFail)
 import Haskoin.Wallet.FileIO (shellWord)
 import qualified Paths_haskoin_wallet as Paths
 import System.Directory (doesFileExist)
@@ -226,7 +227,7 @@ latestDatabaseVersion = 5
 data Step m = Step
   { stepTo :: !Int,
     stepName :: !String,
-    stepAction :: ExceptT String (DB m) [String]
+    stepAction :: ExceptT Failure (DB m) [String]
   }
 
 -- | The steps of this hw, in the order of their versions: none, since hw
@@ -309,7 +310,7 @@ data Hooks = Hooks
 -- for the refusal of an older database, which says how to move it aside.
 -- Every command of hw that may change the database runs this first, and
 -- one that only reads does when the file needs it (the type t'FileState').
-migrateDB :: (MonadUnliftIO m) => Hooks -> FilePath -> DB m (Either String ())
+migrateDB :: (MonadUnliftIO m) => Hooks -> FilePath -> DB m (Either Failure ())
 migrateDB hooks file = migrateWith latestDatabaseVersion steps hooks file
 
 -- | Bring the database to a format version with the steps given, as the
@@ -322,7 +323,7 @@ migrateDB hooks file = migrateWith latestDatabaseVersion steps hooks file
 -- (@versionToOpen@). Otherwise the steps above its version run, up to the
 -- version given, after one backup of the database as it is. A refusal,
 -- or a step that fails, rolls back everything.
-migrateWith :: (MonadUnliftIO m) => Int -> [Step m] -> Hooks -> FilePath -> DB m (Either String ())
+migrateWith :: (MonadUnliftIO m) => Int -> [Step m] -> Hooks -> FilePath -> DB m (Either Failure ())
 migrateWith target given hooks file = do
   result <- runExceptT $ migrate target given hooks file
   when (isLeft result) transactionUndo
@@ -337,9 +338,9 @@ createDatabase = do
   globalMigration
   setVersion latestDatabaseVersion
 
-migrate :: (MonadUnliftIO m) => Int -> [Step m] -> Hooks -> FilePath -> ExceptT String (DB m) ()
+migrate :: (MonadUnliftIO m) => Int -> [Step m] -> Hooks -> FilePath -> ExceptT Failure (DB m) ()
 migrate target given hooks file = do
-  versionM <- liftEither . versionToOpen target given file =<< lift storedVersion
+  versionM <- orFail . versionToOpen target given file =<< lift storedVersion
   case versionM of
     Nothing -> lift createDatabase
     Just stored -> do

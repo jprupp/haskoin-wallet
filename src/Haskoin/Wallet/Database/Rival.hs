@@ -38,6 +38,7 @@ import Haskoin.Wallet.Database (DB, Pool)
 import Haskoin.Wallet.Database.PendingTx (PendingTx (..), coinExists, pendingHolders, pendingTxShownHash)
 import Haskoin.Wallet.Database.Portfolio (Place (..), poolPlace)
 import Haskoin.Wallet.Database.TxInfo (CoinHold (..), Rival (..), TxInfo (..), txInPreparation)
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), nosigHash)
 
@@ -63,7 +64,7 @@ import Haskoin.Wallet.Tx.SignData (TxSignData (..), nosigHash)
 --
 -- * One in conflict. It can no longer be sent, as its own view says, so
 --   the file takes nothing from it.
-fillRivals :: (MonadUnliftIO m, HwNetwork n) => Network n -> Maybe (Pool n) -> TxSignData n -> TxInfo n -> ExceptT String (DB m) (TxInfo n)
+fillRivals :: (MonadUnliftIO m, HwNetwork n) => Network n -> Maybe (Pool n) -> TxSignData n -> TxInfo n -> ExceptT Failure (DB m) (TxInfo n)
 fillRivals net poolM tsd info
   | not (txInPreparation info) = return info
   | otherwise = do

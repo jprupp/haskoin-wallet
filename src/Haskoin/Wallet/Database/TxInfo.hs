@@ -249,6 +249,7 @@ import Haskoin.Wallet.Database.Contact (contactsAmong)
 import Haskoin.Wallet.Database.Portfolio (Portfolio (..), PortfolioRef, getAllPortfolios, parsePortfolioRef, portfolioRef, portfolioRefPairs)
 import Haskoin.Wallet.Database.Tag (TxTagFilter (..), addressTagsAmong, deleteTxAddresses, fewKeptTxids, isTxFiltered, txKept, txTagsAmong, txsKeptAmong, writeTxAddresses, writeTxOtherAddresses)
 import Haskoin.Wallet.Database.TxLabel (txLabelsAmong)
+import Haskoin.Wallet.Failure (Failure, failureSaying, orFail)
 import Haskoin.Wallet.Keys (PoolPath (..))
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
 import Haskoin.Wallet.ShortId (ShortId, shortIdRange)
@@ -1043,7 +1044,7 @@ inputAddressMap ins =
 -- unknown, so that a transaction the store lists again is fetched and comes
 -- back to life.
 txInfoBlockRefs ::
-  (MonadUnliftIO m) => Pool n -> ExceptT String (DB m) (Map TxHash Store.BlockRef)
+  (MonadUnliftIO m) => Pool n -> ExceptT Failure (DB m) (Map TxHash Store.BlockRef)
 txInfoBlockRefs pool = do
   rows <-
     lift . select . from $ \t -> do
@@ -1052,8 +1053,8 @@ txInfoBlockRefs pool = do
           &&. t ^. DBTxInfoDead ==. val False
       return (t ^. DBTxInfoTxid, t ^. DBTxInfoBlockRef)
   entries <- forM rows $ \(Value tidBytes, Value refBytes) -> do
-    tid <- liftEither $ bytesToHash tidBytes
-    ref <- liftEither $ decodeSerial refBytes
+    tid <- orFail $ bytesToHash tidBytes
+    ref <- orFail $ decodeSerial refBytes
     return (tid, ref)
   return $ Map.fromList entries
 
@@ -1071,7 +1072,7 @@ txInfoKey pool tid = DBTxInfoKey pool.poolPortfolio (poolNetworkName pool) (hash
 -- | The ids of the live summaries of a pool, whatever else their rows
 -- hold. A full sync goes by these alone: it rewrites the rows, so one that
 -- does not read must not stop it.
-liveTxids :: (MonadUnliftIO m) => Pool n -> ExceptT String (DB m) (Set TxHash)
+liveTxids :: (MonadUnliftIO m) => Pool n -> ExceptT Failure (DB m) (Set TxHash)
 liveTxids pool = do
   rows <-
     lift . select . from $ \t -> do
@@ -1079,7 +1080,7 @@ liveTxids pool = do
         ofPool pool t
           &&. t ^. DBTxInfoDead ==. val False
       return (t ^. DBTxInfoTxid)
-  Set.fromList <$> liftEither (mapM (bytesToHash . unValue) rows)
+  Set.fromList <$> orFail (mapM (bytesToHash . unValue) rows)
 
 -- | The transactions, among those given, whose summary the pool holds
 -- dead: the pool had each of them from the store, and a sync then found
@@ -1101,7 +1102,7 @@ summaryUnconfirmed t =
 
 -- | The live transactions of the pool in the mempool, with their
 -- summaries, by their ids, up to the count, or all of them
-mempoolSummaries :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe Natural -> ExceptT String (DB m) [(TxHash, TxSummary n)]
+mempoolSummaries :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe Natural -> ExceptT Failure (DB m) [(TxHash, TxSummary n)]
 mempoolSummaries pool countM = do
   rows <-
     lift . select . from $ \t -> do
@@ -1110,8 +1111,8 @@ mempoolSummaries pool countM = do
       forM_ countM $ limit . rowLimit
       return (t ^. DBTxInfoTxid, t ^. DBTxInfoBlob)
   forM rows $ \(Value tidBytes, Value blob) -> do
-    tid <- liftEither $ bytesToHash tidBytes
-    summary <- liftEither $ decodeSummary pool.poolNetwork tid blob
+    tid <- orFail $ bytesToHash tidBytes
+    summary <- orFail $ decodeSummary pool.poolNetwork tid blob
     return (tid, summary)
 
 -- | The addresses of the pool that its live transactions in the mempool
@@ -1122,7 +1123,7 @@ mempoolSummaries pool countM = do
 -- address what the transaction it replaces paid, or spends the same coin
 -- from it. The balance then cannot tell the sync that the transaction
 -- changed.
-mempoolAddresses :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT String (DB m) (Set (Address n))
+mempoolAddresses :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT Failure (DB m) (Set (Address n))
 mempoolAddresses pool = do
   inMempool <- mempoolSummaries pool Nothing
   return $ Set.fromList $ concatMap (summaryAddresses . snd) inMempool
@@ -1134,12 +1135,12 @@ summaryAddresses summary = Map.keys (summaryMyInputs summary) <> Map.keys (summa
 -- | The stored summary of a live transaction of the pool, with its
 -- block; nothing when the sync has not stored it or found it dead
 liveSummary ::
-  (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT String (DB m) (Maybe (Store.BlockRef, TxSummary n))
+  (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT Failure (DB m) (Maybe (Store.BlockRef, TxSummary n))
 liveSummary pool tid = do
   rowM <- lift $ P.get (txInfoKey pool tid)
   forM (mfilter (not . dBTxInfoDead) rowM) $ \row -> do
-    ref <- liftEither $ decodeSerial (dBTxInfoBlockRef row)
-    summary <- liftEither $ decodeSummary pool.poolNetwork tid (dBTxInfoBlob row)
+    ref <- orFail $ decodeSerial (dBTxInfoBlockRef row)
+    summary <- orFail $ decodeSummary pool.poolNetwork tid (dBTxInfoBlob row)
     return (ref, summary)
 
 -- | The stored summaries of a live transaction, one for each portfolio
@@ -1154,12 +1155,12 @@ liveSummary pool tid = do
 -- @trustedTx@ of "Haskoin.Wallet.Database.Coin" looks at. So
 -- the query goes over the portfolios, a few rows, and looks up the
 -- summary of each by its key ('liveSummariesQuery').
-liveSummaries :: (MonadUnliftIO m, HwNetwork n) => Network n -> TxHash -> ExceptT String (DB m) [(Store.BlockRef, TxSummary n)]
+liveSummaries :: (MonadUnliftIO m, HwNetwork n) => Network n -> TxHash -> ExceptT Failure (DB m) [(Store.BlockRef, TxSummary n)]
 liveSummaries net tid = do
   rows <- lift . select $ liveSummariesQuery net tid
   forM rows $ \(Value refBytes, Value blob) -> do
-    ref <- liftEither $ decodeSerial refBytes
-    summary <- liftEither $ decodeSummary net tid blob
+    ref <- orFail $ decodeSerial refBytes
+    summary <- orFail $ decodeSummary net tid blob
     return (ref, summary)
 
 -- | The query of 'liveSummaries': the block and the blob of the live
@@ -1273,11 +1274,11 @@ deriving instance Show (DroppedPayment n)
 -- the raw transaction of: nothing when the pool has no live summary of
 -- it, or one without a raw transaction. Only the summary of an
 -- unconfirmed payment of the pool keeps one ('rawToKeep').
-droppedPayment :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT String (DB m) (Maybe (DroppedPayment n))
+droppedPayment :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT Failure (DB m) (Maybe (DroppedPayment n))
 droppedPayment pool tid = do
   rowM <- lift $ P.get (txInfoKey pool tid)
   fmap join . forM (mfilter (not . dBTxInfoDead) rowM) $ \row ->
-    forM (dBTxInfoRawTx row) $ \raw -> liftEither $ do
+    forM (dBTxInfoRawTx row) $ \raw -> orFail $ do
       tx <- decodeTx raw
       summary <- decodeSummary pool.poolNetwork tid (dBTxInfoBlob row)
       return (DroppedPayment tx summary (dBTxInfoTime row))
@@ -1393,17 +1394,17 @@ summaryAddressRows pool summary = do
 -- The index by block reference finds the transactions of the block. One
 -- that is alone in its block spends from no other there, so its summary
 -- is not decoded.
-orderBlock :: (MonadUnliftIO m, HwNetwork n) => Pool n -> BlockHeight -> ExceptT String (DB m) ()
+orderBlock :: (MonadUnliftIO m, HwNetwork n) => Pool n -> BlockHeight -> ExceptT Failure (DB m) ()
 orderBlock pool height = do
   rows <- map entityVal <$> lift (select (blockSummariesQuery pool height))
   let alone = length rows < 2
   inBlock <- forM rows $ \row -> do
-    tid <- liftEither $ bytesToHash (dBTxInfoTxid row)
-    ref <- liftEither $ decodeSerial (dBTxInfoBlockRef row)
+    tid <- orFail $ bytesToHash (dBTxInfoTxid row)
+    ref <- orFail $ decodeSerial (dBTxInfoBlockRef row)
     spent <-
       if alone
         then return []
-        else spentTxids <$> liftEither (decodeSummary pool.poolNetwork tid (dBTxInfoBlob row))
+        else spentTxids <$> orFail (decodeSummary pool.poolNetwork tid (dBTxInfoBlob row))
     return (tid, blockPosition ref, spent)
   let stored = Map.fromList [(tid, dBTxInfoStanding row) | ((tid, _, _), row) <- zip inBlock rows]
   lift $ forM_ (blockStandings height inBlock) $ \(tid, standing) ->
@@ -1447,12 +1448,12 @@ unconfirmedOrder rows = reverse $ fst <$> spendersLast (dBTxInfoTxid . fst) spen
 -- part of txs, in their order ('unconfirmedOrder'). The index on the
 -- block references finds them. They are few, so they are read whole and
 -- sorted here: what each spends from is in its summary.
-unconfirmedSummaryRows :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT String (DB m) [DBTxInfo]
+unconfirmedSummaryRows :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT Failure (DB m) [DBTxInfo]
 unconfirmedSummaryRows pool = do
   rows <- map entityVal <$> lift (select (unconfirmedSummariesQuery pool))
   decoded <- forM rows $ \row -> do
-    tid <- liftEither $ bytesToHash (dBTxInfoTxid row)
-    summary <- liftEither $ decodeSummary pool.poolNetwork tid (dBTxInfoBlob row)
+    tid <- orFail $ bytesToHash (dBTxInfoTxid row)
+    summary <- orFail $ decodeSummary pool.poolNetwork tid (dBTxInfoBlob row)
     return (row, summary)
   return $ unconfirmedOrder decoded
 
@@ -1508,7 +1509,7 @@ settledSummariesQuery order pool keptM afterM countM =
 -- With a filter of tags, the rows are those the filter keeps. The
 -- transaction to go on after need not be one of them: the rows that
 -- follow it are.
-summaryRowsAfter :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> Maybe TxTagFilter -> Maybe (BS.ByteString, TxHash) -> Maybe Natural -> ExceptT String (DB m) [DBTxInfo]
+summaryRowsAfter :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> Maybe TxTagFilter -> Maybe (BS.ByteString, TxHash) -> Maybe Natural -> ExceptT Failure (DB m) [DBTxInfo]
 summaryRowsAfter ReverseOrder pool keptM afterM countM = reverseSummaryRowsAfter pool keptM afterM countM
 summaryRowsAfter UsualOrder pool keptM afterM countM = do
   -- The transaction to go on after, when it is in the second part: the
@@ -1534,7 +1535,7 @@ summaryRowsAfter UsualOrder pool keptM afterM countM = do
 -- tags keeps, in the order given, or all of them without a filter. The
 -- unconfirmed rows are read whole and ordered outside the database, so
 -- the filter is asked about them once they are in order.
-keptAmong :: (MonadUnliftIO m) => Pool n -> Maybe TxTagFilter -> [DBTxInfo] -> ExceptT String (DB m) [DBTxInfo]
+keptAmong :: (MonadUnliftIO m) => Pool n -> Maybe TxTagFilter -> [DBTxInfo] -> ExceptT Failure (DB m) [DBTxInfo]
 keptAmong _ Nothing rows = return rows
 keptAmong _ _ [] = return []
 keptAmong pool (Just kept) rows = do
@@ -1551,7 +1552,7 @@ keptAmong pool (Just kept) rows = do
 -- unconfirmed transaction to go on after that is no longer unconfirmed
 -- stands among the others now, which all come before the unconfirmed
 -- ones: every unconfirmed transaction follows it.
-reverseSummaryRowsAfter :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe TxTagFilter -> Maybe (BS.ByteString, TxHash) -> Maybe Natural -> ExceptT String (DB m) [DBTxInfo]
+reverseSummaryRowsAfter :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe TxTagFilter -> Maybe (BS.ByteString, TxHash) -> Maybe Natural -> ExceptT Failure (DB m) [DBTxInfo]
 reverseSummaryRowsAfter pool keptM afterM countM = do
   -- The unconfirmed transaction to go on after: every transaction that
   -- is not unconfirmed comes before it
@@ -1575,7 +1576,7 @@ reverseSummaryRowsAfter pool keptM afterM countM = do
 -- | The pool's transactions on the chain in the order of txs
 -- ('Standing'): those after the transaction given, or the first ones, up
 -- to the count, or all of them. Each is as 'chainTxInfos' reports it.
-txsAfter :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe TxHash -> Maybe Natural -> ExceptT String (DB m) [TxInfo n]
+txsAfter :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe TxHash -> Maybe Natural -> ExceptT Failure (DB m) [TxInfo n]
 txsAfter pool afterM countM = do
   cursorM <- forM afterM $ txsCursorAt UsualOrder pool
   map (listedTxInfo . fst) <$> listedTxsAfter UsualOrder pool cursorM countM
@@ -1599,7 +1600,7 @@ poolTotal pool = sum . map (accountTotal . snd) <$> poolAccounts pool
 -- The rows are read in one query, and what the other tables tell of them
 -- in a few more, whatever their number ('chainTxInfos'): a page of a
 -- hundred and a whole history are read the same way.
-listedTxsAfter :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> Maybe TxsCursor -> Maybe Natural -> ExceptT String (DB m) [(ListedTx n, TxsCursor)]
+listedTxsAfter :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> Maybe TxsCursor -> Maybe Natural -> ExceptT Failure (DB m) [(ListedTx n, TxsCursor)]
 listedTxsAfter order pool afterM countM = do
   rows <- summaryRowsAfter order pool Nothing (position <$> afterM) countM
   heightM <- bestHeight pool.poolNetwork
@@ -1667,7 +1668,7 @@ listedRow listed cursor = listed `seq` cursor `seq` (listed, cursor)
 -- replaced payments in a history of 25000 transactions, that search
 -- added a quarter to the time of the journal. So a dead transaction
 -- names no replacement here, and this is not for a view.
-wholeHistory :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT String (DB m) [ListedTx n]
+wholeHistory :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT Failure (DB m) [ListedTx n]
 wholeHistory pool = do
   rows <- summaryRowsAfter UsualOrder pool Nothing Nothing Nothing
   heightM <- bestHeight pool.poolNetwork
@@ -1690,9 +1691,9 @@ wholeHistory pool = do
 -- as soon as the function has what it keeps of it, which must hold
 -- nothing of the transaction: neither the rows nor the summaries of a
 -- long history are ever in memory together.
-settledHistoryWith :: (MonadUnliftIO m, HwNetwork n) => (TxInfo n -> Maybe a) -> Pool n -> ExceptT String (DB m) [a]
+settledHistoryWith :: (MonadUnliftIO m, HwNetwork n) => (TxInfo n -> Maybe a) -> Pool n -> ExceptT Failure (DB m) [a]
 settledHistoryWith kept pool =
-  ExceptT . runConduit $
+  orFail <=< lift . runConduit $
     selectSource (settledSummariesQuery UsualOrder pool Nothing Nothing Nothing) .| keptSoFar []
   where
     keptSoFar found =
@@ -1707,10 +1708,10 @@ settledHistoryWith kept pool =
 -- | The unconfirmed transactions of the pool as their rows alone tell
 -- them, in the order of txs: those 'settledHistoryWith' leaves out. They
 -- are few.
-bareUnconfirmed :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT String (DB m) [TxInfo n]
+bareUnconfirmed :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT Failure (DB m) [TxInfo n]
 bareUnconfirmed pool = do
   rows <- unconfirmedSummaryRows pool
-  liftEither $ map bareTx <$> mapM (decodedRow pool.poolNetwork) rows
+  orFail $ map bareTx <$> mapM (decodedRow pool.poolNetwork) rows
 
 -- | A transaction on the chain as its row alone tells it: no label, no
 -- replacement, no count of confirmations
@@ -1738,10 +1739,10 @@ poolHasTxs pool =
 -- transaction of the database, which a command that shows one portfolio
 -- must not pay. The index by block reference finds the rows of the pool,
 -- so the transactions of the other pools cost nothing.
-confirmedBlocksOf :: (MonadUnliftIO m) => Pool n -> ExceptT String (DB m) [(BlockHeight, UTCTime)]
+confirmedBlocksOf :: (MonadUnliftIO m) => Pool n -> ExceptT Failure (DB m) [(BlockHeight, UTCTime)]
 confirmedBlocksOf pool = do
   rows <- lift . select $ confirmedBlocksQuery pool
-  refs <- liftEither . forM rows $ \(Value refBytes, Value time) -> (\ref -> (ref, time)) <$> decodeSerial refBytes
+  refs <- orFail . forM rows $ \(Value refBytes, Value time) -> (\ref -> (ref, time)) <$> decodeSerial refBytes
   -- The query gives the references of blocks alone
   return $ Map.toAscList (Map.fromList [(height, time) | (Store.BlockRef height _, time) <- refs])
 
@@ -1777,7 +1778,7 @@ confirmedBlocksQuery pool =
 -- The rows are found in one of two ways ('keptSummaryRowsAfter'): by
 -- their ids when the filter keeps few transactions, or by a walk of the
 -- history when it keeps many.
-keptTxsAfter :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> TxTagFilter -> Maybe TxsCursor -> Maybe Natural -> ExceptT String (DB m) [(ListedTx n, TxsCursor)]
+keptTxsAfter :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> TxTagFilter -> Maybe TxsCursor -> Maybe Natural -> ExceptT Failure (DB m) [(ListedTx n, TxsCursor)]
 keptTxsAfter = keptTxsAfterBy keptLookedUpAtMost
 
 -- | How many transactions a filter of tags may keep for txs to find them
@@ -1792,7 +1793,7 @@ keptLookedUpAtMost = 2000
 -- | 'keptTxsAfter', finding the transactions by their ids when the
 -- filter keeps at most the number given, and by a walk otherwise. Both
 -- ways give the same rows: the number only decides which is quicker.
-keptTxsAfterBy :: (MonadUnliftIO m, HwNetwork n) => Natural -> ListingOrder -> Pool n -> TxTagFilter -> Maybe TxsCursor -> Maybe Natural -> ExceptT String (DB m) [(ListedTx n, TxsCursor)]
+keptTxsAfterBy :: (MonadUnliftIO m, HwNetwork n) => Natural -> ListingOrder -> Pool n -> TxTagFilter -> Maybe TxsCursor -> Maybe Natural -> ExceptT Failure (DB m) [(ListedTx n, TxsCursor)]
 keptTxsAfterBy lookedUpAtMost order pool kept afterM countM
   | not (isTxFiltered kept) = listedTxsAfter order pool afterM countM
   | otherwise = do
@@ -1834,7 +1835,7 @@ keptTxsAfterBy lookedUpAtMost order pool kept afterM countM
 -- A filter that keeps more than the number given walks the history
 -- instead ('summaryRowsAfter'). The database then reads the rows in the
 -- order of txs and asks about each, and stops at the count.
-keptSummaryRowsAfter :: (MonadUnliftIO m, HwNetwork n) => Natural -> ListingOrder -> Pool n -> TxTagFilter -> Maybe (BS.ByteString, TxHash) -> Maybe Natural -> ExceptT String (DB m) [DBTxInfo]
+keptSummaryRowsAfter :: (MonadUnliftIO m, HwNetwork n) => Natural -> ListingOrder -> Pool n -> TxTagFilter -> Maybe (BS.ByteString, TxHash) -> Maybe Natural -> ExceptT Failure (DB m) [DBTxInfo]
 keptSummaryRowsAfter lookedUpAtMost order pool kept afterM countM = do
   accIds <- lift $ map fst <$> poolAccounts pool
   fewM <- lift $ fewKeptTxids lookedUpAtMost pool accIds kept
@@ -1881,7 +1882,7 @@ keptSummaryRowsAfter lookedUpAtMost order pool kept afterM countM = do
 -- the index it spans once, however many rows it shows, and not once for
 -- each row. The unconfirmed rows are few and are read whole: each is
 -- added up among them.
-amountsThroughEach :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> [DBTxInfo] -> ExceptT String (DB m) [Integer]
+amountsThroughEach :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> [DBTxInfo] -> ExceptT Failure (DB m) [Integer]
 amountsThroughEach order pool rows = do
   unconfirmed <- if any isUnconfirmed rows then unconfirmedSummaryRows pool else return []
   let -- What the unconfirmed transactions add up to, down to each
@@ -1899,7 +1900,7 @@ amountsThroughEach order pool rows = do
               UsualOrder -> (previousThrough +) <$> lift (amountsBetween pool (place previous) (place row))
               ReverseOrder -> (previousThrough -) <$> lift (amountsBetween pool (place row) (place previous))
           _ -> do
-            tid <- liftEither $ bytesToHash (dBTxInfoTxid row)
+            tid <- orFail $ bytesToHash (dBTxInfoTxid row)
             amountsThrough pool (dBTxInfoStanding row) tid
         return ((row, through) : done)
   -- A fold from the left, which leaves nothing on the stack between two
@@ -1955,10 +1956,10 @@ liveAmountsQuery pool =
 -- the usual order that one is taken away too, for the balance before it.
 -- In the reverse order it is not, for the balance after it. A dead
 -- transaction counts in neither.
-txsCursorAt :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> TxHash -> ExceptT String (DB m) TxsCursor
+txsCursorAt :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> TxHash -> ExceptT Failure (DB m) TxsCursor
 txsCursorAt order pool tid = do
   rowM <- lift $ P.get (txInfoKey pool tid)
-  row <- liftMaybe ("The transaction " <> cs (txHashToHex tid) <> " is not in the portfolio on " <> pool.poolNetwork.name) rowM
+  row <- liftMaybe (failureSaying ("The transaction " <> cs (txHashToHex tid) <> " is not in the portfolio on " <> pool.poolNetwork.name)) rowM
   let standing = dBTxInfoStanding row
       ownAmount = if dBTxInfoDead row then 0 else toInteger (dBTxInfoAmount row)
   through <- amountsThrough pool standing tid
@@ -1973,7 +1974,7 @@ txsCursorAt order pool tid = do
 -- one included. Down to an unconfirmed one, they are added up here, in
 -- the order 'unconfirmedSummaryRows' gives them. Down to any other, the
 -- index by standing holds the amounts, so the sum reads no row.
-amountsThrough :: (MonadUnliftIO m, HwNetwork n) => Pool n -> BS.ByteString -> TxHash -> ExceptT String (DB m) Integer
+amountsThrough :: (MonadUnliftIO m, HwNetwork n) => Pool n -> BS.ByteString -> TxHash -> ExceptT Failure (DB m) Integer
 amountsThrough pool standing tid
   | standing == mempoolStanding = do
       rows <- unconfirmedSummaryRows pool
@@ -1999,7 +2000,7 @@ amountsThroughQuery pool standing tid =
 
 -- | A transaction of the pool on the chain, as txs shows it, if the
 -- pool has it, dead or alive: a listing of one row ('chainTxInfos')
-storedTxInfo :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT String (DB m) (Maybe (TxInfo n))
+storedTxInfo :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT Failure (DB m) (Maybe (TxInfo n))
 storedTxInfo pool tid = do
   rowM <- lift $ P.get (txInfoKey pool tid)
   heightM <- bestHeight pool.poolNetwork
@@ -2035,7 +2036,7 @@ summaryRowsAmong pool txids =
 -- Only a dead transaction still has queries of its own, which look for
 -- what replaced it. Dead transactions are few, and each search starts
 -- where the transaction stands.
-chainTxInfos :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe BlockHeight -> [DBTxInfo] -> ExceptT String (DB m) [(DecodedRow n, TxInfo n)]
+chainTxInfos :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Maybe BlockHeight -> [DBTxInfo] -> ExceptT Failure (DB m) [(DecodedRow n, TxInfo n)]
 chainTxInfos pool = chainTxInfosBy (replacementsOf pool) pool
 
 -- | 'chainTxInfos', given the search for what replaced a dead
@@ -2055,13 +2056,13 @@ chainTxInfos pool = chainTxInfosBy (replacementsOf pool) pool
 -- the queries about all of them.
 chainTxInfosBy ::
   (MonadUnliftIO m, HwNetwork n) =>
-  (BS.ByteString -> TxSummary n -> ExceptT String (DB m) [TxHash]) ->
+  (BS.ByteString -> TxSummary n -> ExceptT Failure (DB m) [TxHash]) ->
   Pool n ->
   Maybe BlockHeight ->
   [DBTxInfo] ->
-  ExceptT String (DB m) [(DecodedRow n, TxInfo n)]
+  ExceptT Failure (DB m) [(DecodedRow n, TxInfo n)]
 chainTxInfosBy replacedBy pool heightM rows = do
-  decoded <- liftEither $ mapM (decodedRow pool.poolNetwork) rows
+  decoded <- orFail $ mapM (decodedRow pool.poolNetwork) rows
   labels <- lift $ txLabelsAmong pool (decodedTxid <$> decoded)
   replacements <- flatForM (filter decodedDead decoded) $ \row ->
     (,) (decodedTxid row) <$> replacedBy (decodedStanding row) (decodedSummary row)
@@ -2156,7 +2157,7 @@ chainTx heightM row label replacements =
 -- names nothing. A replacement may also pay other recipients than the
 -- transaction it replaced. It is the transaction to look at, not a
 -- promise that the same payment went out.
-replacementsOf :: (MonadUnliftIO m, HwNetwork n) => Pool n -> BS.ByteString -> TxSummary n -> ExceptT String (DB m) [TxHash]
+replacementsOf :: (MonadUnliftIO m, HwNetwork n) => Pool n -> BS.ByteString -> TxSummary n -> ExceptT Failure (DB m) [TxHash]
 replacementsOf pool standing summary = do
   let spent = spentOutpoints summary
   -- The transactions that paid the coins it spent, and the coins that
@@ -2168,7 +2169,7 @@ replacementsOf pool standing summary = do
       neverPaid = Set.fromList (fst <$> deadParents)
   -- What replaced the dead transactions it spent from
   inherited <- flatForM deadParents $ \(tid, row) -> do
-    parentSummary <- liftEither $ decodeSummary pool.poolNetwork tid (dBTxInfoBlob row)
+    parentSummary <- orFail $ decodeSummary pool.poolNetwork tid (dBTxInfoBlob row)
     replacementsOf pool (dBTxInfoStanding row) parentSummary
   accounts <- lift $ map fst <$> poolAccounts pool
   let mayBeSpent = [outpoint | outpoint <- spent, outpoint.hash `Set.notMember` neverPaid]
@@ -2230,7 +2231,7 @@ data CoinFate
 -- and importtx why a file spends a coin the wallet does not hold. The
 -- spender is looked for from the transaction that made the coin
 -- ('liveSpenders').
-coinFate :: (MonadUnliftIO m, HwNetwork n) => Pool n -> OutPoint -> ExceptT String (DB m) (Maybe CoinFate)
+coinFate :: (MonadUnliftIO m, HwNetwork n) => Pool n -> OutPoint -> ExceptT Failure (DB m) (Maybe CoinFate)
 coinFate pool outpoint = do
   parentM <- lift $ P.get (txInfoKey pool outpoint.hash)
   case parentM of
@@ -2262,7 +2263,7 @@ coinFate pool outpoint = do
 --
 -- The rows come in chunks, each from the row the chunk before ended at,
 -- by its standing and its id, as txs reads its own.
-liveSpenders :: (MonadUnliftIO m, HwNetwork n) => Pool n -> BS.ByteString -> Set OutPoint -> ExceptT String (DB m) [TxHash]
+liveSpenders :: (MonadUnliftIO m, HwNetwork n) => Pool n -> BS.ByteString -> Set OutPoint -> ExceptT Failure (DB m) [TxHash]
 liveSpenders pool standing coins = do
   above <- searchSpenders pool standing Upwards Nothing (SpenderSearch coins [])
   below <- searchSpenders pool standing Downwards Nothing above
@@ -2273,14 +2274,14 @@ liveSpenders pool standing coins = do
 -- before ended at, or from the standing. It ends once no coin is looked
 -- for, or when the rows on that side run out.
 searchSpenders ::
-  (MonadUnliftIO m, HwNetwork n) => Pool n -> BS.ByteString -> SearchDirection -> Maybe (BS.ByteString, TxHash) -> SpenderSearch -> ExceptT String (DB m) SpenderSearch
+  (MonadUnliftIO m, HwNetwork n) => Pool n -> BS.ByteString -> SearchDirection -> Maybe (BS.ByteString, TxHash) -> SpenderSearch -> ExceptT Failure (DB m) SpenderSearch
 searchSpenders pool standing direction afterM search
   | Set.null (coinsSought search) = return search
   | otherwise = do
       rows <- lift . select $ liveSummariesFromQuery pool direction standing afterM
       looked <- forM rows $ \(Value rowStanding, Value tidBytes, Value blob) -> do
-        tid <- liftEither $ bytesToHash tidBytes
-        summary <- liftEither $ decodeSummary pool.poolNetwork tid blob
+        tid <- orFail $ bytesToHash tidBytes
+        summary <- orFail $ decodeSummary pool.poolNetwork tid blob
         return (rowStanding, (tid, summary))
       let next = foldl' noteSpender search (snd <$> looked)
       case listToMaybe (reverse looked) of

@@ -45,6 +45,7 @@ import Haskoin.Wallet.Amounts (AmountUnit)
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Address (poolPaths)
 import Haskoin.Wallet.Database.Coin (coinParents, coinsSpentBy)
+import Haskoin.Wallet.Failure (Failure, orFail)
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath)
 import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.Tx.Building (BuiltTx (..), coinWithPath)
@@ -136,11 +137,11 @@ buildSendAllSignData ::
   Natural ->
   -- | Lock time
   Word32 ->
-  ExceptT String (DB m) (TxSignData n)
+  ExceptT Failure (DB m) (TxSignData n)
 buildSendAllSignData unit gen pool coins recipients feeByte lockTime = do
   coinPaths <- Map.fromList <$> mapM (coinWithPath pool) coins
   recipientPaths <- poolPaths pool (fst <$> recipients)
-  built <- liftEither $ buildSendAll pool.poolNetwork unit gen SendAllCoins {coins, coinPaths, recipientPaths} recipients feeByte lockTime
+  built <- orFail $ buildSendAll pool.poolNetwork unit gen SendAllCoins {coins, coinPaths, recipientPaths} recipients feeByte lockTime
   spentFrom <- coinParents (coinsSpentBy built.tx coins)
   return $ TxSignData built.tx spentFrom built.inputPaths built.outputPaths (Just feeByte) Nothing [] noLabel
 

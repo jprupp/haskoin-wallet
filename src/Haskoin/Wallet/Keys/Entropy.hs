@@ -36,6 +36,7 @@ import Data.List.Split (chunksOf)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin.Crypto (Mnemonic, fromMnemonic, toMnemonic)
+import Haskoin.Wallet.Failure (Failure, failWith, orFail)
 import Numeric.Natural (Natural)
 import System.Directory (doesPathExist)
 import System.Entropy (getEntropy)
@@ -116,7 +117,7 @@ randomDevice = "/dev/random"
 -- | Random bytes of the operating system, with the name of their source:
 -- the device \/dev\/random where the machine has it, read directly rather
 -- than through a library, and the entropy package elsewhere
-systemEntropy :: (MonadIO m) => Natural -> ExceptT String m (Text, BS.ByteString)
+systemEntropy :: (MonadIO m) => Natural -> ExceptT Failure m (Text, BS.ByteString)
 systemEntropy = entropyAt randomDevice
 
 -- | Random bytes from the device at the given path, or from the entropy
@@ -127,7 +128,7 @@ systemEntropy = entropyAt randomDevice
 -- makes a mnemonic. A source that fails, or gives fewer bytes than asked,
 -- fails the command. The bytes themselves are taken as they come: see
 -- 'checkSource'.
-entropyAt :: (MonadIO m) => FilePath -> Natural -> ExceptT String m (Text, BS.ByteString)
+entropyAt :: (MonadIO m) => FilePath -> Natural -> ExceptT Failure m (Text, BS.ByteString)
 entropyAt path bytes = do
   -- The status of the path itself, a link included, where the stat that
   -- follows links sees nothing behind a broken one
@@ -135,23 +136,23 @@ entropyAt path bytes = do
   (source, entropy) <- case found of
     Left e
       | isDoesNotExistError e -> (,) "System.Entropy.getEntropy" <$> systemIO (getEntropy (fromIntegral bytes))
-      | otherwise -> throwError (couldNotRead e)
+      | otherwise -> failWith (couldNotRead e)
     Right _ -> do
       exists <- systemIO (doesPathExist path)
-      unless exists $ throwError $ path <> " is a link to nothing, so hw does not read it: " <> checkMachine
+      unless exists $ failWith $ path <> " is a link to nothing, so hw does not read it: " <> checkMachine
       device <- isCharacterDevice <$> systemIO (getFileStatus path)
-      unless device $ throwError $ path <> " is not a device, so hw does not read it: " <> checkMachine
+      unless device $ failWith $ path <> " is not a device, so hw does not read it: " <> checkMachine
       (,) (Text.pack path) <$> systemIO (withBinaryFile path ReadMode (`BS.hGet` fromIntegral bytes))
   unless (BS.length entropy == fromIntegral bytes) $
-    throwError $
+    failWith $
       "The operating system gave " <> show (BS.length entropy) <> " bytes of entropy, not " <> show bytes
   return (source, entropy)
   where
     checkMachine = "check this machine before you make a mnemonic on it"
 
 -- | An action of the system that reads entropy, its failure told
-systemIO :: (MonadIO m) => IO a -> ExceptT String m a
-systemIO io = liftIO (try io) >>= either (throwError . couldNotRead) return
+systemIO :: (MonadIO m) => IO a -> ExceptT Failure m a
+systemIO io = liftIO (try io) >>= either (failWith . couldNotRead) return
 
 -- | The error of a read of the system that failed
 couldNotRead :: IOException -> String
@@ -168,11 +169,11 @@ sampleSize = 64
 -- entropy for a pattern would leave out a few of its values, and take a
 -- little from the entropy of all of them; a sample thrown away takes
 -- nothing.
-checkSource :: (Monad m) => (Natural -> ExceptT String m (Text, BS.ByteString)) -> ExceptT String m ()
+checkSource :: (Monad m) => (Natural -> ExceptT Failure m (Text, BS.ByteString)) -> ExceptT Failure m ()
 checkSource readEntropy = do
   (_, sample) <- readEntropy sampleSize
   when (hasPattern sample) $
-    throwError "The operating system gave bytes with a pattern that random bytes about never have: its entropy is broken"
+    failWith "The operating system gave bytes with a pattern that random bytes about never have: its entropy is broken"
 
 {- A new mnemonic -}
 
@@ -216,9 +217,9 @@ newMnemonic system diceM = do
 -- | Where a new mnemonic comes from
 data Sources m = Sources
   { -- | The entropy of the system: the name of its source and its bytes
-    readSystem :: Natural -> ExceptT String m (Text, BS.ByteString),
+    readSystem :: Natural -> ExceptT Failure m (Text, BS.ByteString),
     -- | The entropy of dice rolls, when the user adds them
-    askDice :: Maybe (Natural -> ExceptT String m BS.ByteString),
+    askDice :: Maybe (Natural -> ExceptT Failure m BS.ByteString),
     -- | A message to the user
     say :: String -> m ()
   }
@@ -238,14 +239,14 @@ readingSystem = "Reading the entropy of the system, which can take a moment whil
 -- rolls. The rolls cannot depend on bytes the user never sees. So the mix
 -- is as strong as the stronger of the two. A source that fails also fails
 -- before the user rolls a die. The user is told before the first read.
-genMnemonic :: (Monad m) => Sources m -> Natural -> ExceptT String m (Text, Mnemonic)
+genMnemonic :: (Monad m) => Sources m -> Natural -> ExceptT Failure m (Text, Mnemonic)
 genMnemonic sources bytes = do
-  void . liftEither $ mnemonicWordCount bytes
+  void . orFail $ mnemonicWordCount bytes
   lift $ say sources readingSystem
   checkSource (readSystem sources)
   (source, system) <- readSystem sources bytes
   diceM <- traverse ($ bytes) (askDice sources)
-  mnem <- liftEither $ newMnemonic system diceM
+  mnem <- orFail $ newMnemonic system diceM
   return (withDice diceM source, mnem)
 
 -- | The name of the sources of a new secret: that of the system, and the

@@ -181,7 +181,7 @@ where
 
 import Conduit (MonadUnliftIO)
 import Control.Monad (forM, forM_, unless, when)
-import Control.Monad.Except (ExceptT, throwError)
+import Control.Monad.Except (ExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Bytewise.Json (FromJSON (..), ToJSON (..), object, withObject, (.:), (.:?), (.=))
@@ -200,6 +200,7 @@ import qualified Database.Persist as P
 import Database.Persist.Sql (Single (..), rawExecute, rawSql)
 import Haskoin
 import Haskoin.Wallet.Database
+import Haskoin.Wallet.Failure (Failure, failWith)
 import Haskoin.Wallet.Tags
 import Haskoin.Wallet.Util (rowLimit)
 import Numeric.Natural (Natural)
@@ -228,10 +229,10 @@ heldTag tag = fmap (ShownTag tag . readTagColor . dBTagColor) <$> P.get (DBTagKe
 -- filters by a tag, or a payment that spends from one, is refused a word
 -- that is no tag. The user most likely mistyped it, and an empty answer
 -- would not say so.
-requireTags :: (MonadUnliftIO m) => [Tag] -> ExceptT String (DB m) [ShownTag]
+requireTags :: (MonadUnliftIO m) => [Tag] -> ExceptT Failure (DB m) [ShownTag]
 requireTags tags = forM tags $ \tag -> do
   heldM <- lift (heldTag tag)
-  maybe (throwError (noSuchTag tag)) return heldM
+  maybe (failWith (noSuchTag tag)) return heldM
 
 -- | The refusal of a word that is no tag of the database
 noSuchTag :: Tag -> String
@@ -1053,7 +1054,7 @@ txsKeptAmong pool kept txids = do
 --
 -- The database walks the summaries of the pool by their primary key,
 -- which holds the id, and reads no summary.
-txidsKept :: (MonadUnliftIO m) => Pool n -> TxTagFilter -> ExceptT String (DB m) [TxHash]
+txidsKept :: (MonadUnliftIO m) => Pool n -> TxTagFilter -> ExceptT Failure (DB m) [TxHash]
 txidsKept pool kept = do
   found <- lift . select . from $ \t -> do
     where_ $
@@ -1061,7 +1062,7 @@ txidsKept pool kept = do
         &&. t ^. DBTxInfoNetwork ==. val (poolNetworkName pool)
         &&. txKept kept t
     return (t ^. DBTxInfoTxid)
-  either throwError return (mapM (\(Value txid) -> bytesToHash txid) found)
+  either failWith return (mapM (\(Value txid) -> bytesToHash txid) found)
 
 -- | The ids of every transaction of a pool the filter keeps, when they
 -- are at most the number given, or Nothing when they are more. The

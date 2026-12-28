@@ -29,6 +29,7 @@ import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.Portfolio (portfolioPool)
 import Haskoin.Wallet.Database.RawTx
 import Haskoin.Wallet.Database.TxInfo (TxInfo (..), TxSummary (..))
+import Haskoin.Wallet.Failure (Failure, failureSaying)
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath, legacyPath, pathStep)
 import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.TestUtils
@@ -649,13 +650,13 @@ bothTypesSpec =
 -- | Portfolio 0 of the test wallet on Bitcoin, holding a coin of 400000 at
 -- the first receiving address of its bip44 account, confirmed at height 0,
 -- the best block
-fundedPool :: Config -> ExceptT String (DB IO) (Pool 'Btc, Tx 'Btc)
+fundedPool :: Config -> ExceptT Failure (DB IO) (Pool 'Btc, Tx 'Btc)
 fundedPool cfg = fundedAt cfg [400000]
 
 -- | Portfolio 0 of the test wallet on Bitcoin, holding a coin of each
 -- value at the receiving addresses of its bip44 account in order, /0/0
 -- first, confirmed at height 0, the best block, and paid by 'fundingWorth'
-fundedAt :: Config -> [Natural] -> ExceptT String (DB IO) (Pool 'Btc, Tx 'Btc)
+fundedAt :: Config -> [Natural] -> ExceptT Failure (DB IO) (Pool 'Btc, Tx 'Btc)
 fundedAt cfg values = do
   pool <- testPool
   (accId, _) <- testNewAcc
@@ -671,7 +672,7 @@ fundedAt cfg values = do
 -- for the first values, and a coin of each of the second values at the
 -- receiving addresses of its bip84 account in order, /0/0 first, confirmed
 -- at the best block and paid by 'segwitFundingWorth'
-fundedBoth :: Config -> [Natural] -> [Natural] -> ExceptT String (DB IO) (Pool 'Btc)
+fundedBoth :: Config -> [Natural] -> [Natural] -> ExceptT Failure (DB IO) (Pool 'Btc)
 fundedBoth cfg legacyValues segwitValues = do
   (pool, _) <- fundedAt cfg legacyValues
   (segwitId, _) <- testNewSegwitAcc
@@ -700,7 +701,7 @@ spentBy tsd = (.outpoint) <$> (txSignDataTx tsd).inputs
 -- largest coins first, at 10 satoshis per virtual byte, the sender paying
 -- the fee, from coins with one confirmation: with the configuration, the
 -- one type of coins it may spend, coin control and where its change goes
-paying :: Config -> Pool 'Btc -> Maybe AccountKind -> Natural -> CoinControl -> ChangeTo 'Btc -> ExceptT String (DB IO) (TxSignData 'Btc)
+paying :: Config -> Pool 'Btc -> Maybe AccountKind -> Natural -> CoinControl -> ChangeTo 'Btc -> ExceptT Failure (DB IO) (TxSignData 'Btc)
 paying cfg pool coinType amount control changeTo =
   (.signData) <$> buildTxSignData cfg (mkStdGen 0) LargestFirst pool coinType [(otherAddr 0, amount)] 10 800002 SenderPays 1 [] control changeTo
 
@@ -962,7 +963,7 @@ changeTypeSpec =
 
 -- | A payment of the amount to otherAddr 0 from the portfolio, by the
 -- largest coins first, at 10 satoshis per virtual byte
-payBack :: Config -> Pool 'Btc -> Natural -> ChangeTo 'Btc -> ExceptT String (DB IO) (TxSignData 'Btc)
+payBack :: Config -> Pool 'Btc -> Natural -> ChangeTo 'Btc -> ExceptT Failure (DB IO) (TxSignData 'Btc)
 payBack cfg pool amount = paying cfg pool Nothing amount NoCoinControl
 
 -- | The refusal of an address the change cannot go back to
@@ -1040,7 +1041,7 @@ changeBackSpec = do
       inDatabaseE $ do
         (pool, _) <- fundedPool cfg
         result <- lift $ runExceptT $ payBack cfg pool 350000 (ChangeBackTo (otherAddr 5))
-        liftIO $ result `shouldBe` Left notOfThePortfolio
+        liftIO $ result `shouldBe` Left (failureSaying notOfThePortfolio)
 
     -- The first receiving address of portfolio 1 of the same wallet
     it "is refused at an address of another portfolio of the wallet" $
@@ -1050,7 +1051,7 @@ changeBackSpec = do
         (otherId, _) <- accountOf other btc Bip44
         _ <- genExtAddress cfg otherId ""
         result <- lift $ runExceptT $ payBack cfg pool 350000 (ChangeBackTo account1Addr)
-        liftIO $ result `shouldBe` Left notOfThePortfolio
+        liftIO $ result `shouldBe` Left (failureSaying notOfThePortfolio)
 
     it "is refused at an address of a portfolio of another wallet" $
       inDatabaseE $ do
@@ -1058,7 +1059,7 @@ changeBackSpec = do
         (otherId, _) <- testNewAcc2
         _ <- genExtAddress cfg otherId ""
         result <- lift $ runExceptT $ payBack cfg pool 350000 (ChangeBackTo externalAddr2)
-        liftIO $ result `shouldBe` Left notOfThePortfolio
+        liftIO $ result `shouldBe` Left (failureSaying notOfThePortfolio)
 
     -- The first receiving address of the portfolio on Bitcoin Cash, which
     -- its account there has, for a payment on Bitcoin
@@ -1068,7 +1069,7 @@ changeBackSpec = do
         (cashId, _) <- testNewAccBch
         _ <- genExtAddress cfg cashId ""
         result <- lift $ runExceptT $ payBack cfg pool 350000 (ChangeBackTo (keyHashOn bchExternalAddr))
-        liftIO $ result `shouldBe` Left notOfThePortfolio
+        liftIO $ result `shouldBe` Left (failureSaying notOfThePortfolio)
 
     -- /0/1 of the bip44 account, which the wallet has not handed out: the
     -- database knows the addresses it generated, and no other
@@ -1076,7 +1077,7 @@ changeBackSpec = do
       inDatabaseE $ do
         (pool, _) <- fundedPool cfg
         result <- lift $ runExceptT $ payBack cfg pool 350000 (ChangeBackTo (externalAddr 1))
-        liftIO $ result `shouldBe` Left notOfThePortfolio
+        liftIO $ result `shouldBe` Left (failureSaying notOfThePortfolio)
 
     -- Fee: 10 + 148 + 34 = 192 bytes * 10 = 1920, and 400000 - 1920 = 398080
     it "pays nothing to the address when the payment has no change" $
@@ -1178,7 +1179,7 @@ changeBackSpec = do
 -- | Portfolio 0 of the test wallet on Bitcoin Cash, holding a coin of
 -- 400000 at the first receiving address of its account there, confirmed
 -- at the best block
-fundedCash :: Config -> ExceptT String (DB IO) (Pool 'Bch)
+fundedCash :: Config -> ExceptT Failure (DB IO) (Pool 'Bch)
 fundedCash cfg = do
   portfolio <- testPortfolio
   (accId, _) <- testNewAccBch

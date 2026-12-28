@@ -33,6 +33,7 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Export.AddressSelection (AddressSelection (..))
 import Haskoin.Wallet.Export.TxSelection (TxSelection (..))
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Network (On (..))
 import Haskoin.Wallet.Tags (Tag)
 
@@ -56,7 +57,7 @@ import Haskoin.Wallet.Tags (Tag)
 --
 -- The tags are read as the listing is, without the lock of the commands
 -- ('readOnce').
-keptTagsOfListing :: Config -> Command -> IO (Either String (Maybe KeptTags))
+keptTagsOfListing :: Config -> Command -> IO (Either Failure (Maybe KeptTags))
 keptTagsOfListing cfg cmd =
   readOnce cfg $ case cmd of
     CommandAddresses _ _ kept _ _ -> keptRowTagsNamed "Addresses" kept
@@ -72,7 +73,7 @@ keptTagsOfListing cfg cmd =
 -- the words for the rows without a tag when it keeps them. Nothing when
 -- it keeps every row. A word that is no tag of the database is refused
 -- ('requireTags').
-keptTagsNamed :: String -> [Tag] -> [Tag] -> Maybe String -> ExceptT String (DB IO) (Maybe KeptTags)
+keptTagsNamed :: String -> [Tag] -> [Tag] -> Maybe String -> ExceptT Failure (DB IO) (Maybe KeptTags)
 keptTagsNamed noun rowTags atAddresses withoutTag
   | null rowTags && null atAddresses && isNothing withoutTag = return Nothing
   | otherwise = Just <$> (KeptTags noun <$> requireTags rowTags <*> requireTags atAddresses <*> pure withoutTag)
@@ -82,7 +83,7 @@ keptTagsNamed noun rowTags atAddresses withoutTag
 -- the rows without a tag when it keeps them. addresses, balances,
 -- contacts and the balance statement of some addresses all say it in
 -- these words.
-keptRowTagsNamed :: String -> TagFilter -> ExceptT String (DB IO) (Maybe KeptTags)
+keptRowTagsNamed :: String -> TagFilter -> ExceptT Failure (DB IO) (Maybe KeptTags)
 keptRowTagsNamed noun kept = keptTagsNamed noun kept.keptTags [] ("without a tag" <$ guard kept.keptUntagged)
 
 -- | The tags a filter of transactions keeps them by, under the name
@@ -91,7 +92,7 @@ keptRowTagsNamed noun kept = keptTagsNamed noun kept.keptTags [] ("without a tag
 -- (the type t'Haskoin.Wallet.Database.Tag.TxTagFilter'). txs, pendingtxs, and
 -- the statement and the journal of some transactions all say it in
 -- these words.
-keptTxTagsNamed :: String -> TxTagFilter -> ExceptT String (DB IO) (Maybe KeptTags)
+keptTxTagsNamed :: String -> TxTagFilter -> ExceptT Failure (DB IO) (Maybe KeptTags)
 keptTxTagsNamed noun kept =
   keptTagsNamed noun kept.keptTxTags kept.keptAddressTags ("without a tag or a tagged contact" <$ guard kept.keptUntaggedTxs)
 
@@ -105,7 +106,7 @@ keptTxTagsNamed noun kept =
 -- condition of txs ('txidsKept'), in the transaction the caller runs.
 -- So the selection is what txs lists with the same options in each
 -- portfolio, and it agrees with the history the caller reads next.
-txSelection :: Config -> [Portfolio] -> TxTagFilter -> ExceptT String (DB IO) (Maybe TxSelection)
+txSelection :: Config -> [Portfolio] -> TxTagFilter -> ExceptT Failure (DB IO) (Maybe TxSelection)
 txSelection cfg portfolios kept = do
   named <- keptTxTagsNamed "Transactions" kept
   forM named $ \tags -> do
@@ -125,7 +126,7 @@ txSelection cfg portfolios kept = do
 -- Only the addresses that have a tag are read, each with its tags
 -- ('accountAddressTags'): the selection takes any other address for one
 -- without a tag.
-addressSelection :: Config -> [Portfolio] -> TagFilter -> ExceptT String (DB IO) (Maybe AddressSelection)
+addressSelection :: Config -> [Portfolio] -> TagFilter -> ExceptT Failure (DB IO) (Maybe AddressSelection)
 addressSelection cfg portfolios kept = do
   named <- keptRowTagsNamed "Addresses" kept
   forM named $ \tags -> do

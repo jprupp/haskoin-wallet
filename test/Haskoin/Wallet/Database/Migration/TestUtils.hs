@@ -44,6 +44,7 @@ import Database.Persist.Sql (PersistValue (..), Single (..), rawExecute, rawSql,
 import Haskoin.Wallet.Database (DB, DBVersion (..), globalMigration, migrateAll)
 import Haskoin.Wallet.Database.Backup (CopyStamp (..))
 import Haskoin.Wallet.Database.Migration (Hooks (..), Step, migrateDB, migrateWith)
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.TestUtils (createTables, inMemory, tableRows)
 
 -- | Commit the fixture, as the hw that wrote the database did. A failed
@@ -86,7 +87,7 @@ loggingHooks = do
 -- | The migration of hw, with its steps and to its latest version, of a
 -- database said to be at the path given, with what it does outside the
 -- database written down ('loggingHooks')
-migrateAndLog :: FilePath -> DB IO (Either String (), [String])
+migrateAndLog :: FilePath -> DB IO (Either Failure (), [String])
 migrateAndLog path = do
   (hooks, events) <- liftIO loggingHooks
   result <- migrateDB hooks path
@@ -95,7 +96,7 @@ migrateAndLog path = do
 -- | The frame of the migration with the steps given, to the version
 -- given, as the spec of a step runs it, with what it does outside the
 -- database written down ('loggingHooks')
-migrateWithAndLog :: Int -> [Step IO] -> DB IO (Either String (), [String])
+migrateWithAndLog :: Int -> [Step IO] -> DB IO (Either Failure (), [String])
 migrateWithAndLog target steps = do
   (hooks, events) <- liftIO loggingHooks
   result <- migrateWith target steps hooks databasePath

@@ -12,7 +12,7 @@ module Haskoin.Wallet.Commands.WalletFile
 where
 
 import Control.Monad (unless, when)
-import Control.Monad.Except (ExceptT (..), throwError, withExceptT)
+import Control.Monad.Except (ExceptT (..), withExceptT)
 import Control.Monad.Trans.Class (lift)
 import Data.Maybe (isNothing)
 import Haskoin.Wallet.Cli.Response
@@ -22,6 +22,7 @@ import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Contact (hasContacts)
 import Haskoin.Wallet.Database.Portfolio
+import Haskoin.Wallet.Failure (Failure, failWith, reworded)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Util
 import Haskoin.Wallet.WalletFile (ImportScope (..), databaseRecords, holdsAnything, importFile, readWalletFile, walletRecords)
@@ -42,10 +43,10 @@ cmdImportWallet cfg scope file =
     content <- liftEitherIO $ readTextFile file
     -- A key or a descriptor alone, or a file of another kind, holds no
     -- record: it is refused, not read as an empty file
-    unless (holdsAnything (readWalletFile content)) $ throwError (couldNotRead file notAWalletFile)
+    unless (holdsAnything (readWalletFile content)) $ failWith (couldNotRead file notAWalletFile)
     -- The import is undone whole when it is refused, which the refusal
     -- says. show shares its refusals, and changes nothing either way.
-    (report, active) <- withActiveAfter $ withExceptT (<> ". Nothing was changed") (importFile scope content)
+    (report, active) <- withActiveAfter $ withExceptT (reworded (<> ". Nothing was changed")) (importFile scope content)
     return (ResponseImport report active)
 
 -- | Why a file without any record is refused by importwallet
@@ -109,12 +110,12 @@ cmdExportWallet cfg walletM portfolioM file =
 -- ('noWallets'), since its file would be empty. Without a wallet and
 -- with contacts, the portfolios are none, and the file is the address
 -- book.
-portfoliosToExport :: Maybe Natural -> Maybe Natural -> ExceptT String (DB IO) [Portfolio]
+portfoliosToExport :: Maybe Natural -> Maybe Natural -> ExceptT Failure (DB IO) [Portfolio]
 portfoliosToExport walletM portfolioM = case (walletM, portfolioM) of
   (Nothing, Nothing) -> do
     portfolios <- lift getAllPortfolios
     contacts <- lift hasContacts
-    when (null portfolios && not contacts) $ throwError noWallets
+    when (null portfolios && not contacts) $ failWith noWallets
     return portfolios
   (Just wallet, Nothing) -> lift . walletPortfolios =<< walletNamed wallet
   (_, Just index) -> do

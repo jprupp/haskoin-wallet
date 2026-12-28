@@ -28,6 +28,7 @@ import Data.List (dropWhileEnd, stripPrefix)
 import Data.Text (Text)
 import Data.Text.Encoding (decodeUtf8', encodeUtf8)
 import GHC.IO.Exception (IOException (..))
+import Haskoin.Wallet.Failure (Failure, failWith, orFail)
 import Haskoin.Wallet.Util
 import qualified System.Directory as D
 import System.FilePath (takeDirectory, takeFileName, (</>))
@@ -58,22 +59,22 @@ import System.Posix.Unistd (fileSynchronise)
 -- the standard output either: the answer of the command goes there, and a
 -- file of hw is its owner's alone to read, which a stream is not. A user
 -- who means a file named @-@ writes it with its directory, @.\/-@.
-checkFileToWrite :: (MonadIO m) => FilePath -> ExceptT String m ()
+checkFileToWrite :: (MonadIO m) => FilePath -> ExceptT Failure m ()
 checkFileToWrite path = do
-  when (null path) $ throwError "The file name is empty: give the name of a new file"
-  when (path == "-") $ throwError "hw writes files only, not the standard output: give a file name in place of -"
+  when (null path) $ failWith "The file name is empty: give the name of a new file"
+  when (path == "-") $ failWith "hw writes files only, not the standard output: give a file name in place of -"
   folder <- liftIO $ D.doesDirectoryExist path
-  when folder $ throwError (path <> " is a folder: give the name of a new file")
+  when folder $ failWith (path <> " is a folder: give the name of a new file")
   taken <- liftIO $ pathTaken path
-  when taken $ throwError ("The file " <> path <> " exists already, and hw never overwrites a file: give another name, or delete it first")
+  when taken $ failWith ("The file " <> path <> " exists already, and hw never overwrites a file: give another name, or delete it first")
   tryFileAt path
 
 -- | Refuse a file that a replacement could not write, before the command
 -- does its work: one the user cannot write ('replacedFile'), with the
 -- reason of the system. signtx asks so before the user types a secret, as
 -- 'checkFileToWrite' does for a new file.
-checkFileToReplace :: (MonadIO m) => FilePath -> ExceptT String m ()
-checkFileToReplace file = liftEither . first (couldNotWrite file) =<< liftIO (systemReason (void (replacedFile file)))
+checkFileToReplace :: (MonadIO m) => FilePath -> ExceptT Failure m ()
+checkFileToReplace file = orFail . first (couldNotWrite file) =<< liftIO (systemReason (void (replacedFile file)))
 
 -- | Whether something has the path: a file, or a link, even one to
 -- nothing, which the write would follow. The system said "file exists"
@@ -87,7 +88,7 @@ pathTaken path = (||) <$> D.doesPathExist path <*> (D.pathIsSymbolicLink path `c
 -- | Refuse a path where the system refuses a new file, with its reason:
 -- an empty file is made there as the write makes it ('claimPath'), then
 -- removed at once. A directory at the path is refused as one.
-tryFileAt :: (MonadIO m) => FilePath -> ExceptT String m ()
+tryFileAt :: (MonadIO m) => FilePath -> ExceptT Failure m ()
 tryFileAt path = liftEitherIO $ first (couldNotWrite path) <$> systemReason (claimPath path >> D.removeFile path)
 
 -- | A path as a word of the shell, for a command the user may copy: as
@@ -208,16 +209,16 @@ privateDirectory dir = do
 -- empty ("Haskoin.Wallet.Config" says so of ~\/.hw, and
 -- "Haskoin.Wallet.Database.Backup" of the directories of the backups).
 -- Nothing is created. A path with nothing at it passes: it is no link.
-checkDirectoryLink :: FilePath -> ExceptT String IO ()
+checkDirectoryLink :: FilePath -> ExceptT Failure IO ()
 checkDirectoryLink dir = do
-  linked <- liftEither . first notRead =<< liftIO (systemReason (isSymbolicLink dir))
+  linked <- orFail . first notRead =<< liftIO (systemReason (isSymbolicLink dir))
   when linked $ do
     target <- liftIO $ D.getSymbolicLinkTarget dir
     isDirectory <- liftIO $ D.doesDirectoryExist dir
     -- doesPathExist follows the link, so it is False for a link that
     -- leads nowhere
     exists <- liftIO $ D.doesPathExist dir
-    unless isDirectory . throwError $
+    unless isDirectory . failWith $
       if exists
         then "The directory " <> dir <> " links to " <> target <> ", which is not a directory"
         else "The directory " <> dir <> " links to " <> target <> ", which does not exist. If it is on a drive, mount the drive and try again."
@@ -237,7 +238,7 @@ checkDirectoryLink dir = do
 -- link, when the link leads to a second link. A link whose target the
 -- system does not let hw reach, as in a directory closed to the user, is
 -- refused with the reason of the system: its target may well be there.
-checkFileLink :: String -> FilePath -> ExceptT String IO ()
+checkFileLink :: String -> FilePath -> ExceptT Failure IO ()
 checkFileLink kind file = do
   linked <- liftIO $ either (const False) id <$> systemReason (isSymbolicLink file)
   when linked $ do
@@ -248,10 +249,10 @@ checkFileLink kind file = do
       Left failure
         | isDoesNotExistError failure -> do
             missing <- liftIO $ chainEnd file
-            throwError (kind <> " " <> file <> " links to " <> missing <> ", which does not exist. If it is on a drive, mount the drive and try again.")
+            failWith (kind <> " " <> file <> " links to " <> missing <> ", which does not exist. If it is on a drive, mount the drive and try again.")
         | otherwise -> do
             target <- liftIO $ D.getSymbolicLinkTarget file
-            throwError (kind <> " " <> file <> " links to " <> target <> ", which could not be read: " <> ioReason failure)
+            failWith (kind <> " " <> file <> " links to " <> target <> ", which could not be read: " <> ioReason failure)
 
 -- | The path a chain of links ends at, when the chain leads nowhere: the
 -- target of the last link, read from the directory of that link. The

@@ -14,7 +14,7 @@ where
 
 import Control.Applicative ((<|>))
 import Control.Monad (unless, when)
-import Control.Monad.Except (ExceptT (..), liftEither, throwError)
+import Control.Monad.Except (ExceptT (..))
 import Control.Monad.Trans.Class (lift)
 import Data.Foldable (for_)
 import Data.Maybe (isJust)
@@ -34,6 +34,7 @@ import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Contact
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
+import Haskoin.Wallet.Failure (Failure, failWith, orFail)
 import Haskoin.Wallet.Network (onNetwork)
 import Haskoin.Wallet.Util (checkTypedText)
 
@@ -61,17 +62,17 @@ cmdLabel :: Config -> Label -> IO Response
 cmdLabel cfg opts =
   runDBResponse cfg $ do
     let word = opts.labelled
-    label <- maybe (throwError (labelAlone word)) return opts.label
-    for_ (indexedName word) (throwError . describedByName label)
+    label <- maybe (failWith (labelAlone word)) return opts.label
+    for_ (indexedName word) (failWith . describedByName label)
     case readDescribed word of
       Just described -> describeActive cfg described opts.target label
       Nothing -> do
-        liftEither $ checkTypedText "label" label
-        labelled <- liftEither (readLabelled word)
+        orFail $ checkTypedText "label" label
+        labelled <- orFail (readLabelled word)
         case labelled of
           LabelledAddress typed -> do
             unless (readsAsAddress typed) $
-              throwError (namesNothing "label" "the label" "ADDRESS|TXID|PATH|portfolio|wallet LABEL" typed)
+              failWith (namesNothing "label" "the label" "ADDRESS|TXID|PATH|portfolio|wallet LABEL" typed)
             refuseType "an address"
             named <- namedAddress (notHeldOrKept cfg typed) cfg opts.target.network typed
             case named of
@@ -86,11 +87,11 @@ cmdLabel cfg opts =
             (accId, row) <- heldAddressAt cfg portfolio opts.target.network (kindM <|> opts.target.kind) AddrExternal index
             addressAnswer accId =<< labelAddress row label
           LabelledPath _ AddrInternal _ ->
-            throwError changeTakesNoLabel
+            failWith changeTakesNoLabel
           LabelledTx named -> do
             refuseType "a transaction"
             when (isJust opts.target.network) $
-              throwError "label takes no --network with a transaction: its label is the same in every portfolio that holds it"
+              failWith "label takes no --network with a transaction: its label is the same in every portfolio that holds it"
             hash <- walletTxHashOf named
             -- One on hidden networks alone is refused before it is
             -- labelled. Otherwise it is labelled wherever it is, and
@@ -99,9 +100,10 @@ cmdLabel cfg opts =
             views <- labelTransaction hash label
             ResponseLabelledTxs TxLabelled (onShownNetworks cfg onNetwork views) <$> activePortfolioRef
   where
+    refuseType :: String -> ExceptT Failure (DB IO) ()
     refuseType what =
       when (isJust opts.target.kind) $
-        throwError ("label takes no --type with " <> what)
+        failWith ("label takes no --type with " <> what)
 
 -- | The refusal of a first word of label, tag or untag that is neither a
 -- path nor a hash, and that reads as an address on no network
@@ -167,11 +169,11 @@ describedByName description = \case
 --
 -- A description is of the whole portfolio, or of the whole wallet, so
 -- --network and --type are refused with it.
-describeActive :: Config -> Described -> Target -> Text -> ExceptT String (DB IO) Response
+describeActive :: Config -> Described -> Target -> Text -> ExceptT Failure (DB IO) Response
 describeActive cfg described target description = do
-  when (isJust target.network) $ throwError (refusedOption "--network")
-  when (isJust target.kind) $ throwError (refusedOption "--type")
-  liftEither $ checkTypedText "description" description
+  when (isJust target.network) $ failWith (refusedOption "--network")
+  when (isJust target.kind) $ failWith (refusedOption "--type")
+  orFail $ checkTypedText "description" description
   portfolio <- requireActivePortfolio
   lift $ case described of
     DescribedPortfolio -> setPortfolioDescription portfolio.portfolioId description

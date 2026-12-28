@@ -24,6 +24,7 @@ import Data.Text.Encoding (encodeUtf8)
 import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret (..))
 import Haskoin.Wallet.Cli.Prompt
+import Haskoin.Wallet.Failure (Failure, failureSaying)
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
@@ -54,17 +55,17 @@ spec = do
 -- the answer, what hw showed, prompts and messages in order, and the
 -- lines left untyped. The lines are typed ahead, as a paste has them: hw
 -- reads them one by one, and those it forgets are left to nobody.
-answering :: [Text] -> (Terminal -> ExceptT String IO a) -> IO (Either String a, [String], [Text])
+answering :: [Text] -> (Terminal -> ExceptT Failure IO a) -> IO (Either Failure a, [String], [Text])
 answering lines' question = (\(answer, shown, left, _) -> (answer, shown, left)) <$> scripted lines' question
 
 -- | The prompts of the questions that hw asked without echo, on a
 -- terminal that types the given lines: those of its secrets, and no other
-askedWithoutEcho :: [Text] -> (Terminal -> ExceptT String IO a) -> IO [String]
+askedWithoutEcho :: [Text] -> (Terminal -> ExceptT Failure IO a) -> IO [String]
 askedWithoutEcho lines' question = (\(_, _, _, hidden) -> hidden) <$> scripted lines' question
 
 -- | The scripted terminal of 'answering': its three results, then the
 -- prompts of the questions asked without echo
-scripted :: [Text] -> (Terminal -> ExceptT String IO a) -> IO (Either String a, [String], [Text], [String])
+scripted :: [Text] -> (Terminal -> ExceptT Failure IO a) -> IO (Either Failure a, [String], [Text], [String])
 scripted lines' question = do
   left <- newIORef lines'
   shown <- newIORef []
@@ -87,7 +88,7 @@ scripted lines' question = do
   (,,,) answer <$> readIORef shown <*> readIORef left <*> readIORef hidden
 
 -- | The answer alone
-answerOf :: [Text] -> (Terminal -> ExceptT String IO a) -> IO (Either String a)
+answerOf :: [Text] -> (Terminal -> ExceptT Failure IO a) -> IO (Either Failure a)
 answerOf lines' question = (\(answer, _, _) -> answer) <$> answering lines' question
 
 -- | Ask a question on the real terminal, with the bytes given as its
@@ -562,7 +563,7 @@ signingSpec =
 
     it "fails after three attempts that do not match, asking no more" $ do
       (answer, _, left) <- signingKeyOf [typoWords, testPassphrase, typoWords, testPassphrase, typoWords, testPassphrase, testWords]
-      (answer, left) `shouldBe` (Left mismatch, [testWords])
+      (answer, left) `shouldBe` (Left (failureSaying mismatch), [testWords])
 
     -- The bip44 account 0 on testnet of the backup of the device tests
     let sharesAccount = fromJust $ xPubImport btcTestnet3 testSharesTestnetXPub
@@ -872,16 +873,16 @@ sweepKeysSpec =
     -- reads, with no name of a function of the program
     it "are refused from a file that does not exist, which is named" $
       inScratchDirectory $ \dir ->
-        fromFile (dir </> "missing") `shouldReturn` Left ("The file " <> dir </> "missing" <> " could not be read: no such file or directory")
+        fromFile (dir </> "missing") `shouldReturn` Left (failureSaying ("The file " <> dir </> "missing" <> " could not be read: no such file or directory"))
 
     it "are refused from a file that is not UTF-8 text, which is named" $
       inScratchDirectory $ \dir -> do
         BS.writeFile (dir </> "keys") "\255\254"
-        fromFile (dir </> "keys") `shouldReturn` Left ("The file " <> dir </> "keys" <> " could not be read: it is not UTF-8 text")
+        fromFile (dir </> "keys") `shouldReturn` Left (failureSaying ("The file " <> dir </> "keys" <> " could not be read: it is not UTF-8 text"))
 
     it "are refused from a directory, which is named, with the reason" $
       inScratchDirectory $ \dir ->
-        fromFile dir `shouldReturn` Left ("The file " <> dir <> " could not be read: is a directory")
+        fromFile dir `shouldReturn` Left (failureSaying ("The file " <> dir <> " could not be read: is a directory"))
 
     -- A pipe has an end: the keys are all of it, as a key file has them
     it "are read from every line of an input that has an end, after one prompt" $

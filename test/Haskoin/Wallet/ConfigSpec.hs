@@ -22,6 +22,7 @@ import Haskoin (bch, bchRegTest, bchTest3, bchTest4, btc, btcRegTest, btcTest4)
 import Haskoin.Wallet.Amounts (AmountUnit (..))
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Config.View (View (..))
+import Haskoin.Wallet.Failure (failureSaying)
 import Haskoin.Wallet.FileIO (checkDirectoryLink)
 import Haskoin.Wallet.Keys (AccountKind (..))
 import Haskoin.Wallet.Network (AnyNetwork (..))
@@ -611,7 +612,7 @@ directorySpec = do
     it "is refused without a configuration file, with the way to set hw up, and gets no file" $
       inScratchDirectory $ \dir -> do
         cfg <- runExceptT $ readConfig dir
-        cfg `shouldBe` Left ("hw is not set up yet: there is no configuration file at " <> (dir </> "config.toml") <> ". Run hw without a command to set it up.")
+        cfg `shouldBe` Left (failureSaying ("hw is not set up yet: there is no configuration file at " <> (dir </> "config.toml") <> ". Run hw without a command to set it up."))
         doesFileExist (dir </> "config.toml") `shouldReturn` False
 
     it "is not created by a command that finds it missing" $
@@ -644,7 +645,7 @@ directorySpec = do
       inScratchDirectory $ \dir -> do
         Text.IO.writeFile (configFile dir) "gap = 0\n"
         cfg <- runExceptT $ readConfig dir
-        cfg `shouldBe` Left ("The configuration file " <> configFile dir <> " could not be read, at line 1: the key \"gap\" must be a whole number from 1 to 1000")
+        cfg `shouldBe` Left (failureSaying ("The configuration file " <> configFile dir <> " could not be read, at line 1: the key \"gap\" must be a whole number from 1 to 1000"))
 
     -- The configuration read works on the directory it was read from
     it "reads the defaults from a configuration file that only shows networks, without a warning" $
@@ -658,7 +659,7 @@ directorySpec = do
       inScratchDirectory $ \dir -> do
         Text.IO.writeFile (configFile dir) ""
         cfg <- runExceptT $ readConfig dir
-        cfg `shouldBe` Left ("The configuration file " <> configFile dir <> " could not be read, since it shows no network: no key such as \"host-btc\" names a server, \"local\" or \"offline\". Add a line for each network you work with, as in:\n  host-btc = \"offline\"")
+        cfg `shouldBe` Left (failureSaying ("The configuration file " <> configFile dir <> " could not be read, since it shows no network: no key such as \"host-btc\" names a server, \"local\" or \"offline\". Add a line for each network you work with, as in:\n  host-btc = \"offline\""))
 
     it "warns about a mistyped key, whose setting would otherwise keep its default without a word" $
       inScratchDirectory $ \dir -> do
@@ -743,7 +744,7 @@ directorySpec = do
       inScratchDirectory $ \dir -> do
         createDirectoryLink (dir </> "drive") (dir </> ".hw")
         checked <- runExceptT $ checkDirectoryLink (dir </> ".hw")
-        checked `shouldBe` Left ("The directory " <> (dir </> ".hw") <> " links to " <> (dir </> "drive") <> ", which does not exist. If it is on a drive, mount the drive and try again.")
+        checked `shouldBe` Left (failureSaying ("The directory " <> (dir </> ".hw") <> " links to " <> (dir </> "drive") <> ", which does not exist. If it is on a drive, mount the drive and try again."))
         doesPathExist (dir </> "drive") `shouldReturn` False
 
     it "passes the check of its link when it is not there at all, and is not created by it" $
@@ -758,7 +759,7 @@ directorySpec = do
       inScratchDirectory $ \dir -> do
         createDirectoryLink (dir </> "drive") (dir </> ".hw")
         opened <- runExceptT $ openDataDirectory (dir </> ".hw")
-        opened `shouldBe` Left ("The directory " <> (dir </> ".hw") <> " links to " <> (dir </> "drive") <> ", which does not exist. If it is on a drive, mount the drive and try again.")
+        opened `shouldBe` Left (failureSaying ("The directory " <> (dir </> ".hw") <> " links to " <> (dir </> "drive") <> ", which does not exist. If it is on a drive, mount the drive and try again."))
         doesPathExist (dir </> "drive") `shouldReturn` False
 
     it "is refused when it links to a file" $
@@ -766,13 +767,13 @@ directorySpec = do
         writeFile (dir </> "notes.txt") "my notes\n"
         createFileLink (dir </> "notes.txt") (dir </> ".hw")
         opened <- runExceptT $ openDataDirectory (dir </> ".hw")
-        opened `shouldBe` Left ("The directory " <> (dir </> ".hw") <> " links to " <> (dir </> "notes.txt") <> ", which is not a directory")
+        opened `shouldBe` Left (failureSaying ("The directory " <> (dir </> ".hw") <> " links to " <> (dir </> "notes.txt") <> ", which is not a directory"))
 
     -- The home directory it goes in is not there
     it "is refused when it cannot be created, with the reason the system gives" $
       inScratchDirectory $ \dir -> do
         opened <- runExceptT $ openDataDirectory (dir </> "no-home" </> ".hw")
-        opened `shouldBe` Left ("The directory " <> (dir </> "no-home" </> ".hw") <> " could not be created: no such file or directory")
+        opened `shouldBe` Left (failureSaying ("The directory " <> (dir </> "no-home" </> ".hw") <> " could not be created: no such file or directory"))
 
   -- hw makes ~/.hw with mode 700 and leaves the mode of one that is there
   -- as it is: it warns while other users may open it
@@ -830,7 +831,7 @@ firstFileSpec =
       inScratchDirectory $ \dir -> do
         Text.IO.writeFile (configFile dir) twoRequestsFile
         written <- runExceptT $ writeFirstConfig dir chosenKeys
-        written `shouldBe` Left ("The file " <> configFile dir <> " could not be written: file exists")
+        written `shouldBe` Left (failureSaying ("The file " <> configFile dir <> " could not be written: file exists"))
         Text.IO.readFile (configFile dir) `shouldReturn` twoRequestsFile
 
     -- A directory stands where the file goes
@@ -838,7 +839,7 @@ firstFileSpec =
       inScratchDirectory $ \dir -> do
         createDirectory (configFile dir)
         written <- runExceptT $ writeFirstConfig dir chosenKeys
-        written `shouldBe` Left ("The file " <> configFile dir <> " could not be written: is a directory")
+        written `shouldBe` Left (failureSaying ("The file " <> configFile dir <> " could not be written: is a directory"))
   where
     -- btc and btctest4 shown without a server, btctest4 the default
     -- network, bip84 the default type
@@ -927,7 +928,7 @@ changeSpec =
         Text.IO.writeFile (configFile dir) file
         changed <- runExceptT $ setConfigKeys dir [("unit", "sat"), ("gap", Toml.Integer 40)]
         changed
-          `shouldBe` Left ("The configuration file " <> configFile dir <> " would not read as before with this key changed. hw left it as it is. Change it by hand, with this line: gap = 40")
+          `shouldBe` Left (failureSaying ("The configuration file " <> configFile dir <> " would not read as before with this key changed. hw left it as it is. Change it by hand, with this line: gap = 40"))
         Text.IO.readFile (configFile dir) `shouldReturn` file
 
     -- The file of a user who wrote the table of the manual by hand: a

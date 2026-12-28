@@ -33,6 +33,7 @@ import Haskoin (Net (..), bch, bchRegTest, btc, btcRegTest, btcTest4, txHash, tx
 import Haskoin.Store.Api.Client (StoreFailure)
 import Haskoin.Store.Api.Errors (ApiError (..))
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Wallet.Failure (Failure, failureSaying, failureText)
 import Haskoin.Wallet.HwTestUtils (withServerAnswering, withServerClosingIdle, withServerCountingConnections, withServerNotingRequests, withServerNotingSending, withServerRedirecting, withServerRefusing)
 import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Store
@@ -83,7 +84,7 @@ checkedOnceSpec =
     it "answers no question when it fails its health check: each one fails with the message of the check" $ do
       answers <- newHealthAnswers
       let store = checkedOnce answers btc (unhealthy up)
-          failure :: ExceptT String IO a -> IO (Either String ())
+          failure :: ExceptT Failure IO a -> IO (Either Failure ())
           failure question = (() <$) <$> runExceptT question
       failures <-
         sequence
@@ -265,7 +266,7 @@ callSpec =
       withServerAnswering "[]" $ \_ _ -> do
         stores <- uncheckedWebStores (storesAt "store.test")
         failed <- runExceptT (storeBestBlock (storeOn stores btc))
-        failed `shouldSatisfy` either (isPrefixOf "The store at store.test could not be reached: the address store.test is not valid: ") (const False)
+        failed `shouldSatisfy` either (isPrefixOf "The store at store.test could not be reached: the address store.test is not valid: " . failureText) (const False)
 
 -- | The failures of a call, told apart by whether the host was reached.
 -- The health check needs to know: a host that could not be reached would
@@ -323,13 +324,13 @@ answerSpec =
       withServerAnswering (cs (Json.encode (toJSON (blockAt 4000000000 1 :: Store.BlockData 'Btc)))) $ \_ url -> do
         stores <- uncheckedWebStores (storesAt (cs url))
         (fmap (.height) <$> runExceptT (storeBestBlock (storeOn stores btc)))
-          `shouldReturn` Left ("The store at " <> url <> " reports its best block at height 4000000000, which no chain reaches in thousands of years")
+          `shouldReturn` Left (failureSaying ("The store at " <> url <> " reports its best block at height 4000000000, which no chain reaches in thousands of years"))
 
     it "refuses a best block at height 500000000, the lowest lock time that is a time" $
       withServerAnswering (cs (Json.encode (toJSON (blockAt 500000000 1 :: Store.BlockData 'Btc)))) $ \_ url -> do
         stores <- uncheckedWebStores (storesAt (cs url))
         (fmap (.height) <$> runExceptT (storeBestBlock (storeOn stores btc)))
-          `shouldReturn` Left ("The store at " <> url <> " reports its best block at height 500000000, which no chain reaches in thousands of years")
+          `shouldReturn` Left (failureSaying ("The store at " <> url <> " reports its best block at height 500000000, which no chain reaches in thousands of years"))
 
     it "takes a best block at height 499999999, the highest lock time that is a height" $
       withServerAnswering (cs (Json.encode (toJSON (blockAt 499999999 1 :: Store.BlockData 'Btc)))) $ \_ url -> do
@@ -341,7 +342,7 @@ answerSpec =
       withServerAnswering "[]" $ \_ url -> do
         stores <- uncheckedWebStores (storesAt (cs url))
         failed <- runExceptT (storeBestBlock (storeOn stores btc))
-        failed `shouldSatisfy` either (isPrefixOf ("The store at " <> url <> " gave an answer hw could not read: ")) (const False)
+        failed `shouldSatisfy` either (isPrefixOf ("The store at " <> url <> " gave an answer hw could not read: ") . failureText) (const False)
 
 -- | hw reads the header and the height of a block, never the list of its
 -- transactions: a full block of Bitcoin lists thousands of them, some
@@ -447,14 +448,14 @@ batchSpec =
       withServerNotingSending tooLarge $ \url asked -> do
         stores <- uncheckedWebStores (storesAt (cs url))
         (() <$) <$> runExceptT (storeUnspents (storeOn stores btc) [otherAddr 0, otherAddr 1])
-          `shouldReturn` Left ("The store at " <> url <> " sent an answer of more than 64 MiB, which hw does not read")
+          `shouldReturn` Left (failureSaying ("The store at " <> url <> " sent an answer of more than 64 MiB, which hw does not read"))
         length <$> asked `shouldReturn` 1
 
     it "fails, for transactions asked by a command other than sync, with the message of an answer too large, after one request" $
       withServerNotingSending tooLarge $ \url asked -> do
         stores <- uncheckedWebStores (storesAt (cs url))
         (() <$) <$> runExceptT (transactionsOf (storeOn stores btc) [fakeTxHash 1, fakeTxHash 2])
-          `shouldReturn` Left ("The store at " <> url <> " sent an answer of more than 64 MiB, which hw does not read")
+          `shouldReturn` Left (failureSaying ("The store at " <> url <> " sent an answer of more than 64 MiB, which hw does not read"))
         length <$> asked `shouldReturn` 1
 
 -- | The web address of a question to a store, made from the address of
@@ -895,17 +896,17 @@ failureSpec =
 
     -- The user answered no to the question of a scan
     it "fails the work when it is not the store's" $
-      runExceptT (storeFailureApart (toStore emptyStore) (\_ -> throwError "The scan stopped there." :: ExceptT String IO ()))
+      runExceptT (storeFailureApart (toStore emptyStore) (\_ -> throwError "The scan stopped there." :: ExceptT Failure IO ()))
         `shouldReturn` Left "The scan stopped there."
 
     -- The store failed first, and the work went on to fail otherwise
     it "fails the work when it ends on a failure that is not the store's, though the store failed before" $
-      runExceptT (storeFailureApart down (\store -> (fmap (const ()) (bestBlock store) `catchError` \_ -> return ()) >> throwError "The scan stopped there." :: ExceptT String IO ()))
+      runExceptT (storeFailureApart down (\store -> (fmap (const ()) (bestBlock store) `catchError` \_ -> return ()) >> throwError "The scan stopped there." :: ExceptT Failure IO ()))
         `shouldReturn` Left "The scan stopped there."
 
     it "gives the answer of the work when nothing failed" $
       runExceptT (storeFailureApart (toStore emptyStore) (\_ -> return (2 :: Int)))
-        `shouldReturn` (Right (Right 2) :: Either String (Either String Int))
+        `shouldReturn` (Right (Right 2) :: Either Failure (Either Failure Int))
 
 -- | Sending a transaction: only the store listing it afterwards tells that
 -- the network took it. The store also says when it did not publish one,

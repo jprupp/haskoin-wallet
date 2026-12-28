@@ -95,6 +95,7 @@ import Haskoin.Wallet.Database.Account (defaultKindOn)
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.PendingTx (changeAddress)
+import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, orFail)
 import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), checkKindOnNetwork, kindName)
 import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.Tags (Tag)
@@ -243,40 +244,40 @@ buildTxSignData ::
   [Tag] ->
   CoinControl ->
   ChangeTo n ->
-  ExceptT String (DB m) (PreparedPayment n)
+  ExceptT Failure (DB m) (PreparedPayment n)
 buildTxSignData cfg gen strategy pool coinKindM recipients feeByte lockTime payer minConf opened coinControl changeTo = do
   let net = pool.poolNetwork
-  when (null recipients) $ throwError "No recipients provided"
+  when (null recipients) $ failWith "No recipients provided"
   found <- fetchWalletCoins pool coinKindM (fst <$> recipients) minConf opened
   -- The address the change goes back to, when the user names one: its
   -- type is the type of the change
   namedBack <- case changeTo of
     ChangeBackTo addr -> do
       path <-
-        liftMaybe "The change can only go back to an address of the portfolio, on the network of the payment"
+        liftMaybe (failureSaying "The change can only go back to an address of the portfolio, on the network of the payment")
           . fmap snd
           =<< poolAddressPath pool addr
       return (Just (addr, path))
     NewChangeAddress asked -> do
-      liftEither $ mapM_ (checkKindOnNetwork net) asked
+      orFail $ mapM_ (checkKindOnNetwork net) asked
       return Nothing
     ChangeToLargestCoin asked -> do
-      liftEither $ mapM_ (checkKindOnNetwork net) asked
+      orFail $ mapM_ (checkKindOnNetwork net) asked
       return Nothing
     ChangeToSmallestCoin asked -> do
-      liftEither $ mapM_ (checkKindOnNetwork net) asked
+      orFail $ mapM_ (checkKindOnNetwork net) asked
       return Nothing
   let fixedKind = case changeTo of
         ChangeBackTo _ -> pathKind . snd <$> namedBack
         NewChangeAddress asked -> asked
         ChangeToLargestCoin asked -> asked
         ChangeToSmallestCoin asked -> asked
-  chosen <- liftEither $ chooseWithChange gen strategy found recipients feeByte payer coinControl fixedKind (defaultKindOn cfg net)
+  chosen <- orFail $ chooseWithChange gen strategy found recipients feeByte payer coinControl fixedKind (defaultKindOn cfg net)
   change <-
     if chosen.selection.changeAmount > 0
       then Just <$> changeOutputAddress found chosen namedBack
       else return Nothing
-  built <- liftEither $ assemblePayment net found chosen change lockTime
+  built <- orFail $ assemblePayment net found chosen change lockTime
   spentFrom <- coinParents (coinsSpentBy built.tx found.coins)
   let signData = TxSignData built.tx spentFrom built.inputPaths built.outputPaths (Just feeByte) Nothing [] noLabel
       changeChosen = case changeTo of
@@ -291,14 +292,14 @@ buildTxSignData cfg gen strategy pool coinKindM recipients feeByte lockTime paye
     -- a new one
     changeOutputAddress found chosen namedBack = case changeTo of
       ChangeToLargestCoin _ ->
-        liftMaybe (noCoinOfChangeType LargestSpent chosen.changeType) (spentCoinAddress LargestSpent found chosen)
+        liftMaybe (failureSaying (noCoinOfChangeType LargestSpent chosen.changeType)) (spentCoinAddress LargestSpent found chosen)
       ChangeToSmallestCoin _ ->
-        liftMaybe (noCoinOfChangeType SmallestSpent chosen.changeType) (spentCoinAddress SmallestSpent found chosen)
+        liftMaybe (failureSaying (noCoinOfChangeType SmallestSpent chosen.changeType)) (spentCoinAddress SmallestSpent found chosen)
       _ -> maybe (newChange chosen.changeType) return namedBack
     -- A new change address of the pool, of the type of the change
     newChange kind = do
       row <- changeAddress cfg pool kind
-      (addr, path) <- liftEither $ fromDBAddr pool.poolNetwork row
+      (addr, path) <- orFail $ fromDBAddr pool.poolNetwork row
       return (addr, PoolPath kind path)
 
 -- | The refusal of --change-back largest or smallest when the payment
@@ -379,7 +380,7 @@ fetchWalletCoins ::
   Natural ->
   -- | The tags whose locks are open
   [Tag] ->
-  ExceptT String (DB m) (WalletCoins n)
+  ExceptT Failure (DB m) (WalletCoins n)
 fetchWalletCoins pool coinKindM recipients minConf opened = do
   spendable <- spendableCoinsOpening opened pool minConf
   let coins = filter (\coin -> maybe True (== coinKind coin) coinKindM) spendable
@@ -390,10 +391,10 @@ fetchWalletCoins pool coinKindM recipients minConf opened = do
 -- | The address of a coin of the pool, with its path in the pool
 coinWithPath ::
   (MonadUnliftIO m, HwNetwork n) =>
-  Pool n -> Store.Unspent n -> ExceptT String (DB m) (Address n, PoolPath)
+  Pool n -> Store.Unspent n -> ExceptT Failure (DB m) (Address n, PoolPath)
 coinWithPath pool coin = do
-  addr <- liftEither $ maybeToEither "A spendable coin has no address" coin.address
-  found <- poolAddressPath pool addr >>= liftMaybe "A spendable coin has no derivation path"
+  addr <- orFail $ maybeToEither "A spendable coin has no address" coin.address
+  found <- poolAddressPath pool addr >>= liftMaybe (failureSaying "A spendable coin has no derivation path")
   return (addr, snd found)
 
 {- Building -}

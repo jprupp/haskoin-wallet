@@ -255,6 +255,7 @@ import Haskoin.Wallet.Database.Coin (CoinLock (..), JsonCoin (..), LeftCoin (..)
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Placed (..), PortfolioRef (..), WalletShown (..), placedAt)
 import Haskoin.Wallet.Database.Tag (TagUse (..))
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Failure (failureText)
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Keys (AccountKind (..), MnemonicPass (..), PoolPath, foreignKindName, legacyPath)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
@@ -314,7 +315,7 @@ answer :: FilePath -> [String] -> [Text] -> IO Response
 answer home args typed = do
   response <- hwJson home args typed
   case response of
-    ResponseError err -> fail $ "hw " <> unwords args <> " failed: " <> Text.unpack err
+    ResponseError err -> fail $ "hw " <> unwords args <> " failed: " <> failureText err
     _ -> return response
 
 -- | Add the next portfolio of a mnemonic to a home, as newportfolio
@@ -794,7 +795,7 @@ activityTextOn today home netM months = do
   answered <-
     inDatabaseFile (databaseOf home) . runExceptT $
       activityAnswer cfg {configDataDirectory = home </> ".hw"} (Clock today (const (return utc))) netM months
-  either fail (return . decodeUtf8 . BL.toStrict . encodeJsonPrettyLazy) answered
+  either (fail . failureText) (return . decodeUtf8 . BL.toStrict . encodeJsonPrettyLazy) answered
 
 -- | A home that shows btc alone, with portfolio0 and portfolio1, synced
 -- with 'pendingChain', and with a pending transaction in each state before
@@ -849,7 +850,7 @@ everyPendingState home chain = do
 
 -- | The error of an answer
 errorOf :: Response -> Either String Text
-errorOf (ResponseError err) = Right err
+errorOf (ResponseError err) = Right (Text.pack (failureText err))
 errorOf other = Left (show other)
 
 -- | What a view of a transaction shows after an address, on each line

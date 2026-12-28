@@ -46,6 +46,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin (Mnemonic)
 import Haskoin.Crypto.Keys.Slip39
+import Haskoin.Wallet.Failure (Failure, orFail)
 import Haskoin.Wallet.Keys.Entropy (Sources (..), checkSource, mixDice, readingSystem, withDice)
 import Numeric.Natural (Natural)
 
@@ -162,10 +163,10 @@ newShares threshold count identifier system randoms diceM = do
 -- rolls: the entropy, the identifier of the backup and the random values
 -- of the split. The dice are asked once, for the entropy and every random
 -- value of the split together.
-genShares :: (Monad m) => Sources m -> Natural -> Natural -> Maybe Natural -> ExceptT String m (Text, Int, [Mnemonic])
+genShares :: (Monad m) => Sources m -> Natural -> Natural -> Maybe Natural -> ExceptT Failure m (Text, Int, [Mnemonic])
 genShares sources bytes count thresholdM = do
-  (threshold, shares) <- liftEither $ shareScheme count thresholdM
-  void . liftEither $ shareWordCount bytes
+  (threshold, shares) <- orFail $ shareScheme count thresholdM
+  void . orFail $ shareWordCount bytes
   lift $ say sources readingSystem
   checkSource (readSystem sources)
   (source, system) <- readSystem sources bytes
@@ -173,7 +174,7 @@ genShares sources bytes count thresholdM = do
   let sizes = splitValueSizes threshold (fromIntegral bytes)
   randoms <- mapM (fmap snd . readSystem sources . fromIntegral) sizes
   diceM <- traverse ($ (bytes + fromIntegral (sum sizes))) (askDice sources)
-  mnemonics <- liftEither $ newShares threshold shares (identifierOf identifierBytes) system randoms diceM
+  mnemonics <- orFail $ newShares threshold shares (identifierOf identifierBytes) system randoms diceM
   return (withDice diceM source, threshold, mnemonics)
   where
     -- The identifier has 15 bits: the two bytes as a number, without its

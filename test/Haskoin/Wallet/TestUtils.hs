@@ -20,6 +20,7 @@ import Control.Monad.Except (ExceptT, throwError)
 import Control.Monad.Reader (local)
 import Control.Monad.Trans (lift, liftIO)
 import Control.Monad.Trans.Except (runExceptT)
+import Data.Bifunctor (first)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
 import Data.Bytewise.Json (FromJSON (..), eitherDecodeFileStrict, encode, object, withObject, (.!=), (.:), (.:?), (.=))
@@ -64,6 +65,7 @@ import Haskoin.Wallet.Database.Coin (JsonCoin (..), LeftCoin)
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Placed (..), Portfolio (..), PortfolioRef (..), PortfolioShown (..), WalletShown (..), getWallets, insertWallet, placedAt, portfolioAt, portfolioPool, walletIndex)
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), HeldElsewhere (..), MyInputs (..), MyOutputs (..), PendingStatus (..), TxInfo (..), TxStatus (..), TxSummary (..), TxTags (..), TxType (..), noTxTags, pendingSigned, summaryFeeRate)
 import Haskoin.Wallet.Export.Sheet (Cell (..), Sheet (..))
+import Haskoin.Wallet.Failure (Failure, failWith, failureText)
 import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), MnemonicPass (..), PoolPath (..), PublicSeed (..), SeedSecret (..), foreignAddress, keyAddress, kindNamed, legacyPath, pathStep, seedOf, signingKey)
 import Haskoin.Wallet.Keys.Entropy (Sources (..), systemEntropy)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, NetworkRecord, On (..), networkNamed, portfolioNetworks, sameNetwork)
@@ -113,10 +115,10 @@ inDatabase action = inMemory $ createTables migrateAll >> action
 
 -- | Like 'inDatabase', and the action must succeed: an error fails the test
 -- with its message
-inDatabaseE :: ExceptT String (DB IO) a -> IO ()
+inDatabaseE :: ExceptT Failure (DB IO) a -> IO ()
 inDatabaseE action = inDatabase $ do
   result <- runExceptT action
-  liftIO $ void $ expectRight result
+  liftIO $ void $ expectRight (first failureText result)
 
 -- | Run an action on a database file, created if missing
 inDatabaseFile :: FilePath -> DB IO a -> IO a
@@ -134,18 +136,18 @@ countingStatements action = do
 
 -- | A database file with the tables of hw, prepared by the action, which
 -- must succeed
-preparedDatabase :: FilePath -> ExceptT String (DB IO) a -> IO ()
+preparedDatabase :: FilePath -> ExceptT Failure (DB IO) a -> IO ()
 preparedDatabase database prepare =
   inDatabaseFile database $ do
     createTables migrateAll
-    _ <- liftIO . expectRight =<< runExceptT prepare
+    _ <- liftIO . expectRight . first failureText =<< runExceptT prepare
     return ()
 
 -- | A wallet in a data directory, prepared by the action, and the
 -- configuration that points hw at that directory, for the tests of the
 -- commands. The database is portfolios.sqlite in the directory, as in
 -- ~/.hw, and the copies hw makes go next to it.
-walletInDirectory :: FilePath -> ExceptT String (DB IO) a -> IO Config
+walletInDirectory :: FilePath -> ExceptT Failure (DB IO) a -> IO Config
 walletInDirectory dir prepare = do
   preparedDatabase (dir </> "portfolios.sqlite") prepare
   return (configIn dir)
@@ -154,11 +156,11 @@ walletInDirectory dir prepare = do
 -- database gives its format version, 5, as the database hw creates
 -- does. restoredatabase reads the version of the database it replaces,
 -- so its tests need it.
-versionedWalletIn :: FilePath -> ExceptT String (DB IO) a -> IO Config
+versionedWalletIn :: FilePath -> ExceptT Failure (DB IO) a -> IO Config
 versionedWalletIn dir prepare = walletInDirectory dir (lift (P.insert_ (DBVersion 5)) >> prepare)
 
 -- | The wallets of the database, each by its index and its fingerprint
-walletsHeld :: ExceptT String (DB IO) [(Natural, Text)]
+walletsHeld :: ExceptT Failure (DB IO) [(Natural, Text)]
 walletsHeld = map (\(_, wallet) -> (walletIndex wallet, dBWalletFingerprint wallet)) <$> lift getWallets
 
 -- | The configuration of an hw whose data directory is the one given,
@@ -402,16 +404,16 @@ dbShouldSatisfy action condition = do
   liftIO $ actual `shouldSatisfy` condition
 
 -- | The result of a database action that can fail must be the expected value
-dbShouldBeE :: (HasCallStack, Eq a, Show a) => ExceptT String (DB IO) a -> a -> ExceptT String (DB IO) ()
+dbShouldBeE :: (HasCallStack, Eq a, Show a) => ExceptT Failure (DB IO) a -> a -> ExceptT Failure (DB IO) ()
 dbShouldBeE action expected = do
   actual <- action
   liftIO $ actual `shouldBe` expected
 
 -- | The database action must fail with the given message
-dbShouldFailWith :: (HasCallStack, Eq a, Show a) => String -> ExceptT String (DB IO) a -> DB IO ()
+dbShouldFailWith :: (HasCallStack, Eq a, Show a) => String -> ExceptT Failure (DB IO) a -> DB IO ()
 dbShouldFailWith message action = do
   result <- runExceptT action
-  liftIO $ result `shouldBe` Left message
+  liftIO $ first failureText result `shouldBe` Left message
 
 {- Raw views of a database -}
 
@@ -446,7 +448,7 @@ parsedLine typed = case parseArguments program typed of
 -- | Portfolio 0 of a seed, whole, as newportfolio creates it, with the
 -- wallet of the seed: both are created when the database does not have
 -- them, so a test asks for the portfolio wherever it needs it
-portfolioOf :: MnemonicPass -> ExceptT String (DB IO) Portfolio
+portfolioOf :: MnemonicPass -> ExceptT Failure (DB IO) Portfolio
 portfolioOf mnem = do
   let seed = forceRight $ seedOf mnem
   held <- walletOfSeed seed
@@ -458,7 +460,7 @@ portfolioOf mnem = do
 -- | The next portfolio of a seed, whole, at the lowest free index of its
 -- wallet, as newportfolio --existing creates it: portfolio 0 first, then
 -- portfolio 1
-nextPortfolioOf :: MnemonicPass -> ExceptT String (DB IO) Portfolio
+nextPortfolioOf :: MnemonicPass -> ExceptT Failure (DB IO) Portfolio
 nextPortfolioOf mnem = do
   let seed = forceRight $ seedOf mnem
   held <- walletOfSeed seed
@@ -467,22 +469,22 @@ nextPortfolioOf mnem = do
 
 -- | The wallet of a seed in the database, the one with its fingerprint,
 -- created when the database has none
-walletOfSeed :: PublicSeed -> ExceptT String (DB IO) (DBWalletId, DBWallet)
+walletOfSeed :: PublicSeed -> ExceptT Failure (DB IO) (DBWalletId, DBWallet)
 walletOfSeed seed =
   maybe (lift (insertWallet (seedFingerprint seed))) return =<< seedWallet seed
 
 -- | The account of a kind of a portfolio on a network
-accountOf :: (HwNetwork n) => Portfolio -> Network n -> AccountKind -> ExceptT String (DB IO) (DBAccountId, DBAccount)
+accountOf :: (HwNetwork n) => Portfolio -> Network n -> AccountKind -> ExceptT Failure (DB IO) (DBAccountId, DBAccount)
 accountOf portfolio net = poolAccountOf (portfolioPool portfolio net)
 
 -- | The BIP44 account of portfolio 0 of a seed on a network, the portfolio
 -- created when missing
-newAccountOf :: (HwNetwork n) => MnemonicPass -> Network n -> ExceptT String (DB IO) (DBAccountId, DBAccount)
+newAccountOf :: (HwNetwork n) => MnemonicPass -> Network n -> ExceptT Failure (DB IO) (DBAccountId, DBAccount)
 newAccountOf = newAccountOfKind Bip44
 
 -- | The account of a kind of portfolio 0 of a seed on a network, the
 -- portfolio created when missing
-newAccountOfKind :: (HwNetwork n) => AccountKind -> MnemonicPass -> Network n -> ExceptT String (DB IO) (DBAccountId, DBAccount)
+newAccountOfKind :: (HwNetwork n) => AccountKind -> MnemonicPass -> Network n -> ExceptT Failure (DB IO) (DBAccountId, DBAccount)
 newAccountOfKind kind mnem net = do
   portfolio <- portfolioOf mnem
   accountOf portfolio net kind
@@ -560,11 +562,11 @@ firstAddrsBy keyOfAccount addressOf count =
 
 -- | Portfolio 0 of the test wallet in the database, whole, created when
 -- missing
-testPortfolio :: ExceptT String (DB IO) Portfolio
+testPortfolio :: ExceptT Failure (DB IO) Portfolio
 testPortfolio = portfolioOf testMnemonic
 
 -- | What portfolio 0 of the test wallet holds on Bitcoin: its pool there
-testPool :: ExceptT String (DB IO) (Pool 'Btc)
+testPool :: ExceptT Failure (DB IO) (Pool 'Btc)
 testPool = (`portfolioPool` btc) <$> testPortfolio
 
 -- | Store what a sync of a pool leaves when it ends at the block given,
@@ -572,7 +574,7 @@ testPool = (`portfolioPool` btc) <$> testPortfolio
 -- time, and as the block the pool reached, with that time too, which is
 -- its settled block. A sync of another pool of the network that ends at a
 -- later block leaves this pool behind it, with its own time.
-poolSyncedTo :: SyncedTo -> Pool n -> ExceptT String (DB IO) ()
+poolSyncedTo :: SyncedTo -> Pool n -> ExceptT Failure (DB IO) ()
 poolSyncedTo to pool = lift $ do
   updateBest pool.poolNetwork (syncedToHash to) (syncedToHeight to) time
   updateSyncedBlock pool reached time reached
@@ -582,21 +584,21 @@ poolSyncedTo to pool = lift $ do
 
 -- | The BIP44 account of portfolio 0 of the test wallet on Bitcoin,
 -- m/44'/0'/0', the portfolio created when missing
-testNewAcc :: ExceptT String (DB IO) (DBAccountId, DBAccount)
+testNewAcc :: ExceptT Failure (DB IO) (DBAccountId, DBAccount)
 testNewAcc = newAccountOf testMnemonic btc
 
 -- | The same account of the second test wallet
-testNewAcc2 :: ExceptT String (DB IO) (DBAccountId, DBAccount)
+testNewAcc2 :: ExceptT Failure (DB IO) (DBAccountId, DBAccount)
 testNewAcc2 = newAccountOf testMnemonic2 btc
 
 -- | The account of portfolio 0 of the test wallet on Bitcoin Cash,
 -- m/44'/145'/0'
-testNewAccBch :: ExceptT String (DB IO) (DBAccountId, DBAccount)
+testNewAccBch :: ExceptT Failure (DB IO) (DBAccountId, DBAccount)
 testNewAccBch = newAccountOf testMnemonic bch
 
 -- | The BIP84 account of portfolio 0 of the test wallet on Bitcoin,
 -- m/84'/0'/0'
-testNewSegwitAcc :: ExceptT String (DB IO) (DBAccountId, DBAccount)
+testNewSegwitAcc :: ExceptT Failure (DB IO) (DBAccountId, DBAccount)
 testNewSegwitAcc = newAccountOfKind Bip84 testMnemonic btc
 
 {- Rows of the wallet -}
@@ -1891,7 +1893,7 @@ answeringWith answer = Watcher answer noStatus
 -- | The answers to the question of a scan that reaches its limit: none
 -- expected, which fails the scan, or yes, or no
 noQuestion, keepLooking, stopLooking :: (Monad m) => Watcher m
-noQuestion = answeringWith $ \found -> throwError ("The scan asked a question: " <> found)
+noQuestion = answeringWith $ \found -> failWith ("The scan asked a question: " <> found)
 keepLooking = answeringWith $ \_ -> return True
 stopLooking = answeringWith $ \_ -> return False
 

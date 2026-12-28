@@ -13,7 +13,7 @@ module Haskoin.Wallet.Commands.Activity
 where
 
 import Control.Monad (forM)
-import Control.Monad.Except (ExceptT (..), liftEither)
+import Control.Monad.Except (ExceptT (..))
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Containers.ListUtils (nubOrd)
@@ -32,6 +32,7 @@ import Haskoin.Wallet.Database.Account (poolAccounts)
 import Haskoin.Wallet.Database.BestBlock (syncedTime)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo (bareUnconfirmed, confirmedBlocksOf, poolHasTxs, settledHistoryWith)
+import Haskoin.Wallet.Failure (Failure, orFail)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
 import Haskoin.Wallet.Report.AccountStatement (AccountEntry (..), accountEntry)
 import Haskoin.Wallet.Report.Statement (unconfirmedLeftOut)
@@ -68,7 +69,7 @@ data Clock = Clock
 -- network where it synced and found nothing, or has no address, is left
 -- out, as in every listing (the type t'SectionSync'): most portfolios use
 -- one network of the several that hw shows.
-activityAnswer :: Config -> Clock -> Maybe AnyNetwork -> Natural -> ExceptT String (DB IO) Response
+activityAnswer :: Config -> Clock -> Maybe AnyNetwork -> Natural -> ExceptT Failure (DB IO) Response
 activityAnswer cfg clock netM count = do
   portfolio <- requireActivePortfolio
   pools <- listedPools cfg portfolio netM
@@ -105,7 +106,7 @@ activityAnswer cfg clock netM count = do
 --
 -- The days are read on the clock of this computer, each with the zone
 -- the computer had on that day, as in a statement.
-poolActivity :: (HwNetwork n) => Clock -> [CalendarMonth] -> Portfolio -> Pool n -> UTCTime -> ExceptT String (DB IO) (Maybe Activity)
+poolActivity :: (HwNetwork n) => Clock -> [CalendarMonth] -> Portfolio -> Pool n -> UTCTime -> ExceptT Failure (DB IO) (Maybe Activity)
 poolActivity clock asked portfolio pool reachedTime = do
   listed <- lift $ poolHasTxs pool
   if not listed
@@ -117,7 +118,7 @@ poolActivity clock asked portfolio pool reachedTime = do
       blocks <- concat <$> mapM (\other -> confirmedBlocksOf (portfolioPool other net)) others
       let times = nubOrd (reachedTime : map snd blocks <> [time | entry <- entries, Just time <- [entryTime entry]])
       zones <- liftIO $ Map.fromList <$> mapM (\time -> (time,) <$> clock.clockZoneAt time) times
-      liftEither . fmap Just $
+      orFail . fmap Just $
         monthlyActivity
           (portfolioRef portfolio)
           net

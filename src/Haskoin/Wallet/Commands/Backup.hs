@@ -38,12 +38,11 @@ module Haskoin.Wallet.Commands.Backup
 where
 
 import Control.Monad (unless, void, when)
-import Control.Monad.Except (ExceptT (..), runExceptT, throwError, withExceptT)
+import Control.Monad.Except (ExceptT (..), runExceptT, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import qualified Data.ByteString as BS
 import Data.Maybe (isJust)
-import Data.String.Conversions (cs)
 import Data.Text.Encoding (encodeUtf8)
 import Data.Time (getCurrentTime)
 import Haskoin.Wallet.Cli.Command
@@ -58,6 +57,7 @@ import Haskoin.Wallet.Database.Failure (databaseDamage, setDamagedAside)
 import Haskoin.Wallet.Database.File (DatabaseShown (..), databaseToRestore, heldNow, isDatabaseFile)
 import Haskoin.Wallet.Database.Migration (createDatabase, latestDatabaseVersion)
 import Haskoin.Wallet.Database.Portfolio
+import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, reworded)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Util
 import Haskoin.Wallet.WalletFile (databaseRecords, importCreated)
@@ -132,7 +132,7 @@ backUpDatabase cfg =
   automaticCopy "The database was not backed up." cfg $ do
     let database = databaseFile cfg
     stamp <- copyStampNow
-    void . liftEitherIO $ rollDatabaseCopy autoBackupRetention database latestDatabaseVersion stamp
+    void . ExceptT . liftIO $ rollDatabaseCopy autoBackupRetention database latestDatabaseVersion stamp
 
 -- | Run a copy hw makes by itself after a command, in a transaction of
 -- its own, which holds the database. Two hw at once then cannot write
@@ -155,7 +155,7 @@ backUpDatabase cfg =
 -- warning says so in its own words. The words of a command that found
 -- the database held tell the user to try again, and here the command is
 -- done.
-automaticCopy :: String -> Config -> ExceptT String (DB IO) () -> IO ()
+automaticCopy :: String -> Config -> ExceptT Failure (DB IO) () -> IO ()
 automaticCopy notBackedUp = afterCommand notBackedUp "Another hw command took the database before the copy was made" "To make a copy now, run: hw backup"
 
 -- | Copy the database and its labels in the transaction of the command,
@@ -170,11 +170,11 @@ automaticCopy notBackedUp = afterCommand notBackedUp "Another hw command took th
 -- reads what the database held before this transaction. So the copy
 -- holds the database as it was when the command began, even when the
 -- command has written since.
-backupNow :: (FilePath -> Int -> CopyStamp -> BS.ByteString -> IO (Either String (FilePath, FilePath))) -> Config -> ExceptT String (DB IO) BackupFiles
+backupNow :: (FilePath -> Int -> CopyStamp -> BS.ByteString -> IO (Either Failure (FilePath, FilePath))) -> Config -> ExceptT Failure (DB IO) BackupFiles
 backupNow write cfg = do
   stamp <- copyStampNow
   records <- databaseRecords =<< lift getAllPortfolios
-  (copy, labels) <- liftEitherIO $ write (databaseFile cfg) latestDatabaseVersion stamp (encodeUtf8 (recordsText records))
+  (copy, labels) <- ExceptT . liftIO $ write (databaseFile cfg) latestDatabaseVersion stamp (encodeUtf8 (recordsText records))
   return BackupFiles {backupDatabase = copy, backupLabels = labels}
 
 -- | Before a command loses what the database holds, copy the database
@@ -206,9 +206,9 @@ backupNow write cfg = do
 --
 -- The files stay when the command fails after the copy. A backup too
 -- many does no harm.
-backUpBeforeLosing :: Config -> String -> ExceptT String (DB IO) (Maybe BackupFiles)
+backUpBeforeLosing :: Config -> String -> ExceptT Failure (DB IO) (Maybe BackupFiles)
 backUpBeforeLosing cfg nothingDone
-  | configAutoBackupDatabase cfg = Just <$> withExceptT stopped (backupNow (rollBackup autoBackupRetention) cfg)
+  | configAutoBackupDatabase cfg = Just <$> withExceptT (reworded stopped) (backupNow (rollBackup autoBackupRetention) cfg)
   | otherwise = return Nothing
   where
     stopped reason =
@@ -220,7 +220,7 @@ backUpBeforeLosing cfg nothingDone
 -- | What the name of a copy made now says of the database: the time, and
 -- how many wallets and portfolios the database holds. It is read in the
 -- transaction of the copy.
-copyStampNow :: ExceptT String (DB IO) CopyStamp
+copyStampNow :: ExceptT Failure (DB IO) CopyStamp
 copyStampNow = do
   wallets <- lift getWallets
   portfolios <- lift getAllPortfolios
@@ -367,7 +367,7 @@ backUpLabels cfg =
     records <- databaseRecords =<< lift getAllPortfolios
     unless (null records) $ do
       stamp <- copyStampNow
-      void . liftEitherIO $ rollLabelCopy autoBackupRetention database stamp (encodeUtf8 (recordsText records))
+      void . ExceptT . liftIO $ rollLabelCopy autoBackupRetention database stamp (encodeUtf8 (recordsText records))
 
 -- | Copy the database to the given file, which must not exist. Without a
 -- file, copy it into the user-backups directory next to the database, and
@@ -410,7 +410,7 @@ cmdShowBackups :: Config -> IO Response
 cmdShowBackups cfg =
   runResponse $
     ResponseBackups
-      <$> liftEitherIO (backupsShown (configAutoBackupDatabase cfg) (configAutoBackupLabels cfg) (databaseFile cfg))
+      <$> ExceptT (backupsShown (configAutoBackupDatabase cfg) (configAutoBackupLabels cfg) (databaseFile cfg))
 
 -- | Put a copy of the database back in place of the database: the rows
 -- of every table of the copy replace those of the database
@@ -459,16 +459,16 @@ cmdRestoreDatabase cfg file yes = do
   checked <- runExceptT $ do
     database <- liftEitherIO $ isDatabaseFile file
     unless database $
-      throwError (file <> " is not an SQLite database. restoredatabase takes a copy of the database, such as the one backup wrote. The file of the labels of a backup goes to importwallet")
-    copy <- liftEitherIO $ databaseToRestore file
+      failWith (file <> " is not an SQLite database. restoredatabase takes a copy of the database, such as the one backup wrote. The file of the labels of a backup goes to importwallet")
+    copy <- ExceptT $ databaseToRestore file
     itself <- liftIO $ (==) <$> canonicalizePath file <*> canonicalizePath (databaseFile cfg)
-    when itself $ throwError (file <> " is the database itself. Give a copy of it")
+    when itself $ failWith (file <> " is the database itself. Give a copy of it")
     return copy
   damage <- databaseDamage (databaseFile cfg)
   case (checked, damage) of
-    (Left refusal, _) -> return (ResponseError (cs refusal))
+    (Left refusal, _) -> return (ResponseError refusal)
     (Right copy, Nothing) -> runDBResponseOn cfg (runDBWithAttached cfg file) (restoring copy Nothing)
-    (Right copy, Just _) -> either (return . ResponseError . cs) (overDamaged copy) =<< setDamagedAside (databaseFile cfg)
+    (Right copy, Just _) -> either (return . ResponseError . failureSaying) (overDamaged copy) =<< setDamagedAside (databaseFile cfg)
   where
     -- The damaged database is out of the way. The file that takes its
     -- place gets the tables of hw, then the rows of the copy, in one
@@ -480,17 +480,17 @@ cmdRestoreDatabase cfg file yes = do
     overDamaged copy moved = do
       response <- runDBResponseOn cfg (runDBWithAttached cfg file) (lift createDatabase >> restoring copy (Just moved))
       return $ case response of
-        ResponseError refusal -> ResponseError (refusal <> ". The damaged database was moved to " <> cs moved <> ", and the database is new, without a wallet")
+        ResponseError refusal -> ResponseError (reworded (<> ". The damaged database was moved to " <> moved <> ", and the database is new, without a wallet") refusal)
         restored -> restored
     restoring copy movedM = do
       current <- heldNow
       let holdsWallet = not (null (databaseShownWallets current))
       when (holdsWallet && not yes) $ do
         agreed <- askYes terminal (ScriptOption "--yes") (replaceQuestion current copy)
-        unless agreed $ throwError "The database was not restored"
+        unless agreed $ failWith "The database was not restored"
       holdsContact <- lift hasContacts
       backup <- if holdsWallet || holdsContact then backUpBeforeLosing cfg "Nothing was restored" else return Nothing
-      withExceptT (("The SQLite database " <> file <> " cannot be restored: ") <>) replaceRowsFromAttached
+      withExceptT (reworded (("The SQLite database " <> file <> " cannot be restored: ") <>)) replaceRowsFromAttached
       restored <- heldNow
       return $ ResponseRestored file restored backup movedM
     replaceQuestion current copy =

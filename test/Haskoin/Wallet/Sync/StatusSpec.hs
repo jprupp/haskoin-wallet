@@ -13,6 +13,7 @@ import Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import Data.Text (Text)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Store (Store (..), Stores (..), TxsFailure (..), transactionsOf)
 import Haskoin.Wallet.Sync.Status
@@ -254,7 +255,7 @@ spec = do
 
     it "tells nothing when there is nothing to ask" $ do
       steps <- newIORef ([] :: [(Text, Step)])
-      _ <- runExceptT $ countedInParallel (notingSteps steps "portfolio0 btc") ListingTransactions 3 ([] :: [ExceptT String IO Int])
+      _ <- runExceptT $ countedInParallel (notingSteps steps "portfolio0 btc") ListingTransactions 3 ([] :: [ExceptT Failure IO Int])
       readIORef steps `shouldReturn` []
 
   describe "The line on a terminal" $ do

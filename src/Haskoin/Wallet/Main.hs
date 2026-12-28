@@ -26,7 +26,6 @@ import qualified Data.ByteString.Lazy as BL
 import Data.Foldable (forM_)
 import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.Maybe (isJust, isNothing, maybeToList)
-import Data.String.Conversions (cs)
 import GHC.IO.Encoding (setFileSystemEncoding, setLocaleEncoding, utf8)
 import Haskoin.Wallet.Amounts (UnitChoice)
 import Haskoin.Wallet.Cli.Command (Command (..), addressCodeOf, coinsListedOf, csvFileOf, namesFirstStep, onlyReads, txShownOf, viewOf, wordsLayoutOf, wrapsLines)
@@ -51,10 +50,11 @@ import Haskoin.Wallet.Database.Failure (databaseFailureExplained)
 import Haskoin.Wallet.Database.Migration (FileState (..), Hooks (..), checkDatabaseFile, migrateDB)
 import Haskoin.Wallet.Database.Portfolio (WalletNaming)
 import Haskoin.Wallet.Database.Tag (TagWidths)
+import Haskoin.Wallet.Failure (Failure, failureSaying, failureText)
 import Haskoin.Wallet.Indexer.Run (runIndexer)
 import Haskoin.Wallet.Memory (keepMemoryPrivate)
 import Haskoin.Wallet.Network (AnyNetwork)
-import Haskoin.Wallet.Util (encodeJsonPretty, encodeJsonPrettyLazy)
+import Haskoin.Wallet.Util (encodeJsonPretty, encodeJsonPrettyLazy, liftEitherIO)
 import Prettyprinter (Doc, vcat)
 import qualified System.Console.Terminal.Size as Terminal
 import System.Environment (getArgs)
@@ -177,7 +177,7 @@ runCommand = do
   -- rather than the usage error of the parser. Once hw is set up, the
   -- parser says that the command is missing.
   optionsOnly <- generalOptionsAlone <$> getArgs
-  when optionsOnly $ either dieWith (const (return ())) =<< initConfig
+  when optionsOnly $ either (dieWith . failureText) (const (return ())) =<< initConfig
   (cmd, GlobalOptions unitGiven json noPager) <- parserMain
   -- Only a command reads the configuration and touches the database:
   -- help, --version and usage errors leave ~/.hw as it is, and a
@@ -204,7 +204,7 @@ runCommand = do
   -- runs and before the database is opened: nothing but the
   -- configuration says so. The refusal is an answer, in JSON too.
   forM_ (refusedNetwork cfg cmd) $ \refusal -> do
-    answer (ResponseError (cs refusal))
+    answer (ResponseError (failureSaying refusal))
     exitFailure
   -- runindexer runs for days, and holds no database, so that the other
   -- commands run beside it. It ends here.
@@ -223,7 +223,7 @@ runCommand = do
   -- the lock as any command, and is refused when the database stays held.
   let database = databaseFile cfg
   opened <- tryDatabase . runExceptT $ do
-    state <- ExceptT (checkDatabaseFile database)
+    state <- liftEitherIO (checkDatabaseFile database)
     unless (onlyReads cmd && state == ReadyToRead) $
       ExceptT (runDB cfg (migrateDB (migrationHooks json cfg) database))
   case opened of
@@ -258,11 +258,11 @@ runCommand = do
           -- names. A word that is no tag is refused, as any answer is.
           kept <- keptTagsOfListing cfg cmd
           case kept of
-            Left refusal -> answer (ResponseError (cs refusal))
+            Left refusal -> answer (ResponseError refusal)
             Right keptM -> do
               let firstStep = if namesFirstStep cmd then firstStepDoc else const Nothing
               failure <- printListing cfg pager choice view naming tagsWide (wrapsLines view) keptM firstStep listing
-              forM_ failure $ \refusal -> answer (ResponseError (cs refusal))
+              forM_ failure $ \refusal -> answer (ResponseError refusal)
     _ -> answer =<< commandResponse cfg choice cmd
 
 -- | Print a listing on the screen, chunk by chunk, through the pager when
@@ -289,7 +289,7 @@ runCommand = do
 -- Below a chunk comes what the function given says of its answer, if
 -- anything: how to get the first row of a listing that has none, for a
 -- command line that narrows the listing in no way ('namesFirstStep').
-printListing :: Config -> Maybe String -> UnitChoice -> View -> WalletNaming -> TagWidths -> Bool -> Maybe KeptTags -> (Response -> Maybe (Doc Style)) -> ExceptT String (DB IO) Sections -> IO (Maybe String)
+printListing :: Config -> Maybe String -> UnitChoice -> View -> WalletNaming -> TagWidths -> Bool -> Maybe KeptTags -> (Response -> Maybe (Doc Style)) -> ExceptT Failure (DB IO) Sections -> IO (Maybe Failure)
 printListing cfg pager choice view naming tagsWide wraps keptM firstStep listing = do
   screenRows <- fmap Terminal.height <$> Terminal.size
   -- The width the pager prints on: the title of balances takes more
@@ -320,10 +320,10 @@ printListing cfg pager choice view naming tagsWide wraps keptM firstStep listing
 -- of failure. Before, these were text on stderr, and stdout was empty. A
 -- command line that does not read is refused by the parser, as text on
 -- stderr, with the usage of the command: no --json was read.
-refuseWith :: Bool -> String -> IO a
+refuseWith :: Bool -> Failure -> IO a
 refuseWith json refusal
-  | json = jsonPrinter (ResponseError (cs refusal)) >> exitFailure
-  | otherwise = dieWith refusal
+  | json = jsonPrinter (ResponseError refusal) >> exitFailure
+  | otherwise = dieWith (failureText refusal)
 
 -- | How the migration talks to the user, on stderr, and backs up the
 -- database before it changes anything. A backup that fails stops the
@@ -335,7 +335,7 @@ migrationHooks json cfg =
       backup = \version stamp -> do
         let database = databaseFile cfg
         -- Without its backup, the database is not migrated
-        copy <- either (refuseWith json) return =<< backupDatabase database (migrationBackupDirectory database) version stamp
+        copy <- either (refuseWith json . failureSaying) return =<< backupDatabase database (migrationBackupDirectory database) version stamp
         warn $ "The database at version " <> show version <> " was backed up to " <> copy
     }
 
@@ -347,7 +347,7 @@ runIndexerMain json cfg netM =
   runIndexer cfg netM >>= either failed (const exitSuccess)
   where
     failed (code, failure) = do
-      if json then C8.putStr (encodeJsonPretty (ResponseError (cs failure))) else warn failure
+      if json then C8.putStr (encodeJsonPretty (ResponseError (failureSaying failure))) else warn failure
       exitWith code
 
 {- The encoding of the arguments -}

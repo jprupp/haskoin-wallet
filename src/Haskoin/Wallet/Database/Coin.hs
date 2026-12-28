@@ -190,6 +190,7 @@ import Haskoin.Wallet.Database.Portfolio (Place (..), Placed (..), poolPlace)
 import Haskoin.Wallet.Database.RawTx (getRawTx, lookupRawTx)
 import Haskoin.Wallet.Database.Tag (TagFilter, addressTagsAt, coinAtKept, isTagFiltered, noTagFilter)
 import Haskoin.Wallet.Database.TxInfo (CoinHold (..), coinLabel, liveSummaries, spentTxids, walletTransaction)
+import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, orFail)
 import Haskoin.Wallet.Keys (PoolPath (..), addressKind)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), sameNetwork)
 import Haskoin.Wallet.ShortId (ShortId, shortHashText, shortIdKey)
@@ -373,11 +374,11 @@ jsonCoinPairs c =
 -- when it is a coinbase coin that has not matured, the label it shows, the
 -- time of its transaction, and the label, the kind and the path of its
 -- address
-toJsonCoin :: (MonadUnliftIO m, HwNetwork n) => Spending n -> Pool n -> DBCoin -> ExceptT String (DB m) (JsonCoin n)
+toJsonCoin :: (MonadUnliftIO m, HwNetwork n) => Spending n -> Pool n -> DBCoin -> ExceptT Failure (DB m) (JsonCoin n)
 toJsonCoin rules pool row = do
-  outpoint <- liftEither $ coinOutpoint row
-  addr <- liftEither $ coinAddress rules.spendingNetwork outpoint row
-  block <- liftEither $ readBlock outpoint (dBCoinBlockRef row)
+  outpoint <- orFail $ coinOutpoint row
+  addr <- orFail $ coinAddress rules.spendingNetwork outpoint row
+  block <- orFail $ readBlock outpoint (dBCoinBlockRef row)
   spendable <- canSpend rules 0 outpoint block
   immature <- isImmature rules outpoint block
   label <- lift $ coinLabel pool outpoint.hash
@@ -464,7 +465,7 @@ readStored :: String -> Either String a -> Either String a
 readStored message = either (const $ Left message) Right
 
 -- | The coin rows of a pool: those of each of its accounts
-poolCoins :: (MonadUnliftIO m) => Pool n -> ExceptT String (DB m) [DBCoin]
+poolCoins :: (MonadUnliftIO m) => Pool n -> ExceptT Failure (DB m) [DBCoin]
 poolCoins pool = lift $ do
   accounts <- map fst <$> poolAccounts pool
   map P.entityVal <$> P.selectList [DBCoinAccount P.<-. accounts] []
@@ -545,7 +546,7 @@ accountCoinsQuery order accId kept afterM countM =
 -- the rows are merged: the first rows of the whole are among the first
 -- rows of each. One query over two accounts would sort every coin of both
 -- for each page.
-coinsAfter :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [DBAccountId] -> CoinFilter -> Maybe (Store.BlockRef, OutPoint) -> Maybe Natural -> ExceptT String (DB m) [JsonCoin n]
+coinsAfter :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [DBAccountId] -> CoinFilter -> Maybe (Store.BlockRef, OutPoint) -> Maybe Natural -> ExceptT Failure (DB m) [JsonCoin n]
 coinsAfter pool accIds shown afterM countM = map fst <$> listedCoinsAfter UsualOrder pool accIds shown noTagFilter afterM countM
 
 -- | 'coinsAfter' in the order given, the usual one or its reverse, with
@@ -557,7 +558,7 @@ coinsAfter pool accIds shown afterM countM = map fst <$> listedCoinsAfter UsualO
 -- those are asked for ('coinAtKept'). The coins are still read in their
 -- order, from the index, and each is asked about by the index of the
 -- tags, so the query stops as soon as it has the count.
-listedCoinsAfter :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> [DBAccountId] -> CoinFilter -> TagFilter -> Maybe (Store.BlockRef, OutPoint) -> Maybe Natural -> ExceptT String (DB m) [(JsonCoin n, (Store.BlockRef, OutPoint))]
+listedCoinsAfter :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> [DBAccountId] -> CoinFilter -> TagFilter -> Maybe (Store.BlockRef, OutPoint) -> Maybe Natural -> ExceptT Failure (DB m) [(JsonCoin n, (Store.BlockRef, OutPoint))]
 listedCoinsAfter order pool accIds shown tagged afterM countM = do
   rules <- spendingOf pool.poolNetwork
   let shownCoins c = case shown of
@@ -635,12 +636,12 @@ coinAddressesStarting accId start atMost = do
 
 -- | The block of a coin of the accounts, the one --after names, or why
 -- there is none
-coinBlock :: (MonadUnliftIO m) => [DBAccountId] -> OutPoint -> ExceptT String (DB m) Store.BlockRef
+coinBlock :: (MonadUnliftIO m) => [DBAccountId] -> OutPoint -> ExceptT Failure (DB m) Store.BlockRef
 coinBlock accIds outpoint = do
   rows <- lift $ catMaybes <$> mapM (\accId -> P.get (coinKey accId outpoint)) accIds
   case rows of
-    row : _ -> liftEither $ readBlock outpoint (dBCoinBlockRef row)
-    [] -> throwError $ "The coin " <> coinText outpoint <> " is not among the coins listed"
+    row : _ -> orFail $ readBlock outpoint (dBCoinBlockRef row)
+    [] -> failWith $ "The coin " <> coinText outpoint <> " is not among the coins listed"
 
 {- Spending -}
 
@@ -668,13 +669,13 @@ holderOf rules outpoint = do
 -- | The spending rules of a network as the database has them now, for
 -- the listings and for a payment that names no tag: every tag that locks
 -- its coins locks them
-spendingOf :: (MonadUnliftIO m, HwNetwork n) => Network n -> ExceptT String (DB m) (Spending n)
+spendingOf :: (MonadUnliftIO m, HwNetwork n) => Network n -> ExceptT Failure (DB m) (Spending n)
 spendingOf = spendingOpening []
 
 -- | The spending rules of a network for a payment that names the given
 -- tags with --spend-from-tag: the locks of those tags are open for it
 -- ('tagLockedOutpoints')
-spendingOpening :: (MonadUnliftIO m, HwNetwork n) => [Tag] -> Network n -> ExceptT String (DB m) (Spending n)
+spendingOpening :: (MonadUnliftIO m, HwNetwork n) => [Tag] -> Network n -> ExceptT Failure (DB m) (Spending n)
 spendingOpening opened net = do
   heightM <- bestHeight net
   holds <- pendingHolds net
@@ -688,7 +689,7 @@ spendingOpening opened net = do
 -- locks has the first of them in that order. The coins the pending
 -- transactions hold are given ('pendingHolds'): the lock of each says how
 -- its transaction holds it.
-coinLocks :: (MonadUnliftIO m) => [Tag] -> Network n -> Map OutPoint (CoinHold, PendingTx n) -> ExceptT String (DB m) (Map OutPoint CoinLock)
+coinLocks :: (MonadUnliftIO m) => [Tag] -> Network n -> Map OutPoint (CoinHold, PendingTx n) -> ExceptT Failure (DB m) (Map OutPoint CoinLock)
 coinLocks opened net holds = do
   byTokens <- tokenOutpoints net
   byUser <- userLockedOutpoints net
@@ -706,13 +707,13 @@ coinLocks opened net holds = do
 -- stored them (@insertCoin@). The rows are read from the index of the
 -- coins by account, and only on a network of Bitcoin Cash: Bitcoin has no
 -- tokens, so nothing is read there.
-tokenOutpoints :: (MonadUnliftIO m) => Network n -> ExceptT String (DB m) (Set OutPoint)
+tokenOutpoints :: (MonadUnliftIO m) => Network n -> ExceptT Failure (DB m) (Set OutPoint)
 tokenOutpoints net
   | isNothing net.cashAddrPrefix = return Set.empty
   | otherwise = do
       accounts <- lift $ accountsOnNetwork net
       rows <- lift $ P.selectList [DBCoinAccount P.<-. accounts, DBCoinTokens P.==. True] []
-      Set.fromList <$> mapM (liftEither . coinOutpoint . P.entityVal) rows
+      Set.fromList <$> mapM (orFail . coinOutpoint . P.entityVal) rows
 
 -- | Whether the builder may spend a coin with at least the given
 -- confirmations: nothing locks it, neither the tokens it holds, nor a pending transaction, which
@@ -721,7 +722,7 @@ tokenOutpoints net
 -- whether the coin is its change or what one of its portfolios paid another.
 -- At zero confirmations, this says whether the coin can be spent now: the
 -- spendable flag and balances.
-canSpend :: (MonadUnliftIO m, HwNetwork n) => Spending n -> Natural -> OutPoint -> Store.BlockRef -> ExceptT String (DB m) Bool
+canSpend :: (MonadUnliftIO m, HwNetwork n) => Spending n -> Natural -> OutPoint -> Store.BlockRef -> ExceptT Failure (DB m) Bool
 canSpend rules minConf outpoint block
   | confirmations < minConf || outpoint `Map.member` rules.spendingLocks = return False
   | confirmations == 0 = trustedTx rules.spendingNetwork outpoint.hash
@@ -733,7 +734,7 @@ canSpend rules minConf outpoint block
 -- confirmations than 'coinbaseMaturity', and its transaction is a
 -- coinbase. Only a coin in a block young enough is looked up: a coinbase
 -- is never unconfirmed, and most coins of a wallet are older.
-isImmature :: (MonadUnliftIO m, HwNetwork n) => Spending n -> OutPoint -> Store.BlockRef -> ExceptT String (DB m) Bool
+isImmature :: (MonadUnliftIO m, HwNetwork n) => Spending n -> OutPoint -> Store.BlockRef -> ExceptT Failure (DB m) Bool
 isImmature rules outpoint block
   | 0 < confirmations && confirmations < coinbaseMaturity = isCoinbaseTx rules.spendingNetwork outpoint.hash
   | otherwise = return False
@@ -744,32 +745,32 @@ isImmature rules outpoint block
 -- confirmations asked, as the store last reported them: those of every
 -- account of the portfolio on the network, so that a payment can spend
 -- BIP44 and BIP84 coins together
-spendableCoins :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Natural -> ExceptT String (DB m) [Store.Unspent n]
+spendableCoins :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Natural -> ExceptT Failure (DB m) [Store.Unspent n]
 spendableCoins = spendableCoinsOpening []
 
 -- | 'spendableCoins' for a payment that names the given tags with
 -- --spend-from-tag: the coins those tags lock are among them
-spendableCoinsOpening :: (MonadUnliftIO m, HwNetwork n) => [Tag] -> Pool n -> Natural -> ExceptT String (DB m) [Store.Unspent n]
+spendableCoinsOpening :: (MonadUnliftIO m, HwNetwork n) => [Tag] -> Pool n -> Natural -> ExceptT Failure (DB m) [Store.Unspent n]
 spendableCoinsOpening opened pool minConf = do
   let net = pool.poolNetwork
   rules <- spendingOpening opened net
-  coins <- liftEither . mapM (storedUnspent net) =<< poolCoins pool
+  coins <- orFail . mapM (storedUnspent net) =<< poolCoins pool
   filterM (\coin -> canSpend rules minConf coin.outpoint coin.block) coins
 
 -- | The coins the builder may not spend with at least the confirmations
 -- asked, the others of 'spendableCoins', each with why (@heldReason@): its
 -- lock, or that it is a coinbase coin not yet mature, or that it is not
 -- spendable yet, or that only the confirmations asked hold it back.
-unspendableCoins :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Natural -> ExceptT String (DB m) [(Store.Unspent n, LeftReason)]
+unspendableCoins :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Natural -> ExceptT Failure (DB m) [(Store.Unspent n, LeftReason)]
 unspendableCoins = unspendableCoinsOpening []
 
 -- | 'unspendableCoins' for a payment that names the given tags with
 -- --spend-from-tag: the others of 'spendableCoinsOpening'
-unspendableCoinsOpening :: (MonadUnliftIO m, HwNetwork n) => [Tag] -> Pool n -> Natural -> ExceptT String (DB m) [(Store.Unspent n, LeftReason)]
+unspendableCoinsOpening :: (MonadUnliftIO m, HwNetwork n) => [Tag] -> Pool n -> Natural -> ExceptT Failure (DB m) [(Store.Unspent n, LeftReason)]
 unspendableCoinsOpening opened pool minConf = do
   let net = pool.poolNetwork
   rules <- spendingOpening opened net
-  coins <- liftEither . mapM (storedUnspent net) =<< poolCoins pool
+  coins <- orFail . mapM (storedUnspent net) =<< poolCoins pool
   held <- filterM (\coin -> not <$> canSpend rules minConf coin.outpoint coin.block) coins
   mapM (\coin -> (coin,) <$> heldReason rules coin) held
 
@@ -779,7 +780,7 @@ unspendableCoinsOpening opened pool minConf = do
 -- the wallet does not trust, which is not spendable yet. Any other coin
 -- held back can be spent now, and has fewer confirmations than the
 -- payment asked for with --min-conf.
-heldReason :: (MonadUnliftIO m, HwNetwork n) => Spending n -> Store.Unspent n -> ExceptT String (DB m) LeftReason
+heldReason :: (MonadUnliftIO m, HwNetwork n) => Spending n -> Store.Unspent n -> ExceptT Failure (DB m) LeftReason
 heldReason rules coin = case Map.lookup coin.outpoint rules.spendingLocks of
   Just lock -> return (Locked lock)
   Nothing -> do
@@ -843,7 +844,7 @@ data NotSpendable = NotSpendable
 -- | The coins a pool lists and cannot spend now, with at least the
 -- confirmations asked, for a payment that names the tags given, in the
 -- parts a refusal tells apart (the type t'NotSpendable')
-notSpendableNow :: (MonadUnliftIO m, HwNetwork n) => [Tag] -> Pool n -> Natural -> ExceptT String (DB m) NotSpendable
+notSpendableNow :: (MonadUnliftIO m, HwNetwork n) => [Tag] -> Pool n -> Natural -> ExceptT Failure (DB m) NotSpendable
 notSpendableNow opened pool minConf = do
   listed <- unspendableCoinsOpening opened pool minConf
   sent <- sentHolds pool.poolNetwork
@@ -866,7 +867,7 @@ notSpendableNow opened pool minConf = do
 --
 -- addresses shows both amounts. With the spendable one alone, an address
 -- whose coin is locked or waits read as one that a payment had emptied.
-coinTotalsAtAddresses :: (MonadUnliftIO m, HwNetwork n) => Network n -> DBAccountId -> [Text] -> ExceptT String (DB m) (Map Text CoinTotals)
+coinTotalsAtAddresses :: (MonadUnliftIO m, HwNetwork n) => Network n -> DBAccountId -> [Text] -> ExceptT Failure (DB m) (Map Text CoinTotals)
 coinTotalsAtAddresses net accId addrs = do
   rules <- spendingOf net
   totalsByAddress rules =<< balanceColumns [accId] (Just addrs)
@@ -875,7 +876,7 @@ coinTotalsAtAddresses net accId addrs = do
 -- portfolio on the network: the value of all of them, and of those that
 -- can be spent now. One read of the coins gives both, so they are the
 -- total and the spendable amount of balances for the same pool.
-coinTotals :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT String (DB m) CoinTotals
+coinTotals :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT Failure (DB m) CoinTotals
 coinTotals pool = do
   rules <- spendingOf pool.poolNetwork
   accounts <- lift $ map fst <$> poolAccounts pool
@@ -884,7 +885,7 @@ coinTotals pool = do
 -- | Those coins added up at each of their addresses: every coin counts in
 -- the total of its address, and in its spendable amount when it can be
 -- spent now
-totalsByAddress :: (MonadUnliftIO m, HwNetwork n) => Spending n -> [(OutPoint, Text, Word64, Store.BlockRef)] -> ExceptT String (DB m) (Map Text CoinTotals)
+totalsByAddress :: (MonadUnliftIO m, HwNetwork n) => Spending n -> [(OutPoint, Text, Word64, Store.BlockRef)] -> ExceptT Failure (DB m) (Map Text CoinTotals)
 totalsByAddress rules coins = do
   spendable <- spendableValues rules coins
   return . Map.fromListWith (<>) $
@@ -905,13 +906,13 @@ totalsByAddress rules coins = do
 -- those that have any of the tags and those without a tag when asked
 -- for: the coins at the other addresses are left out before they are
 -- added up.
-coinBalancesAfter :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Network n -> [DBAccountId] -> TagFilter -> Maybe (DBAddress, CoinBalance) -> Maybe Natural -> ExceptT String (DB m) [(DBAddress, CoinBalance)]
+coinBalancesAfter :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Network n -> [DBAccountId] -> TagFilter -> Maybe (DBAddress, CoinBalance) -> Maybe Natural -> ExceptT Failure (DB m) [(DBAddress, CoinBalance)]
 coinBalancesAfter order net accIds tagged = coinBalances order net accIds tagged Nothing
 
 -- | Those of the given addresses of the accounts that hold coins, each
 -- with the balance of its coins, in the usual order of
 -- 'coinBalancesAfter'
-coinBalancesAt :: (MonadUnliftIO m, HwNetwork n) => Network n -> [DBAccountId] -> [Text] -> ExceptT String (DB m) [(DBAddress, CoinBalance)]
+coinBalancesAt :: (MonadUnliftIO m, HwNetwork n) => Network n -> [DBAccountId] -> [Text] -> ExceptT Failure (DB m) [(DBAddress, CoinBalance)]
 coinBalancesAt net accIds addrs = coinBalances UsualOrder net accIds noTagFilter (Just addrs) Nothing Nothing
 
 -- | The addresses of the accounts that hold coins, each with the balance
@@ -928,7 +929,7 @@ coinBalances ::
   Maybe [Text] ->
   Maybe (DBAddress, CoinBalance) ->
   Maybe Natural ->
-  ExceptT String (DB m) [(DBAddress, CoinBalance)]
+  ExceptT Failure (DB m) [(DBAddress, CoinBalance)]
 coinBalances order net accIds tagged addrsM afterM countM = do
   rows <- lift . select . from $ \(c `InnerJoin` a) -> do
     on $ c ^. DBCoinAccount ==. a ^. DBAddressAccount &&. c ^. DBCoinAddress ==. a ^. DBAddressAddress
@@ -965,7 +966,7 @@ coinBalances order net accIds tagged addrsM afterM countM = do
 -- spent (@canSpend@), so no coin counts in two parts. A pending
 -- transaction holds a coin it spends and a coin of a transaction it
 -- replaces alike: both count in the same part.
-coinShare :: (MonadUnliftIO m, HwNetwork n) => Spending n -> (OutPoint, Text, Word64, Store.BlockRef) -> ExceptT String (DB m) (Text, CoinBalance)
+coinShare :: (MonadUnliftIO m, HwNetwork n) => Spending n -> (OutPoint, Text, Word64, Store.BlockRef) -> ExceptT Failure (DB m) (Text, CoinBalance)
 coinShare rules (outpoint, addr, value, block) = do
   spendable <- canSpend rules 0 outpoint block
   let lock = Map.lookup outpoint rules.spendingLocks
@@ -990,17 +991,17 @@ coinShare rules (outpoint, addr, value, block) = do
 -- address of an account, and the total of balances about every address
 -- that holds coins. SQLite takes no more than 32766 values in one query,
 -- and refused the whole listing of a portfolio with more addresses.
-balanceColumns :: (MonadUnliftIO m) => [DBAccountId] -> Maybe [Text] -> ExceptT String (DB m) [(OutPoint, Text, Word64, Store.BlockRef)]
+balanceColumns :: (MonadUnliftIO m) => [DBAccountId] -> Maybe [Text] -> ExceptT Failure (DB m) [(OutPoint, Text, Word64, Store.BlockRef)]
 balanceColumns = balanceColumnsBy inListBatch
 
 -- | @balanceColumns@, asking about the given number of addresses in each
 -- query
-balanceColumnsBy :: (MonadUnliftIO m) => Natural -> [DBAccountId] -> Maybe [Text] -> ExceptT String (DB m) [(OutPoint, Text, Word64, Store.BlockRef)]
+balanceColumnsBy :: (MonadUnliftIO m) => Natural -> [DBAccountId] -> Maybe [Text] -> ExceptT Failure (DB m) [(OutPoint, Text, Word64, Store.BlockRef)]
 balanceColumnsBy batch accIds addrsM = do
   rows <- lift $ case addrsM of
     Nothing -> select (coinsAt Nothing)
     Just addrs -> concat <$> mapM (select . coinsAt . Just) (chunksOf (fromIntegral (max 1 batch)) addrs)
-  liftEither $ forM rows $ \(Value key, Value addr, Value value, Value blockBytes) -> do
+  orFail $ forM rows $ \(Value key, Value addr, Value value, Value blockBytes) -> do
     outpoint <- readOutpoint key
     block <- readBlock outpoint blockBytes
     return (outpoint, addr, value, block)
@@ -1013,7 +1014,7 @@ balanceColumnsBy batch accIds addrsM = do
       return (c ^. DBCoinOutpoint, c ^. DBCoinAddress, c ^. DBCoinValue, c ^. DBCoinBlockRef)
 
 -- | The address and value of those coins that can be spent now
-spendableValues :: (MonadUnliftIO m, HwNetwork n) => Spending n -> [(OutPoint, Text, Word64, Store.BlockRef)] -> ExceptT String (DB m) [(Text, Word64)]
+spendableValues :: (MonadUnliftIO m, HwNetwork n) => Spending n -> [(OutPoint, Text, Word64, Store.BlockRef)] -> ExceptT Failure (DB m) [(Text, Word64)]
 spendableValues rules coins = do
   spendable <- filterM (\(outpoint, _, _, block) -> canSpend rules 0 outpoint block) coins
   return [(addr, value) | (_, addr, value, _) <- spendable]
@@ -1030,7 +1031,7 @@ coinbaseMaturity = 100
 -- database written apart from the sync holds, counts as ordinary: the
 -- builder needs the raw transaction of every coin it spends, and fails
 -- without it.
-isCoinbaseTx :: forall m n. (MonadUnliftIO m, HwNetwork n) => Network n -> TxHash -> ExceptT String (DB m) Bool
+isCoinbaseTx :: forall m n. (MonadUnliftIO m, HwNetwork n) => Network n -> TxHash -> ExceptT Failure (DB m) Bool
 isCoinbaseTx _ tid = maybe False coinbase <$> lookupRawTx tid
   where
     coinbase :: Tx n -> Bool
@@ -1053,12 +1054,12 @@ isCoinbaseTx _ tid = maybe False coinbase <$> lookupRawTx tid
 -- directly: no chain holds such transactions, so a store that reports them
 -- lies, and they are not trusted. The walk then ends, where it would
 -- otherwise go round for ever.
-trustedTx :: forall m n. (MonadUnliftIO m, HwNetwork n) => Network n -> TxHash -> ExceptT String (DB m) Bool
+trustedTx :: forall m n. (MonadUnliftIO m, HwNetwork n) => Network n -> TxHash -> ExceptT Failure (DB m) Bool
 trustedTx net tid = evalStateT (trusted tid) Map.empty
   where
     -- What the walk found of each transaction: Nothing while its parents
     -- are being looked at, then whether it is trusted
-    trusted :: TxHash -> StateT (Map TxHash (Maybe Bool)) (ExceptT String (DB m)) Bool
+    trusted :: TxHash -> StateT (Map TxHash (Maybe Bool)) (ExceptT Failure (DB m)) Bool
     trusted t = do
       found <- gets (Map.lookup t)
       case found of
@@ -1097,14 +1098,14 @@ trustedTx net tid = evalStateT (trusted tid) Map.empty
 -- moves to the coin that replaces it when its payment is replaced
 -- ('lockHeirs'), and goes with the coin once it is spent.
 -- Returns where the coin is and the coin as coins shows it.
-lockCoin :: (MonadUnliftIO m) => (AnyNetwork, DBCoin) -> ExceptT String (DB m) (On (Placed JsonCoin))
+lockCoin :: (MonadUnliftIO m) => (AnyNetwork, DBCoin) -> ExceptT Failure (DB m) (On (Placed JsonCoin))
 lockCoin (onNet@(AnyNetwork net), row) = do
-  outpoint <- liftEither $ coinOutpoint row
+  outpoint <- orFail $ coinOutpoint row
   rules <- spendingOf net
-  forM_ (holderOf rules outpoint) $ throwError . heldAlready
+  forM_ (holderOf rules outpoint) $ failWith . heldAlready
   case Map.lookup outpoint rules.spendingLocks of
-    Just LockedByUser -> throwError "The coin is already locked"
-    Just LockedByTokens -> throwError "The coin holds tokens (CashTokens), and hw never spends such a coin: it needs no lock"
+    Just LockedByUser -> failWith "The coin is already locked"
+    Just LockedByTokens -> failWith "The coin holds tokens (CashTokens), and hw never spends such a coin: it needs no lock"
     _ -> setLockedByUser (dBCoinAccount row) outpoint True
   shownCoin (onNet, row)
 
@@ -1149,13 +1150,13 @@ heldNotLocked (hold, holder) =
 -- lock the coin shows: a replacement prepared after lockcoin holds the
 -- coin too, and shows first. The lock of the user still comes off, and
 -- the coin stays held by the replacement.
-unlockCoin :: (MonadUnliftIO m) => (AnyNetwork, DBCoin) -> ExceptT String (DB m) (On (Placed JsonCoin))
+unlockCoin :: (MonadUnliftIO m) => (AnyNetwork, DBCoin) -> ExceptT Failure (DB m) (On (Placed JsonCoin))
 unlockCoin (onNet@(AnyNetwork net), row) = do
-  outpoint <- liftEither $ coinOutpoint row
+  outpoint <- orFail $ coinOutpoint row
   rules <- spendingOf net
   unless (dBCoinLockedByUser row) $ do
-    forM_ (holderOf rules outpoint) $ throwError . heldNotLocked
-    throwError $ case Map.lookup outpoint rules.spendingLocks of
+    forM_ (holderOf rules outpoint) $ failWith . heldNotLocked
+    failWith $ case Map.lookup outpoint rules.spendingLocks of
       Just LockedByTag -> "The coin is locked by a tag of its address, not by lockcoin. hw tags shows the tags that lock their coins: hw tag TAG --unlock-coins unlocks them, and --spend-from-tag TAG spends them"
       Just LockedByTokens -> "The coin holds tokens (CashTokens), and nothing unlocks it: hw does not handle tokens and never spends such a coin. Move it with a wallet that handles the tokens of Bitcoin Cash"
       _ -> "The coin is not locked"
@@ -1164,7 +1165,7 @@ unlockCoin (onNet@(AnyNetwork net), row) = do
 
 -- | The accounts that hold the coins, each once, on any network. A coin
 -- the wallet does not hold has none.
-coinHolders :: (MonadUnliftIO m) => [OutPoint] -> ExceptT String (DB m) [(DBAccountId, DBAccount)]
+coinHolders :: (MonadUnliftIO m) => [OutPoint] -> ExceptT Failure (DB m) [(DBAccountId, DBAccount)]
 coinHolders outpoints = do
   rows <- lift $ concat <$> mapM coinRows outpoints
   getAccountsById $ nubOrd $ dBCoinAccount <$> rows
@@ -1176,7 +1177,7 @@ coinHolders outpoints = do
 -- (@syncAfterSending@ of "Haskoin.Wallet.Commands"). The pool that holds
 -- a pending transaction is always one of them: it pays, or it is paid.
 -- A sweep by one portfolio of a coin of another touches both.
-touchedPools :: (MonadUnliftIO m, HwNetwork n) => Network n -> Tx n -> ExceptT String (DB m) [Pool n]
+touchedPools :: (MonadUnliftIO m, HwNetwork n) => Network n -> Tx n -> ExceptT Failure (DB m) [Pool n]
 touchedPools net tx = do
   holders <- coinHolders ((.outpoint) <$> tx.inputs)
   paid <- lift $ poolsPaidBy net tx
@@ -1190,7 +1191,7 @@ touchedPools net tx = do
 -- user is asked for --network, with the networks named. A coin the
 -- wallet has on hidden networks alone is refused, with the way to show
 -- its network ('onHiddenNetworks').
-walletCoin :: (MonadUnliftIO m) => Config -> Maybe AnyNetwork -> OutPoint -> ExceptT String (DB m) (AnyNetwork, DBCoin)
+walletCoin :: (MonadUnliftIO m) => Config -> Maybe AnyNetwork -> OutPoint -> ExceptT Failure (DB m) (AnyNetwork, DBCoin)
 walletCoin cfg netM outpoint = do
   rows <- lift $ coinRows outpoint
   everywhere <- forM rows $ \row -> (,row) . accountNetwork <$> getAccountById (dBCoinAccount row)
@@ -1199,19 +1200,19 @@ walletCoin cfg netM outpoint = do
       networks = nubOrdOn (.name) (fst <$> found)
   case (netM, found) of
     (_, [])
-      | null everywhere -> throwError ("The wallet has no coin " <> coinText outpoint)
-      | otherwise -> throwError (onHiddenNetworks ("The coin " <> coinText outpoint) (fst <$> everywhere))
+      | null everywhere -> failWith ("The wallet has no coin " <> coinText outpoint)
+      | otherwise -> failWith (onHiddenNetworks ("The coin " <> coinText outpoint) (fst <$> everywhere))
     (Just net, _) -> case onNetwork net of
       held : _ -> return held
-      [] -> throwError $ "The coin " <> coinText outpoint <> " is on " <> networksText networks <> ", not on the --network " <> net.name
+      [] -> failWith $ "The coin " <> coinText outpoint <> " is on " <> networksText networks <> ", not on the --network " <> net.name
     (Nothing, [held]) -> return held
     (Nothing, _) -> case onNetwork (configDefaultNetwork cfg) of
       held : _ -> return held
-      [] -> throwError $ "The coin " <> coinText outpoint <> " is on " <> networksText networks <> ": give the --network"
+      [] -> failWith $ "The coin " <> coinText outpoint <> " is on " <> networksText networks <> ": give the --network"
 
 -- | Lock a coin of the account as lockcoin does, or take that lock off as
 -- unlockcoin does
-setLockedByUser :: (MonadUnliftIO m) => DBAccountId -> OutPoint -> Bool -> ExceptT String (DB m) ()
+setLockedByUser :: (MonadUnliftIO m) => DBAccountId -> OutPoint -> Bool -> ExceptT Failure (DB m) ()
 setLockedByUser accId outpoint locked =
   lift $ P.update (coinKey accId outpoint) [DBCoinLockedByUser P.=. locked]
 
@@ -1223,7 +1224,7 @@ userLockedCoins accId =
 
 -- | A coin as coins shows it now, with where it is: what show answers. It
 -- changes nothing.
-shownCoin :: (MonadUnliftIO m) => (AnyNetwork, DBCoin) -> ExceptT String (DB m) (On (Placed JsonCoin))
+shownCoin :: (MonadUnliftIO m) => (AnyNetwork, DBCoin) -> ExceptT Failure (DB m) (On (Placed JsonCoin))
 shownCoin (_, row) = do
   acc <- getAccountById (dBCoinAccount row)
   -- The network of the account of the coin, which is the one given
@@ -1266,23 +1267,23 @@ checkCoinOutput parent coin = do
 -- the sync tells the store of ('Haskoin.Wallet.Store.refusedAnswer').
 -- A failure of the action itself is one of the database: a raw
 -- transaction that is not stored, or that does not read.
-checkListedCoins :: (MonadUnliftIO m, HwNetwork n) => [Store.Unspent n] -> ExceptT String (DB m) (Either String ())
+checkListedCoins :: (MonadUnliftIO m, HwNetwork n) => [Store.Unspent n] -> ExceptT Failure (DB m) (Either String ())
 checkListedCoins coins = checkCoinsPaid <$> storedParents coins
 
 -- | The transactions the coins come from, each once, in the order of the
 -- coins, as a builder puts them in the signing data: read from the
 -- database, and each coin checked against its output ('checkCoinOutput'),
 -- so that no transaction is built on a value that a store got wrong.
-coinParents :: (MonadUnliftIO m, HwNetwork n) => [Store.Unspent n] -> ExceptT String (DB m) [Tx n]
+coinParents :: (MonadUnliftIO m, HwNetwork n) => [Store.Unspent n] -> ExceptT Failure (DB m) [Tx n]
 coinParents coins = do
   paid <- storedParents coins
-  liftEither $ checkCoinsPaid paid
+  orFail $ checkCoinsPaid paid
   return (fst <$> paid)
 
 -- | The stored transaction of each of the coins, with the coins that come
 -- from it ('coinsByParent'). A coin whose raw transaction is not stored
 -- fails, as a failure of the database: the sync stores it before the coin.
-storedParents :: (MonadUnliftIO m, HwNetwork n) => [Store.Unspent n] -> ExceptT String (DB m) [(Tx n, [Store.Unspent n])]
+storedParents :: (MonadUnliftIO m, HwNetwork n) => [Store.Unspent n] -> ExceptT Failure (DB m) [(Tx n, [Store.Unspent n])]
 storedParents coins = forM (coinsByParent coins) $ \(tid, its) -> (,its) <$> getRawTx tid
 
 -- | Refuse a coin that its transaction does not pay ('checkCoinOutput'),
@@ -1357,7 +1358,7 @@ refreshCoins ::
   (TxHash -> UTCTime) ->
   [Address n] ->
   [Store.Unspent n] ->
-  ExceptT String (DB m) Refreshed
+  ExceptT Failure (DB m) Refreshed
 refreshCoins net accId timeOf addrs unspents = mconcat <$> mapM refreshAddress addrs
   where
     listed = groupCoins net unspents
@@ -1412,16 +1413,16 @@ refreshCoins net accId timeOf addrs unspents = mconcat <$> mapM refreshAddress a
 -- whose payment was dropped, has no replacement, and its lock goes with
 -- it. A replacement that pays another address of the wallet takes no
 -- lock, since the refresh goes one address at a time.
-lockHeirs :: forall m n. (MonadUnliftIO m, HwNetwork n) => Network n -> [DBCoin] -> [OutPoint] -> ExceptT String (DB m) [(OutPoint, OutPoint)]
+lockHeirs :: forall m n. (MonadUnliftIO m, HwNetwork n) => Network n -> [DBCoin] -> [OutPoint] -> ExceptT Failure (DB m) [(OutPoint, OutPoint)]
 lockHeirs _ gone new = do
-  locked <- liftEither $ mapM coinOutpoint (filter dBCoinLockedByUser gone)
+  locked <- orFail $ mapM coinOutpoint (filter dBCoinLockedByUser gone)
   if null locked || null new
     then return []
     else do
       txs <- Map.fromList . catMaybes <$> mapM rawOf (nubOrd ((.hash) <$> locked <> new))
       return (heirsOf txs locked new)
   where
-    rawOf :: TxHash -> ExceptT String (DB m) (Maybe (TxHash, Tx n))
+    rawOf :: TxHash -> ExceptT Failure (DB m) (Maybe (TxHash, Tx n))
     rawOf hash = either (const Nothing) (fmap (hash,)) <$> lift (runExceptT (lookupRawTx hash))
 
 -- | Each new coin whose transaction replaced the transaction of a locked
@@ -1450,10 +1451,10 @@ spendSameCoin a b = any (`elem` spent b) (spent a)
 -- coin holds tokens is stored with it ('holdsTokens'): the row does not
 -- keep the script field that tells, and 'tokenOutpoints' reads it for
 -- every listing and every payment.
-insertCoin :: (MonadUnliftIO m, HwNetwork n) => Network n -> DBAccountId -> Bool -> UTCTime -> Store.Unspent n -> ExceptT String (DB m) DBCoin
+insertCoin :: (MonadUnliftIO m, HwNetwork n) => Network n -> DBAccountId -> Bool -> UTCTime -> Store.Unspent n -> ExceptT Failure (DB m) DBCoin
 insertCoin net accId locked paidAt coin = do
   addr <-
-    liftMaybe ("The coin " <> coinText coin.outpoint <> " pays no address of the network") $
+    liftMaybe (failureSaying ("The coin " <> coinText coin.outpoint <> " pays no address of the network")) $
       addrToText <$> coin.address
   time <- liftIO getCurrentTime
   -- A row with this key holds the coin under another address, which only
@@ -1632,7 +1633,7 @@ data LockNames = LockNames
 
 -- | What the refusals of a payment that names the given tags with
 -- --spend-from-tag name, for the coins of a network
-lockNames :: (MonadUnliftIO m, HwNetwork n) => [Tag] -> Network n -> ExceptT String (DB m) LockNames
+lockNames :: (MonadUnliftIO m, HwNetwork n) => [Tag] -> Network n -> ExceptT Failure (DB m) LockNames
 lockNames opened net = LockNames <$> tagLocks opened net <*> (Map.map (pendingTxShownHash . snd) <$> pendingHolds net)
 
 -- | Why the coins of the portfolio a transaction leaves stay, each by its
@@ -1662,7 +1663,7 @@ leftOfOtherType others = [(coin.outpoint, OtherType) | coin <- sortOn (Down . (.
 -- now, with why it stays, in the order given. A coin that a tag locks
 -- comes with the tags that lock it against the payment, which named the
 -- tags given with --spend-from-tag.
-leftCoinsOf :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [Tag] -> [(OutPoint, LeftReason)] -> ExceptT String (DB m) [LeftCoin n]
+leftCoinsOf :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [Tag] -> [(OutPoint, LeftReason)] -> ExceptT Failure (DB m) [LeftCoin n]
 leftCoinsOf pool opened left = do
   views <- poolCoinViews pool (fst <$> left)
   closed <- tagLocks opened pool.poolNetwork
@@ -1675,7 +1676,7 @@ leftCoinsOf pool opened left = do
 -- coins so before their questions, and the answers of preparetx and
 -- preparesendall the coins a payment leaves. An outpoint the pool does
 -- not hold is left out.
-poolCoinViews :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [OutPoint] -> ExceptT String (DB m) [JsonCoin n]
+poolCoinViews :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [OutPoint] -> ExceptT Failure (DB m) [JsonCoin n]
 poolCoinViews pool outpoints = do
   rules <- spendingOf pool.poolNetwork
   accIds <- lift $ map fst <$> poolAccounts pool

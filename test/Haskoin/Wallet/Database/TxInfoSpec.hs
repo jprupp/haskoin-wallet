@@ -44,6 +44,7 @@ import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), portfolioPool)
 import Haskoin.Wallet.Database.Tag (setTagColor, tagAddress, tagTx)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Database.TxLabel (setTxLabel)
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), legacyPath)
 import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.Tags (ShownTag (..), TagColor (..))
@@ -134,34 +135,34 @@ summarized :: Store.Transaction 'Btc -> TxSummary 'Btc
 summarized = storeSummary ourPaths
 
 -- | Store the summary of a transaction for the pool, as the sync does
-record :: Pool 'Btc -> Store.Transaction 'Btc -> ExceptT String (DB IO) Bool
+record :: Pool 'Btc -> Store.Transaction 'Btc -> ExceptT Failure (DB IO) Bool
 record pool tx = lift $ repsertSummary pool tx.txid tx.block (storeTime tx.timestamp) summary (rawToKeep tx.block summary (Store.transactionData tx))
   where
     summary = summarized tx
 
 -- | The id of each listed transaction, in the order of the listing: those
 -- after the transaction given, or from the top, up to the count
-listedIds :: (HwNetwork n) => Pool n -> Maybe TxHash -> Maybe Natural -> ExceptT String (DB IO) [TxHash]
+listedIds :: (HwNetwork n) => Pool n -> Maybe TxHash -> Maybe Natural -> ExceptT Failure (DB IO) [TxHash]
 listedIds pool afterM countM = map (chainTxid . chainOf) <$> txsAfter pool afterM countM
 
 -- | The balance txs goes on from after a transaction: the balance before
 -- that transaction
-balanceBefore :: Pool 'Btc -> TxHash -> ExceptT String (DB IO) Integer
+balanceBefore :: Pool 'Btc -> TxHash -> ExceptT Failure (DB IO) Integer
 balanceBefore pool tid = txsCursorBalance <$> txsCursorAt UsualOrder pool tid
 
 -- | The block and the confirmations of each listed transaction
-listedBlocks :: Pool 'Btc -> ExceptT String (DB IO) [(Store.BlockRef, Natural)]
+listedBlocks :: Pool 'Btc -> ExceptT Failure (DB IO) [(Store.BlockRef, Natural)]
 listedBlocks pool = do
   infos <- txsAfter pool Nothing Nothing
   return [(chainBlock (chainOf info), chainConfirmations (chainOf info)) | info <- infos]
 
 -- | Whether each listed transaction is dead
-listedDead :: Pool 'Btc -> ExceptT String (DB IO) [Bool]
+listedDead :: Pool 'Btc -> ExceptT Failure (DB IO) [Bool]
 listedDead pool = map (chainDead . chainOf) <$> txsAfter pool Nothing Nothing
 
 -- | The labels of the portfolio's inputs and of its outputs in each listed
 -- transaction
-listedLabels :: Pool 'Btc -> ExceptT String (DB IO) [([Text], [Text])]
+listedLabels :: Pool 'Btc -> ExceptT Failure (DB IO) [([Text], [Text])]
 listedLabels pool = do
   infos <- txsAfter pool Nothing Nothing
   return
@@ -171,29 +172,29 @@ listedLabels pool = do
     ]
 
 -- | The balance after each listed transaction
-listedBalances :: Pool 'Btc -> Maybe TxsCursor -> ExceptT String (DB IO) [Maybe Integer]
+listedBalances :: Pool 'Btc -> Maybe TxsCursor -> ExceptT Failure (DB IO) [Maybe Integer]
 listedBalances pool afterM = map (listedTxBalance . fst) <$> listedTxsAfter UsualOrder pool afterM Nothing
 
 -- | The id of each transaction as `txs --reverse` lists them: those after
 -- the transaction given, or from the oldest, up to the count
-reversedIds :: Pool 'Btc -> Maybe TxHash -> Maybe Natural -> ExceptT String (DB IO) [TxHash]
+reversedIds :: Pool 'Btc -> Maybe TxHash -> Maybe Natural -> ExceptT Failure (DB IO) [TxHash]
 reversedIds pool afterM countM = do
   cursorM <- forM afterM $ txsCursorAt ReverseOrder pool
   map (chainTxid . chainOf . listedTxInfo . fst) <$> listedTxsAfter ReverseOrder pool cursorM countM
 
 -- | The balance after each transaction, as `txs --reverse` lists them:
 -- those after the cursor, or from the oldest
-reversedBalances :: Pool 'Btc -> Maybe TxsCursor -> ExceptT String (DB IO) [Maybe Integer]
+reversedBalances :: Pool 'Btc -> Maybe TxsCursor -> ExceptT Failure (DB IO) [Maybe Integer]
 reversedBalances pool afterM = map (listedTxBalance . fst) <$> listedTxsAfter ReverseOrder pool afterM Nothing
 
 -- | Give the bip44 account of the pool these confirmed and unconfirmed
 -- balances, as a sync does
-holding :: Pool 'Btc -> Word64 -> Word64 -> ExceptT String (DB IO) ()
+holding :: Pool 'Btc -> Word64 -> Word64 -> ExceptT Failure (DB IO) ()
 holding pool = holdingIn pool Bip44
 
 -- | Give the account of a type of the pool these confirmed and unconfirmed
 -- balances, as a sync does
-holdingIn :: Pool 'Btc -> AccountKind -> Word64 -> Word64 -> ExceptT String (DB IO) ()
+holdingIn :: Pool 'Btc -> AccountKind -> Word64 -> Word64 -> ExceptT Failure (DB IO) ()
 holdingIn pool kind confirmed unconfirmed = do
   (accId, _) <- poolAccountOf pool kind
   lift $ P.update accId [DBAccountBalanceConfirmed P.=. confirmed, DBAccountBalanceUnconfirmed P.=. unconfirmed]

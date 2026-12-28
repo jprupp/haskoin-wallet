@@ -19,7 +19,6 @@ import Data.Bits ((.&.))
 import qualified Data.ByteString.Char8 as C8
 import Data.Bytewise.Json (Value (Null), object, (.=))
 import Data.List (isPrefixOf, isSuffixOf, sort)
-import Data.String.Conversions (cs)
 import Data.Text (Text)
 import Data.Time (UTCTime (..), defaultTimeLocale, fromGregorian, parseTimeOrError)
 import qualified Database.Persist as P
@@ -28,6 +27,7 @@ import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Commands (cmdBackup, cmdExportWallet)
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Backup (BackupsShown (..), CopiesShown (..), CopyStamp (..), Retention (..), autoBackupDirectory, autoBackupRetention, backupDatabase, backupsShown, backupsShownPairs, databaseCopyName, databaseCopyStamp, freeStamp, labelCopyName, labelCopyStamp, labelCopyTime, migrationBackupDirectory, retained, rollBackup, rollDatabaseCopy, rollLabelCopy, userBackup, userBackupDirectory)
+import Haskoin.Wallet.Failure (failureSaying, failureText)
 import Haskoin.Wallet.FileIO (newFileNextTo)
 import Haskoin.Wallet.TestUtils
 import System.Directory (createDirectory, createDirectoryLink, createFileLink, doesDirectoryExist, getPermissions, listDirectory, setOwnerReadable, setPermissions)
@@ -115,7 +115,7 @@ spec = do
         inDatabaseFile database $ createTables migrateAll
         _ <- cmdBackup (configIn dir) (Just copy)
         cmdBackup (configIn dir) (Just copy)
-          `shouldReturn` ResponseError (cs $ "The file " <> copy <> " exists already, and hw never overwrites a file: give another name, or delete it first")
+          `shouldReturn` ResponseError (failureSaying $ "The file " <> copy <> " exists already, and hw never overwrites a file: give another name, or delete it first")
 
     it "says why it could not copy the database into a directory that does not exist" $
       inScratchDirectory $ \dir -> do
@@ -123,7 +123,7 @@ spec = do
             copy = dir </> "missing" </> "copy.sqlite"
         inDatabaseFile database $ createTables migrateAll
         cmdBackup (configIn dir) (Just copy)
-          `shouldReturn` ResponseError (cs $ "The file " <> copy <> " could not be written: no such file or directory")
+          `shouldReturn` ResponseError (failureSaying $ "The file " <> copy <> " could not be written: no such file or directory")
 
     it "says why it could not copy a file that is not a database, and leaves no file behind" $
       inScratchDirectory $ \dir -> do
@@ -131,7 +131,7 @@ spec = do
             copy = dir </> "copy.sqlite"
         writeFile database "not a database\n"
         cmdBackup (configIn dir) (Just copy)
-          `shouldReturn` ResponseError (cs $ "The database could not be copied to " <> copy <> ": it is not an SQLite database")
+          `shouldReturn` ResponseError (failureSaying $ "The database could not be copied to " <> copy <> ": it is not an SQLite database")
         listDirectory dir `shouldReturn` ["portfolios.sqlite"]
 
     it "copies the database to the given file alone, and writes nothing into user-backups" $
@@ -189,7 +189,7 @@ spec = do
         let database = dir </> "portfolios.sqlite"
         newDatabase database
         forM_ (zip [copyTime1, copyTime2, copyTime3, copyTime4] [1 ..]) $ \(time, portfolios) ->
-          either fail (const (return ())) =<< userBackup database 5 (CopyStamp time 1 portfolios) "labels\n"
+          either (fail . failureText) (const (return ())) =<< userBackup database 5 (CopyStamp time 1 portfolios) "labels\n"
         sort <$> listDirectory (dir </> "user-backups")
           `shouldReturn` [ "portfolios-labels-2026-11-14T10-05-33.123Z-wallets-1-portfolios-1.jsonl",
                            "portfolios-labels-2026-11-14T10-05-33.456Z-wallets-1-portfolios-2.jsonl",
@@ -445,7 +445,7 @@ databaseCopiesSpec =
         newDatabase database
         writeFile (dir </> "auto-backups") ""
         rollDatabaseCopy (newestAlone 3) database 5 (CopyStamp copyTime1 1 1)
-          `shouldReturn` Left ("The database could not be copied to " <> copy <> ": not a directory")
+          `shouldReturn` Left (failureSaying ("The database could not be copied to " <> copy <> ": not a directory"))
 
 -- | Copy a database four times into its auto-backups directory, at the
 -- four times of the copies, as a user who makes a portfolio each time:
@@ -454,7 +454,7 @@ databaseCopiesSpec =
 rollFourCopies :: Retention -> FilePath -> IO ()
 rollFourCopies kept database =
   forM_ (zip [copyTime1, copyTime2, copyTime3, copyTime4] [1 ..]) $ \(time, portfolios) ->
-    either fail (const (return ())) =<< rollDatabaseCopy kept database 5 (CopyStamp time 1 portfolios)
+    either (fail . failureText) (const (return ())) =<< rollDatabaseCopy kept database 5 (CopyStamp time 1 portfolios)
 
 -- | A database at version 5 without a wallet, in the file given
 newDatabase :: FilePath -> IO ()
@@ -558,7 +558,7 @@ labelCopiesSpec =
         let copy = dir </> "auto-backups" </> "portfolios-labels-2026-11-14T10-05-33.123Z-wallets-1-portfolios-1.jsonl"
         writeFile (dir </> "auto-backups") ""
         rollLabelCopy (newestAlone 3) (dir </> "portfolios.sqlite") (CopyStamp copyTime1 1 1) "first\n"
-          `shouldReturn` Left ("The file " <> copy <> " could not be written: not a directory")
+          `shouldReturn` Left (failureSaying ("The file " <> copy <> " could not be written: not a directory"))
 
 {- The backup before a loss -}
 
@@ -604,7 +604,7 @@ backupBeforeLossSpec =
         let database = dir </> "portfolios.sqlite"
         newDatabase database
         forM_ (zip [copyTime1, copyTime2, copyTime3] [1 ..]) $ \(time, portfolios) ->
-          either fail (const (return ())) =<< rollDatabaseCopy (newestAlone 3) database 5 (CopyStamp time 1 portfolios)
+          either (fail . failureText) (const (return ())) =<< rollDatabaseCopy (newestAlone 3) database 5 (CopyStamp time 1 portfolios)
         _ <- rollBackup (newestAlone 3) database 5 (CopyStamp copyTime4 1 4) "labels\n"
         sort . filter (".sqlite" `isSuffixOf`) <$> listDirectory (dir </> "auto-backups")
           `shouldReturn` [ "portfolios-version-5-2026-11-14T10-05-33.456Z-wallets-1-portfolios-2.sqlite",
@@ -620,7 +620,7 @@ backupBeforeLossSpec =
         newDatabase database
         _ <- rollBackup (newestAlone 3) database 5 (CopyStamp copyTime1 1 1) "labels\n"
         forM_ (zip [copyTime2, copyTime3, copyTime4] [2 ..]) $ \(time, portfolios) ->
-          either fail (const (return ())) =<< rollDatabaseCopy (newestAlone 3) database 5 (CopyStamp time 1 portfolios)
+          either (fail . failureText) (const (return ())) =<< rollDatabaseCopy (newestAlone 3) database 5 (CopyStamp time 1 portfolios)
         sort . filter (".sqlite" `isSuffixOf`) <$> listDirectory (dir </> "auto-backups")
           `shouldReturn` [ "portfolios-version-5-2026-11-14T10-05-33.456Z-wallets-1-portfolios-2.sqlite",
                            "portfolios-version-5-2026-11-14T10-20-00.000Z-wallets-1-portfolios-3.sqlite",
@@ -640,7 +640,7 @@ backupBeforeLossSpec =
 writeLabelCopies :: Retention -> FilePath -> [UTCTime] -> IO ()
 writeLabelCopies kept database times =
   forM_ (zip times ["first\n", "second\n", "third\n", "fourth\n"]) $ \(time, labels) ->
-    either fail (const (return ())) =<< rollLabelCopy kept database (CopyStamp time 1 1) (C8.pack labels)
+    either (fail . failureText) (const (return ())) =<< rollLabelCopy kept database (CopyStamp time 1 1) (C8.pack labels)
 
 {- The rotation -}
 
@@ -771,7 +771,7 @@ rotationSpec =
         listable <- getPermissions backups
         setPermissions backups (setOwnerReadable False listable)
         written <- rollLabelCopy (newestAlone 3) (dir </> "portfolios.sqlite") (CopyStamp copyTime1 1 1) "first\n" `finally` setPermissions backups listable
-        written `shouldBe` Left ("The directory " <> backups <> " could not be read: permission denied")
+        written `shouldBe` Left (failureSaying ("The directory " <> backups <> " could not be read: permission denied"))
         listDirectory backups `shouldReturn` []
 
 {- Which copies are kept -}
@@ -969,26 +969,26 @@ backupsShownSpec =
       inScratchDirectory $ \dir -> do
         createDirectoryLink (dir </> "drive" </> "backups") (dir </> "auto-backups")
         backupsShown True True (dir </> "portfolios.sqlite")
-          `shouldReturn` Left ("The directory " <> (dir </> "auto-backups") <> " links to " <> (dir </> "drive" </> "backups") <> ", which does not exist. If it is on a drive, mount the drive and try again.")
+          `shouldReturn` Left (failureSaying ("The directory " <> (dir </> "auto-backups") <> " links to " <> (dir </> "drive" </> "backups") <> ", which does not exist. If it is on a drive, mount the drive and try again."))
 
     it "says the same of the directory of the backups of the user" $
       inScratchDirectory $ \dir -> do
         createDirectoryLink (dir </> "drive" </> "backups") (dir </> "user-backups")
         backupsShown True True (dir </> "portfolios.sqlite")
-          `shouldReturn` Left ("The directory " <> (dir </> "user-backups") <> " links to " <> (dir </> "drive" </> "backups") <> ", which does not exist. If it is on a drive, mount the drive and try again.")
+          `shouldReturn` Left (failureSaying ("The directory " <> (dir </> "user-backups") <> " links to " <> (dir </> "drive" </> "backups") <> ", which does not exist. If it is on a drive, mount the drive and try again."))
 
     it "says that a directory of backups links to a file" $
       inScratchDirectory $ \dir -> do
         writeFile (dir </> "notes.txt") "notes\n"
         createFileLink (dir </> "notes.txt") (dir </> "auto-backups")
         backupsShown True True (dir </> "portfolios.sqlite")
-          `shouldReturn` Left ("The directory " <> (dir </> "auto-backups") <> " links to " <> (dir </> "notes.txt") <> ", which is not a directory")
+          `shouldReturn` Left (failureSaying ("The directory " <> (dir </> "auto-backups") <> " links to " <> (dir </> "notes.txt") <> ", which is not a directory"))
 
     it "says that a file stands where a directory of backups goes" $
       inScratchDirectory $ \dir -> do
         writeFile (dir </> "user-backups") "notes\n"
         backupsShown True True (dir </> "portfolios.sqlite")
-          `shouldReturn` Left ((dir </> "user-backups") <> " is not a directory, so it can hold no backup")
+          `shouldReturn` Left (failureSaying ((dir </> "user-backups") <> " is not a directory, so it can hold no backup"))
 
     -- The copies are named by the path of the link, as hw writes them
     it "counts the copies of a directory that a link leads to" $

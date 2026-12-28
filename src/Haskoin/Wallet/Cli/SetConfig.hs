@@ -66,6 +66,7 @@ import Haskoin.Wallet.Cli.Question (Asking, askEntry, askOne, askOneIfSeveral, a
 import Haskoin.Wallet.Cli.Question.Settings
 import Haskoin.Wallet.Cli.Style (Style (..))
 import Haskoin.Wallet.Config
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Network (portfolioNetworks)
 import Prettyprinter
 
@@ -76,7 +77,7 @@ import Prettyprinter
 --
 -- The keys of the file are read first: a file that no longer reads is
 -- refused before the first question, not after the last answer.
-askSetConfig :: Config -> ExceptT String IO SetConfig
+askSetConfig :: Config -> ExceptT Failure IO SetConfig
 askSetConfig cfg = do
   fileKeys <- configFileKeys (configDataDirectory cfg)
   asking <- liftIO (askingHere "hw setconfig")
@@ -98,7 +99,7 @@ askSetConfig cfg = do
 -- default, hw says so in place of the question
 -- ('Haskoin.Wallet.Cli.Question.askOneIfSeveral'), and the key is
 -- written as any other answer is ('optionsOfAnswers').
-askSettings :: Asking -> Config -> ExceptT String IO Config
+askSettings :: Asking -> Config -> ExceptT Failure IO Config
 askSettings asking cfg = do
   say asking introDoc
   shown <- askSeveral asking 1 (checking (shownNetworks cfg) networksQuestion)

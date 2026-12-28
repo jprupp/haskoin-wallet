@@ -29,6 +29,7 @@ import Haskoin.Wallet.Database.Contact (addContact, contactAt, tagContact)
 import Haskoin.Wallet.Database.Portfolio (Portfolio (..), portfolioPool)
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Keys (legacyPath)
 import Haskoin.Wallet.Tags
 import Haskoin.Wallet.TestUtils
@@ -61,7 +62,7 @@ namesOf = map (tagText . shownTag)
 
 -- | The first receiving addresses of the bip44 account of the pool, as
 -- many as asked, generated in the database: /0/0, /0/1 and so on
-receivingAddresses :: Int -> ExceptT String (DB IO) (DBAccountId, [DBAddress])
+receivingAddresses :: Int -> ExceptT Failure (DB IO) (DBAccountId, [DBAddress])
 receivingAddresses count = do
   (accId, _) <- testNewAcc
   rows <- mapM (const (genExtAddress newConfig accId "")) [1 .. count]
@@ -71,7 +72,7 @@ receivingAddresses count = do
 
 -- | The coins of the story in an account: 50000 at /0/0, of transaction
 -- 1, and 30000 at /0/1, of transaction 2
-twoCoins :: DBAccountId -> ExceptT String (DB IO) ()
+twoCoins :: DBAccountId -> ExceptT Failure (DB IO) ()
 twoCoins accId =
   void $
     refreshCoins
@@ -97,7 +98,7 @@ secondPaymentSummary =
 
 -- | The two payments of the story in the history of the pool, and what
 -- the account holds after them: 50000 + 30000 = 80000 confirmed
-twoPayments :: ExceptT String (DB IO) (Pool 'Btc, DBAccountId, [DBAddress])
+twoPayments :: ExceptT Failure (DB IO) (Pool 'Btc, DBAccountId, [DBAddress])
 twoPayments = do
   pool <- testPool
   (accId, rows) <- receivingAddresses 2
@@ -112,7 +113,7 @@ twoPayments = do
 -- 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU, as the shared story has it, and
 -- the second from 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ. The tests of the
 -- contacts tell the two payers apart.
-paidFromTwo :: ExceptT String (DB IO) (Pool 'Btc)
+paidFromTwo :: ExceptT Failure (DB IO) (Pool 'Btc)
 paidFromTwo = do
   pool <- testPool
   (accId, _) <- receivingAddresses 2
@@ -130,7 +131,7 @@ leftToSort = TxTagFilter [] [] True
 -- | The id and the balance of each transaction txs lists with a filter of
 -- tags, in the order given, looking up at most that many transactions by
 -- their ids
-keptIn :: Natural -> ListingOrder -> Pool 'Btc -> TxTagFilter -> Maybe TxsCursor -> ExceptT String (DB IO) [(TxHash, Maybe Integer)]
+keptIn :: Natural -> ListingOrder -> Pool 'Btc -> TxTagFilter -> Maybe TxsCursor -> ExceptT Failure (DB IO) [(TxHash, Maybe Integer)]
 keptIn lookedUp order pool kept afterM = do
   rows <- keptTxsAfterBy lookedUp order pool kept afterM Nothing
   return [(chainTxid (chainOf (listedTxInfo listed)), listedTxBalance listed) | (listed, _) <- rows]
@@ -327,7 +328,7 @@ tagsSpec =
 -- | The pool and the account of the story with its two coins and its
 -- two receiving addresses, the first one tagged kyc, and kyc locking its
 -- coins
-kycLocksFirst :: ExceptT String (DB IO) (Pool 'Btc, DBAccountId, [DBAddress])
+kycLocksFirst :: ExceptT Failure (DB IO) (Pool 'Btc, DBAccountId, [DBAddress])
 kycLocksFirst = do
   pool <- testPool
   (accId, rows) <- receivingAddresses 2

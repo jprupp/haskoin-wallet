@@ -29,6 +29,7 @@ import Haskoin.Wallet.Database.Address (AddressFunds (..), AddressView (..), gen
 import Haskoin.Wallet.Database.Portfolio (Place (..), requireActivePortfolio)
 import Haskoin.Wallet.Database.Tag (noTagFilter, noTxTagFilter)
 import Haskoin.Wallet.Database.TxInfo (ListedTx (..), markTxInfoDead, repsertSummary)
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Keys (AccountKind (..))
 import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.TestUtils
@@ -80,7 +81,7 @@ failingSection :: Listing
 failingSection =
   Listing
     { listingStart = Nothing,
-      listingRows = \_ _ -> throwError "The database is gone" :: ExceptT String (DB IO) [Int],
+      listingRows = \_ _ -> throwError "The database is gone" :: ExceptT Failure (DB IO) [Int],
       listingCursor = Right,
       listingAnswer = const (ResponseAddresses []),
       listingWhole = False,
@@ -99,7 +100,7 @@ groupsOf _ = []
 
 -- | The chunks of the sections, read by a screen that reads on while the
 -- function given says so of the rows it has seen, with the failure, if any
-streamedSections :: Sections -> (Int -> Bool) -> IO ([Chunk], Either String ())
+streamedSections :: Sections -> (Int -> Bool) -> IO ([Chunk], Either Failure ())
 streamedSections sections keepReading =
   inScratchDirectory $ \dir -> do
     cfg <- walletInDirectory dir (return ())
@@ -116,14 +117,14 @@ readToTheEnd :: Sections -> IO [Chunk]
 readToTheEnd sections = fst <$> streamedSections sections (const True)
 
 -- | The sections read whole, as --json reads them
-readWhole :: Sections -> IO (Either String [(String, [Int])])
+readWhole :: Sections -> IO (Either Failure [(String, [Int])])
 readWhole sections =
   inScratchDirectory $ \dir -> do
     cfg <- walletInDirectory dir (return ())
     fmap groupsOf <$> readOnceIn cfg (wholeListing (return sections))
 
 -- | A reading of the database in one transaction, as a command runs it
-readOnceIn :: Config -> ExceptT String (DB IO) a -> IO (Either String a)
+readOnceIn :: Config -> ExceptT Failure (DB IO) a -> IO (Either Failure a)
 readOnceIn cfg action = runDB cfg (runExceptT action)
 
 sectionsSpec :: Spec
@@ -373,11 +374,11 @@ streamed wallet target paging keepReading = do
   return chunks
 
 -- | The chunks of a stream read to the end, with its failure, if any
-streamedWithResult :: Config -> Target -> Paging Text -> IO ([(ChunkAt, [(AccountKind, [Int])])], Either String ())
+streamedWithResult :: Config -> Target -> Paging Text -> IO ([(ChunkAt, [(AccountKind, [Int])])], Either Failure ())
 streamedWithResult wallet target paging = streamedFrom wallet target paging (const True)
 
 -- | Stream the receiving addresses as 'streamed' does, with the failure
-streamedFrom :: Config -> Target -> Paging Text -> (Int -> Bool) -> IO ([(ChunkAt, [(AccountKind, [Int])])], Either String ())
+streamedFrom :: Config -> Target -> Paging Text -> (Int -> Bool) -> IO ([(ChunkAt, [(AccountKind, [Int])])], Either Failure ())
 streamedFrom wallet target paging keepReading = do
   seen <- newIORef []
   let listing = requireActivePortfolio >>= \portfolio -> addressesListing wallet portfolio target False noTagFilter paging

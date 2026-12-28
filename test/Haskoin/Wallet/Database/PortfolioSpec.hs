@@ -21,6 +21,7 @@ import Haskoin.Wallet.Arbitrary (arbitraryAccountRef, arbitraryActiveAfter, arbi
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account (deleteWallet)
 import Haskoin.Wallet.Database.Portfolio
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Keys (AccountKind (..))
 import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.TestUtils
@@ -52,7 +53,7 @@ spec = do
 -- | Two wallets as their rows alone, without any account: wallet0, of the
 -- test mnemonic, with portfolios 0 and 1, and wallet1, of the second test
 -- mnemonic, with portfolio 0
-twoWallets :: ExceptT String (DB IO) ()
+twoWallets :: ExceptT Failure (DB IO) ()
 twoWallets = do
   (first, _) <- lift $ insertWallet testFingerprint
   (second, _) <- lift $ insertWallet testFingerprint2
@@ -65,7 +66,7 @@ walletNames :: DB IO [Text]
 walletNames = map (walletName . walletIndex . snd) <$> getWallets
 
 -- | The portfolio switch makes the active one, as the answers name it
-switched :: Maybe Natural -> Maybe Natural -> ExceptT String (DB IO) PortfolioRef
+switched :: Maybe Natural -> Maybe Natural -> ExceptT Failure (DB IO) PortfolioRef
 switched walletM portfolioM = portfolioRef <$> switchTo walletM portfolioM
 
 {- Names -}

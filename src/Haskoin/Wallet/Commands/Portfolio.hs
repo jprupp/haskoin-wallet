@@ -27,7 +27,7 @@ module Haskoin.Wallet.Commands.Portfolio
 where
 
 import Control.Monad (forM, guard, join, when)
-import Control.Monad.Except (ExceptT (..), catchError, liftEither, runExceptT, throwError)
+import Control.Monad.Except (ExceptT (..), catchError, liftEither, runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Bifunctor (first)
@@ -54,6 +54,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.RawTx (dropOrphanRawTxs)
+import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, failureText, orFail, reworded)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Keys.Entropy
@@ -91,15 +92,15 @@ cmdNewPortfolio cfg opts
       -- Each of these would do nothing here. Refused, it does not let
       -- the user believe it did something.
       when (opts.dice || isJust opts.shares || isJust opts.threshold || isJust opts.entropy || opts.oneLine || opts.showMasterKey) $
-        throwError "--entropy, --dice, --shares, --threshold, --one-line and --show-master-key are for a new mnemonic: they do not go with --existing"
+        failWith "--entropy, --dice, --shares, --threshold, --one-line and --show-master-key are for a new mnemonic: they do not go with --existing"
       had <- lift $ map (walletIndex . snd) <$> getWallets
       -- No mnemonic can match, so none is asked for
       when (opts.match && null had) $
-        throwError "There is no wallet yet for a mnemonic to match: nothing was created. Without --match, newportfolio --existing creates the wallet of the mnemonic"
+        failWith "There is no wallet yet for a mnemonic to match: nothing was created. Without --match, newportfolio --existing creates the wallet of the mnemonic"
       secret <- askNewSeedSecret terminal
-      seed <- liftEither $ secretSeed secret
+      seed <- orFail $ secretSeed secret
       heldM <- seedWallet seed
-      when (opts.match && isNothing heldM) $ throwError (unmatchedRefusal secret)
+      when (opts.match && isNothing heldM) $ failWith (unmatchedRefusal secret)
       -- A wallet created beside others may be a mistake
       let warning created = newWalletWarning secret had (refWallet created) <$ guard (isNothing heldM && not (null had))
       newPortfolioAnswer cfg Nothing Nothing warning $ do
@@ -111,16 +112,16 @@ cmdNewPortfolio cfg opts
       -- is held: the user may take a while
       made <- runExceptT newSecret
       case made of
-        Left err -> return (ResponseError (cs err))
+        Left err -> return (ResponseError err)
         Right (shown, secret) -> runDBResponse cfg $ do
-          seed <- liftEither $ secretSeed secret
+          seed <- orFail $ secretSeed secret
           -- Shown with the words, once, and only when asked for
-          masterKeyM <- liftEither $ if opts.showMasterKey then Just <$> masterKeyText secret else Right Nothing
+          masterKeyM <- orFail $ if opts.showMasterKey then Just <$> masterKeyText secret else Right Nothing
           -- A new mnemonic is a new wallet. The same fingerprint in the
           -- database would mean the same seed came out twice.
           clash <- lift $ walletWithFingerprint (seedFingerprint seed)
           for_ clash $ \(_, wallet) ->
-            throwError $
+            failWith $
               "The new mnemonic has the fingerprint of " <> cs (walletName (walletIndex wallet)) <> ": nothing was created. Run the command again for another mnemonic"
           newPortfolioAnswer cfg (Just shown) masterKeyM (const Nothing) $ do
             held <- lift $ insertWallet (seedFingerprint seed)
@@ -136,16 +137,16 @@ cmdNewPortfolio cfg opts
     entropyBytes = fromMaybe defaultEntropyBytes opts.entropy
     -- The new secret as the answer shows it, and with its passphrase as
     -- the wallet is derived from it
-    newSecret :: ExceptT String IO (NewSecret, SeedSecret)
+    newSecret :: ExceptT Failure IO (NewSecret, SeedSecret)
     newSecret = case opts.shares of
       Nothing -> do
-        when (isJust opts.threshold) $ throwError thresholdNeedsShares
+        when (isJust opts.threshold) $ failWith thresholdNeedsShares
         (source, mnemonic) <- genMnemonic sources entropyBytes
         secret <- askNewPassphraseOf terminal (MnemonicWords mnemonic)
         return (NewMnemonic source (Text.words mnemonic), secret)
       Just count -> do
         (source, threshold, shares) <- genShares sources entropyBytes count opts.threshold
-        backup <- liftEither $ backupOfShares shares
+        backup <- orFail $ backupOfShares shares
         secret <- askNewPassphraseOf terminal (BackupShares backup)
         return (NewShares source (fromIntegral threshold) (Text.words <$> shares), secret)
 
@@ -155,11 +156,11 @@ cmdNewPortfolio cfg opts
 -- when the database had none, the warning that goes with the portfolio
 -- created, if any, and the sheet to write a new secret on
 -- (@writeWalletSheet@)
-newPortfolioAnswer :: Config -> Maybe NewSecret -> Maybe Text -> (PortfolioRef -> Maybe Text) -> ExceptT String (DB IO) Portfolio -> ExceptT String (DB IO) Response
+newPortfolioAnswer :: Config -> Maybe NewSecret -> Maybe Text -> (PortfolioRef -> Maybe Text) -> ExceptT Failure (DB IO) Portfolio -> ExceptT Failure (DB IO) Response
 newPortfolioAnswer cfg shownM masterKeyM warningOf create = do
   (portfolio, activeM) <- withActiveAfter create
   -- The database has a portfolio now, so it has an active one
-  active <- liftMaybe noWallets activeM
+  active <- liftMaybe (failureSaying noWallets) activeM
   view <- viewOfPortfolio cfg portfolio
   -- Last, so that a refusal above leaves no sheet of a wallet that was
   -- not created
@@ -204,7 +205,7 @@ writeWalletSheet cfg view kind = do
       Nothing
         <$ warn
           ( "The sheet of the new wallet was not written. "
-              <> reason
+              <> failureText reason
               <> ". The command itself is done. To write a sheet without the fingerprint, run: "
               <> unwords (["hw", "mnemonicsheet", "FILENAME"] <> sheetOptions kind)
           )
@@ -233,7 +234,7 @@ removeWalletSheet cfg wallet =
 cmdMnemonicSheet :: MnemonicSheetOptions -> IO Response
 cmdMnemonicSheet opts =
   runResponse $ do
-    kind <- liftEither $ sheetKindOf opts.entropy opts.shares opts.threshold
+    kind <- orFail $ sheetKindOf opts.entropy opts.shares opts.threshold
     checkFileToWrite opts.file
     now <- liftIO getZonedTime
     liftEitherIO $ writeFileBytes opts.file (sheetPdf now Nothing kind)
@@ -310,14 +311,14 @@ cmdRecover cfg opts =
       let watch = terminalWatcher line
       -- An offline computer hears it before the mnemonic is typed
       served <- liftIO $ servedNetworks (networkHost cfg) (checkingHealth (watch.status "recover") stores) (shownNetworks cfg)
-      liftEither $ first (indexerRecovery cfg served) (requireSomeNetwork served)
+      liftEither $ first (reworded (indexerRecovery cfg served)) (requireSomeNetwork served)
       -- The question for the mnemonic starts on a clean line
       liftIO $ eraseStatus line
       let searched = servedUp served
       activeBefore <- lift activePortfolioId
       -- Typed once: a mistyped mnemonic finds no paid portfolio
       secret <- askSeedSecret terminal
-      seed <- liftEither $ secretSeed secret
+      seed <- orFail $ secretSeed secret
       recovered <- recoverSeed cfg stores searched seed opts.portfolioGap watch
       -- The networks whose store has not failed yet
       let upAfter failed = [net | net <- searched, net `notElem` (fst <$> failed)]
@@ -344,7 +345,7 @@ cmdRecover cfg opts =
           elsewhere
           bitcoinLeftOut
           (servedNot served)
-          [(net, cs failure) | (net, failure) <- servedDown served <> failed]
+          [(net, cs (failureText failure)) | (net, failure) <- servedDown served <> failed]
           active
           (if isNothing (recoveredWallet recovered) && null elsewhere then passphraseHint secret else Nothing)
 
@@ -400,7 +401,7 @@ cmdCheckMnemonic cfg opts =
     portfolio <- requireActivePortfolio
     accounts <- lift $ portfolioAccountRows portfolio.portfolioId
     secret <- askSeedSecret terminal
-    seed <- liftEither $ secretSeed secret
+    seed <- orFail $ secretSeed secret
     let matched = all (seedDerives seed portfolio . snd) accounts
     otherM <- if matched then return Nothing else otherWalletOf seed
     let (typed, theyMatch) = case secret of
@@ -412,14 +413,14 @@ cmdCheckMnemonic cfg opts =
             <> (if matched then " matched " else " did not match ")
             <> cs (portfolioText portfolio)
             <> maybe "" (\other -> ": " <> theyMatch <> cs (walletName other)) otherM
-    masterKeyM <- liftEither $ if opts.showMasterKey && matched then Just <$> masterKeyText secret else Right Nothing
+    masterKeyM <- orFail $ if opts.showMasterKey && matched then Just <$> masterKeyText secret else Right Nothing
     return $ ResponseChecked (portfolioRef portfolio) matched said masterKeyM
 
 -- | The wallet of the database that a seed is of, by its index: what
 -- checkmnemonic names when a secret does not match the active portfolio.
 -- A wallet that has the fingerprint of the seed and other keys is not the
 -- wallet of that seed ('seedWallet').
-otherWalletOf :: PublicSeed -> ExceptT String (DB IO) (Maybe Natural)
+otherWalletOf :: PublicSeed -> ExceptT Failure (DB IO) (Maybe Natural)
 otherWalletOf seed = (fmap (walletIndex . snd) <$> seedWallet seed) `catchError` \_ -> return Nothing
 
 -- | Make the portfolio --wallet and --portfolio name the active one, the
@@ -449,16 +450,16 @@ cmdDeletePortfolio cfg index yes =
     portfolio <- portfolioNamed (active.portfolioWalletId, active.portfolioWallet) index
     let name = portfolioText portfolio
     when (index == 0) $
-      throwError "portfolio0 is never deleted: a wallet always keeps it, and a new one would be the same portfolio, with the same keys. deletewallet deletes a whole wallet"
+      failWith "portfolio0 is never deleted: a wallet always keeps it, and a new one would be the same portfolio, with the same keys. deletewallet deletes a whole wallet"
     when (portfolio.portfolioId == active.portfolioId) $
-      throwError (name <> " is the active portfolio: switch to another portfolio first")
+      failWith (name <> " is the active portfolio: switch to another portfolio first")
     others <- lift $ getPortfolios portfolio.portfolioWalletId
     let highest = maximum (index : (portfolioIndex . snd <$> others))
     when (index /= highest) $
-      throwError (name <> " is not the last portfolio of its wallet: " <> cs (portfolioName highest) <> " goes first")
+      failWith (name <> " is not the last portfolio of its wallet: " <> cs (portfolioName highest) <> " goes first")
     used <- lift $ portfolioHasActivity portfolio.portfolioId
     when used $
-      throwError (name <> " has had activity or gave out an address, so it is kept: a payment to it would go unseen, and recover would find it again. deletewallet deletes a whole wallet")
+      failWith (name <> " has had activity or gave out an address, so it is kept: a payment to it would go unseen, and recover would find it again. deletewallet deletes a whole wallet")
     confirmDeletion yes (deletePortfolioNotice cfg portfolio) ("Delete " <> name <> "?")
     backup <- backUpBeforeLosing cfg "Nothing was deleted"
     lift $ deletePortfolio portfolio.portfolioId
@@ -493,7 +494,7 @@ cmdDeleteWallet cfg index yes =
     activeM <- activePortfolio
     for_ activeM $ \active ->
       when (active.portfolioWalletId == walletId && not (null others)) $
-        throwError (name <> " holds the active portfolio, " <> portfolioText active <> ": switch to a portfolio of another wallet first")
+        failWith (name <> " holds the active portfolio, " <> portfolioText active <> ": switch to a portfolio of another wallet first")
     portfolios <- lift $ getPortfolios walletId
     confirmDeletion yes (deleteWalletNotice cfg wallet (length portfolios)) ("Delete " <> name <> "?")
     backup <- backUpBeforeLosing cfg "Nothing was deleted"
@@ -510,7 +511,7 @@ cmdDeleteWallet cfg index yes =
 -- | Every portfolio, each with what it can spend now on each network hw
 -- shows and whether it is the active one, in the order of the wallets and
 -- of the portfolios of each: a portfolio names the one to go on after
-portfoliosListing :: Config -> ExceptT String (DB IO) Sections
+portfoliosListing :: Config -> ExceptT Failure (DB IO) Sections
 portfoliosListing cfg =
   return . oneSection Nothing $
     Listing

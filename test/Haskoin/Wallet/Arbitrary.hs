@@ -31,6 +31,7 @@ import Haskoin.Wallet.Database.PendingTx (Retag (..))
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), ActiveAfter (..), Place (..), Placed (..), PortfolioRef (..), PortfolioShown (..), WalletShown (..))
 import Haskoin.Wallet.Database.Tag (TagUse (..))
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Failure (failureSaying)
 import Haskoin.Wallet.Indexer.Address (indexerNetworks)
 import Haskoin.Wallet.Indexer.Answer (IndexShown (..), IndexerAnswer (..), IndexerStatus (..), Runner (..), ServiceShown (..), SyncShown (..))
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), accountDeriv, networkKinds)
@@ -489,7 +490,7 @@ arbitraryIndexerAnswer =
 arbitraryResponse :: (HwNetwork n) => Network n -> Gen Response
 arbitraryResponse net =
   oneof
-    [ ResponseError <$> arbitraryText,
+    [ ResponseError . failureSaying . cs <$> arbitraryText,
       ResponseNewPortfolio
         <$> arbitraryMaybe arbitraryNewSecret
         <*> arbitraryMaybe arbitraryText

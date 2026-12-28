@@ -15,6 +15,7 @@ module Haskoin.Wallet.Keys.SharesSpec (spec) where
 
 import Control.Monad (forM_)
 import Control.Monad.Except (runExceptT)
+import qualified Data.Bifunctor as Bifunctor
 import qualified Data.ByteString as BS
 import Data.IORef (newIORef, readIORef)
 import Data.List (nub, subsequences)
@@ -22,6 +23,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin (btc, encodeHex, xPrvExport)
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret (..), Share (..), combineMnemonics, decodeShare, decryptMasterSecret)
+import Haskoin.Wallet.Failure (Failure, failureSaying, failureText)
 import Haskoin.Wallet.Keys.Shares
 import Haskoin.Wallet.TestUtils
 import Numeric.Natural (Natural)
@@ -210,7 +212,7 @@ newSharesSpec =
 
 -- | New shares of fixed entropies and dice, with the log of what the
 -- sources said and did
-fromFixed :: [BS.ByteString] -> Maybe BS.ByteString -> Natural -> Natural -> Maybe Natural -> IO (Either String (Text, Int, [Text]), [String])
+fromFixed :: [BS.ByteString] -> Maybe BS.ByteString -> Natural -> Natural -> Maybe Natural -> IO (Either Failure (Text, Int, [Text]), [String])
 fromFixed entropies diceM bytes count thresholdM = do
   logged <- newIORef []
   sources <- fixedSources logged entropies diceM
@@ -242,7 +244,7 @@ generateSpec =
         `shouldReturn` Right ("fixed", 1, ["analysis morning academic academic center intend saver petition romp expand dryer smirk award estate sunlight deny mortgage debut dictate rocky"])
 
     it "come as many as asked, any threshold of which rebuilds the same seed" $ do
-      (_, threshold, shares) <- expectRight =<< runExceptT (genShares systemSources 16 5 (Just 3))
+      (_, threshold, shares) <- expectRight . Bifunctor.first failureText =<< runExceptT (genShares systemSources 16 5 (Just 3))
       (threshold, length shares) `shouldBe` (3, 5)
       -- 5 choose 3
       seeds <- mapM (expectRight . combineMnemonics "") (choices 3 shares)
@@ -250,8 +252,8 @@ generateSpec =
 
     -- Two backups of 16 random bytes: one chance in 2^128
     it "are new every time" $ do
-      (_, _, first) <- expectRight =<< runExceptT (genShares systemSources 16 1 Nothing)
-      (_, _, second) <- expectRight =<< runExceptT (genShares systemSources 16 1 Nothing)
+      (_, _, first) <- expectRight . Bifunctor.first failureText =<< runExceptT (genShares systemSources 16 1 Nothing)
+      (_, _, second) <- expectRight . Bifunctor.first failureText =<< runExceptT (genShares systemSources 16 1 Nothing)
       first `shouldNotBe` second
 
     it "are not made when the sample of the source has a pattern" $
@@ -261,7 +263,7 @@ generateSpec =
     it "are refused for 20, 24 or 28 bytes of entropy, before any read" $
       forM_ [20, 24, 28] $ \bytes ->
         fromFixed [goodSample, seed16] Nothing bytes 3 (Just 2)
-          `shouldReturn` (Left ("A backup in shares has 16 or 32 bytes of entropy, not " <> show bytes), [])
+          `shouldReturn` (Left (failureSaying ("A backup in shares has 16 or 32 bytes of entropy, not " <> show bytes)), [])
 
     it "are refused without a threshold for several shares, before any read" $
       fromFixed [goodSample, seed16] Nothing 16 3 Nothing

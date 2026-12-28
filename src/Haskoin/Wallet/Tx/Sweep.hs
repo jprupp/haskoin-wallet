@@ -93,6 +93,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Coin (checkCoinsPaid, coinText, coinsByParent)
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Failure (Failure, failWith, orFail)
 import Haskoin.Wallet.Keys (AccountKind, PoolPath)
 import Haskoin.Wallet.Network (HwNetwork)
 import Haskoin.Wallet.Store
@@ -151,11 +152,11 @@ fetchSweepCoins ::
   [OutPoint] ->
   -- | The destinations
   [Address n] ->
-  ExceptT String (DB m) (SweepCoins n)
+  ExceptT Failure (DB m) (SweepCoins n)
 fetchSweepCoins net store poolM secKeys sweepFrom given sweepTo = do
   let addresses = nub $ sweepFrom <> concatMap (keyAddresses net) secKeys
   when (null addresses && null given) $
-    throwError "No private keys, addresses or coins to sweep from"
+    failWith "No private keys, addresses or coins to sweep from"
   fromStore $ checkHealth store
   found <-
     if null addresses
@@ -165,14 +166,14 @@ fetchSweepCoins net store poolM secKeys sweepFrom given sweepTo = do
     if null given
       then return []
       else fromStore $ transactionsOf store (nub $ (.hash) <$> given)
-  givenCoins <- liftEither $ coinsOfTransactions given parents
+  givenCoins <- orFail $ coinsOfTransactions given parents
   let (withTokens, coins) = partition (holdsTokens net . (.script)) $ nubBy ((==) `on` (.outpoint)) (found <> givenCoins)
       byParent = coinsByParent coins
   -- The store lists the coins, so it must have every transaction they
   -- come from, and each must pay its coin as the store reports it: the
   -- fee is counted from the values of the coins
   transactions <- fromStore $ rawTransactions store (fst <$> byParent)
-  liftEither $ checkCoinsPaid (zip transactions (snd <$> byParent))
+  orFail $ checkCoinsPaid (zip transactions (snd <$> byParent))
   destinationPaths <- maybe (return Map.empty) (`poolPaths` sweepTo) poolM
   let compressedAddrs = nub $ compressedKeyAddr <$> secKeys
   return SweepCoins {coins, withTokens, transactions, destinationPaths, compressedAddrs}

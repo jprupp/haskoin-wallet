@@ -217,7 +217,7 @@ where
 import Control.Applicative ((<|>))
 import Control.Exception (bracket, try)
 import Control.Monad (forM, forM_, guard, void, when)
-import Control.Monad.Except (ExceptT (..), liftEither, runExceptT, throwError)
+import Control.Monad.Except (ExceptT (..), runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
@@ -234,8 +234,9 @@ import Data.Time (Day, TimeOfDay (..), UTCTime (..), addUTCTime, defaultTimeLoca
 import Data.Time.Calendar.WeekDate (toWeekDate)
 import Database.Persist.Sql (PersistValue (PersistText))
 import qualified Database.Sqlite as Sqlite
+import Haskoin.Wallet.Failure (Failure, failWith, orFail)
 import Haskoin.Wallet.FileIO (Placement (..), checkDirectoryLink, placeFile, privateDirectory, readFileBytes, systemReason, unfinishedFor, writeFileBytes)
-import Haskoin.Wallet.Util (jsonTime)
+import Haskoin.Wallet.Util (jsonTime, liftEitherIO)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesPathExist, listDirectory, removeFile)
 import System.FilePath (splitExtension, takeBaseName, takeDirectory, (</>))
 import System.IO.Error (catchIOError, isDoesNotExistError)
@@ -440,14 +441,14 @@ autoBackupDirectory database = takeDirectory database </> "auto-backups"
 -- while the copy is made, so that no other command changes them in
 -- between. The answer is the copy, or why it could not be made, or why an
 -- older copy could not be removed.
-rollDatabaseCopy :: Retention -> FilePath -> Int -> CopyStamp -> IO (Either String FilePath)
+rollDatabaseCopy :: Retention -> FilePath -> Int -> CopyStamp -> IO (Either Failure FilePath)
 rollDatabaseCopy retention database version stamp = runExceptT $ do
   let directory = autoBackupDirectory database
       timeOf = databaseCopyTime database
   makePrivateDirectory directory
   free <- liftIO (freeStampIn directory timeOf stamp)
   let copy = directory </> databaseCopyName database version free
-  liftEither =<< liftIO (copyDatabase database copy)
+  orFail =<< liftIO (copyDatabase database copy)
   rotate retention directory timeOf copy
   return copy
 
@@ -469,19 +470,19 @@ labelCopyTime database = fmap stampTime . labelCopyStamp database
 -- nothing. The copy takes the next free millisecond when that of the
 -- stamp is taken ('freeStamp'). A copy that cannot be made is a message, and so is an older
 -- copy that cannot be removed.
-rollLabelCopy :: Retention -> FilePath -> CopyStamp -> ByteString -> IO (Either String (Maybe FilePath))
+rollLabelCopy :: Retention -> FilePath -> CopyStamp -> ByteString -> IO (Either Failure (Maybe FilePath))
 rollLabelCopy retention database stamp labels =
   runExceptT $ either (const Nothing) Just <$> placeLabelCopy retention database stamp labels
 
 -- | The work of 'rollLabelCopy', which also names the copy that holds the
 -- labels when it writes none: Left is the newest copy, which holds them
 -- already, and Right the copy written
-placeLabelCopy :: Retention -> FilePath -> CopyStamp -> ByteString -> ExceptT String IO (Either FilePath FilePath)
+placeLabelCopy :: Retention -> FilePath -> CopyStamp -> ByteString -> ExceptT Failure IO (Either FilePath FilePath)
 placeLabelCopy retention database stamp labels = do
   let directory = autoBackupDirectory database
       timeOf = labelCopyTime database
   makePrivateDirectory directory
-  (before, _) <- ExceptT (rollingFiles directory timeOf)
+  (before, _) <- liftEitherIO (rollingFiles directory timeOf)
   let newest = snd <$> listToMaybe (reverse before)
   held <- liftIO $ mapM readFileBytes newest
   case newest of
@@ -489,7 +490,7 @@ placeLabelCopy retention database stamp labels = do
     _ -> do
       free <- liftIO (freeStampIn directory timeOf stamp)
       let copy = directory </> labelCopyName database free
-      liftEither =<< liftIO (writeFileBytes copy labels)
+      orFail =<< liftIO (writeFileBytes copy labels)
       rotate retention directory timeOf copy
       return (Right copy)
 
@@ -509,7 +510,7 @@ placeLabelCopy retention database stamp labels = do
 -- directory ('userBackup'). These copies are not there, since the user
 -- did not ask for them: that directory holds what the user put in it,
 -- and nothing else.
-rollBackup :: Retention -> FilePath -> Int -> CopyStamp -> ByteString -> IO (Either String (FilePath, FilePath))
+rollBackup :: Retention -> FilePath -> Int -> CopyStamp -> ByteString -> IO (Either Failure (FilePath, FilePath))
 rollBackup retention database version stamp labels = runExceptT $ do
   copy <- ExceptT (rollDatabaseCopy retention database version stamp)
   labelsFile <- either id id <$> placeLabelCopy retention database stamp labels
@@ -562,13 +563,13 @@ rollingFiles directory timeOf = fmap (first couldNotRead) . systemReason $ do
 --
 -- What a cut-short write left goes too. A file that is gone already is
 -- no failure. The user may have removed it, or another hw.
-rotate :: Retention -> FilePath -> (FilePath -> Maybe UTCTime) -> FilePath -> ExceptT String IO ()
+rotate :: Retention -> FilePath -> (FilePath -> Maybe UTCTime) -> FilePath -> ExceptT Failure IO ()
 rotate retention directory timeOf written = do
-  (copies, leftovers) <- ExceptT (rollingFiles directory timeOf)
+  (copies, leftovers) <- liftEitherIO (rollingFiles directory timeOf)
   let kept = written : map snd (retained retention fst copies)
       stale = [file | (_, file) <- copies, file `notElem` kept]
   forM_ (stale <> leftovers) $ \old ->
-    liftEither . first (couldNotRemove old) =<< liftIO (systemReason (removeIfThere old))
+    orFail . first (couldNotRemove old) =<< liftIO (systemReason (removeIfThere old))
   where
     couldNotRemove old reason = "The old copy " <> old <> " could not be removed: " <> reason
     removeIfThere old =
@@ -688,7 +689,7 @@ userBackupDirectory database = takeDirectory database </> "user-backups"
 -- or why one could not be written. The caller reads the stamp and the
 -- labels in the transaction it holds while the copy is made, so that the
 -- three agree.
-userBackup :: FilePath -> Int -> CopyStamp -> ByteString -> IO (Either String (FilePath, FilePath))
+userBackup :: FilePath -> Int -> CopyStamp -> ByteString -> IO (Either Failure (FilePath, FilePath))
 userBackup database version stamp labels = runExceptT $ do
   let directory = userBackupDirectory database
       timeOf name = databaseCopyTime database name <|> labelCopyTime database name
@@ -696,8 +697,8 @@ userBackup database version stamp labels = runExceptT $ do
   free <- liftIO (freeStampIn directory timeOf stamp)
   let copy = directory </> databaseCopyName database version free
       labelsFile = directory </> labelCopyName database free
-  liftEither =<< liftIO (copyDatabase database copy)
-  liftEither =<< liftIO (writeFileBytes labelsFile labels)
+  orFail =<< liftIO (copyDatabase database copy)
+  orFail =<< liftIO (writeFileBytes labelsFile labels)
   return (copy, labelsFile)
 
 {- What the directories hold -}
@@ -753,7 +754,7 @@ data BackupsShown = BackupsShown
 -- checks whether hw makes its copies: \"no copy yet\" there would be
 -- false of a directory on a drive that is not mounted, whose copies
 -- exist, and of a path where hw can write none.
-backupsShown :: Bool -> Bool -> FilePath -> IO (Either String BackupsShown)
+backupsShown :: Bool -> Bool -> FilePath -> IO (Either Failure BackupsShown)
 backupsShown databaseOn labelsOn database = runExceptT $ do
   let automatic = autoBackupDirectory database
       kept = userBackupDirectory database
@@ -773,7 +774,7 @@ backupsShown databaseOn labelsOn database = runExceptT $ do
   where
     copiesIn directory timeOf = do
       checkCopyDirectory directory
-      (copies, _) <- ExceptT (rollingFiles directory timeOf)
+      (copies, _) <- liftEitherIO (rollingFiles directory timeOf)
       return
         CopiesShown
           { copiesCount = length copies,
@@ -785,13 +786,13 @@ backupsShown databaseOn labelsOn database = runExceptT $ do
 -- not mounted, a link to a file, or a file. A directory passes, and so
 -- does a path with nothing at it, where hw makes the directory with its
 -- first copy.
-checkCopyDirectory :: FilePath -> ExceptT String IO ()
+checkCopyDirectory :: FilePath -> ExceptT Failure IO ()
 checkCopyDirectory directory = do
   checkDirectoryLink directory
   isDirectory <- liftIO (doesDirectoryExist directory)
   taken <- liftIO (doesPathExist directory)
   when (taken && not isDirectory) $
-    throwError (directory <> " is not a directory, so it can hold no backup")
+    failWith (directory <> " is not a directory, so it can hold no backup")
 
 -- | The keys of the copies of one kind as the --json answer of
 -- showbackups writes them: how many there are, and the newest one with
@@ -847,8 +848,8 @@ parseBackupsShown o = do
 -- of every wallet. Each copy is readable by its owner alone, as every
 -- file hw writes. The directory goes next to the database, which is
 -- there, so it is one level to make.
-makePrivateDirectory :: FilePath -> ExceptT String IO ()
+makePrivateDirectory :: FilePath -> ExceptT Failure IO ()
 makePrivateDirectory directory =
-  liftEither . first couldNotCreate =<< liftIO (systemReason (privateDirectory directory))
+  orFail . first couldNotCreate =<< liftIO (systemReason (privateDirectory directory))
   where
     couldNotCreate reason = "The directory " <> directory <> " could not be created: " <> reason

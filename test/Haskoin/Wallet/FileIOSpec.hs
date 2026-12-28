@@ -14,6 +14,7 @@ import Data.List (isPrefixOf)
 import Data.Text (Text)
 import Haskoin (Net (..))
 import Haskoin.Wallet.Database.Coin (JsonCoin)
+import Haskoin.Wallet.Failure (failureSaying)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.TestUtils (inScratchDirectory, underUmask)
 import System.Directory (createDirectory, createFileLink, getPermissions, listDirectory, pathIsSymbolicLink, setOwnerWritable, setPermissions)
@@ -106,13 +107,13 @@ spec = do
       inScratchDirectory $ \dir -> do
         writeFile (dir </> "taken.txt") ""
         runExceptT (checkFileToWrite (dir </> "taken.txt"))
-          `shouldReturn` Left ("The file " <> dir </> "taken.txt" <> " exists already, and hw never overwrites a file: give another name, or delete it first")
+          `shouldReturn` Left (failureSaying ("The file " <> dir </> "taken.txt" <> " exists already, and hw never overwrites a file: give another name, or delete it first"))
 
     it "is refused when a folder has it, which is said" $
       inScratchDirectory $ \dir -> do
         createDirectory (dir </> "reports")
         runExceptT (checkFileToWrite (dir </> "reports"))
-          `shouldReturn` Left (dir </> "reports" <> " is a folder: give the name of a new file")
+          `shouldReturn` Left (failureSaying (dir </> "reports" <> " is a folder: give the name of a new file"))
 
     -- The system answered "no such file or directory" for the name ""
     it "is refused when it is empty, which is said" $
@@ -137,7 +138,7 @@ spec = do
     it "is refused when its directory does not exist, with the reason of the system" $
       inScratchDirectory $ \dir ->
         runExceptT (checkFileToWrite (dir </> "nofolder" </> "signed.txt"))
-          `shouldReturn` Left ("The file " <> dir </> "nofolder" </> "signed.txt" <> " could not be written: no such file or directory")
+          `shouldReturn` Left (failureSaying ("The file " <> dir </> "nofolder" </> "signed.txt" <> " could not be written: no such file or directory"))
 
     -- A link to nothing: the path seems free, and the write would follow
     -- the link. The link takes the name as a file does.
@@ -145,7 +146,7 @@ spec = do
       inScratchDirectory $ \dir -> do
         createFileLink (dir </> "nowhere" </> "x") (dir </> "dangling.csv")
         runExceptT (checkFileToWrite (dir </> "dangling.csv"))
-          `shouldReturn` Left ("The file " <> dir </> "dangling.csv" <> " exists already, and hw never overwrites a file: give another name, or delete it first")
+          `shouldReturn` Left (failureSaying ("The file " <> dir </> "dangling.csv" <> " exists already, and hw never overwrites a file: give another name, or delete it first"))
 
   describe "A new file" $ do
     -- It is written next to its path, then takes it
@@ -207,7 +208,7 @@ spec = do
         createFileLink (dir </> "shut" </> "db.sqlite") (dir </> "portfolios.sqlite")
         setFileMode (dir </> "shut") 0o000
         checked <- runExceptT (checkFileLink "The database" (dir </> "portfolios.sqlite")) `finally` setFileMode (dir </> "shut") 0o700
-        checked `shouldBe` Left ("The database " <> dir </> "portfolios.sqlite" <> " links to " <> dir </> "shut" </> "db.sqlite" <> ", which could not be read: permission denied")
+        checked `shouldBe` Left (failureSaying ("The database " <> dir </> "portfolios.sqlite" <> " links to " <> dir </> "shut" </> "db.sqlite" <> ", which could not be read: permission denied"))
 
     -- The link leads to a second link, which leads to a drive that is not
     -- mounted: the path of the drive is the one to know
@@ -216,7 +217,7 @@ spec = do
         createFileLink (dir </> "drive" </> "db.sqlite") (dir </> "second.sqlite")
         createFileLink (dir </> "second.sqlite") (dir </> "portfolios.sqlite")
         runExceptT (checkFileLink "The database" (dir </> "portfolios.sqlite"))
-          `shouldReturn` Left ("The database " <> dir </> "portfolios.sqlite" <> " links to " <> dir </> "drive" </> "db.sqlite" <> ", which does not exist. If it is on a drive, mount the drive and try again.")
+          `shouldReturn` Left (failureSaying ("The database " <> dir </> "portfolios.sqlite" <> " links to " <> dir </> "drive" </> "db.sqlite" <> ", which does not exist. If it is on a drive, mount the drive and try again."))
 
   describe "A file replaced" $ do
     it "is left as it was when the new one could not be filled" $

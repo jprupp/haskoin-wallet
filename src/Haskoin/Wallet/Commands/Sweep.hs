@@ -17,7 +17,7 @@ where
 
 import Control.Applicative ((<|>))
 import Control.Monad (forM, forM_, unless, when, (<=<))
-import Control.Monad.Except (ExceptT (..), liftEither, throwError, withExceptT)
+import Control.Monad.Except (ExceptT (..), withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Foldable (for_)
@@ -47,6 +47,7 @@ import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Failure (Failure, failWith, orFail, reworded)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), onNetwork)
@@ -86,7 +87,7 @@ cmdPrepareSweep cfg choice opts =
     for_ opts.output checkFileToWrite
     On net (SweepPlace poolM) <- sweepPlace cfg opts
     when (isNothing poolM && isNothing opts.output) $
-      throwError "The sweep does not involve this wallet: give an --output file to write it to"
+      failWith "The sweep does not involve this wallet: give an --output file to write it to"
     stores <- liftIO $ webStores cfg
     built <- buildSweep cfg (storeOn stores net) choice opts opts.keys net poolM
     info <- keepBuiltSweep cfg net poolM opts.output built
@@ -140,19 +141,19 @@ cmdSweep cfg choice opts =
         let pendingHash = nosigHash (txSignDataTx built.builtSweep)
             signing = signingPending pendingHash
         On _ toSign <- transactionToSign cfg Nothing signing
-        file <- liftEither $ fileReadOn net (toSignFile toSign)
+        file <- orFail $ fileReadOn net (toSignFile toSign)
         _ <- signPoolSweep signing NoSignedFile pool file built.builtKeys
         -- As broadcast TXID --yes
         sendJustSigned cfg stores choice pendingHash
       Nothing -> do
         -- As signsweep --input and broadcast --input --yes, without the
         -- files
-        (signed, _) <- liftEither $ signTxWithKeys net built.builtSweep [] built.builtKeys
+        (signed, _) <- orFail $ signTxWithKeys net built.builtSweep [] built.builtKeys
         sendTxRead cfg stores choice AgreedBeforeSecret (Just (AnyNetwork net)) (TxFileRead (plainTxFile (Just net) signed) Nothing)
   where
     -- The sweep as preparesweep answers with it, then the question. On
     -- stderr, as every question, to keep the --json answer clean.
-    confirm :: (HwNetwork n) => Network n -> Maybe (Pool n) -> TxInfo n -> BuiltSweep n -> ExceptT String (DB IO) ()
+    confirm :: (HwNetwork n) => Network n -> Maybe (Pool n) -> TxInfo n -> BuiltSweep n -> ExceptT Failure (DB IO) ()
     confirm net poolM info built = do
       swept <- sweptShown poolM info built
       activeM <- activePortfolioRef
@@ -161,7 +162,7 @@ cmdSweep cfg choice opts =
       unless opts.yes $ do
         liftIO $ tell terminal ""
         agreed <- askYes terminal (ScriptOption "--yes") "Sign this sweep and send it to the network? This cannot be undone."
-        unless agreed $ throwError "The sweep was not signed, and nothing was sent"
+        unless agreed $ failWith "The sweep was not signed, and nothing was sent"
 
 -- | The portfolio a sweep pays, if any, on the network of the sweep
 newtype SweepPlace n = SweepPlace (Maybe (Pool n))
@@ -176,7 +177,7 @@ newtype SweepPlace n = SweepPlace (Maybe (Pool n))
 -- not apply. The keys, the coins and the legacy addresses of Bitcoin Cash
 -- read the same on Bitcoin, so a wrong guess would sweep the coins of the
 -- other chain.
-sweepPlace :: Config -> PrepareSweep -> ExceptT String (DB IO) (On SweepPlace)
+sweepPlace :: Config -> PrepareSweep -> ExceptT Failure (DB IO) (On SweepPlace)
 sweepPlace cfg opts = do
   -- The portfolio of a destination is found by its address, an amount
   -- after it or not, before the network to read the amounts on is known
@@ -190,7 +191,7 @@ sweepPlace cfg opts = do
       -- A destination that reads on no network is a typo, of an address
       -- of the wallet perhaps: said here, before a --network and an
       -- --output are asked for a sweep that was never meant to leave it
-      when (isNothing opts.network) . namingContactLabel opts.sweepTo $ liftEither (mapM_ (checkAddressReads allNets) opts.sweepTo)
+      when (isNothing opts.network) . namingContactLabel opts.sweepTo $ orFail (mapM_ (checkAddressReads allNets) opts.sweepTo)
       AnyNetwork net <-
         liftMaybe
           "Give the --network of a sweep that pays no portfolio of the wallet: the default-network of the configuration file does not apply to it"
@@ -214,7 +215,7 @@ sweepPlace cfg opts = do
     -- networks that share their keys hold the same addresses, and
     -- 'poolAmong' takes the one of --network, or asks for it.
     -- Only the networks hw shows count.
-    sweepNetworks :: ExceptT String (DB IO) [AnyNetwork]
+    sweepNetworks :: ExceptT Failure (DB IO) [AnyNetwork]
     sweepNetworks = do
       heldOn <- forM opts.sweepTo $ \typed -> do
         holding <- accountsHolding (\_ -> maybeToList (recipientAddress typed))
@@ -224,7 +225,7 @@ sweepPlace cfg opts = do
             [] -> []
             some : others -> foldr intersect some others
       when (null common) $
-        throwError ("The sweep pays addresses of the wallet on " <> networksText (nub (concat held)) <> ": a sweep is on one network")
+        failWith ("The sweep pays addresses of the wallet on " <> networksText (nub (concat held)) <> ": a sweep is on one network")
       return common
 
 -- | A sweep just built, not kept yet
@@ -242,7 +243,7 @@ data BuiltSweep n = BuiltSweep
 
 -- | A sweep just built as the answer shows it, given the pool it pays, if
 -- any, and its summary
-sweptShown :: (HwNetwork n) => Maybe (Pool n) -> TxInfo n -> BuiltSweep n -> ExceptT String (DB IO) (Swept n)
+sweptShown :: (HwNetwork n) => Maybe (Pool n) -> TxInfo n -> BuiltSweep n -> ExceptT Failure (DB IO) (Swept n)
 sweptShown poolM info built = do
   placeM <- mapM poolPlace poolM
   return (Swept (placePortfolio <$> placeM) info built.builtEmpty built.builtUnswept)
@@ -262,18 +263,18 @@ sweptShown poolM info built = do
 --
 -- The amounts of --sweep-to are read in the unit of the command, which
 -- must be one of the network ('paymentUnit').
-buildSweep :: forall n. (HwNetwork n) => Config -> Store n -> UnitChoice -> PrepareSweep -> Maybe KeySource -> Network n -> Maybe (Pool n) -> ExceptT String (DB IO) (BuiltSweep n)
+buildSweep :: forall n. (HwNetwork n) => Config -> Store n -> UnitChoice -> PrepareSweep -> Maybe KeySource -> Network n -> Maybe (Pool n) -> ExceptT Failure (DB IO) (BuiltSweep n)
 buildSweep cfg store choice opts keySource net poolM = do
-  unit <- liftEither (paymentUnit net choice)
-  typed <- liftEither $ mapM sweptAddress opts.sweepFrom
+  unit <- orFail (paymentUnit net choice)
+  typed <- orFail $ mapM sweptAddress opts.sweepFrom
   listed <- maybe (return []) addressesOfFile opts.addressFile
-  sweepTo <- namingContactLabel opts.sweepTo . liftEither $ readRecipients net unit opts.sweepTo
-  liftEither $ checkSharing sweepTo
-  liftEither $ checkPaidOnce opts.repeatAddress sweepTo
+  sweepTo <- namingContactLabel opts.sweepTo . orFail $ readRecipients net unit opts.sweepTo
+  orFail $ checkSharing sweepTo
+  orFail $ checkPaidOnce opts.repeatAddress sweepTo
   refuseOwnAddresses net (typed <> listed)
   -- A store that is down stops the command here: before the fee rate,
   -- which a --fee-rate could give without it, and before the keys
-  fromStore $ withExceptT (<> ". A sweep reads its coins from the server, and cannot be prepared without it") (checkHealth store)
+  fromStore $ withExceptT (reworded (<> ". A sweep reads its coins from the server, and cannot be prepared without it")) (checkHealth store)
   rateChosen <- chooseFeeRate cfg net store 1 opts.feeRate
   confirmFeeRate opts.yes rateChosen
   let feeByte = chosenRate rateChosen
@@ -291,7 +292,7 @@ buildSweep cfg store choice opts keySource net poolM = do
   gen <- liftIO initStdGen
   let heightM = if isStale now (Just best.header.timestamp) then Nothing else Just best.height
       (lockTime, buildGen) = lockTimeFor heightM gen
-  tsd <- withLabel opts.label <$> liftEither (buildSweepSignData net unit buildGen swept sweepTo feeByte lockTime)
+  tsd <- withLabel opts.label <$> orFail (buildSweepSignData net unit buildGen swept sweepTo feeByte lockTime)
   return
     BuiltSweep
       { builtSweep = tsd,
@@ -305,12 +306,12 @@ buildSweep cfg store choice opts keySource net poolM = do
     -- about every coin found, those of --coin too: the user who names a
     -- coin may not know what its input costs. The report and the question
     -- go to stderr, to keep the --json answer clean.
-    leavingDust :: Natural -> [(Address n, Share)] -> SweepCoins n -> ExceptT String (DB IO) (SweepCoins n, [UnsweptCoin n])
+    leavingDust :: Natural -> [(Address n, Share)] -> SweepCoins n -> ExceptT Failure (DB IO) (SweepCoins n, [UnsweptCoin n])
     leavingDust feeByte sweepTo found = do
-      sized <- liftEither $ sizedSweepCoins found
+      sized <- orFail $ sizedSweepCoins found
       swept <- coinsWithDust opts.dustCoins feeByte sweepTo id (askAboutDust feeByte sweepTo) sized
       return (sweepingOnly ((.coin) <$> swept) found, unsweptCoins WorthLessThanItsFee ((.coin) <$> filter (`notElem` swept) sized))
-    askAboutDust :: Natural -> [(Address n, Share)] -> [SizedCoin n] -> [SizedCoin n] -> ExceptT String (DB IO) Bool
+    askAboutDust :: Natural -> [(Address n, Share)] -> [SizedCoin n] -> [SizedCoin n] -> ExceptT Failure (DB IO) Bool
     askAboutDust feeByte sweepTo worth dust = do
       let report = sweepDustReport feeByte sweepTo worth dust
       liftIO $ showBeforeQuestion (configNoPager cfg) (sweepDustReportDoc (unitOn net choice) report)
@@ -323,8 +324,8 @@ buildSweep cfg store choice opts keySource net poolM = do
       | otherwise = sweepableAddress =<< textToAddrE net typed
     -- The addresses of the --address-file, read on the network of the
     -- sweep
-    addressesOfFile :: FilePath -> ExceptT String (DB IO) [Address n]
-    addressesOfFile file = liftEither . (mapM sweepableAddress <=< parseAddresses) =<< liftEitherIO (readTextFile file)
+    addressesOfFile :: FilePath -> ExceptT Failure (DB IO) [Address n]
+    addressesOfFile file = orFail . (mapM sweepableAddress <=< parseAddresses) =<< liftEitherIO (readTextFile file)
 
 -- | Keep a sweep just built as preparesweep leaves it, and give its
 -- summary as the answer shows it. One that pays a portfolio is pending in
@@ -332,11 +333,11 @@ buildSweep cfg store choice opts keySource net poolM = do
 -- ('storePrepared'). One that pays none is in its --output file alone:
 -- the wallet does not hold it, so nothing keeps the time it was prepared,
 -- and the summary takes the time of now, when the file is written.
-keepBuiltSweep :: (HwNetwork n) => Config -> Network n -> Maybe (Pool n) -> Maybe FilePath -> BuiltSweep n -> ExceptT String (DB IO) (TxInfo n)
+keepBuiltSweep :: (HwNetwork n) => Config -> Network n -> Maybe (Pool n) -> Maybe FilePath -> BuiltSweep n -> ExceptT Failure (DB IO) (TxInfo n)
 keepBuiltSweep cfg net poolM output built = case poolM of
   Just pool -> storePrepared cfg pool Nothing [] output built.builtSweep
   Nothing -> do
-    info <- lift . fillContacts net =<< liftEither (parseOutsideTxSignData net built.builtSweep)
+    info <- lift . fillContacts net =<< orFail (parseOutsideTxSignData net built.builtSweep)
     writeOutput Nothing net output info built.builtSweep
     now <- liftIO getCurrentTime
     return $ case info.txInfoStatus of
@@ -353,7 +354,7 @@ keepBuiltSweep cfg net poolM output built = case poolM of
 -- Keeping the sweep and pointing to signtx was the other way: it would
 -- leave two ways to do one thing. The refusal names every such address,
 -- and where the wallet has them.
-refuseOwnAddresses :: (HwNetwork n) => Network n -> [Address n] -> ExceptT String (DB IO) ()
+refuseOwnAddresses :: (HwNetwork n) => Network n -> [Address n] -> ExceptT Failure (DB IO) ()
 refuseOwnAddresses net addrs = do
   own <- lift $ heldOnNetwork net addrs
   unless (null own) $ do
@@ -362,7 +363,7 @@ refuseOwnAddresses net addrs = do
         subject = case own of
           [_] -> "The address " <> named <> " is"
           _ -> "The addresses " <> named <> " are"
-    throwError $
+    failWith $
       subject
         <> " of this wallet, in "
         <> intercalateAnd (placeText <$> places)
@@ -381,7 +382,7 @@ cmdSignSweep cfg choice signing keysM givenM =
     forM_ poolM $ \pool -> refuseForPrivateKeys signing pool tsd
     -- What the signer refuses without a key, before the keys are read:
     -- also a coin that no key the user could type signs
-    liftEither $ checkBeforeSigning net tsd >> checkSweptCoins net tsd
+    orFail $ checkBeforeSigning net tsd >> checkSweptCoins net tsd
     -- A key file that does not read stops the command here, before the
     -- sweep is shown: its error would come below a screen of transaction
     fromFile <- case keysM of
@@ -395,23 +396,23 @@ cmdSignSweep cfg choice signing keysM givenM =
     case poolM of
       Just pool -> txAnswer cfg pool =<< signPoolSweep signing signedFile pool file keys
       Nothing -> do
-        (signed, bare) <- liftEither $ signTxWithKeys net tsd [] keys
+        (signed, bare) <- orFail $ signTxWithKeys net tsd [] keys
         -- No address of the sweep is the wallet's: none has a label
         writeSigned Nothing sourceM signedFile (labelledTxFile net bare signed)
         ResponseOutsideTx . On net <$> lift (fillContacts net bare)
   where
     -- The coins of the sweep tell when the keys typed are complete
-    keysOn :: (HwNetwork n) => Network n -> TxSignData n -> KeySource -> ExceptT String (DB IO) [SecKey]
+    keysOn :: (HwNetwork n) => Network n -> TxSignData n -> KeySource -> ExceptT Failure (DB IO) [SecKey]
     keysOn net tsd source = do
-      coins <- liftEither $ sweptAddresses net tsd
+      coins <- orFail $ sweptAddresses net tsd
       readSecKeys terminal net (keysOfCoins (Sweep.keyAddresses net) coins) source
 
 -- | Sign a sweep that pays a portfolio with the private keys of its
 -- coins, and keep it signed ('keepSigned'): what signsweep does of such a
 -- sweep once it has the keys, and the second step of sweep. The accounts
 -- of the portfolio tell which outputs are its own.
-signPoolSweep :: (HwNetwork n) => Signing -> SignedFile -> Pool n -> TxFileRead n -> [SecKey] -> ExceptT String (DB IO) (TxInfo n)
+signPoolSweep :: (HwNetwork n) => Signing -> SignedFile -> Pool n -> TxFileRead n -> [SecKey] -> ExceptT Failure (DB IO) (TxInfo n)
 signPoolSweep signing signedFile pool file@(TxFileRead txFile _) keys = do
   keysOfPool <- lift $ poolKeys pool
-  (signed, info) <- liftEither $ signTxWithKeys pool.poolNetwork (txFileData txFile) keysOfPool keys
+  (signed, info) <- orFail $ signTxWithKeys pool.poolNetwork (txFileData txFile) keysOfPool keys
   keepSigned signing signedFile pool file signed info

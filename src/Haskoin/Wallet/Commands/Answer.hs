@@ -48,6 +48,7 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Network (AnyNetwork, HwNetwork, On (..))
 import Haskoin.Wallet.Tags (ShownTag (..))
 
@@ -56,7 +57,7 @@ import Haskoin.Wallet.Tags (ShownTag (..))
 -- networks are left out of every view of it, and of its JSON. The view
 -- only says whether the portfolio is used on one of them
 -- ('viewUsedOnHidden'), without a name.
-viewOfPortfolio :: Config -> Portfolio -> ExceptT String (DB IO) PortfolioView
+viewOfPortfolio :: Config -> Portfolio -> ExceptT Failure (DB IO) PortfolioView
 viewOfPortfolio cfg portfolio = do
   view <- portfolioView portfolio coinTotals
   return
@@ -91,7 +92,7 @@ fundsAt everSynced totals addr
 -- ("Haskoin.Wallet.Contacts"). Every command that answers with an address
 -- of the wallet then tells the user, receive at the moment it gives such
 -- an address out.
-addressAnswer :: DBAccountId -> DBAddress -> ExceptT String (DB IO) Response
+addressAnswer :: DBAccountId -> DBAddress -> ExceptT Failure (DB IO) Response
 addressAnswer = retaggedAnswer AddTags Nothing
 
 -- | The answer of tag and of untag about an address of the account: the
@@ -100,7 +101,7 @@ addressAnswer = retaggedAnswer AddTags Nothing
 -- followed it, each read again as it is now, and where the tags stopped
 -- (@stopShown@). There may be none, and the answer then says so: the user
 -- asked for them.
-retaggedAnswer :: Retag -> Maybe ChainRetagged -> DBAccountId -> DBAddress -> ExceptT String (DB IO) Response
+retaggedAnswer :: Retag -> Maybe ChainRetagged -> DBAccountId -> DBAddress -> ExceptT Failure (DB IO) Response
 retaggedAnswer retag followedM accId addr = do
   acc <- getAccountById accId
   ref <- accountRefOf acc
@@ -112,7 +113,7 @@ retaggedAnswer retag followedM accId addr = do
     ChangeFollowed retag <$> mapM addressShown followed.chainChanged <*> mapM stopShown followed.chainStops
   ResponseAddress ref shown funds tags contactM changeM <$> activePortfolioRef
   where
-    stopShown :: ChainStop -> ExceptT String (DB IO) ChangeStop
+    stopShown :: ChainStop -> ExceptT Failure (DB IO) ChangeStop
     stopShown stop =
       ChangeStop
         <$> addressShown stop.stopAt
@@ -123,7 +124,7 @@ retaggedAnswer retag followedM accId addr = do
 -- | An address as an answer shows it: with what hw knows of its funds,
 -- the totals of its coins, what they are worth and what it can spend
 -- now, or that its pool was never synced ('fundsAt'), and its tags
-addressShown :: DBAddress -> ExceptT String (DB IO) (AddressView, AddressFunds, [ShownTag])
+addressShown :: DBAddress -> ExceptT Failure (DB IO) (AddressView, AddressFunds, [ShownTag])
 addressShown addr = do
   acc <- getAccountById (dBAddressAccount addr)
   On net pool <- return (accountPool acc)
@@ -137,7 +138,7 @@ addressShown addr = do
 -- found it from the transaction. A transaction in preparation says which
 -- of its outputs a recovery from the mnemonic would not find
 -- ('fillPastGap').
-txAnswer :: (HwNetwork n) => Config -> Pool n -> TxInfo n -> ExceptT String (DB IO) Response
+txAnswer :: (HwNetwork n) => Config -> Pool n -> TxInfo n -> ExceptT Failure (DB IO) Response
 txAnswer cfg pool info = do
   place <- poolPlace pool
   filled <- fillPastGap (configGap cfg) pool info
@@ -145,7 +146,7 @@ txAnswer cfg pool info = do
 
 -- | The portfolio of a place, with the active portfolio, as the view of a
 -- transaction names them: what signtx and broadcast show before they ask
-seenFromPlace :: Place -> ExceptT String (DB IO) SeenFrom
+seenFromPlace :: Place -> ExceptT Failure (DB IO) SeenFrom
 seenFromPlace place = SeenFrom (placePortfolio place) <$> activePortfolioRef
 
 -- | How a listing counts the addresses of an account, for the widths of
@@ -173,7 +174,7 @@ data SectionSync = SectionSync
 
 -- | How the section of the accounts of a portfolio on a network stands
 -- with the sync
-sectionSync :: Portfolio -> Network n -> [(DBAccountId, DBAccount)] -> ExceptT String (DB IO) SectionSync
+sectionSync :: Portfolio -> Network n -> [(DBAccountId, DBAccount)] -> ExceptT Failure (DB IO) SectionSync
 sectionSync portfolio net accounts = do
   everSynced <- lift $ poolEverSynced (portfolioPool portfolio net)
   return (SectionSync everSynced (not everSynced && any (hasAddresses . snd) accounts))
@@ -197,7 +198,7 @@ grouped state answer group rows
 -- | The answer showing a coin, with the account that holds it. The account
 -- may be of another portfolio than the active one: show, lockcoin and
 -- unlockcoin find the coin in every portfolio.
-coinAnswer :: (AnyNetwork, DBCoin) -> On (Placed JsonCoin) -> ExceptT String (DB IO) Response
+coinAnswer :: (AnyNetwork, DBCoin) -> On (Placed JsonCoin) -> ExceptT Failure (DB IO) Response
 coinAnswer (_, row) coin = do
   account <- getAccountById (dBCoinAccount row)
   ResponseCoin (accountKind account) coin <$> activePortfolioRef

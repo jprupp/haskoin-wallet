@@ -113,6 +113,7 @@ import Haskoin.Wallet.Cli.Style (Style (..), outputOf, putDoc)
 import Haskoin.Wallet.Cli.Wrap (dieWith, warn)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Config.TomlEdit (tomlValue)
+import Haskoin.Wallet.Failure (Failure, failureText)
 import Haskoin.Wallet.Indexer.Address (runsIndexer)
 import Haskoin.Wallet.Keys (AccountKind, kindName)
 import Haskoin.Wallet.Network (AnyNetwork)
@@ -164,7 +165,7 @@ setupMain = do
     file <- writeFirstConfig dir (choiceKeys choices)
     return (file, choices)
   case done of
-    Left problem -> dieWith problem
+    Left problem -> dieWith (failureText problem)
     Right (file, choices) -> do
       output <- outputOf stdout
       putDoc stdout output (doneDoc file (journalFile def {configDataDirectory = dir}) choices)
@@ -179,7 +180,7 @@ setupMain = do
 -- last, in the order of the networks. Its question starts on the public
 -- server of the network, which Enter takes, or on offline for a network
 -- the public server does not have.
-askChoices :: Asking -> ExceptT String IO Choices
+askChoices :: Asking -> ExceptT Failure IO Choices
 askChoices asking = do
   say asking introDoc
   shown <- askSeveral asking 1 networksQuestion

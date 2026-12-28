@@ -51,6 +51,7 @@ import Data.Time (UTCTime, getCurrentTime)
 import qualified Database.Persist as P
 import Haskoin
 import Haskoin.Wallet.Database
+import Haskoin.Wallet.Failure (Failure, failWith, failureSaying)
 import Haskoin.Wallet.Keys (AccountKind, accountDeriv, indexFits, kindName)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), networkNamed)
 import Haskoin.Wallet.Util (jsonTime, liftMaybe)
@@ -269,7 +270,7 @@ walletAt index
   | otherwise = fmap entityPair <$> P.getBy (UniqueWalletIndex (fromIntegral index))
 
 -- | The wallet of a key
-getWalletById :: (MonadUnliftIO m) => DBWalletId -> ExceptT String (DB m) DBWallet
+getWalletById :: (MonadUnliftIO m) => DBWalletId -> ExceptT Failure (DB m) DBWallet
 getWalletById walletId = liftMaybe "Invalid wallet" =<< lift (P.get walletId)
 
 -- | The wallet whose master key has the fingerprint, if there is one.
@@ -328,11 +329,11 @@ portfolioAt walletId index
 -- 2^31 ('indexFits'), with a description. It becomes the active portfolio
 -- when the database has none ('activateIfNone'), as the first portfolio
 -- of a database does, here where every portfolio row is written.
-insertPortfolio :: (MonadUnliftIO m) => DBWalletId -> Natural -> Text -> ExceptT String (DB m) (DBPortfolioId, DBPortfolio)
+insertPortfolio :: (MonadUnliftIO m) => DBWalletId -> Natural -> Text -> ExceptT Failure (DB m) (DBPortfolioId, DBPortfolio)
 insertPortfolio walletId index description = do
-  unless (indexFits index) $ throwError (cs (portfolioName index) <> " cannot be: the index of a portfolio is below 2147483648, which is 2^31")
+  unless (indexFits index) $ failWith (cs (portfolioName index) <> " cannot be: the index of a portfolio is below 2147483648, which is 2^31")
   taken <- lift $ portfolioAt walletId index
-  when (isJust taken) $ throwError ("The wallet has " <> cs (portfolioName index) <> " already")
+  when (isJust taken) $ failWith ("The wallet has " <> cs (portfolioName index) <> " already")
   time <- liftIO getCurrentTime
   let portfolio =
         DBPortfolio
@@ -383,7 +384,7 @@ portfolioPlace :: Portfolio -> AnyNetwork -> Place
 portfolioPlace portfolio = Place (portfolioRef portfolio)
 
 -- | The portfolio of a key, with its wallet
-getPortfolio :: (MonadUnliftIO m) => DBPortfolioId -> ExceptT String (DB m) Portfolio
+getPortfolio :: (MonadUnliftIO m) => DBPortfolioId -> ExceptT Failure (DB m) Portfolio
 getPortfolio portfolioKey = do
   row <- liftMaybe "Invalid portfolio" =<< lift (P.get portfolioKey)
   wallet <- getWalletById (dBPortfolioWallet row)
@@ -403,7 +404,7 @@ walletPortfolios (walletId, wallet) =
   map (\(key, row) -> Portfolio key row walletId wallet) <$> getPortfolios walletId
 
 -- | How the answers name the place of a pool
-poolPlace :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT String (DB m) Place
+poolPlace :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT Failure (DB m) Place
 poolPlace pool = (`portfolioPlace` AnyNetwork pool.poolNetwork) <$> getPortfolio pool.poolPortfolio
 
 {- The active portfolio -}
@@ -437,16 +438,16 @@ activePortfolioId :: (MonadUnliftIO m) => DB m (Maybe DBPortfolioId)
 activePortfolioId = fmap dBActivePortfolioPortfolio <$> P.get activeSlot
 
 -- | The active portfolio, with its wallet, if the database has one
-activePortfolio :: (MonadUnliftIO m) => ExceptT String (DB m) (Maybe Portfolio)
+activePortfolio :: (MonadUnliftIO m) => ExceptT Failure (DB m) (Maybe Portfolio)
 activePortfolio = mapM getPortfolio =<< lift activePortfolioId
 
 -- | The active portfolio, the one a command works in. A database without
 -- any portfolio has none, and the command is refused ('noWallets').
-requireActivePortfolio :: (MonadUnliftIO m) => ExceptT String (DB m) Portfolio
-requireActivePortfolio = liftMaybe noWallets =<< activePortfolio
+requireActivePortfolio :: (MonadUnliftIO m) => ExceptT Failure (DB m) Portfolio
+requireActivePortfolio = liftMaybe (failureSaying noWallets) =<< activePortfolio
 
 -- | How the answers name the active portfolio, if the database has one
-activePortfolioRef :: (MonadUnliftIO m) => ExceptT String (DB m) (Maybe PortfolioRef)
+activePortfolioRef :: (MonadUnliftIO m) => ExceptT Failure (DB m) (Maybe PortfolioRef)
 activePortfolioRef = fmap portfolioRef <$> activePortfolio
 
 -- | The refusal of a command that needs a portfolio when the database has
@@ -494,7 +495,7 @@ instance FromJSON ActiveAfter where
 -- | Run a command that may create portfolios, and give the active
 -- portfolio after it, with whether the command activated it. Nothing when
 -- the database has no portfolio after the command either.
-withActiveAfter :: (MonadUnliftIO m) => ExceptT String (DB m) a -> ExceptT String (DB m) (a, Maybe ActiveAfter)
+withActiveAfter :: (MonadUnliftIO m) => ExceptT Failure (DB m) a -> ExceptT Failure (DB m) (a, Maybe ActiveAfter)
 withActiveAfter action = do
   before <- lift activePortfolioId
   result <- action
@@ -503,7 +504,7 @@ withActiveAfter action = do
 -- | The active portfolio now, given the key of the one before a command
 -- that may create portfolios: the command activated it when there was
 -- none before
-activeAfterFrom :: (MonadUnliftIO m) => Maybe DBPortfolioId -> ExceptT String (DB m) (Maybe ActiveAfter)
+activeAfterFrom :: (MonadUnliftIO m) => Maybe DBPortfolioId -> ExceptT Failure (DB m) (Maybe ActiveAfter)
 activeAfterFrom before = do
   after <- activePortfolioRef
   return ((\ref -> ActiveAfter ref (isNothing before)) <$> after)
@@ -513,31 +514,31 @@ activeAfterFrom before = do
 -- | The wallet of an index the user typed, or a refusal that tells where
 -- the wallets are listed, or how to make one in a database without any
 -- ('noWallets')
-walletNamed :: (MonadUnliftIO m) => Natural -> ExceptT String (DB m) (DBWalletId, DBWallet)
+walletNamed :: (MonadUnliftIO m) => Natural -> ExceptT Failure (DB m) (DBWalletId, DBWallet)
 walletNamed index = do
   found <- lift $ walletAt index
   wallets <- lift getWallets
   case found of
     Just held -> return held
     Nothing
-      | null wallets -> throwError noWallets
-      | otherwise -> throwError ("There is no " <> cs (walletName index) <> ": portfolios lists the wallets")
+      | null wallets -> failWith noWallets
+      | otherwise -> failWith ("There is no " <> cs (walletName index) <> ": portfolios lists the wallets")
 
 -- | The portfolio of a wallet at an index the user typed, with the
 -- wallet, or a refusal that tells where the portfolios are listed
-portfolioNamed :: (MonadUnliftIO m) => (DBWalletId, DBWallet) -> Natural -> ExceptT String (DB m) Portfolio
+portfolioNamed :: (MonadUnliftIO m) => (DBWalletId, DBWallet) -> Natural -> ExceptT Failure (DB m) Portfolio
 portfolioNamed (walletId, wallet) index = do
   found <- lift $ portfolioAt walletId index
   case found of
     Just (key, row) -> return (Portfolio key row walletId wallet)
-    Nothing -> throwError (cs (walletName (walletIndex wallet)) <> " has no " <> cs (portfolioName index) <> ": portfolios lists the portfolios")
+    Nothing -> failWith (cs (walletName (walletIndex wallet)) <> " has no " <> cs (portfolioName index) <> ": portfolios lists the portfolios")
 
 -- | The wallet --wallet names, or the wallet of the active portfolio
 -- without the option. switch and exportwallet --portfolio find the wallet
 -- of their portfolio this way. A user of one mnemonic then types the
 -- index of a portfolio alone. A database without any portfolio has no
 -- wallet to give ('noWallets').
-walletNamedOrActive :: (MonadUnliftIO m) => Maybe Natural -> ExceptT String (DB m) (DBWalletId, DBWallet)
+walletNamedOrActive :: (MonadUnliftIO m) => Maybe Natural -> ExceptT Failure (DB m) (DBWalletId, DBWallet)
 walletNamedOrActive walletM = case walletM of
   Just index -> walletNamed index
   Nothing -> do
@@ -554,12 +555,12 @@ walletNamedOrActive walletM = case walletM of
 --
 -- A wallet or a portfolio the database does not have is refused, and so
 -- is any switch in a database without any portfolio ('noWallets').
-switchTo :: (MonadUnliftIO m) => Maybe Natural -> Maybe Natural -> ExceptT String (DB m) Portfolio
+switchTo :: (MonadUnliftIO m) => Maybe Natural -> Maybe Natural -> ExceptT Failure (DB m) Portfolio
 switchTo walletM portfolioM = do
   index <- case (walletM, portfolioM) of
     (_, Just index) -> return index
     (Just _, Nothing) -> return 0
-    (Nothing, Nothing) -> throwError switchNeedsTarget
+    (Nothing, Nothing) -> failWith switchNeedsTarget
   wallet <- walletNamedOrActive walletM
   portfolio <- portfolioNamed wallet index
   lift $ setActivePortfolio portfolio.portfolioId

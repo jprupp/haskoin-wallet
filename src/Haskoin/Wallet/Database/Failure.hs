@@ -51,23 +51,28 @@ import Haskoin.Wallet.Config (Config, databaseFile)
 import Haskoin.Wallet.Database (DatabaseFailure (..), databaseInUse, tryDatabase)
 import Haskoin.Wallet.Database.Backup (autoBackupDirectory, databaseCopyTime, labelCopyTime, rollingFiles, stampText, userBackupDirectory)
 import Haskoin.Wallet.Database.Migration (checkDatabaseFile, moveAsideCommand, recreateSteps)
+import Haskoin.Wallet.Failure (Failure, failureSaying)
 import Haskoin.Wallet.FileIO (privateDirectory, shellWord, systemReason)
 import System.Directory (doesFileExist, doesPathExist, getPermissions, renameFile, writable)
 import System.FilePath (takeBaseName, takeDirectory, takeExtension, (</>))
 
 {- What a command answers -}
 
--- | Run work on the database of hw, answering with a sentence instead of
--- failing when SQLite fails on it ('databaseFailureExplained')
-catchDatabaseFailure :: Config -> IO a -> IO (Either String a)
+-- | Run work on the database of hw, answering with a failure that says
+-- what to do, in place of an exception, when SQLite fails on it
+-- ('databaseFailureExplained')
+catchDatabaseFailure :: Config -> IO a -> IO (Either Failure a)
 catchDatabaseFailure cfg action =
   either (fmap Left . databaseFailureExplained cfg) (return . Right) =<< tryDatabase action
 
--- | What hw says of a failure of SQLite on its database. The
--- directories of the backups are read when the answer names a copy: the
--- newest one of the database for a damaged database, and the newest one
--- of the labels where the wallet is created again.
-databaseFailureExplained :: Config -> DatabaseFailure -> IO String
+-- | The failure of a command that SQLite failed on the database of hw,
+-- with what hw says of it. It is the one place where a failure of
+-- SQLite becomes the failure of a command: at startup, inside a command,
+-- and in the work hw does by itself beside one. The directories of the
+-- backups are read when the answer names a copy: the newest one of the
+-- database for a damaged database, and the newest one of the labels
+-- where the wallet is created again.
+databaseFailureExplained :: Config -> DatabaseFailure -> IO Failure
 databaseFailureExplained cfg failure = do
   let database = databaseFile cfg
       named = case failure of
@@ -79,7 +84,7 @@ databaseFailureExplained cfg failure = do
   unwritable <- case failure of
     DatabaseReadOnly _ -> unwritablePart database
     _ -> return Nothing
-  return $ maybe (databaseFailureText database newest labels failure) (unwritableText database) unwritable
+  return . failureSaying $ maybe (databaseFailureText database newest labels failure) (unwritableText database) unwritable
 
 -- | What of the database the user may not write, which SQLite needs to
 -- write even for a command that only reads: the folder, where SQLite

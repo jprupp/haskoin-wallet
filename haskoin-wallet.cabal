@@ -218,6 +218,7 @@ library
       Haskoin.Wallet.Export.Ods
       Haskoin.Wallet.Export.Sheet
       Haskoin.Wallet.Export.TxSelection
+      Haskoin.Wallet.Failure
       Haskoin.Wallet.FileIO
       Haskoin.Wallet.Indexer.Accounts
       Haskoin.Wallet.Indexer.Address

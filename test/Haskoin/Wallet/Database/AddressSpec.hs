@@ -35,6 +35,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), portfolioPool, portfolioRef)
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), PoolPath (..), foreignAddress, legacyPath, pathStep)
 import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.TestUtils
@@ -58,22 +59,22 @@ spec = do
   testIdentity defaultIdentityTests {jsonTests = [JsonBox (arbitraryAddressView btc), JsonBox arbitraryAddressBalance]}
 
 -- | The account of these tests
-account :: ExceptT String (DB IO) DBAccountId
+account :: ExceptT Failure (DB IO) DBAccountId
 account = fst <$> testNewAcc
 
 -- | The next index of each chain of the account: external, then internal
-nextIndices :: DBAccountId -> ExceptT String (DB IO) (Int, Int)
+nextIndices :: DBAccountId -> ExceptT Failure (DB IO) (Int, Int)
 nextIndices accId = do
   acc <- getAccountById accId
   return (dBAccountExternal acc, dBAccountInternal acc)
 
 -- | The indices of a page of a chain of the account, as `addresses` lists them
-listed :: DBAccountId -> AddrType -> Maybe Int -> Maybe Natural -> ExceptT String (DB IO) [Int]
+listed :: DBAccountId -> AddrType -> Maybe Int -> Maybe Natural -> ExceptT Failure (DB IO) [Int]
 listed accId addrType afterM countM = map dBAddressIndex <$> lift (addressesAfter accId addrType afterM countM)
 
 -- | The indices of a page of the receiving addresses of the account, as
 -- `addresses --reverse` lists them
-listedReversed :: DBAccountId -> Maybe Int -> Maybe Natural -> ExceptT String (DB IO) [Int]
+listedReversed :: DBAccountId -> Maybe Int -> Maybe Natural -> ExceptT Failure (DB IO) [Int]
 listedReversed accId afterM countM = map dBAddressIndex <$> lift (listedAddressesAfter ReverseOrder accId AddrExternal afterM countM)
 
 -- | The index, derivation path, text, label and chain of an address
@@ -82,7 +83,7 @@ addressRow a = (dBAddressIndex a, pathText (addrPath a), dBAddressAddress a, dBA
 
 -- | The accounts that hold some of the addresses typed, by their keys, as
 -- a command finds them: each address read on the network of each account
-holders :: [Text] -> ExceptT String (DB IO) [DBAccountId]
+holders :: [Text] -> ExceptT Failure (DB IO) [DBAccountId]
 holders typed = map (\(_, accId, _) -> accId) <$> accountsHolding (\_ -> mapMaybe textToAddr typed)
 
 balanceOf :: DBAddress -> AddressBalance

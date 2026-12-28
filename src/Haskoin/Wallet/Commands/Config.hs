@@ -23,7 +23,7 @@ module Haskoin.Wallet.Commands.Config
   )
 where
 
-import Control.Monad.Except (ExceptT (..), liftEither, runExceptT)
+import Control.Monad.Except (ExceptT (..), runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Data.Maybe (catMaybes, listToMaybe)
 import Data.String.Conversions (cs)
@@ -38,6 +38,7 @@ import Haskoin.Wallet.Config
 import Haskoin.Wallet.Config.View (viewName)
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Portfolio
+import Haskoin.Wallet.Failure (Failure, orFail)
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Network (AnyNetwork, portfolioNetworks)
 import qualified Toml
@@ -45,7 +46,7 @@ import qualified Toml
 -- | Write keys of the configuration file of the data directory, as the
 -- last step of a command: a file that cannot be written fails the
 -- command, which undoes what it did in the database
-writeSettings :: Config -> [(Text, Toml.Value)] -> ExceptT String (DB IO) ()
+writeSettings :: Config -> [(Text, Toml.Value)] -> ExceptT Failure (DB IO) ()
 writeSettings cfg changes =
   ExceptT . liftIO . runExceptT $ setConfigKeys (configDataDirectory cfg) changes
 
@@ -61,7 +62,7 @@ writeSettings cfg changes =
 -- options by then, so a journal turned on with a question is written as
 -- one turned on with --journal. The user is also asked outside the
 -- transaction of the command, which then never waits for an answer.
-setConfigAsked :: Config -> Command -> ExceptT String IO Command
+setConfigAsked :: Config -> Command -> ExceptT Failure IO Command
 setConfigAsked cfg = \case
   CommandSetConfig opts | opts == noSettings -> CommandSetConfig <$> askSetConfig cfg
   cmd -> return cmd
@@ -88,8 +89,8 @@ setConfigAsked cfg = \case
 cmdSetConfig :: Config -> SetConfig -> IO Response
 cmdSetConfig cfg opts =
   runDBResponse cfg $ do
-    liftEither $ checkOneHostEach opts.hosts
-    liftEither $ checkDefaultStaysShown cfg opts.network (foldr (uncurry withNetworkHost) cfg opts.hosts)
+    orFail $ checkOneHostEach opts.hosts
+    orFail $ checkDefaultStaysShown cfg opts.network (foldr (uncurry withNetworkHost) cfg opts.hosts)
     let changes = settingChanges opts
         file = configFile (configDataDirectory cfg)
     writeSettings cfg changes

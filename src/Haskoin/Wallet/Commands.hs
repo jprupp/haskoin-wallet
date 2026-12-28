@@ -170,7 +170,6 @@ where
 
 import Control.Monad (unless, when)
 import Control.Monad.Except (ExceptT (..), runExceptT)
-import Data.String.Conversions (cs)
 import Haskoin.Wallet.Amounts (UnitChoice)
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Listing
@@ -204,6 +203,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.File (isDatabaseFile)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
+import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Indexer.Accounts (followNewAccounts)
 
 -- | The answer of hw to a command. After a command that added a wallet
@@ -227,7 +227,7 @@ import Haskoin.Wallet.Indexer.Accounts (followNewAccounts)
 commandResponse :: Config -> UnitChoice -> Command -> IO Response
 commandResponse cfg choice typed =
   runExceptT (setConfigAsked cfg typed) >>= \case
-    Left cancelled -> return (ResponseError (cs cancelled))
+    Left cancelled -> return (ResponseError cancelled)
     Right cmd -> do
       response <- commandAnswer cfg choice cmd
       unless (backsUpBefore response) $ do
@@ -355,7 +355,7 @@ runsOnDamagedDatabase cmd = case cmd of
 -- ('orderUnasked'). The screen gives the order of the key
 -- listing-reverse. --json and --csv give the usual order, so that the
 -- key changes the screen alone (@commandAnswer@).
-commandListing :: Config -> ListingOrder -> Command -> Maybe (ExceptT String (DB IO) Sections)
+commandListing :: Config -> ListingOrder -> Command -> Maybe (ExceptT Failure (DB IO) Sections)
 commandListing cfg unasked = \case
   CommandPortfolios _ -> Just (portfoliosListing cfg)
   CommandAddresses target internal tags _ paging -> Just $ inActive $ \portfolio -> addressesListing cfg portfolio target internal tags (ordered paging)

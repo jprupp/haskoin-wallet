@@ -25,7 +25,7 @@ module Haskoin.Wallet.Commands.Contact
 where
 
 import Control.Monad (forM, forM_)
-import Control.Monad.Except (ExceptT (..), liftEither, throwError)
+import Control.Monad.Except (ExceptT (..))
 import Control.Monad.Trans.Class (lift)
 import Data.List (genericTake, intercalate, nub)
 import qualified Data.Map.Strict as Map
@@ -45,6 +45,7 @@ import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Contact
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
+import Haskoin.Wallet.Failure (Failure, failWith, orFail)
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Network (AnyNetwork (..), On (..), onNetwork, portfolioNetworks, withAnyNetwork)
 import Haskoin.Wallet.PayeeAddress (LegacyForm, PayeeUse (..), legacyForm, legacyRefusal, payeeAddress)
@@ -70,7 +71,7 @@ data NamedAddress
 -- ('chooseOnNetwork'): the one on --network, or the only one, or else
 -- the one on the default network. The first argument is the refusal of
 -- an address that is in neither.
-namedAddress :: String -> Config -> Maybe AnyNetwork -> Text -> ExceptT String (DB IO) NamedAddress
+namedAddress :: String -> Config -> Maybe AnyNetwork -> Text -> ExceptT Failure (DB IO) NamedAddress
 namedAddress notFound cfg netM typed = do
   own <- lift $ findAddressByText typed
   if not (null own)
@@ -79,17 +80,17 @@ namedAddress notFound cfg netM typed = do
 
 -- | The one contact an address the user typed names, with its network,
 -- or the refusal given when the address book has none with it
-contactNamed :: String -> Config -> Maybe AnyNetwork -> Text -> ExceptT String (DB IO) (Contact, AnyNetwork)
+contactNamed :: String -> Config -> Maybe AnyNetwork -> Text -> ExceptT Failure (DB IO) (Contact, AnyNetwork)
 contactNamed notFound cfg netM typed = do
   found <- lift $ contactsNamed typed
   case chooseOnNetwork cfg netM [(row, snd row) | row <- found] of
     Right row -> return row
-    Left FoundNowhere -> throwError notFound
-    Left (OnHiddenNetworks networks) -> throwError (onHiddenNetworks ("The contact " <> cs typed) networks)
+    Left FoundNowhere -> failWith notFound
+    Left (OnHiddenNetworks networks) -> failWith (onHiddenNetworks ("The contact " <> cs typed) networks)
     Left (NotOnGivenNetwork net networks) ->
-      throwError $ "The contact " <> cs typed <> " is on " <> networksText networks <> ", not on the --network " <> net.name
+      failWith $ "The contact " <> cs typed <> " is on " <> networksText networks <> ", not on the --network " <> net.name
     Left (OnSeveralNetworks networks) ->
-      throwError $ "The contact " <> cs typed <> " is on " <> networksText (nub networks) <> ": give the --network"
+      failWith $ "The contact " <> cs typed <> " is on " <> networksText (nub networks) <> ": give the --network"
 
 -- | The refusal of label, tag and untag for an address that the wallet
 -- has not generated on this computer and that is not in the address
@@ -151,10 +152,10 @@ notGeneratedOrKept cfg advice typed
 
 -- | The answer showing a contact of a network as it is now, read again
 -- by its address after a command that changed it
-contactAnswer :: AnyNetwork -> Text -> ExceptT String (DB IO) Response
+contactAnswer :: AnyNetwork -> Text -> ExceptT Failure (DB IO) Response
 contactAnswer net address = do
   contactM <- lift $ contactAt net address
-  maybe (throwError ("The address book has no contact " <> cs address)) (return . ResponseContact net) contactM
+  maybe (failWith ("The address book has no contact " <> cs address)) (return . ResponseContact net) contactM
 
 -- | Add an address of somebody else to the address book, with its label,
 -- if any, and its tags, and answer with the contact.
@@ -182,11 +183,11 @@ contactAnswer net address = do
 cmdNewContact :: Config -> NewContact -> IO Response
 cmdNewContact cfg opts =
   runDBResponse cfg $ do
-    On net addr <- liftEither $ contactNetwork cfg opts.network opts.address
+    On net addr <- orFail $ contactNetwork cfg opts.network opts.address
     let address = contactText addr
     held <- lift $ heldRowsOnNetwork (const True) net [addr]
     forM_ (Map.elems held) $ \(portfolio, row) ->
-      throwError $
+      failWith $
         cs address
           <> " is an address of the wallet: "
           <> cs (maybe (pathText (addrPath row)) poolPathText (addrPoolPath (AnyNetwork net) row))
@@ -298,11 +299,11 @@ notInBook typed = "The address book has no contact " <> cs typed <> ". hw contac
 --
 -- The listing is the same whichever portfolio is active, and works in a
 -- database without any: the address book is of the whole database.
-contactsListing :: Config -> Maybe AnyNetwork -> TagFilter -> Paging Text -> ExceptT String (DB IO) Sections
+contactsListing :: Config -> Maybe AnyNetwork -> TagFilter -> Paging Text -> ExceptT Failure (DB IO) Sections
 contactsListing cfg netM kept paging = do
   _ <- requireTags kept.keptTags
   let listed = [net | net <- portfolioNetworks, isShown cfg net, maybe True (== net) netM]
-      rowsOf :: AnyNetwork -> ExceptT String (DB IO) [(Contact, Maybe Holder)]
+      rowsOf :: AnyNetwork -> ExceptT Failure (DB IO) [(Contact, Maybe Holder)]
       rowsOf net = do
         contacts <- lift $ withAnyNetwork net (`listedContacts` kept)
         return $ case listedOrder paging of
@@ -325,13 +326,13 @@ contactsListing cfg netM kept paging = do
   (from, startM) <- case paging.pagingAfter of
     Nothing -> return (listed, Nothing)
     Just typed -> do
-      liftEither (afterAnAddress typed)
+      orFail (afterAnAddress typed)
       held <- forM listed $ \named'@(AnyNetwork net) -> do
         contacts <- rowsOf named'
         let named = [contactText addr | Just addr <- [payeeAddress net typed]]
         return (named', listToMaybe [contactAddress contact | (contact, _) <- contacts, contactAddress contact `elem` named])
-      found <- liftEither $ sectionOfAddress typed held
+      found <- orFail $ sectionOfAddress typed held
       case found of
         Just (i, address) -> return (drop i listed, Just address)
-        Nothing -> throwError ("The contact " <> cs typed <> " is not among the contacts listed")
+        Nothing -> failWith ("The contact " <> cs typed <> " is not among the contacts listed")
   return $ Sections paging.pagingMax (zipWith section from (startM : repeat Nothing))

@@ -13,10 +13,9 @@ module Haskoin.Wallet.Commands.Export
 where
 
 import Control.Monad (when)
-import Control.Monad.Except (ExceptT (..), runExceptT, throwError)
+import Control.Monad.Except (ExceptT (..), runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
-import Data.String.Conversions (cs)
 import Data.Time (getCurrentTime)
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Listing
@@ -34,6 +33,7 @@ import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Export.Csv (sheetCsv)
 import Haskoin.Wallet.Export.Ods (workbookOds)
 import Haskoin.Wallet.Export.Sheet (PortfolioSheets (..), Sheet, TxSheets, localListingSheet, localTxSheets, stacked, walletSheets)
+import Haskoin.Wallet.Failure (Failure, failWith, failureSaying)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Util
 
@@ -44,18 +44,18 @@ import Haskoin.Wallet.Util
 -- before the listing is read. The file holds the sheet of the listing
 -- ('localListingSheet'), the one exportsheet writes to the tab of the
 -- listing, so that the rows of one file fit the other.
-cmdCsv :: Config -> FilePath -> ExceptT String (DB IO) Sections -> IO Response
+cmdCsv :: Config -> FilePath -> ExceptT Failure (DB IO) Sections -> IO Response
 cmdCsv cfg file listing = do
   free <- runExceptT (checkFileToWrite file)
   case free of
-    Left err -> return (ResponseError (cs err))
+    Left err -> return (ResponseError err)
     Right () -> do
       answer <- readListing cfg listing
       sheetM <- localListingSheet answer
       case sheetM of
         -- The listing failed, and its answer says why
         Nothing -> return answer
-        Just sheet -> either (ResponseError . cs) (const (ResponseFile file)) <$> writeFileBytes file (sheetCsv sheet)
+        Just sheet -> either (ResponseError . failureSaying) (const (ResponseFile file)) <$> writeFileBytes file (sheetCsv sheet)
 
 -- | Write every listing of every portfolio to a new OpenDocument
 -- spreadsheet, a tab each ("Haskoin.Wallet.Export.Ods"), and answer with the
@@ -86,7 +86,7 @@ cmdExportSheet cfg file kept =
     checkFileToWrite file
     _ <- requireTags kept.keptTags
     portfolios <- lift getAllPortfolios
-    when (null portfolios) $ throwError noWallets
+    when (null portfolios) $ failWith noWallets
     summary <- sheetOf (portfoliosListing cfg)
     held <- mapM portfolioSheets portfolios
     -- The pending transactions of every portfolio in one tab, and their
@@ -114,20 +114,20 @@ cmdExportSheet cfg file kept =
 
 -- | The sheet of a listing, read whole in the transaction the caller
 -- runs, its local times on the clock of this computer
-sheetOf :: ExceptT String (DB IO) Sections -> ExceptT String (DB IO) Sheet
+sheetOf :: ExceptT Failure (DB IO) Sections -> ExceptT Failure (DB IO) Sheet
 sheetOf = sheetsOf localListingSheet
 
 -- | The two sheets of a listing of transactions, read once: its
 -- transactions and their addresses. Both come from one reading, so that
 -- every address is of a transaction of the other sheet.
-txSheetsOf :: ExceptT String (DB IO) Sections -> ExceptT String (DB IO) TxSheets
+txSheetsOf :: ExceptT Failure (DB IO) Sections -> ExceptT Failure (DB IO) TxSheets
 txSheetsOf = sheetsOf localTxSheets
 
 -- | What the function given makes of the answer of a listing, read whole
 -- in the transaction the caller runs: its sheet, or its sheets
-sheetsOf :: (Response -> IO (Maybe sheets)) -> ExceptT String (DB IO) Sections -> ExceptT String (DB IO) sheets
+sheetsOf :: (Response -> IO (Maybe sheets)) -> ExceptT Failure (DB IO) Sections -> ExceptT Failure (DB IO) sheets
 sheetsOf sheetsFrom listing = do
   answer <- wholeListing listing
   made <- liftIO (sheetsFrom answer)
   -- Every listing has a sheet: an answer without one would be a bug
-  maybe (throwError "The listing has no sheet") return made
+  maybe (failWith "The listing has no sheet") return made

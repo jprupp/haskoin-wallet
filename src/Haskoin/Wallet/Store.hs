@@ -47,6 +47,7 @@ import Haskoin.Store.Api.Transactions (Published (..), getTxs, getTxsBlock, getT
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Store.WebCommon (GetAddrTxs (..), GetAddrsBalance (..), GetAddrsUnspent (..), GetBlockBest (..), GetBlockHeights (..), GetBlockLatest (..), GetHealth (..), GetTxs (..), GetTxsBlock (..), GetTxsRaw (..), HeightsParam (..), LimitParam (..), LimitsParam (..), NoTx (..), PostTx (..), defaultLimitsParam)
 import Haskoin.Wallet.Config
+import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, failureText, orFail)
 import Haskoin.Wallet.Indexer.Address (indexerOfAddress)
 import Haskoin.Wallet.Network (AnyNetwork, HwNetwork, NetworkRecord, On (..), sameNetwork, withAnyNetwork)
 import Haskoin.Wallet.Util (quotedStart, quotedText)
@@ -80,21 +81,21 @@ data Store n = Store
     -- hw reads its header and its height, and the list of a full block of
     -- Bitcoin is some 400 kB of an answer. The web store refuses a height
     -- that no chain reaches ('reachableBest').
-    storeBestBlock :: ExceptT String IO (Store.BlockData n),
+    storeBestBlock :: ExceptT Failure IO (Store.BlockData n),
     -- | The blocks the store knows at each of the heights, in the main
     -- chain or not, without their lists of transactions: one question for
     -- all the heights. A height the store has no block at gives none.
-    storeBlocksAtHeights :: [BlockHeight] -> ExceptT String IO [Store.BlockData n],
+    storeBlocksAtHeights :: [BlockHeight] -> ExceptT Failure IO [Store.BlockData n],
     -- | The latest blocks of the main chain, newest first: a hundred at
     -- most, without their lists of transactions
-    storeLatestBlocks :: ExceptT String IO [Store.BlockData n],
+    storeLatestBlocks :: ExceptT Failure IO [Store.BlockData n],
     -- | The transactions of a block, in their order in it
-    storeBlockTransactions :: BlockHash -> ExceptT String IO [Store.Transaction n],
+    storeBlockTransactions :: BlockHash -> ExceptT Failure IO [Store.Transaction n],
     -- | The balance of each of the addresses, including its transaction
     -- and coin counts
-    storeBalances :: [Address n] -> ExceptT String IO [Store.Balance n],
+    storeBalances :: [Address n] -> ExceptT Failure IO [Store.Balance n],
     -- | The newest n transactions of an address, newest first
-    storeAddressTxs :: Address n -> Natural -> ExceptT String IO [Store.TxRef],
+    storeAddressTxs :: Address n -> Natural -> ExceptT Failure IO [Store.TxRef],
     -- | The transactions with the given ids, deleted ones included; a
     -- transaction the store does not know is left out. Its failure tells
     -- an answer too large from any other ('TxsFailure'): the sync asks
@@ -102,10 +103,10 @@ data Store n = Store
     -- 'transactionsOf'.
     storeTransactions :: [TxHash] -> ExceptT TxsFailure IO [Store.Transaction n],
     -- | Every unspent output of the addresses
-    storeUnspents :: [Address n] -> ExceptT String IO [Store.Unspent n],
+    storeUnspents :: [Address n] -> ExceptT Failure IO [Store.Unspent n],
     -- | The raw transactions with the given ids; a transaction the store
     -- does not know is left out
-    storeRawTransactions :: [TxHash] -> ExceptT String IO [Tx n],
+    storeRawTransactions :: [TxHash] -> ExceptT Failure IO [Tx n],
     -- | Hand a signed transaction to the network. A haskoin-store
     -- hands it to its node over RPC, and answers 202 when the node took
     -- it, 200 when the transaction is in a block already, and an error
@@ -147,8 +148,8 @@ txsFailureMessage (TxsFailed message) = message
 -- other than the sync asks about a few transactions, whose honest answer
 -- is far below the limit, and asks no smaller question: asking again in
 -- halves would only let a store that lies make hw hold more answers.
-transactionsOf :: Store n -> [TxHash] -> ExceptT String IO [Store.Transaction n]
-transactionsOf store = withExceptT txsFailureMessage . storeTransactions store
+transactionsOf :: Store n -> [TxHash] -> ExceptT Failure IO [Store.Transaction n]
+transactionsOf store = withExceptT (failureSaying . txsFailureMessage) . storeTransactions store
 
 {- The health of a store -}
 
@@ -188,17 +189,22 @@ healthMessage failure = case failure of
   Unhealthy message -> message
   Unreachable host reason -> unreachableStore host reason
 
+-- | The failure of a command that a failed health check stops, with the
+-- message of the check as its sentence
+failedHealth :: HealthFailure -> Failure
+failedHealth = failureSaying . healthMessage
+
 -- | Check the health of a store, any failure as its message: for a
 -- command on one network, which stops there
-checkHealth :: Store n -> ExceptT String IO ()
-checkHealth = withExceptT healthMessage . storeHealth
+checkHealth :: Store n -> ExceptT Failure IO ()
+checkHealth = withExceptT failedHealth . storeHealth
 
 -- | Check the health of a store a second time ('storeHealthAgain'), any
 -- failure as its message. Only a sync asks it, and only before it takes
 -- a transaction of the wallet for gone: every other command lives by the
 -- one check of its run ('checkedOnce').
-checkHealthAgain :: Store n -> ExceptT String IO ()
-checkHealthAgain = withExceptT healthMessage . storeHealthAgain
+checkHealthAgain :: Store n -> ExceptT Failure IO ()
+checkHealthAgain = withExceptT failedHealth . storeHealthAgain
 
 -- | Whether a store can serve hw, by the report of its health check: no
 -- check of the report fails. Haskoin Store 4 fails a check when it cannot
@@ -1082,10 +1088,10 @@ checkedOnce (HealthAnswers cell) net store =
       storeBlockTransactions = checked . storeBlockTransactions store,
       storeBalances = checked . storeBalances store,
       storeAddressTxs = \addr count -> checked (storeAddressTxs store addr count),
-      storeTransactions = checkedAs TxsFailed . storeTransactions store,
+      storeTransactions = checkedAs (TxsFailed . healthMessage) . storeTransactions store,
       storeUnspents = checked . storeUnspents store,
       storeRawTransactions = checked . storeRawTransactions store,
-      storePublish = checkedAs PublishFailed . storePublish store
+      storePublish = checkedAs (PublishFailed . healthMessage) . storePublish store
     }
   where
     -- Requests in parallel wait for the first one to ask, so that the
@@ -1099,13 +1105,13 @@ checkedOnce (HealthAnswers cell) net store =
         return (Map.insert net.name known stores, known)
     health :: ExceptT HealthFailure IO ()
     health = ExceptT ((.firstHealth) <$> answers)
-    checked :: ExceptT String IO a -> ExceptT String IO a
-    checked = checkedAs id
+    checked :: ExceptT Failure IO a -> ExceptT Failure IO a
+    checked = checkedAs failedHealth
     -- A question, asked once the store has passed its health check, whose
     -- failure is given in the form of the failures of the question
-    checkedAs :: (String -> e) -> ExceptT e IO a -> ExceptT e IO a
+    checkedAs :: (HealthFailure -> e) -> ExceptT e IO a -> ExceptT e IO a
     checkedAs failure question =
-      withExceptT (failure . healthMessage) health >> question <* liftIO noteAnswer
+      withExceptT failure health >> question <* liftIO noteAnswer
     -- The time is read with the answers held, so that of two answers that
     -- come together the later time stays
     noteAnswer :: IO ()
@@ -1185,8 +1191,8 @@ noStore net =
     }
   where
     refusal = noServer net
-    refused :: ExceptT String IO a
-    refused = throwError refusal
+    refused :: ExceptT Failure IO a
+    refused = failWith refusal
 
 -- | The store of hw on a network: the web API of the haskoin-store at
 -- the address given, asked through the clients of the run
@@ -1200,21 +1206,21 @@ webStore connections net host =
       -- A new report, read as the first one is: this store keeps no
       -- answer, and waits for nothing ('checkedOnce' does both)
       storeHealthAgain = health,
-      storeBestBlock = liftEither . reachableBest host =<< call getBlockBest (GetBlockBest (NoTx True)),
+      storeBestBlock = orFail . reachableBest host =<< call getBlockBest (GetBlockBest (NoTx True)),
       storeBlocksAtHeights = \heights ->
         callList getBlockHeights (GetBlockHeights (HeightsParam (fromIntegral <$> heights)) (NoTx True)),
       storeLatestBlocks = callList getBlockLatest (GetBlockLatest (NoTx True)),
       storeBlockTransactions = callList getTxsBlock . GetTxsBlock,
       storeBalances =
-        batched (callFailureMessage host) $ askList getAddrsBalance . GetAddrsBalance,
+        batched callFailed $ askList getAddrsBalance . GetAddrsBalance,
       storeAddressTxs = \addr count ->
         callList (getAddrTxs unknownLimits) (GetAddrTxs addr defaultLimitsParam {limit = Just (LimitParam count)}),
       storeTransactions =
         batched txsFailure $ askList getTxs . GetTxs,
       storeUnspents =
-        batched (callFailureMessage host) $ \addrs -> askList (getAddrsUnspent unknownLimits) (GetAddrsUnspent addrs everything),
+        batched callFailed $ \addrs -> askList (getAddrsUnspent unknownLimits) (GetAddrsUnspent addrs everything),
       storeRawTransactions =
-        batched (callFailureMessage host) $ askList getTxsRaw . GetTxsRaw,
+        batched callFailed $ askList getTxsRaw . GetTxsRaw,
       storePublish = \tx -> do
         published <- withExceptT (publishFailure host) (ExceptT (askOn sendingClient (\client -> storeCall client postTx (PostTx tx))))
         -- The store took a transaction, and hw cannot tell that it is not
@@ -1266,21 +1272,24 @@ webStore connections net host =
     -- A question whose answer is one value
     ask :: (Whole o) => Endpoint i o -> i -> IO (Either (Either Text StoreFailure) o)
     ask endpoint question = askWith (\client -> storeCall client endpoint question)
-    call :: (Whole o) => Endpoint i o -> i -> ExceptT String IO o
+    call :: (Whole o) => Endpoint i o -> i -> ExceptT Failure IO o
     call endpoint = failing . ask endpoint
     -- A question whose answer is a list, which the store streams: read
     -- whole, within the limit of one answer ('answerLimit')
     askList :: Endpoint i (Stream a) -> i -> ExceptT CallFailure IO [a]
     askList endpoint question = withExceptT (askFailure host) (ExceptT (askWith (\client -> storeStrict client endpoint question)))
-    callList :: Endpoint i (Stream a) -> i -> ExceptT String IO [a]
-    callList endpoint = withExceptT (callFailureMessage host) . askList endpoint
+    callList :: Endpoint i (Stream a) -> i -> ExceptT Failure IO [a]
+    callList endpoint = withExceptT callFailed . askList endpoint
     -- The failure of the question about transactions, which tells an
     -- answer too large apart for the sync
     txsFailure = \case
       TooLargeAnswer message -> TxsTooLarge message
       failure -> TxsFailed (callFailureMessage host failure)
-    failing :: IO (Either (Either Text StoreFailure) o) -> ExceptT String IO o
-    failing = withExceptT (callFailureMessage host . askFailure host) . ExceptT
+    failing :: IO (Either (Either Text StoreFailure) o) -> ExceptT Failure IO o
+    failing = withExceptT (callFailed . askFailure host) . ExceptT
+    -- The failure of a command that a failed call to this store stops
+    callFailed :: CallFailure -> Failure
+    callFailed = failureSaying . callFailureMessage host
     -- The items asked about, a hundred at a time, each request its own
     -- answer, the answers in the order asked. A failure of any request,
     -- in the form given, fails the question.
@@ -1336,8 +1345,8 @@ notingFailures noted store =
   where
     -- The questions may be asked in parallel ('inParallel')
     note failure = atomicModifyIORef' noted (\failures -> (failures <> [failure], ()))
-    noted' :: ExceptT String IO a -> ExceptT String IO a
-    noted' question = question `catchError` \failure -> liftIO (note failure) >> throwError failure
+    noted' :: ExceptT Failure IO a -> ExceptT Failure IO a
+    noted' question = question `catchError` \failure -> liftIO (note (failureText failure)) >> throwError failure
     notedHealth :: ExceptT HealthFailure IO () -> ExceptT HealthFailure IO ()
     notedHealth check = check `catchError` \failure -> liftIO (note (healthMessage failure)) >> throwError failure
 
@@ -1349,13 +1358,13 @@ notingFailures noted store =
 -- questions, or a store that lies. The action must ask the store and
 -- check its answer, and do nothing else: a failure of the database in it
 -- would pass for one of the store.
-answeredBy :: (MonadIO m) => Store n -> ExceptT String m a -> ExceptT String m a
-answeredBy store action = action `catchError` \failure -> liftIO (storeFailed store failure) >> throwError failure
+answeredBy :: (MonadIO m) => Store n -> ExceptT Failure m a -> ExceptT Failure m a
+answeredBy store action = action `catchError` \failure -> liftIO (storeFailed store (failureText failure)) >> throwError failure
 
 -- | Refuse an answer of the store, for the reason given as Left: a
 -- failure of the store ('answeredBy')
-refusedAnswer :: (MonadIO m) => Store n -> Either String a -> ExceptT String m a
-refusedAnswer store = answeredBy store . liftEither
+refusedAnswer :: (MonadIO m) => Store n -> Either String a -> ExceptT Failure m a
+refusedAnswer store = answeredBy store . orFail
 
 -- | Run an action on the store, and tell a failure of the store from any
 -- other one. A failure of the store, a question it did not answer or an
@@ -1368,7 +1377,7 @@ refusedAnswer store = answeredBy store . liftEither
 -- network fails, they report that network and go on with the others,
 -- since the other stores have nothing to do with it. A failure of their
 -- own would fail on every network alike, and stops them.
-storeFailureApart :: (MonadIO m) => Store n -> (Store n -> ExceptT String m a) -> ExceptT String m (Either String a)
+storeFailureApart :: (MonadIO m) => Store n -> (Store n -> ExceptT Failure m a) -> ExceptT Failure m (Either Failure a)
 storeFailureApart store action = do
   noted <- liftIO $ newIORef []
   result <- lift $ runExceptT (action (notingFailures noted store))
@@ -1376,12 +1385,12 @@ storeFailureApart store action = do
     Right answer -> return (Right answer)
     Left failure -> do
       byStore <- liftIO $ readIORef noted
-      if failure `elem` byStore then return (Left failure) else throwError failure
+      if failureText failure `elem` byStore then return (Left failure) else throwError failure
 
 {- Asking -}
 
 -- | Ask the store from inside another monad, a database action usually
-fromStore :: (MonadIO m) => ExceptT String IO a -> ExceptT String m a
+fromStore :: (MonadIO m) => ExceptT Failure IO a -> ExceptT Failure m a
 fromStore action = ExceptT $ liftIO $ runExceptT action
 
 -- | Why the store fails its health check, or Nothing when it passes. A
@@ -1399,7 +1408,7 @@ healthFailure store = either Just (const Nothing) <$> runExceptT (storeHealth st
 data Served = Served
   { servedUp :: ![AnyNetwork],
     servedNot :: ![AnyNetwork],
-    servedDown :: ![(AnyNetwork, String)]
+    servedDown :: ![(AnyNetwork, Failure)]
   }
   deriving (Eq, Show)
 
@@ -1426,7 +1435,7 @@ servedNetworks hostOn stores nets = do
     Served
       { servedUp = [net | (net, Nothing) <- checked],
         servedNot = [net | (net, Just (NoServer _)) <- checked],
-        servedDown = [(net, healthMessage failure) | (net, Just failure) <- checked, isDown failure]
+        servedDown = [(net, failedHealth failure) | (net, Just failure) <- checked, isDown failure]
       }
   where
     -- The checks of the networks, given the addresses hw could not reach
@@ -1447,11 +1456,11 @@ servedNetworks hostOn stores nets = do
 -- is there fails, with the failure of the first, or none of the networks
 -- asked for has a server, which the refusal says with the command that
 -- sets one.
-requireSomeNetwork :: Served -> Either String ()
+requireSomeNetwork :: Served -> Either Failure ()
 requireSomeNetwork served
   | not (null (servedUp served)) = Right ()
   | (_, failure) : _ <- servedDown served = Left failure
-  | otherwise = Left (noServers (servedNot served))
+  | otherwise = Left (failureSaying (noServers (servedNot served)))
 
 -- | The refusal of a command over several networks, none of which has a
 -- server: the networks, and the command that sets the server of one. One
@@ -1466,7 +1475,7 @@ noServers nets = case nets of
 
 -- | Ask the store several questions, at most the given number at a time,
 -- and answer them in the order asked. One failed question fails them all.
-inParallel :: Natural -> [ExceptT String IO a] -> ExceptT String IO [a]
+inParallel :: Natural -> [ExceptT Failure IO a] -> ExceptT Failure IO [a]
 inParallel atATime questions = do
   answers <- liftIO $ pooledMapConcurrentlyN (workersFor atATime (length questions)) runExceptT questions
   liftEither $ sequence answers
@@ -1489,7 +1498,7 @@ workersFor atATime questions = max 1 (fromIntegral (min atATime (fromIntegral qu
 -- values the store reports, which nothing could check against their
 -- transactions. A refused answer is a failure of the store
 -- ('refusedAnswer'). Nothing is asked for no id.
-rawTransactions :: (Traversable t) => Store n -> t TxHash -> ExceptT String IO (t (Tx n))
+rawTransactions :: (Traversable t) => Store n -> t TxHash -> ExceptT Failure IO (t (Tx n))
 rawTransactions store tids = do
   answer <- if null tids then return [] else storeRawTransactions store (nubOrd (toList tids))
   refusedAnswer store (rawAnswer tids answer)
@@ -1573,7 +1582,7 @@ data Handed
 -- lists the transaction, or it does not, and the transaction may then
 -- have been refused, for a fee below what the nodes relay for instance,
 -- or may just be slow to come back.
-handOver :: Store n -> Tx n -> ExceptT String IO Handed
+handOver :: Store n -> Tx n -> ExceptT Failure IO Handed
 handOver store tx = do
   checkHealth store
   ExceptT $ handed <$> runExceptT (storePublish store tx)
@@ -1581,7 +1590,7 @@ handOver store tx = do
     handed answer = case answer of
       Right () -> Right Taken
       Left (MaybePublished failure) -> Right (MaybeTaken failure)
-      Left failure -> Left (publishFailureMessage failure)
+      Left failure -> Left (failureSaying (publishFailureMessage failure))
 
 -- | Whether the store lists a transaction that hw handed to it
 -- ('handOver'), once the wait for it is over ('listedSoon'): the only
@@ -1602,7 +1611,7 @@ listingWithin longest wait store handed tx = listing <$> runExceptT (listedWithi
       (Right (_ : _), _) -> Listed
       (_, MaybeTaken failure) -> NotListed (maybeHandedOver failure)
       (Right [], Taken) -> NotListed notAccepted
-      (Left failure, Taken) -> NotListed (listingUnknown failure)
+      (Left failure, Taken) -> NotListed (listingUnknown (failureText failure))
 
 -- | Which of the transactions handed to the store it lists, in a block or
 -- in its mempool, within the time hw waits: asked at once, then again
@@ -1612,7 +1621,7 @@ listingWithin longest wait store handed tx = listing <$> runExceptT (listedWithi
 -- A store that took a transaction has not said that the network keeps it
 -- ('storePublish'). A sending asks this of the transaction it handed
 -- over ('listingOf'), and sync of those it sent again.
-listedSoon :: Store n -> [TxHash] -> ExceptT String IO [TxHash]
+listedSoon :: Store n -> [TxHash] -> ExceptT Failure IO [TxHash]
 listedSoon store = listedWithin (storeListingPause store) (acceptanceWait * 1000000) store
 
 -- | Which of the transactions the store lists, asked at once and then
@@ -1622,7 +1631,7 @@ listedSoon store = listedWithin (storeListingPause store) (acceptanceWait * 1000
 -- haskoin-store does, is not kept waiting a whole second. Each later ask
 -- is about those still missing. Nothing pauses after the last ask, and no
 -- transaction asks nothing.
-listedWithin :: Int -> Int -> Store n -> [TxHash] -> ExceptT String IO [TxHash]
+listedWithin :: Int -> Int -> Store n -> [TxHash] -> ExceptT Failure IO [TxHash]
 listedWithin longest wait store = asking (listingPauses longest wait)
   where
     asking pauses txids

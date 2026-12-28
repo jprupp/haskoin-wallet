@@ -207,7 +207,7 @@ module Haskoin.Wallet.Config where
 
 import Control.Applicative ((<|>))
 import Control.Monad (foldM, unless, when)
-import Control.Monad.Except (ExceptT, liftEither, runExceptT, throwError)
+import Control.Monad.Except (ExceptT, runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
 import Data.Bits ((.&.))
@@ -226,6 +226,7 @@ import Haskoin.Wallet.Amounts (AmountUnit (..), UnitChoice (..), readUnit, unitN
 import Haskoin.Wallet.Config.JournalAccounts (TagAccounts, noTagAccounts, readAccountName)
 import Haskoin.Wallet.Config.TomlEdit (TomlFile (..), atLine, readToml, setTomlKey, tomlLine, tomlValue)
 import Haskoin.Wallet.Config.View (View (..), readView, viewName, viewNames)
+import Haskoin.Wallet.Failure (Failure, failWith, orFail)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Indexer.Address (indexerAddress, indexerNetworks, runsIndexer)
 import Haskoin.Wallet.Keys (AccountKind (..), kindName, kindNamed, kindNames)
@@ -274,10 +275,10 @@ hwDataDirectory = D.getAppUserDataDirectory "hw"
 -- first file in it ("Haskoin.Wallet.Cli.Setup"). A command that finds no
 -- configuration file is refused before it creates anything
 -- ('readConfig'), after the link is checked ('checkDirectoryLink').
-openDataDirectory :: FilePath -> ExceptT String IO FilePath
+openDataDirectory :: FilePath -> ExceptT Failure IO FilePath
 openDataDirectory dir = do
   checkDirectoryLink dir
-  liftEither . first (directoryNotCreated dir) =<< liftIO (systemReason (privateDirectory dir))
+  orFail . first (directoryNotCreated dir) =<< liftIO (systemReason (privateDirectory dir))
   return dir
 
 -- | Refuse a file of a data directory that is a link to nothing
@@ -286,7 +287,7 @@ openDataDirectory dir = do
 -- there, and the user is not told to set it up again. Nor does the
 -- setup write through the link, nor SQLite make a new, empty database
 -- at its target.
-checkDataFileLinks :: FilePath -> ExceptT String IO ()
+checkDataFileLinks :: FilePath -> ExceptT Failure IO ()
 checkDataFileLinks dir = do
   checkFileLink "The configuration file" (configFile dir)
   checkFileLink "The database" (databaseFileIn dir)
@@ -300,13 +301,13 @@ checkDataFileLinks dir = do
 -- name of the directory, a home that cannot be written and a directory
 -- with the name of the file are refused so, with the reason of the
 -- system.
-checkSetupCanWrite :: FilePath -> ExceptT String IO ()
+checkSetupCanWrite :: FilePath -> ExceptT Failure IO ()
 checkSetupCanWrite dir = do
   checkDirectoryLink dir
   isDirectory <- liftIO $ D.doesDirectoryExist dir
   if isDirectory
     then checkDataFileLinks dir >> tryFileAt (configFile dir)
-    else liftEither . first (directoryNotCreated dir) =<< liftIO (systemReason (D.createDirectory dir >> D.removeDirectory dir))
+    else orFail . first (directoryNotCreated dir) =<< liftIO (systemReason (D.createDirectory dir >> D.removeDirectory dir))
 
 -- | The refusal of a data directory that could not be created, with the
 -- reason of the system
@@ -1309,13 +1310,13 @@ networksText networks = case reverse ((.name) <$> networks) of
 -- commands work, and a file written without a word would skip these
 -- questions for good ("Haskoin.Wallet.Cli.Setup"). Nothing is created:
 -- the directory may not even be there.
-readConfig :: FilePath -> ExceptT String IO (Config, [String])
+readConfig :: FilePath -> ExceptT Failure IO (Config, [String])
 readConfig dir = do
   let file = configFile dir
   exists <- liftIO $ hasConfigFile dir
-  unless exists $ throwError (notSetUp file)
-  text <- liftEither =<< liftIO (readConfigText file)
-  (cfg, unknown) <- liftEither $ first (configNotRead file) (configOfFile text)
+  unless exists $ failWith (notSetUp file)
+  text <- orFail =<< liftIO (readConfigText file)
+  (cfg, unknown) <- orFail $ first (configNotRead file) (configOfFile text)
   return (cfg {configDataDirectory = dir}, unknownKeysWarning file text unknown)
 
 -- | The text of a configuration file, without the byte order mark of
@@ -1397,11 +1398,11 @@ underCommentedTable text unknown =
 -- from one the file leaves out: both read as the default. setconfig asks
 -- this, to write the answer of a setting the file does not hold yet
 -- ("Haskoin.Wallet.Cli.SetConfig").
-configFileKeys :: FilePath -> ExceptT String IO [Text]
+configFileKeys :: FilePath -> ExceptT Failure IO [Text]
 configFileKeys dir = do
   let file = configFile dir
-  text <- liftEither =<< liftIO (readConfigText file)
-  liftEither $ first (configNotRead file) (keysOfText text)
+  text <- orFail =<< liftIO (readConfigText file)
+  orFail $ first (configNotRead file) (keysOfText text)
 
 -- | The keys the text of a configuration file sets, at the top of the
 -- file: a table is one key, and the lines below its header are not
@@ -1426,7 +1427,7 @@ notSetUp file = "hw is not set up yet: there is no configuration file at " <> fi
 -- have, nor given a new, empty one. The warnings are those of the file
 -- ('readConfig'), then the one about a ~\/.hw that other users may open
 -- ('directoryModeWarning').
-initConfig :: IO (Either String (Config, [String]))
+initConfig :: IO (Either Failure (Config, [String]))
 initConfig = runExceptT $ do
   dir <- liftIO hwDataDirectory
   checkDirectoryLink dir
@@ -1450,12 +1451,12 @@ newConfigFileWith = foldM (\text (key, value) -> setTomlKey key value text) newC
 -- keys given set ('newConfigFileWith'), and give its path. The directory
 -- is created when missing ('openDataDirectory'). A file that is there
 -- already is not written over: the refusal of the system says so.
-writeFirstConfig :: FilePath -> [(Text, Value)] -> ExceptT String IO FilePath
+writeFirstConfig :: FilePath -> [(Text, Value)] -> ExceptT Failure IO FilePath
 writeFirstConfig dir chosen = do
   let file = configFile dir
-  text <- liftEither (newConfigFileWith chosen)
+  text <- orFail (newConfigFileWith chosen)
   _ <- openDataDirectory dir
-  liftEither =<< liftIO (writeTextFile file text)
+  orFail =<< liftIO (writeTextFile file text)
   return file
 
 -- | The configuration of a data directory as it stands, for a reader that
@@ -1488,14 +1489,14 @@ configAsItIs dir = do
 -- A file hw cannot change this way is left as it is, whole: no key of
 -- the command is written. The refusal says why, and gives the line to
 -- write by hand.
-setConfigKeys :: FilePath -> [(Text, Value)] -> ExceptT String IO ()
+setConfigKeys :: FilePath -> [(Text, Value)] -> ExceptT Failure IO ()
 setConfigKeys _ [] = return ()
 setConfigKeys dir changes = do
   let file = configFile dir
       set text (key, value) = first (notChanged file key value) (setTomlKey key value text)
-  text <- liftEither =<< liftIO (readConfigText file)
-  changed <- liftEither (foldM set text changes)
-  liftEither =<< liftIO (replaceTextFile file changed)
+  text <- orFail =<< liftIO (readConfigText file)
+  changed <- orFail (foldM set text changes)
+  orFail =<< liftIO (replaceTextFile file changed)
 
 -- | The refusal of a change hw cannot make to the configuration file by
 -- itself, with the line that makes it by hand

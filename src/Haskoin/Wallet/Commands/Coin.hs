@@ -12,7 +12,7 @@ module Haskoin.Wallet.Commands.Coin
 where
 
 import Control.Monad (forM)
-import Control.Monad.Except (ExceptT (..), runExceptT, throwError)
+import Control.Monad.Except (ExceptT (..), runExceptT)
 import Control.Monad.Trans.Class (lift)
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Listing
@@ -26,6 +26,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
+import Haskoin.Wallet.Failure (Failure, failWith)
 import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.ShortId
 
@@ -43,7 +44,7 @@ import Haskoin.Wallet.ShortId
 --
 -- The section of a network where the portfolio never synced says so
 -- (the type t'SectionSync').
-coinsListing :: Config -> Portfolio -> Target -> Bool -> TagFilter -> Paging CoinRef -> ExceptT String (DB IO) Sections
+coinsListing :: Config -> Portfolio -> Target -> Bool -> TagFilter -> Paging CoinRef -> ExceptT Failure (DB IO) Sections
 coinsListing cfg portfolio target locked kept paging = do
   _ <- requireTags kept.keptTags
   accounts <- listedAccounts cfg portfolio target.network target.kind
@@ -67,7 +68,7 @@ coinsListing cfg portfolio target locked kept paging = do
       blocks <- forM networks $ \(_, onNet) -> lift (runExceptT (coinBlock (fst <$> onNet) outpoint))
       case [(i, block) | (i, Right block) <- zip [0 :: Int ..] blocks] of
         (i, block) : _ -> return (drop i sections, Just (block, outpoint))
-        [] -> throwError ("The coin " <> coinRefText named <> " is not among those listed")
+        [] -> failWith ("The coin " <> coinRefText named <> " is not among those listed")
   return $ Sections paging.pagingMax (zipWith ($) from (startM : repeat Nothing))
 
 -- | Lock a coin at the user's request, and show it. A coin the wallet has

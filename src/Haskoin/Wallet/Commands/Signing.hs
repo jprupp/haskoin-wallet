@@ -25,7 +25,7 @@ module Haskoin.Wallet.Commands.Signing
 where
 
 import Control.Monad (forM_, unless, void, when)
-import Control.Monad.Except (ExceptT (..), liftEither, throwError)
+import Control.Monad.Except (ExceptT (..))
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Maybe (isJust, listToMaybe)
@@ -47,6 +47,7 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Rival (fillRivals)
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, orFail)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
@@ -101,20 +102,20 @@ transactionToSign ::
   -- | The --network of the command, for a file that names none
   Maybe AnyNetwork ->
   Signing ->
-  ExceptT String (DB IO) (On ToSign)
+  ExceptT Failure (DB IO) (On ToSign)
 transactionToSign cfg givenM signing = do
   On _ asRead@(TxFileRead (TxFile netM tsd _ _) _) <- case (signing.nosigHash, signing.input) of
     (Nothing, Nothing) ->
-      throwError "Give the NOSIGHASH of a pending transaction, or an --input file"
+      failWith "Give the NOSIGHASH of a pending transaction, or an --input file"
     (Just _, Just _) ->
-      throwError "Can not specify both a NOSIGHASH and an --input file"
+      failWith "Can not specify both a NOSIGHASH and an --input file"
     (Just named, _) -> do
       held@(On _ pending) <- pendingTxNamed cfg named
       refuseBeyondSigning pending
       return (heldTxRead held)
     (_, Just file) -> readTxFileIn (commandNetwork cfg givenM) file
   when (isSigned (txSignDataTx tsd)) $
-    throwError "The transaction is already signed"
+    failWith "The transaction is already signed"
   named <- fileNetwork givenM (AnyNetwork <$> netM)
   -- The pool found is the one that pays, if any: the keys of a portfolio
   -- that does not pay the transaction sign none of its inputs
@@ -128,20 +129,20 @@ transactionToSign cfg givenM signing = do
   when (isJust poolM) $ refuseLockedCoins net (txSignDataTx completed)
   -- A PSBT is checked on the network it is signed on: that of its pool,
   -- or else the one named, or the default
-  TxFileRead txFile sourceM <- liftEither $ fileReadOn net asRead
-  liftEither $ forM_ sourceM signerChecks
+  TxFileRead txFile sourceM <- orFail $ fileReadOn net asRead
+  orFail $ forM_ sourceM signerChecks
   return (On net (ToSign poolM (TxFileRead txFile {txFileData = completed} sourceM)))
 
 -- | Refuse to sign a pending transaction that a signature no longer
 -- serves: one that was sent, and one in conflict, which broadcast refuses
 -- once it is signed ('conflictRefusal'). The mnemonic would be typed for
 -- nothing.
-refuseBeyondSigning :: PendingTx n -> ExceptT String (DB IO) ()
+refuseBeyondSigning :: PendingTx n -> ExceptT Failure (DB IO) ()
 refuseBeyondSigning held = do
   when held.pendingTxOnline $
-    throwError "The transaction was sent already: there is nothing left to sign"
+    failWith "The transaction was sent already: there is nothing left to sign"
   when held.pendingTxConflicted $
-    throwError (conflictRefusal (pendingShortId held))
+    failWith (conflictRefusal (pendingShortId held))
 
 -- | The file a command writes its signed transaction to: the --output
 -- file, which must be free, or the --input file, which is replaced only
@@ -150,13 +151,13 @@ refuseBeyondSigning held = do
 -- refused before the question ('checkFileToReplace'). Asked once nothing else can refuse the
 -- transaction, and before the user types a secret. An --output file
 -- leaves the --input file as it is, with --yes too.
-signedFileOf :: Signing -> ExceptT String (DB IO) SignedFile
+signedFileOf :: Signing -> ExceptT Failure (DB IO) SignedFile
 signedFileOf signing = case (signing.input, signing.output) of
   (_, Just file) -> NewFile file <$ checkFileToWrite file
   (Just file, Nothing) -> do
     checkFileToReplace file
     replacing <- if signing.yes then return True else askYes terminal (ScriptOption "--yes or --output") (replaceQuestion file)
-    unless replacing $ throwError "The transaction was not signed: give an --output file to write it to"
+    unless replacing $ failWith "The transaction was not signed: give an --output file to write it to"
     return (ReplacedFile file)
   (Nothing, Nothing) -> return NoSignedFile
   where
@@ -180,16 +181,16 @@ signingNamed signing = case signing.input of
 -- an easy mistake. Before, signtx asked for the mnemonic of a sweep and
 -- then failed: a secret typed for nothing is a secret exposed for
 -- nothing.
-refuseForMnemonic :: (HwNetwork n) => Signing -> Pool n -> TxSignData n -> ExceptT String (DB IO) ()
+refuseForMnemonic :: (HwNetwork n) => Signing -> Pool n -> TxSignData n -> ExceptT Failure (DB IO) ()
 refuseForMnemonic signing pool tsd = do
   (summary, outside) <- inputsOutside pool tsd
   unless (paysFrom summary) $
-    throwError $
+    failWith $
       "The transaction spends no coin of this wallet, so the mnemonic signs nothing in it. \
       \The private keys of its coins sign such a transaction, a sweep: hw signsweep "
         <> signingNamed signing
   forM_ (listToMaybe [(i, coin) | (i, coin, False) <- outside]) $
-    throwError . uncurry outsideUnsigned
+    failWith . uncurry outsideUnsigned
 
 -- | Refuse a transaction of a pool that private keys do not sign, before
 -- signsweep asks for anything. The user holds no private key of a coin of
@@ -198,21 +199,21 @@ refuseForMnemonic signing pool tsd = do
 -- payment and then named a missing key. A transaction that also spends
 -- coins from outside the wallet is read on: an older hw prepared such
 -- sweeps.
-refuseForPrivateKeys :: (HwNetwork n) => Signing -> Pool n -> TxSignData n -> ExceptT String (DB IO) ()
+refuseForPrivateKeys :: (HwNetwork n) => Signing -> Pool n -> TxSignData n -> ExceptT Failure (DB IO) ()
 refuseForPrivateKeys signing pool tsd = do
   (_, outside) <- inputsOutside pool tsd
   when (null outside) $
-    throwError $
+    failWith $
       "Every coin the transaction spends is of this wallet: the mnemonic signs them, not private keys. \
       \Sign the transaction with hw signtx "
         <> signingNamed signing
 
 -- | The summary of a transaction as its pool sees it, and its inputs
 -- that spend no coin of the pool ('outsideInputs')
-inputsOutside :: (HwNetwork n) => Pool n -> TxSignData n -> ExceptT String (DB IO) (TxSummary n, [(Int, SpentCoin n, Bool)])
+inputsOutside :: (HwNetwork n) => Pool n -> TxSignData n -> ExceptT Failure (DB IO) (TxSummary n, [(Int, SpentCoin n, Bool)])
 inputsOutside pool tsd = do
   keys <- lift $ poolKeys pool
-  liftEither $ do
+  orFail $ do
     summary <- txInfoSummary <$> parseTxSignData pool.poolNetwork keys tsd
     (summary,) <$> outsideInputs pool.poolNetwork summary tsd
 
@@ -222,13 +223,13 @@ inputsOutside pool tsd = do
 -- addresses another portfolio of the database holds named as such, and
 -- with the time the wallet created it when it holds it. On stderr, as the
 -- questions, to keep the --json answer clean.
-showToSign :: (HwNetwork n) => Config -> UnitChoice -> Signing -> Network n -> Maybe (Pool n) -> TxFile n -> ExceptT String (DB IO) ()
+showToSign :: (HwNetwork n) => Config -> UnitChoice -> Signing -> Network n -> Maybe (Pool n) -> TxFile n -> ExceptT Failure (DB IO) ()
 showToSign cfg choice signing net poolM txFile = do
   let tsd = txFileData txFile
   (info, seenM) <- case poolM of
     Just pool -> do
       keys <- lift $ poolKeys pool
-      parsed <- liftEither $ parseTxSignData net keys tsd
+      parsed <- orFail $ parseTxSignData net keys tsd
       filled <-
         lift $
           if isJust signing.nosigHash
@@ -242,7 +243,7 @@ showToSign cfg choice signing net poolM txFile = do
       -- transactions that hold a coin it spends, which the user reads
       -- before the secret
       (,Just seen) <$> (fillRivals net poolM tsd =<< fillPastGap (configGap cfg) pool info)
-    Nothing -> (,Nothing) <$> (fillRivals net Nothing tsd =<< lift . fillContacts net =<< liftEither (parseOutsideTxSignData net tsd))
+    Nothing -> (,Nothing) <$> (fillRivals net Nothing tsd =<< lift . fillContacts net =<< orFail (parseOutsideTxSignData net tsd))
   naming <- lift walletNaming
   doc <- liftIO $ txAnswerDoc naming net seenM choice info
   liftIO $ showBeforeQuestion (configNoPager cfg) doc
@@ -251,7 +252,7 @@ showToSign cfg choice signing net poolM txFile = do
 -- its pool when it has one: into the PSBT the --input file held, which
 -- keeps every field of it, or as a new PSBT for a transaction that came
 -- from the wallet
-writeSigned :: (HwNetwork n) => Maybe (Pool n) -> Maybe (Psbt n) -> SignedFile -> TxFile n -> ExceptT String (DB IO) ()
+writeSigned :: (HwNetwork n) => Maybe (Pool n) -> Maybe (Psbt n) -> SignedFile -> TxFile n -> ExceptT Failure (DB IO) ()
 writeSigned poolM sourceM signedFile signed =
   case signedFile of
     NoSignedFile -> return ()
@@ -260,7 +261,7 @@ writeSigned poolM sourceM signedFile signed =
   where
     write put = do
       accounts <- maybe (return []) poolFileAccounts poolM
-      psbt <- liftEither $ case sourceM of
+      psbt <- orFail $ case sourceM of
         Just source -> signedPsbt accounts source signed
         Nothing -> txFilePsbt accounts signed
       liftEitherIO $ put (encodePsbt psbt)
@@ -271,7 +272,7 @@ writeSigned poolM sourceM signedFile signed =
 -- transaction, and those the --input file carries for a transaction of a
 -- file, which go on to the signed file. The file is what an offline
 -- computer has.
-keepSigned :: (HwNetwork n) => Signing -> SignedFile -> Pool n -> TxFileRead n -> TxSignData n -> TxInfo n -> ExceptT String (DB IO) (TxInfo n)
+keepSigned :: (HwNetwork n) => Signing -> SignedFile -> Pool n -> TxFileRead n -> TxSignData n -> TxInfo n -> ExceptT Failure (DB IO) (TxInfo n)
 keepSigned signing signedFile pool (TxFileRead file sourceM) signed info = do
   labelled <-
     lift $
@@ -311,15 +312,15 @@ signWalletTx ::
   Config ->
   Signing ->
   -- | Show the transaction to sign, given its pool and as its file reads
-  (forall n. (HwNetwork n) => Pool n -> TxFile n -> ExceptT String (DB IO) ()) ->
-  ExceptT String (DB IO) (On SignedInPool)
+  (forall n. (HwNetwork n) => Pool n -> TxFile n -> ExceptT Failure (DB IO) ()) ->
+  ExceptT Failure (DB IO) (On SignedInPool)
 signWalletTx cfg signing showFirst = do
   On net (ToSign poolM file@(TxFileRead txFile _)) <- transactionToSign cfg Nothing signing
   -- A file that involves no portfolio may be of a portfolio the database
   -- lacks, or a sweep
-  pool <- liftMaybe (notInWallet <> ". The private keys of its coins sign a sweep: hw signsweep " <> signingNamed signing) poolM
+  pool <- liftMaybe (failureSaying (notInWallet <> ". The private keys of its coins sign a sweep: hw signsweep " <> signingNamed signing)) poolM
   refuseForMnemonic signing pool (txFileData txFile)
-  liftEither $ Signing.checkBeforeSigning net (txFileData txFile)
+  orFail $ Signing.checkBeforeSigning net (txFileData txFile)
   signedFile <- signedFileOf signing
   portfolio <- getPortfolio pool.poolPortfolio
   showFirst pool txFile
@@ -328,5 +329,5 @@ signWalletTx cfg signing showFirst = do
   -- The signed data names the seed, for the derivation records of its
   -- file
   let named = (txFileData txFile) {txSignDataFingerprint = Just (seedFingerprint seed)}
-  (signed, info) <- liftEither $ Signing.signWalletTx net named keys
+  (signed, info) <- orFail $ Signing.signWalletTx net named keys
   On net . SignedInPool pool <$> keepSigned signing signedFile pool file signed info

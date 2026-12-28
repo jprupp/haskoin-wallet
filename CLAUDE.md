@@ -153,8 +153,9 @@ Read a file before any work on what its line names.
   haskoin-core, which also reads `bchchip`, a network with no portfolio.
 - Testnet3: `btcTest` of haskoin-core warns as deprecated. Use `btcTestnet3` of
   `Haskoin.Wallet.Testnet3`, in tests too. Bitcoin Cash's is `bchTest3`, not deprecated.
-- A local function that reads a field with a dot (`row.field`) needs a type
-  signature or `FlexibleContexts`: else `HasField`, "Non type-variable argument".
+- A local function that reads a field with a dot (`row.field`), or that fails
+  (`failWith`, `orFail`), needs a type signature or `FlexibleContexts`: else
+  `HasField` or `MonadError Failure`, "Non type-variable argument".
 - A listing reaches the screen through `printListing` of `Main.hs` and
   `chunkDoc`. The `listing` case of `responsePrinter` serves the tests only.
 - The memory of a run of `hw`: `/usr/bin/time -v` (its maximum resident set).
@@ -163,6 +164,11 @@ Read a file before any work on what its line names.
   (the live bytes at each major collection) and `-hT -i0.05` (by kind of value).
 - Database work of a command goes through `catchDatabaseFailure cfg`
   (`Database/Failure.hs`): a failure of SQLite is then a sentence on stdout.
+- A command fails with a `Failure` (`Failure.hs`; its header says where
+  `Either String` stays): `failWith` a sentence, `orFail` an `Either String`,
+  `reworded` to change the words, `liftMaybe (failureSaying …)` a built one.
+- haskoin-indexer has a `Failure` too: import it as `Indexer.Failure`. In a
+  test, an expected failure built with `<>` is `Left (failureSaying (…))`.
 
 ### Test helpers
 

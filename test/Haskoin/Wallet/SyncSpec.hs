@@ -18,7 +18,7 @@ module Haskoin.Wallet.SyncSpec (spec) where
 
 import Control.Concurrent (threadDelay)
 import Control.Monad (forM_, replicateM_, when)
-import Control.Monad.Except (ExceptT, liftEither, runExceptT, throwError)
+import Control.Monad.Except (ExceptT, runExceptT, throwError)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.Trans (lift)
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef, newIORef, readIORef, writeIORef)
@@ -43,6 +43,7 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.RawTx (hasRawTx, insertRawTx, lookupRawTx)
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), ListedTx (..), MyInputs (..), MyOutputs (..), TxInfo (..), TxSummary (..), TxType (..), listedTxsAfter, markTxInfoDead, repsertSummary, summaryKinds, txInfoHash, txInfoKey, txsAfter)
 import Haskoin.Wallet.Database.TxLabel (setTxLabel, txLabel)
+import Haskoin.Wallet.Failure (Failure, failureSaying, orFail)
 import Haskoin.Wallet.HwTestUtils (Chain (..), chainStore, inMempool, takingTx)
 import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), legacyPath, networkForeignKinds)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), portfolioNetworks)
@@ -108,7 +109,7 @@ spec = do
         _ <- nextAddress pool
         return pool
       -- The next receiving address of the bip44 account of a pool
-      nextAddress :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) DBAddress
+      nextAddress :: (HwNetwork n) => Pool n -> ExceptT Failure (DB IO) DBAddress
       nextAddress pool = do
         accId <- bip44Id pool
         genExtAddress cfg accId ""
@@ -967,7 +968,7 @@ spec = do
         liftIO $ (syncResTxUpdates res, syncResCoinUpdates res) `shouldBe` (1, 2)
         -- An outgoing transaction of 41000: 40000 paid and 1000 of fee, 9000 of change to /1/0
         txInfos <- txsAfter pool Nothing Nothing
-        spend <- liftMaybe "The payment has no summary" $ find ((== Just (txHash changeSpendTx)) . txInfoHash) txInfos
+        spend <- liftMaybe (failureSaying "The payment has no summary") $ find ((== Just (txHash changeSpendTx)) . txInfoHash) txInfos
         let summary = txInfoSummary spend
         liftIO $ do
           summaryType summary `shouldBe` TxOutgoing
@@ -4318,35 +4319,35 @@ bchAccount1Addr = fromMaybe (error "bchAccount1Addr") (textToAddr "bitcoincash:q
 {- Reading the database back -}
 
 -- | The bip44 account of a pool
-bip44Id :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) DBAccountId
+bip44Id :: (HwNetwork n) => Pool n -> ExceptT Failure (DB IO) DBAccountId
 bip44Id pool = fst <$> poolAccountOf pool Bip44
 
 -- | The accounts of a pool
-accountIds :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) [DBAccountId]
+accountIds :: (HwNetwork n) => Pool n -> ExceptT Failure (DB IO) [DBAccountId]
 accountIds pool = map fst <$> lift (poolAccounts pool)
 
 -- | The summaries of the pool: transaction id, block and amount, in the
 -- order of the transaction ids
-summaries :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) [(Maybe TxHash, Store.BlockRef, Integer)]
+summaries :: (HwNetwork n) => Pool n -> ExceptT Failure (DB IO) [(Maybe TxHash, Store.BlockRef, Integer)]
 summaries pool = do
   txInfos <- txsAfter pool Nothing Nothing
   return $ sortOn (\(h, _, _) -> txHashToHex <$> h) [(txInfoHash t, chainBlock (chainOf t), summaryAmount (txInfoSummary t)) | t <- txInfos]
 
 -- | Each transaction txs lists, newest first, with the balance after it
-listedBalances :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) [(Maybe TxHash, Maybe Integer)]
+listedBalances :: (HwNetwork n) => Pool n -> ExceptT Failure (DB IO) [(Maybe TxHash, Maybe Integer)]
 listedBalances pool = do
   rows <- listedTxsAfter UsualOrder pool Nothing Nothing
   return [(txInfoHash (listedTxInfo listed), listedTxBalance listed) | (listed, _) <- rows]
 
 -- | The dead summaries of the pool, by transaction id
-deadSummaries :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) [Maybe TxHash]
+deadSummaries :: (HwNetwork n) => Pool n -> ExceptT Failure (DB IO) [Maybe TxHash]
 deadSummaries pool = do
   txInfos <- txsAfter pool Nothing Nothing
   return $ sortOn (fmap txHashToHex) [txInfoHash t | t <- txInfos, chainDead (chainOf t)]
 
 -- | The addresses of ours each summary pays, as sorted texts, in the order
 -- of the transaction ids
-paidAddresses :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) [[Text]]
+paidAddresses :: (HwNetwork n) => Pool n -> ExceptT Failure (DB IO) [[Text]]
 paidAddresses pool = do
   txInfos <- txsAfter pool Nothing Nothing
   return
@@ -4355,29 +4356,29 @@ paidAddresses pool = do
     ]
 
 -- | The summary of a transaction of the pool
-summaryOf :: (HwNetwork n) => Pool n -> TxHash -> ExceptT String (DB IO) (TxSummary n)
+summaryOf :: (HwNetwork n) => Pool n -> TxHash -> ExceptT Failure (DB IO) (TxSummary n)
 summaryOf pool tid = do
   txInfos <- txsAfter pool Nothing Nothing
   txInfoSummary <$> liftMaybe "The transaction has no summary" (find ((== Just tid) . txInfoHash) txInfos)
 
 -- | The coins of the pool, those of every account of it, in the order of
 -- their outpoints
-coins :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) [OutPoint]
+coins :: (HwNetwork n) => Pool n -> ExceptT Failure (DB IO) [OutPoint]
 coins pool = do
   accIds <- accountIds pool
   sortOn show . map jsonCoinOutpoint <$> coinsAfter pool accIds AllCoins Nothing Nothing
 
 -- | The coins of one account, by its rows: each outpoint with its value,
 -- in the order of the outpoints
-coinsOfAccount :: DBAccountId -> ExceptT String (DB IO) [(OutPoint, Word64)]
+coinsOfAccount :: DBAccountId -> ExceptT Failure (DB IO) [(OutPoint, Word64)]
 coinsOfAccount accId = do
   rows <- lift $ P.selectList [DBCoinAccount P.==. accId] []
-  held <- liftEither $ mapM (\(P.Entity _ row) -> (,) <$> coinOutpoint row <*> pure (dBCoinValue row)) rows
+  held <- orFail $ mapM (\(P.Entity _ row) -> (,) <$> coinOutpoint row <*> pure (dBCoinValue row)) rows
   return (sortOn (show . fst) held)
 
 -- | What the pool holds, the balances of its accounts added up: confirmed,
 -- unconfirmed, and the number of coins
-balances :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) (Word64, Word64, Word64)
+balances :: (HwNetwork n) => Pool n -> ExceptT Failure (DB IO) (Word64, Word64, Word64)
 balances pool = do
   accounts <- lift $ poolAccounts pool
   return
@@ -4388,37 +4389,37 @@ balances pool = do
 
 -- | What one account holds: confirmed, unconfirmed, and the number of
 -- coins
-balancesOfAccount :: DBAccountId -> ExceptT String (DB IO) (Word64, Word64, Word64)
+balancesOfAccount :: DBAccountId -> ExceptT Failure (DB IO) (Word64, Word64, Word64)
 balancesOfAccount accId = do
   acc <- getAccountById accId
   return (dBAccountBalanceConfirmed acc, dBAccountBalanceUnconfirmed acc, dBAccountBalanceCoins acc)
 
 -- | How many addresses an account of a pool has generated: receiving,
 -- then change
-addressCounts :: (HwNetwork n) => Pool n -> AccountKind -> ExceptT String (DB IO) (Int, Int)
+addressCounts :: (HwNetwork n) => Pool n -> AccountKind -> ExceptT Failure (DB IO) (Int, Int)
 addressCounts pool kind = do
   (_, acc) <- poolAccountOf pool kind
   return (dBAccountExternal acc, dBAccountInternal acc)
 
 -- | The balance of each address of an account that has transactions, by
 -- the text of the address: confirmed, unconfirmed, and the number of coins
-addressBalances :: DBAccountId -> ExceptT String (DB IO) [(Text, Word64, Word64, Word64)]
+addressBalances :: DBAccountId -> ExceptT Failure (DB IO) [(Text, Word64, Word64, Word64)]
 addressBalances accId = do
   rows <- lift $ P.selectList [DBAddressAccount P.==. accId] [P.Asc DBAddressInternal, P.Asc DBAddressIndex]
   return [(dBAddressAddress a, dBAddressBalanceConfirmed a, dBAddressBalanceUnconfirmed a, dBAddressBalanceCoins a) | P.Entity _ a <- rows, dBAddressBalanceTxs a > 0]
 
-rawTransactionCount :: ExceptT String (DB IO) Int
+rawTransactionCount :: ExceptT Failure (DB IO) Int
 rawTransactionCount = lift $ P.count ([] :: [P.Filter DBRawTx])
 
 -- | The hashes of the signed pending transactions of the pool
-pendingHashes :: (HwNetwork n) => Pool n -> ExceptT String (DB IO) [TxHash]
+pendingHashes :: (HwNetwork n) => Pool n -> ExceptT Failure (DB IO) [TxHash]
 pendingHashes pool = do
   rows <- pendingTxs pool
   return [txHash (txSignDataTx (pendingTxData p)) | p <- rows, isSigned (txSignDataTx (pendingTxData p))]
 
 -- | The accounts of the database: the index of the portfolio of each, its
 -- network and its purpose, in the order hw lists them
-accountsHeld :: ExceptT String (DB IO) [(Natural, Text, Int)]
+accountsHeld :: ExceptT Failure (DB IO) [(Natural, Text, Int)]
 accountsHeld =
   map (\(portfolio, _, acc) -> (portfolioIndex portfolio.portfolioRow, dBAccountNetwork acc, dBAccountPurpose acc)) <$> lift getAccounts
 

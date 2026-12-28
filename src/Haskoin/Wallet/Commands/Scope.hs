@@ -39,7 +39,7 @@ module Haskoin.Wallet.Commands.Scope
   )
 where
 
-import Control.Monad.Except (ExceptT (..), liftEither, throwError)
+import Control.Monad.Except (ExceptT (..))
 import Control.Monad.Trans.Class (lift)
 import Data.Foldable (for_)
 import Data.List (nub)
@@ -48,6 +48,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
+import Haskoin.Wallet.Failure (Failure, failWith, orFail)
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Network (AnyNetwork, On (..), onNetwork)
 
@@ -55,9 +56,9 @@ import Haskoin.Wallet.Network (AnyNetwork, On (..), onNetwork)
 -- networks hw shows, or only those on --network, or of --type. A type the
 -- network does not have is refused. Every other choice keeps an account:
 -- a portfolio has every account of every network.
-listedAccounts :: Config -> Portfolio -> Maybe AnyNetwork -> Maybe AccountKind -> ExceptT String (DB IO) [(DBAccountId, DBAccount)]
+listedAccounts :: Config -> Portfolio -> Maybe AnyNetwork -> Maybe AccountKind -> ExceptT Failure (DB IO) [(DBAccountId, DBAccount)]
 listedAccounts cfg portfolio netM kindM = do
-  for_ ((,) <$> netM <*> kindM) $ liftEither . uncurry checkKindOnNetwork
+  for_ ((,) <$> netM <*> kindM) $ orFail . uncurry checkKindOnNetwork
   accounts <- lift $ portfolioAccountRows portfolio.portfolioId
   return
     [ held
@@ -72,10 +73,10 @@ listedAccounts cfg portfolio netM kindM = do
 -- that shows one ('onHiddenNetworks'). Nothing found at all is left to
 -- the caller, which says so in its own words. The text says what was
 -- named, as in "The coin a1075db5:1".
-shownAmong :: Config -> String -> (a -> AnyNetwork) -> [a] -> ExceptT String (DB IO) [a]
+shownAmong :: Config -> String -> (a -> AnyNetwork) -> [a] -> ExceptT Failure (DB IO) [a]
 shownAmong cfg what networkOf found =
   case (onShownNetworks cfg networkOf found, found) of
-    ([], _ : _) -> throwError (onHiddenNetworks what (nub (networkOf <$> found)))
+    ([], _ : _) -> failWith (onHiddenNetworks what (nub (networkOf <$> found)))
     (shown, _) -> return shown
 
 -- | The accounts a listing covers, by network, in the order of the
@@ -100,24 +101,24 @@ byNetwork accounts =
 -- Otherwise the refusal names them, for the user to switch to the one to
 -- use. The first text says what was named, as in "The destinations of the
 -- sweep".
-poolAmong :: Maybe AnyNetwork -> String -> [On Pool] -> ExceptT String (DB IO) (On Pool)
+poolAmong :: Maybe AnyNetwork -> String -> [On Pool] -> ExceptT Failure (DB IO) (On Pool)
 poolAmong netM what held = do
   activeM <- lift activePortfolioId
   let fitting = nub (filter (\pool -> maybe True (== onNetwork pool) netM) held)
       networks = nub (onNetwork <$> fitting)
   case (fitting, netM) of
     ([only], _) -> return only
-    ([], Just net) -> throwError (what <> " are on " <> networksText (nub (onNetwork <$> held)) <> ", not on the --network " <> net.name)
+    ([], Just net) -> failWith (what <> " are on " <> networksText (nub (onNetwork <$> held)) <> ", not on the --network " <> net.name)
     _
-      | length networks > 1 -> throwError (what <> " are on " <> networksText networks <> ": give the --network")
+      | length networks > 1 -> failWith (what <> " are on " <> networksText networks <> ": give the --network")
       | [ofActive] <- filter (\(On _ pool) -> Just pool.poolPortfolio == activeM) fitting -> return ofActive
       | otherwise -> do
           places <- mapM (\(On _ pool) -> poolPlace pool) fitting
-          throwError (what <> " are in several portfolios, " <> intercalateAnd (placeText <$> places) <> ": switch to the one to use first")
+          failWith (what <> " are in several portfolios, " <> intercalateAnd (placeText <$> places) <> ": switch to the one to use first")
 
 -- | The pools of a portfolio a listing of transactions covers: every
 -- network of the portfolio hw shows, or the --network alone
-listedPools :: Config -> Portfolio -> Maybe AnyNetwork -> ExceptT String (DB IO) [On Pool]
+listedPools :: Config -> Portfolio -> Maybe AnyNetwork -> ExceptT Failure (DB IO) [On Pool]
 listedPools cfg portfolio netM = do
   pools <- lift $ portfolioPools portfolio.portfolioId
   return [pool | pool <- onShownNetworks cfg onNetwork pools, maybe True (== onNetwork pool) netM]

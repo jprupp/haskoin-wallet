@@ -19,7 +19,7 @@ module Haskoin.Wallet.Commands.Deletion
 where
 
 import Control.Monad (unless)
-import Control.Monad.Except (ExceptT (..), throwError)
+import Control.Monad.Except (ExceptT (..))
 import Control.Monad.IO.Class (liftIO)
 import Data.List (intercalate)
 import Data.String.Conversions (cs)
@@ -33,6 +33,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
+import Haskoin.Wallet.Failure (Failure, failWith)
 import Haskoin.Wallet.Keys (poolPathText)
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Tags (ShownTag (..), tagText)
@@ -56,12 +57,12 @@ import Haskoin.Wallet.Util (quotedText)
 -- A command calls it after its refusals and before it writes anything.
 -- So a deletion that cannot happen is refused without a question, and a
 -- no leaves no backup behind.
-confirmDeletion :: Bool -> [String] -> String -> ExceptT String (DB IO) ()
+confirmDeletion :: Bool -> [String] -> String -> ExceptT Failure (DB IO) ()
 confirmDeletion yes notice asked =
   unless yes $ do
     liftIO $ mapM_ (tell terminal) notice
     agreed <- askYes terminal (ScriptOption "--yes") asked
-    unless agreed $ throwError "Nothing was deleted"
+    unless agreed $ failWith "Nothing was deleted"
 
 -- | The sentence of a notice that says whether hw backs up the database
 -- before the deletion (@backUpBeforeLosing@)

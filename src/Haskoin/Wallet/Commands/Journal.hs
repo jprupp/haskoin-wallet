@@ -32,7 +32,7 @@ where
 
 import Control.Exception (displayException)
 import Control.Monad (forM, forM_, unless, when)
-import Control.Monad.Except (ExceptT (..), throwError)
+import Control.Monad.Except (ExceptT (..))
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import qualified Data.ByteString as BS
@@ -52,6 +52,7 @@ import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Export.Journal (journalHeader, localJournal)
 import Haskoin.Wallet.Export.TxSelection (TxSelection (..))
+import Haskoin.Wallet.Failure (Failure, failWith)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Network (On (..))
 import Haskoin.Wallet.Util
@@ -87,7 +88,7 @@ cmdExportJournal cfg file kept =
   runDBResponse cfg $ do
     checkFileToWrite file
     portfolios <- lift getAllPortfolios
-    when (null portfolios) $ throwError noWallets
+    when (null portfolios) $ failWith noWallets
     selected <- txSelection cfg portfolios kept
     journal <- journalNow cfg selected portfolios
     liftEitherIO $ writeFileBytes file journal
@@ -104,7 +105,7 @@ cmdExportJournal cfg file kept =
 -- The transactions are those txs lists for each portfolio, on each
 -- network hw shows. They are read whole, in a few queries for each
 -- portfolio and network ('wholeHistory').
-journalNow :: Config -> Maybe TxSelection -> [Portfolio] -> ExceptT String (DB IO) BS.ByteString
+journalNow :: Config -> Maybe TxSelection -> [Portfolio] -> ExceptT Failure (DB IO) BS.ByteString
 journalNow cfg selected portfolios = do
   histories <- forM portfolios $ \portfolio -> do
     pools <- listedPools cfg portfolio Nothing
@@ -269,7 +270,7 @@ keepJournal cfg =
 -- the file says the same already, in the transaction the caller runs.
 -- 'keepJournal' says why the file is compared first and how it is
 -- replaced.
-writeJournal :: Config -> ExceptT String (DB IO) ()
+writeJournal :: Config -> ExceptT Failure (DB IO) ()
 writeJournal cfg = do
   portfolios <- lift getAllPortfolios
   journal <- journalNow cfg Nothing portfolios
