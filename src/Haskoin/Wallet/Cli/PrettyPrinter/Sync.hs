@@ -19,7 +19,7 @@ module Haskoin.Wallet.Cli.PrettyPrinter.Sync
 where
 
 import Data.List (genericLength, intercalate, intersperse)
-import Data.Text (Text)
+import Data.String.Conversions (cs)
 import Haskoin
 import Haskoin.Wallet.Amounts
 import Haskoin.Wallet.Cli.PrettyPrinter.Balance (shortBalanceFigures)
@@ -29,6 +29,7 @@ import Haskoin.Wallet.Cli.PrettyPrinter.Place (placeLine)
 import Haskoin.Wallet.Cli.PrettyPrinter.Portfolio (describedBy, portfolioLine, walletLine)
 import Haskoin.Wallet.Cli.Style
 import Haskoin.Wallet.Database.Portfolio
+import Haskoin.Wallet.Failure (Failure, failureText)
 import Haskoin.Wallet.Keys (foreignKindDescription)
 import Haskoin.Wallet.Network (AnyNetwork)
 import Haskoin.Wallet.ShortId (shortCoinText, shortHashText)
@@ -232,9 +233,9 @@ noServerDoc nets =
 -- A failure is wrapped as an error is ('wrappedAfter'), after the network
 -- and the word: its sentences break between words, and a command to copy
 -- that it gives on a line of its own stays whole.
-failedNetworksDoc :: String -> [(AnyNetwork, Text)] -> Doc Style
+failedNetworksDoc :: String -> [(AnyNetwork, Failure)] -> Doc Style
 failedNetworksDoc notDone nets =
-  vcat [wrappedAfter (text net.name <> "  " <> styled Failure (notDone <> ":")) (net.name <> "  " <> notDone <> ":") failure | (net, failure) <- nets]
+  vcat [wrappedAfter (text net.name <> "  " <> styled Failure (notDone <> ":")) (net.name <> "  " <> notDone <> ":") (cs (failureText failure)) | (net, failure) <- nets]
 
 -- | The funds of a seed at accounts hw does not hold, as recover shows
 -- them: a line for each account, with its network, its path, its kind, how

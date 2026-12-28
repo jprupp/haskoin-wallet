@@ -33,7 +33,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
-import Haskoin.Wallet.Failure (Failure, failWith)
+import Haskoin.Wallet.Failure (Failure, Reason (Declined), failBecause)
 import Haskoin.Wallet.Keys (poolPathText)
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Tags (ShownTag (..), tagText)
@@ -62,7 +62,7 @@ confirmDeletion yes notice asked =
   unless yes $ do
     liftIO $ mapM_ (tell terminal) notice
     agreed <- askYes terminal (ScriptOption "--yes") asked
-    unless agreed $ failWith "Nothing was deleted"
+    unless agreed $ failBecause Declined "Nothing was deleted"
 
 -- | The sentence of a notice that says whether hw backs up the database
 -- before the deletion (@backUpBeforeLosing@)

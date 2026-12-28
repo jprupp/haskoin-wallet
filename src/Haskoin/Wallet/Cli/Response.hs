@@ -65,6 +65,7 @@ import Data.Bytewise.Json (FromJSON (..), Object, Pair, Parser, ToJSON (..), Val
 import qualified Data.Bytewise.Json as Json
 import qualified Data.Bytewise.Json.KeyMap as KeyMap
 import Data.Kind (Type)
+import Data.List (find)
 import Data.Maybe (isJust)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
@@ -81,7 +82,7 @@ import Haskoin.Wallet.Database.PendingTx (Retag (..))
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), ActiveAfter, Place (..), Placed (..), PortfolioRef (..), WalletShown, accountRefNetwork, parsePlace, parsePortfolioRef, placePairs, placedAt, portfolioRefPairs)
 import Haskoin.Wallet.Database.Tag (TagUse)
 import Haskoin.Wallet.Database.TxInfo (ListedTx, TxInfo)
-import Haskoin.Wallet.Failure (Failure, failureSaying, failureText)
+import Haskoin.Wallet.Failure (Failure, FailureKind (..), failureBecause, failureKind, failureSaying, failureText, reasonWord, serverFailure, serverReasonWord)
 import Haskoin.Wallet.Indexer.Answer (IndexerAnswer, indexerAnswerPairs, parseIndexerAnswer)
 import Haskoin.Wallet.Keys (AccountKind, foreignKindName, foreignKindNamed)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
@@ -519,7 +520,7 @@ data Response
     -- active portfolio alone, so new transactions in another portfolio
     -- need a switch first. pendingtxs lists every portfolio, so a pending
     -- transaction in conflict needs none.
-    ResponseSync ![SyncRes] ![AnyNetwork] ![(AnyNetwork, Text)] ![(AnyNetwork, [(Contact, Holder)])] ![WalletShown]
+    ResponseSync ![SyncRes] ![AnyNetwork] ![(AnyNetwork, Failure)] ![(AnyNetwork, [(Contact, Holder)])] ![WalletShown]
   | -- | What recover found of a seed. In order: the networks searched;
     -- the gap of portfolios the search ended on; the wallet of the seed
     -- with its portfolios, if it has one now; the indexes of the portfolios created; the sync
@@ -532,7 +533,7 @@ data Response
     -- of its store; the active portfolio after it, if the database has
     -- one; and what to check when nothing at all was found of a secret
     -- that takes a passphrase.
-    ResponseRecover ![AnyNetwork] !Natural !(Maybe WalletShown) ![Natural] ![SyncRes] ![(AnyNetwork, ForeignFunds)] !Bool ![AnyNetwork] ![(AnyNetwork, Text)] !(Maybe ActiveAfter) !(Maybe Text)
+    ResponseRecover ![AnyNetwork] !Natural !(Maybe WalletShown) ![Natural] ![SyncRes] ![(AnyNetwork, ForeignFunds)] !Bool ![AnyNetwork] ![(AnyNetwork, Failure)] !(Maybe ActiveAfter) !(Maybe Text)
   | -- | The fee rates recent blocks paid, on the network asked
     ResponseFees !AnyNetwork !FeeRates
   | -- | Tags of the database, each with its colour and with how many
@@ -683,7 +684,7 @@ parseCoinBalance o = CoinBalance <$> o .: "total" <*> o .: "spendable" <*> o .: 
 instance ToJSON Response where
   toJSON = \case
     -- No private key or mnemonic that the error quotes goes to a script
-    ResponseError err -> typed "error" ["error" .= hidingSecrets (cs (failureText err))]
+    ResponseError err -> typed "error" (("error" .= hidingSecrets (cs (failureText err))) : reasonPairs err <> serverPairs err)
     -- The master private key is beside the mnemonic under "secret", and
     -- only when it was asked for ('secretsJson'). The warning is a key
     -- only when there is one, and the sheet only when one was written.
@@ -819,7 +820,7 @@ instance FromJSON Response where
   parseJSON = withObject "response" $ \o -> do
     kind <- o .: "type"
     case kind :: Text of
-      "error" -> ResponseError . failureSaying <$> o .: "error"
+      "error" -> ResponseError <$> parseFailure (o .: "network") o
       "newportfolio" -> uncurry ResponseNewPortfolio <$> parseSecrets o <*> o .: "portfolio" <*> o .: "activeportfolio" <*> o .:? "warning" <*> o .:? "mnemonicsheet"
       "portfolio" -> ResponsePortfolio <$> o .: "portfolio"
       "switch" -> ResponseSwitched <$> o .: "portfolio"
@@ -1073,13 +1074,55 @@ unsent (txid, why) = object ["txid" .= txid, "reason" .= why]
 notPublished :: Value -> Parser (TxHash, String)
 notPublished = withObject "transaction not published" $ \o -> (,) <$> o .: "txid" <*> o .: "reason"
 
--- | A network that was left out in JSON, with the failure of its store
-failedNetworkJson :: (AnyNetwork, Text) -> Value
-failedNetworkJson (net, failure) = object ["network" .= net.name, "error" .= failure]
+-- | A network that was left out in JSON, with the failure of its store:
+-- its sentence, and its reason when it has one ('reasonPairs')
+failedNetworkJson :: (AnyNetwork, Failure) -> Value
+failedNetworkJson (net, failure) = object (["network" .= net.name, "error" .= failureText failure] <> reasonPairs failure)
 
--- | A network left out back from its JSON, as 'failedNetworkJson' writes it
-parseFailedNetwork :: Value -> Parser (AnyNetwork, Text)
-parseFailedNetwork = withObject "network left out" $ \o -> (,) <$> (networkNamed =<< o .: "network") <*> o .: "error"
+-- | A network left out back from its JSON, as 'failedNetworkJson' writes
+-- it. A reason about a server is about the server of that network.
+parseFailedNetwork :: Value -> Parser (AnyNetwork, Failure)
+parseFailedNetwork = withObject "network left out" $ \o -> do
+  net <- networkNamed =<< o .: "network"
+  (,) net <$> parseFailure (return net.name) o
+
+-- | The reason of a failure in JSON: the key "reason", with the one word
+-- of the reason, and no key for a failure without a reason. A program
+-- that runs hw acts on the word, and never reads the sentence for it.
+-- The word is beside "error" in the answer of a command that failed,
+-- and in the row of a network that a sync or a recovery left out.
+reasonPairs :: Failure -> [Pair]
+reasonPairs failure = case failureKind failure of
+  NoReason -> []
+  Because reason -> ["reason" .= reasonWord reason]
+  OfServer reason _ -> ["reason" .= serverReasonWord reason]
+
+-- | The network of the server that failed in JSON, under "network", for
+-- a failure with a reason about a server. It goes in the answer of a
+-- command that failed: a command over several networks fails with the
+-- failure of the first one, and its answer must say which. The row of a
+-- network left out has the key already.
+serverPairs :: Failure -> [Pair]
+serverPairs failure = ["network" .= net.name | OfServer _ net <- [failureKind failure]]
+
+-- | A failure back from the keys of its object: its sentence under
+-- "error", and its reason under "reason", if it has one. A reason about
+-- a server comes with the name of its network, which the parser given
+-- reads: from the row of the network, or from the answer of a command
+-- that failed. A word that is no reason of this hw is refused, as any
+-- value hw does not write.
+parseFailure :: Parser String -> Object -> Parser Failure
+parseFailure serverNetwork o = do
+  said <- o .: "error"
+  word <- o .:? "reason"
+  case word :: Maybe Text of
+    Nothing -> return (failureSaying said)
+    Just named
+      | Just reason <- find ((== named) . reasonWord) [minBound ..] -> return (failureBecause reason said)
+      | Just reason <- find ((== named) . serverReasonWord) [minBound ..] -> do
+          net <- networkNamed =<< serverNetwork
+          return (serverFailure net (Just reason) said)
+      | otherwise -> fail "Unknown reason of a failure"
 
 -- | The funds of a seed at an account hw does not hold, in JSON: the
 -- network, the kind of the account, its path on the network and its

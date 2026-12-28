@@ -47,7 +47,7 @@ import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo
-import Haskoin.Wallet.Failure (Failure, failWith, orFail, reworded)
+import Haskoin.Wallet.Failure (Failure, Reason (Declined), failBecause, failWith, orFail, reworded)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), onNetwork)
@@ -162,7 +162,7 @@ cmdSweep cfg choice opts =
       unless opts.yes $ do
         liftIO $ tell terminal ""
         agreed <- askYes terminal (ScriptOption "--yes") "Sign this sweep and send it to the network? This cannot be undone."
-        unless agreed $ failWith "The sweep was not signed, and nothing was sent"
+        unless agreed $ failBecause Declined "The sweep was not signed, and nothing was sent"
 
 -- | The portfolio a sweep pays, if any, on the network of the sweep
 newtype SweepPlace n = SweepPlace (Maybe (Pool n))

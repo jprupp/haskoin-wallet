@@ -1600,7 +1600,7 @@ tokenCoinsOn chain answered = concat <$> onChain chain syncResTokenCoins answere
 -- | The failure of the store of a chain that a sync left out, if any
 notSyncedOn :: Chain -> Response -> IO (Maybe Text)
 notSyncedOn chain = \case
-  ResponseSync _ _ notSynced _ _ -> return (lookup (networkOf chain) [(net.name, failure) | (net, failure) <- notSynced])
+  ResponseSync _ _ notSynced _ _ -> return (lookup (networkOf chain) [(net.name, Text.pack (failureText failure)) | (net, failure) <- notSynced])
   other -> fail ("Not the answer of a sync: " <> show other)
 
 -- | The message of a command that failed

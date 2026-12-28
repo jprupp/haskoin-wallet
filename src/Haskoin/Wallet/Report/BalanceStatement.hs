@@ -210,6 +210,7 @@ import Haskoin.Wallet.Amounts (showCoins)
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), WalletNaming (..), portfolioRefName)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Export.AddressSelection (AddressSelection (..), keepsAddress)
+import Haskoin.Wallet.Failure (Failure, orFail)
 import Haskoin.Wallet.Keys (PoolPath (..), poolPathText)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), sameNetwork)
 import Haskoin.Wallet.Report.Layout
@@ -315,7 +316,7 @@ assetFunded = sum . map (length . holdingsAddresses) . assetPortfolios
 -- the block that a portfolio it covers reached ('refuseAhead'). Any
 -- statement is refused when the history spends more from an address
 -- than it received, which a sound history never does.
-balanceStatement :: StatementScope -> ZoneAt -> StatementDate -> [PortfolioHistory] -> Either String Statement
+balanceStatement :: StatementScope -> ZoneAt -> StatementDate -> [PortfolioHistory] -> Either Failure Statement
 balanceStatement asked zoneAt date histories = do
   refuseBehind scope zoneAt date histories
   assets <- forM (networksOf histories) $ \(AnyNetwork net) -> do
@@ -327,7 +328,7 @@ balanceStatement asked zoneAt date histories = do
     refuseAhead scope (AnyNetwork net) lastBlock histories
     portfolios <- forM pools $ \(history, transactions) ->
       PortfolioHoldings (historyRef history) (historyDescription history)
-        <$> addressHoldings net (historyRef history) (countedSummaries lastBlock transactions)
+        <$> orFail (addressHoldings net (historyRef history) (countedSummaries lastBlock transactions))
     return
       AssetHoldings
         { assetNetwork = AnyNetwork net,

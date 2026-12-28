@@ -18,6 +18,7 @@ import Haskoin.Wallet.Cli.Parser (Label (..), Target (..))
 import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Commands (cmdLabel)
 import Haskoin.Wallet.Database
+import Haskoin.Wallet.Failure (Reason (DatabaseBusy), failureBecause)
 import Haskoin.Wallet.TestUtils (configIn, inScratchDirectory, whileHeld)
 import System.Directory (doesFileExist)
 import System.FilePath ((</>))
@@ -60,7 +61,7 @@ spec = do
       inScratchDirectory $ \dir -> do
         let database = dir </> "portfolios.sqlite"
         whileHeld database (return ()) (cmdLabel (configIn dir) (Label "portfolio" (Just "savings") (Target Nothing Nothing)))
-          `shouldReturn` ResponseError "The database is in use by another hw command; try again when it has finished"
+          `shouldReturn` ResponseError (failureBecause DatabaseBusy "The database is in use by another hw command; try again when it has finished")
 
     it "is refused at once, without a wait, to work that must not wait" $
       inScratchDirectory $ \dir -> do

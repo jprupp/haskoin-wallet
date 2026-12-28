@@ -16,7 +16,6 @@ import Control.Monad (forM, when)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Maybe (isNothing)
-import Data.String.Conversions (cs)
 import Haskoin.Wallet.Cli.Prompt
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Run (runDBResponse)
@@ -26,7 +25,7 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Contact (heldContacts)
 import Haskoin.Wallet.Database.Portfolio
-import Haskoin.Wallet.Failure (failWith, failureText)
+import Haskoin.Wallet.Failure (failWith)
 import Haskoin.Wallet.Network (AnyNetwork, onNetwork, portfolioNetworks, withAnyNetwork)
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Sync
@@ -99,7 +98,7 @@ cmdSync cfg netM mode =
         ResponseSync
           (syncedPools synced)
           (syncedNotServed synced)
-          [(net, cs (failureText failure)) | (net, failure) <- syncedDown synced]
+          (syncedDown synced)
           held
           wallets
 

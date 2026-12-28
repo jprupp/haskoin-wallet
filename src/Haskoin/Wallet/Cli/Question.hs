@@ -79,10 +79,10 @@ import Data.List (elemIndex, intercalate)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin.Wallet.Cli.Layout (proseIn, sentence)
-import Haskoin.Wallet.Cli.Prompt (ScriptAnswer (ScriptLine), Terminal, askAnswer, askChoiceFrom, cancelled, notUtf8, terminal, terminalOn)
+import Haskoin.Wallet.Cli.Prompt (ScriptAnswer (ScriptLine), Terminal, askAnswer, askChoiceFrom, isCancelled, notUtf8, terminal, terminalOn)
 import Haskoin.Wallet.Cli.Question.Menu
 import Haskoin.Wallet.Cli.Style (Style (..), outputOf, putDoc)
-import Haskoin.Wallet.Failure (Failure, failWith, reworded)
+import Haskoin.Wallet.Failure (Failure, Reason (Cancelled), failBecause, reworded)
 import Prettyprinter
 import System.Console.ANSI (hSupportsANSI)
 import System.IO (hIsTerminalDevice, stderr, stdin)
@@ -279,7 +279,7 @@ askEntry asking number entry = do
       | Text.null typed = Right entry.entryNow
       | otherwise = entry.entryRead typed
     leftOnTerminal problem
-      | problem == cancelled = reworded (const (cancelledBy asking)) problem
+      | isCancelled problem = reworded (const (cancelledBy asking)) problem
       | otherwise = problem
 
 -- | The menu of a question as it is first shown, with the cursor on the
@@ -288,9 +288,11 @@ menuStart :: Question a -> Menu a
 menuStart question = (menuOf question.questionRows) {menuCursor = question.questionCursor}
 
 -- | The answer of a menu, or the end of the questions when the user left
--- the menu ('cancelledBy')
+-- the menu ('cancelledBy'). Its reason is that of an input that ended
+-- before the answer ('Cancelled'), as for a question on lines: the user
+-- answered nothing, and nothing was written.
 answered :: Asking -> Maybe b -> ExceptT Failure IO b
-answered asking = maybe (failWith (cancelledBy asking)) return
+answered asking = maybe (failBecause Cancelled (cancelledBy asking)) return
 
 -- | The answers that pick a row of a list when typed, in capitals or in
 -- small letters: its name, and the first letter of its name when no
@@ -312,7 +314,7 @@ typedNames rows row = row.rowName : [letter | [_] <- [filter (letter `Text.isPre
 -- stays as it is.
 typedAnswer :: Asking -> ExceptT Failure IO a -> ExceptT Failure IO a
 typedAnswer asking = withExceptT $ \problem ->
-  if problem `elem` [cancelled, notUtf8]
+  if isCancelled problem || problem == notUtf8
     then problem
     else reworded (<> ". " <> asking.askingFor <> " stopped after three answers it could not read. Nothing was written.") problem
 

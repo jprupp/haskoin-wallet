@@ -33,7 +33,8 @@ import Haskoin (Net (..), bch, bchRegTest, btc, btcRegTest, btcTest4, txHash, tx
 import Haskoin.Store.Api.Client (StoreFailure)
 import Haskoin.Store.Api.Errors (ApiError (..))
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.Failure (Failure, failureSaying, failureText)
+import Haskoin.Wallet.Failure (Failure, ServerReason (..), failureBecause, failureSaying, failureText, serverFailure)
+import qualified Haskoin.Wallet.Failure as Reason (Reason (..))
 import Haskoin.Wallet.HwTestUtils (withServerAnswering, withServerClosingIdle, withServerCountingConnections, withServerNotingRequests, withServerNotingSending, withServerRedirecting, withServerRefusing)
 import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Store
@@ -98,22 +99,22 @@ checkedOnceSpec =
             failure (storeUnspents store [otherAddr 0]),
             failure (storeRawTransactions store [fakeTxHash 1])
           ]
-      failures `shouldBe` replicate 9 (Left "The store is down")
+      failures `shouldBe` replicate 9 (Left (serverFailure (AnyNetwork btc) (Just ServerNotReady) "The store is down"))
 
     it "is handed no transaction when it fails its health check" $ do
       handed <- newIORef (0 :: Int)
       answers <- newHealthAnswers
       let store = checkedOnce answers btc (unhealthy up) {storePublish = \_ -> liftIO (modifyIORef handed (+ 1))}
       runExceptT (storePublish store (spendingTx [(fakeTxHash 1, 0)] [(otherAddr 0, 1000)]))
-        `shouldReturn` Left (PublishFailed "The store is down")
+        `shouldReturn` Left (PublishFailed (serverFailure (AnyNetwork btc) (Just ServerNotReady) "The store is down"))
       readIORef handed `shouldReturn` 0
 
     it "keeps the failure of its health check for the run, and does not ask again" $ do
       asked <- newIORef (0 :: Int)
       answers <- newHealthAnswers
-      let store = checkedOnce answers btc up {storeHealth = liftIO (modifyIORef asked (+ 1)) >> throwError (Unhealthy "The store is down")}
-      runExceptT (storeHealth store) `shouldReturn` Left (Unhealthy "The store is down")
-      runExceptT (storeHealth store) `shouldReturn` Left (Unhealthy "The store is down")
+      let store = checkedOnce answers btc up {storeHealth = liftIO (modifyIORef asked (+ 1)) >> throwError (Unhealthy (Just ServerNotReady) "The store is down")}
+      runExceptT (storeHealth store) `shouldReturn` Left (Unhealthy (Just ServerNotReady) "The store is down")
+      runExceptT (storeHealth store) `shouldReturn` Left (Unhealthy (Just ServerNotReady) "The store is down")
       readIORef asked `shouldReturn` 1
 
     -- The second check of a sync that is about to mark a transaction
@@ -131,7 +132,7 @@ checkedOnceSpec =
       asked <- newIORef (0 :: Int)
       answers <- newHealthAnswers
       let store = checkedOnce answers btc (unhealthy up) {storeHealthAgain = liftIO (modifyIORef asked (+ 1))}
-      runExceptT (storeHealthAgain store) `shouldReturn` Left (Unhealthy "The store is down")
+      runExceptT (storeHealthAgain store) `shouldReturn` Left (Unhealthy (Just ServerNotReady) "The store is down")
       readIORef asked `shouldReturn` 0
 
     -- One second is 1000000 microseconds
@@ -152,7 +153,7 @@ checkedOnceSpec =
       answers <- newHealthAnswers
       let onBtc = checkedOnce answers btc (unhealthy up)
           onBch = checkedOnce answers bch up
-      (() <$) <$> runExceptT (storeBestBlock onBtc) `shouldReturn` Left "The store is down"
+      (() <$) <$> runExceptT (storeBestBlock onBtc) `shouldReturn` Left (serverFailure (AnyNetwork btc) (Just ServerNotReady) "The store is down")
       (() <$) <$> runExceptT (storeBestBlock onBch) `shouldReturn` Right ()
   where
     up = toStore emptyStore
@@ -276,32 +277,43 @@ reachedSpec =
   describe "A failure of a call to the store, for a health check" $ do
     it "tells that the host could not be reached when the connection fails" $
       callFailure "http://store.test/" (Warpy.Unreachable refusedByHost)
-        `shouldBe` HostUnreached "the connection failed"
+        `shouldBe` HostUnreached (Just ServerDown) "the connection failed"
 
     -- What hw gets from a store that speaks plain HTTP, at a host given
     -- as https://
     it "tells that the host could not be reached when the TLS handshake fails, and that an address in https:// of a server in plain HTTP fails so" $
       callFailure "https://store.test/" (Warpy.Unreachable "HandshakeFailed (Error_Protocol \"record exceeding maximum size\" RecordOverflow)")
-        `shouldBe` HostUnreached "its TLS handshake failed (record exceeding maximum size). A server that takes plain HTTP fails this way when its address starts with https://"
+        `shouldBe` HostUnreached (Just ServerDown) "its TLS handshake failed (record exceeding maximum size). A server that takes plain HTTP fails this way when its address starts with https://"
 
     -- The TLS library gave no words of its own for this failure
     it "shows the failure of a TLS handshake as the client gives it when it has no words in quotes" $
       callFailure "https://store.test/" (Warpy.Unreachable "HandshakeFailed Error_EOF")
-        `shouldBe` HostUnreached "its TLS handshake failed (HandshakeFailed Error_EOF). A server that takes plain HTTP fails this way when its address starts with https://"
+        `shouldBe` HostUnreached (Just ServerDown) "its TLS handshake failed (HandshakeFailed Error_EOF). A server that takes plain HTTP fails this way when its address starts with https://"
 
     it "names the store and its address in the message of a host it could not reach" $
-      callFailureMessage "https://store.test/" (HostUnreached "the connection failed")
+      callFailureMessage "https://store.test/" (HostUnreached (Just ServerDown) "the connection failed")
         `shouldBe` "The store at https://store.test/ could not be reached: the connection failed"
 
     -- The request was sent, and a proxy can send the path of each network
     -- to a store of its own
     it "tells that the host was reached when the store does not answer in time" $
       callFailure "http://store.test/" (Warpy.Unanswered "ResponseTimeout")
-        `shouldBe` CallFailed "The store at http://store.test/ could not be reached: it did not answer in time"
+        `shouldBe` CallFailed (Just ServerDown) "The store at http://store.test/ could not be reached: it did not answer in time"
 
     it "tells that the host was reached when the store answered an error" $
       callFailure "http://store.test/" (Warpy.Refused status500 (ApiExcept Store.ServerError))
-        `shouldBe` CallFailed "The store at http://store.test/ answered with an error: ServerError"
+        `shouldBe` CallFailed Nothing "The store at http://store.test/ answered with an error: ServerError"
+
+    -- A proxy in front of a store that is gone: waiting may clear it
+    it "tells that the server is down when a proxy answers its error page with the status 502" $
+      callFailure "http://store.test/" (Warpy.Unexpected (toEnum 502) "<html>")
+        `shouldBe` CallFailed (Just ServerDown) "The store at http://store.test/ answered with an error hw could not read: HTTP 502. The server behind this address is down or too busy: try again later."
+
+    -- A server that refuses the request is not down: waiting clears
+    -- nothing, and the address of the configuration is what to look at
+    it "gives no reason when a server that is no store refuses the request with the status 403" $
+      callFailure "http://store.test/" (Warpy.Unexpected (toEnum 403) "<html>")
+        `shouldBe` CallFailed Nothing "The store at http://store.test/ answered with an error hw could not read: HTTP 403"
 
 -- | The answers of the store, which hw reads from JSON: haskoin-store
 -- answers in JSON alone.
@@ -504,7 +516,7 @@ healthSpec = do
       healthFailure up `shouldReturn` Nothing
 
     it "tells a store that is down, with its failure" $
-      healthFailure (unhealthy up) `shouldReturn` Just (Unhealthy "The store is down")
+      healthFailure (unhealthy up) `shouldReturn` Just (Unhealthy (Just ServerNotReady) "The store is down")
 
     it "tells a network without a server apart from a store that is down" $
       healthFailure (withoutServer up) `shouldReturn` Just (NoServer "The network has no server")
@@ -520,10 +532,10 @@ healthSpec = do
     it "of the web store tells a host hw could not reach apart from a store that is down" $ do
       stores <- uncheckedWebStores (storesAt "http://127.0.0.1:1/")
       runExceptT (storeHealth (storeOn stores btc))
-        `shouldReturn` Left (Unreachable "http://127.0.0.1:1/" "the connection failed")
+        `shouldReturn` Left (Unreachable (Just ServerDown) "http://127.0.0.1:1/" "the connection failed")
 
     it "of a server hw could not reach reads as the store at its address, and why" $
-      healthMessage (Unreachable "http://127.0.0.1:1/" "the connection failed")
+      healthMessage (Unreachable (Just ServerDown) "http://127.0.0.1:1/" "the connection failed")
         `shouldBe` "The store at http://127.0.0.1:1/ could not be reached: the connection failed"
 
     -- The answer of a haskoin-store of version 4, with the figures of a
@@ -548,7 +560,7 @@ healthSpec = do
       withServerAnswering (healthAnswer (storeReport "btctest4" nodeWell blocksWell (mempoolWith False False False False 0 0 0 60) fleetWell)) $ \_ url -> do
         stores <- uncheckedWebStores (storesAt (cs url))
         runExceptT (storeHealth (storeOn stores btcTest4))
-          `shouldReturn` Left (Unhealthy ("The store at " <> url <> " is still loading its unconfirmed transactions. Try again in a few minutes"))
+          `shouldReturn` Left (Unhealthy (Just ServerNotReady) ("The store at " <> url <> " is still loading its unconfirmed transactions. Try again in a few minutes"))
 
     -- The addresses of btctest and of btctest4 are the same, so this
     -- store would answer about the addresses of a wallet on btctest
@@ -556,7 +568,7 @@ healthSpec = do
       withServerAnswering (healthAnswer (wellReport "btctest4")) $ \_ url -> do
         stores <- uncheckedWebStores (storesAt (cs url))
         runExceptT (storeHealth (storeOn stores btcTestnet3))
-          `shouldReturn` Left (Unhealthy ("The store at " <> url <> " serves \"btctest4\", not btctest. Check the key host-btctest of the configuration file"))
+          `shouldReturn` Left (Unhealthy (Just WrongNetwork) ("The store at " <> url <> " serves \"btctest4\", not btctest. Check the key host-btctest of the configuration file"))
 
     it "writes out a line break in the network that a store names, between quotes" $
       otherNetworkStore "http://store.test/" btc "bch\nSynced portfolio0 on btc"
@@ -575,7 +587,7 @@ healthSpec = do
       withServerRefusing 404 [r|{"error":"Not Found"}|] $ \url -> do
         stores <- uncheckedWebStores (storesAt (cs url))
         runExceptT (storeHealth (storeOn stores btc))
-          `shouldReturn` Left (Unhealthy ("There is no haskoin-store at " <> url <> ": the server answered its health check with 404 Not Found. Check the key host-btc of the configuration file. To leave btc without a server:\n  hw setconfig --host btc=offline"))
+          `shouldReturn` Left (Unhealthy Nothing ("There is no haskoin-store at " <> url <> ": the server answered its health check with 404 Not Found. Check the key host-btc of the configuration file. To leave btc without a server:\n  hw setconfig --host btc=offline"))
 
     -- A store can send the computer of the user to a server it cannot
     -- reach itself, as a device of the local network, which then acts on
@@ -585,7 +597,7 @@ healthSpec = do
         withServerRedirecting 307 (device <> "admin/reboot?confirm=yes") $ \url -> do
           stores <- uncheckedWebStores (storesAt (cs url))
           runExceptT (storeHealth (storeOn stores btc))
-            `shouldReturn` Left (Unhealthy ("The store at " <> url <> " sent hw to \"" <> device <> "admin/reboot?confirm=yes\" (HTTP 307). hw follows no redirect: if the store is there, give that address in the configuration"))
+            `shouldReturn` Left (Unhealthy Nothing ("The store at " <> url <> " sent hw to \"" <> device <> "admin/reboot?confirm=yes\" (HTTP 307). hw follows no redirect: if the store is there, give that address in the configuration"))
           asked `shouldReturn` []
 
     -- The same store, whose node does not answer its RPC
@@ -593,7 +605,7 @@ healthSpec = do
       withServerAnswering (healthAnswer (storeReport "btctest4" (nodeWith False True) blocksWell mempoolWell fleetWell)) $ \_ url -> do
         stores <- uncheckedWebStores (storesAt (cs url))
         runExceptT (storeHealth (storeOn stores btcTest4))
-          `shouldReturn` Left (Unhealthy ("The store at " <> url <> " says it is not healthy: its node does not answer"))
+          `shouldReturn` Left (Unhealthy (Just ServerNotReady) ("The store at " <> url <> " says it is not healthy: its node does not answer"))
 
     -- A store of another version, whose check of the mempool has no field
     -- primed: haskoin-client cannot read it
@@ -601,7 +613,7 @@ healthSpec = do
       withServerAnswering (Text.replace "4.0.0" "3.0.0" (Text.replace "\"primed\":true," "" (healthAnswer (wellReport "btctest4")))) $ \_ url -> do
         stores <- uncheckedWebStores (storesAt (cs url))
         runExceptT (storeHealth (storeOn stores btcTest4))
-          `shouldReturn` Left (Unhealthy ("hw cannot read what the store at " <> url <> " (Haskoin Store \"3.0.0\") says of its unconfirmed transactions. This hw and that store do not go together: one of them needs an upgrade"))
+          `shouldReturn` Left (Unhealthy Nothing ("hw cannot read what the store at " <> url <> " (Haskoin Store \"3.0.0\") says of its unconfirmed transactions. This hw and that store do not go together: one of them needs an upgrade"))
 
     -- The same store, with a time that is none. haskoin-client reads the
     -- check of its service as one of a kind it does not know, so the store
@@ -610,18 +622,18 @@ healthSpec = do
       withServerAnswering (Text.replace "2023-11-14T22:13:20Z" "none" (healthAnswer (wellReport "btctest4"))) $ \_ url -> do
         stores <- uncheckedWebStores (storesAt (cs url))
         runExceptT (storeHealth (storeOn stores btcTest4))
-          `shouldReturn` Left (Unhealthy (noNetworkStore (cs url)))
+          `shouldReturn` Left (Unhealthy Nothing (noNetworkStore (cs url)))
 
     -- A command on one network stops there, whichever way its store fails
     it "fails a command on one network with the message of either failure" $ do
       runExceptT (checkHealth up) `shouldReturn` Right ()
-      runExceptT (checkHealth (unhealthy up)) `shouldReturn` Left "The store is down"
-      runExceptT (checkHealth (withoutServer up)) `shouldReturn` Left "The network has no server"
+      runExceptT (checkHealth (unhealthy up)) `shouldReturn` Left (serverFailure (AnyNetwork btc) (Just ServerNotReady) "The store is down")
+      runExceptT (checkHealth (withoutServer up)) `shouldReturn` Left (failureBecause Reason.NoServer "The network has no server")
 
     it "fails every question about a network the configuration names no server for, with the command that sets one" $ do
       stores <- uncheckedWebStores def
       runExceptT (storeBestBlock (storeOn stores btcRegTest))
-        `shouldReturn` Left "The network btcreg has no server to ask about its chain. To set one, give the address of a haskoin-store of btcreg:\n  hw setconfig --host btcreg=URL"
+        `shouldReturn` Left (failureBecause Reason.NoServer "The network btcreg has no server to ask about its chain. To set one, give the address of a haskoin-store of btcreg:\n  hw setconfig --host btcreg=URL")
 
   describe "The message of a store that says it is not well" $ do
     -- What a store of Haskoin Store 4 reports of its checks: its node, its
@@ -736,7 +748,7 @@ healthSpec = do
     -- until it has read the mempool of each of them. hw waits for it.
     describe "and a store that is still loading the mempool of its nodes" $ do
       let refusal = storeRefusal "https://api.haskoin.com/"
-          loading = "The store at https://api.haskoin.com/ is still loading its unconfirmed transactions. Try again in a few minutes"
+          loading = Unhealthy (Just ServerNotReady) "The store at https://api.haskoin.com/ is still loading its unconfirmed transactions. Try again in a few minutes"
           notRead = (mempoolWith False False False False 0 0 0 60)
 
       it "refuses a healthy store whose mempool is still loading, and says to try again in a few minutes" $
@@ -769,11 +781,11 @@ healthSpec = do
       -- hw cannot read
       it "refuses a healthy store whose check of the mempool it cannot read, and says that hw and the store do not go together" $
         refusal (Store.healthOf [Store.serviceCheck (Store.ServiceHealth "3.0.0" "btc" 1700000000), Store.nodeCheck nodeWell, Store.Check Store.Passing "The shared mempool holds what the node's holds." (Store.OtherDetail "mempool" (object []))])
-          `shouldBe` Just "hw cannot read what the store at https://api.haskoin.com/ (Haskoin Store \"3.0.0\") says of its unconfirmed transactions. This hw and that store do not go together: one of them needs an upgrade"
+          `shouldBe` Just (Unhealthy Nothing "hw cannot read what the store at https://api.haskoin.com/ (Haskoin Store \"3.0.0\") says of its unconfirmed transactions. This hw and that store do not go together: one of them needs an upgrade")
 
       it "refuses a healthy store whose check of the fleet it cannot read" $
         refusal (Store.healthOf [Store.serviceCheck (Store.ServiceHealth "3.0.0" "btc" 1700000000), Store.nodeCheck nodeWell, Store.mempoolCheck mempoolWell, Store.Check Store.Passing "The store is the keeper of its fleet." (Store.OtherDetail "fleet" (object []))])
-          `shouldBe` Just "hw cannot read what the store at https://api.haskoin.com/ (Haskoin Store \"3.0.0\") says of its unconfirmed transactions. This hw and that store do not go together: one of them needs an upgrade"
+          `shouldBe` Just (Unhealthy Nothing "hw cannot read what the store at https://api.haskoin.com/ (Haskoin Store \"3.0.0\") says of its unconfirmed transactions. This hw and that store do not go together: one of them needs an upgrade")
 
       -- The pool of its fleet lost what it had, and fills again from the node
       it "refuses a healthy store whose fleet is filling its shared mempool again" $
@@ -787,13 +799,13 @@ healthSpec = do
       -- What to wait for is the node: the mempool comes after it
       it "gives only the reasons of a store that is not well and is still loading its mempool" $
         refusal (report (nodeWith False True) blocksWell notRead fleetWell)
-          `shouldBe` Just "The store at https://api.haskoin.com/ says it is not healthy: its node does not answer"
+          `shouldBe` Just (Unhealthy (Just ServerNotReady) "The store at https://api.haskoin.com/ says it is not healthy: its node does not answer")
 
   describe "The health checks of the stores of several networks" $ do
     -- btc is up, btctest has no server, and the store of bch is down
     it "sort each network: those to work on, those without a server, and those whose store is down with its failure" $
       servedNetworks oneServer mixed [AnyNetwork btc, AnyNetwork btcTestnet3, AnyNetwork bch]
-        `shouldReturn` Served {servedUp = [AnyNetwork btc], servedNot = [AnyNetwork btcTestnet3], servedDown = [(AnyNetwork bch, "The store is down")]}
+        `shouldReturn` Served {servedUp = [AnyNetwork btc], servedNot = [AnyNetwork btcTestnet3], servedDown = [(AnyNetwork bch, serverFailure (AnyNetwork bch) (Just ServerNotReady) "The store is down")]}
 
     -- The store of btctest would have answered that it is up
     it "name every network at a server hw could not reach as down for the same reason, each at its own address, the ones after it too" $
@@ -802,8 +814,8 @@ healthSpec = do
           { servedUp = [AnyNetwork btc],
             servedNot = [],
             servedDown =
-              [ (AnyNetwork bch, "The store at https://api.haskoin.com/bch/ could not be reached: the connection timed out"),
-                (AnyNetwork btcTestnet3, "The store at https://api.haskoin.com/btctest/ could not be reached: the connection timed out")
+              [ (AnyNetwork bch, serverFailure (AnyNetwork bch) (Just ServerDown) "The store at https://api.haskoin.com/bch/ could not be reached: the connection timed out"),
+                (AnyNetwork btcTestnet3, serverFailure (AnyNetwork btcTestnet3) (Just ServerDown) "The store at https://api.haskoin.com/btctest/ could not be reached: the connection timed out")
               ]
           }
 
@@ -820,8 +832,8 @@ healthSpec = do
           { servedUp = [AnyNetwork btc, AnyNetwork btcRegTest],
             servedNot = [],
             servedDown =
-              [ (AnyNetwork bch, "The store at https://api.haskoin.com/bch/ could not be reached: the connection timed out"),
-                (AnyNetwork btcTestnet3, "The store at https://api.haskoin.com/btctest/ could not be reached: the connection timed out")
+              [ (AnyNetwork bch, serverFailure (AnyNetwork bch) (Just ServerDown) "The store at https://api.haskoin.com/bch/ could not be reached: the connection timed out"),
+                (AnyNetwork btcTestnet3, serverFailure (AnyNetwork btcTestnet3) (Just ServerDown) "The store at https://api.haskoin.com/btctest/ could not be reached: the connection timed out")
               ]
           }
 
@@ -829,7 +841,7 @@ healthSpec = do
     -- store of its own
     it "go on after a store that answers that it is down" $
       servedNetworks oneServer mixed [AnyNetwork bch, AnyNetwork btc]
-        `shouldReturn` Served {servedUp = [AnyNetwork btc], servedNot = [], servedDown = [(AnyNetwork bch, "The store is down")]}
+        `shouldReturn` Served {servedUp = [AnyNetwork btc], servedNot = [], servedDown = [(AnyNetwork bch, serverFailure (AnyNetwork bch) (Just ServerNotReady) "The store is down")]}
 
     it "keep the networks of each group in the order asked" $
       servedNetworks oneServer (sameStores (toStore emptyStore)) [AnyNetwork bch, AnyNetwork btcTestnet3, AnyNetwork btc]
@@ -843,17 +855,17 @@ healthSpec = do
     -- is what the user must see
     it "stop a command with the failure of the first store that is down, when no network can be worked on" $ do
       served <- servedNetworks oneServer mixed [AnyNetwork btcTestnet3, AnyNetwork bch]
-      requireSomeNetwork served `shouldBe` Left "The store is down"
+      requireSomeNetwork served `shouldBe` Left (serverFailure (AnyNetwork bch) (Just ServerNotReady) "The store is down")
 
     it "stop a command when none of the networks asked for has a server, naming them and the command that sets one" $ do
       served <- servedNetworks (const Nothing) (sameStores (withoutServer (toStore emptyStore))) [AnyNetwork btcRegTest, AnyNetwork bchRegTest]
       requireSomeNetwork served
-        `shouldBe` Left "None of the networks btcreg and bchreg has a server to ask about its chain. To set one, give the address of a haskoin-store of the network:\n  hw setconfig --host NETWORK=URL"
+        `shouldBe` Left (failureBecause Reason.NoServer "None of the networks btcreg and bchreg has a server to ask about its chain. To set one, give the address of a haskoin-store of the network:\n  hw setconfig --host NETWORK=URL")
 
     it "stop a command on one network without a server with the command that sets the server of that network" $ do
       served <- servedNetworks (const Nothing) (sameStores (withoutServer (toStore emptyStore))) [AnyNetwork btcRegTest]
       requireSomeNetwork served
-        `shouldBe` Left "The network btcreg has no server to ask about its chain. To set one, give the address of a haskoin-store of btcreg:\n  hw setconfig --host btcreg=URL"
+        `shouldBe` Left (failureBecause Reason.NoServer "The network btcreg has no server to ask about its chain. To set one, give the address of a haskoin-store of btcreg:\n  hw setconfig --host btcreg=URL")
   where
     -- Every network is at the one server, under its name, as at the
     -- public server
@@ -883,7 +895,8 @@ healthSpec = do
 failureSpec :: Spec
 failureSpec =
   describe "A failure during the work on a store" $ do
-    let down = (toStore emptyStore) {storeBestBlock = throwError "The store at http://store.test/ could not be reached: the connection failed"}
+    let up = storeOn (sameStores (toStore emptyStore)) btc
+        down = up {storeBestBlock = throwError "The store at http://store.test/ could not be reached: the connection failed"}
         bestBlock store = fromStore (storeBestBlock store)
 
     it "is given apart when it is a question the store did not answer" $
@@ -891,12 +904,12 @@ failureSpec =
         `shouldReturn` Right (Left "The store at http://store.test/ could not be reached: the connection failed")
 
     it "is given apart when it is an answer hw refused" $
-      runExceptT (storeFailureApart (toStore emptyStore) (\store -> refusedAnswer store (Left "The store counts 2 coins for the addresses to update but listed 1" :: Either String ())))
+      runExceptT (storeFailureApart up (\store -> refusedAnswer store (Left "The store counts 2 coins for the addresses to update but listed 1" :: Either String ())))
         `shouldReturn` Right (Left "The store counts 2 coins for the addresses to update but listed 1")
 
     -- The user answered no to the question of a scan
     it "fails the work when it is not the store's" $
-      runExceptT (storeFailureApart (toStore emptyStore) (\_ -> throwError "The scan stopped there." :: ExceptT Failure IO ()))
+      runExceptT (storeFailureApart up (\_ -> throwError "The scan stopped there." :: ExceptT Failure IO ()))
         `shouldReturn` Left "The scan stopped there."
 
     -- The store failed first, and the work went on to fail otherwise
@@ -905,7 +918,7 @@ failureSpec =
         `shouldReturn` Left "The scan stopped there."
 
     it "gives the answer of the work when nothing failed" $
-      runExceptT (storeFailureApart (toStore emptyStore) (\_ -> return (2 :: Int)))
+      runExceptT (storeFailureApart up (\_ -> return (2 :: Int)))
         `shouldReturn` (Right (Right 2) :: Either Failure (Either Failure Int))
 
 -- | Sending a transaction: only the store listing it afterwards tells that
@@ -942,14 +955,14 @@ broadcastSpec = do
     -- and the node may have taken the transaction by then
     it "may have been taken when the store answers a server error: its node may have the transaction" $
       withServerRefusing 500 [r|{"error":"server-error","message":"Server error"}|] $ \url ->
-        published url `shouldReturn` Left (MaybePublished ("The store at " <> url <> " failed while it handed the transaction to its node"))
+        published url `shouldReturn` Left (MaybePublished (failureSaying ("The store at " <> url <> " failed while it handed the transaction to its node")))
 
     -- The error page of a proxy in front of a store that was too slow:
     -- the proxy passed the request on. The message has no advice to try
     -- again, which would pay a second time.
     it "may have been taken when a proxy answers that the store behind it did not answer" $
       withServerRefusing 502 "<html><body><h1>502 Bad Gateway</h1></body></html>" $ \url ->
-        published url `shouldReturn` Left (MaybePublished ("The store at " <> url <> " answered with an error hw could not read: HTTP 502"))
+        published url `shouldReturn` Left (MaybePublished (serverFailure (AnyNetwork btc) (Just ServerDown) ("The store at " <> url <> " answered with an error hw could not read: HTTP 502")))
 
     -- The answer of a store names the transaction it took. Another id
     -- says that the store took a transaction, and not which.
@@ -959,14 +972,14 @@ broadcastSpec = do
           `shouldReturn` Left (MaybePublished "The store returned the wrong transaction id: 0000000000000000000000000000000000000000000000000000000000000009")
 
   describe "A request that hands a transaction to the store, when it fails" $ do
-    let failed = publishFailure "http://store.test/" . Right
+    let failed = publishFailure (AnyNetwork btc) "http://store.test/" . Right
 
     it "sent nothing when hw could not reach the store" $
       failed (Warpy.Unreachable refusedByHost)
-        `shouldBe` PublishFailed "The store at http://store.test/ could not be reached: the connection failed"
+        `shouldBe` PublishFailed (serverFailure (AnyNetwork btc) (Just ServerDown) "The store at http://store.test/ could not be reached: the connection failed")
 
     it "sent nothing when the address of the store is not valid" $
-      publishFailure "store.test" (Left "no scheme")
+      publishFailure (AnyNetwork btc) "store.test" (Left "no scheme")
         `shouldBe` PublishFailed "The store at store.test could not be reached: the address store.test is not valid: no scheme"
 
     it "sent nothing when hw could not write the request" $
@@ -987,30 +1000,30 @@ broadcastSpec = do
     -- A proxy that limits the requests did not pass this one on
     it "left no transaction with a proxy that answers a status 4xx" $
       failed (Warpy.Unexpected (toEnum 429) "")
-        `shouldBe` PublishFailed "The store at http://store.test/ answered with an error hw could not read: HTTP 429. The server limits the number of requests: wait, then try again."
+        `shouldBe` PublishFailed (serverFailure (AnyNetwork btc) (Just ServerDown) "The store at http://store.test/ answered with an error hw could not read: HTTP 429. The server limits the number of requests: wait, then try again.")
 
     -- A haskoin-store refuses a request when it is too busy, before it
     -- reads the transaction
     it "left no transaction with a store that answers that it is too busy" $
       failed (Warpy.Refused (toEnum 429) (ServerBusy Nothing))
-        `shouldBe` PublishFailed "The store at http://store.test/ is busy: wait, then try again"
+        `shouldBe` PublishFailed (serverFailure (AnyNetwork btc) (Just ServerNotReady) "The store at http://store.test/ is busy: wait, then try again")
 
     it "may have left the transaction with a store that did not answer in time" $
       failed (Warpy.Unanswered "ResponseTimeout")
-        `shouldBe` MaybePublished "The store at http://store.test/ could not be reached: it did not answer in time"
+        `shouldBe` MaybePublished (serverFailure (AnyNetwork btc) (Just ServerDown) "The store at http://store.test/ could not be reached: it did not answer in time")
 
     it "may have left the transaction with a store that closed the connection without an answer" $
       failed (Warpy.Unanswered "NoResponseDataReceived")
-        `shouldBe` MaybePublished "The store at http://store.test/ could not be reached: it closed the connection without an answer"
+        `shouldBe` MaybePublished (serverFailure (AnyNetwork btc) (Just ServerDown) "The store at http://store.test/ could not be reached: it closed the connection without an answer")
 
     it "may have left the transaction when the connection was lost after the request" $
       failed (Warpy.Unanswered resetByPeer)
-        `shouldBe` MaybePublished "The store at http://store.test/ could not be reached: the connection was lost (Connection reset by peer)"
+        `shouldBe` MaybePublished (serverFailure (AnyNetwork btc) (Just ServerDown) "The store at http://store.test/ could not be reached: the connection was lost (Connection reset by peer)")
 
     -- A success that does not decode is still a success of the store
     it "may have left the transaction with a store whose answer hw cannot read" $
       failed (Warpy.Undecodable status200 "expected an object")
-        `shouldBe` MaybePublished "The store at http://store.test/ gave an answer hw could not read: \"expected an object\""
+        `shouldBe` MaybePublished (serverFailure (AnyNetwork btc) (Just ServerDown) "The store at http://store.test/ gave an answer hw could not read: \"expected an object\"")
 
     -- 67108864 bytes are 64 MiB
     it "may have left the transaction with a store whose answer is too large" $
@@ -1019,7 +1032,7 @@ broadcastSpec = do
 
     it "may have left the transaction with a store behind a proxy that answers a status 5xx" $
       failed (Warpy.Unexpected (toEnum 504) "<html>")
-        `shouldBe` MaybePublished "The store at http://store.test/ answered with an error hw could not read: HTTP 504"
+        `shouldBe` MaybePublished (serverFailure (AnyNetwork btc) (Just ServerDown) "The store at http://store.test/ answered with an error hw could not read: HTTP 504")
 
     -- A haskoin-store answers so when the block it answers from moved
     -- while it answered, which can be after its node took the transaction
@@ -1044,7 +1057,7 @@ broadcastSpec = do
     it "fails, and hands nothing over, when the store fails its health check" $ do
       handed <- newIORef (0 :: Int)
       runExceptT (handOver (unhealthy (toStore emptyStore)) {storePublish = \_ -> liftIO (modifyIORef handed (+ 1))} tx)
-        `shouldReturn` Left "The store is down"
+        `shouldReturn` Left (serverFailure (AnyNetwork btc) (Just ServerNotReady) "The store is down")
       readIORef handed `shouldReturn` 0
 
   describe "A transaction handed to the network" $ do

@@ -345,7 +345,7 @@ cmdRecover cfg opts =
           elsewhere
           bitcoinLeftOut
           (servedNot served)
-          [(net, cs (failureText failure)) | (net, failure) <- servedDown served <> failed]
+          (servedDown served <> failed)
           active
           (if isNothing (recoveredWallet recovered) && null elsewhere then passphraseHint secret else Nothing)
 

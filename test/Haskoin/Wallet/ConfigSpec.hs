@@ -22,7 +22,7 @@ import Haskoin (bch, bchRegTest, bchTest3, bchTest4, btc, btcRegTest, btcTest4)
 import Haskoin.Wallet.Amounts (AmountUnit (..))
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Config.View (View (..))
-import Haskoin.Wallet.Failure (failureSaying)
+import Haskoin.Wallet.Failure (Reason (InvalidConfig, NotSetUp), failureBecause, failureSaying)
 import Haskoin.Wallet.FileIO (checkDirectoryLink)
 import Haskoin.Wallet.Keys (AccountKind (..))
 import Haskoin.Wallet.Network (AnyNetwork (..))
@@ -612,7 +612,7 @@ directorySpec = do
     it "is refused without a configuration file, with the way to set hw up, and gets no file" $
       inScratchDirectory $ \dir -> do
         cfg <- runExceptT $ readConfig dir
-        cfg `shouldBe` Left (failureSaying ("hw is not set up yet: there is no configuration file at " <> (dir </> "config.toml") <> ". Run hw without a command to set it up."))
+        cfg `shouldBe` Left (failureBecause NotSetUp ("hw is not set up yet: there is no configuration file at " <> (dir </> "config.toml") <> ". Run hw without a command to set it up."))
         doesFileExist (dir </> "config.toml") `shouldReturn` False
 
     it "is not created by a command that finds it missing" $
@@ -645,7 +645,7 @@ directorySpec = do
       inScratchDirectory $ \dir -> do
         Text.IO.writeFile (configFile dir) "gap = 0\n"
         cfg <- runExceptT $ readConfig dir
-        cfg `shouldBe` Left (failureSaying ("The configuration file " <> configFile dir <> " could not be read, at line 1: the key \"gap\" must be a whole number from 1 to 1000"))
+        cfg `shouldBe` Left (failureBecause InvalidConfig ("The configuration file " <> configFile dir <> " could not be read, at line 1: the key \"gap\" must be a whole number from 1 to 1000"))
 
     -- The configuration read works on the directory it was read from
     it "reads the defaults from a configuration file that only shows networks, without a warning" $
@@ -659,7 +659,7 @@ directorySpec = do
       inScratchDirectory $ \dir -> do
         Text.IO.writeFile (configFile dir) ""
         cfg <- runExceptT $ readConfig dir
-        cfg `shouldBe` Left (failureSaying ("The configuration file " <> configFile dir <> " could not be read, since it shows no network: no key such as \"host-btc\" names a server, \"local\" or \"offline\". Add a line for each network you work with, as in:\n  host-btc = \"offline\""))
+        cfg `shouldBe` Left (failureBecause InvalidConfig ("The configuration file " <> configFile dir <> " could not be read, since it shows no network: no key such as \"host-btc\" names a server, \"local\" or \"offline\". Add a line for each network you work with, as in:\n  host-btc = \"offline\""))
 
     it "warns about a mistyped key, whose setting would otherwise keep its default without a word" $
       inScratchDirectory $ \dir -> do

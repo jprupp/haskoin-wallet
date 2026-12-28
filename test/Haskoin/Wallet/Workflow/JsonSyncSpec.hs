@@ -35,13 +35,32 @@ answerAfterSync chain args =
     jsonText home args
 
 partialSpec :: Spec
-partialSpec =
+partialSpec = do
   describe "The whole answer of sync when the server of bch is down, with --json" $ do
     it "gives the sync of btc, and names bch with the failure of its server, and hw exits with 1" $
       withBchDown paidChain (`jsonText` ["sync"]) `shouldReturn` (ExitFailure 1, partialSyncText)
 
     it "is an error when bch is the one network asked for, and hw exits with 1" $
       withBchDown paidChain (`jsonText` ["sync", "--network", "bch"]) `shouldReturn` (ExitFailure 1, nothingSyncedText)
+
+    -- fees asks the server of one network, and fails as that sync does
+    it "is the same error, with the reason and the network, for another command on bch alone" $
+      withBchDown paidChain (`jsonText` ["fees", "--network", "bch"]) `shouldReturn` (ExitFailure 1, nothingSyncedText)
+
+  describe "The whole answer of sync when the address of bch is that of the store of btc, with --json" $ do
+    it "gives the sync of btc, and names bch with the reason wrongnetwork, and hw exits with 1" $
+      withBchDown paidChain (\home -> misnameStore home "bch" "btc" >> jsonText home ["sync"])
+        `shouldReturn` (ExitFailure 1, partialSyncAnswer wrongNetworkRow)
+
+    it "is an error with the reason wrongnetwork and the network when bch is the one network asked for" $
+      withBchDown paidChain (\home -> misnameStore home "bch" "btc" >> jsonText home ["sync", "--network", "bch"])
+        `shouldReturn` (ExitFailure 1, wrongNetworkText)
+
+  -- The server answers 404 for bch. hw cannot tell a server that dropped
+  -- the network from an address with a wrong path, so it gives no reason.
+  describe "The whole answer of sync when the server has no store of bch, with --json" $
+    it "gives the sync of btc, and names bch with the failure alone, without a reason, and hw exits with 1" $
+      withBchMissing paidChain (`jsonText` ["sync"]) `shouldReturn` (ExitFailure 1, partialSyncAnswer noStoreRow)
 
 -- 50000 on btc, and nothing known of bch
 unavailableSpec :: Spec
@@ -80,17 +99,46 @@ zeroSpec =
     emptyChain = Chain 800002 []
 
 -- | btc synced with the payment of 50000, one new transaction and one new
--- coin, and bch not synced
+-- coin, and bch not synced, since its server is down
 partialSyncText :: Text
-partialSyncText =
+partialSyncText = partialSyncAnswer downRow
+
+-- | The row of bch when its server is down
+downRow :: Text
+downRow =
+  [r|      "error": "The store at http://127.0.0.1:1/bch/ answered with an error hw could not read: HTTP 502. The server behind this address is down or too busy: try again later.",
+      "network": "bch",
+      "reason": "serverdown"
+|]
+
+-- | The row of bch when its address is that of the store of btc
+wrongNetworkRow :: Text
+wrongNetworkRow =
+  [r|      "error": "The store at http://127.0.0.1:1/btc/ serves \"btc\", not bch. Check the key host-bch of the configuration file",
+      "network": "bch",
+      "reason": "wrongnetwork"
+|]
+
+-- | The row of bch when the server has no store of bch
+noStoreRow :: Text
+noStoreRow =
+  [r|      "error": "There is no haskoin-store at http://127.0.0.1:1/bch/: the server answered its health check with 404 Not Found. Check the key host-bch of the configuration file. To leave bch without a server:\n  hw setconfig --host bch=offline",
+      "network": "bch"
+|]
+
+-- | The answer of a sync that read btc, with the payment of 50000, one
+-- new transaction and one new coin, and left out bch, with the row of
+-- bch given
+partialSyncAnswer :: Text -> Text
+partialSyncAnswer bchRow =
   [r|{
   "contactsheld": [],
   "notserved": [],
   "notsynced": [
     {
-      "error": "The store at http://127.0.0.1:1/bch/ answered with an error hw could not read: HTTP 502. The server behind this address is down or too busy: try again later.",
-      "network": "bch"
-    }
+|]
+    <> bchRow
+    <> [r|    }
   ],
   "syncres": [
     {
@@ -141,6 +189,20 @@ nothingSyncedText :: Text
 nothingSyncedText =
   [r|{
   "error": "The store at http://127.0.0.1:1/bch/ answered with an error hw could not read: HTTP 502. The server behind this address is down or too busy: try again later.",
+  "network": "bch",
+  "reason": "serverdown",
+  "type": "error"
+}
+|]
+
+-- | No network could be synced: the one asked for has the store of btc
+-- at its address
+wrongNetworkText :: Text
+wrongNetworkText =
+  [r|{
+  "error": "The store at http://127.0.0.1:1/btc/ serves \"btc\", not bch. Check the key host-bch of the configuration file",
+  "network": "bch",
+  "reason": "wrongnetwork",
   "type": "error"
 }
 |]

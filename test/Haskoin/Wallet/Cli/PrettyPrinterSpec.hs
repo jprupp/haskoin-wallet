@@ -45,6 +45,7 @@ import Haskoin.Wallet.Database.PendingTx (Retag (..))
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), ActiveAfter (..), Place (..), Placed (..), PortfolioRef (..), PortfolioShown (..), WalletNaming (..), WalletShown (..))
 import Haskoin.Wallet.Database.Tag (TagUse (..), TagWidths (..))
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Failure (failureSaying)
 import Haskoin.Wallet.Indexer.Answer (IndexShown (..), IndexerAnswer (..), IndexerStatus (..), Runner (..), ServiceShown (..), SyncShown (..))
 import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), MnemonicPass (..), PoolPath (..), legacyPath)
 import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
@@ -2036,7 +2037,7 @@ syncSpec =
       renderedLines (noServerDoc [AnyNetwork btcTestnet3, AnyNetwork btcRegTest]) `shouldBe` ["No server set for: btctest, btcreg. To set one:", "  hw setconfig --host NETWORK=URL"]
 
     it "gives each network left out with why its store failed" $
-      renderedLines (failedNetworksDoc "not synced" [(AnyNetwork bch, downStore), (AnyNetwork btcTest4, downStore)])
+      renderedLines (failedNetworksDoc "not synced" [(AnyNetwork bch, failureSaying (Text.unpack downStore)), (AnyNetwork btcTest4, failureSaying (Text.unpack downStore))])
         `shouldBe` [ "bch  not synced: The store at http://127.0.0.1:1/ did not answer",
                      "btctest4  not synced: The store at http://127.0.0.1:1/ did not answer"
                    ]
@@ -2048,10 +2049,11 @@ syncSpec =
         ( failedNetworksDoc
             "not synced"
             [ ( (AnyNetwork btc),
-                "The store at http://localhost:3000/ has reached block 412230 of btc only, and the wallet synced as far as block 975304. "
-                  <> "A store that is new or still reads the chain is that far behind, and so is another server than the one of the last sync. "
-                  <> "hw did not sync btc with it. If the chain of this store is the right one, as after a test network was reset or when the server of the last sync was wrong, follow it with:\n"
-                  <> "  hw sync --network btc --new-chain"
+                failureSaying $
+                  "The store at http://localhost:3000/ has reached block 412230 of btc only, and the wallet synced as far as block 975304. "
+                    <> "A store that is new or still reads the chain is that far behind, and so is another server than the one of the last sync. "
+                    <> "hw did not sync btc with it. If the chain of this store is the right one, as after a test network was reset or when the server of the last sync was wrong, follow it with:\n"
+                    <> "  hw sync --network btc --new-chain"
               )
             ]
         )
@@ -2065,7 +2067,7 @@ syncSpec =
                    ]
 
     it "answers with the syncs, then the networks not served, then those down, a blank line between them" $
-      printedLines (ResponseSync [quietSync, quietOn mainPortfolioRef (AnyNetwork bch)] [AnyNetwork btcTest4] [(AnyNetwork bchTest4, downStore)] [] [shownWallet [shownPortfolio]])
+      printedLines (ResponseSync [quietSync, quietOn mainPortfolioRef (AnyNetwork bch)] [AnyNetwork btcTest4] [(AnyNetwork bchTest4, failureSaying (Text.unpack downStore))] [] [shownWallet [shownPortfolio]])
         `shouldReturn` [ "wallet0  fingerprint bc560f95",
                          "  * portfolio0",
                          "      btc  total 0.05100000 btc, spendable 0.04900000 btc, unspendable 0.00200000 btc, 3 coins",
@@ -2167,7 +2169,7 @@ recoverSpec =
     -- the syncs after it. The database had no portfolio, and portfolio0
     -- became active.
     it "answers with what it found and the active portfolio, then the syncs, the networks not served, and those left out with why" $
-      printedLines (ResponseRecover [AnyNetwork btc] 10 (Just (shownWallet [shownPortfolio])) [0] [quietSync] [] False [AnyNetwork btcTest4] [(AnyNetwork bch, downStore)] (Just (ActiveAfter (PortfolioRef 0 0) True)) Nothing)
+      printedLines (ResponseRecover [AnyNetwork btc] 10 (Just (shownWallet [shownPortfolio])) [0] [quietSync] [] False [AnyNetwork btcTest4] [(AnyNetwork bch, failureSaying (Text.unpack downStore))] (Just (ActiveAfter (PortfolioRef 0 0) True)) Nothing)
         `shouldReturn` [ "Recovered portfolio0 of wallet0",
                          "portfolio0 of wallet0 is the active portfolio: the commands work in it.",
                          "",

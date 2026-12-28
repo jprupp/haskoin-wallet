@@ -297,6 +297,10 @@ Using `hw`:
 - **A command line that `hw` cannot read gets its reason**: the option given
   twice, the two options that cannot go together, or the closest commands and
   options to a mistyped one.
+- **A reason for a program.** With `--json`, a failure that a program can
+  act on has one word under `reason`, such as `databasebusy` or `serverdown`,
+  beside its sentence. A program no longer reads the sentence to choose what
+  to do.
 - **A logo.** The name `hw` as its bits, a row of eight squares for each
   letter. The help of `hw` starts with it, and each PDF report has it at the
   top right of its first page.

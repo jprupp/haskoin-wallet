@@ -30,6 +30,7 @@ module Haskoin.Wallet.Cli.Prompt
     terminalOn,
     attempts,
     cancelled,
+    isCancelled,
     notUtf8,
     ScriptAnswer (..),
     cancelledIn,
@@ -76,7 +77,7 @@ import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret, Share)
 import Haskoin.Wallet.Cli.HiddenInput (cutByTerminal, forgetTypedAhead, hideInput, showInput, unmarked)
 import Haskoin.Wallet.Cli.Wrap (wrapOn)
-import Haskoin.Wallet.Failure (Failure, failWith, orFail, reworded)
+import Haskoin.Wallet.Failure (Failure, FailureKind (Because), Reason (Cancelled), failWith, failureBecause, failureKind, orFail, reworded)
 import Haskoin.Wallet.FileIO (readTextFile)
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Keys.Descriptor (isPrivateKey)
@@ -204,9 +205,17 @@ utf8Text = either (const $ Left notUtf8) Right . decodeUtf8'
 hidden :: (MonadIO m) => Terminal -> String -> ExceptT Failure m Text
 hidden term prompt = liftIO (askHidden term prompt) >>= liftEither
 
--- | The error when the input ends before the answer
+-- | The error when the input ends before the answer. Its reason says so
+-- to a program ('Cancelled'), whatever words a question puts around the
+-- sentence ('cancelledIn').
 cancelled :: Failure
-cancelled = "Cancelled: the input ended before the answer"
+cancelled = failureBecause Cancelled "Cancelled: the input ended before the answer"
+
+-- | Whether a failure is that of an input that ended before the answer,
+-- or of a question that the user left: told by its reason, so that the
+-- words around it do not count
+isCancelled :: Failure -> Bool
+isCancelled problem = failureKind problem == Because Cancelled
 
 -- | How a question is answered where nobody types, as in a script. The
 -- input has ended there, and the error of the question says what the
@@ -242,7 +251,7 @@ answerLine :: (MonadIO m) => Terminal -> ScriptAnswer -> String -> ExceptT Failu
 answerLine term inScript prompt = do
   typed <- liftIO (askVisible term prompt)
   -- A terminal tells the end of its input by this error ('terminalOn')
-  either (\problem -> throwError (if problem == cancelled then cancelledIn inScript else problem)) return typed
+  either (\problem -> throwError (if isCancelled problem then cancelledIn inScript else problem)) return typed
 
 -- | The error when what was typed is not UTF-8 text
 notUtf8 :: Failure

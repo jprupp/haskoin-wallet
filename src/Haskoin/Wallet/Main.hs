@@ -54,7 +54,7 @@ import Haskoin.Wallet.Failure (Failure, failureSaying, failureText)
 import Haskoin.Wallet.Indexer.Run (runIndexer)
 import Haskoin.Wallet.Memory (keepMemoryPrivate)
 import Haskoin.Wallet.Network (AnyNetwork)
-import Haskoin.Wallet.Util (encodeJsonPretty, encodeJsonPrettyLazy, liftEitherIO)
+import Haskoin.Wallet.Util (encodeJsonPretty, encodeJsonPrettyLazy)
 import Prettyprinter (Doc, vcat)
 import qualified System.Console.Terminal.Size as Terminal
 import System.Environment (getArgs)
@@ -204,7 +204,7 @@ runCommand = do
   -- runs and before the database is opened: nothing but the
   -- configuration says so. The refusal is an answer, in JSON too.
   forM_ (refusedNetwork cfg cmd) $ \refusal -> do
-    answer (ResponseError (failureSaying refusal))
+    answer (ResponseError refusal)
     exitFailure
   -- runindexer runs for days, and holds no database, so that the other
   -- commands run beside it. It ends here.
@@ -223,7 +223,7 @@ runCommand = do
   -- the lock as any command, and is refused when the database stays held.
   let database = databaseFile cfg
   opened <- tryDatabase . runExceptT $ do
-    state <- liftEitherIO (checkDatabaseFile database)
+    state <- ExceptT (checkDatabaseFile database)
     unless (onlyReads cmd && state == ReadyToRead) $
       ExceptT (runDB cfg (migrateDB (migrationHooks json cfg) database))
   case opened of

@@ -8,8 +8,11 @@ rely on. The memory `json-answers` has the decisions.
 ## A test of a whole answer
 
 - `jsonText` (`Workflow/TestUtils.hs`) gives the exit code and the text, with
-  what no setup can fix replaced: the port of the fake store, and
-  `bestblock`, which the fake store makes from the clock.
+  what no setup can fix replaced: the port of the fake store, the path of the
+  home (`/home/example`), `bestblock`, and the block hash that an error about
+  another chain names. `jsonTextTyping` types answers to the questions.
+- Do not drop the text of `jsonText` (`fst <$>`): its lazy read of `store-url`
+  then keeps the file open, and the next write to it fails, "resource busy".
 - `datedAsFixtures` fixes the times that hw writes. Call it after the last
   command that creates a row: a sync can create addresses.
 - A pending transaction with a fixed hash: import a file (`importedFile`).
@@ -28,6 +31,22 @@ rely on. The memory `json-answers` has the decisions.
   each answer back, so a value that the JSON leaves out cannot be in its type.
 - No row number of the database (`fromSqlKey`): `wallet` and `portfolio` are the
   indexes of `PortfolioRef`, and an account is an `AccountRef`.
+
+## The reason of a failure
+
+- The key `reason` is the `FailureKind` of a `Failure` (`Failure.hs`), written
+  and read back in `Cli/Response.hs` (`reasonPairs`, `serverPairs`,
+  `parseFailure`). A new word goes in `reasonWord` or `serverReasonWord`, in
+  `docs/scripts.md` and in `json.md` of the coordination folder.
+- A reason about a server is set in `Store.hs`, as a field of the failure types
+  of the store (`callFailure`, `storeRefusal`, the health of `webStore`), and
+  in `chainRefused` (`Sync.hs`). `failedHealth` and `failedCall` add the network.
+- A chain that is refused is a row of `notsynced` even with `--network`: the
+  health check passed. Only a failed health check gives `type: error`.
+- Another chain on the fake store: a second `withChainMinedAgo [] 7200`, then
+  `onStoreOf other home`. Block hashes of the fake store come from its clock.
+- Specs: `JsonReasonSpec`, the rows of `JsonSyncSpec`, and `StoreSpec` for each
+  failure of a call and each health answer.
 
 ## How a long answer is written
 

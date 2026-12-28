@@ -133,6 +133,7 @@ import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts (showCoins)
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), WalletNaming (..), portfolioRefName, walletName, walletNamingOf)
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Failure (Failure, Reason (SyncFirst), failureBecause)
 import Haskoin.Wallet.Network (AnyNetwork, NetworkRecord, On (..), onNetwork)
 import Haskoin.Wallet.Report.Layout (Fact (..))
 import Haskoin.Wallet.Report.Price (Price, priceText)
@@ -346,14 +347,20 @@ scopeStated scope = case scope of
 --
 -- A portfolio the statement leaves out holds nothing back: --wallet and
 -- --portfolio give the statement of the portfolios that are up to date.
-refuseBehind :: StatementScope -> ZoneAt -> StatementDate -> [PortfolioHistory] -> Either String ()
+--
+-- The refusal has a reason ('SyncFirst'), as those of @refuseStale@ and
+-- 'refuseAhead' have: each ends by saying to run hw sync first, and a
+-- plain sync is all that it takes. A program that runs hw offers that sync
+-- without reading the sentence. Only this code knows that a refusal of
+-- a statement is one of these three, so it makes the failure itself.
+refuseBehind :: StatementScope -> ZoneAt -> StatementDate -> [PortfolioHistory] -> Either Failure ()
 refuseBehind scope zoneAt date histories =
   forM_ (networksOf histories) $ \net -> do
     let everSynced = not (null [() | (_, PoolReached _) <- syncsOn net histories])
     forM_ (syncsOn net (coveredBy scope histories)) $ \(ref, sync) -> case sync of
       PoolReached reached -> refuseStale zoneAt date (portfolioRefName naming ref) net reached
       PoolNeverSynced ->
-        when everSynced . Left $
+        when everSynced . syncFirst $
           "The addresses of "
             <> cs (portfolioRefName naming ref)
             <> " on "
@@ -370,10 +377,10 @@ refuseBehind scope zoneAt date histories =
 -- part: later blocks may be dated on it too. So it does not know what
 -- happened up to the end of the day of the statement, and the statement
 -- would leave it out without a word.
-refuseStale :: (NetworkRecord net) => ZoneAt -> StatementDate -> Text -> net -> SyncedTo -> Either String ()
+refuseStale :: (NetworkRecord net) => ZoneAt -> StatementDate -> Text -> net -> SyncedTo -> Either Failure ()
 refuseStale zoneAt date portfolio net reached = case date of
   AtEndOf day _ ->
-    unless (reachedDay > day) . Left $
+    unless (reachedDay > day) . syncFirst $
       "The last sync of "
         <> cs portfolio
         <> " on "
@@ -410,13 +417,13 @@ refuseStale zoneAt date portfolio net reached = case date of
 -- statement of now is made with a portfolio behind another
 -- ('reachedByAll'). A portfolio that never synced on the network, or
 -- has no address there, is the matter of 'refuseBehind'.
-refuseAhead :: StatementScope -> AnyNetwork -> Maybe BlockHeight -> [PortfolioHistory] -> Either String ()
+refuseAhead :: StatementScope -> AnyNetwork -> Maybe BlockHeight -> [PortfolioHistory] -> Either Failure ()
 refuseAhead scope net lastBlock histories =
   forM_ lastBlock $ \height ->
     forM_ (syncsOn net (coveredBy scope histories)) $ \(ref, sync) -> case sync of
       PoolReached reached
         | syncedToHeight reached < height ->
-            Left $
+            syncFirst $
               "The last sync of "
                 <> cs (portfolioRefName (databaseNaming histories) ref)
                 <> " on "
@@ -427,6 +434,11 @@ refuseAhead scope net lastBlock histories =
                 <> show height
                 <> ": it could miss transactions. Run hw sync first"
       _ -> Right ()
+
+-- | The refusal of a statement that a plain sync clears, with its
+-- sentence: the failure with the reason that says so ('SyncFirst')
+syncFirst :: String -> Either Failure a
+syncFirst = Left . failureBecause SyncFirst
 
 -- | The block every portfolio given has reached on a network: the
 -- lowest of the blocks their last syncs reached there, which is what a

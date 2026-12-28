@@ -56,6 +56,7 @@ command with what it does.
   - [A lock in a file](transaction-files.md#a-lock-in-a-file)
 - [Scripts](scripts.md)
   - [Reading a listing](scripts.md#reading-a-listing)
+  - [The reason of a failure](scripts.md#the-reason-of-a-failure)
 - [Configuration](configuration.md)
   - [The setup](configuration.md#the-setup)
   - [The configuration file](configuration.md#the-configuration-file)

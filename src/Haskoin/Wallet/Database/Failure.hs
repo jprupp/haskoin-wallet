@@ -51,7 +51,8 @@ import Haskoin.Wallet.Config (Config, databaseFile)
 import Haskoin.Wallet.Database (DatabaseFailure (..), databaseInUse, tryDatabase)
 import Haskoin.Wallet.Database.Backup (autoBackupDirectory, databaseCopyTime, labelCopyTime, rollingFiles, stampText, userBackupDirectory)
 import Haskoin.Wallet.Database.Migration (checkDatabaseFile, moveAsideCommand, recreateSteps)
-import Haskoin.Wallet.Failure (Failure, failureSaying)
+import Haskoin.Wallet.Failure (Failure, Reason (DatabaseBusy, DatabaseIncompatible), failureBecause, failureSaying)
+import qualified Haskoin.Wallet.Failure as Reason (Reason (..))
 import Haskoin.Wallet.FileIO (privateDirectory, shellWord, systemReason)
 import System.Directory (doesFileExist, doesPathExist, getPermissions, renameFile, writable)
 import System.FilePath (takeBaseName, takeDirectory, takeExtension, (</>))
@@ -72,6 +73,9 @@ catchDatabaseFailure cfg action =
 -- backups are read when the answer names a copy: the newest one of the
 -- database for a damaged database, and the newest one of the labels
 -- where the wallet is created again.
+--
+-- The failure has the reason of its kind (@databaseFailureReason@), set
+-- from the constructor and not from the words of SQLite.
 databaseFailureExplained :: Config -> DatabaseFailure -> IO Failure
 databaseFailureExplained cfg failure = do
   let database = databaseFile cfg
@@ -84,7 +88,22 @@ databaseFailureExplained cfg failure = do
   unwritable <- case failure of
     DatabaseReadOnly _ -> unwritablePart database
     _ -> return Nothing
-  return . failureSaying $ maybe (databaseFailureText database newest labels failure) (unwritableText database) unwritable
+  return . maybe failureSaying failureBecause (databaseFailureReason failure) $
+    maybe (databaseFailureText database newest labels failure) (unwritableText database) unwritable
+
+-- | The reason of a failure of SQLite on the database, if a program
+-- that runs hw acts on it: it tries again later when another command
+-- holds the database, and stops with the sentence when this hw cannot
+-- use the file, or when the file is damaged. A database that may not be
+-- written and any other failure, as a full disk, have none: the sentence
+-- says what to do, and it is neither to wait nor to restore a backup.
+databaseFailureReason :: DatabaseFailure -> Maybe Reason.Reason
+databaseFailureReason failure = case failure of
+  DatabaseInUse -> Just DatabaseBusy
+  DatabaseDamaged _ -> Just Reason.DatabaseDamaged
+  DatabaseOfOtherBuild _ -> Just DatabaseIncompatible
+  DatabaseReadOnly _ -> Nothing
+  DatabaseFailed _ -> Nothing
 
 -- | What of the database the user may not write, which SQLite needs to
 -- write even for a command that only reads: the folder, where SQLite

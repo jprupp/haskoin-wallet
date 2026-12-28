@@ -20,6 +20,7 @@ import Haskoin.Wallet.Database.TxInfo
 -- table of the database
 
 import Haskoin.Wallet.Export.TxSelection (TxSelection (..))
+import Haskoin.Wallet.Failure (Failure, Reason (SyncFirst), failureBecause, orFail)
 import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.Report.AccountStatement
 import Haskoin.Wallet.Report.Layout
@@ -48,22 +49,22 @@ on20th = UTCTime (fromGregorian 2023 11 20) (12 * 3600)
 -- | The statement of portfolio0 with the transactions given, the newest
 -- first, from the start of a day to the date given, on a clock of
 -- Central Europe in winter, on btc alone, which was never synced
-statementOver :: Day -> StatementDate -> [TxInfo 'Btc] -> Either String AccountStatement
+statementOver :: Day -> StatementDate -> [TxInfo 'Btc] -> Either Failure AccountStatement
 statementOver firstDay end transactions = accountStatement EveryWallet (const cet) (PeriodStart firstDay cet) end [savings transactions]
 
 -- | The accounts of a statement on its first network, one for each
 -- portfolio
-accountsOf :: Either String AccountStatement -> Either String [PortfolioActivity]
+accountsOf :: Either Failure AccountStatement -> Either Failure [PortfolioActivity]
 accountsOf = fmap (concatMap activityPortfolios . take 1 . accountsAssets)
 
 -- | The lines of the first account of a statement, each as what the
 -- function reads of it
-linesOf :: (StatementLine -> a) -> Either String AccountStatement -> Either String [a]
+linesOf :: (StatementLine -> a) -> Either Failure AccountStatement -> Either Failure [a]
 linesOf reading = fmap (map reading . concatMap activityLines . take 1) . accountsOf
 
 -- | The statement of November 2023 of portfolio0 with the transactions
 -- given, the newest first, on btc and bch, both synced in January 2024
-statementOfNovember :: [TxInfo 'Btc] -> Either String AccountStatement
+statementOfNovember :: [TxInfo 'Btc] -> Either Failure AccountStatement
 statementOfNovember transactions =
   accountStatement
     EveryWallet
@@ -74,17 +75,17 @@ statementOfNovember transactions =
 
 -- | The statement of November 2023 of the portfolios a scope covers,
 -- among those given, on btc alone, which was never synced
-statementOfPortfolios :: StatementScope -> [PortfolioHistory] -> Either String AccountStatement
+statementOfPortfolios :: StatementScope -> [PortfolioHistory] -> Either Failure AccountStatement
 statementOfPortfolios scope = accountStatement scope (const cet) (PeriodStart november1 cet) (AtEndOf november30 cet)
 
 -- | The report of that statement, made at 'preparedAt'
-reportOfNovember :: [TxInfo 'Btc] -> Either String Report
+reportOfNovember :: [TxInfo 'Btc] -> Either Failure Report
 reportOfNovember transactions = accountStatementReport preparedAt <$> statementOfNovember transactions
 
 -- | That statement of the two payments, valued in Swiss francs at 87500
 -- a bitcoin, a price that came from "the tax office"
-valuedOfNovember :: Either String AccountStatement
-valuedOfNovember = accountsValued (Valuation "CHF" [(AnyNetwork btc, Price 87500 0)] "the tax office") =<< statementOfNovember [spent, received]
+valuedOfNovember :: Either Failure AccountStatement
+valuedOfNovember = orFail . accountsValued (Valuation "CHF" [(AnyNetwork btc, Price 87500 0)] "the tax office") =<< statementOfNovember [spent, received]
 
 -- | The id of the transaction 1 of the tests as hw writes it: 62 zeros,
 -- then 01. That of the transaction 2 ends in 02.
@@ -366,7 +367,7 @@ spec = do
     let syncedOn14th = reaching (SyncedTo 800001 (fakeBlockHash 2) seenTime)
     it "is refused when the last sync of its portfolio reached a block dated on the last day of the period, and names the portfolio" $
       accountStatement EveryWallet (const cet) (PeriodStart november1 cet) (AtEndOf day14 cet) [syncedOn14th (savings [received])]
-        `shouldBe` Left "The last sync of portfolio0 on btc reached a block dated 14 November 2023, and the statement is for the end of 14 November 2023: it could miss transactions. Run hw sync first"
+        `shouldBe` Left (failureBecause SyncFirst "The last sync of portfolio0 on btc reached a block dated 14 November 2023, and the statement is for the end of 14 November 2023: it could miss transactions. Run hw sync first")
 
     it "is made when the last sync reached a block dated after the period" $
       linesOf lineTxid (accountStatement EveryWallet (const cet) (PeriodStart november1 cet) (AtEndOf day13 cet) [syncedOn14th (savings [received])]) `shouldBe` Right []
@@ -381,7 +382,7 @@ spec = do
 
     it "is refused when one portfolio was last synced on the last day of the period, though the other synced after it, and names that portfolio" $
       accountStatement EveryWallet (const cet) (PeriodStart november1 cet) (AtEndOf day14 cet) behindOn14th
-        `shouldBe` Left "The last sync of portfolio1 on btc reached a block dated 14 November 2023, and the statement is for the end of 14 November 2023: it could miss transactions. Run hw sync first"
+        `shouldBe` Left (failureBecause SyncFirst "The last sync of portfolio1 on btc reached a block dated 14 November 2023, and the statement is for the end of 14 November 2023: it could miss transactions. Run hw sync first")
 
     it "is made for that period when it is narrowed down to the portfolio that synced after it" $
       linesOf lineTxid (accountStatement (OnePortfolio mainPortfolioRef) (const cet) (PeriodStart november1 cet) (AtEndOf day14 cet) behindOn14th)
@@ -398,13 +399,13 @@ spec = do
       let ahead = reaching (SyncedTo 800003 (fakeBlockHash 3) (noonOf 2024 1 2)) (savings [txOnChain paymentSummary 3 (Store.BlockRef 800003 1) 1 False "", received])
           holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory (PoolReached syncedInJanuary) [])]
       accountStatement EveryWallet (const cet) (PeriodStart november1 cet) AtPreparation [ahead, holidays]
-        `shouldBe` Left "The last sync of portfolio1 on btc stopped at block 800002, and the statement counts a transaction of block 800003: it could miss transactions. Run hw sync first"
+        `shouldBe` Left (failureBecause SyncFirst "The last sync of portfolio1 on btc stopped at block 800002, and the statement counts a transaction of block 800003: it could miss transactions. Run hw sync first")
 
     -- portfolio1 never synced, and has an address on btc
     it "is refused, up to now too, when a portfolio it covers never synced on a network where another portfolio did" $ do
       let holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory PoolNeverSynced [])]
       accountStatement EveryWallet (const cet) (PeriodStart november1 cet) AtPreparation [reaching syncedInJanuary (savings [received]), holidays]
-        `shouldBe` Left "The addresses of portfolio1 on btc were never synced: the statement could miss their transactions. Run hw sync first"
+        `shouldBe` Left (failureBecause SyncFirst "The addresses of portfolio1 on btc were never synced: the statement could miss their transactions. Run hw sync first")
 
   describe "An account statement that stops now" $ do
     it "says how many unconfirmed transactions it leaves out, and what they add up to" $
@@ -666,14 +667,14 @@ spec = do
           )
 
     it "is refused when an asset the wallets hold at the end of the period has no price: the total would leave it out" $
-      (accountsValued (Valuation "CHF" [(AnyNetwork bch, Price 400 0)] "") =<< statementOfNovember [spent, received])
+      (orFail . accountsValued (Valuation "CHF" [(AnyNetwork bch, Price 400 0)] "") =<< statementOfNovember [spent, received])
         `shouldBe` Left "The wallets hold coins on btc, which has no price: give one with --price btc=PRICE, or the total value would leave them out"
 
     it "needs no price for an asset the wallets hold none of at the end of the period" $
       fmap accountsValuation valuedOfNovember `shouldBe` Right (Just (Valuation "CHF" [(AnyNetwork btc, Price 87500 0)] "the tax office"))
 
     it "is refused a price for a network it does not cover" $
-      (accountsValued (Valuation "CHF" [(AnyNetwork btc, Price 87500 0), (AnyNetwork bch, Price 400 0)] "") =<< statementOver november1 AtPreparation [spent, received])
+      (orFail . accountsValued (Valuation "CHF" [(AnyNetwork btc, Price 87500 0), (AnyNetwork bch, Price 400 0)] "") =<< statementOver november1 AtPreparation [spent, received])
         `shouldBe` Left "The statement does not cover bch, which --price names: it covers btc"
 
   -- The references below are the first eight digits of the SHA-256 hash

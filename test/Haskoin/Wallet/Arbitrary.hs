@@ -31,7 +31,7 @@ import Haskoin.Wallet.Database.PendingTx (Retag (..))
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), ActiveAfter (..), Place (..), Placed (..), PortfolioRef (..), PortfolioShown (..), WalletShown (..))
 import Haskoin.Wallet.Database.Tag (TagUse (..))
 import Haskoin.Wallet.Database.TxInfo
-import Haskoin.Wallet.Failure (failureSaying)
+import Haskoin.Wallet.Failure (Failure, failureBecause, failureSaying, serverFailure)
 import Haskoin.Wallet.Indexer.Address (indexerNetworks)
 import Haskoin.Wallet.Indexer.Answer (IndexShown (..), IndexerAnswer (..), IndexerStatus (..), Runner (..), ServiceShown (..), SyncShown (..))
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), accountDeriv, networkKinds)
@@ -444,9 +444,24 @@ arbitraryNetwork = elements portfolioNetworks
 arbitraryUTCTime :: Gen UTCTime
 arbitraryUTCTime = posixSecondsToUTCTime . fromIntegral <$> (arbitrary :: Gen Word32)
 
--- | A network left out, with the failure of its store
-arbitraryFailedNetwork :: Gen (AnyNetwork, Text)
-arbitraryFailedNetwork = (,) <$> arbitraryNetwork <*> arbitraryText
+-- | A network left out, with the failure of its store: one with no
+-- reason, or with a reason about the server of that network
+arbitraryFailedNetwork :: Gen (AnyNetwork, Failure)
+arbitraryFailedNetwork = do
+  net <- arbitraryNetwork
+  (,) net <$> (serverFailure net <$> arbitraryMaybe arbitraryBoundedEnum <*> (cs <$> arbitraryText))
+
+-- | A failure of a command: one with no reason, with a reason of hw, or
+-- with a reason about the server of a network
+arbitraryFailure :: Gen Failure
+arbitraryFailure =
+  oneof
+    [ failureSaying <$> arbitraryString,
+      failureBecause <$> arbitraryBoundedEnum <*> arbitraryString,
+      serverFailure <$> arbitraryNetwork <*> (Just <$> arbitraryBoundedEnum) <*> arbitraryString
+    ]
+  where
+    arbitraryString = cs <$> arbitraryText
 
 -- | What showconfig says of the active portfolio: nothing, the
 -- portfolio or the wallet, each maybe none
@@ -490,7 +505,7 @@ arbitraryIndexerAnswer =
 arbitraryResponse :: (HwNetwork n) => Network n -> Gen Response
 arbitraryResponse net =
   oneof
-    [ ResponseError . failureSaying . cs <$> arbitraryText,
+    [ ResponseError <$> arbitraryFailure,
       ResponseNewPortfolio
         <$> arbitraryMaybe arbitraryNewSecret
         <*> arbitraryMaybe arbitraryText

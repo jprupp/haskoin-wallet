@@ -17,7 +17,7 @@ module Haskoin.Wallet.Commands.Report
 where
 
 import Control.Monad (forM, when)
-import Control.Monad.Except (ExceptT (..), runExceptT)
+import Control.Monad.Except (ExceptT (..), liftEither, runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import qualified Data.Map.Strict as Map
@@ -303,13 +303,13 @@ zoneAtEndOf day = do
 -- each portfolio no more than its own last sync knows (@poolSync@).
 -- 'wholeHistory' still reads its height, for the confirmations of each
 -- transaction, a count that a statement does not show.
-statementAt :: Config -> [Portfolio] -> (ZoneAt -> [PortfolioHistory] -> Either String statement) -> ExceptT Failure (DB IO) statement
+statementAt :: Config -> [Portfolio] -> (ZoneAt -> [PortfolioHistory] -> Either Failure statement) -> ExceptT Failure (DB IO) statement
 statementAt cfg portfolios worked = do
   histories <- forM portfolios $ \portfolio -> do
     pools <- listedPools cfg portfolio Nothing
     historyOf portfolio <$> forM pools (\(On _ pool) -> poolHistory portfolio pool =<< wholeHistory pool)
   zoneAt <- zonesAt (statementTimes histories)
-  orFail (worked zoneAt histories)
+  liftEither (worked zoneAt histories)
 
 -- | A portfolio as a report reads it, with what is given for each
 -- network

@@ -20,12 +20,15 @@ a script, so `--yes` takes it up to 100 satoshis per virtual byte, and the
 command stops above. A script that must pay more gives the rate as a number.
 
 **An error is an answer too.** With `--json`, an error comes on stdout as a
-JSON object, whose `"type"` is `"error"` and whose `"error"` holds the reason.
-That holds for every error once `hw` has read the command line: those of the
-command, and those before it runs, such as a database that cannot be opened
-or that another `hw` command is using. A command line that `hw` cannot read
-gets no JSON: stdout stays empty, and the error and the usage of the command
-go to stderr.
+JSON object, whose `"type"` is `"error"` and whose `"error"` holds the
+sentence that says what went wrong. That holds for every error once `hw` has
+read the command line: those of the command, and those before it runs, such
+as a database that cannot be opened or that another `hw` command is using. A
+command line that `hw` cannot read gets no JSON: stdout stays empty, and the
+error and the usage of the command go to stderr. A program does not read the
+sentence to choose what to do: for the failures it can act on, the answer has
+a word under `"reason"`. See
+[The reason of a failure](#the-reason-of-a-failure).
 
 **One form for each kind of value.** A script needs one parser for each:
 
@@ -82,7 +85,7 @@ script must not pay again on a 1. It reads `hw pendingtxs --json`: a payment
 that was handed to the server has `"online": true` there. `hw sync` then
 looks for it and sends it again. See [`broadcast`](payments.md#hw-broadcast).
 
-**The exit code does not give the reason.** `hw` has one code for every
+**The exit code does not say what failed.** `hw` has one code for every
 failure. So a 1 from `verifymsg` or `checkmnemonic` means that the check did
 not pass: its answer is no, or `hw` could not make the check, as with a file
 it cannot read. A script that must tell the two apart gives `--json` and reads
@@ -92,7 +95,7 @@ stdout:
 |---|---|
 | `"type": "verifymsg"` and `"valid": false` | `hw` checked the signature, and it is not valid |
 | `"type": "checked"` and `"result": false` | `hw` checked the mnemonic, and it does not match the portfolio |
-| `"type": "error"` | `hw` could not make the check. `"error"` holds the reason |
+| `"type": "error"` | `hw` could not make the check. `"error"` says why |
 | nothing | `hw` could not read the command line. The error is on stderr |
 
 **Secrets come on the input.** No option takes a mnemonic, a passphrase or a
@@ -264,7 +267,8 @@ or a second sending.
 another `hw` command, and show the wallet as it was before that command: see
 [One command at a time](command-line.md#one-command-at-a-time). A command that
 changes the wallet waits three seconds, then fails with the error "The
-database is in use by another hw command".
+database is in use by another hw command", whose
+[reason](#the-reason-of-a-failure) is `databasebusy`.
 
 **Whose a row is.** The rows of `balances`, `txs`, `coins` and `addresses` are
 in `groups`. Each group has the keys `wallet`, `portfolio` and `network`, and
@@ -369,12 +373,73 @@ virtual byte, is the one number here that can have a fraction. `type` and
 
 | Exit code | stdout | What happened |
 |---|---|---|
-| 0 | The answer of the command | It worked. After `broadcast`, `send`, `sendall` and `sweep`, `syncerror` holds the reason when the payment was sent and the sync that follows failed. It is `null` otherwise |
-| 1 | `"type": "sync"` | Some networks did not sync: `notsynced` names each, with its `error`. `syncres` holds those that did |
-| 1 | `"type": "error"` | Nothing was done or read, such as a tag that does not exist, a row of `--after` that the listing does not have, or a `sync` that reached no server |
+| 0 | The answer of the command | It worked. After `broadcast`, `send`, `sendall` and `sweep`, `syncerror` holds the sentence of the failure when the payment was sent and the sync that follows failed. It is `null` otherwise |
+| 1 | `"type": "sync"` | Some networks did not sync: `notsynced` names each, with its `error`, and its `reason` when it has one. `syncres` holds those that did |
+| 1 | `"type": "error"` | Nothing was done or read, such as a tag that does not exist, a row of `--after` that the listing does not have, or a `sync` that reached no server. `reason` says which failure it is, when a program can act on it |
 | 1 | nothing | `hw` could not read the command line |
 
 A sending is the exception of the third line: see
 [above](#scripts) what a 1 from `broadcast` can mean.
+
+## The reason of a failure
+
+The sentence under `"error"` is written for a person, and its words can
+change from one version of `hw` to the next. A program that runs `hw` must
+not look for words in it. For each failure that a program can act on, the
+answer has one more key, `"reason"`, whose value is one word:
+
+```json
+{
+  "error": "The database is in use by another hw command; try again when it has finished",
+  "reason": "databasebusy",
+  "type": "error"
+}
+```
+
+**Where the key is.** In an answer whose `"type"` is `"error"`, and in each
+row of `notsynced` of `sync` and of `notsearched` of `recover`, beside
+`network` and `error`. An answer of type `error` whose reason is about a
+server also has `network`, the name of the network of that server: a command
+over several networks fails with the failure of the first one.
+
+**How to read it.**
+
+- A failure without `reason` has no such key: it is never `null`. Show the
+  sentence. Most failures have none, since a program can do nothing about a
+  tag that does not exist but show what `hw` says.
+- A word that the program does not know is read as no reason: show the
+  sentence. A later `hw` may have more words.
+- Never match the sentence, and never show the word in place of it.
+
+**The failures of `hw` itself**, in an answer of type `error`:
+
+| `reason` | When | What a program can do |
+|---|---|---|
+| `notsetup` | There is no configuration file | Send the user to the [setup](configuration.md#the-setup): `hw` without a command |
+| `invalidconfig` | `hw` cannot read the configuration file, or refuses what it holds | Show the sentence, which names the file and what is wrong. The setup does not repair it |
+| `databasebusy` | Another `hw` command held the database for three seconds | Try again later |
+| `databaseincompatible` | The database is of another version of `hw`, newer or older, or is not a database of this `hw` | Show the sentence. Trying again does not help |
+| `databasedamaged` | SQLite cannot read the database | Show the sentence, which gives the command that puts a backup in its place |
+| `hiddennetwork` | `--network` names a network that the configuration hides | Read the networks again with `showconfig` |
+| `noserver` | The command needs a server, and the networks it was asked for have none | Offer to give one with `setconfig --host` |
+| `cancelled` | The input ended before the answer to a question | Nothing was done. Give the option that answers the question, or the answer |
+| `declined` | The answer to a question was no | Nothing was done, as the user chose |
+| `syncfirst` | `report` refuses a statement that could miss transactions, and a plain `hw sync` is all that it takes | Offer the sync, then run the command again |
+
+**The failures of a server**, in a row of `notsynced` or `notsearched`, and
+in an answer of type `error`, which then has `network`:
+
+| `reason` | When | What a program can do |
+|---|---|---|
+| `serverdown` | `hw` could not reach the server, or got no answer of a haskoin-store from it: the connection failed or timed out, the server closed it, a proxy answered for a server that is down, or the answer is not the JSON asked for | Try again later, and say that the server could not be reached |
+| `servernotready` | The server answered, and cannot serve now: it says that it is not healthy, it still loads its unconfirmed transactions, it is too busy, or its chain is behind what the wallet synced | Show the sentence, then wait and try again. For a server behind the wallet, the sentence gives the command that follows its chain, for the user who knows that the chain changed |
+| `wrongnetwork` | The server at the address of the network serves another network | Have the user correct the address, with `setconfig --host` |
+| `otherchain` | The server is on another chain than the one the wallet synced with. `sync` and `recover` give it in a row only | Show the sentence, which gives the command that follows the new chain |
+
+**What has no reason.** A refusal of a command about its own arguments. An
+address that has no haskoin-store, or that sends `hw` elsewhere. A server
+whose answer `hw` refuses, such as a store of another version. A database
+that cannot be written, or a disk that is full. After `broadcast`, `send`,
+`sendall` and `sweep`, `syncerror` is a sentence alone.
 
 [BIP32]: https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki

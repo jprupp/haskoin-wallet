@@ -203,7 +203,8 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.File (isDatabaseFile)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
-import Haskoin.Wallet.Failure (Failure)
+import Haskoin.Wallet.Failure (Failure, failureBecause)
+import qualified Haskoin.Wallet.Failure as Reason (Reason (..))
 import Haskoin.Wallet.Indexer.Accounts (followNewAccounts)
 
 -- | The answer of hw to a command. After a command that added a wallet
@@ -375,10 +376,12 @@ commandListing cfg unasked = \case
 -- and the command that shows this one too. Nothing for a command that may
 -- run. The check is made once, here, for every command that has the
 -- option ('networkNamedBy'), so that none of them works on a hidden
--- network by an oversight.
-refusedNetwork :: Config -> Command -> Maybe String
+-- network by an oversight. The refusal has a reason of its own
+-- ('Haskoin.Wallet.Failure.HiddenNetwork'): a program that shows the
+-- networks of hw reads its list of them again.
+refusedNetwork :: Config -> Command -> Maybe Failure
 refusedNetwork cfg cmd = case networkNamedBy cmd of
-  Just net | not (isShown cfg net) -> Just (hiddenNetworkRefusal cfg net)
+  Just net | not (isShown cfg net) -> Just (failureBecause Reason.HiddenNetwork (hiddenNetworkRefusal cfg net))
   _ -> Nothing
 
 -- | How the screen names the wallets in the answer of a command: with

@@ -57,7 +57,7 @@ import Haskoin.Wallet.Database.Failure (databaseDamage, setDamagedAside)
 import Haskoin.Wallet.Database.File (DatabaseShown (..), databaseToRestore, heldNow, isDatabaseFile)
 import Haskoin.Wallet.Database.Migration (createDatabase, latestDatabaseVersion)
 import Haskoin.Wallet.Database.Portfolio
-import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, reworded)
+import Haskoin.Wallet.Failure (Failure, Reason (Declined), failBecause, failWith, failureSaying, reworded)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Util
 import Haskoin.Wallet.WalletFile (databaseRecords, importCreated)
@@ -487,7 +487,7 @@ cmdRestoreDatabase cfg file yes = do
       let holdsWallet = not (null (databaseShownWallets current))
       when (holdsWallet && not yes) $ do
         agreed <- askYes terminal (ScriptOption "--yes") (replaceQuestion current copy)
-        unless agreed $ failWith "The database was not restored"
+        unless agreed $ failBecause Declined "The database was not restored"
       holdsContact <- lift hasContacts
       backup <- if holdsWallet || holdsContact then backUpBeforeLosing cfg "Nothing was restored" else return Nothing
       withExceptT (reworded (("The SQLite database " <> file <> " cannot be restored: ") <>)) replaceRowsFromAttached

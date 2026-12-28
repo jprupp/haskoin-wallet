@@ -6,6 +6,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | The store, as the wallet asks it: a record of questions that hw fills
 -- with the web client of a haskoin-store ('webStore') and that the tests
@@ -47,9 +48,10 @@ import Haskoin.Store.Api.Transactions (Published (..), getTxs, getTxsBlock, getT
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Store.WebCommon (GetAddrTxs (..), GetAddrsBalance (..), GetAddrsUnspent (..), GetBlockBest (..), GetBlockHeights (..), GetBlockLatest (..), GetHealth (..), GetTxs (..), GetTxsBlock (..), GetTxsRaw (..), HeightsParam (..), LimitParam (..), LimitsParam (..), NoTx (..), PostTx (..), defaultLimitsParam)
 import Haskoin.Wallet.Config
-import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, failureText, orFail)
+import Haskoin.Wallet.Failure (Failure, ServerReason (..), failureBecause, failureSaying, failureText, orFail, reworded, serverFailure)
+import qualified Haskoin.Wallet.Failure as Reason (Reason (..))
 import Haskoin.Wallet.Indexer.Address (indexerOfAddress)
-import Haskoin.Wallet.Network (AnyNetwork, HwNetwork, NetworkRecord, On (..), sameNetwork, withAnyNetwork)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, NetworkRecord, On (..), sameNetwork, withAnyNetwork)
 import Haskoin.Wallet.Util (quotedStart, quotedText)
 import Network.HTTP.Types.Status (statusCode)
 import Numeric.Natural (Natural)
@@ -125,8 +127,14 @@ data Store n = Store
     -- and an answer hw refused ('refusedAnswer'). It does nothing, unless
     -- 'notingFailures' makes it note them, for a command that must tell a
     -- failure of the store from one of its own.
-    storeFailed :: String -> IO ()
+    storeFailed :: Failure -> IO ()
   }
+
+-- | The network of a store, which its type names. A failure of the store
+-- comes with it ('failedHealth'), so that a program learns which server
+-- failed a command over several networks.
+networkOfStore :: forall n. (HwNetwork n) => Store n -> AnyNetwork
+networkOfStore _ = AnyNetwork (network @n)
 
 -- | Why the store gave no transactions ('storeTransactions')
 data TxsFailure
@@ -134,14 +142,16 @@ data TxsFailure
     -- question about fewer transactions may pass: the sync asks again
     -- about each half of them ('Haskoin.Wallet.Sync.storeFetched').
     TxsTooLarge !String
-  | -- | Any other failure, in its message
-    TxsFailed !String
+  | -- | Any other failure, as the failure of a command, with its reason
+    TxsFailed !Failure
   deriving (Eq, Show)
 
--- | The message of a failure to give transactions, whichever its kind
-txsFailureMessage :: TxsFailure -> String
-txsFailureMessage (TxsTooLarge message) = message
-txsFailureMessage (TxsFailed message) = message
+-- | The failure of a command that got no transactions, whichever way the
+-- question failed. An answer too large has no reason: it tells nothing
+-- of the state of the server.
+txsFailed :: TxsFailure -> Failure
+txsFailed (TxsTooLarge message) = failureSaying message
+txsFailed (TxsFailed failure) = failure
 
 -- | The transactions with the given ids, as 'storeTransactions' gives
 -- them, an answer too large failing as any other failure does. A caller
@@ -149,7 +159,7 @@ txsFailureMessage (TxsFailed message) = message
 -- is far below the limit, and asks no smaller question: asking again in
 -- halves would only let a store that lies make hw hold more answers.
 transactionsOf :: Store n -> [TxHash] -> ExceptT Failure IO [Store.Transaction n]
-transactionsOf store = withExceptT (failureSaying . txsFailureMessage) . storeTransactions store
+transactionsOf store = withExceptT txsFailed . storeTransactions store
 
 {- The health of a store -}
 
@@ -163,6 +173,11 @@ transactionsOf store = withExceptT (failureSaying . txsFailureMessage) . storeTr
 -- payment there may have been missed. A server that hw could not reach
 -- at all is told apart too, because it fails the same way for every
 -- network it serves ('servedNetworks').
+--
+-- A failure of a store that is there comes with its reason, when what
+-- happened establishes one (the type t'ServerReason'): a program that
+-- runs hw acts on it. It is set here, where the store is asked and the
+-- kind of its failure is known, and never read out of the message.
 data HealthFailure
   = -- | The network has no server: the configuration names none for it
     -- ('Haskoin.Wallet.Config.networkHost'). The message says so, with
@@ -172,39 +187,47 @@ data HealthFailure
     -- with an error, does not answer in time, sends an answer hw cannot
     -- read, reports that it is not well or that it is still loading the
     -- unconfirmed transactions of its nodes, is not there at all, or is
-    -- the store of another network. The message says which.
-    Unhealthy !String
+    -- the store of another network. The message says which, and the
+    -- reason is that of the case, if it has one.
+    Unhealthy !(Maybe ServerReason) !String
   | -- | hw could not reach the server of the store at the address given:
     -- the connection failed or timed out, or its TLS handshake failed
     -- ('callFailure'). The text says which ('unreachedReason'). No
     -- part of the request was sent, so the store of every other network
-    -- at that server would fail the same way.
-    Unreachable !Text !String
+    -- at that server would fail the same way. The reason is that the
+    -- server is down, but for an address that is no web address
+    -- ('askFailure'): hw then tried no server.
+    Unreachable !(Maybe ServerReason) !Text !String
   deriving (Eq, Show)
 
 -- | The message of a health failure, for a command that needs the store
 healthMessage :: HealthFailure -> String
 healthMessage failure = case failure of
   NoServer message -> message
-  Unhealthy message -> message
-  Unreachable host reason -> unreachableStore host reason
+  Unhealthy _ message -> message
+  Unreachable _ host why -> unreachableStore host why
 
--- | The failure of a command that a failed health check stops, with the
--- message of the check as its sentence
-failedHealth :: HealthFailure -> Failure
-failedHealth = failureSaying . healthMessage
+-- | The failure of a command that a failed health check of the store of
+-- the network stops, with the message of the check as its sentence and
+-- the reason of the check. It is the one place where a failure of the
+-- health of a store becomes the failure of a command.
+failedHealth :: AnyNetwork -> HealthFailure -> Failure
+failedHealth net failure = case failure of
+  NoServer message -> failureBecause Reason.NoServer message
+  Unhealthy reason message -> serverFailure net reason message
+  Unreachable reason host why -> serverFailure net reason (unreachableStore host why)
 
 -- | Check the health of a store, any failure as its message: for a
 -- command on one network, which stops there
-checkHealth :: Store n -> ExceptT Failure IO ()
-checkHealth = withExceptT failedHealth . storeHealth
+checkHealth :: (HwNetwork n) => Store n -> ExceptT Failure IO ()
+checkHealth store = withExceptT (failedHealth (networkOfStore store)) (storeHealth store)
 
 -- | Check the health of a store a second time ('storeHealthAgain'), any
 -- failure as its message. Only a sync asks it, and only before it takes
 -- a transaction of the wallet for gone: every other command lives by the
 -- one check of its run ('checkedOnce').
-checkHealthAgain :: Store n -> ExceptT Failure IO ()
-checkHealthAgain = withExceptT failedHealth . storeHealthAgain
+checkHealthAgain :: (HwNetwork n) => Store n -> ExceptT Failure IO ()
+checkHealthAgain store = withExceptT (failedHealth (networkOfStore store)) (storeHealthAgain store)
 
 -- | Whether a store can serve hw, by the report of its health check: no
 -- check of the report fails. Haskoin Store 4 fails a check when it cannot
@@ -344,11 +367,15 @@ spanText seconds
 -- unconfirmed transaction of its node ('mempoolLoading'), or it does not
 -- say so in a way hw can read ('mempoolUnread'). A store that is not well
 -- gets that message alone, since it says what to wait for.
-storeRefusal :: Text -> Store.Health -> Maybe String
+--
+-- A store that is not well, or that still loads, is not ready: it says
+-- so itself, and the same command works once it is. A report hw cannot
+-- read has no reason: waiting does not help, and nothing says what does.
+storeRefusal :: Text -> Store.Health -> Maybe HealthFailure
 storeRefusal host health
-  | not (storeIsWell health) = Just (unhealthyStore host health)
-  | mempoolUnread health = Just (unreadMempool host health)
-  | mempoolLoading health = Just ("The store at " <> cs host <> " is still loading its unconfirmed transactions. Try again in a few minutes")
+  | not (storeIsWell health) = Just (Unhealthy (Just ServerNotReady) (unhealthyStore host health))
+  | mempoolUnread health = Just (Unhealthy Nothing (unreadMempool host health))
+  | mempoolLoading health = Just (Unhealthy (Just ServerNotReady) ("The store at " <> cs host <> " is still loading its unconfirmed transactions. Try again in a few minutes"))
   | otherwise = Nothing
 
 -- | Whether a store says that its mempool may lack transactions of its
@@ -451,24 +478,28 @@ data PublishFailure
     NotPublished !String
   | -- | The transaction did not get to the node of the store: hw sent no
     -- request, or a server answered that it did not pass the request on.
-    -- The message says which.
-    PublishFailed !String
+    -- The failure says which, with its reason as for any other question
+    -- to the store ('failedCall').
+    PublishFailed !Failure
   | -- | The request went, and no answer says what came of it: the store
-    -- may have taken the transaction. The message says what hw got
+    -- may have taken the transaction. The failure says what hw got
     -- instead of an answer.
-    MaybePublished !String
+    MaybePublished !Failure
   deriving (Eq, Show)
 
--- | The message of a transaction that the store did not say it took
-publishFailureMessage :: PublishFailure -> String
-publishFailureMessage failure = case failure of
-  NotPublished message -> message
-  PublishFailed message -> message
-  MaybePublished message -> message
+-- | The failure of a command that handed a transaction to a store which
+-- did not say it took it. The refusal of a store has no reason: the
+-- store is well, and the transaction is what it refuses.
+publishFailed :: PublishFailure -> Failure
+publishFailed failure = case failure of
+  NotPublished message -> failureSaying message
+  PublishFailed failed -> failed
+  MaybePublished failed -> failed
 
 -- | The failure of the request that hands a transaction to the store at
--- the host, from what the client said of it ("Warpy.Error"), by whether
--- the node of the store can have the transaction.
+-- the host, the store of the network given, from what the client said of
+-- it ("Warpy.Error"), by whether the node of the store can have the
+-- transaction.
 --
 -- It cannot when hw sent nothing: a host not reached, an address that is
 -- none, a request hw could not write. Nor when a server answered that it
@@ -490,21 +521,23 @@ publishFailureMessage failure = case failure of
 -- node was asked. It answers that it is behind its fleet when the block
 -- it answers from kept moving while it answered, which can be after its
 -- node took the transaction too.
-publishFailure :: Text -> Either Text StoreFailure -> PublishFailure
-publishFailure host failure = case failure of
-  Right (Warpy.Refused _ (ApiExcept Store.ServerError)) -> MaybePublished (nodeUnheard host)
-  Right (Warpy.Refused _ WalletFailed) -> MaybePublished (nodeUnheard host)
+publishFailure :: AnyNetwork -> Text -> Either Text StoreFailure -> PublishFailure
+publishFailure net host failure = case failure of
+  Right (Warpy.Refused _ (ApiExcept Store.ServerError)) -> MaybePublished (failureSaying (nodeUnheard host))
+  Right (Warpy.Refused _ WalletFailed) -> MaybePublished (failureSaying (nodeUnheard host))
   Right (Warpy.Refused _ (ApiExcept err))
-    | err `elem` [Store.ServerTimeout, Store.BehindFleet] -> MaybePublished (storeError host err)
+    | err `elem` [Store.ServerTimeout, Store.BehindFleet] -> MaybePublished (failureSaying (storeError host err))
     | otherwise -> NotPublished (notPublished host err)
-  Right (Warpy.Unanswered _) -> MaybePublished message
-  Right (Warpy.Undecodable _ _) -> MaybePublished message
-  Right (Warpy.AnswerTooLarge _) -> MaybePublished message
+  Right (Warpy.Unanswered _) -> MaybePublished failed
+  Right (Warpy.Undecodable _ _) -> MaybePublished failed
+  Right (Warpy.AnswerTooLarge _) -> MaybePublished failed
   Right (Warpy.Unexpected status _)
-    | statusCode status < 400 || statusCode status >= 500 -> MaybePublished (unreadableStatus host (statusCode status))
-  _ -> PublishFailed message
+    | statusCode status < 400 || statusCode status >= 500 -> MaybePublished (reworded (const (unreadableStatus host (statusCode status))) failed)
+  _ -> PublishFailed failed
   where
-    message = callFailureMessage host (askFailure host failure)
+    -- The failure of the request as that of any question to the store,
+    -- which gives it its reason
+    failed = failedCall net host (askFailure host failure)
 
 -- | What the store answered when it did not publish a transaction, as a
 -- message for the user. The store answers 400 with the reason of its
@@ -565,14 +598,18 @@ otherNetworkStore host net served =
 -- the same way for every network, so the checks of the other networks are
 -- not made ('servedNetworks'). The question about transactions needs to
 -- know the second, for the sync ('TxsFailure').
+--
+-- A failure comes with its reason, when what the client said establishes
+-- one (the type t'ServerReason'): 'callFailure' says which case has
+-- which.
 data CallFailure
   = -- | hw could not reach the host, and sent no part of the request: why
     -- ('unreachedReason')
-    HostUnreached !String
+    HostUnreached !(Maybe ServerReason) !String
   | -- | The host was reached, or the request could not be written, and the
     -- call failed: an error the store answered, no answer, or an answer hw
     -- could not read
-    CallFailed !String
+    CallFailed !(Maybe ServerReason) !String
   | -- | The answer passed 'answerLimit', and hw read no more of it
     TooLargeAnswer !String
   deriving (Eq, Show)
@@ -581,9 +618,23 @@ data CallFailure
 -- it failed
 callFailureMessage :: Text -> CallFailure -> String
 callFailureMessage host failure = case failure of
-  HostUnreached reason -> unreachableStore host reason
-  CallFailed message -> message
+  HostUnreached _ why -> unreachableStore host why
+  CallFailed _ message -> message
   TooLargeAnswer message -> message
+
+-- | The reason of a failed call to a store, if it has one. An answer too
+-- large has none: it tells nothing of the state of the server.
+callReason :: CallFailure -> Maybe ServerReason
+callReason failure = case failure of
+  HostUnreached reason _ -> reason
+  CallFailed reason _ -> reason
+  TooLargeAnswer _ -> Nothing
+
+-- | The failure of a command that a failed call to the store of the
+-- network at the host stops, with its message and its reason. It is the
+-- one place where a failed call becomes the failure of a command.
+failedCall :: AnyNetwork -> Text -> CallFailure -> Failure
+failedCall net host failure = serverFailure net (callReason failure) (callFailureMessage host failure)
 
 -- | A failure of the client of Haskoin Store ("Haskoin.Store.Api.Client")
 -- in the words of hw, told apart by whether the host was reached.
@@ -602,16 +653,26 @@ callFailureMessage host failure = case failure of
 -- (@Unexpected@). The readers of haskoin-client refuse a value they cannot
 -- read when they read the answer. So an answer that was read holds
 -- nothing that can still fail when a command uses it.
+--
+-- The reason of a failure is set here, from the case alone. The server
+-- is down ('ServerDown') when hw could not reach it, when it gave no
+-- answer, and when what answered is no store: an answer that does not
+-- follow HTTP, the error page of a server that fails or limits the
+-- requests ('errorPageReason'), or an answer that is not the JSON asked
+-- for. The store is not ready ('ServerNotReady') when it answers that it
+-- is busy ('apiErrorReason'). Every other case has no reason, since it
+-- does not say what a program could do: another error of the store, a
+-- redirect, a request hw could not write, an answer too large.
 callFailure :: Text -> StoreFailure -> CallFailure
 callFailure host failure = case failure of
-  Warpy.Unreachable why -> HostUnreached (unreachedReason why)
-  Warpy.Unanswered why -> CallFailed (unansweredStore host why)
-  Warpy.Refused _ err -> CallFailed (apiError host err)
-  Warpy.Unexpected status _ -> CallFailed (unreadableError host (statusCode status))
-  Warpy.Undecodable _ why -> CallFailed (unreadableAnswer host why)
+  Warpy.Unreachable why -> HostUnreached (Just ServerDown) (unreachedReason why)
+  Warpy.Unanswered why -> CallFailed (Just ServerDown) (unansweredStore host why)
+  Warpy.Refused _ err -> CallFailed (apiErrorReason err) (apiError host err)
+  Warpy.Unexpected status _ -> CallFailed (errorPageReason (statusCode status)) (unreadableError host (statusCode status))
+  Warpy.Undecodable _ why -> CallFailed (Just ServerDown) (unreadableAnswer host why)
   Warpy.AnswerTooLarge limit -> TooLargeAnswer ("The store at " <> cs host <> " sent an answer of more than " <> show (limit `div` (1024 * 1024)) <> " MiB, which hw does not read")
-  Warpy.Redirected status location -> CallFailed (redirectedStore host (statusCode status) location)
-  Warpy.Unwritable _ why -> CallFailed ("hw cannot ask the store at " <> cs host <> " this question: " <> cs why)
+  Warpy.Redirected status location -> CallFailed Nothing (redirectedStore host (statusCode status) location)
+  Warpy.Unwritable _ why -> CallFailed Nothing ("hw cannot ask the store at " <> cs host <> " this question: " <> cs why)
 
 -- | The message of a store that answered a question with a redirect, with
 -- its HTTP status and the address it names. hw follows none: it asks the
@@ -634,10 +695,12 @@ storeOfHealthPage location = fromMaybe location (Text.stripSuffix "health" locat
 
 -- | Why a question to the store at the host failed: its address is no
 -- web address, and nothing was sent, as for a host hw could not reach;
--- or the client failed ('callFailure')
+-- or the client failed ('callFailure'). An address that is no web
+-- address has no reason: hw tried no server, so it does not know that
+-- one is down, and the configuration is what to correct.
 askFailure :: Text -> Either Text StoreFailure -> CallFailure
 askFailure host failure = case failure of
-  Left why -> HostUnreached ("the address " <> cs host <> " is not valid: " <> cs why)
+  Left why -> HostUnreached Nothing ("the address " <> cs host <> " is not valid: " <> cs why)
   Right failed -> callFailure host failed
 
 -- | The message of an error that the store answered
@@ -647,6 +710,31 @@ apiError host err = case err of
   ServerBusy _ -> "The store at " <> cs host <> " is busy: wait, then try again"
   WalletFailed -> "The store at " <> cs host <> " failed to read the addresses asked about: try again later"
   MethodNotAllowed _ -> "The store at " <> cs host <> " does not take this request. hw needs Haskoin Store 4 or later"
+
+-- | The reason of an HTTP error that is not one of haskoin-store, by its
+-- status: the page of a proxy, or of another server at the address. The
+-- server is down ('ServerDown') for a status that says the server
+-- failed, 500 and above, as the 502 of a proxy in front of a store that
+-- is gone, and for 429, the limit on the requests: the user can only
+-- wait. Any other status has no reason. It says that the server refuses
+-- the request, as 401 and 403 do, or that nothing is at that path, as
+-- 404 does ('noStoreThere'): waiting clears neither, and the address of
+-- the configuration is what to look at.
+errorPageReason :: Int -> Maybe ServerReason
+errorPageReason status
+  | status == 429 || status >= 500 = Just ServerDown
+  | otherwise = Nothing
+
+-- | The reason of an error that the store answered, if it has one: a
+-- store that answers that it is busy is not ready, and the same question
+-- works later. The other errors are about the question, or do not say
+-- whether waiting helps.
+apiErrorReason :: ApiError -> Maybe ServerReason
+apiErrorReason err = case err of
+  ServerBusy _ -> Just ServerNotReady
+  ApiExcept _ -> Nothing
+  WalletFailed -> Nothing
+  MethodNotAllowed _ -> Nothing
 
 -- | Why hw could not reach a store, from what the client said: the
 -- connection timed out (the client says it took longer than the bound on
@@ -881,7 +969,7 @@ healthIn net host = do
   return $ case answer of
     Right health -> Right health
     Left failure -> case askFailure host failure of
-      HostUnreached reason -> Left reason
+      HostUnreached _ why -> Left why
       failed -> Left (callFailureMessage host failed)
 
 -- | The message of an answer of the store that hw could not read, and
@@ -1074,7 +1162,7 @@ newHealthAnswers = HealthAnswers <$> newMVar Map.empty
 -- day is covered with nothing to remember. The wait is hardly longer for
 -- it: a sync asks nothing else between those questions and the second
 -- check.
-checkedOnce :: (NetworkRecord net) => HealthAnswers -> net -> Store n -> Store n
+checkedOnce :: (HwNetwork n) => HealthAnswers -> Network n -> Store n -> Store n
 checkedOnce (HealthAnswers cell) net store =
   store
     { storeHealth = health,
@@ -1088,12 +1176,15 @@ checkedOnce (HealthAnswers cell) net store =
       storeBlockTransactions = checked . storeBlockTransactions store,
       storeBalances = checked . storeBalances store,
       storeAddressTxs = \addr count -> checked (storeAddressTxs store addr count),
-      storeTransactions = checkedAs (TxsFailed . healthMessage) . storeTransactions store,
+      storeTransactions = checkedAs (TxsFailed . unhealthy) . storeTransactions store,
       storeUnspents = checked . storeUnspents store,
       storeRawTransactions = checked . storeRawTransactions store,
-      storePublish = checkedAs (PublishFailed . healthMessage) . storePublish store
+      storePublish = checkedAs (PublishFailed . unhealthy) . storePublish store
     }
   where
+    -- The failure of a question that the health check of the store stops
+    unhealthy :: HealthFailure -> Failure
+    unhealthy = failedHealth (AnyNetwork net)
     -- Requests in parallel wait for the first one to ask, so that the
     -- run never asks twice
     answers :: IO StoreAnswers
@@ -1106,7 +1197,7 @@ checkedOnce (HealthAnswers cell) net store =
     health :: ExceptT HealthFailure IO ()
     health = ExceptT ((.firstHealth) <$> answers)
     checked :: ExceptT Failure IO a -> ExceptT Failure IO a
-    checked = checkedAs failedHealth
+    checked = checkedAs unhealthy
     -- A question, asked once the store has passed its health check, whose
     -- failure is given in the form of the failures of the question
     checkedAs :: (HealthFailure -> e) -> ExceptT e IO a -> ExceptT e IO a
@@ -1182,17 +1273,20 @@ noStore net =
       storeBlockTransactions = const refused,
       storeBalances = const refused,
       storeAddressTxs = \_ _ -> refused,
-      storeTransactions = const (throwError (TxsFailed refusal)),
+      storeTransactions = const (throwError (TxsFailed unserved)),
       storeUnspents = const refused,
       storeRawTransactions = const refused,
-      storePublish = const (throwError (PublishFailed refusal)),
+      storePublish = const (throwError (PublishFailed unserved)),
       storeListingPause = 0,
       storeFailed = const (return ())
     }
   where
     refusal = noServer net
+    -- The failure of a question, as that of the health check
+    -- ('failedHealth')
+    unserved = failureBecause Reason.NoServer refusal
     refused :: ExceptT Failure IO a
-    refused = failWith refusal
+    refused = throwError unserved
 
 -- | The store of hw on a network: the web API of the haskoin-store at
 -- the address given, asked through the clients of the run
@@ -1222,12 +1316,12 @@ webStore connections net host =
       storeRawTransactions =
         batched callFailed $ askList getTxsRaw . GetTxsRaw,
       storePublish = \tx -> do
-        published <- withExceptT (publishFailure host) (ExceptT (askOn sendingClient (\client -> storeCall client postTx (PostTx tx))))
+        published <- withExceptT (publishFailure (AnyNetwork net) host) (ExceptT (askOn sendingClient (\client -> storeCall client postTx (PostTx tx))))
         -- The store took a transaction, and hw cannot tell that it is not
         -- the one it handed over
         unless (published.txid == txHash tx) $
           throwError $
-            MaybePublished ("The store returned the wrong transaction id: " <> cs (txHashToHex published.txid)),
+            MaybePublished (failureSaying ("The store returned the wrong transaction id: " <> cs (txHashToHex published.txid))),
       storeListingPause = 1000000,
       storeFailed = const (return ())
     }
@@ -1237,24 +1331,31 @@ webStore connections net host =
     -- own. A server hw could not reach at all is told apart from every
     -- other failure. A store that is not healthy answers 503 with its
     -- report, which is an answer.
+    --
+    -- Each failure gets the reason that the case establishes: that of
+    -- the failed call ('callFailure'), another network when the report
+    -- names one, and that of a store which cannot serve
+    -- ('storeRefusal'). An address without a store, a redirect and a
+    -- report that names no network have none: they say that the address
+    -- is to be corrected, or the store upgraded, and not which.
     health :: ExceptT HealthFailure IO ()
     health = do
       answer <- liftIO $ ask getHealth GetHealth
       case answer of
-        Left (Right (Warpy.Refused status _)) | statusCode status == 404 -> throwError (Unhealthy (noStoreThere host net))
-        Left (Right (Warpy.Unexpected status _)) | statusCode status == 404 -> throwError (Unhealthy (noStoreThere host net))
-        Left (Right (Warpy.Redirected status location)) -> throwError (Unhealthy (redirectedStore host (statusCode status) (storeOfHealthPage location)))
+        Left (Right (Warpy.Refused status _)) | statusCode status == 404 -> throwError (Unhealthy Nothing (noStoreThere host net))
+        Left (Right (Warpy.Unexpected status _)) | statusCode status == 404 -> throwError (Unhealthy Nothing (noStoreThere host net))
+        Left (Right (Warpy.Redirected status location)) -> throwError (Unhealthy Nothing (redirectedStore host (statusCode status) (storeOfHealthPage location)))
         Left failure -> case askFailure host failure of
-          HostUnreached reason -> throwError (Unreachable host reason)
-          failed -> throwError (Unhealthy (callFailureMessage host failed))
+          HostUnreached reason why -> throwError (Unreachable reason host why)
+          failed -> throwError (Unhealthy (callReason failed) (callFailureMessage host failed))
         Right report -> do
           -- The network comes first: the health of the store of
           -- another network says nothing of this one
           case healthNetwork report of
             Just served | served == cs net.name -> return ()
-            Just served -> throwError (Unhealthy (otherNetworkStore host net served))
-            Nothing -> throwError (Unhealthy (noNetworkStore host))
-          forM_ (storeRefusal host report) (throwError . Unhealthy)
+            Just served -> throwError (Unhealthy (Just WrongNetwork) (otherNetworkStore host net served))
+            Nothing -> throwError (Unhealthy Nothing (noNetworkStore host))
+          forM_ (storeRefusal host report) throwError
     -- A question to the store at the address, through the client of the
     -- run that keeps its connections ('storeClient'). hw asks it once: the
     -- client sends it again by itself, on a new connection, when the store
@@ -1284,12 +1385,12 @@ webStore connections net host =
     -- answer too large apart for the sync
     txsFailure = \case
       TooLargeAnswer message -> TxsTooLarge message
-      failure -> TxsFailed (callFailureMessage host failure)
+      failure -> TxsFailed (callFailed failure)
     failing :: IO (Either (Either Text StoreFailure) o) -> ExceptT Failure IO o
     failing = withExceptT (callFailed . askFailure host) . ExceptT
     -- The failure of a command that a failed call to this store stops
     callFailed :: CallFailure -> Failure
-    callFailed = failureSaying . callFailureMessage host
+    callFailed = failedCall (AnyNetwork net) host
     -- The items asked about, a hundred at a time, each request its own
     -- answer, the answers in the order asked. A failure of any request,
     -- in the form given, fails the question.
@@ -1304,8 +1405,8 @@ webStore connections net host =
 
 {- Failures of the store -}
 
--- | The store, noting the message of each of its failures in the list, in
--- the order they happen: each question it did not answer, its health
+-- | The store, noting each of its failures in the list, in the order
+-- they happen: each question it did not answer, its health
 -- check included, and each answer hw refused ('refusedAnswer'). A command
 -- over several networks tells this way a failure of a store, after which
 -- it goes on with the other networks, from a failure of its own, after
@@ -1315,7 +1416,12 @@ webStore connections net host =
 -- would not tell it: the question a scan asks at its limit says "The
 -- store reports ..." too, and the answer of the user to it is no failure
 -- of the store.
-notingFailures :: IORef [String] -> Store n -> Store n
+--
+-- Each failure is noted whole, as the command gets it, with its reason:
+-- the failure of a health check as 'failedHealth' gives it, and that of
+-- a question about transactions or of a sending as 'txsFailed' and
+-- 'publishFailed' do.
+notingFailures :: (HwNetwork n) => IORef [Failure] -> Store n -> Store n
 notingFailures noted store =
   store
     { storeHealth = notedHealth (storeHealth store),
@@ -1329,7 +1435,7 @@ notingFailures noted store =
       -- An answer too large that the sync then asks about in halves is
       -- noted too: only the failure that ends the action counts
       -- ('storeFailureApart')
-      storeTransactions = \txids -> storeTransactions store txids `catchError` \failure -> liftIO (note (txsFailureMessage failure)) >> throwError failure,
+      storeTransactions = \txids -> storeTransactions store txids `catchError` \failure -> liftIO (note (txsFailed failure)) >> throwError failure,
       storeUnspents = noted' . storeUnspents store,
       storeRawTransactions = noted' . storeRawTransactions store,
       -- A store that says it did not publish a transaction has not
@@ -1338,7 +1444,7 @@ notingFailures noted store =
         storePublish store tx `catchError` \failure -> do
           case failure of
             NotPublished _ -> return ()
-            _ -> liftIO (note (publishFailureMessage failure))
+            _ -> liftIO (note (publishFailed failure))
           throwError failure,
       storeFailed = \failure -> storeFailed store failure >> note failure
     }
@@ -1346,9 +1452,9 @@ notingFailures noted store =
     -- The questions may be asked in parallel ('inParallel')
     note failure = atomicModifyIORef' noted (\failures -> (failures <> [failure], ()))
     noted' :: ExceptT Failure IO a -> ExceptT Failure IO a
-    noted' question = question `catchError` \failure -> liftIO (note (failureText failure)) >> throwError failure
+    noted' question = question `catchError` \failure -> liftIO (note failure) >> throwError failure
     notedHealth :: ExceptT HealthFailure IO () -> ExceptT HealthFailure IO ()
-    notedHealth check = check `catchError` \failure -> liftIO (note (healthMessage failure)) >> throwError failure
+    notedHealth check = check `catchError` \failure -> liftIO (note (failedHealth (networkOfStore store) failure)) >> throwError failure
 
 -- | Run something the store answers, the checks of its answer included:
 -- any failure of it is a failure of the store, which it is told of
@@ -1359,7 +1465,7 @@ notingFailures noted store =
 -- check its answer, and do nothing else: a failure of the database in it
 -- would pass for one of the store.
 answeredBy :: (MonadIO m) => Store n -> ExceptT Failure m a -> ExceptT Failure m a
-answeredBy store action = action `catchError` \failure -> liftIO (storeFailed store (failureText failure)) >> throwError failure
+answeredBy store action = action `catchError` \failure -> liftIO (storeFailed store failure) >> throwError failure
 
 -- | Refuse an answer of the store, for the reason given as Left: a
 -- failure of the store ('answeredBy')
@@ -1368,16 +1474,22 @@ refusedAnswer store = answeredBy store . orFail
 
 -- | Run an action on the store, and tell a failure of the store from any
 -- other one. A failure of the store, a question it did not answer or an
--- answer hw refused, is Left with its message: the action ended there. A
+-- answer hw refused, is Left with that failure: the action ended there. A
 -- failure of anything else fails the action: the user who answers no to
 -- a question, or a row of the database that does not read. The action is
 -- given the store that notes its failures ('notingFailures').
+--
+-- The failure that ends the action is one of the store when it equals
+-- one the store noted, whole: the sentence and the reason. Code between
+-- the store and the end of the action that put other words around a
+-- failure of the store would make it a failure of the action itself, as
+-- it always did.
 --
 -- sync and recover go over every network this way. When the store of a
 -- network fails, they report that network and go on with the others,
 -- since the other stores have nothing to do with it. A failure of their
 -- own would fail on every network alike, and stops them.
-storeFailureApart :: (MonadIO m) => Store n -> (Store n -> ExceptT Failure m a) -> ExceptT Failure m (Either Failure a)
+storeFailureApart :: (MonadIO m, HwNetwork n) => Store n -> (Store n -> ExceptT Failure m a) -> ExceptT Failure m (Either Failure a)
 storeFailureApart store action = do
   noted <- liftIO $ newIORef []
   result <- lift $ runExceptT (action (notingFailures noted store))
@@ -1385,7 +1497,7 @@ storeFailureApart store action = do
     Right answer -> return (Right answer)
     Left failure -> do
       byStore <- liftIO $ readIORef noted
-      if failureText failure `elem` byStore then return (Left failure) else throwError failure
+      if failure `elem` byStore then return (Left failure) else throwError failure
 
 {- Asking -}
 
@@ -1435,19 +1547,19 @@ servedNetworks hostOn stores nets = do
     Served
       { servedUp = [net | (net, Nothing) <- checked],
         servedNot = [net | (net, Just (NoServer _)) <- checked],
-        servedDown = [(net, failedHealth failure) | (net, Just failure) <- checked, isDown failure]
+        servedDown = [(net, failedHealth net failure) | (net, Just failure) <- checked, isDown failure]
       }
   where
     -- The checks of the networks, given the addresses hw could not reach
-    -- so far, each with the reason
+    -- so far, each with why, which the other networks there fail with
     checkEach _ [] = return []
     checkEach unreached (net : rest)
       | Just host <- hostOn net,
-        Just (_, reason) <- find (sameServer host . fst) unreached =
-          ((net, Just (Unreachable host reason)) :) <$> checkEach unreached rest
+        Just (_, unreachable) <- find (sameServer host . fst) unreached =
+          ((net, Just (unreachable host)) :) <$> checkEach unreached rest
       | otherwise = do
           failure <- withAnyNetwork net (healthFailure . storeOn stores)
-          let unreachedNow = [(host, reason) | Just (Unreachable host reason) <- [failure]] <> unreached
+          let unreachedNow = [(host, \other -> Unreachable reason other why) | Just (Unreachable reason host why) <- [failure]] <> unreached
           ((net, failure) :) <$> checkEach unreachedNow rest
     isDown (NoServer _) = False
     isDown _ = True
@@ -1460,7 +1572,7 @@ requireSomeNetwork :: Served -> Either Failure ()
 requireSomeNetwork served
   | not (null (servedUp served)) = Right ()
   | (_, failure) : _ <- servedDown served = Left failure
-  | otherwise = Left (failureSaying (noServers (servedNot served)))
+  | otherwise = Left (failureBecause Reason.NoServer (noServers (servedNot served)))
 
 -- | The refusal of a command over several networks, none of which has a
 -- server: the networks, and the command that sets the server of one. One
@@ -1582,15 +1694,15 @@ data Handed
 -- lists the transaction, or it does not, and the transaction may then
 -- have been refused, for a fee below what the nodes relay for instance,
 -- or may just be slow to come back.
-handOver :: Store n -> Tx n -> ExceptT Failure IO Handed
+handOver :: (HwNetwork n) => Store n -> Tx n -> ExceptT Failure IO Handed
 handOver store tx = do
   checkHealth store
   ExceptT $ handed <$> runExceptT (storePublish store tx)
   where
     handed answer = case answer of
       Right () -> Right Taken
-      Left (MaybePublished failure) -> Right (MaybeTaken failure)
-      Left failure -> Left (failureSaying (publishFailureMessage failure))
+      Left (MaybePublished failure) -> Right (MaybeTaken (failureText failure))
+      Left failure -> Left (publishFailed failure)
 
 -- | Whether the store lists a transaction that hw handed to it
 -- ('handOver'), once the wait for it is over ('listedSoon'): the only

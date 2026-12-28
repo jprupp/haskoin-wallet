@@ -195,6 +195,7 @@ import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), WalletNaming (..), 
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Export.Journal (paymentReceived, paymentSent, saysWhatItDid, transactionName)
 import Haskoin.Wallet.Export.TxSelection (TxSelection (..), keepsTx)
+import Haskoin.Wallet.Failure (Failure, orFail)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, NetworkRecord, On (..), sameNetwork)
 import Haskoin.Wallet.Report.Layout
 import Haskoin.Wallet.Report.Price (priceText, valueAt, valueText)
@@ -376,7 +377,7 @@ assetTransactions asset = length (nubOrd [lineTxid line | activity <- activityPo
 -- a portfolio it covers reached ('refuseAhead'). Any statement is
 -- refused when the history takes the balance of a portfolio below zero,
 -- which a sound history never does.
-accountStatement :: StatementScope -> ZoneAt -> PeriodStart -> StatementDate -> [PortfolioHistory] -> Either String AccountStatement
+accountStatement :: StatementScope -> ZoneAt -> PeriodStart -> StatementDate -> [PortfolioHistory] -> Either Failure AccountStatement
 accountStatement asked zoneAt start@(PeriodStart firstDay startZone) end histories = do
   refuseBehind scope zoneAt end histories
   assets <- forM (networksOf histories) $ \(AnyNetwork net) -> do
@@ -394,7 +395,7 @@ accountStatement asked zoneAt start@(PeriodStart firstDay startZone) end histori
     -- The block before the period is no higher than the last one
     refuseAhead scope (AnyNetwork net) lastBlock histories
     portfolios <- forM pools $ \(history, transactions) ->
-      portfolioActivity zoneAt naming net seenBy openingBlock lastBlock history transactions
+      orFail (portfolioActivity zoneAt naming net seenBy openingBlock lastBlock history transactions)
     return
       AssetActivity
         { activityNetwork = AnyNetwork net,

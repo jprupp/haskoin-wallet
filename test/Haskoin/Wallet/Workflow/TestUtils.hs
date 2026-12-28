@@ -79,10 +79,12 @@ module Haskoin.Wallet.Workflow.TestUtils
 
     -- * The whole text of an answer
     jsonText,
+    jsonTextTyping,
     datedAsFixtures,
     fundedLedger,
     answerInLedger,
     withBchDown,
+    withBchMissing,
     lastSyncInJanuary,
     portfolio1SyncInNovember,
     portfolio1StoppedAt800000,
@@ -128,6 +130,7 @@ module Haskoin.Wallet.Workflow.TestUtils
     recoveredOf,
     searchedOf,
     leftOutOf,
+    leftOutKindsOf,
     unspendableOf,
     bitcoinAccountsNotSearchedOf,
     walletsImportedOf,
@@ -255,7 +258,7 @@ import Haskoin.Wallet.Database.Coin (CoinLock (..), JsonCoin (..), LeftCoin (..)
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Placed (..), PortfolioRef (..), WalletShown (..), placedAt)
 import Haskoin.Wallet.Database.Tag (TagUse (..))
 import Haskoin.Wallet.Database.TxInfo
-import Haskoin.Wallet.Failure (failureText)
+import Haskoin.Wallet.Failure (FailureKind, failureKind, failureText)
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Keys (AccountKind (..), MnemonicPass (..), PoolPath, foreignKindName, legacyPath)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
@@ -661,27 +664,35 @@ shortCoinArg tx i = shortOf (coinArg tx i) <> ":" <> show i
 
 -- | Run hw with --json and nothing typed: the code it exits with, and all
 -- that it wrote on its output, for a test that compares the whole text of
--- an answer with a literal. Two values of an answer differ from run to
+-- an answer with a literal. Some values of an answer differ from run to
 -- run, and no setup can fix them, so each gets a fixed text in its place:
 --
 -- * the address of the fake store, whose port is the one the system gave
 --   it, reads http:\/\/127.0.0.1:1\/, the store of 'withHome'. An error
 --   about a store names it.
 -- * the hash under "bestblock" is 64 zeros: the fake store dates its best
---   block from the clock.
+--   block from the clock. So is the hash of the block that a store on
+--   another chain does not have, which the error about that store names.
+-- * the home of the test, a folder the system names, reads \/home\/example.
+--   An error about a file of hw names it.
 --
 -- The times at which hw created a row are the fixed ones of
 -- 'datedAsFixtures', when the test calls it first.
 jsonText :: FilePath -> [String] -> IO (ExitCode, Text)
-jsonText home args = do
-  run <- hw home (args <> ["--json"]) []
+jsonText home args = jsonTextTyping home args []
+
+-- | 'jsonText', with the lines given typed as the answers to the
+-- questions of the command
+jsonTextTyping :: FilePath -> [String] -> [Text] -> IO (ExitCode, Text)
+jsonTextTyping home args typed = do
+  run <- hw home (args <> ["--json"]) typed
   server <- serverOf home
-  return (run.runExit, withoutBestBlocks (Text.replace server "http://127.0.0.1:1/" run.runOut))
+  return (run.runExit, foldr withoutHashAfter (inExampleHome (Text.replace server "http://127.0.0.1:1/" run.runOut)) ["\"bestblock\": \"", "does not have the block "])
   where
-    withoutBestBlocks text = case Text.splitOn bestBlockKey text of
-      before : after -> Text.concat (before : [bestBlockKey <> Text.replicate 64 "0" <> Text.drop 64 rest | rest <- after])
+    inExampleHome = Text.replace (Text.pack home) "/home/example"
+    withoutHashAfter before text = case Text.splitOn before text of
+      start : after -> Text.concat (start : [before <> Text.replicate 64 "0" <> Text.drop 64 rest | rest <- after])
       [] -> text
-    bestBlockKey = "\"bestblock\": \""
 
 -- | Date what a home holds at fixed times, so that the answers give the
 -- same times at each run, and list the pending transactions in one order.
@@ -741,8 +752,19 @@ answerInLedger args =
 -- given and whose server of bch is down, before its first sync. A sync
 -- there reads btc alone, and bch stays a network that never synced.
 withBchDown :: Chain -> (FilePath -> IO a) -> IO a
-withBchDown chain test =
-  withChainDownOn [AnyNetwork bch] chain $ \home _ -> do
+withBchDown = withoutBch (withChainDownOn [AnyNetwork bch])
+
+-- | 'withBchDown', with a server that has no store of bch in place of
+-- one whose store of bch is down: it answers 404 for bch
+-- ('withChainMissing')
+withBchMissing :: Chain -> (FilePath -> IO a) -> IO a
+withBchMissing = withoutBch (withChainMissing [AnyNetwork bch])
+
+-- | The home of 'withBchDown', at the server given, which serves btc
+-- alone
+withoutBch :: (Chain -> (FilePath -> IORef Chain -> IO a) -> IO a) -> Chain -> (FilePath -> IO a) -> IO a
+withoutBch withServer chain test =
+  withServer chain $ \home _ -> do
     setShownNetworks home ["btc", "bch"]
     newTestPortfolio home
     _ <- answer home ["receive"] []
@@ -1039,7 +1061,7 @@ notServedOf = \case
 
 -- | The networks a sync left out, each with the failure of its store
 notSyncedOf :: Response -> Either String [(String, Text)]
-notSyncedOf (ResponseSync _ _ notSynced _ _) = Right [(net.name, failure) | (net, failure) <- notSynced]
+notSyncedOf (ResponseSync _ _ notSynced _ _) = Right [(net.name, Text.pack (failureText failure)) | (net, failure) <- notSynced]
 notSyncedOf other = Left (show other)
 
 -- | The transactions a sync handed to the store again, and that the store
@@ -1069,8 +1091,14 @@ searchedOf other = Left (show other)
 -- | The networks recover left out, each with the failure of its store, as
 -- it prints them after "left out"
 leftOutOf :: Response -> Either String [(String, Text)]
-leftOutOf (ResponseRecover _ _ _ _ _ _ _ _ leftOut _ _) = Right [(net.name, failure) | (net, failure) <- leftOut]
+leftOutOf (ResponseRecover _ _ _ _ _ _ _ _ leftOut _ _) = Right [(net.name, Text.pack (failureText failure)) | (net, failure) <- leftOut]
 leftOutOf other = Left (show other)
+
+-- | The networks recover left out, each with the kind of the failure of
+-- its store: its reason, if it has one, as the answer gives it
+leftOutKindsOf :: Response -> Either String [(String, FailureKind)]
+leftOutKindsOf (ResponseRecover _ _ _ _ _ _ _ _ leftOut _ _) = Right [(net.name, failureKind failure) | (net, failure) <- leftOut]
+leftOutKindsOf other = Left (show other)
 
 -- | The funds recover found at paths hw cannot spend from: the network,
 -- the kind and the path of each account, how many of its addresses were

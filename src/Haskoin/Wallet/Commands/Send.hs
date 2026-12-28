@@ -50,7 +50,7 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Rival (fillRivals)
 import Haskoin.Wallet.Database.TxInfo (allPools, liveSummary)
-import Haskoin.Wallet.Failure (Failure, failWith, failureText, orFail, reworded)
+import Haskoin.Wallet.Failure (Failure, Reason (Declined), failBecause, failWith, failureText, orFail, reworded)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), onNetwork)
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Store
@@ -203,7 +203,7 @@ sendTxRead cfg stores choice agreement givenM (TxFileRead (TxFile netM tsd _ _) 
           seenM <- mapM (seenFromPlace . snd) poolM
           liftIO $ showBeforeQuestion (configNoPager cfg) =<< txAnswerDoc naming net seenM choice shown
           confirmed <- askYes terminal (ScriptOption "--yes") "Send this transaction to the network? This cannot be undone."
-          unless confirmed $ failWith "The transaction was not sent"
+          unless confirmed $ failBecause Declined "The transaction was not sent"
         else -- No view comes before this sending: the warnings stand alone
           forM_ (standaloneWarnings naming shown) $ \warning ->
             liftIO $ tell terminal ("Warning: " <> warning)

@@ -70,7 +70,7 @@ import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database (runDB)
 import Haskoin.Wallet.Database.Failure (catchDatabaseFailure)
 import Haskoin.Wallet.Database.Portfolio (noWallets)
-import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, orFail)
+import Haskoin.Wallet.Failure (Failure, Reason (Declined), failBecause, failWith, failureSaying, orFail)
 import Haskoin.Wallet.FileIO (privateDirectory)
 import Haskoin.Wallet.Indexer.Accounts (networkDescriptors, writeAccounts)
 import Haskoin.Wallet.Indexer.Address (indexerAddress, indexerNetworks, indexerPort, runsIndexer)
@@ -521,4 +521,4 @@ confirm yes notice asked refused =
   unless yes $ do
     liftIO $ mapM_ (tell terminal) notice
     agreed <- askYes terminal (ScriptOption "--yes") asked
-    unless agreed $ failWith refused
+    unless agreed $ failBecause Declined refused

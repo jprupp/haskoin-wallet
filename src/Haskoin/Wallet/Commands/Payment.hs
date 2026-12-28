@@ -76,7 +76,7 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
-import Haskoin.Wallet.Failure (Failure, failWith, failureText, orFail, reworded)
+import Haskoin.Wallet.Failure (Failure, Reason (Declined), failBecause, failWith, failureText, orFail, reworded)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), onNetwork)
@@ -151,7 +151,7 @@ confirmFeeRate yes chosen = do
             <> " is above "
             <> show highFeeRate
             <> ", the most hw takes without asking. Prepare the transaction anyway?"
-      unless accepted $ failWith "The transaction was not prepared: give a lower --fee-rate"
+      unless accepted $ failBecause Declined "The transaction was not prepared: give a lower --fee-rate"
   where
     feeByte = chosenRate chosen
 
@@ -217,7 +217,7 @@ confirmBehind yes why =
   unless yes $ do
     liftIO $ mapM_ (tell terminal) why
     agreed <- askYes terminal (ScriptOption "--yes") "Prepare the transaction anyway, with a lock time of 0?"
-    unless agreed $ failWith "The transaction was not prepared: run sync first"
+    unless agreed $ failBecause Declined "The transaction was not prepared: run sync first"
 
 -- | Ask before a transaction of the pool is kept that joins groups of
 -- coins the user keeps apart with tags, unless --yes: the coins it spends
@@ -247,7 +247,7 @@ confirmMixing cfg yes unit pool asksAbout asked declined tsd =
     when (asksAbout groups) $ do
       liftIO $ showBeforeQuestion (configNoPager cfg) (mixingDoc unit groups)
       agreed <- askYes terminal (ScriptOption "--yes") asked
-      unless agreed $ failWith declined
+      unless agreed $ failBecause Declined declined
 
 -- | 'confirmMixing' for a payment just built, which preparetx, send,
 -- preparesendall and sendall ask the same way. The tags are those the

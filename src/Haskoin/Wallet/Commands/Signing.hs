@@ -47,7 +47,7 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Rival (fillRivals)
 import Haskoin.Wallet.Database.TxInfo
-import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, orFail)
+import Haskoin.Wallet.Failure (Failure, Reason (Declined), failBecause, failWith, failureSaying, orFail)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
@@ -157,7 +157,7 @@ signedFileOf signing = case (signing.input, signing.output) of
   (Just file, Nothing) -> do
     checkFileToReplace file
     replacing <- if signing.yes then return True else askYes terminal (ScriptOption "--yes or --output") (replaceQuestion file)
-    unless replacing $ failWith "The transaction was not signed: give an --output file to write it to"
+    unless replacing $ failBecause Declined "The transaction was not signed: give an --output file to write it to"
     return (ReplacedFile file)
   (Nothing, Nothing) -> return NoSignedFile
   where

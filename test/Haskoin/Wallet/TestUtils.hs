@@ -65,7 +65,7 @@ import Haskoin.Wallet.Database.Coin (JsonCoin (..), LeftCoin)
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Placed (..), Portfolio (..), PortfolioRef (..), PortfolioShown (..), WalletShown (..), getWallets, insertWallet, placedAt, portfolioAt, portfolioPool, walletIndex)
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), HeldElsewhere (..), MyInputs (..), MyOutputs (..), PendingStatus (..), TxInfo (..), TxStatus (..), TxSummary (..), TxTags (..), TxType (..), noTxTags, pendingSigned, summaryFeeRate)
 import Haskoin.Wallet.Export.Sheet (Cell (..), Sheet (..))
-import Haskoin.Wallet.Failure (Failure, failWith, failureText)
+import Haskoin.Wallet.Failure (Failure, ServerReason (..), failWith, failureSaying, failureText)
 import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), MnemonicPass (..), PoolPath (..), PublicSeed (..), SeedSecret (..), foreignAddress, keyAddress, kindNamed, legacyPath, pathStep, seedOf, signingKey)
 import Haskoin.Wallet.Keys.Entropy (Sources (..), systemEntropy)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, NetworkRecord, On (..), networkNamed, portfolioNetworks, sameNetwork)
@@ -2106,9 +2106,10 @@ firstSyncAt headers = Store.preparationCheck (Store.PreparationHealth Store.Prep
 healthAnswer :: Store.Health -> Text
 healthAnswer = cs . encode
 
--- | The store, failing its health check: it is there, and down
+-- | The store, failing its health check: it is there, and down, as a
+-- store that says that it is not ready
 unhealthy :: Store n -> Store n
-unhealthy store = store {storeHealth = throwError (Unhealthy "The store is down")}
+unhealthy store = store {storeHealth = throwError (Unhealthy (Just ServerNotReady) "The store is down")}
 
 -- | The store of a network without a server: its health check says so,
 -- which is no failure
@@ -2119,7 +2120,7 @@ withoutServer store = store {storeHealth = throwError (NoServer "The network has
 -- health check says so, as the check of every other network at that
 -- server would
 unreachableHost :: Store n -> Store n
-unreachableHost store = store {storeHealth = throwError (Unreachable "https://api.haskoin.com/bch/" "the connection timed out")}
+unreachableHost store = store {storeHealth = throwError (Unreachable (Just ServerDown) "https://api.haskoin.com/bch/" "the connection timed out")}
 
 -- | The store, answering that it did not publish any transaction handed to
 -- it, with the message given: what a haskoin-store answers when it can
@@ -2130,13 +2131,13 @@ refusingToPublish message store = store {storePublish = \_ -> throwError (NotPub
 -- | The store, never handed the transaction, with the message given: a
 -- store that hw could not reach, for instance
 failingToPublish :: String -> Store n -> Store n
-failingToPublish message store = store {storePublish = \_ -> throwError (PublishFailed message)}
+failingToPublish message store = store {storePublish = \_ -> throwError (PublishFailed (failureSaying message))}
 
 -- | The store, which may have taken a transaction handed to it and gave
 -- no answer that says so, with the message given: a store that did not
 -- answer in time, for instance
 maybePublishing :: String -> Store n -> Store n
-maybePublishing message store = store {storePublish = \_ -> throwError (MaybePublished message)}
+maybePublishing message store = store {storePublish = \_ -> throwError (MaybePublished (failureSaying message))}
 
 -- | The store, noting every transaction handed to it for the network
 notingPublished :: IORef [Tx n] -> Store n -> Store n

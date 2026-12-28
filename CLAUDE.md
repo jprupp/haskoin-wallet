@@ -167,8 +167,12 @@ Read a file before any work on what its line names.
 - A command fails with a `Failure` (`Failure.hs`; its header says where
   `Either String` stays): `failWith` a sentence, `orFail` an `Either String`,
   `reworded` to change the words, `liftMaybe (failureSaying …)` a built one.
+  With a reason for `--json`: `failBecause`, `failureBecause`, `serverFailure`.
 - haskoin-indexer has a `Failure` too: import it as `Indexer.Failure`. In a
-  test, an expected failure built with `<>` is `Left (failureSaying (…))`.
+  test, an expected failure built with `<>` is `Left (failureSaying (…))`, and
+  a string literal is one without a reason: it never equals one that has one.
+- `Reason` and `ServerReason` share constructor names with `DatabaseFailure`,
+  `NetworkHost`, `HealthFailure` and `ChainRefusal`: import them `as Reason`.
 
 ### Test helpers
 

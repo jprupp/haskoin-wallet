@@ -17,6 +17,7 @@ import Haskoin.Wallet.Cli.Response (Response (..), responseFailed)
 import Haskoin.Wallet.Database.Account (CoinTotals (..))
 import Haskoin.Wallet.Database.Address (AddressFunds (..))
 import Haskoin.Wallet.Database.Portfolio (ActiveAfter (..), PortfolioRef (..))
+import Haskoin.Wallet.Failure (failureSaying)
 import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Sync (SyncAfter (..))
 import Haskoin.Wallet.TestUtils (fakeTxHash, mainAccountRef, mainPortfolioRef, ownOutputsIn, paidAddressRow, quietSync, seenTime, shownPortfolio, shownWallet)
@@ -118,7 +119,7 @@ spec = do
   -- network, as the public one serves no regtest, is no failure.
   describe "An answer hw exits with a failure for" $ do
     it "is a sync that left out a network whose store is down" $
-      responseFailed (ResponseSync [quietSync] [] [(AnyNetwork bch, downStore)] [] [shownWallet [shownPortfolio]]) `shouldBe` True
+      responseFailed (ResponseSync [quietSync] [] [(AnyNetwork bch, failureSaying (cs downStore))] [] [shownWallet [shownPortfolio]]) `shouldBe` True
 
     it "is not a sync that left out a network the host does not serve" $
       responseFailed (ResponseSync [quietSync] [AnyNetwork btcTest4] [] [] [shownWallet [shownPortfolio]]) `shouldBe` False
@@ -132,7 +133,7 @@ spec = do
       responseFailed (ResponseSentTx (AnyNetwork btc) (fakeTxHash 1) (SyncAfter [] (Just downStore))) `shouldBe` False
 
     it "is a recover that left out a network whose store is down" $
-      responseFailed (ResponseRecover [AnyNetwork btc] 10 (Just (shownWallet [shownPortfolio])) [0] [quietSync] [] False [] [(AnyNetwork bch, downStore)] recoveredActive Nothing) `shouldBe` True
+      responseFailed (ResponseRecover [AnyNetwork btc] 10 (Just (shownWallet [shownPortfolio])) [0] [quietSync] [] False [] [(AnyNetwork bch, failureSaying (cs downStore))] recoveredActive Nothing) `shouldBe` True
 
     it "is not a recover that left out a network the host does not serve" $
       responseFailed (ResponseRecover [AnyNetwork btc] 10 (Just (shownWallet [shownPortfolio])) [0] [quietSync] [] False [AnyNetwork btcTest4] [] recoveredActive Nothing) `shouldBe` False

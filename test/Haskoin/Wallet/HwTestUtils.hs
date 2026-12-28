@@ -20,6 +20,7 @@ module Haskoin.Wallet.HwTestUtils
     openToOthersIn,
     withHome,
     withHomeOnStoreOf,
+    onStoreOf,
     hwRunsFile,
     withNewHome,
     configOf,
@@ -222,14 +223,19 @@ withHome test =
 -- home given: a second computer of the user, which sees the same chain
 -- and holds nothing yet
 withHomeOnStoreOf :: FilePath -> (FilePath -> IO a) -> IO a
-withHomeOnStoreOf first test = do
+withHomeOnStoreOf first test = withHome $ \home -> onStoreOf first home >> test home
+
+-- | Point the hw of a home at the store of the home given first, for
+-- every network, as a user does who gives the address of another server
+-- in the configuration file. What the home holds stays as it is: a
+-- wallet that synced with its own store then asks a store that may have
+-- another chain.
+onStoreOf :: FilePath -> FilePath -> IO ()
+onStoreOf first home = do
   hosts <- Map.filterWithKey (\key _ -> "host-" `Text.isPrefixOf` key) <$> configKeysOf first
   when (Map.null hosts) $ fail "The configuration file of the home names no store"
-  url <- readFile (storeUrlFile first)
-  withHome $ \home -> do
-    writeFile (storeUrlFile home) url
-    editConfig home (Map.union hosts)
-    test home
+  writeFile (storeUrlFile home) =<< readFile (storeUrlFile first)
+  editConfig home (Map.union hosts)
 
 -- | Run a test with a home hw never ran in, removed afterwards. It has no
 -- ~/.hw, so hw is not set up there: plain hw runs its setup, and a

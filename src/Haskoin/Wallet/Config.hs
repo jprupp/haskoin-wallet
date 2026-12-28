@@ -207,7 +207,7 @@ module Haskoin.Wallet.Config where
 
 import Control.Applicative ((<|>))
 import Control.Monad (foldM, unless, when)
-import Control.Monad.Except (ExceptT, runExceptT)
+import Control.Monad.Except (ExceptT, liftEither, runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
 import Data.Bits ((.&.))
@@ -226,7 +226,7 @@ import Haskoin.Wallet.Amounts (AmountUnit (..), UnitChoice (..), readUnit, unitN
 import Haskoin.Wallet.Config.JournalAccounts (TagAccounts, noTagAccounts, readAccountName)
 import Haskoin.Wallet.Config.TomlEdit (TomlFile (..), atLine, readToml, setTomlKey, tomlLine, tomlValue)
 import Haskoin.Wallet.Config.View (View (..), readView, viewName, viewNames)
-import Haskoin.Wallet.Failure (Failure, failWith, orFail)
+import Haskoin.Wallet.Failure (Failure, Reason (InvalidConfig, NotSetUp), failBecause, failureBecause, orFail)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Indexer.Address (indexerAddress, indexerNetworks, runsIndexer)
 import Haskoin.Wallet.Keys (AccountKind (..), kindName, kindNamed, kindNames)
@@ -1310,13 +1310,19 @@ networksText networks = case reverse ((.name) <$> networks) of
 -- commands work, and a file written without a word would skip these
 -- questions for good ("Haskoin.Wallet.Cli.Setup"). Nothing is created:
 -- the directory may not even be there.
+--
+-- The two refusals have a reason each, since a program that runs hw does
+-- two things: it sends the user to the setup when there is no file
+-- ('NotSetUp'), and never when there is one that hw cannot read or
+-- refuses ('InvalidConfig'), which a setup would not repair.
 readConfig :: FilePath -> ExceptT Failure IO (Config, [String])
 readConfig dir = do
   let file = configFile dir
+      invalid = liftEither . first (failureBecause InvalidConfig)
   exists <- liftIO $ hasConfigFile dir
-  unless exists $ failWith (notSetUp file)
-  text <- orFail =<< liftIO (readConfigText file)
-  (cfg, unknown) <- orFail $ first (configNotRead file) (configOfFile text)
+  unless exists $ failBecause NotSetUp (notSetUp file)
+  text <- invalid =<< liftIO (readConfigText file)
+  (cfg, unknown) <- invalid $ first (configNotRead file) (configOfFile text)
   return (cfg {configDataDirectory = dir}, unknownKeysWarning file text unknown)
 
 -- | The text of a configuration file, without the byte order mark of

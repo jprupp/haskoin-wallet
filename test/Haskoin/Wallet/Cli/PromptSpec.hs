@@ -24,7 +24,7 @@ import Data.Text.Encoding (encodeUtf8)
 import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret (..))
 import Haskoin.Wallet.Cli.Prompt
-import Haskoin.Wallet.Failure (Failure, failureSaying)
+import Haskoin.Wallet.Failure (Failure, Reason (Cancelled), failureBecause, failureSaying)
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
@@ -989,17 +989,17 @@ questionSpec = do
       askedWithoutEcho ["y"] asking `shouldReturn` []
 
     it "is cancelled by the end of the input" $
-      answerOf [] asking `shouldReturn` Left "Cancelled: the input ended before the answer"
+      answerOf [] asking `shouldReturn` Left (failureBecause Cancelled "Cancelled: the input ended before the answer")
 
     -- A script has no input left for the question: the error names what
     -- it lacks
     it "names the option that answers it in a script, when the input ends before the answer" $
       answerOf [] (\term -> askYes term (ScriptOption "--yes") "Send this transaction?")
-        `shouldReturn` Left "Cancelled: the input ended before the answer. In a script, --yes answers this question."
+        `shouldReturn` Left (failureBecause Cancelled "Cancelled: the input ended before the answer. In a script, --yes answers this question.")
 
     it "says that it needs a person at a terminal, and why, when no option answers it and the input ends" $
       answerOf [] (\term -> askYes term (NoScriptOption "to see what the store reports") "Keep looking?")
-        `shouldReturn` Left "Cancelled: the input ended before the answer. No option answers this question: it needs a person at a terminal, to see what the store reports."
+        `shouldReturn` Left (failureBecause Cancelled "Cancelled: the input ended before the answer. No option answers this question: it needs a person at a terminal, to see what the store reports.")
 
   describe "A question to pick one of a few choices" $ do
     -- Two addresses, each picked by its path or by its text
@@ -1064,4 +1064,4 @@ questionSpec = do
 
     it "names the option that answers it in a script, when the input ends before the answer" $
       answerOf [] (\term -> askAnswer term (ScriptOption "--fee-rate") "How many? " upToTen)
-        `shouldReturn` Left "Cancelled: the input ended before the answer. In a script, --fee-rate answers this question."
+        `shouldReturn` Left (failureBecause Cancelled "Cancelled: the input ended before the answer. In a script, --fee-rate answers this question.")

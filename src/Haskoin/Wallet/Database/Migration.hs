@@ -200,7 +200,7 @@ import Database.Persist.Sql
 -- version: see "Which schema to reference" in the header.
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Backup (CopyStamp (..))
-import Haskoin.Wallet.Failure (Failure, orFail)
+import Haskoin.Wallet.Failure (Failure, Reason (DatabaseIncompatible), failureBecause)
 import Haskoin.Wallet.FileIO (shellWord)
 import qualified Paths_haskoin_wallet as Paths
 import System.Directory (doesFileExist)
@@ -340,7 +340,7 @@ createDatabase = do
 
 migrate :: (MonadUnliftIO m) => Int -> [Step m] -> Hooks -> FilePath -> ExceptT Failure (DB m) ()
 migrate target given hooks file = do
-  versionM <- orFail . versionToOpen target given file =<< lift storedVersion
+  versionM <- liftEither . versionToOpen target given file =<< lift storedVersion
   case versionM of
     Nothing -> lift createDatabase
     Just stored -> do
@@ -382,20 +382,26 @@ storedCopyStamp = do
 -- steps lead to, or older than the version the first step starts from.
 -- The runner refuses so, and so does 'checkDatabaseFile', before hw opens
 -- the file to write.
-versionToOpen :: Int -> [Step m] -> FilePath -> StoredVersion -> Either String (Maybe Int)
+--
+-- Each refusal is a failure with one reason ('DatabaseIncompatible'):
+-- the file is of another format than this hw reads. A program that runs
+-- hw stops there with the sentence, whichever of the three it is.
+versionToOpen :: Int -> [Step m] -> FilePath -> StoredVersion -> Either Failure (Maybe Int)
 versionToOpen target given file = \case
   NoTables -> Right Nothing
-  NoVersion -> Left (unversionedDatabase file)
+  NoVersion -> incompatible (unversionedDatabase file)
   AtVersion stored
     | stored > target ->
-        Left $
+        incompatible $
           "The database is at version "
             <> show stored
             <> ", newer than the version "
             <> show target
             <> " of this hw"
-    | stored < oldestMigrated target given -> Left (olderDatabase file stored)
+    | stored < oldestMigrated target given -> incompatible (olderDatabase file stored)
     | otherwise -> Right (Just stored)
+  where
+    incompatible = Left . failureBecause DatabaseIncompatible
 
 -- | What a database file that this hw opens still needs before a
 -- command reads it ('checkDatabaseFile')
@@ -425,7 +431,7 @@ data FileState
 -- The read waits 'busyTimeout' while SQLite holds the file alone, as the
 -- command it runs for would: a sync that ends writes its log into the
 -- database as it closes, and a listing may start at that moment.
-checkDatabaseFile :: FilePath -> IO (Either String FileState)
+checkDatabaseFile :: FilePath -> IO (Either Failure FileState)
 checkDatabaseFile file = do
   exists <- doesFileExist file
   if not exists

@@ -1,0 +1,318 @@
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE QuasiQuotes #-}
+
+-- | The reason of a failure, with --json. A program that runs hw acts on
+-- some failures: it sends the user to the setup, tries again later,
+-- offers a sync, or shows that a question was left. It must not read the
+-- sentence for that, which is written for a person and may change. So
+-- the answer has a word beside the sentence, under "reason", for each
+-- failure that a program acts on, and no such key for the others.
+--
+-- Each test compares the whole text of an answer, byte for byte, with
+-- the code that hw exits with. The reasons about a server that a sync
+-- over two networks gives are in "Haskoin.Wallet.Workflow.JsonSyncSpec".
+module Haskoin.Wallet.Workflow.JsonReasonSpec (spec) where
+
+import Control.Monad (void)
+import qualified Data.ByteString as BS
+import Data.IORef (writeIORef)
+import Data.Text (Text)
+import qualified Data.Text.IO as Text.IO
+import Haskoin
+import Haskoin.Wallet.Database.Migration.TestUtils (version6Database)
+import Haskoin.Wallet.Failure (FailureKind (..), ServerReason (..))
+import Haskoin.Wallet.HwTestUtils
+import Haskoin.Wallet.Network (AnyNetwork (..))
+import Haskoin.Wallet.TestUtils
+import Haskoin.Wallet.Workflow.TestUtils
+import System.Directory (removeFile)
+import System.Exit (ExitCode (..))
+import System.FilePath ((</>))
+import Test.Hspec
+import Text.RawString.QQ (r)
+
+spec :: Spec
+spec = do
+  setupSpec
+  databaseSpec
+  networkSpec
+  questionSpec
+  syncFirstSpec
+  chainSpec
+  recoverSpec
+  noReasonSpec
+
+setupSpec :: Spec
+setupSpec =
+  describe "The whole answer of a command that the configuration stops, with --json" $ do
+    it "has the reason notsetup when there is no configuration file" $
+      withHome (\home -> removeFile (configOf home) >> jsonText home ["portfolios"])
+        `shouldReturn` (ExitFailure 1, notSetUpText)
+
+    -- A gap of 0 is refused: the file has a setting hw does not take
+    it "has the reason invalidconfig when hw refuses the configuration file" $
+      withHome (\home -> Text.IO.writeFile (configOf home) "gap = 0\n" >> jsonText home ["portfolios"])
+        `shouldReturn` (ExitFailure 1, invalidConfigText)
+
+databaseSpec :: Spec
+databaseSpec =
+  describe "The whole answer of a command that the database stops, with --json" $ do
+    -- label writes, so it waits for the other command, then gives up
+    it "has the reason databasebusy when another command holds the database" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        whileHeld (databaseOf home) (return ()) (jsonText home ["label", "portfolio", "Savings"])
+          `shouldReturn` (ExitFailure 1, busyText)
+
+    it "has the reason databaseincompatible when the database is of a newer hw" $
+      withHome (\home -> inDatabaseFile (databaseOf home) version6Database >> jsonText home ["portfolios"])
+        `shouldReturn` (ExitFailure 1, newerDatabaseText)
+
+    it "has the reason databasedamaged when SQLite cannot read the database" $
+      withHome (\home -> BS.writeFile (databaseOf home) "These are the notes of the user, not a database\n" >> jsonText home ["portfolios"])
+        `shouldReturn` (ExitFailure 1, damagedText)
+
+-- The home shows btc and bch
+networkSpec :: Spec
+networkSpec =
+  describe "The whole answer of a command on a network hw cannot work on, with --json" $ do
+    it "has the reason hiddennetwork when --network names a network the configuration hides" $
+      withHome (\home -> setShownNetworks home ["btc", "bch"] >> jsonText home ["balances", "--network", "btctest4"])
+        `shouldReturn` (ExitFailure 1, hiddenNetworkText)
+
+    it "has the reason noserver when a sync finds no server for any network" $
+      withHome $ \home -> do
+        setShownNetworks home ["btc", "bch"]
+        setConfigKey home "host-btc" "offline"
+        setConfigKey home "host-bch" "offline"
+        newTestPortfolio home
+        jsonText home ["sync"] `shouldReturn` (ExitFailure 1, noServerText)
+
+-- The home has two portfolios, and deleteportfolio asks before it deletes
+-- the second
+questionSpec :: Spec
+questionSpec =
+  describe "The whole answer of a command that asks a question, with --json" $ do
+    it "has the reason cancelled when the input ends before the answer" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        newTestPortfolio home
+        jsonText home ["deleteportfolio", "1"] `shouldReturn` (ExitFailure 1, cancelledText)
+
+    it "has the reason declined when the answer is no" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        newTestPortfolio home
+        jsonTextTyping home ["deleteportfolio", "1"] ["n"] `shouldReturn` (ExitFailure 1, declinedText)
+
+-- portfolio0 synced. portfolio1 was created after that sync, and has a
+-- receiving address on btc.
+syncFirstSpec :: Spec
+syncFirstSpec =
+  describe "The whole answer of report when a portfolio never synced, with --json" $
+    it "has the reason syncfirst, since a sync is all that it takes" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        synced home
+        portfolio1WithAddress home
+        jsonText home ["report", home </> "balances.pdf", "--balances"] `shouldReturn` (ExitFailure 1, syncFirstText)
+
+-- The wallet synced btc with a store at block 800002. The health check of
+-- the store passes afterwards, and its chain is refused: the network is
+-- named in the answer of the sync, even when it is the one asked for.
+chainSpec :: Spec
+chainSpec =
+  describe "The whole answer of sync --network btc when the chain of the store is refused, with --json" $ do
+    -- The store then has a chain that ends at block 799901
+    it "names btc with the reason servernotready when the store is behind the wallet" $
+      withChain paidChain $ \home chain -> do
+        syncedOnBtc home
+        writeIORef chain (Chain 799901 [])
+        jsonText home ["sync", "--network", "btc"] `shouldReturn` (ExitFailure 1, behindText)
+
+    -- The other store has the same heights, and blocks mined two hours
+    -- earlier: none of its blocks is one the wallet kept
+    it "names btc with the reason otherchain when the store has other blocks than the wallet kept" $
+      withChain paidChain $ \home _ -> do
+        syncedOnBtc home
+        withChainMinedAgo [] 7200 paidChain $ \other _ -> do
+          onStoreOf other home
+          jsonText home ["sync", "--network", "btc"] `shouldReturn` (ExitFailure 1, otherChainText)
+  where
+    syncedOnBtc home = do
+      newTestPortfolio home
+      datedAsFixtures home
+      void $ answer home ["sync", "--network", "btc"] []
+
+recoverSpec :: Spec
+recoverSpec =
+  describe "The answer of recover when the server of bch is down, with --json" $
+    it "names bch as not searched, with the reason serverdown" $
+      withChainDownOn [AnyNetwork bch] paidChain $ \home _ ->
+        (leftOutKindsOf <$> hwJson home ["recover"] seedOnce)
+          `shouldReturn` Right [("bch", OfServer ServerDown (AnyNetwork bch))]
+
+noReasonSpec :: Spec
+noReasonSpec =
+  describe "The whole answer of a command, with --json, has no reason" $ do
+    it "when the command refuses its own arguments" $
+      withHome (`jsonText` ["sync", "--new-chain"]) `shouldReturn` (ExitFailure 1, argumentsText)
+
+    it "when the command works: a home that is set up and has no wallet answers portfolios with an empty list, and hw exits with 0" $
+      withHome (`jsonText` ["portfolios"]) `shouldReturn` (ExitSuccess, noPortfoliosText)
+
+notSetUpText :: Text
+notSetUpText =
+  [r|{
+  "error": "hw is not set up yet: there is no configuration file at /home/example/.hw/config.toml. Run hw without a command to set it up.",
+  "reason": "notsetup",
+  "type": "error"
+}
+|]
+
+invalidConfigText :: Text
+invalidConfigText =
+  [r|{
+  "error": "The configuration file /home/example/.hw/config.toml could not be read, at line 1: the key \"gap\" must be a whole number from 1 to 1000",
+  "reason": "invalidconfig",
+  "type": "error"
+}
+|]
+
+busyText :: Text
+busyText =
+  [r|{
+  "error": "The database is in use by another hw command; try again when it has finished",
+  "reason": "databasebusy",
+  "type": "error"
+}
+|]
+
+newerDatabaseText :: Text
+newerDatabaseText =
+  [r|{
+  "error": "The database is at version 6, newer than the version 5 of this hw",
+  "reason": "databaseincompatible",
+  "type": "error"
+}
+|]
+
+damagedText :: Text
+damagedText =
+  [r|{
+  "error": "The database /home/example/.hw/portfolios.sqlite is damaged: SQLite cannot read it (file is not a database). hw has no backup of it in the directories /home/example/.hw/auto-backups and /home/example/.hw/user-backups.\n\nWith a backup kept elsewhere, run hw restoredatabase FILE, which first moves the damaged database into the directory /home/example/.hw/broken-databases.\n\nWithout one, move the damaged database aside and create the wallet again from its mnemonic:\n\n  mv /home/example/.hw/portfolios.sqlite /home/example/.hw/portfolios-old.sqlite\n  hw recover\n\nrecover finds the portfolios of the mnemonic that were paid. On an offline computer, run hw newportfolio --existing instead, once for each account index the old wallet used, from 0 up to the highest. Then carry the portfolios to the online computer with exportwallet and importwallet. The labels of the old database are not carried over.",
+  "reason": "databasedamaged",
+  "type": "error"
+}
+|]
+
+hiddenNetworkText :: Text
+hiddenNetworkText =
+  [r|{
+  "error": "The network btctest4 is hidden. hw shows btc and bch. To show btctest4 too, run this command, with the address of its haskoin-store for URL, local for the indexer of hw, or offline to work on it without a server:\n  hw setconfig --host btctest4=URL",
+  "reason": "hiddennetwork",
+  "type": "error"
+}
+|]
+
+noServerText :: Text
+noServerText =
+  [r|{
+  "error": "None of the networks btc and bch has a server to ask about its chain. To set one, give the address of a haskoin-store of the network:\n  hw setconfig --host NETWORK=URL",
+  "reason": "noserver",
+  "type": "error"
+}
+|]
+
+cancelledText :: Text
+cancelledText =
+  [r|{
+  "error": "Cancelled: the input ended before the answer. In a script, --yes answers this question.",
+  "reason": "cancelled",
+  "type": "error"
+}
+|]
+
+declinedText :: Text
+declinedText =
+  [r|{
+  "error": "Nothing was deleted",
+  "reason": "declined",
+  "type": "error"
+}
+|]
+
+syncFirstText :: Text
+syncFirstText =
+  [r|{
+  "error": "The addresses of portfolio1 on btc were never synced: the statement could miss their transactions. Run hw sync first",
+  "reason": "syncfirst",
+  "type": "error"
+}
+|]
+
+-- | Nothing synced: btc is named with its store, which is behind
+behindText :: Text
+behindText =
+  notSyncedAnswer
+    [r|      "error": "The store at http://127.0.0.1:1/btc/ has reached block 799901 of btc only, and the wallet synced as far as block 800002. A store that is new or still reads the chain is that far behind, and so is another server than the one of the last sync. hw did not sync btc with it. If the chain of this store is the right one, as after a test network was reset or when the server of the last sync was wrong, follow it with:\n  hw sync --network btc --new-chain",
+      "network": "btc",
+      "reason": "servernotready"
+|]
+
+-- | Nothing synced: btc is named with its store, which is on another chain
+otherChainText :: Text
+otherChainText =
+  notSyncedAnswer
+    [r|      "error": "The store at http://127.0.0.1:1/btc/ is on another chain of btc than the wallet synced with: it does not have the block 0000000000000000000000000000000000000000000000000000000000000000 at height 799902, which is too deep for a reorganization to replace. hw did not sync btc with it. If the chain of this store is the right one, as after a test network was reset or when the server of the last sync was wrong, follow it with:\n  hw sync --network btc --new-chain",
+      "network": "btc",
+      "reason": "otherchain"
+|]
+
+-- | The answer of a sync of btc alone that synced nothing, with the row
+-- of btc given, in a home that has portfolio0 of the test wallet
+notSyncedAnswer :: Text -> Text
+notSyncedAnswer btcRow =
+  [r|{
+  "contactsheld": [],
+  "notserved": [],
+  "notsynced": [
+    {
+|]
+    <> btcRow
+    <> [r|    }
+  ],
+  "syncres": [],
+  "type": "sync",
+  "wallets": [
+    {
+      "description": "",
+      "fingerprint": "bc560f95",
+      "portfolios": [
+        {
+          "active": true,
+          "created": "2023-11-14T22:13:20Z",
+          "description": "",
+          "portfolio": 0
+        }
+      ],
+      "wallet": 0
+    }
+  ]
+}
+|]
+
+argumentsText :: Text
+argumentsText =
+  [r|{
+  "error": "--new-chain goes with --network: it follows the new chain of the store of one network",
+  "type": "error"
+}
+|]
+
+noPortfoliosText :: Text
+noPortfoliosText =
+  [r|{
+  "portfolios": [],
+  "type": "portfolios"
+}
+|]

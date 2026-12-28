@@ -43,7 +43,7 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.RawTx (hasRawTx, insertRawTx, lookupRawTx)
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), ListedTx (..), MyInputs (..), MyOutputs (..), TxInfo (..), TxSummary (..), TxType (..), listedTxsAfter, markTxInfoDead, repsertSummary, summaryKinds, txInfoHash, txInfoKey, txsAfter)
 import Haskoin.Wallet.Database.TxLabel (setTxLabel, txLabel)
-import Haskoin.Wallet.Failure (Failure, failureSaying, orFail)
+import Haskoin.Wallet.Failure (Failure, Reason (Declined), ServerReason (ServerNotReady), failureBecause, failureSaying, orFail, serverFailure)
 import Haskoin.Wallet.HwTestUtils (Chain (..), chainStore, inMempool, takingTx)
 import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), legacyPath, networkForeignKinds)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), portfolioNetworks)
@@ -1030,7 +1030,7 @@ spec = do
     let -- The store, counting the times its health is asked a second time
         countingAgain asked store = (toStore store) {storeHealthAgain = liftIO (modifyIORef asked (+ 1))}
         -- The store, saying at the second check that its mempool is short
-        shortAtSecondCheck store = (toStore store) {storeHealthAgain = throwError (Unhealthy "The store is still loading")}
+        shortAtSecondCheck store = (toStore store) {storeHealthAgain = throwError (Unhealthy (Just ServerNotReady) "The store is still loading")}
         -- How many times a sync of the pool with the second store asks
         -- its health a second time, after a sync with the first store
         askedAgain mode seenFirst seenThen = do
@@ -1075,7 +1075,7 @@ spec = do
     it "leaves the network out of the sync when it fails, with the failure of the store" $
       inDatabaseE $ do
         (_, synced) <- refusedAtSecondCheck
-        liftIO $ (syncedPools synced, syncedDown synced) `shouldBe` ([], [(AnyNetwork btc, "The store is still loading")])
+        liftIO $ (syncedPools synced, syncedDown synced) `shouldBe` ([], [(AnyNetwork btc, serverFailure (AnyNetwork btc) (Just ServerNotReady) "The store is still loading")])
 
     it "leaves the payment alive in the history when it fails" $
       inDatabaseE $ do
@@ -2180,7 +2180,7 @@ spec = do
         (mainPool, cashPool) <- twoNetworks
         let stores = bitcoinAndCash (unhealthy (toStore paymentStore)) (toStore cashPaymentStore)
         synced <- syncPools cfg stores [On btc mainPool, On bch cashPool] Incremental noQuestion
-        liftIO $ (syncedDown synced, syncedNotServed synced) `shouldBe` ([(AnyNetwork btc, "The store is down")], [])
+        liftIO $ (syncedDown synced, syncedNotServed synced) `shouldBe` ([(AnyNetwork btc, serverFailure (AnyNetwork btc) (Just ServerNotReady) "The store is down")], [])
 
     it "leaves the pools of a network whose store is down as they were" $
       inDatabaseE $ do
@@ -2273,7 +2273,7 @@ spec = do
         portfolio <- testPortfolio
         let stores = storeAmong btc (toStore emptyStore) (storeAmong bch (unhealthy (toStore emptyStore)) (sameStores (withoutServer (toStore emptyStore))))
         synced <- syncPools cfg stores [On net (portfolioPool portfolio net) | AnyNetwork net <- [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTestnet3, AnyNetwork btcRegTest]] Incremental noQuestion
-        liftIO $ (places synced, syncedNotServed synced, syncedDown synced) `shouldBe` ([placeOn (AnyNetwork btc)], [AnyNetwork btcTestnet3, AnyNetwork btcRegTest], [(AnyNetwork bch, "The store is down")])
+        liftIO $ (places synced, syncedNotServed synced, syncedDown synced) `shouldBe` ([placeOn (AnyNetwork btc)], [AnyNetwork btcTestnet3, AnyNetwork btcRegTest], [(AnyNetwork bch, serverFailure (AnyNetwork bch) (Just ServerNotReady) "The store is down")])
 
     it "asks the store of a network once whether it is up, however many pools the network has" $
       inDatabaseE $ do
@@ -2381,12 +2381,12 @@ spec = do
         `shouldReturn` [ "The store reports used addresses as far as 1002 on the receiving chain of the bip44 account of portfolio0 on btc, and more beyond.",
                          "The store reports used addresses as far as 2004 on the receiving chain of the bip44 account of portfolio0 on btc, and more beyond."
                        ]
-      result `shouldBe` Left "The store reports used addresses as far as 2004 on the receiving chain of the bip44 account of portfolio0 on btc, and more beyond. The scan stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time."
+      result `shouldBe` Left (failureBecause Declined "The store reports used addresses as far as 2004 on the receiving chain of the bip44 account of portfolio0 on btc, and more beyond. The scan stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time.")
 
     it "stops at the limit when the answer is no" $ do
       store <- everyAddressUsed
       runExceptT (scanChain store Bip44 testAccountPub extDeriv 3 newChain "on the chain" stopLooking)
-        `shouldReturn` Left "The store reports used addresses as far as 1002 on the chain, and more beyond. The scan stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time."
+        `shouldReturn` Left (failureBecause Declined "The store reports used addresses as far as 1002 on the chain, and more beyond. The scan stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time.")
 
     it "recovers a portfolio on its first sync, as a restored one is: every used address, its transactions and coins" $
       inDatabaseE $ do
@@ -2777,7 +2777,7 @@ spec = do
     it "leaves a network whose store is down out of those searched, with the failure of its store" $
       inDatabaseE $ do
         (served, _) <- recoverWhereUp cashDown 2
-        liftIO $ served `shouldBe` Served {servedUp = [AnyNetwork btc], servedNot = [], servedDown = [(AnyNetwork bch, "The store is down")]}
+        liftIO $ served `shouldBe` Served {servedUp = [AnyNetwork btc], servedNot = [], servedDown = [(AnyNetwork bch, serverFailure (AnyNetwork bch) (Just ServerNotReady) "The store is down")]}
 
     it "searches the other networks, and finds the portfolio paid there" $
       inDatabaseE $ do
@@ -2928,14 +2928,14 @@ spec = do
     it "asks on the chains of an account of a kind hw does not hold, named by its path and its network" $ do
       store <- everyAddressUsed
       runExceptT (foreignFunds cfg store (networkForeignKinds btc) btc testSeed 1 stopLooking)
-        `shouldReturn` Left "The store reports used addresses as far as 1000 on the receiving chain of the account /49'/0'/0' of the seed on btc, and more beyond. The scan stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time."
+        `shouldReturn` Left (failureBecause Declined "The store reports used addresses as far as 1000 on the receiving chain of the account /49'/0'/0' of the seed on btc, and more beyond. The scan stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time.")
 
     -- The store reports the bip49 accounts 0 to 19 of the seed paid at
     -- their first receiving address
     it "asks whether to go on after 20 accounts of a kind the store reports paid, as for the portfolios of the seed, and stops when the answer is no" $ do
       let firstAddrs = firstAddrsOfWrappedAccounts 20
       runExceptT (foreignFunds cfg (toStore (paidStore [(addr, 1000) | addr <- firstAddrs])) (networkForeignKinds btc) btc testSeed 1 stopLooking)
-        `shouldReturn` Left "The store reports payments to 20 accounts of the seed on btc, as far as the account /49'/0'/19'. The search stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time."
+        `shouldReturn` Left (failureBecause Declined "The store reports payments to 20 accounts of the seed on btc, as far as the account /49'/0'/19'. The search stopped there, and nothing of what was found was kept. If the report is right for this wallet, answer yes the next time.")
 
   -- The addresses of the bip44 accounts of Bitcoin are the Bitcoin
   -- addresses of the seed: the server of bch learns them by the search

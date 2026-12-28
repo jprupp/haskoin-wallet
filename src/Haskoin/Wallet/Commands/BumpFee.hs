@@ -39,7 +39,7 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
-import Haskoin.Wallet.Failure (Failure, failWith, orFail)
+import Haskoin.Wallet.Failure (Failure, Reason (Declined), failBecause, failWith, failureBecause, orFail)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), onNetwork)
 import Haskoin.Wallet.ShortId
@@ -127,7 +127,7 @@ cmdBumpFee cfg choice opts =
     unless (null children) $ do
       liftIO $ showBeforeQuestion (configNoPager cfg) (childrenDoc children)
       agreed <- if opts.yes then return True else askYes terminal (ScriptOption "--yes") (childrenQuestion children)
-      unless agreed $ failWith "The transaction was not replaced"
+      unless agreed $ failBecause Declined "The transaction was not replaced"
     tsd <- agreedFunding cfg pool unit feeByte opts.yes opts.recipientsPay built
     confirmMixing cfg opts.yes unit pool (addsGroup (addedCoins plan tsd)) "Replace the transaction anyway?" "The transaction was not replaced" tsd
     inheritTags pool tsd
@@ -191,7 +191,9 @@ agreedFunding cfg pool unit feeByte yes payer built =
       -- Why no coin was offered, when none was
       held <- if null coinOffers then heldBackFrom (snd <$> built) else return Nothing
       fromRecipients <- maybe (offerReductions held [(way, tsd) | (RecipientsReduced way, tsd) <- built]) (return . Just) fromCoins
-      liftMaybe "The transaction was not replaced" fromRecipients
+      -- Every funding built is one the user was asked about, so none
+      -- agreed is an answer of no
+      liftMaybe (failureBecause Declined "The transaction was not replaced") fromRecipients
   where
     -- What the portfolio holds and could not add, since it cannot spend
     -- it now: a coin that a tag or the user locks, or one without a
