@@ -37,6 +37,7 @@ import qualified Data.Bytewise.Json.KeyMap as KeyMap
 import Data.IORef (IORef, modifyIORef, readIORef, writeIORef)
 import Data.List (isSuffixOf, nub, sort, (\\))
 import qualified Data.Map.Strict as Map
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.IO as TextIO
@@ -57,10 +58,10 @@ import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Tx.SignData (TxFile (..), TxSignData (..))
 import Haskoin.Wallet.Workflow.TestUtils
 import Numeric.Natural (Natural)
-import System.Directory (copyFile, createDirectory, createDirectoryLink, createFileLink, doesDirectoryExist, doesFileExist, doesPathExist, listDirectory, pathIsSymbolicLink, removeDirectoryRecursive, removeFile, renameFile)
+import System.Directory (copyFile, createDirectory, createDirectoryLink, createFileLink, doesDirectoryExist, doesFileExist, doesPathExist, getSymbolicLinkTarget, listDirectory, pathIsSymbolicLink, removeDirectoryRecursive, removeFile, renameFile)
 import System.Exit (ExitCode (..))
 import System.FilePath (takeDirectory, (</>))
-import System.Posix.Files (fileMode, getFileStatus, setFileMode)
+import System.Posix.Files (fileID, fileMode, getFileStatus, setFileMode)
 import Test.Hspec
 import qualified Toml
 
@@ -3606,6 +3607,87 @@ damagedDatabaseSpec = do
         run `shouldSatisfy` printed (Text.pack (home </> "notes.txt") <> " is not an SQLite database.")
         BS.readFile (databaseOf home) `shouldReturn` notADatabase
         sort <$> listDirectory (home </> ".hw") `shouldReturn` ["auto-backups", "config.toml", "portfolios.sqlite", "portfolios.sqlite.lock"]
+
+    -- The other home has a wallet to replace, so its restore waits at
+    -- its question, in its transaction, with the backup open. Both only
+    -- read the backup.
+    it "is replaced from a backup that a restore in another home reads at the same time" $
+      withHome $ \home -> withHome $ \other -> do
+        backup <- damagedAfterPortfolio home
+        newTestPortfolio other
+        restored <- whileHwWaitsAt other ["restoredatabase", backup] "[y/N] " $ \_ ->
+          hwJson home ["restoredatabase", backup] []
+        refs <- portfolioRefsOf <$> hwJson home ["portfolios"] []
+        (isJust <$> movedOf restored, refs) `shouldBe` (Right True, Right [PortfolioRef 0 0])
+
+    it "leaves the backup byte for byte as it was, and no file beside it" $
+      withHome $ \home -> do
+        backup <- damagedAfterPortfolio home
+        untouched <- BS.readFile backup
+        beside <- sort <$> listDirectory (takeDirectory backup)
+        _ <- hw home ["restoredatabase", backup] []
+        same <- (== untouched) <$> BS.readFile backup
+        besideNow <- sort <$> listDirectory (takeDirectory backup)
+        (same, besideNow == beside) `shouldBe` (True, True)
+
+  -- A user keeps the database on another drive, with a link to it in the
+  -- data directory. The directory drive of the home stands for that
+  -- drive.
+  describe "A damaged database that is a link to a file on another drive, which restoredatabase replaces" $ do
+    it "gives way to the backup in the file that the link leads to: that file is a database with the portfolios of the backup" $
+      withHome $ \home -> do
+        backup <- damagedBehindLink home
+        _ <- hw home ["restoredatabase", backup] []
+        refs <- portfolioRefsOf <$> hwJson home ["portfolios"] []
+        start <- BS.take 16 <$> BS.readFile (onDrive home)
+        (refs, start) `shouldBe` (Right [PortfolioRef 0 0], "SQLite format 3\NUL")
+
+    it "stays a link to that file" $
+      withHome $ \home -> do
+        backup <- damagedBehindLink home
+        _ <- hw home ["restoredatabase", backup] []
+        getSymbolicLinkTarget (databaseOf home) `shouldReturn` onDrive home
+
+    -- On the drive of the database: the move is then a rename, whole or
+    -- not at all
+    it "is moved byte for byte into broken-databases next to that file, and not into the data directory" $
+      withHome $ \home -> do
+        backup <- damagedBehindLink home
+        _ <- hw home ["restoredatabase", backup] []
+        moved <- onlyDatabaseCopyIn (home </> "drive" </> "broken-databases")
+        kept <- BS.readFile moved
+        inHome <- doesPathExist (home </> ".hw" </> "broken-databases")
+        (kept, inHome) `shouldBe` (notADatabase, False)
+
+    it "is named in the answer, with where it was moved" $
+      withHome $ \home -> do
+        backup <- damagedBehindLink home
+        answered <- hwJson home ["restoredatabase", backup] []
+        moved <- onlyDatabaseCopyIn (home </> "drive" </> "broken-databases")
+        movedOf answered `shouldBe` Right (Just moved)
+
+    -- The lock is one file for the whole command, the one that it took
+    -- as it started: the system tells a file by its number
+    it "keeps its lock of the commands beside that file, the same file before and after, and none in the data directory" $
+      withHome $ \home -> do
+        backup <- damagedBehindLink home
+        lockBefore <- fileID <$> getFileStatus (onDrive home <> ".lock")
+        _ <- hw home ["restoredatabase", backup] []
+        lockAfter <- fileID <$> getFileStatus (onDrive home <> ".lock")
+        inHome <- doesPathExist (databaseOf home <> ".lock")
+        (lockAfter == lockBefore, inHome) `shouldBe` (True, False)
+
+    it "leaves the drive with the database, its lock and the directory broken-databases, and nothing else" $
+      withHome $ \home -> do
+        backup <- damagedBehindLink home
+        _ <- hw home ["restoredatabase", backup] []
+        sort <$> listDirectory (home </> "drive") `shouldReturn` ["broken-databases", "portfolios.sqlite", "portfolios.sqlite.lock"]
+
+    it "is told with the directory next to that file, where restoredatabase moves it" $
+      withHome $ \home -> do
+        _ <- damagedBehindLink home
+        run <- hw home ["balances"] []
+        run `shouldSatisfy` printedSentence ("restoredatabase first moves the damaged database into the directory " <> Text.pack (home </> "drive" </> "broken-databases") <> ". hw showbackups shows the other backups.")
   where
     -- Make portfolio0, then put a file that is no database in place of
     -- the database. The answer is the copy of the database hw made by
@@ -3615,6 +3697,22 @@ damagedDatabaseSpec = do
       backup <- onlyDatabaseCopy home
       BS.writeFile (databaseOf home) notADatabase
       return backup
+    -- Make portfolio0, move its database to the directory drive of the
+    -- home, with a link to it in the data directory, and run a command
+    -- there, which makes the lock of the commands beside the file. Then
+    -- put a file that is no database in place of the database on the
+    -- drive. The answer is the copy of the database hw made by itself.
+    damagedBehindLink home = do
+      newTestPortfolio home
+      backup <- onlyDatabaseCopy home
+      createDirectory (home </> "drive")
+      renameFile (databaseOf home) (onDrive home)
+      removeFile (databaseOf home <> ".lock")
+      createFileLink (onDrive home) (databaseOf home)
+      _ <- answer home ["switch", "0"] []
+      BS.writeFile (onDrive home) notADatabase
+      return backup
+    onDrive home = home </> "drive" </> "portfolios.sqlite"
     onlyDatabaseCopy home = onlyDatabaseCopyIn (home </> ".hw" </> "auto-backups")
     -- The one file of a database in a directory
     onlyDatabaseCopyIn directory = do

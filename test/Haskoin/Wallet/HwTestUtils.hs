@@ -56,6 +56,7 @@ module Haskoin.Wallet.HwTestUtils
     whileHwWaitsAt,
     Piped (..),
     hwPiped,
+    hwPipedWithEnv,
     errorLinesTo,
     hwPipedSignalledOnce,
     hwSignalledAt,
@@ -850,13 +851,18 @@ data Piped = Piped
 -- killed when the test is done with it, if it still runs. A test that
 -- takes more than a minute fails.
 hwPiped :: FilePath -> [String] -> (Piped -> IO a) -> IO a
-hwPiped home args test = do
+hwPiped = hwPipedWithEnv []
+
+-- | Run hw as 'hwPiped' does, with these variables added to its
+-- environment
+hwPipedWithEnv :: [(String, String)] -> FilePath -> [String] -> (Piped -> IO a) -> IO a
+hwPipedWithEnv extra home args test = do
   binary <- hwRunIn home args
   let process =
         setStdin createPipe
           . setStdout byteStringOutput
           . setStderr createPipe
-          . setEnv [("HOME", home)]
+          . setEnv (("HOME", home) : extra)
           . setWorkingDir home
           $ proc binary args
   withinAMinute args . withHwRunning process $ \running -> do

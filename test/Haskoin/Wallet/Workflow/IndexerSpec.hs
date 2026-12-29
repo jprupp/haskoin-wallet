@@ -15,7 +15,7 @@ import Control.Monad (forM_)
 import qualified Data.Text as Text
 import qualified Data.Text.IO as Text.IO
 import Haskoin.Wallet.HwTestUtils
-import Haskoin.Wallet.IndexerUtils (holdingLock, hwWithNode, placeUnit)
+import Haskoin.Wallet.IndexerUtils (holdingLock, hwWithNode, hwWithNodePiped, placeUnit)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Workflow.TestUtils
 import System.Directory (canonicalizePath, createDirectory, doesDirectoryExist, doesFileExist, getPermissions, listDirectory, removeFile, setOwnerExecutable, setPermissions)
@@ -81,6 +81,21 @@ startSpec =
         _ <- hwWithNode home ["startindexer", "--network", "bchreg", "--yes"]
         Text.IO.readFile (bchregFolder home </> "hw-accounts")
           `shouldReturn` Text.unlines ["# The accounts that the indexer of hw follows on bchreg. hw writes this file.", bchregDescriptor]
+
+    -- startindexer read the accounts before its question, and holds no
+    -- lock while it waits there. The last sentence before the question
+    -- says how the indexer will run. portfolio1 comes then, from another
+    -- command, before the answer.
+    it "writes the accounts of a portfolio that another command added while it waited at its question" $
+      withNodeHome $ \home -> do
+        (code, _) <- hwWithNodePiped home ["startindexer", "--network", "bchreg"] $ \run -> do
+          _ <- errorLinesTo run ("runindexer." `Text.isSuffixOf`)
+          _ <- answer home ["newportfolio", "--existing"] seedTwice
+          writeLine run "y"
+          pipedEnd run
+        accounts <- drop 1 . Text.lines <$> Text.IO.readFile (bchregFolder home </> "hw-accounts")
+        -- portfolio0 and portfolio1, a bip44 account each
+        (code, take 1 accounts, length accounts) `shouldBe` (ExitSuccess, [bchregDescriptor], 2)
 
     -- The question says what the set-up costs, and an input that ends
     -- answers nothing

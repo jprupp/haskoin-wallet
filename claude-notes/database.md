@@ -71,6 +71,8 @@ The schema of the SQLite database and the queries on it.
   directories of copies. `realDatabaseFile cfg`, pinned by `initConfig` and
   checked again by `configUnderLock`, is the file SQLite opens, with the lock
   file beside it. A re-read configuration must keep `configRealDatabase`.
+- A function of `Database/Backup.hs` takes both: the first names the copy,
+  `copyDatabase` reads the second. An in-process test has one path for both.
 - A write on the connection that only reads fails with "attempt to write a
   readonly database" (`DatabaseReadOnly`). `show` of a file is `ChangesWallet`
   for that: `fileShown` imports a file of a wallet and undoes it.
@@ -89,6 +91,21 @@ The schema of the SQLite database and the queries on it.
   `whileHwWaits` any command, a `send` at the sync that follows its sending.
 - `whileHwWaits` with a store that never answers (`withChainAskedToTake`)
   takes 40 seconds to stop `hw`. Look inside the moment of `hwInterruptedOnce`.
+
+## restoredatabase
+
+- The copy is attached `mode=ro` when it keeps a rollback journal, `mode=rw`
+  when it is in WAL mode (`attachedMode`, `Database.hs`). Seen with SQLite
+  3.46: `mode=ro` leaves `-wal` and `-shm` beside a WAL file; `immutable=1`
+  skips a `-wal` without a word. `begin immediate` only reads a `mode=ro` file.
+- A WAL copy with its `-wal` is checkpointed by the first read of it
+  (`databaseToRestore`): its bytes change and the `-wal` goes. Not avoidable.
+- A busy file there is `BusyRestoring` (no reason): it may be the copy, held
+  by a restore in another home. Test it with `whileHeldInItsJournalMode copy`.
+- Over a damaged database (`replacingDamaged`, `Database/Failure.hs`): the new
+  database is built in `REAL.tmp`, then two renames. A failure before them
+  leaves the damaged file in place. `broken-databases` is beside the real
+  file, named by `databasePlace` (`Config.hs`) when the database is a link.
 
 ## A database file of someone else
 

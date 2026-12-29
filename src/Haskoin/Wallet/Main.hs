@@ -503,7 +503,7 @@ migrationHooks json cfg =
       backup = \version stamp -> do
         let database = databaseFile cfg
         -- Without its backup, the database is not migrated
-        copy <- either (refuseWith json . failureSaying) return =<< backupDatabase database (migrationBackupDirectory database) version stamp
+        copy <- either (refuseWith json . failureSaying) return =<< backupDatabase database (realDatabaseFile cfg) (migrationBackupDirectory database) version stamp
         warn $ "The database at version " <> show version <> " was backed up to " <> copy
     }
 

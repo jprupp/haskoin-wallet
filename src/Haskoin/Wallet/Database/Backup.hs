@@ -257,17 +257,25 @@ migrationBackupDirectory database = takeDirectory database </> "migration-backup
 -- copy of the database in the other directories ('databaseCopyName').
 -- The migration reads the stamp from the database as it is, before its
 -- first step.
-backupDatabase :: FilePath -> FilePath -> Int -> CopyStamp -> IO (Either String FilePath)
-backupDatabase database directory version stamp = do
+--
+-- The database is given by two paths, here and in the other functions
+-- that copy it: the path that names it, which gives the copy its name,
+-- and its real file, which SQLite reads ('copyDatabase'). They are one
+-- path unless the database is a link.
+backupDatabase :: FilePath -> FilePath -> FilePath -> Int -> CopyStamp -> IO (Either String FilePath)
+backupDatabase database source directory version stamp = do
   let copy = directory </> databaseCopyName database version stamp
   created <- systemReason (createDirectoryIfMissing True directory)
   case created of
     Left reason -> return $ Left ("The directory " <> directory <> " could not be created: " <> reason)
     Right () -> do
-      copied <- copyDatabase database copy
+      copied <- copyDatabase source copy
       return (copy <$ copied)
 
--- | Copy the database to a file that does not exist yet. SQLite writes the
+-- | Copy the database to a file that does not exist yet. The database is
+-- its real file, which the command found once and works on
+-- ('Haskoin.Wallet.Config.realDatabaseFile'): a link that changed since
+-- then must not make the copy that of another database. SQLite writes the
 -- copy itself, so that it is complete and consistent whatever the state of
 -- the file: hw keeps a write-ahead log, whose pages a plain copy of the file
 -- would miss, and a connection of hw may be open while the copy is made.
@@ -441,14 +449,14 @@ autoBackupDirectory database = takeDirectory database </> "auto-backups"
 -- while the copy is made, so that no other command changes them in
 -- between. The answer is the copy, or why it could not be made, or why an
 -- older copy could not be removed.
-rollDatabaseCopy :: Retention -> FilePath -> Int -> CopyStamp -> IO (Either Failure FilePath)
-rollDatabaseCopy retention database version stamp = runExceptT $ do
+rollDatabaseCopy :: Retention -> FilePath -> FilePath -> Int -> CopyStamp -> IO (Either Failure FilePath)
+rollDatabaseCopy retention database source version stamp = runExceptT $ do
   let directory = autoBackupDirectory database
       timeOf = databaseCopyTime database
   makePrivateDirectory directory
   free <- liftIO (freeStampIn directory timeOf stamp)
   let copy = directory </> databaseCopyName database version free
-  orFail =<< liftIO (copyDatabase database copy)
+  orFail =<< liftIO (copyDatabase source copy)
   rotate retention directory timeOf copy
   return copy
 
@@ -510,9 +518,9 @@ placeLabelCopy retention database stamp labels = do
 -- directory ('userBackup'). These copies are not there, since the user
 -- did not ask for them: that directory holds what the user put in it,
 -- and nothing else.
-rollBackup :: Retention -> FilePath -> Int -> CopyStamp -> ByteString -> IO (Either Failure (FilePath, FilePath))
-rollBackup retention database version stamp labels = runExceptT $ do
-  copy <- ExceptT (rollDatabaseCopy retention database version stamp)
+rollBackup :: Retention -> FilePath -> FilePath -> Int -> CopyStamp -> ByteString -> IO (Either Failure (FilePath, FilePath))
+rollBackup retention database source version stamp labels = runExceptT $ do
+  copy <- ExceptT (rollDatabaseCopy retention database source version stamp)
   labelsFile <- either id id <$> placeLabelCopy retention database stamp labels
   return (copy, labelsFile)
 
@@ -689,15 +697,15 @@ userBackupDirectory database = takeDirectory database </> "user-backups"
 -- or why one could not be written. The caller reads the stamp and the
 -- labels in the transaction it holds while the copy is made, so that the
 -- three agree.
-userBackup :: FilePath -> Int -> CopyStamp -> ByteString -> IO (Either Failure (FilePath, FilePath))
-userBackup database version stamp labels = runExceptT $ do
+userBackup :: FilePath -> FilePath -> Int -> CopyStamp -> ByteString -> IO (Either Failure (FilePath, FilePath))
+userBackup database source version stamp labels = runExceptT $ do
   let directory = userBackupDirectory database
       timeOf name = databaseCopyTime database name <|> labelCopyTime database name
   makePrivateDirectory directory
   free <- liftIO (freeStampIn directory timeOf stamp)
   let copy = directory </> databaseCopyName database version free
       labelsFile = directory </> labelCopyName database free
-  orFail =<< liftIO (copyDatabase database copy)
+  orFail =<< liftIO (copyDatabase source copy)
   orFail =<< liftIO (writeFileBytes labelsFile labels)
   return (copy, labelsFile)
 

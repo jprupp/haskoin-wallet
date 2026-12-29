@@ -87,6 +87,14 @@ spec = do
         failure <- databaseFailureExplained BusyUnderLock (configIn dir) DatabaseInUse
         reworded (const "The payment was not saved") failure `shouldBe` failureSaying "The payment was not saved"
 
+  -- The copy may be the busy file, and its holder a command of hw in
+  -- another data directory: the lock of the commands is of one database
+  describe "A busy file, for restoredatabase, which reads a copy beside the database" $
+    it "has no reason, names the database and the copy, and says that nothing was restored" $
+      inScratchDirectory $ \dir ->
+        databaseFailureExplained (BusyRestoring "/backups/copy.sqlite") (configIn dir) DatabaseInUse
+          `shouldReturn` failureSaying ("Another program holds the database " <> dir </> "portfolios.sqlite" <> " or the copy /backups/copy.sqlite, which may be an hw command that uses the same copy. Nothing was restored, and the database is as it was")
+
   describe "A busy database, for a command that only reads and holds no lock" $
     it "has the reason databasebusy, and says to try again" $
       inScratchDirectory $ \dir ->

@@ -349,6 +349,26 @@ databaseFileIn dir = dir </> "portfolios.sqlite"
 realDatabaseFile :: Config -> FilePath
 realDatabaseFile cfg = fromMaybe (databaseFile cfg) (configRealDatabase cfg)
 
+-- | The real file of the database by the path that a message gives for
+-- it, where the message must lead to the real file and not to a link:
+-- the place that a damaged database is moved away from
+-- ("Haskoin.Wallet.Database.Failure"). It is 'databaseFile' when that
+-- path is the file itself, and 'realDatabaseFile' when it is a link to
+-- a file elsewhere.
+--
+-- 'realDatabaseFile' alone would do, but it has every link of its path
+-- followed, those of the directories too: for a data directory that is
+-- itself a link, which is how a user moves it to another drive, a
+-- message would name a path that the user never typed, in place of the
+-- one in ~\/.hw. Both paths lead to one file then, so the one the user
+-- knows is given.
+--
+-- A path that the system does not let hw look at is taken for no link.
+databasePlace :: Config -> IO FilePath
+databasePlace cfg = do
+  linked <- either (const False) id <$> systemReason (isSymbolicLink (databaseFile cfg))
+  return (if linked then realDatabaseFile cfg else databaseFile cfg)
+
 -- | The real place of the database of a data directory: its path with
 -- every link followed, those of the directories too. A database that is
 -- not there yet has the real place of its directory, and its own name.

@@ -14,6 +14,10 @@ The built-in haskoin-indexer: `host-NET = "local"`, the commands
   `commandResponse`; `restartForNewAccounts`, in `Main.hs` after the lock).
   `Indexer/Run.hs`: `runindexer`, called from `Main.hs` before the database
   opens. `Commands/Indexer.hs`: the other five.
+- The accounts file is written from a read of the database in the same hold
+  of the lock (`writeDatabaseAccounts`), never from accounts read before a
+  question. An index set up with fewer accounts than the file needs no
+  second set-up: its first start adds them (`runWalletIndex`, `addedPast`).
 - The library is `Haskoin.Indexer.Embedded` of haskoin-indexer, pinned in
   `stack.yaml`. Read its source at the pinned commit with `git show
   COMMIT:src/...` in a clone: `~/.stack` holds no copy to grep.
@@ -62,6 +66,8 @@ The built-in haskoin-indexer: `host-NET = "local"`, the commands
   cache), `runindexer` in the background, `nodeCall` with the cookie.
 - Workflow tests use bchreg (3105) with a fake bitcoind that answers
   `--version`; the regtest uses btcreg (3104): both run at the same time.
+- A command at the question of `startindexer`, while another command runs:
+  `hwWithNodePiped`, with `errorLinesTo` for the last line before the question.
 - A run that holds the folder without answering at its port: `holdingLock`
   on `INDEX/lock` (flock). A unit with no systemd: `placeUnit`. The lines of
   the runs of `withIndexerRun` are in `HOME/indexer.log`; a second

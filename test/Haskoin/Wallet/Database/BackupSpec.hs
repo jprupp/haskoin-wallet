@@ -44,7 +44,7 @@ spec = do
       inScratchDirectory $ \dir -> do
         let database = dir </> "portfolios.sqlite"
         newDatabase database
-        backupDatabase database (dir </> "migration-backups") 5 (CopyStamp copyTime1 2 3)
+        backupDatabase database database (dir </> "migration-backups") 5 (CopyStamp copyTime1 2 3)
           `shouldReturn` Right (dir </> "migration-backups" </> "portfolios-version-5-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3.sqlite")
 
     it "goes, before a migration, into the migration-backups directory next to the database" $
@@ -58,7 +58,7 @@ spec = do
           createTables migrateAll
           P.insert_ $ DBVersion 5
           P.insert_ $ DBBest "btc" bestBlockHash 800105 Nothing
-        copy <- either fail return =<< backupDatabase database backups 5 (CopyStamp copyTime1 0 0)
+        copy <- either fail return =<< backupDatabase database database backups 5 (CopyStamp copyTime1 0 0)
         takeDirectory copy `shouldBe` backups
         inDatabaseFile copy storedVersions `shouldReturn` [(PersistInt64 5, "integer")]
         inDatabaseFile copy (tableRows "d_b_best") `shouldReturn` [[PersistText "btc", PersistText bestBlockHash, PersistInt64 800105, PersistNull]]
@@ -69,7 +69,7 @@ spec = do
         let database = dir </> "portfolios.sqlite"
             backups = dir </> "backups"
         inDatabaseFile database $ createTables migrateAll
-        copy <- either fail return =<< backupDatabase database backups 5 (CopyStamp copyTime1 0 0)
+        copy <- either fail return =<< backupDatabase database database backups 5 (CopyStamp copyTime1 0 0)
         listDirectory backups `shouldReturn` [takeFileName copy]
 
     it "includes the rows still in the write-ahead log" $
@@ -81,7 +81,7 @@ spec = do
           createTables migrateAll
           P.insert_ $ DBVersion 5
           transactionSave
-          liftIO $ either fail return =<< backupDatabase database (dir </> "backups") 5 (CopyStamp copyTime1 0 0)
+          liftIO $ either fail return =<< backupDatabase database database (dir </> "backups") 5 (CopyStamp copyTime1 0 0)
         inDatabaseFile copy storedVersions `shouldReturn` [(PersistInt64 5, "integer")]
 
     -- A file stands where the directory would go
@@ -91,7 +91,7 @@ spec = do
             backups = dir </> "taken" </> "backups"
         inDatabaseFile database $ createTables migrateAll
         writeFile (dir </> "taken") ""
-        backupDatabase database backups 5 (CopyStamp copyTime1 0 0)
+        backupDatabase database database backups 5 (CopyStamp copyTime1 0 0)
           `shouldReturn` Left ("The directory " <> backups <> " could not be created: not a directory")
 
   describe "The backup command" $ do
@@ -175,7 +175,7 @@ spec = do
         let database = dir </> "portfolios.sqlite"
             backups = dir </> "user-backups"
         newDatabase database
-        userBackup database 5 (CopyStamp copyTime1 2 3) "labels\n"
+        userBackup database database 5 (CopyStamp copyTime1 2 3) "labels\n"
           `shouldReturn` Right
             ( backups </> "portfolios-version-5-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3.sqlite",
               backups </> "portfolios-labels-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3.jsonl"
@@ -189,7 +189,7 @@ spec = do
         let database = dir </> "portfolios.sqlite"
         newDatabase database
         forM_ (zip [copyTime1, copyTime2, copyTime3, copyTime4] [1 ..]) $ \(time, portfolios) ->
-          either (fail . failureText) (const (return ())) =<< userBackup database 5 (CopyStamp time 1 portfolios) "labels\n"
+          either (fail . failureText) (const (return ())) =<< userBackup database database 5 (CopyStamp time 1 portfolios) "labels\n"
         sort <$> listDirectory (dir </> "user-backups")
           `shouldReturn` [ "portfolios-labels-2026-11-14T10-05-33.123Z-wallets-1-portfolios-1.jsonl",
                            "portfolios-labels-2026-11-14T10-05-33.456Z-wallets-1-portfolios-2.jsonl",
@@ -210,7 +210,7 @@ spec = do
         newDatabase database
         createDirectory backups
         writeFile (backups </> "portfolios-labels-2026-11-14T10-05-33.123Z-wallets-1-portfolios-1.jsonl") "kept\n"
-        userBackup database 5 (CopyStamp copyTime1 1 1) "labels\n"
+        userBackup database database 5 (CopyStamp copyTime1 1 1) "labels\n"
           `shouldReturn` Right
             ( backups </> "portfolios-version-5-2026-11-14T10-05-33.124Z-wallets-1-portfolios-1.sqlite",
               backups </> "portfolios-labels-2026-11-14T10-05-33.124Z-wallets-1-portfolios-1.jsonl"
@@ -340,7 +340,7 @@ databaseCopiesSpec =
         let database = dir </> "portfolios.sqlite"
             copy = dir </> "auto-backups" </> "portfolios-version-5-2026-11-14T10-05-33.123Z-wallets-1-portfolios-1.sqlite"
         newDatabase database
-        rollDatabaseCopy (newestAlone 3) database 5 (CopyStamp copyTime1 1 1) `shouldReturn` Right copy
+        rollDatabaseCopy (newestAlone 3) database database 5 (CopyStamp copyTime1 1 1) `shouldReturn` Right copy
         inDatabaseFile copy storedVersions `shouldReturn` [(PersistInt64 5, "integer")]
 
     -- The portfolios a user makes one after the other
@@ -396,7 +396,7 @@ databaseCopiesSpec =
         createDirectory backups
         writeFile (backups </> unfinished) "half a database"
         writeFile (backups </> unfinished <> "-journal") "its journal"
-        _ <- rollDatabaseCopy (newestAlone 3) database 5 (CopyStamp copyTime1 1 1)
+        _ <- rollDatabaseCopy (newestAlone 3) database database 5 (CopyStamp copyTime1 1 1)
         listDirectory backups `shouldReturn` ["portfolios-version-5-2026-11-14T10-05-33.123Z-wallets-1-portfolios-1.sqlite"]
 
     -- Files of the user that end in .tmp: notes, and an unfinished file
@@ -408,7 +408,7 @@ databaseCopiesSpec =
         newDatabase database
         createDirectory backups
         forM_ ["notes.tmp", "before-the-move.sqlite13761972-0.tmp"] $ \name -> writeFile (backups </> name) "kept\n"
-        _ <- rollDatabaseCopy (newestAlone 3) database 5 (CopyStamp copyTime1 1 1)
+        _ <- rollDatabaseCopy (newestAlone 3) database database 5 (CopyStamp copyTime1 1 1)
         sort <$> listDirectory backups
           `shouldReturn` [ "before-the-move.sqlite13761972-0.tmp",
                            "notes.tmp",
@@ -429,8 +429,8 @@ databaseCopiesSpec =
         let database = dir </> "portfolios.sqlite"
             backups = dir </> "auto-backups"
         newDatabase database
-        _ <- rollDatabaseCopy (newestAlone 3) database 5 (CopyStamp copyTime1 1 1)
-        rollDatabaseCopy (newestAlone 3) database 5 (CopyStamp copyTime1 1 1)
+        _ <- rollDatabaseCopy (newestAlone 3) database database 5 (CopyStamp copyTime1 1 1)
+        rollDatabaseCopy (newestAlone 3) database database 5 (CopyStamp copyTime1 1 1)
           `shouldReturn` Right (backups </> "portfolios-version-5-2026-11-14T10-05-33.124Z-wallets-1-portfolios-1.sqlite")
         sort <$> listDirectory backups
           `shouldReturn` [ "portfolios-version-5-2026-11-14T10-05-33.123Z-wallets-1-portfolios-1.sqlite",
@@ -444,7 +444,7 @@ databaseCopiesSpec =
             copy = dir </> "auto-backups" </> "portfolios-version-5-2026-11-14T10-05-33.123Z-wallets-1-portfolios-1.sqlite"
         newDatabase database
         writeFile (dir </> "auto-backups") ""
-        rollDatabaseCopy (newestAlone 3) database 5 (CopyStamp copyTime1 1 1)
+        rollDatabaseCopy (newestAlone 3) database database 5 (CopyStamp copyTime1 1 1)
           `shouldReturn` Left (failureSaying ("The database could not be copied to " <> copy <> ": not a directory"))
 
 -- | Copy a database four times into its auto-backups directory, at the
@@ -454,7 +454,7 @@ databaseCopiesSpec =
 rollFourCopies :: Retention -> FilePath -> IO ()
 rollFourCopies kept database =
   forM_ (zip [copyTime1, copyTime2, copyTime3, copyTime4] [1 ..]) $ \(time, portfolios) ->
-    either (fail . failureText) (const (return ())) =<< rollDatabaseCopy kept database 5 (CopyStamp time 1 portfolios)
+    either (fail . failureText) (const (return ())) =<< rollDatabaseCopy kept database database 5 (CopyStamp time 1 portfolios)
 
 -- | A database at version 5 without a wallet, in the file given
 newDatabase :: FilePath -> IO ()
@@ -572,7 +572,7 @@ backupBeforeLossSpec =
         let database = dir </> "portfolios.sqlite"
             backups = dir </> "auto-backups"
         newDatabase database
-        rollBackup (newestAlone 3) database 5 (CopyStamp copyTime1 2 3) "labels\n"
+        rollBackup (newestAlone 3) database database 5 (CopyStamp copyTime1 2 3) "labels\n"
           `shouldReturn` Right
             ( backups </> "portfolios-version-5-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3.sqlite",
               backups </> "portfolios-labels-2026-11-14T10-05-33.123Z-wallets-2-portfolios-3.jsonl"
@@ -582,7 +582,7 @@ backupBeforeLossSpec =
       inScratchDirectory $ \dir -> do
         let database = dir </> "portfolios.sqlite"
         newDatabase database
-        made <- rollBackup (newestAlone 3) database 5 (CopyStamp copyTime1 2 3) "labels\n"
+        made <- rollBackup (newestAlone 3) database database 5 (CopyStamp copyTime1 2 3) "labels\n"
         mapM (readFile . snd) made `shouldReturn` Right "labels\n"
 
     -- The copy of the labels of 10:05:33.123 holds the same labels
@@ -592,7 +592,7 @@ backupBeforeLossSpec =
             backups = dir </> "auto-backups"
         newDatabase database
         _ <- rollLabelCopy (newestAlone 3) database (CopyStamp copyTime1 1 1) "first\n"
-        rollBackup (newestAlone 3) database 5 (CopyStamp copyTime3 1 1) "first\n"
+        rollBackup (newestAlone 3) database database 5 (CopyStamp copyTime3 1 1) "first\n"
           `shouldReturn` Right
             ( backups </> "portfolios-version-5-2026-11-14T10-20-00.000Z-wallets-1-portfolios-1.sqlite",
               backups </> "portfolios-labels-2026-11-14T10-05-33.123Z-wallets-1-portfolios-1.jsonl"
@@ -604,8 +604,8 @@ backupBeforeLossSpec =
         let database = dir </> "portfolios.sqlite"
         newDatabase database
         forM_ (zip [copyTime1, copyTime2, copyTime3] [1 ..]) $ \(time, portfolios) ->
-          either (fail . failureText) (const (return ())) =<< rollDatabaseCopy (newestAlone 3) database 5 (CopyStamp time 1 portfolios)
-        _ <- rollBackup (newestAlone 3) database 5 (CopyStamp copyTime4 1 4) "labels\n"
+          either (fail . failureText) (const (return ())) =<< rollDatabaseCopy (newestAlone 3) database database 5 (CopyStamp time 1 portfolios)
+        _ <- rollBackup (newestAlone 3) database database 5 (CopyStamp copyTime4 1 4) "labels\n"
         sort . filter (".sqlite" `isSuffixOf`) <$> listDirectory (dir </> "auto-backups")
           `shouldReturn` [ "portfolios-version-5-2026-11-14T10-05-33.456Z-wallets-1-portfolios-2.sqlite",
                            "portfolios-version-5-2026-11-14T10-20-00.000Z-wallets-1-portfolios-3.sqlite",
@@ -618,9 +618,9 @@ backupBeforeLossSpec =
       inScratchDirectory $ \dir -> do
         let database = dir </> "portfolios.sqlite"
         newDatabase database
-        _ <- rollBackup (newestAlone 3) database 5 (CopyStamp copyTime1 1 1) "labels\n"
+        _ <- rollBackup (newestAlone 3) database database 5 (CopyStamp copyTime1 1 1) "labels\n"
         forM_ (zip [copyTime2, copyTime3, copyTime4] [2 ..]) $ \(time, portfolios) ->
-          either (fail . failureText) (const (return ())) =<< rollDatabaseCopy (newestAlone 3) database 5 (CopyStamp time 1 portfolios)
+          either (fail . failureText) (const (return ())) =<< rollDatabaseCopy (newestAlone 3) database database 5 (CopyStamp time 1 portfolios)
         sort . filter (".sqlite" `isSuffixOf`) <$> listDirectory (dir </> "auto-backups")
           `shouldReturn` [ "portfolios-version-5-2026-11-14T10-05-33.456Z-wallets-1-portfolios-2.sqlite",
                            "portfolios-version-5-2026-11-14T10-20-00.000Z-wallets-1-portfolios-3.sqlite",
@@ -631,7 +631,7 @@ backupBeforeLossSpec =
       inScratchDirectory $ \dir -> do
         let database = dir </> "portfolios.sqlite"
         newDatabase database
-        _ <- rollBackup (newestAlone 3) database 5 (CopyStamp copyTime1 2 3) "labels\n"
+        _ <- rollBackup (newestAlone 3) database database 5 (CopyStamp copyTime1 2 3) "labels\n"
         doesDirectoryExist (dir </> "user-backups") `shouldReturn` False
 
 -- | Write a copy of the labels of a database of 1 wallet and 1 portfolio
@@ -947,8 +947,8 @@ backupsShownSpec =
       inScratchDirectory $ \dir -> do
         let database = dir </> "portfolios.sqlite"
         newDatabase database
-        _ <- userBackup database 5 (CopyStamp copyTime1 1 1) "labels\n"
-        _ <- userBackup database 5 (CopyStamp copyTime3 1 2) "labels\n"
+        _ <- userBackup database database 5 (CopyStamp copyTime1 1 1) "labels\n"
+        _ <- userBackup database database 5 (CopyStamp copyTime3 1 2) "labels\n"
         (fmap backupsUser <$> backupsShown True True database)
           `shouldReturn` Right (CopiesShown 2 (Just (dir </> "user-backups" </> "portfolios-version-5-2026-11-14T10-20-00.000Z-wallets-1-portfolios-2.sqlite", copyTime3)))
 

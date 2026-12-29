@@ -1,3 +1,5 @@
+{-# LANGUAGE LambdaCase #-}
+
 -- | What hw does when SQLite fails on its database: the sentence a
 -- command answers with in place of an exception, and the damaged
 -- database that restoredatabase moves aside.
@@ -18,10 +20,12 @@
 -- too.
 --
 -- restoredatabase moves the damaged database itself
--- ('setDamagedAside'), into the directory broken-databases next to the
+-- ('replacingDamaged'), into the directory broken-databases next to the
 -- database, with the files SQLite keeps beside a database. A move by
 -- hand would leave those behind, and SQLite would apply them to the new
 -- database. Nothing is deleted: the user may still look into the file.
+-- The damaged database moves only once the database that takes its
+-- place is whole, so a restore that fails leaves it where it was.
 --
 -- When no backup of the database helps, the wallet is created again in
 -- a new database. The answer then gives two ways, with their commands:
@@ -40,24 +44,25 @@ module Haskoin.Wallet.Database.Failure
     databaseDamage,
     brokenDatabaseDirectory,
     brokenDatabaseName,
-    setDamagedAside,
+    replacingDamaged,
   )
 where
 
+import Control.Exception (onException)
 import Control.Monad (forM, forM_, join, when)
-import Data.Bifunctor (first)
+import Data.Bifunctor (bimap, first)
 import Data.List (intercalate, sortOn)
 import Data.Maybe (listToMaybe)
 import Data.Ord (Down (..))
 import Data.Time (UTCTime, getCurrentTime)
-import Haskoin.Wallet.Config (Config, databaseFile)
+import Haskoin.Wallet.Config (Config, databaseFile, databasePlace)
 import Haskoin.Wallet.Database (DatabaseFailure (..), databaseInUse, tryDatabase)
 import Haskoin.Wallet.Database.Backup (autoBackupDirectory, databaseCopyTime, labelCopyTime, rollingFiles, stampText, userBackupDirectory)
 import Haskoin.Wallet.Database.Migration (checkDatabaseFile, moveAsideCommand, recreateSteps)
 import Haskoin.Wallet.Failure (Failure, Reason (DatabaseBusy, DatabaseIncompatible), failureBecause, failureSaying)
 import qualified Haskoin.Wallet.Failure as Reason (Reason (..))
-import Haskoin.Wallet.FileIO (privateDirectory, shellWord, systemReason)
-import System.Directory (doesFileExist, doesPathExist, getPermissions, renameFile, writable)
+import Haskoin.Wallet.FileIO (ignoringFailure, privateDirectory, shellWord, syncDirectory, systemReason, unfinishedExtension)
+import System.Directory (doesFileExist, doesPathExist, getPermissions, removeFile, renameFile, writable)
 import System.FilePath (takeBaseName, takeDirectory, takeExtension, (</>))
 
 {- What a command answers -}
@@ -84,6 +89,14 @@ data Busy
     -- only when it did not get the lock, before it did anything
     -- ('Haskoin.Wallet.Database.CommandLock.notHeldFailure').
     BusyUnderLock
+  | -- | The command is restoredatabase, which holds the lock of the
+    -- commands and reads the copy given beside the database. The busy
+    -- file may then be that copy, and the program that holds it may be
+    -- hw: the lock of the commands is of one database, and a command of
+    -- another data directory can use the same copy. The failure has no
+    -- reason, as under 'BusyUnderLock', and its sentence names both
+    -- files and says that nothing was restored (@restoreHeldUp@).
+    BusyRestoring !FilePath
   deriving (Eq, Show)
 
 -- | Run work on the database of hw, answering with a failure that says
@@ -114,11 +127,12 @@ databaseFailureExplained busy cfg failure = do
         _ -> False
   newest <- if named then newestBackup database else return Nothing
   labels <- if named then newestLabels database else return Nothing
+  place <- if named then databasePlace cfg else return database
   unwritable <- case failure of
     DatabaseReadOnly _ -> unwritablePart database
     _ -> return Nothing
   return . maybe failureSaying failureBecause (databaseFailureReason busy failure) $
-    maybe (databaseFailureText busy database newest labels failure) (unwritableText database) unwritable
+    maybe (databaseFailureText busy database place newest labels failure) (unwritableText database) unwritable
 
 -- | The reason of a failure of SQLite on the database, if a program
 -- that runs hw acts on it: it reads again later when a read found the
@@ -133,6 +147,7 @@ databaseFailureReason busy failure = case failure of
   DatabaseInUse -> case busy of
     BusyToRead -> Just DatabaseBusy
     BusyUnderLock -> Nothing
+    BusyRestoring _ -> Nothing
   DatabaseDamaged _ -> Just Reason.DatabaseDamaged
   DatabaseOfOtherBuild _ -> Just DatabaseIncompatible
   DatabaseReadOnly _ -> Nothing
@@ -170,14 +185,19 @@ unwritableText database UnwritableFolder =
 unwritableText database UnwritableFile =
   "The database " <> database <> " cannot be written: give yourself the right to write the file"
 
--- | What hw says of a failure of SQLite on the database file given,
--- whose newest backup and whose newest copy of the labels are the next
--- two arguments, if it has them. Each kind of failure gets its way out:
+-- | What hw says of a failure of SQLite on the database file given.
+-- The second path is the real file of that database as a message names
+-- it ('databasePlace'), next to which a damaged database is moved. The
+-- newest backup of the database and the newest copy of its labels are
+-- the next two arguments, if hw has them. Each kind of failure gets its
+-- way out:
 --
 -- * A busy database: to try again, for a command that only reads. For a
 --   command under the lock of the commands, that a program which is not
 --   hw holds the file, and that what the command saved before stays
---   saved. It does not say to try again (the type t'Busy').
+--   saved. It does not say to try again. For restoredatabase, that
+--   another program holds the database or the copy, and that nothing
+--   was restored (the type t'Busy').
 --
 -- * A damaged database: the command that restores the newest backup,
 --   written out, since the user may never have run it. Without a backup,
@@ -198,11 +218,12 @@ unwritableText database UnwritableFile =
 -- A paragraph is one line here, and is wrapped where it is printed
 -- ("Haskoin.Wallet.Cli.Wrap"). A command to copy is a line of its own,
 -- indented, which stays whole.
-databaseFailureText :: Busy -> FilePath -> Maybe FilePath -> Maybe FilePath -> DatabaseFailure -> String
-databaseFailureText busy database newest labels failure = case failure of
+databaseFailureText :: Busy -> FilePath -> FilePath -> Maybe FilePath -> Maybe FilePath -> DatabaseFailure -> String
+databaseFailureText busy database place newest labels failure = case failure of
   DatabaseInUse -> case busy of
     BusyToRead -> databaseInUse
     BusyUnderLock -> heldByOtherProgram database <> ", so this command stopped: what it saved before that, if anything, stays saved"
+    BusyRestoring copy -> restoreHeldUp database copy
   DatabaseDamaged said -> intercalate "\n" (damaged said)
   DatabaseOfOtherBuild said ->
     intercalate "\n" . recreating database labels $
@@ -211,7 +232,7 @@ databaseFailureText busy database newest labels failure = case failure of
   DatabaseFailed said -> sqliteFailed said
   where
     sqliteFailed said = "SQLite could not use the database " <> database <> " (" <> said <> ")"
-    broken = brokenDatabaseDirectory database
+    broken = brokenDatabaseDirectory place
     isDamaged said = "The database " <> database <> " is damaged: SQLite cannot read it (" <> said <> ")."
     damaged said = case newest of
       Just backup ->
@@ -237,6 +258,27 @@ databaseFailureText busy database newest labels failure = case failure of
 -- failure of a command.
 heldByOtherProgram :: FilePath -> String
 heldByOtherProgram database = "A program that is not an hw command holds the database " <> database
+
+-- | What restoredatabase says when SQLite finds a file busy as it
+-- begins to put the copy given in place of the database given. hw does
+-- not know which of the two files is held, nor by whom: SQLite gives one
+-- failure for both. A program that is not hw may hold the database. The
+-- copy may be held by any program that writes it, and by an hw command
+-- of another data directory: one that restores the same copy while that
+-- copy is in WAL mode, or one whose database the copy is.
+--
+-- The restore begins before it changes anything, and a damaged database
+-- is not moved before the database that replaces it is whole
+-- ('replacingDamaged'). So the sentence can say that nothing was
+-- restored. The failure still has no reason: the reason databasebusy is
+-- for the lock of the commands alone.
+restoreHeldUp :: FilePath -> FilePath -> String
+restoreHeldUp database copy =
+  "Another program holds the database "
+    <> database
+    <> " or the copy "
+    <> copy
+    <> ", which may be an hw command that uses the same copy. Nothing was restored, and the database is as it was"
 
 -- | The ways to create a wallet again when hw cannot read its database
 -- and no backup of the database helps, after the start of the sentence
@@ -304,12 +346,22 @@ databaseDamage database = do
     _ -> Nothing
 
 -- | Where restoredatabase moves a damaged database: the directory
--- broken-databases next to the database. For the database of hw, it is
--- ~\/.hw\/broken-databases. hw never removes a file there. It is apart
--- from the directories of the backups, whose files restoredatabase
--- reads.
+-- broken-databases next to the database file given, which is its real
+-- file as a message names it ('databasePlace'). For the database of hw,
+-- it is ~\/.hw\/broken-databases, unless the database is a link to a
+-- file elsewhere: the directory is then next to that file. hw never
+-- removes a file there. It is apart from the directories of the
+-- backups, whose files restoredatabase reads.
+--
+-- The directory is next to the real file, and not in the data directory
+-- as those of the backups are, so that the move is a rename on one
+-- drive whatever the link leads to: it happens at once and whole, or
+-- not at all. A user links the database to keep it on another drive,
+-- and a move to the data directory would then be a copy across drives,
+-- which can stop halfway and needs the room of a second file. The
+-- sentences of hw give the directory in full, so the user finds it.
 brokenDatabaseDirectory :: FilePath -> FilePath
-brokenDatabaseDirectory database = takeDirectory database </> "broken-databases"
+brokenDatabaseDirectory place = takeDirectory place </> "broken-databases"
 
 -- | The name a damaged database takes in that directory, from the time
 -- it is moved: portfolios-2026-11-14T10-05-33.123Z.sqlite. The time
@@ -317,20 +369,79 @@ brokenDatabaseDirectory database = takeDirectory database </> "broken-databases"
 brokenDatabaseName :: FilePath -> UTCTime -> FilePath
 brokenDatabaseName database time = takeBaseName database <> "-" <> stampText time <> takeExtension database
 
--- | Move the damaged database file given out of the way, into
+-- | Put a new database in the place of a damaged one, which is kept: the
+-- function given builds the new database in the file it gets, and
+-- answers with what it read there, or with why it could not. Once the
+-- new database is whole, the damaged one is moved into
+-- 'brokenDatabaseDirectory' (@setDamagedAside@) and the new one takes
+-- its name. The answer is what the function read, and where the damaged
+-- database is now.
+--
+-- The first path is the real file of the database as a message names it
+-- ('databasePlace'), and the second its real file, which the caller
+-- found once ('Haskoin.Wallet.Config.realDatabaseFile'). Every file here
+-- is next to the real file: the new database is built there, and both
+-- moves are renames inside one drive. A database that is a link stays a
+-- link to the same file, and the lock of the commands, which is beside
+-- that file, stays the lock of the database.
+--
+-- The damaged database stays where it is until nothing can fail but two
+-- renames. To move it first and fill a new database in its place was
+-- turned down: a copy that hw could not read after all, or a copy that
+-- another program held, then left the user with an empty database and
+-- the damaged one elsewhere. A restore that fails leaves the damaged
+-- database in place, and the file it was building is removed.
+--
+-- The file of the new database has the name of the database and .tmp,
+-- as every file hw is still writing ('unfinishedExtension'). One that a
+-- restore left when it was killed is removed first: the caller holds the
+-- lock of the commands, so no other command builds there.
+replacingDamaged :: FilePath -> FilePath -> (FilePath -> IO (Either Failure a)) -> IO (Either Failure (a, FilePath))
+replacingDamaged place real build = do
+  let new = real <> unfinishedExtension
+  removeDatabaseFiles new
+  built <- build new `onException` removeDatabaseFiles new
+  case built of
+    Left refusal -> Left refusal <$ removeDatabaseFiles new
+    Right held ->
+      setDamagedAside place real >>= \case
+        Left reason -> Left (failureSaying reason) <$ removeDatabaseFiles new
+        Right moved -> bimap (failureSaying . notPlaced new moved) (const (held, moved)) <$> systemReason (renameFile new real >> syncDirectory (takeDirectory real))
+  where
+    notPlaced new moved reason =
+      "The damaged database was moved to "
+        <> moved
+        <> ", and the restored database could not take its place: "
+        <> reason
+        <> ". It is the file "
+        <> new
+        <> ": give it the name "
+        <> real
+
+-- | Remove a database file that hw made and no connection uses, with
+-- the files SQLite keeps beside a database, those of them that are
+-- there. It is a cleanup, which reports no failure: a file that stays
+-- is removed by the next restore, or replaced by it.
+removeDatabaseFiles :: FilePath -> IO ()
+removeDatabaseFiles file = forM_ ["-wal", "-shm", ""] $ \suffix ->
+  ignoringFailure (removeFile (file <> suffix))
+
+-- | Move the damaged database out of the way, into
 -- 'brokenDatabaseDirectory', and answer with where it is now, or with
--- why it could not be moved.
+-- why it could not be moved. The first path names the database, and the
+-- second is its real file, which is the one that moves: a link to it
+-- stays where it is.
 --
 -- The files SQLite keeps beside a database, its write-ahead log and the
 -- index of that log, go with it under the same name, and go first. A
 -- crash in between then leaves the damaged database in place without
 -- them, and never a log without its database, which SQLite would apply
 -- to the next database made there.
-setDamagedAside :: FilePath -> IO (Either String FilePath)
-setDamagedAside database = do
+setDamagedAside :: FilePath -> FilePath -> IO (Either String FilePath)
+setDamagedAside place real = do
   time <- getCurrentTime
-  let directory = brokenDatabaseDirectory database
-      moved = directory </> brokenDatabaseName database time
+  let directory = brokenDatabaseDirectory place
+      moved = directory </> brokenDatabaseName place time
   outcome <- systemReason $ do
     privateDirectory directory
     taken <- doesPathExist moved
@@ -338,9 +449,9 @@ setDamagedAside database = do
       then return (Left "a file has that name already")
       else do
         forM_ ["-wal", "-shm", ""] $ \suffix -> do
-          exists <- doesFileExist (database <> suffix)
-          when exists $ renameFile (database <> suffix) (moved <> suffix)
+          exists <- doesFileExist (real <> suffix)
+          when exists $ renameFile (real <> suffix) (moved <> suffix)
         return (Right moved)
   return $ first (couldNotMove moved) (join outcome)
   where
-    couldNotMove moved reason = "The damaged database " <> database <> " could not be moved to " <> moved <> ": " <> reason
+    couldNotMove moved reason = "The damaged database " <> place <> " could not be moved to " <> moved <> ": " <> reason

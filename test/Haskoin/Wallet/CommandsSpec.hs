@@ -16,19 +16,20 @@ module Haskoin.Wallet.CommandsSpec (spec) where
 
 import Control.Monad (void)
 import Control.Monad.Except (ExceptT, runExceptT)
+import Control.Monad.IO.Class (liftIO)
 import qualified Data.ByteString as BS
 import Data.Default (def)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, sort)
 import Data.Maybe (listToMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
-import Database.Persist.Sql (PersistValue (..), rawExecute)
+import Database.Persist.Sql (PersistValue (..), rawExecute, transactionSave)
 import Haskoin
 import Haskoin.Wallet.Amounts (AmountUnit (..), UnitChoice (..))
 import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Commands (commandResponse)
 import Haskoin.Wallet.Config (Config (..))
-import Haskoin.Wallet.Database (DB)
+import Haskoin.Wallet.Database (DB, DBWallet (..))
 import Haskoin.Wallet.Database.Account (PortfolioView (..))
 import Haskoin.Wallet.Database.Address (AddressView (..), genExtAddress)
 import Haskoin.Wallet.Database.Backup (BackupsShown (..), CopiesShown (..))
@@ -42,7 +43,7 @@ import Haskoin.Wallet.Keys (AccountKind (..))
 import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.TestUtils
 import Numeric.Natural (Natural)
-import System.Directory (createDirectory, doesDirectoryExist, listDirectory)
+import System.Directory (copyFile, createDirectory, doesDirectoryExist, listDirectory)
 import System.FilePath (takeDirectory, takeExtension, takeFileName, (</>))
 import Test.Hspec
 
@@ -942,20 +943,86 @@ restoreSpec =
 
     -- A text took the place of the database, and the copy is of another
     -- build of hw, with one more column. hw knows the tables of the copy
-    -- only once a database with its own tables is there to compare.
-    it "says where the damaged database is, and that the database is new, when it refuses the copy after it moved a damaged database" $
+    -- only once a database with its own tables is there to compare, which
+    -- it makes beside the damaged database.
+    it "says only why it refuses the copy when the database it would replace is damaged" $
       inScratchDirectory $ \dir -> do
         wallet <- versionedWalletIn dir twoWallets
         copy <- copyOf wallet dir
         inDatabaseFile copy (rawExecute "alter table d_b_wallet add column nickname varchar" [])
         writeFile (dir </> "portfolios.sqlite") "These are the notes of the user, not a database\n"
-        answered <- hwAnswer wallet ["restoredatabase", copy]
-        moved <- listDirectory (dir </> "broken-databases")
-        case moved of
-          [name] ->
-            answered
-              `shouldBe` ResponseError (failureSaying ("The SQLite database " <> copy <> " cannot be restored: its table \"d_b_wallet\" is not the one of this hw, so it was made by another build of hw. The damaged database was moved to " <> (dir </> "broken-databases" </> name) <> ", and the database is new, without a wallet"))
-          other -> expectationFailure ("Not one damaged database: " <> show other)
+        hwAnswer wallet ["restoredatabase", copy]
+          `shouldReturn` ResponseError (failureSaying ("The SQLite database " <> copy <> " cannot be restored: its table \"d_b_wallet\" is not the one of this hw, so it was made by another build of hw"))
+
+    it "leaves a damaged database where it was, byte for byte, when it refuses the copy" $
+      inScratchDirectory $ \dir -> do
+        wallet <- versionedWalletIn dir twoWallets
+        copy <- copyOf wallet dir
+        inDatabaseFile copy (rawExecute "alter table d_b_wallet add column nickname varchar" [])
+        writeFile (dir </> "portfolios.sqlite") "These are the notes of the user, not a database\n"
+        _ <- hwAnswer wallet ["restoredatabase", copy]
+        readFile (dir </> "portfolios.sqlite") `shouldReturn` "These are the notes of the user, not a database\n"
+
+    -- Neither the directory broken-databases nor the database that hw
+    -- was building
+    it "leaves no file of its own beside a damaged database when it refuses the copy" $
+      inScratchDirectory $ \dir -> do
+        wallet <- versionedWalletIn dir twoWallets
+        copy <- copyOf wallet dir
+        inDatabaseFile copy (rawExecute "alter table d_b_wallet add column nickname varchar" [])
+        writeFile (dir </> "portfolios.sqlite") "These are the notes of the user, not a database\n"
+        _ <- hwAnswer wallet ["restoredatabase", copy]
+        sort <$> listDirectory dir `shouldReturn` ["copies", "portfolios.sqlite"]
+
+    -- What a restore that was killed left of the database it was building
+    it "replaces a damaged database when a file of an earlier restore that did not end is beside it, and leaves no such file" $
+      inScratchDirectory $ \dir -> do
+        wallet <- versionedWalletIn dir twoWallets
+        copy <- copyOf wallet dir
+        writeFile (dir </> "portfolios.sqlite") "These are the notes of the user, not a database\n"
+        writeFile (dir </> "portfolios.sqlite.tmp") "half a database"
+        _ <- hwAnswer wallet ["restoredatabase", copy]
+        held <- inDatabaseFile (dir </> "portfolios.sqlite") (runExceptT walletsHeld)
+        files <- sort <$> listDirectory dir
+        (held, files) `shouldBe` (Right [(0, "bc560f95"), (1, "4435aa1c")], ["broken-databases", "copies", "portfolios.sqlite"])
+
+    -- The database file itself, copied while no command ran: it keeps
+    -- the WAL mode of the database, where a backup has a rollback journal
+    it "restores a copy of the database file made by hand, which is in WAL mode" $
+      inScratchDirectory $ \dir -> do
+        wallet <- versionedWalletIn dir twoWallets
+        copy <- copiedByHand dir
+        _ <- hwAnswer wallet ["deletewallet", "1", "--yes"]
+        _ <- hwAnswer wallet ["restoredatabase", copy, "--yes"]
+        inDatabaseFile (dir </> "portfolios.sqlite") (runExceptT walletsHeld) `shouldReturn` Right [(0, "bc560f95"), (1, "4435aa1c")]
+
+    it "leaves a copy made by hand as it was, with no file beside it" $
+      inScratchDirectory $ \dir -> do
+        wallet <- versionedWalletIn dir twoWallets
+        copy <- copiedByHand dir
+        untouched <- BS.readFile copy
+        _ <- hwAnswer wallet ["restoredatabase", copy, "--yes"]
+        same <- (== untouched) <$> BS.readFile copy
+        beside <- listDirectory (dir </> "copies")
+        (same, beside) `shouldBe` (True, ["copy.sqlite"])
+
+    -- The database file and its write-ahead log, copied while a command
+    -- ran: the log alone holds what that command last saved, the
+    -- description of wallet0
+    it "restores what the write-ahead log of a copy made by hand holds" $
+      inScratchDirectory $ \dir -> do
+        wallet <- versionedWalletIn dir twoWallets
+        let database = dir </> "portfolios.sqlite"
+            copy = dir </> "copies" </> "copy.sqlite"
+        createDirectory (dir </> "copies")
+        inDatabaseFile database $ do
+          wallets <- getWallets
+          mapM_ (\(walletId, _) -> setWalletDescription walletId "steel backup") (take 1 wallets)
+          transactionSave
+          liftIO (copyFile database copy >> copyFile (database <> "-wal") (copy <> "-wal"))
+        _ <- hwAnswer wallet ["label", "wallet", "paper backup"]
+        _ <- hwAnswer wallet ["restoredatabase", copy, "--yes"]
+        inDatabaseFile database (map (dBWalletDescription . snd) <$> getWallets) `shouldReturn` ["steel backup", ""]
 
 -- | A copy of the database of the wallet, as backup FILE writes it,
 -- alone in the directory copies of the scratch directory: copies/copy.sqlite
@@ -964,6 +1031,17 @@ copyOf wallet dir = do
   let copy = dir </> "copies" </> "copy.sqlite"
   createDirectory (dir </> "copies")
   _ <- hwAnswer wallet ["backup", copy]
+  return copy
+
+-- | A copy of the database file of the scratch directory made with cp,
+-- as a user makes one while no command of hw runs, alone in the
+-- directory copies: copies/copy.sqlite. It is in WAL mode, as the
+-- database is, and has no write-ahead log beside it.
+copiedByHand :: FilePath -> IO FilePath
+copiedByHand dir = do
+  let copy = dir </> "copies" </> "copy.sqlite"
+  createDirectory (dir </> "copies")
+  copyFile (dir </> "portfolios.sqlite") copy
   return copy
 
 -- | What restoredatabase answers with: the copy it read, and the wallets

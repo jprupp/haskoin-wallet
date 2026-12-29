@@ -29,10 +29,11 @@ module Haskoin.Wallet.Commands.Run
     besideCommand,
     WhenBusy (..),
     runDBResponse,
-    runDBResponseOn,
+    runDBOn,
     readDBResponse,
     keepSoFar,
     runResponse,
+    answered,
   )
 where
 
@@ -120,7 +121,7 @@ besideCommand notDone whenBusy whatNow cfg action = do
 -- a program that is not hw, and the failure has no reason
 -- ('BusyUnderLock').
 runDBResponse :: Config -> ExceptT Failure (DB IO) Response -> IO Response
-runDBResponse cfg = runDBResponseOn cfg (runDB cfg)
+runDBResponse cfg action = answered <$> runDBOn BusyUnderLock cfg (runDB cfg) action
 
 -- | Run a command that only reads the database, in one transaction that
 -- takes no lock and refuses every write ('readOnce'). The command does
@@ -133,18 +134,21 @@ readDBResponse :: Config -> ExceptT Failure (DB IO) Response -> IO Response
 readDBResponse cfg action = answered <$> readOnce cfg action
 
 -- | Run a command in one transaction of the database, as 'runDBResponse'
--- does, on the connection that the function given opens. It is
--- there for restoredatabase, whose connection also reads a copy of the
--- database ('runDBWithAttached'). A failure of SQLite is an answer too,
--- which says what to do ('catchDatabaseFailure'), as that of a command
--- under the lock of the commands ('BusyUnderLock').
-runDBResponseOn :: Config -> (DB IO (Either Failure Response) -> IO (Either Failure Response)) -> ExceptT Failure (DB IO) Response -> IO Response
-runDBResponseOn cfg run action = do
-  result <- catchDatabaseFailure BusyUnderLock cfg . run $ do
+-- does, on the connection that the function given opens: its answer, or
+-- its failure. What it wrote before it failed is undone. A failure of
+-- SQLite is a failure of the command too, which says what to do
+-- ('catchDatabaseFailure'), and a busy SQLite is what the first argument
+-- says it is to this command (the type t'Busy').
+--
+-- It is there for restoredatabase, whose connection also reads a copy of
+-- the database ('runDBWithAttached'), and whose answer needs more than
+-- its transaction when it replaces a damaged database.
+runDBOn :: Busy -> Config -> (DB IO (Either Failure a) -> IO (Either Failure a)) -> ExceptT Failure (DB IO) a -> IO (Either Failure a)
+runDBOn busy cfg run action =
+  fmap join . catchDatabaseFailure busy cfg . run $ do
     answer <- runExceptT action
     when (isLeft answer) transactionUndo
     return answer
-  return $ answered (join result)
 
 -- | Keep what the command wrote so far, whatever happens next: a failure
 -- after this point undoes only what was written after it.

@@ -19,6 +19,7 @@
 -- indexers are never used.
 module Haskoin.Wallet.IndexerUtils
   ( hwWithNode,
+    hwWithNodePiped,
     holdingLock,
     placeUnit,
     testBitcoind,
@@ -45,7 +46,7 @@ import qualified Data.Text as Text
 import GHC.IO.Handle.Lock (LockMode (..), hLock)
 import Haskoin (btcRegTest)
 import Haskoin.Indexer.Embedded (Folders (..), NodeProgram (..), describeFailure, downloadNode, findNode)
-import Haskoin.Wallet.HwTestUtils (Run, hwBinary, hwWithEnv, setConfigKey, withHome)
+import Haskoin.Wallet.HwTestUtils (Piped, Run, hwBinary, hwPipedWithEnv, hwWithEnv, setConfigKey, withHome)
 import Haskoin.Wallet.RegtestUtils (field)
 import Haskoin.Wallet.Workflow.TestUtils (newTestPortfolio)
 import Network.HTTP.Client (applyBasicAuth, defaultManagerSettings, httpLbs, method, newManager, parseRequest, requestBody, requestHeaders, responseBody, responseStatus)
@@ -63,6 +64,12 @@ import qualified Toml
 -- which holds the bitcoind of the test
 hwWithNode :: FilePath -> [String] -> IO Run
 hwWithNode home args = hwWithEnv [("PATH", home </> "bin")] home args []
+
+-- | Run hw as 'hwWithNode' does, with a pipe on each of its three
+-- streams, and run the test while it runs ('hwPiped'): the test reads
+-- what hw says before a question, and answers it when it chooses
+hwWithNodePiped :: FilePath -> [String] -> (Piped -> IO a) -> IO a
+hwWithNodePiped home = hwPipedWithEnv [("PATH", home </> "bin")] home
 
 -- | Run an action while another process holds the lock of the file given,
 -- as the indexer locks the folders that a run uses: flock(2), which the

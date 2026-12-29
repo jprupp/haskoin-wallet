@@ -4,7 +4,8 @@
 -- | The wallet database: the connection and its lock, the connection
 -- that only reads, the kinds of failure of SQLite ('DatabaseFailure'),
 -- what every table shares, and the connection that reads a copy of the
--- database beside it, to put the copy back ('runDBWithAttached').
+-- database beside a database, to put the copy back
+-- ('runDBWithAttached').
 --
 -- The commands that may change the database run one at a time, under
 -- the lock of the commands, which is a file beside the database and no
@@ -462,39 +463,76 @@ fileUri file = ("file://" <>) . concatMap escape <$> makeAbsolute file
 
 {- Reading a copy beside the database -}
 
--- | Run a transaction of the database as 'runDB' does, with a database
--- file attached to its connection under the name 'attachedSchema'. The
--- statements of the action then read the tables of that file beside
--- those of the database, as in @restored.d_b_wallet@. restoredatabase
--- copies the rows of a backup into the database this way
--- ('replaceRowsFromAttached').
+-- | Run a transaction that writes the database file given first, as
+-- 'runDB' does, with the file given second attached to its connection
+-- under the name 'attachedSchema'. The statements of the action then
+-- read the tables of that file beside those of the database, as in
+-- @restored.d_b_wallet@. restoredatabase copies the rows of a backup
+-- into a database this way ('replaceRowsFromAttached'): into the
+-- database of hw, or into the file that takes the place of a damaged
+-- one.
 --
 -- SQLite attaches a file outside a transaction only, so the file is
 -- attached before the transaction begins. The transaction takes the
 -- write lock of SQLite as it begins, as that of every command does, on
--- the attached file too.
+-- each file of the connection that the connection may write.
 --
--- The file must exist. It is opened as a read of a database file opens
--- it ('runDBReadOnly'), so that it is never created, and the action only
--- reads it. The foreign keys are not checked on this connection. The
--- rows of the tables are replaced table by table, and those of one table
--- name rows of another that are not there yet. The rows come from a
--- database whose keys held, so they hold again once all are in.
-runDBWithAttached :: (MonadUnliftIO m) => Config -> FilePath -> DB m a -> m a
-runDBWithAttached cfg attached action = do
-  let dbFile = realDatabaseFile cfg
+-- So the attached file is opened read-only where SQLite can read it so
+-- (@attachedMode@): the transaction then only reads it, as any number
+-- of readers do at the same time. Two restores of one backup, into two
+-- data directories, do not wait for each other. Opened to write, the
+-- backup is locked for the whole transaction, a question to the user
+-- included, and a second restore of it fails.
+--
+-- The attached file must exist, and is never created. The foreign keys
+-- are not checked on this connection. The rows of the tables are
+-- replaced table by table, and those of one table name rows of another
+-- that are not there yet. The rows come from a database whose keys
+-- held, so they hold again once all are in.
+runDBWithAttached :: (MonadUnliftIO m) => FilePath -> FilePath -> DB m a -> m a
+runDBWithAttached dbFile attached action = do
   liftIO $ privateFile dbFile
   uri <- liftIO $ fileUri attached
+  mode <- attachedMode attached
   runResourceT . runNoLoggingT $
-    withSqliteConnInfo (connection dbFile) $ \backend -> do
-      runReaderT (rawExecute ("ATTACH DATABASE ? AS " <> attachedSchema) [PersistText (cs (uri <> "?mode=rw"))]) backend
+    withSqliteConnInfo connection $ \backend -> do
+      runReaderT (rawExecute ("ATTACH DATABASE ? AS " <> attachedSchema) [PersistText (cs (uri <> mode))]) backend
       runSqlConn action (lockingAtOnce backend)
   where
-    connection :: FilePath -> SqliteConnectionInfo
-    connection dbFile =
+    connection :: SqliteConnectionInfo
+    connection =
       mkSqliteConnectionInfo (cs dbFile)
         & fkEnabled .~ False
         & extraPragmas .~ ["PRAGMA busy_timeout = " <> cs (show busyTimeout) <> ";"]
+
+-- | How SQLite opens a database file that a connection attaches to read
+-- it, as the end of its URI: read-only for a file that keeps a rollback
+-- journal, and to read and write for a file in WAL mode.
+--
+-- Every copy that hw writes keeps a rollback journal, since VACUUM INTO
+-- writes it so: the copies of backup, those hw makes by itself, and the
+-- one before a migration. Read-only, SQLite writes nothing to such a
+-- file, makes no file beside it, and takes a lock on it that every
+-- other reader shares.
+--
+-- A file in WAL mode is a database that was copied by hand. SQLite has
+-- no read-only way that fits it. With mode=ro it makes the -wal and
+-- -shm files beside the file and leaves them there, as a connection
+-- that cannot write the file cannot remove them. With immutable=1 it
+-- makes no file, but it does not read a -wal file that came with the
+-- copy, so what was last committed is lost without a word, and it reads
+-- no lock: a file that another program changes meanwhile reads as
+-- anything. So such a file is opened to read and write. Its two files
+-- are there for the time of the transaction, which locks it
+-- against a second writer, another restore of it too: that one fails
+-- with the failure of a busy file, and changes nothing.
+--
+-- The mode is asked of SQLite through a connection that writes nothing
+-- ('inWalMode').
+attachedMode :: (MonadUnliftIO m) => FilePath -> m String
+attachedMode attached = do
+  wal <- runDBReadOnly busyTimeout attached inWalMode
+  return (if wal then "?mode=rw" else "?mode=ro")
 
 -- | The name the tables of the file 'runDBWithAttached' attaches are
 -- read under

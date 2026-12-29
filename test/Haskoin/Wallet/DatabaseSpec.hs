@@ -23,6 +23,7 @@ import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Arbitrary (arbitraryKeyBytes)
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Address (AddrType (..), chainAddressesQuery, taggedAddressesQuery)
+import Haskoin.Wallet.Database.Backup (copyDatabase)
 import Haskoin.Wallet.Database.ChangeChain (txidsAtQuery)
 import Haskoin.Wallet.Database.Coin (accountCoinsQuery)
 import Haskoin.Wallet.Database.RawTx (insertRawTx, lookupRawTx, unsoundRawTxs)
@@ -159,23 +160,35 @@ attachedCopySpec =
     -- beside the tables of FTS5, whose names differ.
     it "is refused when a table of hw is a virtual table there, even with the same columns" $
       inScratchDirectory $ \dir -> do
-        cfg <- versionedWalletIn dir (return ())
+        _ <- versionedWalletIn dir (return ())
         let copy = dir </> "copy.sqlite"
         preparedDatabase copy . lift $ do
           rawExecute "drop table d_b_wallet" []
           rawExecute "create virtual table d_b_wallet using fts5(id, \"index\", fingerprint, description, created)" []
-        runDBWithAttached cfg copy (runExceptT replaceRowsFromAttached)
+        runDBWithAttached (dir </> "portfolios.sqlite") copy (runExceptT replaceRowsFromAttached)
           `shouldReturn` Left "its table \"d_b_wallet\" is not the one of this hw, so it was made by another build of hw"
 
     -- The name is of the author of the copy: a line break there must not
     -- start a line of the answer
     it "is refused with the name of a table it has and the database lacks, between quotes and with its line breaks written out" $
       inScratchDirectory $ \dir -> do
-        cfg <- versionedWalletIn dir (return ())
+        _ <- versionedWalletIn dir (return ())
         let copy = dir </> "copy.sqlite"
         preparedDatabase copy (lift (rawExecute "create table \"zz\nError: fake\" (a)" []))
-        runDBWithAttached cfg copy (runExceptT replaceRowsFromAttached)
+        runDBWithAttached (dir </> "portfolios.sqlite") copy (runExceptT replaceRowsFromAttached)
           `shouldReturn` Left "its table \"zz\\nError: fake\" is not the one of this hw, so it was made by another build of hw"
+
+    -- Two restores of one backup, into two data directories: the second
+    -- begins while the first is in its transaction
+    it "is read by two transactions at the same time when it is a copy that hw wrote, which keeps a rollback journal" $
+      inScratchDirectory $ \dir -> do
+        _ <- versionedWalletIn dir (return ())
+        let copy = dir </> "copy.sqlite"
+            second = dir </> "second.sqlite"
+        either fail return =<< copyDatabase (dir </> "portfolios.sqlite") copy
+        preparedDatabase second (return ())
+        runDBWithAttached (dir </> "portfolios.sqlite") copy (liftIO (tryDatabase (runDBWithAttached second copy (runExceptT replaceRowsFromAttached))))
+          `shouldReturn` Right (Right ())
 
 indexesSpec :: Spec
 indexesSpec =

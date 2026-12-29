@@ -69,11 +69,11 @@ import Haskoin.Wallet.Commands.Run (runResponse)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database (runDB)
 import Haskoin.Wallet.Database.CommandLock (underCommandLock)
-import Haskoin.Wallet.Database.Failure (Busy (..), catchDatabaseFailure)
+import Haskoin.Wallet.Database.Failure (Busy (..), catchDatabaseFailure, databaseFailureExplained)
 import Haskoin.Wallet.Database.Portfolio (noWallets)
 import Haskoin.Wallet.Failure (Failure, Reason (Declined), failBecause, failWith, failureSaying, orFail)
 import Haskoin.Wallet.FileIO (privateDirectory)
-import Haskoin.Wallet.Indexer.Accounts (networkDescriptors, writeAccounts)
+import Haskoin.Wallet.Indexer.Accounts (networkDescriptors, writeDatabaseAccounts)
 import Haskoin.Wallet.Indexer.Address (indexerAddress, indexerNetworks, indexerPort, runsIndexer)
 import Haskoin.Wallet.Indexer.Answer
 import Haskoin.Wallet.Indexer.Files hiding (newSyncAdvice)
@@ -104,7 +104,22 @@ import Prelude hiding (log)
 -- under the lock of the commands, which the command takes for that read
 -- alone ('underCommandLock'). Both end before the question: a set-up may
 -- wait on its user, and download for minutes, while other commands of
--- hw run.
+-- hw run. One of them may add a portfolio meanwhile, and write the file
+-- of the accounts itself when the index is there
+-- ('Haskoin.Wallet.Indexer.Accounts.writeNewAccounts'). So the file is
+-- never written from the accounts read at the start, which would take
+-- that portfolio out of it again: the accounts are read a second time
+-- right before the write, in one hold of the lock with it
+-- (@writeAccountsNow@).
+--
+-- The first reading still serves: it refuses a database without a
+-- wallet and an account that the indexer does not take before the
+-- question, and a new index is set up with it. An account added since
+-- is not in that index, and needs not be: the start that follows reads
+-- the file, and adds each account of it that the index does not follow.
+-- No block was read by then, so the index answers such an account
+-- whole, as it does the accounts of the set-up. It is the way a
+-- portfolio added after the set-up reaches the index too.
 cmdStartIndexer :: Config -> Maybe AnyNetwork -> Bool -> IO Response
 cmdStartIndexer cfg netM yes =
   runResponse $ do
@@ -128,9 +143,22 @@ cmdStartIndexer cfg netM yes =
           return True
         WalletIndex _ -> False <$ nodeOfIndex cfg net yes
         other -> failWith (unusableIndex cfg net other)
-    added <- liftEitherIO (writeAccounts cfg net descriptors)
+    added <- writeAccountsNow cfg net
     runner <- startRunner net manager hw (not setUp && not (null added))
     return (ResponseIndexer (IndexerStarted (AnyNetwork net) setUp runner (hostOf cfg net)))
+
+-- | Write the file of the accounts of a network as the database holds
+-- them now, in one hold of the lock of the commands: the accounts that
+-- the file did not hold before. The read and the write share the hold,
+-- so that no other command adds an account between them
+-- ('writeDatabaseAccounts'). The hold is short, and comes after the
+-- question and the download, which ran without the lock.
+writeAccountsNow :: (NetworkRecord net) => Config -> net -> ExceptT Failure IO [Text]
+writeAccountsNow cfg net =
+  ExceptT . underCommandLock cfg $
+    writeDatabaseAccounts cfg net >>= \case
+      Left failure -> Left <$> databaseFailureExplained BusyUnderLock cfg failure
+      Right written -> return (first failureSaying written)
 
 -- | The program of the node that a set-up runs, found or downloaded,
 -- after the question of the set-up: the room it needs, the node it runs,

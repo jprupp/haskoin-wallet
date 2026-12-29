@@ -410,6 +410,25 @@ otherProgramSpec =
         failureOf refused
           `shouldBe` Right (NoReason, Text.pack ("A program that is not an hw command holds the database " <> databaseOf home <> ", so this command stopped: what it saved before that, if anything, stays saved"))
 
+    -- The copy is the database file, copied by hand: it is in WAL mode,
+    -- and hw opens such a copy to read and write. The program holds it as
+    -- a second restore of it does, in another home. A text took the place
+    -- of the database.
+    it "fails with no reason when it is restoredatabase and the program holds the copy, names both files, and leaves a damaged database and its directory as they were" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        let copy = home </> "copy.sqlite"
+        copyFile (databaseOf home) copy
+        BS.writeFile (databaseOf home) "These are the notes of the user, not a database\n"
+        refused <- whileHeldInItsJournalMode copy (hwJson home ["restoredatabase", copy] [])
+        left <- BS.readFile (databaseOf home)
+        files <- sort <$> listDirectory (home </> ".hw")
+        (failureOf refused, left, files)
+          `shouldBe` ( Right (NoReason, Text.pack ("Another program holds the database " <> databaseOf home <> " or the copy " <> copy <> ", which may be an hw command that uses the same copy. Nothing was restored, and the database is as it was")),
+                       "These are the notes of the user, not a database\n",
+                       ["auto-backups", "config.toml", "portfolios.sqlite", "portfolios.sqlite.lock"]
+                     )
+
 {- A database file that keeps a rollback journal -}
 
 -- A command that reads beside a command that writes needs the database

@@ -21,12 +21,14 @@
 -- ("Haskoin.Wallet.Database.CommandLock"). The indexer then reads the
 -- accounts that the command left, a command that failed leaves nothing
 -- to follow, and no other command writes a file of accounts that it read
--- before this one. The services are restarted once the lock is
+-- before this one. startindexer, which holds the lock for moments only,
+-- reads the accounts and writes the file in one of them
+-- ('writeDatabaseAccounts'). The services are restarted once the lock is
 -- released: a restart starts a program and waits for it, and no other
 -- command has to wait for that.
 module Haskoin.Wallet.Indexer.Accounts
   ( networkDescriptors,
-    writeAccounts,
+    writeDatabaseAccounts,
     writeNewAccounts,
     restartForNewAccounts,
   )
@@ -39,7 +41,7 @@ import qualified Data.Text as Text
 import Haskoin.Indexer.Embedded (Folders (..), IndexState (..), indexState)
 import Haskoin.Wallet.Cli.Wrap (warn)
 import Haskoin.Wallet.Config (Config)
-import Haskoin.Wallet.Database (DB, runDB, tryDatabase)
+import Haskoin.Wallet.Database (DB, DatabaseFailure, runDB, tryDatabase)
 import Haskoin.Wallet.Database.Account (accountDescriptorText, accountNetwork, getAccounts)
 import Haskoin.Wallet.FileIO (readTextFile, replaceTextFile)
 import Haskoin.Wallet.Indexer.Address (indexerNetworks)
@@ -67,6 +69,20 @@ writeAccounts cfg net descriptors = do
     then return (Right [])
     else fmap (const added) <$> replaceTextFile file text
 
+-- | Write the file of the accounts of a network with the accounts that
+-- the database holds now, read in a transaction of their own: the
+-- accounts that the file did not hold before (@writeAccounts@), why the
+-- file could not be written, or the failure of SQLite on the database.
+--
+-- The caller holds the lock of the commands across the read and the
+-- write. No other command then adds an account between the two, and
+-- writes a file that this one would replace with the accounts it read
+-- before. A caller that read the accounts earlier, and let go of the
+-- lock since, must not write what it read then: it comes here.
+writeDatabaseAccounts :: (NetworkRecord net) => Config -> net -> IO (Either DatabaseFailure (Either String [Text]))
+writeDatabaseAccounts cfg net =
+  tryDatabase (runDB cfg (networkDescriptors net)) >>= traverse (writeAccounts cfg net)
+
 -- | After a command that changed the portfolios, under the lock of the
 -- commands: the accounts of each network that has an index, written
 -- again. The answer is the networks whose file holds an account more,
@@ -84,12 +100,10 @@ writeNewAccounts cfg = filterM follow =<< filterM hasIndex indexerNetworks
     -- Whether the file of the network holds an account more
     follow :: AnyNetwork -> IO Bool
     follow net =
-      tryDatabase (runDB cfg (networkDescriptors net)) >>= \case
+      writeDatabaseAccounts cfg net >>= \case
         Left _ -> False <$ warn (notWritten net "the database could not be read")
-        Right descriptors ->
-          writeAccounts cfg net descriptors >>= \case
-            Left failure -> False <$ warn (notWritten net failure)
-            Right added -> return (not (null added))
+        Right (Left failure) -> False <$ warn (notWritten net failure)
+        Right (Right added) -> return (not (null added))
     notWritten :: AnyNetwork -> String -> String
     notWritten net reason =
       "The indexer of " <> net.name <> " does not follow the new accounts yet: " <> reason <> ". hw startindexer --network " <> net.name <> " writes them."

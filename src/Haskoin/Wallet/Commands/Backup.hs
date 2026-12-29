@@ -48,16 +48,16 @@ import Data.Time (getCurrentTime)
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Prompt
 import Haskoin.Wallet.Cli.Response
-import Haskoin.Wallet.Commands.Run (afterCommand, runDBResponse, runDBResponseOn, runResponse)
+import Haskoin.Wallet.Commands.Run (afterCommand, answered, runDBOn, runDBResponse, runResponse)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Backup (CopyStamp (..), autoBackupRetention, backupsShown, copyDatabase, rollBackup, rollDatabaseCopy, rollLabelCopy, userBackup)
 import Haskoin.Wallet.Database.Contact (hasContacts)
-import Haskoin.Wallet.Database.Failure (databaseDamage, setDamagedAside)
+import Haskoin.Wallet.Database.Failure (Busy (..), databaseDamage, replacingDamaged)
 import Haskoin.Wallet.Database.File (DatabaseShown (..), databaseToRestore, heldNow, isDatabaseFile)
 import Haskoin.Wallet.Database.Migration (createDatabase, latestDatabaseVersion)
 import Haskoin.Wallet.Database.Portfolio
-import Haskoin.Wallet.Failure (Failure, Reason (Declined), failBecause, failWith, failureSaying, reworded)
+import Haskoin.Wallet.Failure (Failure, Reason (Declined), failBecause, failWith, reworded)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Util
 import Haskoin.Wallet.WalletFile (databaseRecords, importCreated)
@@ -132,7 +132,7 @@ backUpDatabase cfg =
   automaticCopy "The database was not backed up." cfg $ do
     let database = databaseFile cfg
     stamp <- copyStampNow
-    void . ExceptT . liftIO $ rollDatabaseCopy autoBackupRetention database latestDatabaseVersion stamp
+    void . ExceptT . liftIO $ rollDatabaseCopy autoBackupRetention database (realDatabaseFile cfg) latestDatabaseVersion stamp
 
 -- | Run a copy hw makes by itself after a command, in a transaction of
 -- its own, under the lock of the commands, which the command still
@@ -161,7 +161,8 @@ automaticCopy notBackedUp = afterCommand notBackedUp "To make a copy now, run: h
 
 -- | Copy the database and its labels in the transaction of the command,
 -- and answer with the two files. The function given first writes them,
--- from the database, its format version, the stamp and the labels: into
+-- from the path that names the database, its real file, its format
+-- version, the stamp and the labels: into
 -- the user-backups directory for backup ('userBackup'), or into the
 -- auto-backups directory before a loss ('rollBackup'). The copy, its
 -- name and its labels are read in that one transaction, which holds the
@@ -171,11 +172,11 @@ automaticCopy notBackedUp = afterCommand notBackedUp "To make a copy now, run: h
 -- reads what the database held before this transaction. So the copy
 -- holds the database as it was when the command began, even when the
 -- command has written since.
-backupNow :: (FilePath -> Int -> CopyStamp -> BS.ByteString -> IO (Either Failure (FilePath, FilePath))) -> Config -> ExceptT Failure (DB IO) BackupFiles
+backupNow :: (FilePath -> FilePath -> Int -> CopyStamp -> BS.ByteString -> IO (Either Failure (FilePath, FilePath))) -> Config -> ExceptT Failure (DB IO) BackupFiles
 backupNow write cfg = do
   stamp <- copyStampNow
   records <- databaseRecords =<< lift getAllPortfolios
-  (copy, labels) <- ExceptT . liftIO $ write (databaseFile cfg) latestDatabaseVersion stamp (encodeUtf8 (recordsText records))
+  (copy, labels) <- ExceptT . liftIO $ write (databaseFile cfg) (realDatabaseFile cfg) latestDatabaseVersion stamp (encodeUtf8 (recordsText records))
   return BackupFiles {backupDatabase = copy, backupLabels = labels}
 
 -- | Before a command loses what the database holds, copy the database
@@ -392,9 +393,8 @@ backUpLabels cfg =
 cmdBackup :: Config -> Maybe FilePath -> IO Response
 cmdBackup cfg fileM = case fileM of
   Just file -> runResponse $ do
-    let database = databaseFile cfg
     checkFileToWrite file
-    liftEitherIO $ copyDatabase database file
+    liftEitherIO $ copyDatabase (realDatabaseFile cfg) file
     return $ ResponseFile file
   Nothing -> runDBResponse cfg $ do
     files <- backupNow userBackup cfg
@@ -446,12 +446,24 @@ cmdShowBackups cfg =
 --
 -- A damaged database is another case ('databaseDamage'): hw cannot read
 -- what it holds, so there is nothing to ask about and nothing to copy.
--- Its file is moved into broken-databases ('setDamagedAside'), a new
--- database takes its place, and the rows of the copy go in. The copy was
--- checked before, so the move happens only for a file hw can restore.
--- The answer names where the damaged database is. Nothing is asked: the
--- file is kept, and a restore of the wrong copy is undone by a restore
--- of another one.
+-- A new database is built beside it, with the tables of hw and the rows
+-- of the copy, and takes its place once it is whole; the damaged file is
+-- then moved into broken-databases ('replacingDamaged'). The answer
+-- names where the damaged database is. Nothing is asked: the file is
+-- kept, and a restore of the wrong copy is undone by a restore of
+-- another one. A restore that fails leaves the damaged database where it
+-- was.
+--
+-- The copy is only read. It is attached read-only when SQLite can read
+-- it so, as every copy that hw wrote ('runDBWithAttached'), and two
+-- restores of one copy then run at the same time. When SQLite says that
+-- a file is busy, it may be the copy, and the failure says so
+-- ('BusyRestoring').
+--
+-- The database is its real file throughout
+-- ('Haskoin.Wallet.Config.realDatabaseFile'): the file that is probed
+-- for damage, compared with the copy, and replaced. A database that is
+-- a link stays a link.
 --
 -- No copy follows the restore ('backsUpBefore'). What the database holds
 -- now is in the file it was restored from.
@@ -462,28 +474,29 @@ cmdRestoreDatabase cfg file yes = do
     unless database $
       failWith (file <> " is not an SQLite database. restoredatabase takes a copy of the database, such as the one backup wrote. The file of the labels of a backup goes to importwallet")
     copy <- ExceptT $ databaseToRestore file
-    itself <- liftIO $ (==) <$> canonicalizePath file <*> canonicalizePath (databaseFile cfg)
+    itself <- liftIO $ (==) <$> canonicalizePath file <*> canonicalizePath real
     when itself $ failWith (file <> " is the database itself. Give a copy of it")
     return copy
-  damage <- databaseDamage (databaseFile cfg)
+  damage <- databaseDamage real
   case (checked, damage) of
     (Left refusal, _) -> return (ResponseError refusal)
-    (Right copy, Nothing) -> runDBResponseOn cfg (runDBWithAttached cfg file) (restoring copy Nothing)
-    (Right copy, Just _) -> either (return . ResponseError . failureSaying) (overDamaged copy) =<< setDamagedAside (databaseFile cfg)
+    (Right copy, Nothing) -> answered <$> restoringInto real (inPlaceOf copy)
+    (Right _, Just _) -> answered <$> overDamaged
   where
-    -- The damaged database is out of the way. The file that takes its
-    -- place gets the tables of hw, then the rows of the copy, in one
-    -- transaction: a command that only reads answers beside this one
-    -- ('Haskoin.Wallet.Cli.Command.onlyReads'), and tables that were
-    -- committed first would show it a wallet with nothing in it while
-    -- the rows go in. A refusal now leaves that new database, without a
-    -- wallet: the next command makes its tables.
-    overDamaged copy moved = do
-      response <- runDBResponseOn cfg (runDBWithAttached cfg file) (lift createDatabase >> restoring copy (Just moved))
-      return $ case response of
-        ResponseError refusal -> ResponseError (reworded (<> ". The damaged database was moved to " <> moved <> ", and the database is new, without a wallet") refusal)
-        restored -> restored
-    restoring copy movedM = do
+    real = realDatabaseFile cfg
+    -- The transaction of the restore on a database file, which reads the
+    -- copy beside it
+    restoringInto :: FilePath -> ExceptT Failure (DB IO) a -> IO (Either Failure a)
+    restoringInto database = runDBOn (BusyRestoring file) cfg (runDBWithAttached database file)
+    -- The new database gets the tables of hw, then the rows of the copy,
+    -- in one transaction, in a file of its own: a command that only
+    -- reads answers beside this one ('Haskoin.Wallet.Cli.Command.lockKind'),
+    -- and sees the damaged database until the new one is whole.
+    overDamaged = do
+      place <- databasePlace cfg
+      replaced <- replacingDamaged place real (`restoringInto` (lift createDatabase >> rowsOfCopy))
+      return $ (\(restored, moved) -> ResponseRestored file restored Nothing (Just moved)) <$> replaced
+    inPlaceOf copy = do
       current <- heldNow
       let holdsWallet = not (null (databaseShownWallets current))
       when (holdsWallet && not yes) $ do
@@ -491,9 +504,13 @@ cmdRestoreDatabase cfg file yes = do
         unless agreed $ failBecause Declined "The database was not restored"
       holdsContact <- lift hasContacts
       backup <- if holdsWallet || holdsContact then backUpBeforeLosing cfg "Nothing was restored" else return Nothing
+      restored <- rowsOfCopy
+      return $ ResponseRestored file restored backup Nothing
+    -- The rows of the copy in place of those of the database of the
+    -- transaction, and what that database holds then
+    rowsOfCopy = do
       withExceptT (reworded (("The SQLite database " <> file <> " cannot be restored: ") <>)) replaceRowsFromAttached
-      restored <- heldNow
-      return $ ResponseRestored file restored backup movedM
+      heldNow
     replaceQuestion current copy =
       "The database holds "
         <> holdingText current
