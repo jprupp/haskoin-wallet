@@ -327,8 +327,11 @@ data LockKind
     ChangesWallet
   | -- | A command of the indexer of hw. It may wait on its user and
     -- download for minutes, so it does not hold the lock for its whole
-    -- run: it takes the lock for a moment around each of its reads of
-    -- the database. runindexer, which runs for days, takes none.
+    -- run: it holds it for a moment as it starts, while the database is
+    -- opened and startindexer reads the accounts of the wallet.
+    -- startindexer takes it for a second moment at its end, to write
+    -- the accounts that the indexer follows. runindexer, which runs for
+    -- days, takes none.
     RunsIndexer
   deriving (Eq, Show)
 

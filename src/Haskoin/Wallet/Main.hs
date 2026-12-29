@@ -32,8 +32,12 @@
 --   the lock is taken (@readStart@).
 --
 -- * A command of the indexer holds the lock while the database is
---   opened to write, and for each of its own reads, not for its run:
---   it may wait on its user and download for minutes.
+--   opened to write, not for its run: it may wait on its user and
+--   download for minutes. startindexer reads the accounts of the wallet
+--   in that same hold (@startIndexerWork@), and takes the lock a second
+--   time, for its last step: the write of the accounts that the indexer
+--   follows ("Haskoin.Wallet.Commands.Indexer"). runindexer takes no
+--   lock at all.
 --
 -- Whatever hw does under the lock, it does with the configuration as its
 -- file has it then, read again under the lock (@underLockOf@): the
@@ -57,6 +61,7 @@ import qualified Data.ByteString.Lazy as BL
 import Data.Foldable (forM_)
 import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.Maybe (isJust, isNothing, maybeToList)
+import Data.Text (Text)
 import GHC.IO.Encoding (setFileSystemEncoding, setLocaleEncoding, utf8)
 import Haskoin.Wallet.Amounts (UnitChoice)
 import Haskoin.Wallet.Cli.Command (Command (..), LockKind (..), addressCodeOf, coinsListedOf, csvFileOf, lockKind, namesFirstStep, txShownOf, viewOf, wordsLayoutOf, wrapsLines, writesEvents)
@@ -73,6 +78,7 @@ import Haskoin.Wallet.Cli.Setup (needsSetup, setupMain)
 import Haskoin.Wallet.Cli.Style (Style, renderWithin)
 import Haskoin.Wallet.Cli.Wrap (dieWith, screenWidthOf, warn, warningsThrough)
 import Haskoin.Wallet.Commands (answerWalletNaming, commandListing, commandResponse, journalBeforeCommand, journalBehind, keptTagsOfListing, listingTagWidths, listingWalletNaming, refusedNetwork, restartForNewAccounts, runsOnDamagedDatabase)
+import Haskoin.Wallet.Commands.Indexer (cmdStartIndexer, startIndexerAccounts)
 import Haskoin.Wallet.Commands.MessageSigning (showCheckedMessage)
 import Haskoin.Wallet.Config (Config (..), commandUnit, configUnderLock, databaseFile, initConfig, realDatabaseFile)
 import Haskoin.Wallet.Config.View (View (..))
@@ -237,12 +243,16 @@ runCommand = do
       -- Before the wait for the lock, which checks again: a network
       -- hidden already is refused at once
       refuseHidden line cfg
-      -- runindexer runs for days, and holds no database, so that the
-      -- other commands run beside it. It ends here.
       case cmd of
+        -- runindexer runs for days, and holds no database, so that the
+        -- other commands run beside it
         CommandRunIndexer netM -> runIndexerMain globals.globalJson cfg netM
-        _ -> return ()
-      runUnlocked line =<< locked (startUp line BusyUnderLock (const True))
+        -- startindexer reads the accounts of the wallet in the hold
+        -- that opens the database, and runs with them
+        CommandStartIndexer netM yes -> do
+          (now, accountsRead) <- locked (startIndexerWork line netM)
+          printAnswer line now =<< cmdStartIndexer now netM yes accountsRead
+        _ -> runUnlocked line =<< locked (startUp line BusyUnderLock (const True))
     ReadsOnly -> do
       refuseHidden line cfg
       runUnlocked line =<< readStart line cfg locked
@@ -300,6 +310,29 @@ walletWork line cfg = runExceptT $ do
   _ <- ExceptT (startUp line BusyUnderLock (const True) cfg)
   (response, followed) <- liftIO (commandResponse cfg (commandUnit cfg line.lineOptions.globalUnit) line.lineCommand)
   return (Done cfg response followed)
+
+-- | What startindexer does under the lock of the commands before its
+-- question, in one hold, which the caller has (@underLockOf@): 'startUp',
+-- then the read of the accounts that it starts from
+-- ('startIndexerAccounts'). The answer is the configuration for the
+-- command to run with, and those accounts, or the failure of SQLite on
+-- their read. That failure is no refusal of this hold: the command
+-- answers it itself, after its refusals that need no account
+-- ('cmdStartIndexer').
+--
+-- Both are one hold so that the command waits for the lock once before
+-- its question. A wait that fails with the reason databasebusy then did
+-- nothing, and what the command reads is read under the configuration
+-- that the hold checked: a network that setconfig hid meanwhile is
+-- refused before either. The read once had a hold of its own, in the
+-- code of the command, after this one. A setconfig between the two went
+-- unseen, and a second wait that timed out said databasebusy once the
+-- first hold had made the database.
+startIndexerWork :: Line -> Maybe AnyNetwork -> Config -> IO (Either Failure (Config, Either Failure [Text]))
+startIndexerWork line netM cfg = runExceptT $ do
+  now <- ExceptT (startUp line BusyUnderLock (const True) cfg)
+  accountsRead <- liftIO (startIndexerAccounts now netM)
+  return (now, accountsRead)
 
 -- | What hw does on the database before a command, under the lock of
 -- the commands, which the caller holds: the configuration given, for the

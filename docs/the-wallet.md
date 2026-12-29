@@ -516,9 +516,10 @@ nothing. It builds the new database beside the damaged one first, in a new
 file of its own, and moves the damaged file only when the new one is whole. So
 a restore that fails before that move, as with a copy that `hw` cannot read,
 leaves the damaged database where it was, and you can try another copy. The
-move itself seldom fails. When the new database cannot take the place of the
-damaged one after it, the answer says where the damaged database is now, and
-that nothing was restored: run `restoredatabase` again with the same copy.
+move itself seldom fails. When it does, `hw` puts back each file that it
+moved: nothing was restored, and the damaged database is where it was. When
+`hw` cannot put a file back either, its answer names that file and the place
+it belongs at. Move it back, then run `restoredatabase` again.
 Three steps bring the wallet back as it was:
 
 ```console

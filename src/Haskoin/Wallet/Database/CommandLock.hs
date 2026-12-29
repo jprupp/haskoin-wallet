@@ -39,9 +39,12 @@
 -- does. "Haskoin.Wallet.Main" takes it for the whole work of a command
 -- that may change the wallet, and for the short work that a command
 -- which only reads needs before it reads. A command of the indexer
--- takes it around each of its reads of the database
--- ('underCommandLock'), since it may wait on its user and download for
--- minutes in between.
+-- holds it there while the database is opened, and not for its run,
+-- since it may wait on its user and download for minutes. startindexer
+-- reads the accounts of the wallet in that hold, and is the one command
+-- that takes the lock a second time: for its last step, the write of
+-- the accounts that the indexer follows
+-- ("Haskoin.Wallet.Commands.Indexer").
 --
 -- A lock inside SQLite was turned down. Its exclusive locking mode
 -- keeps the lock from one transaction to the next, and keeps the readers
@@ -160,8 +163,9 @@ lockedWithin WaitForCommands file = do
 -- which hw waits for as a command does, and answer with the failure of
 -- a lock that hw did not get ('notHeldFailure'). It is how hw takes the
 -- lock for work that must be done: the whole work of a command that may
--- change the wallet and what a command which only reads prepares
--- ("Haskoin.Wallet.Main"), and a read of a command of the indexer.
+-- change the wallet, what a command which only reads prepares, and
+-- what a command of the indexer does before its run
+-- ("Haskoin.Wallet.Main").
 --
 -- A process holds the lock once at a time: work under the lock must not
 -- ask for it again. The system would refuse the second hold as one of

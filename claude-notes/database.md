@@ -55,10 +55,10 @@ The schema of the SQLite database and the queries on it.
 - The lock of the commands is a file beside the real database
   (`Database/CommandLock.hs`). `Main.hs` alone takes it, by `lockKind`
   (`Cli/Command.hs`, no wildcard): all the work of `ChangesWallet`, a moment
-  for `ReadsOnly` (`readStart`), each database read of `RunsIndexer`.
-- The code of a command never takes it: a second hold in one process is
-  refused (GHC: "file is locked"), so `holdingCommandLock` says `LockUnusable`.
-  Contention is between processes: test it with the `hw` of the build.
+  for `ReadsOnly` (`readStart`), a moment for `RunsIndexer` as it starts.
+- The code of a command never takes it, but the last step of `startindexer`:
+  GHC refuses a second hold in one process ("file is locked", `LockUnusable`).
+  Test contention between processes, with the `hw` of the build.
 - A new command that only reads: run it through `readOnce` (`Cli/Listing.hs`)
   or `readDBResponse` (`Commands/Run.hs`), and name it `ReadsOnly` in
   `lockKind`. Both must agree: `Main.hs` opens the database to write for the
@@ -104,8 +104,8 @@ The schema of the SQLite database and the queries on it.
 - A busy file there is `BusyRestoring` (no reason): it may be the copy, held
   by a restore in another home. Test it with `whileHeldInItsJournalMode copy`.
 - Over a damaged database (`replacingDamaged`, `Database/Failure.hs`): built in
-  a file of `newFileNextTo real`, the one file ever removed, then two renames.
-  `broken-databases` is beside the real file (`databasePlace` for a link).
+  a file of `newFileNextTo real`, the one file removed, then renames, undone
+  when one fails (`moveAllOrNone`). `broken-databases`: beside `databasePlace`.
 
 ## A database file of someone else
 

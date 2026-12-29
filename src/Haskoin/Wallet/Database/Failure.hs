@@ -26,7 +26,9 @@
 -- database. Nothing is deleted: the user may still look into the file.
 -- The damaged database moves only once the database that takes its
 -- place is whole, so a restore that fails before that leaves it where it
--- was.
+-- was. A move that fails is undone with those before it
+-- ('moveAllOrNone'): the restore placed the new database, or the
+-- damaged one is back where it was.
 --
 -- When no backup of the database helps, the wallet is created again in
 -- a new database. The answer then gives two ways, with their commands:
@@ -46,14 +48,15 @@ module Haskoin.Wallet.Database.Failure
     brokenDatabaseDirectory,
     brokenDatabaseName,
     replacingDamaged,
+    damagedNotReplaced,
+    MovesStopped (..),
+    moveAllOrNone,
   )
 where
 
-import Control.Exception (onException)
-import Control.Monad (forM, forM_, join, when)
+import Control.Exception (mask_, onException)
+import Control.Monad (filterM, forM, forM_, join, when)
 import Control.Monad.Except (ExceptT (..), runExceptT, withExceptT)
-import Control.Monad.IO.Class (liftIO)
-import Data.Bifunctor (first)
 import Data.Either (isLeft)
 import Data.List (intercalate, sortOn)
 import Data.Maybe (listToMaybe)
@@ -67,7 +70,7 @@ import Haskoin.Wallet.Failure (Failure, Reason (DatabaseBusy, DatabaseIncompatib
 import qualified Haskoin.Wallet.Failure as Reason (Reason (..))
 import Haskoin.Wallet.FileIO (ignoringFailure, newFileNextTo, privateDirectory, shellWord, syncDirectory, systemReason)
 import System.Directory (doesFileExist, doesPathExist, getPermissions, removeFile, renameFile, writable)
-import System.FilePath (takeBaseName, takeDirectory, takeExtension, (</>))
+import System.FilePath (takeBaseName, takeDirectory, takeExtension, takeFileName, (</>))
 
 {- What a command answers -}
 
@@ -377,19 +380,19 @@ brokenDatabaseName database time = takeBaseName database <> "-" <> stampText tim
 -- function given builds the new database in the file it gets, and
 -- answers with what it read there, or with why it could not. Once the
 -- new database is whole, the damaged one is moved into
--- 'brokenDatabaseDirectory' (@setDamagedAside@) and the new one takes
--- its name. The answer is what the function read, and where the damaged
--- database is now.
+-- 'brokenDatabaseDirectory' and the new one takes its name
+-- (@takingPlace@). The answer is what the function read, and where the
+-- damaged database is now.
 --
 -- The first path is the real file of the database as a message names it
 -- ('databasePlace'), and the second its real file, which the caller
 -- found once ('Haskoin.Wallet.Config.realDatabaseFile'). Every file here
--- is next to the real file: the new database is built there, and both
--- moves are renames inside one drive. A database that is a link stays a
+-- is next to the real file: the new database is built there, and every
+-- move is a rename inside one drive. A database that is a link stays a
 -- link to the same file, and the lock of the commands, which is beside
 -- that file, stays the lock of the database.
 --
--- The damaged database stays where it is until nothing can fail but two
+-- The damaged database stays where it is until nothing can fail but the
 -- renames. To move it first and fill a new database in its place was
 -- turned down: a copy that hw could not read after all, or a copy that
 -- another program held, then left the user with an empty database and
@@ -409,14 +412,40 @@ brokenDatabaseName database time = takeBaseName database <> "-" <> stampText tim
 -- when it was killed stays, as what a kill leaves of any file hw
 -- writes: the user deletes it.
 --
--- A failure of the last rename comes after the damaged database moved,
--- so nothing has the name of the database then (@notPlaced@). The new
--- database is removed, as after any failure, and the failure says to
--- run restoredatabase again, which restores into no database as into
--- one. To keep the new database and tell the user to give it the name
--- of the database was turned down: any command of hw that runs
--- meanwhile makes an empty database under that name, and a file moved
--- over a database by hand is what restoredatabase exists to avoid.
+-- The renames end in one of two states ('moveAllOrNone'): the new
+-- database has the name of the database, or every file of the damaged
+-- one is back where it was, and the failure says so. A rename that
+-- fails undoes those before it.
+--
+-- Before, a rename that failed left the files that had moved in
+-- broken-databases. When the new database could not take the name of
+-- the database, nothing had that name any more, and the failure said to
+-- run restoredatabase again. For a database behind a link, that run was
+-- refused at once: the link led to nothing
+-- ('Haskoin.Wallet.FileIO.checkFileLink', a refusal that is right, since
+-- the drive of the file may not be mounted). When the damaged file
+-- itself could not move, its log was in broken-databases already, away
+-- from its database.
+--
+-- A file that cannot be put back either is the one case left where the
+-- damaged database is not whole in one place. The failure then gives
+-- both reasons, and where each file is and where it belongs
+-- ('damagedNotReplaced'), so that the user moves it back and restores
+-- again: with the files back, a link leads to its database as before.
+--
+-- The new database is removed after any failure. To keep it and tell
+-- the user to give it the name of the database was turned down: a file
+-- moved over a database by hand is what restoredatabase exists to
+-- avoid.
+--
+-- Two ways to place the new database without a moment where nothing has
+-- the name of the database were turned down. The first gives the
+-- damaged file a second name in broken-databases, as a hard link, and
+-- renames the new database over the first one. A drive without hard
+-- links, as one of FAT or exFAT, would then never restore. The second
+-- swaps the two files in one call of the system (renameat2 with an
+-- exchange). Linux alone has it, and hw would need a foreign call for
+-- it.
 replacingDamaged :: FilePath -> FilePath -> (FilePath -> IO (Either Failure a)) -> IO (Either Failure (a, FilePath))
 replacingDamaged place real build =
   systemReason (newFileNextTo real) >>= \case
@@ -427,26 +456,15 @@ replacingDamaged place real build =
   where
     placing new = do
       held <- ExceptT (build new)
-      moved <- withExceptT failureSaying (ExceptT (setDamagedAside place real))
-      withExceptT (failureSaying . notPlaced moved) (ExceptT (systemReason (renameFile new real)))
-      liftIO (syncDirectory (takeDirectory real))
+      moved <- withExceptT failureSaying (ExceptT (takingPlace place real new))
       return (held, moved)
     notStarted reason =
       "The file of the new database could not be made in the folder "
         <> takeDirectory real
         <> ": "
         <> reason
-        <> ". Nothing was restored, and the damaged database "
-        <> place
-        <> " is where it was"
-    notPlaced moved reason =
-      "The damaged database was moved to "
-        <> moved
-        <> ", and the new database could not take its place: "
-        <> reason
-        <> ". Nothing was restored, and no database is at "
-        <> place
-        <> " now. Run restoredatabase again with the same copy"
+        <> ". "
+        <> nothingRestored place
 
 -- | Remove the file that 'replacingDamaged' built a database in, with
 -- the files SQLite keeps beside a database, those of them that are
@@ -457,32 +475,116 @@ removeDatabaseFiles :: FilePath -> IO ()
 removeDatabaseFiles file = forM_ ["-wal", "-shm", ""] $ \suffix ->
   ignoringFailure (removeFile (file <> suffix))
 
+-- | What ends the failure of a restore over a damaged database that
+-- left every file where it found it, given the database as a message
+-- names it
+nothingRestored :: FilePath -> String
+nothingRestored place = "Nothing was restored, and the damaged database " <> place <> " is where it was"
+
 -- | Move the damaged database out of the way, into
--- 'brokenDatabaseDirectory', and answer with where it is now, or with
--- why it could not be moved. The first path names the database, and the
--- second is its real file, which is the one that moves: a link to it
--- stays where it is.
+-- 'brokenDatabaseDirectory', and give its name to the new database,
+-- which is whole in the file given last. The answer is where the
+-- damaged database is now, or why the new one is not in its place. The
+-- first path names the database, and the second is its real file, which
+-- is the one that moves: a link to it stays where it is.
 --
 -- The files SQLite keeps beside a database, its write-ahead log and the
 -- index of that log, go with it under the same name, and go first. A
 -- crash in between then leaves the damaged database in place without
 -- them, and never a log without its database, which SQLite would apply
--- to the next database made there.
-setDamagedAside :: FilePath -> FilePath -> IO (Either String FilePath)
-setDamagedAside place real = do
+-- to the next database made there. The new database comes last.
+--
+-- That holds for a crash alone. A move that fails is undone with those
+-- before it ('moveAllOrNone'): the answer then says that the damaged
+-- database is where it was, or names each file that could not be put
+-- back ('damagedNotReplaced').
+takingPlace :: FilePath -> FilePath -> FilePath -> IO (Either String FilePath)
+takingPlace place real new = do
   time <- getCurrentTime
   let directory = brokenDatabaseDirectory place
       moved = directory </> brokenDatabaseName place time
-  outcome <- systemReason $ do
+  prepared <- systemReason $ do
     privateDirectory directory
     taken <- doesPathExist moved
     if taken
       then return (Left "a file has that name already")
-      else do
-        forM_ ["-wal", "-shm", ""] $ \suffix -> do
-          exists <- doesFileExist (real <> suffix)
-          when exists $ renameFile (real <> suffix) (moved <> suffix)
-        return (Right moved)
-  return $ first (couldNotMove moved) (join outcome)
+      else Right <$> filterM (doesFileExist . fst) [(real <> suffix, moved <> suffix) | suffix <- ["-wal", "-shm", ""]]
+  case join prepared of
+    Left reason -> return (Left (notMovedTo moved <> ": " <> reason <> ". " <> nothingRestored place))
+    Right aside ->
+      moveAllOrNone (aside <> [(new, real)]) >>= \case
+        Left stopped -> return (Left (damagedNotReplaced place new moved stopped))
+        Right () -> Right moved <$ syncDirectory (takeDirectory real)
+
+-- | What starts the failure of a damaged database that could not go to
+-- the path given, in broken-databases
+notMovedTo :: FilePath -> String
+notMovedTo moved = "The damaged database could not be moved to " <> moved
+
+-- | Why a new database is not in the place of a damaged one, from the
+-- moves that stopped: the database as a message names it, the file of
+-- the new database, and where the damaged one was to go.
+--
+-- With every file put back, the sentence says that the damaged database
+-- is where it was. Else it gives the reason of the move that failed and
+-- the reason of the file that could not be put back, then each file
+-- that is still in broken-databases with the path it belongs at, in the
+-- order to move them back: the database before its log.
+--
+-- A file is named in the folder of the database as a message names it,
+-- and not by its real path, which has every link of its folders
+-- followed ('databasePlace'). Both lead to one file.
+damagedNotReplaced :: FilePath -> FilePath -> FilePath -> MovesStopped -> String
+damagedNotReplaced place new moved (MovesStopped (from, _) reason putBack) =
+  failed <> ": " <> reason <> ". " <> case putBack of
+    Nothing -> nothingRestored place
+    Just (why, standing) ->
+      "hw then could not put back every file of the damaged database: "
+        <> why
+        <> ". Nothing was restored. Move "
+        <> intercalate ", then " [to <> " back to " <> named file | (file, to) <- standing]
+        <> ", then run restoredatabase again"
   where
-    couldNotMove moved reason = "The damaged database " <> place <> " could not be moved to " <> moved <> ": " <> reason
+    failed
+      | from == new = "The new database could not take the place of the damaged one"
+      | otherwise = notMovedTo moved
+    named file = takeDirectory place </> takeFileName file
+
+-- | Why 'moveAllOrNone' stopped: the move that failed, as its two
+-- paths, and the reason of the system. Then nothing when every move
+-- made before it was undone, or else the reason of the system for the
+-- first file that could not be put back, with the moves that still
+-- stand, the last one made first.
+data MovesStopped = MovesStopped !(FilePath, FilePath) !String !(Maybe (String, [(FilePath, FilePath)]))
+  deriving (Eq, Show)
+
+-- | Rename each file to the path given with it, in the order of the
+-- list: all of them, or none. When a rename fails, those made before it
+-- are undone, the last one first, and the answer says what failed
+-- (the type t'MovesStopped'). A rename takes the place of a file that
+-- has the new name, as that of the system does.
+--
+-- The undoing stops at the first file that cannot be put back, and
+-- leaves the moves made before that one as they are. The caller gives
+-- a log before its database. The database then comes back before its
+-- log, and a log never comes back to a place that its database did not
+-- come back to.
+--
+-- The exception of a signal that ends hw, Ctrl-C or a kill
+-- ("Haskoin.Wallet.Main"), is held while the files move: hw then ends
+-- once they are all moved, or all back, and not between two renames.
+-- The renames take no time that a user would wait for.
+moveAllOrNone :: [(FilePath, FilePath)] -> IO (Either MovesStopped ())
+moveAllOrNone = mask_ . moving []
+  where
+    -- The moves made so far, the last one first, then those to make
+    moving _ [] = return (Right ())
+    moving made (move@(from, to) : rest) =
+      systemReason (renameFile from to) >>= \case
+        Right () -> moving (move : made) rest
+        Left reason -> Left . MovesStopped move reason <$> puttingBack made
+    puttingBack [] = return Nothing
+    puttingBack standing@((from, to) : earlier) =
+      systemReason (renameFile to from) >>= \case
+        Right () -> puttingBack earlier
+        Left reason -> return (Just (reason, standing))

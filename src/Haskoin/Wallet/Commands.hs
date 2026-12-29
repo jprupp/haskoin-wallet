@@ -66,9 +66,10 @@
 -- * "Haskoin.Wallet.Commands.Journal": exportjournal
 -- * "Haskoin.Wallet.Commands.Report": report
 -- * "Haskoin.Wallet.Commands.Indexer": startindexer, stopindexer,
---   indexerstatus, resyncindexer and deleteindexer. runindexer holds no
---   database, so "Haskoin.Wallet.Main" runs it before the database opens
---   ("Haskoin.Wallet.Indexer.Run").
+--   indexerstatus, resyncindexer and deleteindexer. "Haskoin.Wallet.Main"
+--   runs two commands itself: startindexer, with the accounts that it
+--   reads as the database opens, and runindexer, which holds no database
+--   and runs before the database opens ("Haskoin.Wallet.Indexer.Run").
 --
 -- What several of them share is in "Haskoin.Wallet.Commands.Answer",
 -- "Haskoin.Wallet.Commands.ShortId", "Haskoin.Wallet.Commands.TagFilter",
@@ -163,7 +164,6 @@ module Haskoin.Wallet.Commands
     cmdBackup,
 
     -- * The indexer
-    cmdStartIndexer,
     cmdStopIndexer,
     cmdIndexerStatus,
     cmdResyncIndexer,
@@ -185,7 +185,7 @@ import Haskoin.Wallet.Commands.Coin (cmdLockCoin, cmdUnlockCoin, coinsListing)
 import Haskoin.Wallet.Commands.Config (cmdSetConfig, cmdShowConfig, setConfigAsked)
 import Haskoin.Wallet.Commands.Contact (cmdDeleteContact, cmdNewContact, contactsListing)
 import Haskoin.Wallet.Commands.Export (cmdCsv, cmdExportSheet)
-import Haskoin.Wallet.Commands.Indexer (cmdDeleteIndexer, cmdIndexerStatus, cmdResyncIndexer, cmdStartIndexer, cmdStopIndexer)
+import Haskoin.Wallet.Commands.Indexer (cmdDeleteIndexer, cmdIndexerStatus, cmdResyncIndexer, cmdStopIndexer)
 import Haskoin.Wallet.Commands.Journal (cmdExportJournal, journalAfter, journalBeforeCommand, journalBehind)
 import Haskoin.Wallet.Commands.Label (cmdLabel)
 import Haskoin.Wallet.Commands.MessageSigning (cmdSignMsg, cmdVerifyMsg)
@@ -327,7 +327,6 @@ commandAnswer cfg choice = \case
   CommandExportJournal file kept -> cmdExportJournal cfg file kept
   CommandReport opts -> cmdReport cfg opts
   -- The indexer
-  CommandStartIndexer netM yes -> cmdStartIndexer cfg netM yes
   CommandStopIndexer netM -> cmdStopIndexer cfg netM
   CommandIndexerStatus netM -> cmdIndexerStatus cfg netM
   CommandResyncIndexer netM yes -> cmdResyncIndexer cfg netM yes
@@ -340,8 +339,11 @@ commandAnswer cfg choice = \case
   CommandTxs {} -> return notAListing
   CommandPendingTxs {} -> return notAListing
   CommandContacts {} -> return notAListing
-  -- runindexer, which "Haskoin.Wallet.Main" runs before the database opens
+  -- The two commands that "Haskoin.Wallet.Main" runs itself: runindexer
+  -- before the database opens, and startindexer with the accounts that
+  -- it reads in the hold of the lock that opens the database
   CommandRunIndexer _ -> return (ResponseError "runindexer runs before the database opens")
+  CommandStartIndexer _ _ -> return (ResponseError "startindexer runs with the accounts read as the database opens")
   where
     notAListing = ResponseError "The command has no listing to answer with"
 

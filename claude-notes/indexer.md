@@ -13,7 +13,10 @@ The built-in haskoin-indexer: `host-NET = "local"`, the commands
   accounts file after a command that adds portfolios (`writeNewAccounts`, in
   `commandResponse`; `restartForNewAccounts`, in `Main.hs` after the lock).
   `Indexer/Run.hs`: `runindexer`, called from `Main.hs` before the database
-  opens. `Commands/Indexer.hs`: the other five.
+  opens. `Commands/Indexer.hs`: the other five. `Main.hs` runs `startindexer`
+  itself (`startIndexerWork`): it reads the accounts in the hold of the lock
+  that opens the database, and hands that reading to `cmdStartIndexer`, which
+  takes no lock before its question. `commandAnswer` runs neither of the two.
 - The accounts file is written from a read of the database in the same hold
   of the lock (`writeDatabaseAccounts`), never from accounts read before a
   question. An index set up with fewer accounts than the file needs no

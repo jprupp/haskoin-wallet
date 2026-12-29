@@ -820,13 +820,13 @@ A command that only reads takes no lock, and seldom gives this reason. It does
 when the database itself is busy, or when `hw` must first create the database.
 A read changes nothing, so read again.
 
-`startindexer` takes the lock three times, each for a moment: when it starts,
-when it reads the accounts of the wallet, and again after its question and its
-download. The first two come before the question. Each of them gives this
-reason, as any command: nothing was done. The third time, the index may be set
-up already, so the failure has no reason: "Another hw command holds the wallet,
-so the accounts that the indexer follows were not written". Run `startindexer`
-again: it keeps the index, and goes on from there.
+`startindexer` takes the lock two times, each for a moment: when it starts,
+and again after its question and its download. The first time comes before the
+question, and `startindexer` reads the accounts of the wallet then. It gives
+this reason, as any command: nothing was done. The second time, the index may
+be set up already, so the failure has no reason: "Another hw command holds the
+wallet, so the accounts that the indexer follows were not written". Run
+`startindexer` again: it keeps the index, and goes on from there.
 
 **A program that is not `hw` can hold the database too.** This failure has no
 reason, because the command may have done a part of its work:
