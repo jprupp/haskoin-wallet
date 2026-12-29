@@ -3385,7 +3385,7 @@ damagedRefusal home reason backup =
     <> Text.pack backup
     <> "\n\
        \\n\
-       \restoredatabase first moves the damaged database into the directory "
+       \restoredatabase moves the damaged database into the directory "
     <> Text.pack (home </> ".hw" </> "broken-databases")
     <> ". hw showbackups shows the other backups.\n"
 
@@ -3687,7 +3687,7 @@ damagedDatabaseSpec = do
       withHome $ \home -> do
         _ <- damagedBehindLink home
         run <- hw home ["balances"] []
-        run `shouldSatisfy` printedSentence ("restoredatabase first moves the damaged database into the directory " <> Text.pack (home </> "drive" </> "broken-databases") <> ". hw showbackups shows the other backups.")
+        run `shouldSatisfy` printedSentence ("restoredatabase moves the damaged database into the directory " <> Text.pack (home </> "drive" </> "broken-databases") <> ". hw showbackups shows the other backups.")
   where
     -- Make portfolio0, then put a file that is no database in place of
     -- the database. The answer is the copy of the database hw made by
@@ -3730,7 +3730,7 @@ damagedDatabaseSpec = do
         <> Text.pack (home </> ".hw" </> "user-backups")
         <> ".\n\
            \\n\
-           \With a backup kept elsewhere, run hw restoredatabase FILE, which first moves the damaged database into the directory "
+           \With a backup kept elsewhere, run hw restoredatabase FILE, which moves the damaged database into the directory "
         <> Text.pack (home </> ".hw" </> "broken-databases")
         <> ".\n\
            \\n"

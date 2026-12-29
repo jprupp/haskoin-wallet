@@ -3,8 +3,9 @@
 This page is part of the [manual of `hw`](README.md).
 
 `hw` keeps everything in the directory `~/.hw`, which the
-[setup](#the-setup) creates: the database `portfolios.sqlite`, the settings
-in `config.toml`, the [backups](the-wallet.md#automatic-backups), the blank
+[setup](#the-setup) creates: the database `portfolios.sqlite`, its
+[lock file](command-line.md#one-command-at-a-time) `portfolios.sqlite.lock`, the
+settings in `config.toml`, the [backups](the-wallet.md#automatic-backups), the blank
 [sheets to print](wallets-and-portfolios.md#hw-mnemonicsheet) of `mnemonic-sheets`, and the
 [journal for ledger](the-wallet.md#a-journal-kept-up-to-date) `portfolios.ledger` when you
 ask for one. To keep this directory on an encrypted disk or a removable
@@ -720,6 +721,13 @@ next to the database. A link moves it all at once.
 >   with this command:
 >     chmod 700 /home/you/.hw
 >   ```
+> - **Link the whole directory rather than the database alone.** `hw` also
+>   works with a link at `~/.hw/portfolios.sqlite`. The files that belong to
+>   the database are then next to the file that the link leads to: its
+>   [lock file](command-line.md#one-command-at-a-time), and the directory
+>   [`broken-databases`](the-wallet.md#a-damaged-database). Everything
+>   else, such as the settings and the backups, stays in `~/.hw`, on the disk
+>   of the computer.
 > - **Link to a directory on the disk, not to the disk itself.** A disk that
 >   is not mounted often leaves an empty directory where it mounts. With a
 >   link to that directory, `hw` would find no configuration file, and say

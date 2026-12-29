@@ -68,7 +68,7 @@ import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Commands.Run (runResponse)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database (runDB)
-import Haskoin.Wallet.Database.CommandLock (underCommandLock)
+import Haskoin.Wallet.Database.CommandLock (LockWait (..), NotHeld (..), holdingCommandLock, notHeldFailure, underCommandLock)
 import Haskoin.Wallet.Database.Failure (Busy (..), catchDatabaseFailure, databaseFailureExplained)
 import Haskoin.Wallet.Database.Portfolio (noWallets)
 import Haskoin.Wallet.Failure (Failure, Reason (Declined), failBecause, failWith, failureSaying, orFail)
@@ -153,12 +153,26 @@ cmdStartIndexer cfg netM yes =
 -- so that no other command adds an account between them
 -- ('writeDatabaseAccounts'). The hold is short, and comes after the
 -- question and the download, which ran without the lock.
+--
+-- A lock that another command still holds after the wait is a failure
+-- with no reason here, which says what to run. The reason databasebusy
+-- tells a program that the command did nothing, and startindexer may
+-- have set an index up and downloaded a node by now. The next
+-- startindexer finds them, and goes on to this write.
 writeAccountsNow :: (NetworkRecord net) => Config -> net -> ExceptT Failure IO [Text]
 writeAccountsNow cfg net =
-  ExceptT . underCommandLock cfg $
-    writeDatabaseAccounts cfg net >>= \case
-      Left failure -> Left <$> databaseFailureExplained BusyUnderLock cfg failure
-      Right written -> return (first failureSaying written)
+  ExceptT $
+    holdingCommandLock WaitForCommands database write >>= \case
+      Left HeldByCommand -> return (Left (failureSaying heldAfterSetUp))
+      Left unusable -> return (Left (notHeldFailure database unusable))
+      Right written -> return written
+  where
+    database = realDatabaseFile cfg
+    write =
+      writeDatabaseAccounts cfg net >>= \case
+        Left failure -> Left <$> databaseFailureExplained BusyUnderLock cfg failure
+        Right written -> return (first failureSaying written)
+    heldAfterSetUp = "Another hw command holds the wallet, so the accounts that the indexer follows were not written. What startindexer did before that stays done: run it again when the other command has finished"
 
 -- | The program of the node that a set-up runs, found or downloaded,
 -- after the question of the set-up: the room it needs, the node it runs,

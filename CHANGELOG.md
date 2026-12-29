@@ -119,8 +119,9 @@ Wallets and portfolios:
   are and how old the newest is.
 - **A damaged database.** When SQLite cannot read the database, every command
   names the newest backup and the command that restores it. `restoredatabase`
-  moves the damaged file into `~/.hw/broken-databases` and puts the backup in
-  its place.
+  puts the backup in place of the damaged file, which it moves into
+  `~/.hw/broken-databases`. A restore that fails leaves the damaged database
+  where it was.
 - **`deletewallet`** deletes a wallet with all of its portfolios.
   `deletewallet` and `deleteportfolio` back up the database before they
   delete.
@@ -387,10 +388,11 @@ Using `hw`:
 - **`restoredatabase FILE` replaces `restore`.** It puts a copy of the
   database back, whole, once you confirm. It backs up the database it
   replaces first, so a restore can be undone.
-- **Only one command changes a database at a time.** A second one waits
-  three seconds, then stops. The listings, `tags`, `showconfig` and `show`
-  do not wait: they answer while a `sync` runs, with the wallet as it was
-  before it.
+- **Only one command changes the wallet at a time**, for its whole run. A
+  second one waits three seconds, then stops without having done anything: a
+  script that reads the reason `databasebusy` can run it again. The listings,
+  `tags`, `showconfig` and `show` do not wait: they answer while a `sync`
+  runs, with the wallet as it was before it.
 - **`hw` never overwrites a file**, and a crash leaves no half-written file.
 - **New mnemonics take their entropy from `/dev/random`** where the system has
   one. `hw` refuses entropy with a visible pattern.

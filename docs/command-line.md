@@ -266,9 +266,35 @@ path, `./-`.
 
 ## One command at a time
 
-Only one `hw` command changes a database at a time. A second command that may
-change the same database waits three seconds, then stops with the error "The
-database is in use by another hw command".
+Only one `hw` command changes the wallet at a time. A command that may change
+the wallet takes a lock before it does anything, and keeps it until its last
+write. So nothing of another command can come between two steps of a command.
+A `send` for instance signs a payment, saves it, hands it to the server and
+syncs, and no `switch` or `sync` runs in between.
+
+**A second command waits three seconds.** It runs as soon as the first one
+ends. When the first one still runs after three seconds, the second one stops:
+
+```console
+$ hw label portfolio "Savings"
+The database is in use by another hw command; try again when it has finished
+```
+
+A command that stops with this error did nothing, so you can run it again.
+While a command waits, Ctrl-C or a kill ends it at once, and it did nothing
+then either. [Scripts](scripts.md#a-busy-wallet) says what a script does with
+this error.
+
+A command that waits at a question keeps the lock. When a command stops with
+this error and you do not know why, look for another terminal where `hw` asks
+for a mnemonic or for a yes.
+
+**The lock is a file, `portfolios.sqlite.lock`, beside the database.** The file
+is empty, and only you can read it. `hw` creates it and never deletes it. That
+the file is there does not mean that a command runs: the system frees the lock
+when the command ends, also when it is killed or crashes. So there is never a
+lock to clean up. Do not delete the file: while commands run, two of them
+could then change the wallet at the same time. A backup does not need it.
 
 **The commands that only read the wallet do not wait.** These eleven answer
 while another command runs, a long `sync` for instance:
@@ -292,6 +318,27 @@ sync. Run the listing again once the sync is done.
 >
 > - **Every other command waits, also one that changes nothing.**
 >   `show` of a file, [`report`](the-wallet.md#hw-report),
->   [`backup`](the-wallet.md#hw-backup) and the exports wait as `label` does.
+>   [`backup`](the-wallet.md#hw-backup), [`fees`](payments.md#hw-fees) and the
+>   exports wait as `label` does.
+> - **The commands of the [indexer](indexer.md#the-indexer) do not keep the
+>   lock.** `startindexer` may download for minutes, so it takes the lock only
+>   for the moments when it reads the wallet. It waits for it then as `label`
+>   does. `runindexer` takes no lock.
 > - **The first command of a new database waits too.** `hw` creates the
 >   database then, and that changes it.
+> - **When the database is a link, the lock is beside the file that the link
+>   leads to.** Two directories that link to one database then share one lock.
+>   When the link changes while a command waits, the command stops with `The
+>   database /home/you/.hw/portfolios.sqlite was the file ... when this command
+>   started, and is the file ... now. The command did not run`.
+> - **`hw` never changes the wallet without the lock.** When it cannot open
+>   the file, the command stops with `The lock file
+>   /home/you/.hw/portfolios.sqlite.lock could not be opened:` and the reason
+>   of the system. The command did nothing.
+> - **A program that is not `hw` does not know this lock.** When such a program
+>   holds the database, as a tool that opens SQLite files can, a command that
+>   may change the wallet stops with `A program that is not an hw command holds
+>   the database /home/you/.hw/portfolios.sqlite, so this command stopped: what
+>   it saved before that, if anything, stays saved`. Close that program. After
+>   a command that sends, look at [`pendingtxs`](transactions.md#hw-pendingtxs)
+>   and [`txs`](transactions.md#hw-txs) before you send again.

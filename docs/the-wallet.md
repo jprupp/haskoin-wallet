@@ -104,8 +104,10 @@ done:
 
 ```console
 $ hw label portfolio "Savings"
-The labels were not backed up. Another hw command took the database before the
-copy was made. The command itself is done. To make a copy now, run: hw backup
+The labels were not backed up. The file
+/home/you/.hw/auto-backups/portfolios-labels-2026-11-15T17-40-02.551Z-wallets-1-portfolios-2.jsonl
+could not be written: permission denied. The command itself is done. To make a
+copy now, run: hw backup
 ```
 
 [`showbackups`](#hw-showbackups) tells how many copies there are of each kind,
@@ -401,7 +403,8 @@ part of the database, and stay as they are.
 
 `restoredatabase` also replaces a database that SQLite cannot read. It asks
 nothing then, and moves the damaged file into `~/.hw/broken-databases` in
-place of a backup. [A damaged database](#a-damaged-database) shows it.
+place of a backup, once the new database is whole.
+[A damaged database](#a-damaged-database) shows it.
 
 **Why a command, and not a file put in place.** You could restore a copy by
 hand, by putting it in place of `~/.hw/portfolios.sqlite`. That has two
@@ -410,8 +413,9 @@ file `portfolios.sqlite-wal` beside the database. That file holds changes
 that belong to the old database, and SQLite would apply them to the new file.
 Second, another `hw` command may be running, and may still write to the old
 file. `restoredatabase` avoids both. It writes the rows of the copy into the
-database through SQLite, in one transaction, under the lock that every
-command takes. A restore that fails half way leaves the database as it was.
+database through SQLite, in one transaction, under the
+[lock](command-line.md#one-command-at-a-time) of every command that changes the
+wallet. A restore that fails half way leaves the database as it was.
 
 > **Good to know**
 >
@@ -424,7 +428,16 @@ command takes. A restore that fails half way leaves the database as it was.
 >   the same time in their names. `restoredatabase` takes the `.sqlite` one,
 >   and refuses the `.jsonl` one. Give that one to
 >   [`importwallet`](wallets-and-portfolios.md#hw-importwallet).
-> - **The copy is left as it is.** `hw` reads it, and writes nothing to it.
+> - **What the copy holds stays as it is.** `hw` writes nothing to a copy that
+>   it made, so two restores can read one copy at the same time. The one
+>   exception is a copy of the live database that you made by hand, with its
+>   file `-wal` beside it. That file holds the last changes. SQLite moves
+>   them into the copy as it reads it, and removes the file.
+> - **Another program may hold one of the two files.** The restore then stops
+>   with `Another program holds the database /home/you/.hw/portfolios.sqlite or
+>   the copy copy.sqlite, which may be an hw command that uses the same copy.
+>   Nothing was restored, and the database is as it was`. Run it again once
+>   that program has ended.
 > - **Restore only a copy you trust.** A copy that was out of your hands, on
 >   a USB key or in a shared or cloud folder, may carry the account keys of
 >   someone else under the fingerprint of your wallet. Neither `show` nor
@@ -471,7 +484,7 @@ The database /home/you/.hw/portfolios.sqlite is damaged: SQLite cannot read it
 
   hw restoredatabase /home/you/.hw/auto-backups/portfolios-version-5-2026-11-14T10-05-33.123Z-wallets-1-portfolios-2.sqlite
 
-restoredatabase first moves the damaged database into the directory
+restoredatabase moves the damaged database into the directory
 /home/you/.hw/broken-databases. hw showbackups shows the other backups.
 ```
 
@@ -499,7 +512,10 @@ Next, sync the wallet, to bring the history of the copy up to date:
 
 `restoredatabase` asks nothing here, and makes no backup first: `hw` cannot
 read what the damaged database holds. It moves the file instead, and deletes
-nothing. Three steps bring the wallet back as it was:
+nothing. It builds the new database beside the damaged one first, and moves the
+damaged file only when the new one is whole. So a restore that fails, as with a
+copy that `hw` cannot read, leaves the damaged database where it was, and you
+can try another copy. Three steps bring the wallet back as it was:
 
 ```console
 hw restoredatabase FILE     # the newest copy of the database
@@ -521,7 +537,9 @@ move, as in `portfolios-2026-11-16T08-12-45.310Z.sqlite`. The files that
 SQLite keeps beside a database, `portfolios.sqlite-wal` and
 `portfolios.sqlite-shm`, go with it under the same name. `hw` never reads the
 directory again and never removes a file there. Delete the files once your
-wallet is back.
+wallet is back. When `~/.hw/portfolios.sqlite` is a
+[link to a file elsewhere](configuration.md#keep-hw-on-another-disk),
+`broken-databases` is next to that file, on the same disk, and the link stays.
 
 **Why `hw` does not move the file at once.** `hw` could move a damaged
 database aside as soon as it sees one, and start a new database. The next
@@ -542,7 +560,7 @@ The database /home/you/.hw/portfolios.sqlite is damaged: SQLite cannot read it
 (file is not a database). hw has no backup of it in the directories
 /home/you/.hw/auto-backups and /home/you/.hw/user-backups.
 
-With a backup kept elsewhere, run hw restoredatabase FILE, which first moves the
+With a backup kept elsewhere, run hw restoredatabase FILE, which moves the
 damaged database into the directory /home/you/.hw/broken-databases.
 
 Without one, move the damaged database aside and create the wallet again:

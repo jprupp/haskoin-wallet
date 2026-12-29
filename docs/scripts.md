@@ -84,6 +84,8 @@ slow. The payment may still be confirmed. So a
 script must not pay again on a 1. It reads `hw pendingtxs --json`: a payment
 that was handed to the server has `"online": true` there. `hw sync` then
 looks for it and sends it again. See [`broadcast`](payments.md#hw-broadcast).
+The reason `databasebusy` is the exception: the command then sent nothing, as
+[A busy wallet](#a-busy-wallet) says.
 
 **The exit code does not say what failed.** `hw` has one code for every
 failure. So a 1 from `verifymsg` or `checkmnemonic` means that the check did
@@ -268,9 +270,9 @@ or a second sending.
 **A listing answers while a `sync` runs.** These commands do not wait for
 another `hw` command, and show the wallet as it was before that command: see
 [One command at a time](command-line.md#one-command-at-a-time). A command that
-changes the wallet waits three seconds, then fails with the error "The
-database is in use by another hw command", whose
-[reason](#the-reason-of-a-failure) is `databasebusy`.
+may change the wallet waits three seconds, then fails with the
+[reason](#the-reason-of-a-failure) `databasebusy`: see
+[A busy wallet](#a-busy-wallet).
 
 **Whose a row is.** The rows of `balances`, `txs`, `coins` and `addresses` are
 in `groups`. Each group has the keys `wallet`, `portfolio` and `network`, and
@@ -393,8 +395,9 @@ virtual byte, is the one number here that can have a fraction. `type` and
 | 1 | `"type": "error"` | Nothing was done or read, such as a tag that does not exist, a row of `--after` that the listing does not have, or a `sync` that reached no server. `reason` says which failure it is, when a program can act on it |
 | 1 | nothing | `hw` could not read the command line |
 
-A sending is the exception of the third line: see
-[above](#scripts) what a 1 from `broadcast` can mean.
+Two failures are exceptions of the third line. One is a sending: see
+[above](#scripts) what a 1 from `broadcast` can mean. The other is a program
+that is not `hw` and holds the database: see [A busy wallet](#a-busy-wallet).
 
 ## The events of a sync
 
@@ -549,10 +552,11 @@ one of its `answers`:
 
 - Write a reply after its question, never before. No option answers the
   question in advance.
-- While a question is open, `hw` holds the database. A command that changes
-  the wallet waits three seconds, then fails with the reason `databasebusy`.
-  A command that only reads still answers, with the wallet as it was before
-  the sync.
+- While a question is open, `sync` keeps the
+  [lock of the wallet](command-line.md#one-command-at-a-time). A command that
+  may change the wallet waits three seconds, then fails with the reason
+  `databasebusy`. A command that only reads still answers, with the wallet as
+  it was before the sync.
 
 **What `sync` sent stays sent.** `sync` sends again a payment of yours that
 the server lost, as a step of its pool. When a no, a wrong reply or a stop
@@ -660,12 +664,12 @@ pending copy refuses the file with the [reason](#the-reason-of-a-failure)
 For a program that names a portfolio, `hw` does not send a transaction that
 the portfolio does not pay.
 
-**A `switch` while a command runs.** The portfolio of a command is settled
-when the command starts. A `switch` that comes later cannot move the command
-to another portfolio: a payment ends in the portfolio that it started in.
-While a command holds the database, a `switch` waits three seconds, then
-fails with the [reason](#the-reason-of-a-failure) `databasebusy`. See
-[One command at a time](command-line.md#one-command-at-a-time).
+**A `switch` while a command runs.** A command that may change the wallet
+holds the wallet until it ends, and a `switch` waits for it as any such
+command does: see
+[One command at a time](command-line.md#one-command-at-a-time). So the
+portfolio of a command is settled when the command starts its work, and a
+payment ends in the portfolio that it started in.
 
 **When the portfolio named does not fit.** The answer is an error with a
 [reason](#the-reason-of-a-failure) of its own. `unknownportfolio` says that
@@ -767,7 +771,7 @@ over several networks fails with the failure of the first one.
 |---|---|---|
 | `notsetup` | There is no configuration file | Send the user to the [setup](configuration.md#the-setup): `hw` without a command |
 | `invalidconfig` | `hw` cannot read the configuration file, or refuses what it holds | Show the sentence, which names the file and what is wrong. The setup does not repair it |
-| `databasebusy` | Another `hw` command held the database for three seconds | Try again later |
+| `databasebusy` | Another `hw` command held the wallet for three seconds | Nothing was done. Run the command again later, as [A busy wallet](#a-busy-wallet) says |
 | `databaseincompatible` | The database is of another version of `hw`, newer or older, or is not a database of this `hw` | Show the sentence. Trying again does not help |
 | `databasedamaged` | SQLite cannot read the database | Show the sentence, which gives the command that puts a backup in its place |
 | `hiddennetwork` | `--network` names a network that the configuration hides | Read the networks again with `showconfig` |
@@ -791,7 +795,51 @@ in an answer of type `error`, which then has `network`:
 **What has no reason.** A refusal of a command about its own arguments, other
 than `notinportfolio`. An address that has no haskoin-store, or that sends
 `hw` elsewhere. A server whose answer `hw` refuses, such as a store of another
-version. A database that cannot be written, or a disk that is full. After
-`broadcast`, `send`, `sendall` and `sweep`, `syncerror` is a sentence alone.
+version. A database that cannot be written, a disk that is full, or a program
+that is not `hw` and holds the database. After `broadcast`, `send`, `sendall`
+and `sweep`, `syncerror` is a sentence alone.
+
+## A busy wallet
+
+Only [one command at a time](command-line.md#one-command-at-a-time) may change
+the wallet. A command that could not start within three seconds fails with the
+reason `databasebusy`. For a command that may change the wallet, this reason
+means one thing: **the command did nothing.** It saved nothing and sent
+nothing. So a script may run it again, a `send` too, with two cautions:
+
+- **Another run of the same command may have done the work.** Two runs of one
+  script can overlap, for instance when a timer starts the second one too
+  early. The first run then pays while the second one waits. Read what the
+  wallet holds before you run a payment again.
+- **The wallet may have changed during the wait.** Another command may have
+  spent coins, or made another portfolio the active one. Read again what the
+  script goes by, and
+  [name the portfolio](#the-portfolio-a-program-names) of the command.
+
+A command that only reads takes no lock, and seldom gives this reason. It does
+when the database itself is busy, or when `hw` must first create the database.
+A read changes nothing, so read again.
+
+`startindexer` takes the lock twice: when it starts, and again after its
+question and its download. The first time it gives this reason, as any command.
+The second time, the index may be set up already, so the failure has no reason:
+"Another hw command holds the wallet, so the accounts that the indexer follows
+were not written". Run `startindexer` again: it keeps the index, and goes on
+from there.
+
+**A program that is not `hw` can hold the database too.** This failure has no
+reason, because the command may have done a part of its work:
+
+```json
+{
+  "error": "A program that is not an hw command holds the database /home/you/.hw/portfolios.sqlite, so this command stopped: what it saved before that, if anything, stays saved",
+  "type": "error"
+}
+```
+
+After it, a script does not run `send`, `sendall`, `sweep` or `broadcast`
+again at once: the payment may be on the network. It reads
+`hw pendingtxs --json` and `hw txs --json` first, to see whether the payment
+is there.
 
 [BIP32]: https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki

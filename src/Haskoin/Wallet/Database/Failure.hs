@@ -240,12 +240,12 @@ databaseFailureText busy database place newest labels failure = case failure of
           "",
           "  hw restoredatabase " <> shellWord backup,
           "",
-          "restoredatabase first moves the damaged database into the directory " <> broken <> ". hw showbackups shows the other backups."
+          "restoredatabase moves the damaged database into the directory " <> broken <> ". hw showbackups shows the other backups."
         ]
       Nothing ->
         [ isDamaged said <> " hw has no backup of it in the directories " <> autoBackupDirectory database <> " and " <> userBackupDirectory database <> ".",
           "",
-          "With a backup kept elsewhere, run hw restoredatabase FILE, which first moves the damaged database into the directory " <> broken <> ".",
+          "With a backup kept elsewhere, run hw restoredatabase FILE, which moves the damaged database into the directory " <> broken <> ".",
           ""
         ]
           <> recreating database labels "Without one, move the damaged database aside and create the wallet again"

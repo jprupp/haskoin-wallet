@@ -59,6 +59,7 @@ command with what it does.
   - [The events of a sync](scripts.md#the-events-of-a-sync)
   - [The portfolio a program names](scripts.md#the-portfolio-a-program-names)
   - [The reason of a failure](scripts.md#the-reason-of-a-failure)
+  - [A busy wallet](scripts.md#a-busy-wallet)
 - [Configuration](configuration.md)
   - [The setup](configuration.md#the-setup)
   - [The configuration file](configuration.md#the-configuration-file)

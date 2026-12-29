@@ -97,6 +97,25 @@ startSpec =
         -- portfolio0 and portfolio1, a bip44 account each
         (code, take 1 accounts, length accounts) `shouldBe` (ExitSuccess, [bchregDescriptor], 2)
 
+    -- Another command takes the wallet while startindexer waits at its
+    -- question, and keeps it. startindexer has set the index up by the
+    -- time it needs the wallet again, so its failure must not have the
+    -- reason databasebusy, which says that a command did nothing.
+    it "fails with no reason, and says to run it again, when another command holds the wallet after its question" $
+      withNodeHome $ \home -> do
+        (code, out) <- hwWithNodePiped home ["startindexer", "--network", "bchreg", "--json"] $ \run -> do
+          _ <- errorLinesTo run ("runindexer." `Text.isSuffixOf`)
+          whileLockHeld (databaseOf home) $ do
+            writeLine run "y"
+            pipedEnd run
+        (code, out)
+          `shouldBe` ( ExitFailure 1,
+                       "{\n\
+                       \  \"error\": \"Another hw command holds the wallet, so the accounts that the indexer follows were not written. What startindexer did before that stays done: run it again when the other command has finished\",\n\
+                       \  \"type\": \"error\"\n\
+                       \}\n"
+                     )
+
     -- The question says what the set-up costs, and an input that ends
     -- answers nothing
     it "sets nothing up without an answer to its question, and names --yes" $
