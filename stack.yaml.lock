@@ -16,15 +16,15 @@ packages:
     commit: 1407a58cd317c52bef25ad8ac4071c9b725a32ba
     git: https://github.com/jprupp/haskoin-core
 - completed:
-    commit: 7f20a4dfb88d6914e86ab0db2337173319f23e10
+    commit: 13779d0ba4968d54b90b4c7e3ca743be87680a1d
     git: https://github.com/jprupp/haskoin-client
     name: haskoin-client
     pantry-tree:
-      sha256: 89eb883bf6708f15c55218719a4261a7bcfa51decb6c6b83ba96e2f69277e492
-      size: 4425
+      sha256: 7f064c880bfaf536fb0f713f8ce2b358ec250e6e0a7c52f63f69f48cf2979a27
+      size: 4481
     version: 1.0.0
   original:
-    commit: 7f20a4dfb88d6914e86ab0db2337173319f23e10
+    commit: 13779d0ba4968d54b90b4c7e3ca743be87680a1d
     git: https://github.com/jprupp/haskoin-client
 - completed:
     commit: fe45fa16a74f89222ec010f3986bed4ff486966f

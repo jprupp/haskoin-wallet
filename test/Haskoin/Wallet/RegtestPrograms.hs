@@ -37,21 +37,18 @@ import Testbed.Container (Builds (..), FlakeProgram (..), Image (..), flakeProgr
 
 -- | The commit of haskoin-store whose flake gives the programs. It must
 -- pin the haskoin-core of @stack.yaml@, or a commit of it with the same
--- library: ca79d20d, a commit of Haskoin Store 4.0.0 before its release,
--- pins haskoin-core 1407a58c. The cache of haskoin-store holds its nodes
--- and its Valkey, and not the store, which Nix compiles once for the
+-- library: 70bd1e8a, a commit of Haskoin Store 4.0.0 before its release,
+-- pins haskoin-core 404637d6, whose library is that of 1407a58c. The cache
+-- of haskoin-store may lack the store, which Nix then compiles once for the
 -- computer, in about ten minutes.
 --
--- Not every commit will do. From b4723493 to 94e46b45 at least, the build
--- of the store fails in a container of Podman: a test of its own suite
--- (settleVersion of Haskoin.Store.Prepare) deletes the first two entries
--- of the database folder as files, and one may be the folder @newest@,
--- by the order in which the file system lists them.
--- And from 15cbd158 to eb8ce92f, a store never moves the tip of its fleet
--- from none, so on a new Valkey it answers from no block, and every
--- regtest waits for it in vain.
+-- Not every commit will do. The commits after 70bd1e8a have no flake: the
+-- one of github:jprupp/haskoin builds them, with the packages in its
+-- submodules. An older commit does not say the generation of its mempool,
+-- which a sync that finds a transaction gone needs
+-- ('Haskoin.Wallet.Store.MempoolGeneration').
 storeCommit :: String
-storeCommit = "ca79d20dfde12ef598d3efac2eaa633380867f4b"
+storeCommit = "70bd1e8a6c7c553efc5cf3c6ea3ae789af93dd13"
 
 -- | The flake of haskoin-store at 'storeCommit', as Nix fetches it
 storeFlake :: String

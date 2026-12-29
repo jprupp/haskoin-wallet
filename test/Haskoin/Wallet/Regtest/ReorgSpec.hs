@@ -290,7 +290,18 @@ spec = aroundAll withRegtest $
             _ <- paid chains home
             startAgain chains
             mine chains chain blocks
-          followed home = void $ answer home ["sync", "--network", networkOf chain, "--new-chain"] []
+          -- hw takes a transaction for gone only on the word of the store
+          -- for its mempool, which a store whose mempool never held a
+          -- transaction does not have ('mempoolGeneration'). The new chain
+          -- gets one, that is not of the wallet, once the node can spend the
+          -- coins of its first block.
+          startedAgainAndUsed chains home = do
+            startedAgain chains home 101
+            void $ payFromNode chains chain (Text.pack (outsideAddress chain)) 100000
+            waitGeneration chains chain
+          followed home = do
+            answered <- answer home ["sync", "--network", networkOf chain, "--new-chain"] []
+            notSyncedOn chain answered `shouldReturn` Nothing
 
       it "is refused by sync while it has not reached the block the wallet keeps" $
         onChains $ \chains ->
@@ -328,21 +339,21 @@ spec = aroundAll withRegtest $
       it "leaves every transaction of the wallet dead once sync follows it with --new-chain" $
         onChains $ \chains ->
           withPaidWallet chains chain $ \home -> do
-            startedAgain chains home 3
+            startedAgainAndUsed chains home
             followed home
             txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Nothing), (TxIncoming, 100000, Nothing)]
 
       it "leaves the wallet without a coin once sync follows it with --new-chain" $
         onChains $ \chains ->
           withPaidWallet chains chain $ \home -> do
-            startedAgain chains home 3
+            startedAgainAndUsed chains home
             followed home
             coinsOn home chain `shouldReturn` []
 
       it "is synced with as any chain after sync followed it with --new-chain" $
         onChains $ \chains ->
           withPaidWallet chains chain $ \home -> do
-            startedAgain chains home 3
+            startedAgainAndUsed chains home
             followed home
             mine chains chain 1
             (notSyncedOn chain =<< syncNow home) `shouldReturn` Nothing

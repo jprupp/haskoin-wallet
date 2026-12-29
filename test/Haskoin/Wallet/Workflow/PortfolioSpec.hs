@@ -4571,7 +4571,7 @@ syncSpec =
         _ <- answer home ["sync", "--full"] []
         (deadTxsOf <$> hwJson home ["txs"] []) `shouldReturn` Right [txHash payment]
 
-{- The second health check of a sync -}
+{- The health checks of a sync that finds a transaction gone -}
 
 -- | A chain with the payment of 50000 to the wallet in its mempool. Its id
 -- is a16ab47fec4dadea83515835516e9240df6507475dd0f0c8cd4eba835cfd080e.
@@ -4589,8 +4589,8 @@ spentUnconfirmedChain = Chain 800002 [(payment, Just 800000), (paymentSpent, Not
 -- options given, once the store no longer returns the transaction of the
 -- mempool, by a store that answers the health checks of that sync with
 -- the reports given: the answer of the second sync. The first report is
--- for the check every command makes, and the second for the check of a
--- sync that is about to mark a transaction dead.
+-- for the check every command makes, and the two after it for the checks
+-- around the reading of a sync that is about to mark a transaction dead.
 syncedOnceGone :: [String] -> [Text -> Store.Health] -> FilePath -> IORef Chain -> HealthChecks -> IO Response
 syncedOnceGone options reports home chain checks = do
   synced home
@@ -4609,37 +4609,22 @@ coinValuesOf = fmap (map (\(coin, value, _, _, _) -> (coin, value))) . coinsShow
 secondCheckSpec :: Spec
 secondCheckSpec = do
   describe "A sync that finds a transaction of the wallet gone from the store" $ do
-    it "asks the store for its health a second time" $
+    it "asks the store for its health twice more" $
       withChainSaying receivedUnconfirmedChain $ \home chain checks -> do
         _ <- syncedOnceGone [] [] home chain checks
-        (length <$> checksAt checks) `shouldReturn` 2
+        (length <$> checksAt checks) `shouldReturn` 3
 
-    -- 1000000000 nanoseconds are one second. The last answer before the
-    -- second check is about the transactions of the mempool in a plain
-    -- sync, and about the addresses in a full one, which the store then
-    -- lists no transaction for.
+    -- 1000000000 nanoseconds are one second
     forM_ [("", []), (" with --full", ["--full"])] $ \(called, options) ->
-      it ("asks the second time one second or more after the last answer of the store before it" <> called) $
+      it ("reads the transaction again between the two, over a second away from each" <> called) $
         withChainSaying receivedUnconfirmedChain $ \home chain checks -> do
           _ <- syncedOnceGone options [] home chain checks
-          (map (>= 1000000000) <$> sinceLastAnswer checks) `shouldReturn` [True]
+          (map (\(first, second) -> (first > 1000000000, second > 1000000000)) <$> aroundReadings checks)
+            `shouldReturn` [(True, True)]
 
-    -- One transaction pays portfolio0 of two wallets, and leaves the
-    -- mempool. The second portfolio is read after the wait for the first,
-    -- so the first check of the command is then more than a second old.
-    it "asks again for each portfolio that it is gone from, one second or more after the last answer before, even when the first check is more than a second old" $
-      withChainSaying (Chain 800002 [(fundingTx 1 [(externalAddr 0, 50000), (externalAddr2, 30000)], Nothing)]) $ \home chain checks -> do
-        newTestPortfolio home
-        newPortfolioOf home testMnemonic2
-        _ <- answer home ["sync"] []
-        modifyIORef chain withoutMempool
-        reportNext checks []
-        _ <- answer home ["sync", "--network", "btc"] []
-        (map (>= 1000000000) <$> sinceLastAnswer checks) `shouldReturn` [True, True]
-
-    it "marks the transaction dead when the store says both times that its mempool lacks nothing" $
+    it "marks the transaction dead when the store says each time that its mempool lacks nothing" $
       withChainSaying receivedUnconfirmedChain $ \home chain checks -> do
-        _ <- syncedOnceGone [] [wellReport, wellReport] home chain checks
+        _ <- syncedOnceGone [] [wellReport, wellReport, wellReport] home chain checks
         (fmap (map txHashToHex) . deadTxsOf <$> hwJson home ["txs"] [])
           `shouldReturn` Right ["a16ab47fec4dadea83515835516e9240df6507475dd0f0c8cd4eba835cfd080e"]
 
@@ -4651,9 +4636,36 @@ secondCheckSpec = do
         _ <- answer home ["sync", "--network", "btc"] []
         (length <$> checksAt checks) `shouldReturn` 1
 
+  describe "A sync that finds a transaction gone from a store of a fleet" $ do
+    let word = generationReport . Just
+
+    it "is refused when the generation of the mempool changed around its reading" $
+      withChainSaying receivedUnconfirmedChain $ \home chain checks ->
+        (notSyncedOf <$> syncedOnceGone [] [word "a", word "a", word "b"] home chain checks)
+          `shouldReturn` Right
+            [ ( "btc",
+                "The store lost some of its unconfirmed transactions while hw read them. \
+                \Try again in a few minutes"
+              )
+            ]
+
+    it "is refused when the store does not say the generation of its mempool" $
+      withChainSaying receivedUnconfirmedChain $ \home chain checks -> do
+        server <- serverOf home
+        (notSyncedOf <$> syncedOnceGone [] (replicate 3 (generationReport Nothing)) home chain checks)
+          `shouldReturn` Right
+            [ ( "btc",
+                "The store at "
+                  <> server
+                  <> "btc/ does not say whether it lost unconfirmed transactions, \
+                     \so hw cannot tell whether a transaction is gone. \
+                     \Try again in a few minutes. If it goes on, that store needs an upgrade"
+              )
+            ]
+
   forM_ [("restoring", restoringReport), ("rebuilding", rebuildingReport)] $ \(state, shortReport) ->
-    describe ("A sync that finds a transaction gone from a store that says only at its second health check that it is " <> state) $ do
-      let reports = [wellReport, shortReport]
+    describe ("A sync that finds a transaction gone from a store that says only afterwards that it is " <> state) $ do
+      let reports = [wellReport, wellReport, shortReport]
 
       it "is refused on that network, as by a store that is still loading its unconfirmed transactions" $
         withChainSaying receivedUnconfirmedChain $ \home chain checks -> do
@@ -4692,11 +4704,11 @@ secondCheckSpec = do
   -- The wallet holds a coin of 50000, and saw 20000 more arrive at its
   -- second receiving address, which the store then no longer returns. The
   -- sync that follows the sending finds that transaction gone.
-  describe "A payment sent by send, when its sync finds a transaction gone from a store that says only at its second health check that it is restoring" $ do
+  describe "A payment by send, whose sync finds a transaction gone from a store that then says it is restoring" $ do
     let sentOnceGone home chain checks = do
           synced home
           modifyIORef chain withoutMempool
-          reportNext checks [wellReport, restoringReport]
+          reportNext checks [wellReport, wellReport, restoringReport]
           hwJson home ["send", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] seedOnce
 
     it "is sent, with the reason why the wallet is not synced after it" $

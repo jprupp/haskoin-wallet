@@ -17,7 +17,7 @@
 module Haskoin.Wallet.Store where
 
 import Control.Concurrent (threadDelay)
-import Control.Concurrent.MVar (MVar, modifyMVar, modifyMVar_, newMVar)
+import Control.Concurrent.MVar (MVar, modifyMVar, newMVar)
 import Control.Monad
 import Control.Monad.Except
 import Control.Monad.Reader (MonadIO (..), MonadTrans (lift))
@@ -35,8 +35,6 @@ import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Type.Equality ((:~:) (..))
-import Data.Word (Word64)
-import GHC.Clock (getMonotonicTimeNSec)
 import Haskoin
 import Haskoin.Store.Api.Addresses (getAddrTxs, getAddrsBalance, getAddrsUnspent)
 import Haskoin.Store.Api.Blocks (getBlockBest, getBlockHeights, getBlockLatest)
@@ -72,13 +70,15 @@ data Store n = Store
     -- network has no server at all ('HealthFailure')
     storeHealth :: ExceptT HealthFailure IO (),
     -- | The same check by a new report of the store, which fails as
-    -- 'storeHealth' does: the second check of a sync that found a
-    -- transaction of the wallet gone from the store
-    -- ('Haskoin.Wallet.Sync.asksHealthAgain'). The store of a run asks
-    -- for that report a second or more after its last answer to any
-    -- question ('checkedOnce'), which is the whole point of it:
-    -- 'healthNewsAge' says why.
-    storeHealthAgain :: ExceptT HealthFailure IO (),
+    -- 'storeHealth' does, and says which generation its mempool is of
+    -- ('mempoolGeneration'). A sync asks for one before and one after it
+    -- reads again the transactions that it is about to take for gone
+    -- ('readSteadily').
+    storeHealthAgain :: ExceptT HealthFailure IO MempoolGeneration,
+    -- | How long a sync waits on each side of such a reading, in
+    -- microseconds ('readSteadily'): 'healthNewsAge' for a haskoin-store,
+    -- and nothing for a store of the tests, whose answers have no age.
+    storeNewsPause :: Int,
     -- | The best block of the chain, without its list of transactions:
     -- hw reads its header and its height, and the list of a full block of
     -- Bitcoin is some 400 kB of an answer. The web store refuses a height
@@ -223,12 +223,72 @@ failedHealth net failure = case failure of
 checkHealth :: (HwNetwork n) => Store n -> ExceptT Failure IO ()
 checkHealth store = withExceptT (failedHealth (networkOfStore store)) (storeHealth store)
 
--- | Check the health of a store a second time ('storeHealthAgain'), any
--- failure as its message. Only a sync asks it, and only before it takes
--- a transaction of the wallet for gone: every other command lives by the
--- one check of its run ('checkedOnce').
-checkHealthAgain :: (HwNetwork n) => Store n -> ExceptT Failure IO ()
+-- | Ask a store for a new report of its health ('storeHealthAgain'), any
+-- failure as its message
+checkHealthAgain :: (HwNetwork n) => Store n -> ExceptT Failure IO MempoolGeneration
 checkHealthAgain store = withExceptT (failedHealth (networkOfStore store)) (storeHealthAgain store)
+
+-- | Which mempool a store answers from: the words @generation@ of its
+-- checks @fleet@. The stores of a fleet share one mempool, and its word
+-- changes each time that a reorganisation or a restart takes transactions
+-- out of it. Two reports with the same word, neither of them of a mempool
+-- that is short ('mempoolLoading'), say that nothing was taken out between
+-- them. A server without that check, as the indexer of hw, has no word: it
+-- answers from its own mempool alone, and says itself when that is short.
+newtype MempoolGeneration = MempoolGeneration [Text]
+  deriving (Eq, Show)
+
+-- | The generation of the mempool in a report, or why hw cannot tell it:
+-- the store at the address has a fleet, and does not give its word. The
+-- store could not read it, is of a version that does not say it, or never
+-- held an unconfirmed transaction since its fleet started, as on a new test
+-- network. The report does not tell these apart, so hw refuses all three.
+mempoolGeneration :: Text -> Store.Health -> Either String MempoolGeneration
+mempoolGeneration host health =
+  maybe (Left untold) (Right . MempoolGeneration) $
+    sequence [fleet.generation | check <- health.checks, Store.FleetDetail fleet <- [check.detail]]
+  where
+    untold =
+      "The store at "
+        <> cs host
+        <> " does not say whether it lost unconfirmed transactions, \
+           \so hw cannot tell whether a transaction is gone. Try again in a few minutes. \
+           \If it goes on, that store needs an upgrade"
+
+-- | Read a store so that what it does not return is not there, rather than
+-- missing for a moment. This is the way that the documentation of Haskoin
+-- Store gives to a client that must not miss a transaction:
+--
+-- 1. Ask for its health, and wait ('storeNewsPause').
+--
+-- 2. Read, and wait again.
+--
+-- 3. Ask for its health again. The reading holds when both reports are of
+--    a store that is well and whose mempool is not short, and both name
+--    the same generation ('mempoolGeneration').
+--
+-- Both waits are needed, since each server of a fleet may answer from a
+-- view of the shared mempool that is a second old, and the answers may
+-- come from different servers. Without the first, the reading may come
+-- from a view older than the first report. Without the second, the second
+-- report may come from a view older than the reading.
+--
+-- A reading that does not hold is a failure of the store.
+readSteadily :: (HwNetwork n) => Store n -> ExceptT Failure IO a -> ExceptT Failure IO a
+readSteadily store reading = do
+  before <- checkHealthAgain store
+  pause
+  answer <- reading
+  pause
+  after <- checkHealthAgain store
+  refusedAnswer store $
+    when (before /= after) $
+      Left "The store lost some of its unconfirmed transactions while hw read them. Try again in a few minutes"
+  return answer
+  where
+    -- The age of the views of the store is the reason, and no event tells
+    -- a client when one is renewed
+    pause = liftIO $ threadDelay (storeNewsPause store)
 
 -- | Whether a store can serve hw, by the report of its health check: no
 -- check of the report fails. Haskoin Store 4 fails a check when it cannot
@@ -395,8 +455,8 @@ storeRefusal host health
 -- its chain refuses it until then, as it refuses a store that is not
 -- well: the alternative is a balance that is wrong until the next sync.
 -- A store may say @restoring@ and @rebuilding@ up to a second late, which
--- is why a sync asks a second time before it marks a transaction dead
--- ('healthNewsAge').
+-- is why a sync reads again, between two more reports, what it is about to
+-- mark dead ('readSteadily').
 --
 -- A store that is only not @synced@ is taken. It has taken in every
 -- transaction that it read of its node but one or more that it refused or
@@ -1104,21 +1164,10 @@ uncheckedWebStores cfg = do
   connections <- newConnections
   return $ Stores (\net -> maybe (noStore net) (webStore connections net) (networkHost cfg net))
 
--- | What a run of hw keeps of the store of each network, by the name of
--- the network: nothing for a store that was not asked yet
-newtype HealthAnswers = HealthAnswers (MVar (Map String StoreAnswers))
-
--- | What a run of hw keeps of the answers of one store
-data StoreAnswers = StoreAnswers
-  { -- | What the store answered to its first health check, which serves
-    -- every later check of the run
-    firstHealth :: !(Either HealthFailure ()),
-    -- | When hw had the last answer of the store to any question, its
-    -- first health check included, in nanoseconds on the clock that never
-    -- goes back ('getMonotonicTimeNSec'). The second check of a sync
-    -- counts from it ('waitForNews').
-    lastAnswerAt :: !Word64
-  }
+-- | What the store of each network answered to its first health check, by
+-- the name of the network, which serves every later check of the run:
+-- nothing for a store that was not asked yet
+newtype HealthAnswers = HealthAnswers (MVar (Map String (Either HealthFailure ())))
 
 -- | The answers of a run, none of them given yet
 newHealthAnswers :: IO HealthAnswers
@@ -1148,30 +1197,15 @@ newHealthAnswers = HealthAnswers <$> newMVar Map.empty
 -- the networks by their failure ('servedNetworks').
 --
 -- The one exception is 'storeHealthAgain', which a sync asks before it
--- takes a transaction of the wallet for gone. It gets a new report of
--- the store, never the answer of the first check, and no sooner than
--- 'healthNewsAge' after hw had the last answer of the store: it waits for
--- the rest of that time first ('waitForNews'). A first check that failed
--- fails it too, with nothing asked. Its answer is not kept: each sync
--- that asks gets a report of its own, since the store may have lost
--- transactions since the last one.
---
--- The time of the last answer is noted here, for every question alike,
--- and not by the sync for the questions that its conclusion rests on:
--- the balances, the listings of the addresses and the transactions
--- fetched. The last answer of all never comes before the last of those,
--- so the wait is never too short, and a question that a sync asks one
--- day is covered with nothing to remember. The wait is hardly longer for
--- it: a sync asks nothing else between those questions and the second
--- check.
+-- takes a transaction of the wallet for gone ('readSteadily'). It gets a
+-- new report of the store, never the answer of the first check. A first
+-- check that failed fails it too, with nothing asked. Its answer is not
+-- kept, since the store may lose transactions after it.
 checkedOnce :: (HwNetwork n) => HealthAnswers -> Network n -> Store n -> Store n
 checkedOnce (HealthAnswers cell) net store =
   store
     { storeHealth = health,
-      storeHealthAgain = do
-        health
-        liftIO $ waitForNews . (.lastAnswerAt) =<< answers
-        storeHealthAgain store,
+      storeHealthAgain = health >> storeHealthAgain store,
       storeBestBlock = checked (storeBestBlock store),
       storeBlocksAtHeights = checked . storeBlocksAtHeights store,
       storeLatestBlocks = checked (storeLatestBlocks store),
@@ -1189,75 +1223,26 @@ checkedOnce (HealthAnswers cell) net store =
     unhealthy = failedHealth (AnyNetwork net)
     -- Requests in parallel wait for the first one to ask, so that the
     -- run never asks twice
-    answers :: IO StoreAnswers
-    answers = modifyMVar cell $ \stores -> case Map.lookup net.name stores of
+    health :: ExceptT HealthFailure IO ()
+    health = ExceptT $ modifyMVar cell $ \stores -> case Map.lookup net.name stores of
       Just known -> return (stores, known)
       Nothing -> do
         answer <- runExceptT (storeHealth store)
-        known <- StoreAnswers answer <$> getMonotonicTimeNSec
-        return (Map.insert net.name known stores, known)
-    health :: ExceptT HealthFailure IO ()
-    health = ExceptT ((.firstHealth) <$> answers)
+        return (Map.insert net.name answer stores, answer)
     checked :: ExceptT Failure IO a -> ExceptT Failure IO a
     checked = checkedAs unhealthy
     -- A question, asked once the store has passed its health check, whose
     -- failure is given in the form of the failures of the question
     checkedAs :: (HealthFailure -> e) -> ExceptT e IO a -> ExceptT e IO a
-    checkedAs failure question =
-      withExceptT failure health >> question <* liftIO noteAnswer
-    -- The time is read with the answers held, so that of two answers that
-    -- come together the later time stays
-    noteAnswer :: IO ()
-    noteAnswer = modifyMVar_ cell $ \stores -> do
-      now <- getMonotonicTimeNSec
-      return $ Map.adjust (\known -> known {lastAnswerAt = now}) net.name stores
+    checkedAs failure question = withExceptT failure health >> question
 
--- | How old a store's word that its mempool lacks nothing can be, in
--- microseconds: one second.
---
--- A Haskoin Store 4 says the flags @restoring@ and @rebuilding@ of its
--- health report ('mempoolLoading') from a view of the shared mempool that
--- it keeps in memory, which may be that old: reading them from the fleet
--- for each report would cost every request a round trip. So in the second
--- after a reorganisation of the chain, or after the shared mempool
--- started again, a store may report that it lacks nothing while it lacks
--- transactions. Its documentation tells a client that must not miss a
--- transaction to ask for its health before it reads the mempool, and
--- again a second or more after.
---
--- hw must not miss one where a sync takes a transaction of the wallet
--- that the store no longer returns for gone from the network: there a
--- transaction that is only missing for a moment is marked dead, and the
--- coins it spends show as unspent again, until the next sync. So a sync
--- that is about to do this asks again ('storeHealthAgain'), no sooner
--- than this after the last answer of the store. Counted from the first
--- check, the time would not do: a long sync may find the store well, read
--- a mempool that a reorganisation cut short some seconds later, and get
--- its second report at once, from a view older than that reorganisation.
--- Counted from the last answer, the view is no older than what the sync
--- read. Every other reading of a store goes by the first check alone: a
--- transaction that such a reading misses is one the wallet does not have
--- yet, which the next sync brings.
+-- | How long a sync waits on each side of a reading that must miss nothing
+-- ('readSteadily'), in microseconds: a little more than the second that a
+-- view of the shared mempool may be old. A Haskoin Store 4 keeps that view
+-- in memory, and answers from it, its health report included: reading the
+-- mempool of the fleet for each request would cost each a round trip.
 healthNewsAge :: Int
-healthNewsAge = 1000000
-
--- | How long hw still waits before it asks a store for its health a
--- second time, in microseconds, given the nanoseconds since it had the
--- last answer of the store: the rest of 'healthNewsAge', and nothing once
--- that time has passed. A sync that asks has just read the store, and
--- waits for about the whole second: only what it wrote to the database
--- since that answer is taken off.
-newsWait :: Word64 -> Int
-newsWait sinceLast = max 0 (healthNewsAge - fromIntegral (sinceLast `div` 1000))
-
--- | Wait until a report of the health of a store asked for now is made
--- 'healthNewsAge' or more after the last answer of the store, which hw had
--- at the time given ('lastAnswerAt'). The one place where a second health
--- check waits.
-waitForNews :: Word64 -> IO ()
-waitForNews lastAt = do
-  now <- getMonotonicTimeNSec
-  threadDelay (newsWait (now - lastAt))
+healthNewsAge = 1100000
 
 -- | The store of a network without a server: every question fails, with
 -- the command that sets a server ('noServer'). Its health check says that
@@ -1269,6 +1254,7 @@ noStore net =
   Store
     { storeHealth = throwError (NoServer refusal),
       storeHealthAgain = throwError (NoServer refusal),
+      storeNewsPause = 0,
       storeBestBlock = refused,
       storeBlocksAtHeights = const refused,
       storeLatestBlocks = refused,
@@ -1298,10 +1284,11 @@ noStore net =
 webStore :: forall n. (HwNetwork n) => Connections -> Network n -> Text -> Store n
 webStore connections net host =
   Store
-    { storeHealth = health,
+    { storeHealth = void health,
       -- A new report, read as the first one is: this store keeps no
-      -- answer, and waits for nothing ('checkedOnce' does both)
-      storeHealthAgain = health,
+      -- answer ('checkedOnce' does)
+      storeHealthAgain = liftEither . first (Unhealthy Nothing) . mempoolGeneration host =<< health,
+      storeNewsPause = healthNewsAge,
       storeBestBlock = orFail . reachableBest host =<< call getBlockBest (GetBlockBest (NoTx True)),
       storeBlocksAtHeights =
         batched callFailed $ \heights -> askList getBlockHeights (GetBlockHeights (HeightsParam (fromIntegral <$> heights)) (NoTx True)),
@@ -1340,7 +1327,7 @@ webStore connections net host =
     -- ('storeRefusal'). An address without a store, a redirect and a
     -- report that names no network have none: they say that the address
     -- is to be corrected, or the store upgraded, and not which.
-    health :: ExceptT HealthFailure IO ()
+    health :: ExceptT HealthFailure IO Store.Health
     health = do
       answer <- liftIO $ ask getHealth GetHealth
       case answer of
@@ -1358,6 +1345,7 @@ webStore connections net host =
             Just served -> throwError (Unhealthy (Just WrongNetwork) (otherNetworkStore host net served))
             Nothing -> throwError (Unhealthy Nothing (noNetworkStore host))
           forM_ (storeRefusal host report) throwError
+          return report
     -- A question to the store at the address, through the client of the
     -- run that keeps its connections ('storeClient'). hw asks it once: the
     -- client sends it again by itself, on a new connection, when the store
@@ -1455,7 +1443,7 @@ notingFailures noted store =
     note failure = atomicModifyIORef' noted (\failures -> (failures <> [failure], ()))
     noted' :: ExceptT Failure IO a -> ExceptT Failure IO a
     noted' question = question `catchError` \failure -> liftIO (note failure) >> throwError failure
-    notedHealth :: ExceptT HealthFailure IO () -> ExceptT HealthFailure IO ()
+    notedHealth :: ExceptT HealthFailure IO a -> ExceptT HealthFailure IO a
     notedHealth check = check `catchError` \failure -> liftIO (note (failedHealth (networkOfStore store) failure)) >> throwError failure
 
 -- | Run something the store answers, the checks of its answer included:

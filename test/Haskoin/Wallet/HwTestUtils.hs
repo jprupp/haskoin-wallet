@@ -92,7 +92,7 @@ module Haskoin.Wallet.HwTestUtils
     withChainFailingAt,
     withChainSaying,
     HealthChecks (..),
-    sinceLastAnswer,
+    aroundReadings,
     failingAfterHealth,
     withChainMinedAgo,
     withLyingChain,
@@ -158,7 +158,7 @@ import Haskoin.Store.WebCommon (HeightsParam (..), LimitParam (..), Param (..))
 import Haskoin.Wallet.Cli.Response (Response)
 import Haskoin.Wallet.Failure (Failure, failWith, failureText)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, networkNamed, portfolioNetworks, withAnyNetwork)
-import Haskoin.Wallet.Store (PublishFailure (..), Store (..), checkHealth, transactionsOf)
+import Haskoin.Wallet.Store (MempoolGeneration (..), PublishFailure (..), Store (..), checkHealth, transactionsOf)
 import Haskoin.Wallet.TestUtils (addressScript, blockMinedAt, keyHashOn, otherAddr, retypedTx, wellReport, whenAskedForTransactions)
 import Network.HTTP.Types (Status, hContentType, hLocation, status200, status202, status400, status404, status429, status500, status502)
 import Network.Wai (Application, pathInfo, queryString, rawPathInfo, rawQueryString, requestMethod, responseLBS, strictRequestBody)
@@ -1346,7 +1346,8 @@ chainStore :: forall n. (HwNetwork n) => IORef Chain -> Word32 -> Store n
 chainStore ref bestTime =
   Store
     { storeHealth = return (),
-      storeHealthAgain = return (),
+      storeHealthAgain = return (MempoolGeneration []),
+      storeNewsPause = 0,
       storeBestBlock = (\chain -> blockOf chain.chainHeight) <$> now,
       storeBlocksAtHeights = \heights -> (\chain -> [blockOf height | height <- heights, height <= chain.chainHeight]) <$> now,
       storeLatestBlocks = (\chain -> timedBlock chain <$> latestHeights chain) <$> now,
@@ -1529,21 +1530,26 @@ data HealthChecks = HealthChecks
     answersAt :: IO [Word64]
   }
 
--- | How long before each health check but the first the store gave the
--- last of its answers that came before it, in nanoseconds: what an hw
--- that asks a second time leaves between its last reading of the store
--- and that check. A check with no answer before it has no such time.
-sinceLastAnswer :: HealthChecks -> IO [Word64]
-sinceLastAnswer checks = do
+-- | What an hw leaves on each side of each reading between two health
+-- checks, the check of every command left out, in nanoseconds: from the
+-- check before to the first answer after it, and from the last answer to
+-- the check after. Two checks with no answer between them give nothing.
+aroundReadings :: HealthChecks -> IO [(Word64, Word64)]
+aroundReadings checks = do
   checked <- drop 1 <$> checksAt checks
   answered <- answersAt checks
-  return [check - maximum before | check <- checked, let before = filter (< check) answered, not (null before)]
+  return
+    [ (minimum between - before, after - maximum between)
+    | (before, after) <- zip checked (drop 1 checked),
+      let between = filter (\at -> at > before && at < after) answered,
+      not (null between)
+    ]
 
 -- | 'withChain', with a store whose health reports the test gives, and
 -- whose health checks it reads (the type t'HealthChecks'). A store may say
 -- that its mempool lacks nothing at the first check of a command, and
 -- that it lacks transactions at a later one: a sync that is about to mark
--- a transaction dead asks a second time. Until the test gives a report,
+-- a transaction dead asks twice more. Until the test gives a report,
 -- the store answers as a store that is well.
 withChainSaying :: Chain -> (FilePath -> IORef Chain -> HealthChecks -> IO a) -> IO a
 withChainSaying chain test = do

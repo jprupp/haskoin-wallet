@@ -123,7 +123,9 @@ The commit is `storeCommit` of `test/Haskoin/Wallet/RegtestPrograms.hs`. It
 must pin the haskoin-core and the haskoin-client that `stack.yaml` pins, or
 commits of them with the same libraries: move them together. The cache of
 haskoin-store must hold the four programs of the commit. It holds those of a
-release; a commit after one may lack the store there. To check, print the
+release; a commit after one may lack the store there. After 70bd1e8 the flake
+is no longer in haskoin-store but in jprupp/haskoin, so a later commit needs
+`storeCommit` to name a commit of that repository. To check, print the
 path of each program with Nix in Podman, then ask the cache for it:
 
 ```console

@@ -148,6 +148,7 @@ module Haskoin.Wallet.RegtestUtils
     forgetMempool,
     restartNode,
     startAgain,
+    waitGeneration,
     waitSynced,
 
     -- * The services
@@ -1212,6 +1213,26 @@ waitSynced chains chain = do
 -- 'newsAge' after it was first found in step.
 mempoolMayFallShort :: Regtest -> Chain -> IO ()
 mempoolMayFallShort chains chain = atomicModifyIORef' (regtestLateNews chains) (\noted -> (chain : noted, ()))
+
+-- | Wait until the store of a chain names the generation of its mempool
+-- ('Haskoin.Wallet.Store.mempoolGeneration'): a minute at most. A new store
+-- names none until its mempool has held a transaction, and says so from a
+-- view up to 'newsAge' old. hw refuses such a store when a sync finds a
+-- transaction gone.
+waitGeneration :: Regtest -> Chain -> IO ()
+waitGeneration chains chain = do
+  named <- waitFor 10000 60 (names <$> storeJson chains chain "health")
+  unless named $
+    ioError (userError ("The store of " <> chainName chain <> " names no generation of its mempool after a minute"))
+  where
+    names health =
+      or
+        [ True
+        | Just (Json.Array checks) <- [field "checks" =<< health],
+          check <- toList checks,
+          field "type" check == Just (Json.String "fleet"),
+          Just (Json.String _) <- [field "generation" =<< field "data" check]
+        ]
 
 -- | The age, in seconds, past which a Haskoin Store 4 no longer answers
 -- from its view of the shared mempool: the freshness window of

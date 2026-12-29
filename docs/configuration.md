@@ -519,7 +519,7 @@ the address of a haskoin-store of btcreg:
 
 **An address checked before `hw` trusts it.** A command that needs a server
 first asks it whether it is healthy, once, before any other question. Only
-`sync` may ask a second time, which this section explains further down. So no
+`sync` may ask again, which this section explains further down. So no
 command reads a balance, a fee rate or a block from a server that fails the
 check. A haskoin-store names its network in that answer, and `hw` refuses one
 that has another network. The addresses of
@@ -625,20 +625,30 @@ transaction for one that left the network. It would show a payment as dead,
 and the coins that the payment spends as unspent again, until the next
 `sync`.
 
-So `sync` asks the server for its health a second time before it marks a
-transaction as dead, or makes a payment of the wallet pending again. It asks
-one second or more after the last answer that it read from the server, so
-that the server has had the time to notice what was missing when `sync` read
-it. Such a `sync` takes about one second more for each portfolio that has a
-transaction gone. When the second answer says that the server is still
-loading its unconfirmed transactions, or that it is not healthy, `sync` skips
-the network with the same message as above. It keeps nothing of what it read
-there for that portfolio, which stays as it was: run `sync` again later. The
-sync that follows a payment and the syncs of `recover` do the same.
+So `sync` reads such a transaction again before it marks it as dead, or makes a
+payment of the wallet pending again. It asks the server for its health before
+and after that reading, and leaves a little over one second on each side of
+it, so that each report covers what `sync` read. In its health report, the
+server also gives a word that changes whenever it may have lost unconfirmed
+transactions. `sync` skips the network, with a message that says why, when:
 
-A `sync` that finds no transaction gone asks once, and does not wait. Every
-other command asks once too. A transaction that such a command does not see
-is one that the wallet does not have yet, and the next `sync` brings it.
+- one of the two reports says that the server is still loading its
+  unconfirmed transactions, or that it is not healthy;
+- the word is not the same in the two reports;
+- the server has the transaction at the second reading;
+- the server gives no word, as one of an older version, or a new one that has
+  not had an unconfirmed transaction yet. `hw` then cannot tell whether a
+  transaction is gone.
+
+It keeps nothing of what it read there for that portfolio, which stays as it
+was: run `sync` again later. The sync that follows a payment and the syncs of
+`recover` do the same. The indexer that `hw` can use is a single server and has
+no such word: `sync` asks it for the two reports alone.
+
+This takes a little over two seconds more for each portfolio that has a
+transaction gone. A `sync` that finds none gone asks once, and does not wait.
+Every other command asks once too. A transaction that such a command does not
+see is one that the wallet does not have yet, and the next `sync` brings it.
 
 `hw` reads this state from the health report of the server. A server of
 another version may report it in a way that this `hw` cannot read. `hw`
