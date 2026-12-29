@@ -39,7 +39,7 @@ import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (find, genericLength, nub, partition, sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing)
+import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, mapMaybe)
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.String.Conversions (cs)
@@ -737,15 +737,13 @@ accountPlaceName naming place acc =
 -- marked as sent, so that it holds its coins, and sends it again with the
 -- other pending transactions ('resumeDropped', 'syncPending').
 --
--- Before it does either, the sync asks the health of the store a second
--- time ('asksHealthAgain'), a second or more after the last answer it had
--- from it ('Haskoin.Wallet.Store.checkedOnce'). A store may say that its
--- mempool lacks nothing up to a second after it began to lack
+-- Before it does either, the sync reads the transactions again, between two
+-- new reports of the health of the store ('stillGone'). A store may say
+-- that its mempool lacks nothing up to a second after it began to lack
 -- transactions, and a transaction that is missing for that moment must
--- not be taken for one that left the network. A store that fails this
--- check has failed the sync of the pool, which is undone as for any other
--- failure of the store ('syncEach'): the pool stays as the last sync left
--- it.
+-- not be taken for one that left the network. A store that fails this has
+-- failed the sync of the pool, which is undone as for any other failure of
+-- the store ('syncEach'): the pool stays as the last sync left it.
 --
 -- The sync first sets the chain of the store against the two blocks the
 -- pool keeps of its last sync ('seenChain'). A store whose chain does not
@@ -822,9 +820,9 @@ sync cfg plainStore pool mode watch = do
   -- was last seen alive, at the sync before this one.
   let gone = deadTransactions everything live toFetch fetched.fetchedAlive listed
   -- Before any of them is marked dead or made pending again, the store
-  -- says again that it lacks no transaction. A refusal ends the sync
-  -- here, and what it wrote is undone ('syncEach').
-  when (asksHealthAgain gone) $ fromStore (checkHealthAgain store)
+  -- must lack them in a reading that misses nothing. A refusal ends the
+  -- sync here, and what it wrote is undone ('syncEach').
+  stillGone store addrPaths gone
   resumed <- resumeDropped store pool full gone
   let dead = filter (`notElem` resumed) gone
   lift $ forM_ dead $ markTxInfoDead pool seen.lastSeenAlive
@@ -1262,30 +1260,43 @@ deadTransactions everything live fetched alive listed = nubOrd $ gone <> vanishe
     stillListed = Set.fromList $ (.txid) <$> listed
     vanished = [tid | everything, tid <- Set.toList live, tid `Set.notMember` stillListed]
 
--- | Whether a sync asks the health of the store a second time
--- ('checkHealthAgain'), given the live transactions it found gone from
--- the store ('deadTransactions'): it does when there is any. The sync is
--- then about to mark each of them dead, or to make it pending again
+-- | Read again the live transactions that a sync found gone from the store
+-- ('deadTransactions'), in a reading that misses nothing ('readSteadily'),
+-- and refuse the store when it has one of them after all. The sync is about
+-- to mark each of them dead, or to make it pending again
 -- ('resumeDropped').
 --
 -- These are the transactions the sync goes by the silence of the store
 -- for: the store does not return them, and the sync concludes that they
 -- left the network. A store whose mempool is short for a moment is silent
 -- about transactions that are still there, and it may have said that it
--- lacked nothing up to a second after it began to lack some
--- ('healthNewsAge'). So the second check comes a second or more after
--- the last answer that this list was made from, and such a sync takes
--- about a second more. A sync that finds nothing gone concludes nothing
--- from a silence. It asks once, as every command does, and takes no more
--- time: a transaction that a short mempool hides from it is new to the
+-- lacked nothing up to a second after it began to lack some. Marked dead,
+-- such a transaction would show the coins it spends as unspent again,
+-- until the next sync.
+--
+-- The reading takes a little over two seconds. A sync that finds nothing
+-- gone concludes nothing from a silence: it asks nothing here, and takes no
+-- more time. A transaction that a short mempool hides from it is new to the
 -- wallet, and the next sync brings it.
 --
--- The decision covers every sync that takes a transaction for gone, since
--- all of them start from this list: an incremental sync, a full one, the
--- sync that follows a sending, the syncs of recover, and the sync that
--- finds a payment replaced by another one.
-asksHealthAgain :: [TxHash] -> Bool
-asksHealthAgain = not . null
+-- A transaction that the store has, and that has no address of the pool,
+-- does not refuse the store. Only a damaged row of the database makes the
+-- wallet hold one, and a full sync must get past it.
+--
+-- Every sync that takes a transaction for gone comes through here: an
+-- incremental sync, a full one, the sync that follows a sending, the syncs
+-- of recover, and the sync that finds a payment replaced by another one.
+stillGone :: (HwNetwork n, MonadUnliftIO m) => Store n -> Map (Address n) PoolPath -> [TxHash] -> ExceptT Failure (DB m) ()
+stillGone store addrPaths gone =
+  unless (null gone) $ do
+    txs <- fromStore $ readSteadily store (transactionsOf store gone)
+    refusedAnswer store $
+      unless (Set.null (aliveIds (filter touchesPool txs))) $
+        Left
+          "The store did not have a transaction of the wallet, and a moment later it had it. \
+          \Try again in a few minutes"
+  where
+    touchesPool tx = any (`Map.member` addrPaths) (mapMaybe (.address) tx.inputs <> mapMaybe (.address) tx.outputs)
 
 -- | Make pending again, marked as sent, the payments of the pool among
 -- the transactions the sync found gone from the store, and return their

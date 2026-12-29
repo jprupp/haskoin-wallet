@@ -94,7 +94,7 @@ are in the working notes of `CLAUDE.md`.
   Why a run left the regtests pending: `regtest/README.md` › Run the tests.
 - The first regtest after a change of `storeCommit` takes ten minutes more when
   the cache lacks the store (a commit that is no release): Nix compiles it once,
-  with its test suite, which fails in Podman for the commits `storeCommit` names.
+  with its test suite.
 - Regtests fail in CI alone with a `FlakeError`: the cache lacks a program of
   `storeCommit`, which the local Nix volume hides, or a timed test of the store
   failed as it compiled. Check a commit in a fresh Nix container:

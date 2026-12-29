@@ -23,7 +23,7 @@ import qualified Data.ByteString.Lazy as BL
 import Data.Bytewise.Json (object, toJSON)
 import qualified Data.Bytewise.Json as Json
 import Data.Default (def)
-import Data.IORef (modifyIORef, newIORef, readIORef)
+import Data.IORef (atomicModifyIORef', modifyIORef, newIORef, readIORef)
 import Data.List (isPrefixOf)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
@@ -38,7 +38,37 @@ import qualified Haskoin.Wallet.Failure as Reason (Reason (..))
 import Haskoin.Wallet.HwTestUtils (withServerAnswering, withServerClosingIdle, withServerCountingConnections, withServerNotingRequests, withServerNotingSending, withServerRedirecting, withServerRefusing)
 import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Store
-import Haskoin.Wallet.TestUtils (blockAt, blocksWell, blocksWith, emptyStore, fakeBlockHash, fakeTxHash, fleetWell, fleetWith, healthAnswer, mempoolWell, mempoolWith, nodeWell, nodeWith, otherAddr, replaced, sameStores, spendingTx, storeAmong, storeReport, storeTx, storesAt, toStore, typedTxid, unhealthy, unreachableHost, wellReport, withoutServer)
+import Haskoin.Wallet.TestUtils
+  ( blockAt,
+    blocksWell,
+    blocksWith,
+    emptyStore,
+    fakeBlockHash,
+    fakeTxHash,
+    fleetWell,
+    fleetWith,
+    generationReport,
+    healthAnswer,
+    indexerReport,
+    mempoolWell,
+    mempoolWith,
+    nodeWell,
+    nodeWith,
+    otherAddr,
+    replaced,
+    sameStores,
+    spendingTx,
+    storeAmong,
+    storeReport,
+    storeTx,
+    storesAt,
+    toStore,
+    typedTxid,
+    unhealthy,
+    unreachableHost,
+    wellReport,
+    withoutServer,
+  )
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Network.HTTP.Types.Status (status200, status400, status500)
 import System.Timeout (timeout)
@@ -117,36 +147,23 @@ checkedOnceSpec =
       runExceptT (storeHealth store) `shouldReturn` Left (Unhealthy (Just ServerNotReady) "The store is down")
       readIORef asked `shouldReturn` 1
 
-    -- The second check of a sync that is about to mark a transaction
-    -- dead: the store may have said too early that it lacked nothing
-    it "is asked for a new report by a second health check, which the answer of the first does not serve" $ do
+    -- What a sync asks before it marks a transaction dead: the store may
+    -- have said too early that it lacked nothing
+    it "is asked for a new report each time that a sync asks again, not given the answer of the first check" $ do
       asked <- newIORef (0 :: Int)
       answers <- newHealthAnswers
-      let store = checkedOnce answers btc up {storeHealthAgain = liftIO (modifyIORef asked (+ 1))}
+      let store = checkedOnce answers btc up {storeHealthAgain = counted asked}
       _ <- runExceptT (storeHealth store)
       _ <- runExceptT (storeHealthAgain store)
       _ <- runExceptT (storeHealthAgain store)
       readIORef asked `shouldReturn` 2
 
-    it "is not asked by a second health check when it failed the first, which fails the second too" $ do
+    it "is not asked again when it failed the first check, which fails the later ones too" $ do
       asked <- newIORef (0 :: Int)
       answers <- newHealthAnswers
-      let store = checkedOnce answers btc (unhealthy up) {storeHealthAgain = liftIO (modifyIORef asked (+ 1))}
+      let store = checkedOnce answers btc (unhealthy up) {storeHealthAgain = counted asked}
       runExceptT (storeHealthAgain store) `shouldReturn` Left (Unhealthy (Just ServerNotReady) "The store is down")
       readIORef asked `shouldReturn` 0
-
-    -- One second is 1000000 microseconds
-    it "is asked a second time one second later, when it has just given its last answer" $
-      newsWait 0 `shouldBe` 1000000
-
-    -- A quarter of a second is 250000000 nanoseconds, and the three
-    -- quarters left are 750000 microseconds
-    it "is asked a second time three quarters of a second later, when a quarter passed since its last answer" $
-      newsWait 250000000 `shouldBe` 750000
-
-    -- One second, and 90 seconds
-    it "is asked a second time at once, when a second or more passed since its last answer" $
-      (newsWait <$> [1000000000, 90000000000]) `shouldBe` [0, 0]
 
     -- The stores of a run share the answers, by network
     it "answers on a network whose store is up when the store of another network is down" $ do
@@ -158,8 +175,68 @@ checkedOnceSpec =
   where
     up = toStore emptyStore
 
+    counted asked = MempoolGeneration [] <$ liftIO (modifyIORef asked (+ 1))
+
+-- | A reading that misses nothing: 'readSteadily', over a store that
+-- answers its health checks with the generations given, in turn, or fails
+steadySpec :: Spec
+steadySpec = do
+  describe "A reading of the store that must miss nothing" $ do
+    let word = MempoolGeneration . (: [])
+        -- The store, with the answers to its next checks, noting each
+        -- check and each reading in the order they come
+        saying told answers =
+          (toStore emptyStore :: Store 'Btc)
+            { storeHealthAgain = do
+                liftIO $ modifyIORef told (<> ["health" :: String])
+                next <- liftIO $ atomicModifyIORef' answers (\list -> (drop 1 list, take 1 list))
+                case next of
+                  [answer] -> either (throwError . Unhealthy Nothing) return answer
+                  _ -> throwError (Unhealthy Nothing "asked too often")
+            }
+        reading given = do
+          told <- newIORef []
+          answers <- newIORef given
+          got <- runExceptT $ readSteadily (saying told answers) ('x' <$ liftIO (modifyIORef told (<> ["reading"])))
+          (,) got <$> readIORef told
+
+    it "comes between two health checks, and holds when both name one generation" $
+      reading [Right (word "a"), Right (word "a")] `shouldReturn` (Right 'x', ["health", "reading", "health"])
+
+    it "holds when neither check names a generation, as those of the indexer, which has no fleet" $
+      reading [Right (MempoolGeneration []), Right (MempoolGeneration [])]
+        `shouldReturn` (Right 'x', ["health", "reading", "health"])
+
+    it "is refused when the generation changed" $
+      reading [Right (word "a"), Right (word "b")]
+        `shouldReturn` ( Left
+                           "The store lost some of its unconfirmed transactions while hw read them. \
+                           \Try again in a few minutes",
+                         ["health", "reading", "health"]
+                       )
+
+    it "is refused when the second check fails, with the failure of the check" $
+      reading [Right (word "a"), Left "The store is loading"]
+        `shouldReturn` (Left "The store is loading", ["health", "reading", "health"])
+
+    it "is not made when the first check fails" $
+      reading [Left "The store is loading"]
+        `shouldReturn` (Left "The store is loading", ["health"])
+
+  describe "The generation of the mempool of a store" $ do
+    it "is the word of its fleet" $
+      mempoolGeneration "http://localhost/" (generationReport (Just "8ae9ea7f20661c42") "btc") `shouldBe` Right (MempoolGeneration ["8ae9ea7f20661c42"])
+
+    it "is empty for a server without a fleet" $
+      mempoolGeneration "http://localhost/" (indexerReport [] 0 (Just 800000) Nothing) `shouldBe` Right (MempoolGeneration [])
+
+    it "is refused when the store has a fleet and gives no word" $
+      mempoolGeneration "http://localhost/" (generationReport Nothing "btc")
+        `shouldBe` Left "The store at http://localhost/ does not say whether it lost unconfirmed transactions, so hw cannot tell whether a transaction is gone. Try again in a few minutes. If it goes on, that store needs an upgrade"
+
 spec :: Spec
 spec = do
+  steadySpec
   callSpec
   urlSpec
   reachedSpec
@@ -731,7 +808,7 @@ healthSpec = do
         `shouldBe` "The store at https://api.haskoin.com/ says it is not healthy: its node follows another chain than the stores it works with"
 
     it "says that the node of the store is behind the fleet" $
-      said (report nodeWell blocksWell mempoolWell (Store.FleetHealth False True False True))
+      said (report nodeWell blocksWell mempoolWell (Store.FleetHealth False True False True (Just "5d1f0c8e27ab9346")))
         `shouldBe` "The store at https://api.haskoin.com/ says it is not healthy: its node is behind the stores it works with"
 
     it "gives every reason when the store fails several checks" $

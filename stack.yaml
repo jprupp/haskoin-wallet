@@ -40,7 +40,7 @@ extra-deps:
   # Haskell package of haskoin-store: the regtests run the program that
   # its Nix flake builds.
   - git: https://github.com/jprupp/haskoin-client
-    commit: 7f20a4dfb88d6914e86ab0db2337173319f23e10
+    commit: 13779d0ba4968d54b90b4c7e3ca743be87680a1d
   # bytewise: the binary encoding and the JSON of the libraries above, and
   # of hw (Data.Bytewise, Data.Bytewise.Json)
   - git: https://github.com/jprupp/bytewise

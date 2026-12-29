@@ -1026,13 +1026,15 @@ spec = do
   -- mempool lacks nothing, up to a second after it began to lack
   -- transactions. The wallet saw a payment of 50000 in the mempool, which
   -- the store then no longer returns.
-  describe "The second health check of a sync" $ do
-    let -- The store, counting the times its health is asked a second time
-        countingAgain asked store = (toStore store) {storeHealthAgain = liftIO (modifyIORef asked (+ 1))}
-        -- The store, saying at the second check that its mempool is short
-        shortAtSecondCheck store = (toStore store) {storeHealthAgain = throwError (Unhealthy (Just ServerNotReady) "The store is still loading")}
+  describe "The health checks of a sync that finds a transaction gone" $ do
+    let -- The store, counting the times its health is asked again
+        countingAgain asked store =
+          (toStore store) {storeHealthAgain = MempoolGeneration [] <$ liftIO (modifyIORef asked (+ 1))}
+        -- The store, saying when it is asked again that its mempool is short
+        shortWhenAskedAgain store =
+          (toStore store) {storeHealthAgain = throwError (Unhealthy (Just ServerNotReady) "The store is still loading")}
         -- How many times a sync of the pool with the second store asks
-        -- its health a second time, after a sync with the first store
+        -- its health again, after a sync with the first store
         askedAgain mode seenFirst seenThen = do
           pool <- account
           asked <- liftIO $ newIORef (0 :: Int)
@@ -1040,52 +1042,79 @@ spec = do
           _ <- sync cfg (countingAgain asked seenThen) pool mode noQuestion
           liftIO $ readIORef asked
         -- The sync of the pool with a store that no longer returns the
-        -- payment, and that says at the second check that its mempool is
+        -- payment, and that says when asked again that its mempool is
         -- short: the pool, and what the sync answers
-        refusedAtSecondCheck = do
+        refusedWhenAskedAgain = do
           pool <- account
           _ <- syncWith mempoolStore pool
-          synced <- syncPools cfg (btcStores (shortAtSecondCheck forgottenStore)) [On btc pool] Incremental noQuestion
+          synced <- syncPools cfg (btcStores (shortWhenAskedAgain forgottenStore)) [On btc pool] Incremental noQuestion
           return (pool, synced)
 
-    it "is not asked for by a sync that finds no transaction gone from the store" $
+    it "are not asked for by a sync that finds no transaction gone from the store" $
       inDatabaseE $
         askedAgain Incremental mempoolStore mempoolStore `dbShouldBeE` 0
 
-    it "is asked for once by a sync that finds a payment the store no longer returns" $
+    it "are two for a sync that finds a payment the store no longer returns" $
       inDatabaseE $
-        askedAgain Incremental mempoolStore forgottenStore `dbShouldBeE` 1
+        askedAgain Incremental mempoolStore forgottenStore `dbShouldBeE` 2
 
-    it "is asked for once by a sync that finds a payment the store reports as replaced" $
+    it "are two for a sync that finds a payment the store reports as replaced" $
       inDatabaseE $
-        askedAgain Incremental mempoolStore replacedStore `dbShouldBeE` 1
+        askedAgain Incremental mempoolStore replacedStore `dbShouldBeE` 2
 
-    it "is asked for once by a full sync that finds a payment the store no longer lists" $
+    it "are two for a full sync that finds a payment the store no longer lists" $
       inDatabaseE $
-        askedAgain Full mempoolStore forgottenStore `dbShouldBeE` 1
+        askedAgain Full mempoolStore forgottenStore `dbShouldBeE` 2
 
-    it "is told on the status line as the first one is: checking the store" $
+    it "are told on the status line as the first one is: checking the store" $
       inDatabaseE $ do
         pool <- account
         steps <- liftIO $ newIORef []
         _ <- syncWith mempoolStore pool
         _ <- sync cfg (toStore forgottenStore) pool Incremental noQuestion {status = notingStepsOf steps}
-        liftIO $ (filter ((== CheckingStore) . snd) <$> readIORef steps) `shouldReturn` [("portfolio0 btc", CheckingStore), ("portfolio0 btc", CheckingStore)]
+        liftIO $
+          (filter ((== CheckingStore) . snd) <$> readIORef steps)
+            `shouldReturn` replicate 3 ("portfolio0 btc", CheckingStore)
+
+    -- The store does not return the payment, then has it again when the
+    -- sync reads it between the two checks: it was missing for a moment
+    it "refuse the store when the reading between them finds the transaction, and leave it alive" $
+      inDatabaseE $ do
+        pool <- account
+        _ <- syncWith mempoolStore pool
+        reading <- liftIO $ newIORef False
+        let back =
+              (toStore forgottenStore)
+                { storeHealthAgain = MempoolGeneration [] <$ liftIO (writeIORef reading True),
+                  storeTransactions = \tids -> do
+                    between <- liftIO $ readIORef reading
+                    storeTransactions (toStore (if between then mempoolStore else forgottenStore)) tids
+                }
+        synced <- syncPools cfg (btcStores back) [On btc pool] Incremental noQuestion
+        liftIO $
+          syncedDown synced
+            `shouldBe` [ ( AnyNetwork btc,
+                           "The store did not have a transaction of the wallet, and a moment later it had it. \
+                           \Try again in a few minutes"
+                         )
+                       ]
+        summaries pool `dbShouldBeE` [(Just realPaymentId, Store.MemRef 1700000000, 50000)]
+        deadSummaries pool `dbShouldBeE` []
 
     it "leaves the network out of the sync when it fails, with the failure of the store" $
       inDatabaseE $ do
-        (_, synced) <- refusedAtSecondCheck
+        (_, synced) <- refusedWhenAskedAgain
         liftIO $ (syncedPools synced, syncedDown synced) `shouldBe` ([], [(AnyNetwork btc, serverFailure (AnyNetwork btc) (Just ServerNotReady) "The store is still loading")])
 
     it "leaves the payment alive in the history when it fails" $
       inDatabaseE $ do
-        (pool, _) <- refusedAtSecondCheck
+        (pool, _) <- refusedWhenAskedAgain
         summaries pool `dbShouldBeE` [(Just realPaymentId, Store.MemRef 1700000000, 50000)]
         deadSummaries pool `dbShouldBeE` []
 
     it "leaves the coin of the payment and the balance when it fails" $
       inDatabaseE $ do
-        (pool, _) <- refusedAtSecondCheck
+        (pool, _) <- refusedWhenAskedAgain
         coins pool `dbShouldBeE` [OutPoint realPaymentId 0]
         balances pool `dbShouldBeE` (0, 50000, 1)
 
@@ -3174,13 +3203,6 @@ spec = do
     it "names a transaction once when two addresses list it" $
       transactionsToFetch Map.empty (stored (externalAddr 0) 1 <> stored (externalAddr 1) 1) [listing (externalAddr 0) 1 [payment], listing (externalAddr 1) 1 [payment]]
         `shouldBe` [fakeTxHash 1]
-
-  describe "Telling whether a sync asks the health of the store a second time" $ do
-    it "does not ask when no transaction of the wallet is gone from the store" $
-      asksHealthAgain [] `shouldBe` False
-
-    it "asks when one transaction of the wallet is gone from the store" $
-      asksHealthAgain [fakeTxHash 1] `shouldBe` True
 
   describe "Telling the dead transactions" $ do
     -- Two known transactions; the store still lists the second

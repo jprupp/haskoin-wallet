@@ -1982,7 +1982,8 @@ toStore :: FakeStore n -> Store n
 toStore fake =
   Store
     { storeHealth = return (),
-      storeHealthAgain = return (),
+      storeHealthAgain = return (MempoolGeneration []),
+      storeNewsPause = 0,
       storeBestBlock = return fake.fakeBest,
       storeBlocksAtHeights = \heights ->
         return $ concat [if height < lowest then [deepBlock height] else filter ((== height) . (.height)) fake.fakeBlocks | height <- heights],
@@ -2069,6 +2070,12 @@ restoringReport net = storeReport net nodeWell blocksWell (mempoolWith True True
 rebuildingReport :: Text -> Store.Health
 rebuildingReport net = storeReport net nodeWell blocksWell mempoolWell (fleetWith True False)
 
+-- | The health report of a store that is well, and whose fleet gives the
+-- word given for the generation of its mempool, or none
+generationReport :: Maybe Text -> Text -> Store.Health
+generationReport word net =
+  storeReport net nodeWell blocksWell mempoolWell (Store.FleetHealth False True False False word)
+
 -- | The health report of a store whose four checks are as given, with the
 -- check of its service in front, in the order a store makes them
 storeReport :: Text -> Store.NodeHealth -> Store.BlocksHealth -> Store.MempoolHealth -> Store.FleetHealth -> Store.Health
@@ -2099,7 +2106,7 @@ mempoolWell = Store.MempoolHealth True True False False 0 0 0 10000 60 1800
 -- | The keeper of its fleet, with a mempool that is not filling again, and
 -- a node that agrees with the fleet
 fleetWell :: Store.FleetHealth
-fleetWell = Store.FleetHealth False True False False
+fleetWell = Store.FleetHealth False True False False (Just "5d1f0c8e27ab9346")
 
 -- | The check of the node of a store, with its RPC and its messages as
 -- given, which a test makes fail
@@ -2120,7 +2127,7 @@ mempoolWith synced primed restoring dirty known held waiting age = Store.Mempool
 -- | The fleet of a store that keeps it: its mempool filling again, and its
 -- node in conflict with the fleet's
 fleetWith :: Bool -> Bool -> Store.FleetHealth
-fleetWith rebuilding conflict = Store.FleetHealth rebuilding True conflict False
+fleetWith rebuilding conflict = Store.FleetHealth rebuilding True conflict False (Just "5d1f0c8e27ab9346")
 
 {- Health reports of the indexer of hw -}
 

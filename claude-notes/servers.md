@@ -46,17 +46,21 @@ tests of all this. The memory `host-per-network` has the decisions.
 - `mempoolLoading` refuses a mempool check that is not `primed`, `restoring`
   or `dirty`, and takes one that is only not `synced` (one refused
   transaction keeps it so until the next block).
-- On Store 4, `restoring` and `rebuilding` are up to one second old
-  (`healthNewsAge`). A sync that found a live transaction gone
-  (`asksHealthAgain`, `Sync.hs`) asks again first: `storeHealthAgain`, a new
-  report, which `checkedOnce` asks for a second or more after the last answer of
-  the store to any question (`lastAnswerAt`, `waitForNews`). It notes that time
-  for each question that goes through its `checkedAs`: send a new question
-  through it too. A failure undoes the sync of the pool, as any store failure.
-- A new `Store` record sets `storeHealthAgain` too. `webStore` reads both
-  reports with one action. A wrapper of `storeHealth` (`notingFailures`,
-  `tellingStore`) wraps `storeHealthAgain` the same way, or a second check that
-  fails stops the whole command instead of its network.
+- On Store 4, `restoring`, `rebuilding` and `generation` are up to one second old
+  (`healthNewsAge`). A sync that found a live transaction gone (`stillGone`,
+  `Sync.hs`) reads it again through `readSteadily` (`Store.hs`): report, pause,
+  reading, pause, report (`storeHealthAgain`, `storeNewsPause`). It refuses when
+  a report fails, when the two generations differ, or when the transaction is
+  back. A failure undoes the sync of the pool, as any store failure.
+- `generation` (the `fleet` check) changes when the shared mempool of the
+  Stores may have lost transactions. A fleet check without it is refused
+  (`mempoolGeneration`), also that of a new Store whose mempool never held a
+  transaction: a regtest that starts a chain again sends one first
+  (`startedAgainAndUsed`, `ReorgSpec.hs`); a report without a fleet check, as the indexer's, passes.
+- A new `Store` record sets `storeHealthAgain` and `storeNewsPause` too. `webStore`
+  reads every report with one action. A wrapper of `storeHealth`
+  (`notingFailures`, `tellingStore`) wraps `storeHealthAgain` the same way, or a
+  later check that fails stops the whole command instead of its network.
 - The haskoin-core pin is the one of the haskoin-store commit of the
   regtests (`storeCommit`, `RegtestPrograms.hs`; its `flake.lock` names it) and
   of haskoin-indexer, or a commit with the same library: move them together,
@@ -99,7 +103,7 @@ tests of all this. The memory `host-per-network` has the decisions.
   `withChainSaying` (`HwTestUtils.hs`) takes the reports of the next checks and
   gives the time of each check, and of each other answer (`answersAt`).
   `restoringReport`, `rebuildingReport`: `TestUtils.hs`.
-- An `hw` whose sync finds a transaction gone waits about a second for its
-  second check, in a test too, once for each pool: the Workflow specs took 44 s
-  more in all, most in `BumpFee` and `Payment`. A store built by `toStore` or
+- An `hw` whose sync finds a transaction gone waits a little over two seconds
+  (`readSteadily`), in a test too, once for each pool, most in the `BumpFee` and
+  `Payment` specs. A store built by `toStore` or
   `chainStore` and given to `sync` in the test process does not wait.
