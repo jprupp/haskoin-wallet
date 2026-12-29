@@ -792,6 +792,17 @@ onSeveralNetworks :: Text -> [AnyNetwork] -> String
 onSeveralNetworks addrTxt networks =
   "The address " <> cs addrTxt <> " is on " <> networksText (nub networks) <> ": give the --network"
 
+-- | The words that give the --network of something in a command hw
+-- advises, when the address typed is found on several networks, here the
+-- rows or the networks found: without them, the command advised would
+-- work on the one of the default network, or be refused. Nothing for an
+-- address found on one network, where the command finds it by itself: an
+-- advice stays as short as what the user would type.
+networkWhenSeveral :: Network n -> [found] -> String
+networkWhenSeveral net found
+  | length found > 1 = " --network " <> net.name
+  | otherwise = ""
+
 -- | Refuse a text given to --after that is an address on no network, such
 -- as a path or a word. A listing goes on after the address of one of its
 -- rows, and the refusal says so: "not among the addresses listed" would

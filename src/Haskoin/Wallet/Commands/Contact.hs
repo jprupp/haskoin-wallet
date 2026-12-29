@@ -223,7 +223,10 @@ cmdNewContact cfg opts =
     On net addr <- orFail $ contactNetwork cfg opts.network opts.address
     let address = contactText addr
     held <- lift $ heldRowsOnNetwork (const True) net [addr]
-    forM_ (Map.elems held) $ \(portfolio, row) ->
+    forM_ (Map.elems held) $ \(portfolio, row) -> do
+      -- The command advised names the network when the wallets hold the
+      -- address on another one too: it would work on that one otherwise
+      networkWords <- lift $ networkWhenSeveral net <$> findAddressByText address
       failWith $
         cs address
           <> " is an address of the wallet: "
@@ -233,8 +236,8 @@ cmdNewContact cfg opts =
           <> ". The address book is for the addresses of others. "
           -- A change address takes no label, so label would refuse it
           <> ( if dBAddressInternal row
-                 then "A change address takes tags, and no label. To tag it, run: hw tag " <> cs address <> " TAG"
-                 else "To label it, run: hw label " <> cs address <> " LABEL"
+                 then "A change address takes tags, and no label. To tag it, run: hw tag " <> cs address <> " TAG" <> networkWords
+                 else "To label it, run: hw label " <> cs address <> " LABEL" <> networkWords
              )
     addContact net addr (fromMaybe "" opts.label)
     lift $ tagContact net address opts.tags

@@ -225,6 +225,15 @@ newContactSpec =
         (errorOf <$> hwJson home ["newcontact", landlord, "Somebody else"] [])
           `shouldReturn` Right "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU is in the address book already, as \"Landlord\". To change its label, run: hw label --contact 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU LABEL"
 
+    -- Without the network, the command would label the contact on the
+    -- default network, or be refused
+    it "gives the command that changes the label with the network of the contact, for an address that is a contact on two networks" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Tester", "--network", "btctest"] []
+        _ <- answer home ["newcontact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Faucet", "--network", "btctest4"] []
+        (errorOf <$> hwJson home ["newcontact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Somebody", "--network", "btctest4"] [])
+          `shouldReturn` Right "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn is in the address book already, as \"Faucet\". To change its label, run: hw label --contact mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn LABEL --network btctest4"
+
     -- receive gives out the first receiving address of the portfolio
     it "refuses an address of the wallet, with where it is" $
       withHome $ \home -> do
@@ -232,6 +241,16 @@ newContactSpec =
         _ <- answer home ["receive"] []
         (errorOf <$> hwJson home ["newcontact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Me"] [])
           `shouldReturn` Right "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj is an address of the wallet: bip44/0/0 of portfolio0 of wallet0. The address book is for the addresses of others. To label it, run: hw label 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj LABEL"
+
+    -- The test networks share their keys: the portfolio has the address
+    -- mhHhjvhZ… at bip44/0/0 on btctest and on btctest4
+    it "gives the command that labels an address of the wallet with its network, when the wallet has the address on two networks" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive", "--network", "btctest"] []
+        _ <- answer home ["receive", "--network", "btctest4"] []
+        (errorOf <$> hwJson home ["newcontact", "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih", "Me", "--network", "btctest4"] [])
+          `shouldReturn` Right "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih is an address of the wallet: bip44/0/0 of portfolio0 of wallet0. The address book is for the addresses of others. To label it, run: hw label mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih LABEL --network btctest4"
 
     -- The payment leaves its change at the first change address, which
     -- takes tags and no label
@@ -853,6 +872,13 @@ labelContactSpec =
         (errorOf <$> hwJson home ["label", "--contact", landlord] [])
           `shouldReturn` Right "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU reads as an address. To label it, give the label after it: hw label --contact 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU LABEL"
         (listedOf <$> hwJson home ["contacts"] []) `shouldReturn` Right [("btc", ["Landlord"])]
+
+    it "keeps the --network typed in the command to type, for an address whose label was left out" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Tester", "--network", "btctest"] []
+        _ <- answer home ["newcontact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Tester", "--network", "btctest4"] []
+        (errorOf <$> hwJson home ["label", "--contact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "--network", "btctest4"] [])
+          `shouldReturn` Right "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn reads as an address. To label it, give the label after it: hw label --contact mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn LABEL --network btctest4"
 
     it "refuses a label with a space at its end, and the contact keeps its label" $
       withHome $ \home -> do

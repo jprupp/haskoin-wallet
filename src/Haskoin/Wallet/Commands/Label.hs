@@ -37,6 +37,7 @@ import Haskoin.Wallet.Database.Contact
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Failure (Failure, failWith, orFail)
+import Haskoin.Wallet.Keys (kindName)
 import Haskoin.Wallet.Network (AnyNetwork)
 import Haskoin.Wallet.Util (checkTypedText)
 
@@ -73,7 +74,7 @@ cmdLabel cfg opts
   | otherwise = runDBResponse cfg $ do
       work <- workplaceOf cfg
       let word = opts.labelled
-      label <- maybe (failWith (labelAlone word)) return opts.label
+      label <- maybe (failWith (labelAlone opts)) return opts.label
       for_ (indexedName word) (failWith . describedByName label)
       case readDescribed word of
         Just described -> describeActive cfg work described opts.target label
@@ -121,9 +122,9 @@ labelContact :: Config -> Label -> ExceptT Failure (DB IO) Response
 labelContact cfg opts = do
   unless (readsAsAddress typed) $
     failWith "label --contact takes the address of a contact: hw label --contact ADDRESS LABEL"
-  label <- maybe (failWith (labelLeftOut "hw label --contact" "an address" opts.labelled)) return opts.label
-  orFail $ checkTypedText "label" label
   refuseType opts "an address"
+  label <- maybe (failWith (labelLeftOut "hw label --contact" "an address" opts)) return opts.label
+  orFail $ checkTypedText "label" label
   (contact, net) <- contactNamed (notInBook typed) cfg opts.target.network typed
   relabelContact net contact label
   where
@@ -174,24 +175,40 @@ namesNothing command after usage typed =
 -- something label labels lacks its label ('labelledShapeOf'), and any
 -- other word may be a description typed the old way, so the refusal
 -- gives the command that sets it.
-labelAlone :: String -> String
-labelAlone word
+labelAlone :: Label -> String
+labelAlone opts
   | Just described <- readDescribed word <|> indexedName word =
       "label needs the description after " <> word <> ": hw label " <> describedWord described <> " DESCRIPTION"
   | Just shape <- labelledShapeOf word =
-      labelLeftOut "hw label" shape word
+      labelLeftOut "hw label" shape opts
   | otherwise =
       "label needs what to label, then the label: hw label ADDRESS|TXID|PATH LABEL. To describe the active portfolio, run: hw label portfolio "
         <> shellWord word
         <> ". To describe its wallet, run: hw label wallet "
         <> shellWord word
+  where
+    word = opts.labelled
 
 -- | The refusal of a word whose label was left out, with the command to
 -- type. The arguments are that command up to the word, what the word
--- reads as, and the word.
-labelLeftOut :: String -> String -> String -> String
-labelLeftOut command shape word =
-  word <> " reads as " <> shape <> ". To label it, give the label after it: " <> command <> " " <> word <> " LABEL"
+-- reads as, and the command line, for the word and its options.
+--
+-- The command to type keeps the --network and the --type that were
+-- typed: they say which address is meant, where the wallet or the address
+-- book has it on several networks, or which account a path is in. Without
+-- them, the command would label another address than the one meant.
+labelLeftOut :: String -> String -> Label -> String
+labelLeftOut command shape opts =
+  opts.labelled
+    <> " reads as "
+    <> shape
+    <> ". To label it, give the label after it: "
+    <> unwords ([command, opts.labelled, "LABEL"] <> typedOptions)
+  where
+    typedOptions =
+      concat $
+        [["--network", net.name] | Just net <- [opts.target.network]]
+          <> [["--type", cs (kindName kind)] | Just kind <- [opts.target.kind]]
 
 -- | The refusal of a portfolio or a wallet named with its index for
 -- label, as in hw label portfolio1 Savings. The views write these names,

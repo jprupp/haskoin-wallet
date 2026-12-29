@@ -1863,6 +1863,19 @@ descriptionSpec = do
         (errorOf <$> hwJson home ["label", "bip84/0/3"] [])
           `shouldReturn` Right "bip84/0/3 reads as a path. To label it, give the label after it: hw label bip84/0/3 LABEL"
 
+    -- The options say which address is meant: the command to type keeps them
+    it "is told the command to type with the --network it was typed with" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        (errorOf <$> hwJson home ["label", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "--network", "btc"] [])
+          `shouldReturn` Right "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj reads as an address. To label it, give the label after it: hw label 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj LABEL --network btc"
+
+    it "is told the command to type with the --type it was typed with, for a path without its type" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        (errorOf <$> hwJson home ["label", "/0/3", "--type", "bip84"] [])
+          `shouldReturn` Right "/0/3 reads as a path. To label it, give the label after it: hw label /0/3 LABEL --type bip84"
+
     it "is told to take the description after it when it is the word portfolio or wallet" $
       withHome $ \home -> do
         newTestPortfolio home

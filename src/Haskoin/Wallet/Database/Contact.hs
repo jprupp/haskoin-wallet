@@ -100,7 +100,7 @@ import Database.Persist.Sql (Single (..), rawSql)
 import Haskoin
 import Haskoin.Wallet.Contacts
 import Haskoin.Wallet.Database
-import Haskoin.Wallet.Database.Address (addrPoolPath, heldRowsOnNetwork)
+import Haskoin.Wallet.Database.Address (addrPoolPath, heldRowsOnNetwork, networkWhenSeveral)
 import Haskoin.Wallet.Database.Portfolio (portfolioRef)
 import Haskoin.Wallet.Database.Tag (TagFilter, ensureTag, keepsTagged, noTagFilter, storedTag)
 import Haskoin.Wallet.Failure (Failure, failWith)
@@ -129,7 +129,9 @@ contactText = addrToText
 -- unasked would lose the one they chose. The way given is label
 -- --contact: a wallet may hold the same address on another network, since
 -- the test networks share their keys, and label alone would then label
--- the address of that wallet.
+-- the address of that wallet. It has the --network of the contact when
+-- the address is a contact on another network too ('contactsNamed'):
+-- without it, the command would label the one on the default network.
 --
 -- The caller checks that the address is of no wallet of the database
 -- ("Haskoin.Wallet.Commands"). That check needs the accounts, which this
@@ -145,7 +147,8 @@ addContactDated :: (MonadUnliftIO m, HwNetwork n) => Network n -> Address n -> T
 addContactDated net addr label added = do
   let address = contactText addr
   heldM <- lift $ P.get (DBContactKey (networkKey net) address)
-  forM_ heldM $ \held ->
+  forM_ heldM $ \held -> do
+    onNetworks <- lift $ map snd <$> contactsNamed address
     failWith $
       cs address
         <> " is in the address book already"
@@ -153,6 +156,7 @@ addContactDated net addr label added = do
         <> ". To change its label, run: hw label --contact "
         <> cs address
         <> " LABEL"
+        <> networkWhenSeveral net onNetworks
   lift $ P.insert_ (DBContact (networkKey net) address label added)
 
 -- | The contact of a network at an address, by the text the address book
