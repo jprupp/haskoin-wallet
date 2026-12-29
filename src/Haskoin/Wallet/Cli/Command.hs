@@ -475,7 +475,9 @@ worksInOnePortfolio = \case
   -- of a wallet or a copy of the database is no such thing, and its
   -- bytes alone tell its kind: show refuses it once read.
   CommandShow {} -> True
-  CommandLabel _ -> True
+  -- With --contact, label works on the address book alone, which every
+  -- portfolio shares
+  CommandLabel opts -> not opts.contact
   CommandUntag _ -> True
   CommandLockCoin _ _ -> True
   CommandUnlockCoin _ _ -> True
@@ -1042,6 +1044,10 @@ data Label = Label
     -- when it was left out: the parser lets it through, and label refuses
     -- it with what to type.
     label :: !(Maybe Text),
+    -- | Whether the word is the address of a contact, and of nothing else
+    -- (--contact). Without the flag, an address is one of the wallet first,
+    -- so a contact whose address a wallet came to hold is out of reach.
+    contact :: !Bool,
     -- | The network of an address or a path the wallet has on several
     -- networks, and the type of a path typed without its type
     target :: !Target

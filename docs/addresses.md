@@ -875,6 +875,7 @@ removes it.
 | Words | What `label` labels |
 |---|---|
 | `ADDRESS LABEL` | That receiving address of the wallet, or that contact of the address book |
+| `--contact ADDRESS LABEL` | That contact of the address book, and never an address of the wallet |
 | `bip84/0/i LABEL` | The receiving address number `i` of the account of that type, in the active portfolio. A path without the type, such as `/0/i`, is in the account that `--type` picks |
 | `TXID LABEL` | That transaction, by its txid, or by its nosigHash while it is pending |
 | `portfolio DESCRIPTION` | The active portfolio |
@@ -882,6 +883,7 @@ removes it.
 
 ```console
 hw label ADDRESS "rent from Bob"
+hw label --contact ADDRESS "Mr Smith"       # a contact, also when a wallet holds its address
 hw label bip84/0/3 "rent from Bob"          # the address at a path
 hw label /0/3 "rent from Bob" --type bip84  # the same path, of the account --type picks
 hw label NOSIGHASH "rent of October"
@@ -943,6 +945,23 @@ Error: The wallet has not generated the address
 address book. To add an address of somebody else to the address book, run: hw
 newcontact 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ LABEL
 ```
+
+A wallet of the database may
+[come to hold the address of a contact](address-book.md#address-book).
+`label` then labels the address of the wallet. To label the contact, add
+`--contact`. `label` looks for the address in the address book only, and
+changes the label of the contact and nothing else. It refuses an address that
+is not in the address book, also when a wallet holds it:
+
+```console
+$ hw label --contact 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj Savings
+Error: The address book has no contact 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj. hw
+contacts lists them.
+```
+
+`--contact` goes only with an address. A script that changes the label of a
+contact gives it each time: without it, the same command could one day label
+an address of the wallet.
 
 **A path.** A path names an address of the active portfolio, the way the views
 write it, such as `bip84/0/3`. It must be a path of the receiving chain,

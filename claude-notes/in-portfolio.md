@@ -13,7 +13,8 @@ coordination folder of the desktop app.
   calls `activePortfolio…`: a `grep` of `src` for it lists the few that may.
 - A new command: `worksInOnePortfolio` (`Cli/Command.hs`) has a case for each
   command and no default, so the build stops until it is named. `True` there
-  is a promise that the command reads nothing of the active portfolio.
+  is a promise that the command reads nothing of the active portfolio. An
+  option can decide, as `--contact` of `label` does.
 - The options are of the program, not of a command (`GlobalOptions`,
   `Cli/Parser.hs`). `Main.hs` puts them in `configInPortfolio`.
 

@@ -265,8 +265,9 @@ retagNamed cfg work retag word typedTags withChange target = do
     -- is also in the address book, when its contact has tags the address
     -- lacks: the user saw them in contacts, and untag denies them. A
     -- wallet came to hold the address of the contact, so the command
-    -- works on the address of the wallet ('namedAddress'), and only
-    -- deletecontact still reaches the contact.
+    -- works on the address of the wallet ('namedAddress'). Only
+    -- deletecontact and label --contact still reach the contact, and
+    -- neither takes one tag off it.
     tagsOfContactAt accId row missing = do
       net <- accountNetwork <$> getAccountById accId
       contactM <- lift $ contactAt net (dBAddressAddress row)

@@ -4,8 +4,9 @@
 
 -- | label: the label of a receiving address, of a transaction or of a
 -- contact, and the description of the active portfolio or of its wallet.
--- The word before the label names what is labelled. 'namesNothing' is the
--- refusal of a word that names nothing, which tag and untag share.
+-- The word before the label names what is labelled. With --contact, it
+-- names a contact and nothing else. 'namesNothing' is the refusal of a
+-- word that names nothing, which tag and untag share.
 module Haskoin.Wallet.Commands.Label
   ( cmdLabel,
     namesNothing,
@@ -24,7 +25,7 @@ import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (shellWord)
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Answer (addressAnswer, labelledAnswer, viewOfWorkPortfolio)
-import Haskoin.Wallet.Commands.Contact (NamedAddress (..), contactAnswer, namedAddress, notHeldOrKept)
+import Haskoin.Wallet.Commands.Contact (NamedAddress (..), contactAnswer, contactNamed, namedAddress, notHeldOrKept, notInBook)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
 import Haskoin.Wallet.Commands.Scope (workplaceOf)
 import Haskoin.Wallet.Commands.ShortId (heldViews)
@@ -36,6 +37,7 @@ import Haskoin.Wallet.Database.Contact
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Failure (Failure, failWith, orFail)
+import Haskoin.Wallet.Network (AnyNetwork)
 import Haskoin.Wallet.Util (checkTypedText)
 
 -- | Label what the word before the label names: a receiving address, the
@@ -48,7 +50,8 @@ import Haskoin.Wallet.Util (checkTypedText)
 -- portfolio0 and wallet0 (@describedByName@).
 --
 -- An address that is none of the wallet is looked for in the address
--- book, and its contact is labelled ('namedAddress').
+-- book, and its contact is labelled ('namedAddress'). With --contact, the
+-- address book is the only place looked in (@labelContact@).
 --
 -- An address and a transaction tell where they are, so they are labelled
 -- in their portfolio, whichever is active. A path means nothing without a
@@ -65,51 +68,80 @@ import Haskoin.Wallet.Util (checkTypedText)
 -- ('heldViews'). The label of a transaction stays the same in every
 -- portfolio that holds it.
 cmdLabel :: Config -> Label -> IO Response
-cmdLabel cfg opts =
-  runDBResponse cfg $ do
-    work <- workplaceOf cfg
-    let word = opts.labelled
-    label <- maybe (failWith (labelAlone word)) return opts.label
-    for_ (indexedName word) (failWith . describedByName label)
-    case readDescribed word of
-      Just described -> describeActive cfg work described opts.target label
-      Nothing -> do
-        orFail $ checkTypedText "label" label
-        labelled <- orFail (readLabelled word)
-        case labelled of
-          LabelledAddress typed -> do
-            unless (readsAsAddress typed) $
-              failWith (namesNothing "label" "the label" "ADDRESS|TXID|PATH|portfolio|wallet LABEL" typed)
-            refuseType "an address"
-            named <- namedAddress (notHeldOrKept cfg typed) cfg work opts.target.network typed
-            case named of
-              OwnAddress accId row -> addressAnswer work accId =<< labelAddress row label
-              -- The label of a contact says whose address it is
-              BookAddress net contact -> do
-                lift $ setContactLabel net (contactAddress contact) label
-                contactAnswer net (contactAddress contact)
-          LabelledPath kindM AddrExternal index -> do
-            when (isJust kindM) $ refuseType "a path that starts with its type"
-            portfolio <- requireWorkPortfolio work
-            (accId, row) <- heldAddressAt cfg portfolio opts.target.network (kindM <|> opts.target.kind) AddrExternal index
-            addressAnswer work accId =<< labelAddress row label
-          LabelledPath _ AddrInternal _ ->
-            failWith changeTakesNoLabel
-          LabelledTx named -> do
-            refuseType "a transaction"
-            when (isJust opts.target.network) $
-              failWith "label takes no --network with a transaction: its label is the same in every portfolio that holds it"
-            -- One on hidden networks alone is refused before it is
-            -- labelled. Otherwise it is labelled wherever it is, and
-            -- shown where hw shows it.
-            hash <- fst <$> heldViews cfg work named
-            views <- labelTransaction hash label
-            return (labelledAnswer cfg work TxLabelled views)
+cmdLabel cfg opts
+  | opts.contact = runDBResponse cfg (labelContact cfg opts)
+  | otherwise = runDBResponse cfg $ do
+      work <- workplaceOf cfg
+      let word = opts.labelled
+      label <- maybe (failWith (labelAlone word)) return opts.label
+      for_ (indexedName word) (failWith . describedByName label)
+      case readDescribed word of
+        Just described -> describeActive cfg work described opts.target label
+        Nothing -> do
+          orFail $ checkTypedText "label" label
+          labelled <- orFail (readLabelled word)
+          case labelled of
+            LabelledAddress typed -> do
+              unless (readsAsAddress typed) $
+                failWith (namesNothing "label" "the label" "ADDRESS|TXID|PATH|portfolio|wallet LABEL" typed)
+              refuseType opts "an address"
+              named <- namedAddress (notHeldOrKept cfg typed) cfg work opts.target.network typed
+              case named of
+                OwnAddress accId row -> addressAnswer work accId =<< labelAddress row label
+                BookAddress net contact -> relabelContact net contact label
+            LabelledPath kindM AddrExternal index -> do
+              when (isJust kindM) $ refuseType opts "a path that starts with its type"
+              portfolio <- requireWorkPortfolio work
+              (accId, row) <- heldAddressAt cfg portfolio opts.target.network (kindM <|> opts.target.kind) AddrExternal index
+              addressAnswer work accId =<< labelAddress row label
+            LabelledPath _ AddrInternal _ ->
+              failWith changeTakesNoLabel
+            LabelledTx named -> do
+              refuseType opts "a transaction"
+              when (isJust opts.target.network) $
+                failWith "label takes no --network with a transaction: its label is the same in every portfolio that holds it"
+              -- One on hidden networks alone is refused before it is
+              -- labelled. Otherwise it is labelled wherever it is, and
+              -- shown where hw shows it.
+              hash <- fst <$> heldViews cfg work named
+              views <- labelTransaction hash label
+              return (labelledAnswer cfg work TxLabelled views)
+
+-- | Label the contact at an address, for label --contact.
+--
+-- Without the flag, an address that a wallet holds is the one of the
+-- wallet, and its contact, if it has one, is out of reach
+-- ('namedAddress'). A program that lets its user edit the label of a
+-- contact cannot know whether a wallet came to hold the address since, and
+-- would then change the label of the wallet. So the flag says what is
+-- meant, and the wallets are not looked in: the command labels the contact
+-- or refuses. The contact is found as deletecontact finds it
+-- ('contactNamed'), and needs no portfolio.
+labelContact :: Config -> Label -> ExceptT Failure (DB IO) Response
+labelContact cfg opts = do
+  unless (readsAsAddress typed) $
+    failWith "label --contact takes the address of a contact: hw label --contact ADDRESS LABEL"
+  label <- maybe (failWith (labelLeftOut "hw label --contact" "an address" opts.labelled)) return opts.label
+  orFail $ checkTypedText "label" label
+  refuseType opts "an address"
+  (contact, net) <- contactNamed (notInBook typed) cfg opts.target.network typed
+  relabelContact net contact label
   where
-    refuseType :: String -> ExceptT Failure (DB IO) ()
-    refuseType what =
-      when (isJust opts.target.kind) $
-        failWith ("label takes no --type with " <> what)
+    typed = cs opts.labelled
+
+-- | Set the label of a contact, which says whose address it is, and
+-- answer with the contact
+relabelContact :: AnyNetwork -> Contact -> Text -> ExceptT Failure (DB IO) Response
+relabelContact net contact label = do
+  lift $ setContactLabel net (contactAddress contact) label
+  contactAnswer net (contactAddress contact)
+
+-- | Refuse --type with something that has no use for it, named as the
+-- sentence names it
+refuseType :: Label -> String -> ExceptT Failure (DB IO) ()
+refuseType opts what =
+  when (isJust opts.target.kind) $
+    failWith ("label takes no --type with " <> what)
 
 -- | The refusal of a first word of label, tag or untag that is neither a
 -- path nor a hash, and that reads as an address on no network
@@ -147,12 +179,19 @@ labelAlone word
   | Just described <- readDescribed word <|> indexedName word =
       "label needs the description after " <> word <> ": hw label " <> describedWord described <> " DESCRIPTION"
   | Just shape <- labelledShapeOf word =
-      word <> " reads as " <> shape <> ". To label it, give the label after it: hw label " <> word <> " LABEL"
+      labelLeftOut "hw label" shape word
   | otherwise =
       "label needs what to label, then the label: hw label ADDRESS|TXID|PATH LABEL. To describe the active portfolio, run: hw label portfolio "
         <> shellWord word
         <> ". To describe its wallet, run: hw label wallet "
         <> shellWord word
+
+-- | The refusal of a word whose label was left out, with the command to
+-- type. The arguments are that command up to the word, what the word
+-- reads as, and the word.
+labelLeftOut :: String -> String -> String -> String
+labelLeftOut command shape word =
+  word <> " reads as " <> shape <> ". To label it, give the label after it: " <> command <> " " <> word <> " LABEL"
 
 -- | The refusal of a portfolio or a wallet named with its index for
 -- label, as in hw label portfolio1 Savings. The views write these names,

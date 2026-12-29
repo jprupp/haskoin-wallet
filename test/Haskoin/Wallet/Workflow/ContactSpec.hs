@@ -2,9 +2,11 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE QuasiQuotes #-}
 
 -- | The address book, through the commands of hw: newcontact, contacts
--- and deletecontact, the label, the tags and the view of a contact, the
+-- and deletecontact, the label, the tags and the view of a contact,
+-- label --contact for one whose address a wallet holds, the
 -- contacts in the views of a transaction, the Tab key, and the address
 -- book in the file of a wallet and in a spreadsheet.
 --
@@ -30,6 +32,7 @@ import Haskoin.Wallet.Contacts (Contact (..), Holder (..))
 import Haskoin.Wallet.Database.Portfolio (Placed (..), PortfolioRef (..))
 import Haskoin.Wallet.Database.Tag (TagUse (..))
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Failure (FailureKind (..))
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..))
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
@@ -42,6 +45,7 @@ import System.Directory (listDirectory)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import Test.Hspec
+import Text.RawString.QQ (r)
 
 spec :: Spec
 spec = do
@@ -50,6 +54,7 @@ spec = do
   deleteSpec
   listingSpec
   heldSpec
+  labelContactSpec
   transactionSpec
   labelRecipientSpec
   completionSpec
@@ -218,7 +223,7 @@ newContactSpec =
       withHome $ \home -> do
         _ <- answer home ["newcontact", landlord, "Landlord"] []
         (errorOf <$> hwJson home ["newcontact", landlord, "Somebody else"] [])
-          `shouldReturn` Right "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU is in the address book already, as \"Landlord\". To change its label, run: hw label 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU LABEL"
+          `shouldReturn` Right "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU is in the address book already, as \"Landlord\". To change its label, run: hw label --contact 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU LABEL"
 
     -- receive gives out the first receiving address of the portfolio
     it "refuses an address of the wallet, with where it is" $
@@ -737,6 +742,155 @@ heldSpec =
         _ <- answer home ["newcontact", landlord, "Landlord"] []
         (syncHeldOf <$> hwJson home ["sync"] []) `shouldReturn` Right []
 
+{- The label of a contact, by --contact -}
+
+labelContactSpec :: Spec
+labelContactSpec =
+  describe "label --contact" $ do
+    it "changes the label of a contact, which the answer shows" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["newcontact", landlord, "Landlord", "--tag", "rent"] []
+        (contactOf <$> hwJson home ["label", "--contact", landlord, "Mr Smith"] [])
+          `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Mr Smith", ["rent"])
+
+    it "removes the label of a contact with an empty one" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["newcontact", landlord, "Landlord"] []
+        (contactOf <$> hwJson home ["label", "--contact", landlord, ""] [])
+          `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "", [])
+
+    -- The contact is Savings, tagged friends. The address of the wallet
+    -- is labelled Rent.
+    it "changes the contact alone when a wallet holds its address: the address of the wallet keeps its label" $
+      withHome $ \home -> do
+        holdingContact home
+        _ <- answer home ["label", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Rent"] []
+        (contactOf <$> hwJson home ["label", "--contact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Old savings"] [])
+          `shouldReturn` Right ("btc", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Old savings", ["friends"])
+        (listedOf <$> hwJson home ["contacts"] []) `shouldReturn` Right [("btc", ["Old savings"])]
+        (addressesOf <$> hwJson home ["addresses"] []) `shouldReturn` Right [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Rent")]
+
+    it "is the only way to it then: label without --contact changes the address of the wallet, and leaves the contact as it was" $
+      withHome $ \home -> do
+        holdingContact home
+        (addressesOf <$> hwJson home ["label", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Rent"] [])
+          `shouldReturn` Right [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Rent")]
+        (listedOf <$> hwJson home ["contacts"] []) `shouldReturn` Right [("btc", ["Savings"])]
+
+    it "refuses a contact that was deleted, although a wallet holds its address, and changes nothing" $
+      withHome $ \home -> do
+        holdingContact home
+        _ <- answer home ["label", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Rent"] []
+        _ <- answer home ["deletecontact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "--yes"] []
+        (failureOf <$> hwJson home ["label", "--contact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Savings"] [])
+          `shouldReturn` Right (NoReason, "The address book has no contact 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj. hw contacts lists them.")
+        (listedOf <$> hwJson home ["contacts"] []) `shouldReturn` Right []
+        (addressesOf <$> hwJson home ["addresses"] []) `shouldReturn` Right [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Rent")]
+
+    it "refuses an address of the wallet that never was a contact, and makes no contact of it" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        (failureOf <$> hwJson home ["label", "--contact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Savings"] [])
+          `shouldReturn` Right (NoReason, "The address book has no contact 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj. hw contacts lists them.")
+        (listedOf <$> hwJson home ["contacts"] []) `shouldReturn` Right []
+        (addressesOf <$> hwJson home ["addresses"] []) `shouldReturn` Right [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "")]
+
+    it "changes the contact on the network of --network alone, for an address that is a contact on two" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Tester", "--network", "btctest"] []
+        _ <- answer home ["newcontact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Tester", "--network", "btctest4"] []
+        (contactOf <$> hwJson home ["label", "--contact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Faucet", "--network", "btctest4"] [])
+          `shouldReturn` Right ("btctest4", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Faucet", [])
+        (listedOf <$> hwJson home ["contacts"] []) `shouldReturn` Right [("btctest", ["Tester"]), ("btctest4", ["Faucet"])]
+
+    -- The default network is btc
+    it "asks for --network when the address is a contact on two networks, neither of them the default one" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Tester", "--network", "btctest"] []
+        _ <- answer home ["newcontact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Tester", "--network", "btctest4"] []
+        (errorOf <$> hwJson home ["label", "--contact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Faucet"] [])
+          `shouldReturn` Right "The contact mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn is on btctest and btctest4: give the --network"
+        (listedOf <$> hwJson home ["contacts"] []) `shouldReturn` Right [("btctest", ["Tester"]), ("btctest4", ["Tester"])]
+
+    it "works in a home without a portfolio" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", landlord, "Landlord"] []
+        (contactOf <$> hwJson home ["label", "--contact", landlord, "Mr Smith"] [])
+          `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Mr Smith", [])
+
+    it "takes either form of a Bitcoin Cash address" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", cashAddr, "Bob"] []
+        (contactOf <$> hwJson home ["label", "--contact", cashLegacy, "Robert"] [])
+          `shouldReturn` Right ("bch", "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a", "Robert", [])
+
+    -- What label labels without --contact: a path, the short id of a
+    -- transaction, and the active portfolio and its wallet
+    it "refuses what is not an address, and says what it takes" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        let refusalOf word = errorOf <$> hwJson home ["label", "--contact", word, "Savings"] []
+        refusalOf "bip44/0/0" `shouldReturn` Right "label --contact takes the address of a contact: hw label --contact ADDRESS LABEL"
+        refusalOf "61ecd188" `shouldReturn` Right "label --contact takes the address of a contact: hw label --contact ADDRESS LABEL"
+        refusalOf "portfolio" `shouldReturn` Right "label --contact takes the address of a contact: hw label --contact ADDRESS LABEL"
+        refusalOf "wallet" `shouldReturn` Right "label --contact takes the address of a contact: hw label --contact ADDRESS LABEL"
+        (addressesOf <$> hwJson home ["addresses"] []) `shouldReturn` Right [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "")]
+
+    it "refuses --type, and the contact keeps its label" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", landlord, "Landlord"] []
+        (errorOf <$> hwJson home ["label", "--contact", landlord, "Mr Smith", "--type", "bip44"] [])
+          `shouldReturn` Right "label takes no --type with an address"
+        (listedOf <$> hwJson home ["contacts"] []) `shouldReturn` Right [("btc", ["Landlord"])]
+
+    it "refuses an address whose label was left out, with the command to type, and the contact keeps its label" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", landlord, "Landlord"] []
+        (errorOf <$> hwJson home ["label", "--contact", landlord] [])
+          `shouldReturn` Right "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU reads as an address. To label it, give the label after it: hw label --contact 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU LABEL"
+        (listedOf <$> hwJson home ["contacts"] []) `shouldReturn` Right [("btc", ["Landlord"])]
+
+    it "refuses a label with a space at its end, and the contact keeps its label" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", landlord, "Landlord"] []
+        (errorOf <$> hwJson home ["label", "--contact", landlord, "Mr Smith "] [])
+          `shouldReturn` Right "The label must not start or end with a space"
+        (listedOf <$> hwJson home ["contacts"] []) `shouldReturn` Right [("btc", ["Landlord"])]
+
+    -- A program reads this text. It does not tell that a wallet holds the
+    -- address: contacts does, under ownaddress.
+    it "answers with this text for a contact whose address a wallet holds, with --json" $
+      withHome $ \home -> do
+        holdingContact home
+        datedAsFixtures home
+        jsonText home ["label", "--contact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Old savings"]
+          `shouldReturn` (ExitSuccess, labelledContactText)
+
+-- | The contact at 1KEn7jEX…, tagged friends, once label --contact gave it
+-- the label Old savings
+labelledContactText :: Text
+labelledContactText =
+  [r|{
+  "contact": {
+    "address": "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj",
+    "created": "2023-11-14T22:13:20Z",
+    "label": "Old savings",
+    "tags": [
+      {
+        "color": null,
+        "name": "friends"
+      }
+    ]
+  },
+  "network": "btc",
+  "type": "contact"
+}
+|]
+
 transactionSpec :: Spec
 transactionSpec =
   describe "A transaction at an address of the address book" $ do
@@ -1078,6 +1232,21 @@ completionSpec =
         bashCompletion home ["tag", "bc1"] `shouldReturn` ["bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"]
         bashCompletion home ["untag", "bc1"] `shouldReturn` ["bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"]
         bashCompletion home ["show", "bc1"] `shouldReturn` ["bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"]
+
+    -- The wallet gave out 1KEn7jEX…, and two contacts start with 1. The
+    -- words portfolio and wallet name no contact.
+    it "completes the contacts alone for label after --contact" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        threeContacts home
+        (sort <$> bashCompletion home ["label", "--contact", "1"])
+          `shouldReturn` ["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ"]
+        bashCompletion home ["label", "--contact", "por"] `shouldReturn` []
+
+    it "completes the option --contact of label" $
+      withHome $ \home ->
+        bashCompletion home ["label", "--con"] `shouldReturn` ["--contact"]
 
 walletFileSpec :: Spec
 walletFileSpec =

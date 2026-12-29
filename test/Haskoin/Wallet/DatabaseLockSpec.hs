@@ -74,7 +74,7 @@ spec = do
     it "is the failure of the command, with no reason, when a program that is not hw holds the database" $
       inScratchDirectory $ \dir -> do
         let database = dir </> "portfolios.sqlite"
-        whileHeldInItsJournalMode database (cmdLabel (configIn dir) (Label "portfolio" (Just "savings") (Target Nothing Nothing)))
+        whileHeldInItsJournalMode database (cmdLabel (configIn dir) (Label "portfolio" (Just "savings") False (Target Nothing Nothing)))
           `shouldReturn` ResponseError (failureSaying ("A program that is not an hw command holds the database " <> database <> ", so this command stopped: what it saved before that, if anything, stays saved"))
 
     it "has no reason, and says that a program that is not hw holds the database" $

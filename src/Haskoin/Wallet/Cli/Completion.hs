@@ -20,11 +20,11 @@
 -- and addresses from the active portfolio alone, and refuses the others,
 -- so --coin, --spend-from and --change-back are offered those of the
 -- active portfolio ('Looked'). The options typed before the word narrow
--- what is offered (the type t'Typed'): --wallet the portfolios of switch, and
--- --network and --type the accounts. The defaults of the configuration
--- are not applied. Without an option, every network hw shows counts, so
--- that the shell offers a value the user may still narrow down with an
--- option typed after it.
+-- what is offered (the type t'Typed'): --wallet the portfolios of switch,
+-- --network and --type the accounts, and --contact what label labels. The
+-- defaults of the configuration are not applied. Without an option, every
+-- network hw shows counts, so that the shell offers a value the user may
+-- still narrow down with an option typed after it.
 --
 -- Nothing is offered from a hidden network: neither its name for
 -- --network, nor an address, a coin or a transaction the wallet has on it
@@ -168,11 +168,13 @@ portfolioIndexes = do
 
 -- | What the options typed before the word to complete say: the wallet of
 -- switch or of exportwallet, and the network and the type of the accounts
--- a value is offered from, each when its option was typed
+-- a value is offered from, each when its option was typed, and whether
+-- label was told to label a contact
 data Typed = Typed
   { typedWallet :: !(Maybe Natural),
     typedNetwork :: !(Maybe AnyNetwork),
-    typedKind :: !(Maybe AccountKind)
+    typedKind :: !(Maybe AccountKind),
+    typedContact :: !Bool
   }
   deriving (Eq, Show)
 
@@ -186,11 +188,11 @@ typedOptions = do
     Just index -> optionsTyped (drop 1 (take index typed))
     Nothing -> optionsTyped []
 
--- | What the words say with --wallet, --network and --type, as optparse
--- reads them: --wallet N or --wallet=N, and the short forms -n NET and
--- -t TYPE, with or without a space. --wallet has no short form. A wallet
--- is typed by its index or by its name, 2 or wallet2 (@typedIndex@).
--- Words after -- are arguments.
+-- | What the words say with --wallet, --network, --type and --contact, as
+-- optparse reads them: --wallet N or --wallet=N, and the short forms -n NET
+-- and -t TYPE, with or without a space. --wallet and --contact have no
+-- short form. A wallet is typed by its index or by its name, 2 or wallet2
+-- (@typedIndex@). Words after -- are arguments.
 -- bash breaks --wallet=N into words, which 'completionParts' joins again;
 -- zsh and fish pass it whole. A value that does not read is as no option.
 -- A network reads in capitals too, as the command reads it.
@@ -199,7 +201,8 @@ optionsTyped typed =
   Typed
     { typedWallet = typedIndex "wallet" =<< valueOf "--wallet" Nothing,
       typedNetwork = networkNamed . map toLower =<< valueOf "--network" (Just "-n"),
-      typedKind = kindNamed . cs =<< valueOf "--type" (Just "-t")
+      typedKind = kindNamed . cs =<< valueOf "--type" (Just "-t"),
+      typedContact = "--contact" `elem` options
     }
   where
     options = takeWhile (/= "--") typed
@@ -474,8 +477,15 @@ startsLikeCoin typed = case break (== ':') typed of
 -- The words portfolio and wallet, which a description comes after, are
 -- offered before these, however many the others are: they are two, and a
 -- Tab on an empty word then shows them even in a large wallet.
+--
+-- After --contact, label labels a contact and nothing else, so only the
+-- contacts are offered.
 labelTargets :: String -> IO [String]
-labelTargets typed = (describedWords <>) <$> addressesAndTxs [AddrExternal] typed
+labelTargets typed = do
+  options <- typedOptions
+  if options.typedContact
+    then contactAddresses typed
+    else (describedWords <>) <$> addressesAndTxs [AddrExternal] typed
   where
     describedWords = filter (typed `isPrefixOf`) ["portfolio", "wallet"]
 
@@ -736,8 +746,9 @@ bookAddressesStarting cfg options typed =
 bookNetworks :: Config -> Typed -> [AnyNetwork]
 bookNetworks cfg options = [net | net <- portfolioNetworks, isShown cfg net, maybe True (== net) options.typedNetwork]
 
--- | The contacts of the address book, for deletecontact and the --after
--- of contacts, among those whose address starts with the word typed
+-- | The contacts of the address book, for deletecontact, label --contact
+-- and the --after of contacts, among those whose address starts with
+-- the word typed
 contactAddresses :: String -> IO [String]
 contactAddresses typed = do
   options <- typedOptions

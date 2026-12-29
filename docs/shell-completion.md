@@ -86,7 +86,8 @@ Tab offers each command the values that it takes from your wallet:
 - The contacts of your [address book](address-book.md). `send`, `sendall`,
   `preparetx` and `preparesendall` offer them for a recipient, and
   `deletecontact`, `label`, `tag`, `untag`, `show` and `contacts --after` for
-  the contact they work on. For `send` and `preparetx`, Tab writes the
+  the contact they work on. After `--contact`, `label` offers the contacts
+  alone. For `send` and `preparetx`, Tab writes the
   recipient with the colon that comes before its amount, and no space after
   it. In bash, you can also type the start of a label. When your word starts
   no address of the address book and starts the label of one contact only,

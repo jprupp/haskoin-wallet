@@ -708,6 +708,11 @@ spec = do
       namedOnLine ["tag", "rent", "--color", "red", "--json", "--in-wallet", "bc560f95", "--in-portfolio", "1"]
         `shouldBe` Left "hw tag does not take --in-wallet and --in-portfolio: this command line does not work in one portfolio"
 
+    -- The address book is of the whole database
+    it "are refused by label with --contact" $
+      namedOnLine ["label", "--contact", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Mr Smith", "--json", "--in-wallet", "bc560f95", "--in-portfolio", "1"]
+        `shouldBe` Left "hw label does not take --in-wallet and --in-portfolio: this command line does not work in one portfolio"
+
     -- Each of the two ways names what the report covers
     it "are refused with --wallet of report" $
       namedOnLine ["report", "statement.pdf", "--balances", "--wallet", "0", "--json", "--in-wallet", "bc560f95", "--in-portfolio", "1"]
@@ -1312,17 +1317,23 @@ spec = do
   describe "The words of label" $ do
     it "are what to label, then its label" $
       parsedLine ["label", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Rent"]
-        `shouldBe` Right (CommandLabel (Label "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj" (Just "Rent") (Target Nothing Nothing)))
+        `shouldBe` Right (CommandLabel (Label "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj" (Just "Rent") False (Target Nothing Nothing)))
 
     -- label refuses it with what to type, which the parser cannot say
     it "are what to label and no label, for a word alone" $
-      parsedLine ["label", "Savings"] `shouldBe` Right (CommandLabel (Label "Savings" Nothing (Target Nothing Nothing)))
+      parsedLine ["label", "Savings"] `shouldBe` Right (CommandLabel (Label "Savings" Nothing False (Target Nothing Nothing)))
+
+    it "are the address of a contact and its label with --contact, before or after them" $ do
+      parsedLine ["label", "--contact", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord"]
+        `shouldBe` Right (CommandLabel (Label "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" (Just "Landlord") True (Target Nothing Nothing)))
+      parsedLine ["label", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord", "--contact"]
+        `shouldBe` Right (CommandLabel (Label "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" (Just "Landlord") True (Target Nothing Nothing)))
 
     it "are two at most" $
       parsedLine ["label", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Rent", "October"] `shouldBe` Left "\"October\" is one argument too many. A value of several words goes between quotes"
 
     it "are shown in the usage line as two words to give, the first of them what to label" $
-      usageOf "label" `shouldBe` "ADDRESS|TXID|PATH|portfolio|wallet LABEL [-n|--network NETWORK] [-t|--type TYPE]"
+      usageOf "label" `shouldBe` "ADDRESS|TXID|PATH|portfolio|wallet LABEL [--contact] [-n|--network NETWORK] [-t|--type TYPE]"
 
   describe "The word of label that a description comes after" $ do
     it "is portfolio for the active portfolio, and wallet for its wallet" $ do

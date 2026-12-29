@@ -12,6 +12,7 @@ hw newcontact ADDRESS Landlord              # keep an address, with its label
 hw newcontact ADDRESS Alice --tag friends   # keep it with a tag
 hw contacts                                 # list the address book
 hw label ADDRESS "Mr Smith"                 # change the label of a contact
+hw label --contact ADDRESS "Mr Smith"       # the same, also when a wallet holds the address
 hw tag ADDRESS rent                         # tag a contact
 hw show ADDRESS                             # show one contact
 hw deletecontact ADDRESS                    # delete it
@@ -164,7 +165,7 @@ completes nothing: type more of the word.
 |---|---|
 | [`newcontact`](#hw-newcontact), [`deletecontact`](#hw-deletecontact) | Add an address to the address book, and delete one |
 | [`contacts`](#hw-contacts) | Lists the address book. `--tag` lists only the contacts that have a tag, and `--untagged` only those that have none |
-| [`label ADDRESS LABEL`](addresses.md#hw-label) | Changes the label of a contact |
+| [`label ADDRESS LABEL`](addresses.md#hw-label) | Changes the label of a contact. With `--contact`, it does so also when a wallet of the database holds the address |
 | [`tag`](tags.md#hw-tag), [`untag`](tags.md#hw-untag) | Put tags on a contact, and take them off |
 | [`show ADDRESS`](addresses.md#hw-show) | Shows one contact |
 | [`txs`](transactions.md#hw-txs), [`pendingtxs`](transactions.md#hw-pendingtxs), `show`, and the answers of the payment commands | Underline the address of a contact, and give its label |
@@ -218,8 +219,10 @@ bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj
   Address book: also a contact, "Savings" [friends]: delete the contact
 ```
 
-Delete the contact with [`deletecontact`](#hw-deletecontact), the one command
-that still takes its address for the contact. Until then its tags still
+Two commands still take the address for the contact.
+[`deletecontact`](#hw-deletecontact) deletes the contact, and
+[`label --contact`](addresses.md#hw-label) changes its label. Delete the
+contact when you do not need it any more. Until then its tags still
 count: [`tags`](tags.md#hw-tags) counts the contact, and `txs --address-tag` and
 `txs --untagged` look at its tags, although no view of a transaction names it.
 To keep its label or its tags, put them on the address of the wallet first,
@@ -311,7 +314,7 @@ for the addresses of others.
 ```console
 $ hw newcontact 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU Somebody
 Error: 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU is in the address book already, as
-"Landlord". To change its label, run: hw label
+"Landlord". To change its label, run: hw label --contact
 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU LABEL
 $ hw newcontact 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj Me
 Error: 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj is an address of the wallet: bip44/0/0
@@ -327,6 +330,7 @@ contact. [`show`](addresses.md#hw-show) shows it, and
 ```console
 hw label ADDRESS "Mr Smith"
 hw label ADDRESS ""                         # removes the label
+hw label --contact ADDRESS "Mr Smith"       # when a wallet holds the address too
 hw tag ADDRESS rent kyc
 hw untag ADDRESS kyc
 hw show ADDRESS

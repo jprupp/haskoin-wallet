@@ -74,6 +74,11 @@ A contact of the address book is labelled the same way, with hw label
 ADDRESS LABEL. Its label says whose address it is. The address must be in
 the address book first: newcontact adds it.
 
+A wallet may come to hold the address of a contact. hw label ADDRESS LABEL
+then labels the address of the wallet. To label the contact, add --contact:
+hw label --contact ADDRESS LABEL. `label` then looks for the address in the
+address book only, and never labels an address of a wallet.
+
 `label` finds the portfolio of an address or of a transaction by itself,
 whichever portfolio is active. A path is always in the active portfolio.
 --network is needed only when the wallet has the same address on several
@@ -91,6 +96,10 @@ gave one out. --network then says which address to label. Without it,
                         <> help "What to label: a receiving address of the wallet, as `addresses` lists it, a contact of the address book by its address, a transaction by its txid or the hash pendingtxs shows, in full or by its short id, the first 8 digits, or a path of the active portfolio, such as bip84/0/3. The word portfolio is the active portfolio, and the word wallet is its wallet: the label is then its description."
                     )
                     (metavar "LABEL" <> help "The new label or description, or \"\" to remove it. Quote it if it has spaces.")
+                  <*> switch
+                    ( long "contact"
+                        <> help "Label the contact of the address book that has this ADDRESS, and never an address of a wallet. It is needed when a wallet holds the address of the contact too."
+                    )
                   <*> ( Target
                           <$> namedAddressNetworkOption
                           <*> typeOptionWith "With a path without its type, such as /0/3, the type of its account. Without it, the default-type of the configuration file, or bip44."

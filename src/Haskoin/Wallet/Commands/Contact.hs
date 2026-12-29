@@ -9,13 +9,17 @@
 --
 -- label, tag, untag and show take a contact by its address, where they
 -- take an address of the wallet ('namedAddress'): the user need not
--- remember which of the two an address is. A transaction shows its
--- addresses that are contacts as such, with their labels
--- ('Haskoin.Wallet.Database.TxInfo.fillContacts').
+-- remember which of the two an address is. An address that is both is
+-- taken for that of the wallet: only deletecontact and label --contact,
+-- which look in the address book alone ('contactNamed'), then reach the
+-- contact. A transaction shows its addresses that are contacts as such,
+-- with their labels ('Haskoin.Wallet.Database.TxInfo.fillContacts').
 module Haskoin.Wallet.Commands.Contact
   ( NamedAddress (..),
     namedAddress,
     ownAddressAt,
+    contactNamed,
+    notInBook,
     notHeldOrKept,
     notHeldToShow,
     contactAnswer,
@@ -110,7 +114,9 @@ ownAmong notHeld cfg work netM typed found = do
     what = "The address " <> cs typed
 
 -- | The one contact an address the user typed names, with its network,
--- or the refusal given when the address book has none with it
+-- or the refusal given when the address book has none with it. The wallets
+-- are not looked in: deletecontact and label --contact work on the
+-- contact, whether a wallet holds its address or not.
 contactNamed :: String -> Config -> Maybe AnyNetwork -> Text -> ExceptT Failure (DB IO) (Contact, AnyNetwork)
 contactNamed notFound cfg netM typed = do
   found <- lift $ contactsNamed typed
@@ -274,8 +280,9 @@ contactNetwork cfg netM typed =
         (listToMaybe [reading | reading <- readings, networkOfReading reading == configDefaultNetwork cfg])
 
 -- | Delete a contact from the address book, by its address, and answer
--- with the contact as it was. The contact is found as label finds it:
--- on --network, or the only one, or else on the default network.
+-- with the contact as it was. The contact is found as label --contact
+-- finds it: on --network, or the only one, or else on the default network
+-- ('contactNamed').
 --
 -- The user is asked first, unless --yes, and shown the contact with its
 -- label ('confirmDeletion', 'deleteContactNotice'). The command deletes
@@ -283,9 +290,10 @@ contactNetwork cfg netM typed =
 -- change holds the address book as it was before (@backUpLabels@).
 --
 -- A contact whose address a wallet of the database holds is found here
--- too, and nowhere else: label, tag, untag and show take its address for
--- that of the wallet ('namedAddress'). The question then says where the
--- wallet holds the address.
+-- too, and the question then says where the wallet holds the address.
+-- label --contact finds such a contact as well. label without that flag,
+-- tag, untag and show take its address for that of the wallet
+-- ('namedAddress').
 cmdDeleteContact :: Config -> Text -> Maybe AnyNetwork -> Bool -> IO Response
 cmdDeleteContact cfg typed netM yes =
   runDBResponse cfg $ do
@@ -295,7 +303,8 @@ cmdDeleteContact cfg typed netM yes =
     lift $ deleteContact net (contactAddress contact)
     return (ResponseContactDeleted net contact)
 
--- | The refusal of an address the address book does not have
+-- | The refusal of deletecontact and of label --contact for an address
+-- the address book does not have
 notInBook :: Text -> String
 notInBook typed = "The address book has no contact " <> cs typed <> ". hw contacts lists them."
 
