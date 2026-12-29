@@ -1,43 +1,38 @@
-# Rules for the notes
+# Notes on haskoin-wallet
 
-How Claude keeps the notes of this repository: the files of `claude-notes/`,
-their index under `## Feature notes` in `AGENTS.md`, and the working notes,
-the last section of `AGENTS.md`. Read this file at the end of a task, before
-you add, change or delete a note.
+Read a file before any work on what its line names. The `notes` skill of jprupp/haskoin says how
+the notes are kept.
 
-The notes save the next session the research this session paid for.
-`AGENTS.md` is loaded into every session, so each of its lines costs tokens
-every time; a file here costs tokens only in the sessions that work on its
-feature.
-
-- **When to add.** Something about this repository took real effort to find
-  out (several searches, a failed build or test run, a wrong first approach),
-  and it would take that effort again. At the end of a task, ask what would
-  have saved the most effort, and write that down, or nothing.
-- **Where it goes.** What helps on one kind of feature goes to the file of
-  that feature. What helps whatever the feature goes to the working notes:
-  the build, the layout of the code, a trap that any change can fall into.
-  Tests: `tests.md`. A fact has one home: another file points to it.
-- **A new file.** When no file fits, create one, named after the feature. Add
-  its line to the index in the same change: the file, then when to read it,
-  in one line of a few key words. A file starts with a title and what it
-  covers. Delete a file, and its line, when nothing is left in it.
-- **What to leave out.** What one `grep` or the module names show. The story
-  of a task. What matters to one task only. The maintainer's decisions and
-  preferences, which go to memory. What the rules, the README or a module
-  header already say: point to it instead. When a note covers what a memory
-  says about the repository, trim that memory to what is left.
-- **Only what was checked.** An entry states what this session saw in the
-  code or in a run. Never a guess.
-- **Form.** The task or the symptom first, then what to do. Name files and
-  functions, never line numbers. An entry of the working notes is one or two
-  lines. An entry of a file here is four lines at most. Put it under the
-  heading it fits, and add a heading only when none fits.
-- **Upkeep.** Update an entry instead of adding a second one. Fix or delete
-  an entry in the same change that makes it wrong, and at once when you find
-  one wrong.
-- **Size.** 80 lines at most for the working notes, and 120 lines at most for
-  a file here. When one is full, merge entries or drop the least useful one
-  before adding. A file that stays full is split in two, by the parts of its
-  feature.
-- **Report.** Name each change to the notes in one line of your report.
+- `working.md`: at the start of any task.
+- `tags.md`: tags, change tags, tag locks, `--tag` filters.
+- `address-book.md`: contacts and their commands.
+- `payments.md`: building a payment, pending transactions, change.
+- `sending.md`: handing a transaction to the store, a sending that fails.
+- `transaction-view.md`: how a transaction is shown, before signing too.
+- `transaction-files.md`: reading, signing, sending a transaction file.
+- `sweeps.md`: `sweep`, `preparesweep`, `signsweep`.
+- `wallet-files.md`: `importwallet`, `exportwallet`, BIP 329 records.
+- `networks.md`: code that holds a network, an address, a transaction; JSON.
+- `database.md`: schema changes, the bytes of a row, new queries, the lock, a read-only command.
+- `coins.md`: coins in `sync`, `lockcoin`, replaced payments.
+- `listings.md`: section titles, empty listings, pager, `--after`.
+- `address-gap.md`: the gap of `receive`, the address scan of `sync`/`recover`.
+- `sync-chain.md`: kept blocks, a server on another chain, `--new-chain`.
+- `balance-views.md`: `portfolios`, balances in `sync`, `balances`, `addresses`.
+- `hidden-networks.md`: shown and hidden networks, `host-NET` none or offline.
+- `mnemonic-sheets.md`: `mnemonicsheet`, PDF pages laid out by hand.
+- `pdf-reports.md`: the layout of `report`, page breaks, text widths, the sync a statement goes by.
+- `activity.md`: `activity`, the figures of a month, where they stop, the cut of a period by blocks, its cost.
+- `amounts.md`: units, `--unit`, btc and bch.
+- `settings-questions.md`: first-run setup, `setconfig` questions, new config keys.
+- `servers.md`: the server of a network, `--host`, the health check.
+- `indexer.md`: the indexer of hw, `local`, its six commands, the systemd unit.
+- `restructuring.md`: splitting or moving modules.
+- `command-line.md`: refusing a command line, mistyped commands.
+- `completion.md`: Tab completion, the bash, fish and zsh scripts.
+- `json-answers.md`: a key of `--json`, tests of whole answers, the examples for the app, the memory of a long answer, `sync --events`.
+- `screen-width.md`: narrow terminals, line breaks, layout tests.
+- `user-text.md`: what labels, descriptions, messages may hold; signed message files.
+- `terminal.md`: hidden input, pasted secrets, Ctrl-C, Ctrl-Z, kill, the pager's signals.
+- `tests.md`: writing or debugging a test, regtest pods, CI-only failures.
+- `in-portfolio.md`: `--in-wallet`, `--in-portfolio`, a command that reads the active portfolio.

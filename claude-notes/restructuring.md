@@ -75,4 +75,4 @@ were made.
   `Commands/` again: a move inside `Commands/` changes no test. The same holds
   for `Cli/Parser.hs`, which exports `Cli/Command.hs` again, and for
   `Cli/PrettyPrinter.hs`, which exports every module of `Cli/PrettyPrinter/`.
-- The notes that name a file: `grep -rn "Old.hs" AGENTS.md claude-notes`.
+- The notes that name a file: `grep -rn "Old.hs" claude-notes`.
