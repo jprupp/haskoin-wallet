@@ -3,7 +3,7 @@
 Writing, running and debugging a test: the output of `hw` in a test, a
 secret on a terminal, the regtest pods, a test that fails on CI alone, `hw`
 run by hand. The basics (spec helpers, `haskell-dev test WORD`, a whole run)
-are in the working notes of `CLAUDE.md`.
+are in the working notes of `AGENTS.md`.
 
 ## The output of hw
 
