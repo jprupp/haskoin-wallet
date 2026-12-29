@@ -32,7 +32,6 @@ import Haskoin.Wallet.TestUtils
 import Numeric.Natural (Natural)
 import System.Directory (createDirectory, listDirectory)
 import System.FilePath ((</>))
-import System.Timeout (timeout)
 import Test.Hspec
 
 spec :: Spec
@@ -205,9 +204,8 @@ spec = do
 
     -- Each view reads the one before twice, so v16 reads v0 65536 times.
     -- SQLite gives up as it expands v16, after a while, and would expand
-    -- it again for each other table and view as it lists the tables: more
-    -- than the 3 seconds the test waits, for these views and the tables of
-    -- hw.
+    -- it again for each other table and view as it lists the tables. With
+    -- two thousand of them, that would outlast the wait of the test.
     it "is one with a chain of views that is long to expand, refused at once" $
       inScratchDirectory $ \dir -> do
         let file = dir </> "deep.sqlite"
@@ -215,8 +213,8 @@ spec = do
           rawExecute "create view v0 as select 1 as x" []
           forM_ [1 .. 16 :: Int] $ \i ->
             rawExecute ("create view v" <> cs (show i) <> " as select count(*) as x from v" <> cs (show (i - 1)) <> " a, v" <> cs (show (i - 1)) <> " b") []
-          forM_ [1 .. 100 :: Int] $ \i -> rawExecute ("create view t" <> cs (show i) <> " as select 1") []
-        timeout 3000000 (databaseShown file)
+          forM_ [1 .. 2000 :: Int] $ \i -> rawExecute ("create view t" <> cs (show i) <> " as select 1") []
+        unlessHung (databaseShown file)
           `shouldReturn` Just (Left (failureSaying ("The SQLite database " <> file <> " cannot be shown: its \"t1\" is a view, which no database of hw holds, so it is not a database of hw")))
 
     -- The view is named by its author: a line break there must not start

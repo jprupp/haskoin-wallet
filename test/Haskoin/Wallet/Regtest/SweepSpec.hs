@@ -24,7 +24,7 @@ import System.FilePath ((</>))
 import Test.Hspec
 
 spec :: Spec
-spec = aroundAll withRegtest $ do
+spec = do
   forM_ [Btc, Bch] $ \chain -> do
     let net = networkOf chain
         -- The key file names the key. hw sweeps the coins at the legacy

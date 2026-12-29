@@ -11,7 +11,6 @@
 -- regtest runs the indexer of btcreg, at port 3104, at the same time.
 module Haskoin.Wallet.Workflow.IndexerSpec (spec) where
 
-import Control.Concurrent (threadDelay)
 import Control.Monad (forM_)
 import qualified Data.Text as Text
 import qualified Data.Text.IO as Text.IO
@@ -19,7 +18,7 @@ import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.IndexerUtils (holdingLock, hwWithNode, hwWithNodePiped, placeUnit)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Workflow.TestUtils
-import System.Directory (canonicalizePath, createDirectory, doesDirectoryExist, doesFileExist, getPermissions, listDirectory, removeDirectory, removeFile, setOwnerExecutable, setPermissions)
+import System.Directory (canonicalizePath, createDirectory, doesDirectoryExist, doesFileExist, listDirectory, removeDirectory, removeFile)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import Test.Hspec
@@ -42,10 +41,8 @@ withNodeHome test =
   withHome $ \home -> do
     newTestPortfolio home
     let bin = home </> "bin"
-        node = bin </> "bitcoind"
     createDirectory bin
-    writeFile node "#!/bin/sh\necho 'Bitcoin Cash Node Daemon version v29.2.0'\n"
-    setPermissions node . setOwnerExecutable True =<< getPermissions node
+    _ <- linkProgram "bitcoind" bin
     test home
 
 -- | The folder of the indexer of bchreg in a home
@@ -217,13 +214,13 @@ startSpec =
         writeLine run "y"
         pipedEnd run
     -- startindexer --yes --json, started while another command holds
-    -- the lock of the commands. That command hides bchreg 0.3 seconds
-    -- later, and lets go of the lock.
+    -- the lock of the commands. That command hides bchreg once this one
+    -- waits, and lets go of the lock.
     startedThenHidden home = do
       setShownNetworks home ["btc", "bch", "bchreg"]
-      waiting <- whileLockHeld (databaseOf home) $ do
+      waiting <- whileLockHeldFrom (databaseOf home) $ \asked -> do
         started <- async (hwWithNode home ["startindexer", "--network", "bchreg", "--yes", "--json"])
-        threadDelay 300000
+        asked
         setConfigKey home "host-bchreg" (Toml.Text "none")
         return started
       wait waiting

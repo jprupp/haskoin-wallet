@@ -59,7 +59,6 @@ import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Util (liftMaybe)
 import Numeric.Natural (Natural)
-import System.Timeout (timeout)
 import Test.Hspec
 import Text.RawString.QQ (r)
 
@@ -997,10 +996,10 @@ spendableSpec =
 
     -- Transactions 31 and 32, in the mempool, each spend the output 0 of the
     -- other from the first receiving address: no chain can hold them, and
-    -- a store that reports them lies. The check gives up after 5 seconds,
-    -- where it would otherwise follow them for ever.
+    -- a store that reports them lies. The check must give up,
+    -- and not follow them for ever.
     it "holds back a coin of two unconfirmed transactions that spend each other, and gives an answer" $ do
-      answered <- timeout 5000000 $ inDatabaseE $ do
+      answered <- unlessHung $ inDatabaseE $ do
         accId <- account
         summarise accId (spendingStoreTx (fakeTxHash 31) (Store.MemRef 0) (fakeTxHash 32, 0) (externalAddr 0) [(externalAddr 0, 40000)])
         summarise accId (spendingStoreTx (fakeTxHash 32) (Store.MemRef 0) (fakeTxHash 31, 0) (externalAddr 0) [(externalAddr 0, 40000)])
@@ -1010,7 +1009,7 @@ spendableSpec =
 
     -- Transaction 33 spends its own output 0
     it "holds back a coin of an unconfirmed transaction that spends itself" $ do
-      answered <- timeout 5000000 $ inDatabaseE $ do
+      answered <- unlessHung $ inDatabaseE $ do
         accId <- account
         summarise accId (spendingStoreTx (fakeTxHash 33) (Store.MemRef 0) (fakeTxHash 33, 0) (externalAddr 0) [(externalAddr 0, 40000)])
         _ <- refresh accId [storeCoin (fakeTxHash 33, 0) Nothing (externalAddr 0) 40000]

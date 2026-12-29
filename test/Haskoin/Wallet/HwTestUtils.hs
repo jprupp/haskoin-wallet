@@ -21,7 +21,6 @@ module Haskoin.Wallet.HwTestUtils
     withHome,
     withHomeOnStoreOf,
     onStoreOf,
-    hwRunsFile,
     withNewHome,
     configOf,
     databaseOf,
@@ -38,8 +37,10 @@ module Haskoin.Wallet.HwTestUtils
     hw,
     hwBinary,
     hwWithEnv,
+    linkProgram,
     ClosedStream (..),
     hwWithClosed,
+    hwWithBytes,
     hwReadingFrom,
     hwOnTerminal,
     hwOnTerminalOfRows,
@@ -159,11 +160,11 @@ import Haskoin.Wallet.Cli.Response (Response)
 import Haskoin.Wallet.Failure (Failure, failWith, failureText)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, networkNamed, portfolioNetworks, withAnyNetwork)
 import Haskoin.Wallet.Store (MempoolGeneration (..), PublishFailure (..), Store (..), checkHealth, transactionsOf)
-import Haskoin.Wallet.TestUtils (addressScript, blockMinedAt, keyHashOn, otherAddr, retypedTx, wellReport, whenAskedForTransactions)
+import Haskoin.Wallet.TestUtils (addressScript, blockMinedAt, keyHashOn, otherAddr, retypedTx, unlessHung, wellReport, whenAskedForTransactions)
 import Network.HTTP.Types (Status, hContentType, hLocation, status200, status202, status400, status404, status429, status500, status502)
 import Network.Wai (Application, pathInfo, queryString, rawPathInfo, rawQueryString, requestMethod, responseLBS, strictRequestBody)
 import Network.Wai.Handler.Warp (defaultSettings, setOnOpen, setTimeout, testWithApplication, testWithApplicationSettings)
-import System.Directory (createDirectoryIfMissing, doesFileExist)
+import System.Directory (createDirectoryIfMissing, createFileLink, doesFileExist, findExecutable, makeAbsolute)
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (..))
 import System.FilePath (takeDirectory, takeFileName, (</>))
@@ -175,8 +176,8 @@ import System.Posix.Signals (Signal, sigCONT, sigINT, sigKILL, sigTSTP, signalPr
 import System.Posix.Terminal (TerminalMode (EnableEcho, ProcessInput), getTerminalAttributes, openPseudoTerminal, terminalMode)
 import System.Posix.Types (Fd, ProcessID)
 import qualified System.Process as Process
-import System.Process.Typed (Process, ProcessConfig, byteStringInput, byteStringOutput, closed, createPipe, getExitCode, getStderr, getStdin, getStdout, nullStream, proc, readProcess, readProcessStderr, readProcessStdout, runProcess_, setCreateGroup, setEnv, setNewSession, setStderr, setStdin, setStdout, setWorkingDir, unsafeProcessHandle, useHandleClose, useHandleOpen, waitExitCode, waitExitCodeSTM, withProcessTerm, withProcessWait)
-import System.Timeout (timeout)
+import System.Process.Typed (Process, ProcessConfig, byteStringInput, byteStringOutput, createPipe, getExitCode, getStderr, getStdin, getStdout, nullStream, proc, readProcessStderr, readProcessStdout, runProcess_, setCreateGroup, setEnv, setNewSession, setStderr, setStdin, setStdout, setWorkingDir, unsafeProcessHandle, useHandleClose, useHandleOpen, waitExitCode, waitExitCodeSTM, withProcessTerm, withProcessWait)
+import qualified Testbed
 import qualified Toml
 import UnliftIO.Async (race, wait, withAsync)
 import UnliftIO.Temporary (withSystemTempDirectory)
@@ -283,6 +284,16 @@ useStoreOf served home url = do
     Map.fromList $
       ("default-network", "btc")
         : [("host-" <> name, Toml.Text (if name `elem` served then storeAddress url name else "offline")) | name <- everyNetworkName]
+
+-- | Link a program of test/data/programs into a folder, and give the path
+-- of the link. No test writes a program that it then runs: see the README
+-- there.
+linkProgram :: String -> FilePath -> IO FilePath
+linkProgram name folder = do
+  program <- makeAbsolute ("test/data/programs" </> name)
+  let link = folder </> name
+  createFileLink program link
+  return link
 
 -- | Name the store of another network as the server of a network of a
 -- home, as a mistake in the configuration file does: the address of the
@@ -419,27 +430,10 @@ hwBinary = do
     binary : _ -> return binary
     [] -> fail $ "The hw binary of this build is not next to the tests: " <> show candidates
 
--- | The hw binary of this build ('hwBinary'), for a run in a home with
--- these arguments. A home with a file 'hwRunsFile' gets the arguments as
--- one line of it, which 'read' takes back: the regtests read it to start
--- again a chain that a run of hw may have changed
--- ('Haskoin.Wallet.RegtestUtils.startAgain').
-hwRunIn :: FilePath -> [String] -> IO FilePath
-hwRunIn home args = do
-  let runs = home </> hwRunsFile
-  noted <- doesFileExist runs
-  when noted $ appendFile runs (show args <> "\n")
-  hwBinary
-
--- | The file of a home that 'hwRunIn' writes the arguments of each run of
--- hw to, when the home has it
-hwRunsFile :: FilePath
-hwRunsFile = "hw-runs"
-
 -- | Run hw in a home, with the given arguments and the given lines typed
 -- on its input, which then ends. Nothing but HOME is in its environment:
--- no locale, as cron jobs and containers run it. A run longer than a
--- minute fails the test.
+-- no locale, as cron jobs and containers run it. A run longer than five
+-- minutes fails the test.
 hw :: FilePath -> [String] -> [Text] -> IO Run
 hw = hwWithEnv []
 
@@ -447,10 +441,9 @@ hw = hwWithEnv []
 -- TZ, for instance, to show the times on a clock the test knows
 hwWithEnv :: [(String, String)] -> FilePath -> [String] -> [Text] -> IO Run
 hwWithEnv extra home args typed = do
-  process <- hwProcess extra home args typed
-  withinAMinute args $ do
-    (code, out, err) <- readProcess process
-    return $ Run code (textOf out) (textOf err)
+  binary <- hwBinary
+  withinFiveMinutes args $
+    runAlone "" (("HOME", home) : extra) home (binary : args) (encodeUtf8 (Text.unlines typed))
 
 -- | A standard stream of hw that the program that starts it closed, as a
 -- shell does with @\<&-@, @>&-@ or @2>&-@
@@ -459,48 +452,62 @@ data ClosedStream = ClosedInput | ClosedOutput | ClosedErrorOutput
 -- | Run hw as 'hw' does, with nothing typed, but with one of its three
 -- standard streams closed. The 'Run' holds what hw wrote to the open
 -- outputs, and an empty text for a closed one. An hw that never ends is
--- killed after a minute: with its output closed, a kill (SIGTERM) did
+-- killed after five minutes: with its output closed, a kill (SIGTERM) did
 -- not end it.
 hwWithClosed :: ClosedStream -> FilePath -> [String] -> IO Run
 hwWithClosed stream home args = do
-  process <- setStdout byteStringOutput . setStderr byteStringOutput <$> hwProcess [] home args []
-  withinAMinute args $ case stream of
-    ClosedInput -> runOrKill (setStdin closed process) $ \running ->
-      Run <$> waitExitCodeSTM running <*> (textOf <$> getStdout running) <*> (textOf <$> getStderr running)
-    ClosedOutput -> runOrKill (setStdout closed process) $ \running ->
-      Run <$> waitExitCodeSTM running <*> pure "" <*> (textOf <$> getStderr running)
-    ClosedErrorOutput -> runOrKill (setStderr closed process) $ \running ->
-      Run <$> waitExitCodeSTM running <*> (textOf <$> getStdout running) <*> pure ""
+  binary <- hwBinary
+  withinFiveMinutes args $ runAlone closing [("HOME", home)] home (binary : args) ""
+  where
+    closing = case stream of
+      ClosedInput -> "<&-"
+      ClosedOutput -> ">&-"
+      ClosedErrorOutput -> "2>&-"
+
+-- | Run hw as 'hw' does, with nothing typed and one argument, given as bash
+-- writes it between @$'@ and @'@: @caf\\xe9@ ends with the byte 0xE9. An
+-- argument of 'hw' is text, and can hold no byte that is not UTF-8.
+hwWithBytes :: FilePath -> String -> IO Run
+hwWithBytes home argument = do
+  binary <- hwBinary
+  withinFiveMinutes [argument] $ runAlone ("$'" <> argument <> "'") [("HOME", home)] home [binary] ""
 
 -- | Run hw as 'hw' does, with its input read from the path given, as a
 -- shell does with @hw \< path@: a file, whose text hw gets as it is, with
 -- no new line added, or a directory, which cannot be read
 hwReadingFrom :: FilePath -> FilePath -> [String] -> IO Run
 hwReadingFrom input home args = do
-  binary <- hwRunIn home args
-  let process =
-        setEnv [("HOME", home), ("HW_INPUT", input)]
-          . setWorkingDir home
-          $ proc "bash" (["-c", "exec \"$0\" \"$@\" < \"$HW_INPUT\"", binary] <> args)
-  withinAMinute args $ do
-    (code, out, err) <- readProcess process
-    return $ Run code (textOf out) (textOf err)
+  binary <- hwBinary
+  withinFiveMinutes args $ runAlone ("< '" <> input <> "'") [("HOME", home)] home (binary : args) ""
+
+-- | Run a program by its path until it ends, with nothing in its
+-- environment but the variables given, in the working directory given, and
+-- with an input. The first text is what a shell writes after a command, to
+-- redirect or close its streams or to add an argument, or nothing.
+runAlone :: String -> [(String, String)] -> FilePath -> [String] -> BS.ByteString -> IO Run
+runAlone after vars workingDir line input =
+  Testbed.withWorkspace $ \w -> do
+    (code, out, err) <- Testbed.run w (Testbed.command "bash") (["-c", script, "bash", "-C", workingDir] <> assigned <> line) input
+    return $ Run code (decodeUtf8 out) (decodeUtf8 err)
+  where
+    script = "exec env -i \"$@\" " <> after
+    assigned = [name <> "=" <> value | (name, value) <- vars]
 
 -- | The process of a run of 'hwWithEnv', with the lines typed on its input
 hwProcess :: [(String, String)] -> FilePath -> [String] -> [Text] -> IO (ProcessConfig () () ())
 hwProcess extra home args typed = do
-  binary <- hwRunIn home args
+  binary <- hwBinary
   return
     . setStdin (byteStringInput (BL.fromStrict (encodeUtf8 (Text.unlines typed))))
     . setEnv (("HOME", home) : extra)
     . setWorkingDir home
     $ proc binary args
 
--- | Fail the test when a run of hw with these arguments takes more than a
--- minute
-withinAMinute :: [String] -> IO a -> IO a
-withinAMinute args run =
-  timeout 60000000 run >>= maybe (fail $ "hw " <> unwords args <> " did not finish within a minute") return
+-- | Fail the test when a run of hw with these arguments takes more than five
+-- minutes
+withinFiveMinutes :: [String] -> IO a -> IO a
+withinFiveMinutes args action =
+  unlessHung action >>= maybe (fail $ "hw " <> unwords args <> " did not finish within five minutes") return
 
 -- | What a program wrote, as text
 textOf :: BL.ByteString -> Text
@@ -528,7 +535,7 @@ ofRows rowsM terminal =
 -- | Run hw with its error output on a terminal, of the rows given if any
 hwOnTerminalSized :: Maybe Int -> [(String, String)] -> FilePath -> [String] -> [Text] -> IO Run
 hwOnTerminalSized rowsM extra home args typed = do
-  binary <- hwRunIn home args
+  binary <- hwBinary
   (screenFd, terminalFd) <- openPseudoTerminal
   screen <- fdToHandle screenFd
   terminal <- fdToHandle terminalFd
@@ -540,11 +547,11 @@ hwOnTerminalSized rowsM extra home args typed = do
           . setWorkingDir home
           $ proc binary args
   -- Read as it comes: hw would stop on a terminal nobody reads
-  done <- timeout 60000000 $ withAsync (shownOn screen) $ \shown -> do
+  done <- unlessHung $ withAsync (shownOn screen) $ \shown -> do
     (code, out) <- readProcessStdout process
     (,,) code out <$> wait shown
   case done of
-    Nothing -> fail $ "hw " <> unwords args <> " did not finish within a minute"
+    Nothing -> fail $ "hw " <> unwords args <> " did not finish within five minutes"
     Just (code, out, shown) -> return $ Run code (decodeUtf8 (BL.toStrict out)) (decodeUtf8 shown)
 
 -- | Run hw as a user at a keyboard has it: its input and its error output
@@ -557,17 +564,17 @@ hwOnTerminalSized rowsM extra home args typed = do
 -- received, its control codes included, and a new line comes as a
 -- carriage return and a line feed. 'runOut' is the answer, which is not
 -- on the terminal. A text that never shows ends the steps: hw is left to
--- end, or the minute runs out.
+-- end, or the five minutes run out.
 hwAtKeyboard :: [(String, String)] -> FilePath -> [String] -> [(Text, BS.ByteString)] -> IO Run
 hwAtKeyboard extra home args steps = do
-  binary <- hwRunIn home args
+  binary <- hwBinary
   atKeyboard Nothing extra home binary args steps
 
 -- | Run hw as 'hwAtKeyboard' does, on a terminal of the rows given and
 -- of 80 columns: hw then knows how tall the screen is
 hwAtKeyboardOfRows :: Int -> [(String, String)] -> FilePath -> [String] -> [(Text, BS.ByteString)] -> IO Run
 hwAtKeyboardOfRows rows extra home args steps = do
-  binary <- hwRunIn home args
+  binary <- hwBinary
   atKeyboard (Just rows) extra home binary args steps
 
 -- | Run hw at a keyboard as 'hwAtKeyboard' does, from a shell that reads
@@ -602,7 +609,7 @@ data Typed
 -- in pieces among its steps
 hwAtKeyboardTyping :: FilePath -> [String] -> [(Text, Typed)] -> IO Run
 hwAtKeyboardTyping home args steps = do
-  binary <- hwRunIn home args
+  binary <- hwBinary
   atKeyboardTyping Nothing [] home binary args steps
 
 -- | 'hwThenShell', with a paste that comes in pieces among its steps
@@ -620,7 +627,7 @@ hwThenShellErrorsIn file = thenShell " 2> \"$HW_ERRORS\"" [("HW_ERRORS", file)]
 -- after the command of hw and these variables in the environment
 thenShell :: String -> [(String, String)] -> FilePath -> [String] -> [(Text, Typed)] -> IO (Run, Text)
 thenShell redirection extra home args steps = do
-  binary <- hwRunIn home args
+  binary <- hwBinary
   -- bash waits half a second for a line, and writes it after the answer
   let script = "\"$0\" \"$@\"" <> redirection <> "; code=$?; IFS= read -r -t 0.5 line; printf '\\n" <> marker <> "%s' \"$line\"; exit $code"
       marker = "left on the terminal: "
@@ -672,18 +679,18 @@ atKeyboardTyping rowsM extra home program args steps = do
       typing = forever $ do
         keys <- readChan toType
         try (typeOn keyboard keys) :: IO (Either IOException ())
-  done <- timeout 60000000 $ withAsync typing $ \_ -> withAsync (pressing BS.empty 0 steps) $ \shown -> do
+  done <- unlessHung $ withAsync typing $ \_ -> withAsync (pressing BS.empty 0 steps) $ \shown -> do
     (code, out) <- runOrKill (setStdout byteStringOutput process) $ \running ->
       (,) <$> waitExitCodeSTM running <*> getStdout running
     (,,) code out <$> wait shown
   closeFd keyboard
   case done of
-    Nothing -> fail $ program <> " " <> unwords args <> " did not finish within a minute"
+    Nothing -> fail $ program <> " " <> unwords args <> " did not finish within five minutes"
     Just (code, out, shown) -> return $ Run code (decodeUtf8 (BL.toStrict out)) (decodeUtf8 shown)
 
 -- | Run a program to its end, and read what the caller takes of it once
 -- it ended: its exit code, and what it wrote. When the caller gives up on
--- it, as after a minute, the program is killed, and those that it started
+-- it, as after five minutes, the program is killed, and those that it started
 -- before it: an hw that waits for a key would keep the test waiting with
 -- it, for good. The library that runs the program cannot do it: it first
 -- stops its own wait for the program, which did not stop in a run of the
@@ -775,7 +782,7 @@ hwOnScreenTyped = hwOnScreenSized Nothing
 -- (the program stty sets them), and the lines given on its standard input
 hwOnScreenSized :: Maybe Int -> [(String, String)] -> FilePath -> [String] -> [Text] -> IO Run
 hwOnScreenSized columnsM extra home args typed = do
-  binary <- hwRunIn home args
+  binary <- hwBinary
   (screenFd, terminalFd) <- openPseudoTerminal
   screen <- fdToHandle screenFd
   terminal <- fdToHandle terminalFd
@@ -788,11 +795,11 @@ hwOnScreenSized columnsM extra home args typed = do
           . setWorkingDir home
           $ proc binary args
   -- Read as it comes: hw would stop on a terminal nobody reads
-  done <- timeout 60000000 $ withAsync (shownOn screen) $ \shown -> do
+  done <- unlessHung $ withAsync (shownOn screen) $ \shown -> do
     (code, err) <- readProcessStderr process
     (,,) code err <$> wait shown
   case done of
-    Nothing -> fail $ "hw " <> unwords args <> " did not finish within a minute"
+    Nothing -> fail $ "hw " <> unwords args <> " did not finish within five minutes"
     Just (code, err, out) -> return $ Run code (decodeUtf8 out) (decodeUtf8 (BL.toStrict err))
 
 -- | All a terminal shows until the last program on it ends. Linux then
@@ -809,11 +816,11 @@ shownOn screen = go BS.empty
 -- | Run hw in a home and look at its process while it waits for a line to
 -- be typed. The test gets the id of the process once hw has shown the
 -- prompt given on its error output. Nothing is ever typed, and hw is
--- stopped when the test is done. A prompt that does not show within a
--- minute fails the test.
+-- stopped when the test is done. A prompt that does not show within five
+-- minutes fails the test.
 whileHwWaitsAt :: FilePath -> [String] -> Text -> (ProcessID -> IO a) -> IO a
 whileHwWaitsAt home args prompt look = do
-  binary <- hwRunIn home args
+  binary <- hwBinary
   let process =
         setStdin createPipe
           . setStdout nullStream
@@ -822,12 +829,12 @@ whileHwWaitsAt home args prompt look = do
           . setWorkingDir home
           $ proc binary args
   withHwRunning process $ \running -> do
-    shown <- timeout 60000000 (shownUpTo prompt (getStderr running))
+    shown <- unlessHung (shownUpTo prompt (getStderr running))
     pid <- Process.getPid (unsafeProcessHandle running)
     case (shown, pid) of
       (Just seen, Just waiting) | prompt `shownIn` seen -> look waiting
       (Just seen, _) -> fail $ "hw " <> unwords args <> " ended without asking, after: " <> show seen
-      (Nothing, _) -> fail $ "hw " <> unwords args <> " did not ask within a minute"
+      (Nothing, _) -> fail $ "hw " <> unwords args <> " did not ask within five minutes"
 
 -- | hw while it runs with a pipe on each of its three streams, as a
 -- program that starts it has it: there is no terminal
@@ -851,7 +858,7 @@ data Piped = Piped
 -- the test while it runs: the test reads its error output line by line
 -- as hw writes it, writes on its input, and waits for its end. hw is
 -- killed when the test is done with it, if it still runs. A test that
--- takes more than a minute fails.
+-- takes more than five minutes fails.
 hwPiped :: FilePath -> [String] -> (Piped -> IO a) -> IO a
 hwPiped = hwPipedWithEnv []
 
@@ -859,7 +866,7 @@ hwPiped = hwPipedWithEnv []
 -- environment
 hwPipedWithEnv :: [(String, String)] -> FilePath -> [String] -> (Piped -> IO a) -> IO a
 hwPipedWithEnv extra home args test = do
-  binary <- hwRunIn home args
+  binary <- hwBinary
   let process =
         setStdin createPipe
           . setStdout byteStringOutput
@@ -867,7 +874,7 @@ hwPipedWithEnv extra home args test = do
           . setEnv (("HOME", home) : extra)
           . setWorkingDir home
           $ proc binary args
-  withinAMinute args . withHwRunning process $ \running -> do
+  withinFiveMinutes args . withHwRunning process $ \running -> do
     pid <- maybe (fail ("hw " <> unwords args <> " has no process")) return =<< Process.getPid (unsafeProcessHandle running)
     test
       Piped
@@ -928,8 +935,8 @@ withHwRunning process test =
 -- as a user has it, and send it a signal once it shows the prompt given
 -- there: how hw ended, whether the terminal echoed what is typed while
 -- hw waited at the prompt, and whether it does once hw has ended. A
--- terminal echoes when it is opened. A prompt that does not show within a
--- minute fails the test.
+-- terminal echoes when it is opened. A prompt that does not show within five
+-- minutes fails the test.
 hwSignalledAt :: Signal -> FilePath -> [String] -> Text -> IO (ExitCode, Bool, Bool)
 hwSignalledAt signal home args prompt =
   hwWaitingAt home args prompt $ \waiting -> do
@@ -944,11 +951,11 @@ hwSignalledAt signal home args prompt =
 -- was asked ('withChainAskedToTake', 'withChainAskedToList'). What hw wrote is
 -- not read. An hw
 -- that ends by itself before that moment fails the test, and so does one
--- that the interrupt does not end within a minute.
+-- that the interrupt does not end within five minutes.
 hwInterruptedOnce :: IO () -> FilePath -> [String] -> [Text] -> IO ()
 hwInterruptedOnce moment home args typed = do
   process <- setStdout nullStream . setStderr nullStream <$> hwProcess [] home args typed
-  withinAMinute args . withHwRunning process $ \running -> do
+  withinFiveMinutes args . withHwRunning process $ \running -> do
     first <- race (waitExitCode running) moment
     case first of
       Left code -> fail $ "hw " <> unwords args <> " ended by itself before it was interrupted: " <> show code
@@ -979,15 +986,15 @@ hwSignalledTwiceInPaste signal home args prompt =
 -- the prompt, then continue it as fg does: whether the terminal echoes
 -- what is typed, and whether it marks its pastes, first while hw is
 -- stopped, then once hw has continued. The terminal marks its pastes
--- when the last word of hw on them asked so ('marksPastes'). hw has ten
--- seconds at each step to say its word: to turn the marks off before it
--- stops, and on once it continues.
+-- when the last word of hw on them asked so ('marksPastes'). The test
+-- waits at each step for hw to say its word: to turn the marks off before
+-- it stops, and on once it continues.
 hwStoppedAt :: FilePath -> [String] -> Text -> IO ((Bool, Bool), (Bool, Bool))
 hwStoppedAt home args prompt =
   hwWaitingAt home args prompt $ \waiting -> do
-    let wordOnMarks word = fromMaybe BS.empty <$> timeout 10000000 (shownUpTo word waiting.onScreen)
+    let wordOnMarks word = fromMaybe BS.empty <$> unlessHung (shownUpTo word waiting.onScreen)
     signalProcess sigTSTP waiting.waitingProcess
-    stopped <- stoppedWithin 10000000 waiting.waitingProcess
+    stopped <- stoppedWithin 300000000 waiting.waitingProcess
     unless stopped $ fail ("hw " <> unwords args <> " did not stop")
     atStop <- (waiting.shownAtPrompt <>) <$> wordOnMarks "\ESC[?2004l"
     whileStopped <- (,) <$> waiting.modeOn EnableEcho <*> pure (marksPastes atStop)
@@ -1007,7 +1014,7 @@ hwStoppedAt home args prompt =
 -- has it, as a shell does for the user.
 hwStoppedThenInBackground :: FilePath -> [String] -> IO () -> IO (Bool, Bool)
 hwStoppedThenInBackground home args busy = do
-  binary <- hwRunIn home args
+  binary <- hwBinary
   -- A session leader with no controlling terminal takes the first one it
   -- opens: the shell opens its terminal again, and runs hw from "$@"
   let shell = "export PS1='" <> shellPrompt <> "'; exec bash --norc --noprofile -i -s -- \"$@\" <>\"$(tty)\" >&0 2>&0"
@@ -1061,11 +1068,11 @@ data Waiting = Waiting
 -- as a user has it, and run the test once hw shows the prompt given
 -- there. hw is in a process group of its own, as a shell with job
 -- control starts it: the system stops no program on Ctrl-Z in a group
--- that no shell watches. A prompt that does not show within a minute
+-- that no shell watches. A prompt that does not show within five minutes
 -- fails the test, and so does a test that takes longer.
 hwWaitingAt :: FilePath -> [String] -> Text -> (Waiting -> IO a) -> IO a
 hwWaitingAt home args prompt test = do
-  binary <- hwRunIn home args
+  binary <- hwBinary
   waitingAt (setCreateGroup True) home binary args prompt test
 
 -- | Run a program as 'hwWaitingAt' runs hw, in the process group or the
@@ -1084,7 +1091,7 @@ waitingAt grouped home program args prompt test = do
           . setWorkingDir home
           . grouped
           $ proc program args
-  done <- timeout 60000000 $ withHwRunning command $ \running -> do
+  done <- unlessHung $ withHwRunning command $ \running -> do
     seen <- shownUpTo prompt screen
     pid <- Process.getPid (unsafeProcessHandle running)
     case pid of
@@ -1103,7 +1110,7 @@ waitingAt grouped home program args prompt test = do
   closeFd keys
   IO.hClose screen
   IO.hClose terminal
-  maybe (fail $ named <> " did not ask within a minute") return done
+  maybe (fail $ named <> " did not ask within five minutes") return done
   where
     named = unwords (takeFileName program : args)
 
@@ -1160,11 +1167,11 @@ bashCompletionBy hwPath home workingDir typed = do
             "_hw",
             "printf '%s\\n' \"${COMPREPLY[@]}\""
           ]
-      process = setEnv [("HOME", home)] . setWorkingDir workingDir $ proc "bash" ("-c" : script : "bash" : hwPath : typed)
-  (code, out, err) <- readProcess process
-  case code of
-    ExitSuccess -> return $ filter (not . Text.null) $ Text.lines (decodeUtf8 (BL.toStrict out))
-    _ -> fail $ "The completion script of bash failed: " <> Text.unpack (decodeUtf8 (BL.toStrict err))
+  bash <- maybe (fail "There is no bash on the PATH") return =<< findExecutable "bash"
+  ended <- runAlone "" [("HOME", home)] workingDir ([bash, "-c", script, "bash", hwPath] <> typed) ""
+  case runExit ended of
+    ExitSuccess -> return $ filter (not . Text.null) $ Text.lines (runOut ended)
+    _ -> fail $ "The completion script of bash failed: " <> Text.unpack (runErr ended)
 
 -- | The time zone of Central Europe, for TZ, written as POSIX rules that
 -- need no zone files: CET, an hour ahead of UTC, and CEST, two hours

@@ -13,25 +13,12 @@ import System.Exit (ExitCode (..))
 import Test.Hspec
 
 spec :: Spec
-spec = aroundAll withRegtest $ do
+spec = do
   let -- The store, as the messages of hw name it
       store chains = Text.pack ("The store at " <> storeOf chains Btc)
-      -- What hw says of the store of btcreg while it is stopped. Podman
-      -- still holds the port it published for it: it takes the
-      -- connection, finds nothing behind it in the pod, and drops it. hw
-      -- is told of a reset when its request left before that, and reads a
-      -- plain end of the connection when it left after: less than a
-      -- millisecond decides, so the tests take both sentences. Rarely the
-      -- port refuses the connection instead (once in a full run, on 11
-      -- December 2026, where a hundred tries by hand were all taken and
-      -- dropped), and hw says that the connection failed: the tests take
-      -- that too, since each says the store could not be reached.
-      -- "Haskoin.Wallet.StoreSpec" pins each of them.
-      dropped chains =
-        [ store chains <> " could not be reached: the connection was lost (Connection reset by peer)",
-          store chains <> " could not be reached: it closed the connection without an answer",
-          store chains <> " could not be reached: the connection failed"
-        ]
+      -- What hw says of the store of btcreg while it is stopped: nothing
+      -- listens at its port
+      unreached chains = store chains <> " could not be reached: the connection failed"
       -- A wallet paid 100000 satoshis on each chain, in a block, and not
       -- synced since
       paidOnBoth chains test = do
@@ -50,30 +37,29 @@ spec = aroundAll withRegtest $ do
     it "names btcreg as not synced, as a store that could not be reached" $
       onChains $ \chains ->
         paidOnBoth chains $ \home -> do
-          stopService chains "store-btc"
-          said <- notSyncedOn Btc =<< syncNow home
-          map Just (dropped chains) `shouldContain` [said]
+          stopService chains Btc Store
+          (notSyncedOn Btc =<< syncNow home) `shouldReturn` Just (unreached chains)
 
     it "still syncs bchreg" $
       onChains $ \chains ->
         paidOnBoth chains $ \home -> do
-          stopService chains "store-btc"
+          stopService chains Btc Store
           _ <- syncNow home
           spendableOf home Bch `shouldReturn` 100000
 
     it "exits with an error" $
       onChains $ \chains ->
         paidOnBoth chains $ \home -> do
-          stopService chains "store-btc"
+          stopService chains Btc Store
           run <- hw home ["sync"] []
           runExit run `shouldBe` ExitFailure 1
 
     it "syncs btcreg once its store is back" $
       onChains $ \chains ->
         paidOnBoth chains $ \home -> do
-          stopService chains "store-btc"
+          stopService chains Btc Store
           _ <- syncNow home
-          startService chains Btc
+          startStoreAgain chains Btc
           _ <- syncedOn Btc home
           spendableOf home Btc `shouldReturn` 100000
 
@@ -83,7 +69,7 @@ spec = aroundAll withRegtest $ do
     it "says that the store of btcreg is not healthy, since its node does not answer" $
       onChains $ \chains ->
         paidOnBoth chains $ \home -> do
-          stopService chains "node-btc"
+          stopService chains Btc Node
           waitForNodeLost chains Btc
           failure <- notSyncedOn Btc =<< syncNow home
           failure `shouldSatisfy` maybe False (Text.isPrefixOf (store chains <> " says it is not healthy: its node does not answer"))
@@ -91,7 +77,7 @@ spec = aroundAll withRegtest $ do
     it "still syncs bchreg" $
       onChains $ \chains ->
         paidOnBoth chains $ \home -> do
-          stopService chains "node-btc"
+          stopService chains Btc Node
           waitForNodeLost chains Btc
           _ <- syncNow home
           spendableOf home Bch `shouldReturn` 100000
@@ -123,14 +109,13 @@ spec = aroundAll withRegtest $ do
     it "leaves btcreg out, as a store that could not be reached" $
       onChains $ \chains ->
         paidOnBoth chains $ \_ -> do
-          stopService chains "store-btc"
-          withHomeOn chains $ \home -> do
-            left <- leftOutOf <$> recoverWith home testMnemonic []
-            [Right [("btcreg", said)] | said <- dropped chains] `shouldContain` [left]
+          stopService chains Btc Store
+          withHomeOn chains $ \home ->
+            (leftOutOf <$> recoverWith home testMnemonic []) `shouldReturn` Right [("btcreg", unreached chains)]
 
     it "finds the portfolio paid on bchreg" $
       onChains $ \chains ->
         paidOnBoth chains $ \_ -> do
-          stopService chains "store-btc"
+          stopService chains Btc Store
           withHomeOn chains $ \home ->
             (recoveredOf <$> recoverWith home testMnemonic []) `shouldReturn` Right (Just 0, [0])

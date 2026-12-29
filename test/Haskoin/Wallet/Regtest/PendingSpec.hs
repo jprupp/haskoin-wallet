@@ -22,7 +22,7 @@ import Haskoin.Wallet.Workflow.TestUtils (answer)
 import Test.Hspec
 
 spec :: Spec
-spec = aroundAll withRegtest $
+spec =
   forM_ [Btc, Bch] $ \chain -> do
     let -- A payment of 30000 satoshis to nobody at 10 satoshis per byte,
         -- prepared and no more
@@ -357,7 +357,7 @@ spec = aroundAll withRegtest $
         onChains $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- signedPayment home
-            stopService chains ("node-" <> (if chain == Btc then "btc" else "bch"))
+            stopService chains chain Node
             waitForNodeLost chains chain
             failure <- errorOf =<< hwJson home ["broadcast", txid, "--yes"] []
             failure `shouldSatisfy` Text.isPrefixOf (Text.pack (store chains <> " says it is not healthy: its node does not answer"))

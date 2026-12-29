@@ -13,7 +13,6 @@
 -- shown at 'seenTimeInCet'.
 module Haskoin.Wallet.Cli.PrettyPrinterSpec (spec) where
 
-import Control.Exception (finally)
 import Control.Monad (forM_)
 import Data.List (isInfixOf, isPrefixOf)
 import qualified Data.List.NonEmpty as NonEmpty
@@ -22,7 +21,6 @@ import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (addUTCTime, fromGregorian)
-import GHC.IO.Handle (hDuplicate, hDuplicateTo)
 import Haskoin hiding (network, onChain)
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Activity
@@ -185,16 +183,8 @@ printedLinesIn :: WordsLayout -> Response -> IO [String]
 printedLinesIn layout answer =
   inScratchDirectory $ \dir -> do
     let file = dir </> "answer.txt"
-    IO.hFlush IO.stdout
-    saved <- hDuplicate IO.stdout
-    ( do
-        out <- IO.openFile file IO.WriteMode
-        hDuplicateTo out IO.stdout
-        IO.hClose out
-        responsePrinter (DefaultUnit UnitBitcoin) Compact WithoutWallets WithoutCode FullTx LeftInPortfolio layout answer
-        IO.hFlush IO.stdout
-      )
-      `finally` (hDuplicateTo saved IO.stdout >> IO.hClose saved)
+    IO.withFile file IO.WriteMode $ \h ->
+      responsePrinter h (DefaultUnit UnitBitcoin) Compact WithoutWallets WithoutCode FullTx LeftInPortfolio layout answer
     lines <$> IO.readFile' file
 
 {- Outside text and mnemonics -}

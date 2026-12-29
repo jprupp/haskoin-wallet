@@ -22,13 +22,13 @@ and their index) and the working notes, and keeps them without asking:
 
 - Build: `haskell-dev build`
 - All tests: `haskell-dev test`
-- Regtests: `haskell-dev test Regtest`. They need Podman. Their nodes,
-  Valkey and Haskoin Store 4 are programs of the Nix flake of haskoin-store,
-  at the commit that `test/Haskoin/Wallet/RegtestPrograms.hs` pins.
-  testbed fetches them with Nix in Podman: Nix needs no install on the
-  machine. Nix compiles the store once, in about ten minutes, when the
-  cache of haskoin-store does not hold it. `Regtest.Indexer` needs no Podman: it runs the indexer of `hw`
-  with the `bitcoind` of Bitcoin Core on the `PATH`, or one it downloads
+- Regtests: `haskell-dev test Regtest`. Their nodes, Valkey and
+  Haskoin Store 4 are the programs that `HASKOIN_TEST_BITCOIND`,
+  `HASKOIN_TEST_BCHN`, `HASKOIN_TEST_VALKEY` and `HASKOIN_TEST_STORE` name.
+  Without the variables they come from the flake of jprupp/haskoin, at the
+  commit that `test/Haskoin/Wallet/RegtestPrograms.hs` pins, and run in
+  Podman: see `regtest/README.md`. `Regtest.Indexer` needs none of them: it
+  runs the indexer of `hw` with the `bitcoind` of Bitcoin Core on the `PATH`, or one it downloads
   once into `~/.cache/haskoin-wallet-tests`.
 - One spec: `haskell-dev test Database.Coin` (a word of the module name;
   `--match "/Haskoin.Wallet.Database.Coin/group/"` narrows it)
@@ -58,10 +58,10 @@ and their index) and the working notes, and keeps them without asking:
     through haskoin-client, its API client, at the commit pinned in
     stack.yaml. We only support one version of the indexer too: the
     haskoin-indexer that stack.yaml pins. `hw` has no Haskell dependency on
-    haskoin-store. The regtests run the store built from the haskoin-store
-    commit of `RegtestPrograms.hs`: that commit must pin the haskoin-core of
-    stack.yaml. haskoin-core, haskoin-client, bytewise, haskoin-indexer and
-    that store commit move together. We don't write any code to keep
+    haskoin-store. The regtests run the store of the jprupp/haskoin
+    commit of `RegtestPrograms.hs`: it must write the JSON that the
+    haskoin-client of stack.yaml reads. haskoin-core, haskoin-client,
+    bytewise, haskoin-indexer and that commit move together. We don't write any code to keep
     backwards-compatibility with an older store or indexer, or to read an
     index that an older indexer wrote.
   - Before asking the user to make a decision, consider, in order:
@@ -180,7 +180,7 @@ Read a file before any work on what its line names.
 - `TestUtils.hs`: what every spec shares, the database helpers too.
   `HwTestUtils.hs`: the `hw` of the build against a fake store, in a home
   with no portfolio before `synced` or `newTestPortfolio`.
-  `RegtestUtils.hs`: the live regtest chains, in Podman.
+  `RegtestUtils.hs`: the live regtest chains, by testbed.
   `IndexerUtils.hs`: `hw` with a `bitcoind` on its `PATH`, and the indexer.
 - `haskell-dev test WORD` matches the name hspec gives a spec, which has no
   `Spec` at its end: `Workflow.Tag` runs `Workflow/TagSpec.hs`. `Workflow.TagSpec`

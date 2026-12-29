@@ -119,15 +119,15 @@ packages:
     commit: 37cc638cb2e02a313602e752cb85a82297ef1ab3
     git: https://github.com/jprupp/sediment
 - completed:
-    commit: 67adc8558df858ab9eab8407c3f114215247fe83
+    commit: e5040c8b05f8dc137b158f735c323adf84a6bccb
     git: https://github.com/jprupp/testbed
     name: testbed
     pantry-tree:
-      sha256: c12086635e8c3cdbf283608c5f1057d97ad237e49640a74cdfdf71dcc1908a51
-      size: 1937
-    version: 0.3.1
+      sha256: c4742f1e483a4dcedccd9b1ecc0335274b824980cfcb702bc8e28ce640188f4a
+      size: 1473
+    version: 0.4.0
   original:
-    commit: 67adc8558df858ab9eab8407c3f114215247fe83
+    commit: e5040c8b05f8dc137b158f735c323adf84a6bccb
     git: https://github.com/jprupp/testbed
 snapshots:
 - completed:

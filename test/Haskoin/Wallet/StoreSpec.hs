@@ -65,13 +65,13 @@ import Haskoin.Wallet.TestUtils
     toStore,
     typedTxid,
     unhealthy,
+    unlessHung,
     unreachableHost,
     wellReport,
     withoutServer,
   )
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Network.HTTP.Types.Status (status200, status400, status500)
-import System.Timeout (timeout)
 import Test.Hspec
 import Text.RawString.QQ (r)
 import qualified Warpy.Error as Warpy
@@ -1158,10 +1158,10 @@ broadcastSpec = do
     it "is not listed while the store lists it as deleted, which is an answer and no failure" $
       listingWithin 0 0 (listing [replaced (storeTx (txHash tx) (Store.MemRef 0) [] [] 0)]) Taken tx
         `shouldReturn` NotListed "The transaction was handed to the network but the store has not seen it after 10 seconds"
-    -- The pauses grow to an hour, and the test allows a second: a pause
-    -- before the first ask would outlast it
+    -- The pauses start at an hour: a pause before the first ask would
+    -- outlast the test
     it "is listed at once when the store lists it at once, before any pause" $
-      timeout 1000000 (listingWithin 3600000000 7200000000 (listing [storeTx (txHash tx) (Store.MemRef 0) [] [] 0]) Taken tx)
+      unlessHung (listingWithin 3600000000 7200000000 (listing [storeTx (txHash tx) (Store.MemRef 0) [] [] 0]) Taken tx)
         `shouldReturn` Just Listed
     -- The store never lists it. Pauses of 20 ms at most, for 40 ms in
     -- all, are two pauses of 20 ms.

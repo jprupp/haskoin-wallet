@@ -20,7 +20,7 @@ import Haskoin.Wallet.RegtestUtils
 import Test.Hspec
 
 spec :: Spec
-spec = aroundAll withRegtest $ do
+spec = do
   let payNobody chains chain signer online = payOffline chains chain signer online [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
 
   forM_ [Btc, Bch] $ \chain ->

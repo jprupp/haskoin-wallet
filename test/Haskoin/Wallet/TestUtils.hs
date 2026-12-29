@@ -13,7 +13,7 @@
 module Haskoin.Wallet.TestUtils where
 
 import Conduit (runConduit, sinkList, (.|))
-import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
+import Control.Concurrent.MVar (newEmptyMVar, putMVar, readMVar, takeMVar, tryPutMVar)
 import Control.Exception (bracket, finally)
 import Control.Monad (forM, unless, void)
 import Control.Monad.Except (ExceptT, throwError)
@@ -46,7 +46,6 @@ import Database.Persist.SqlBackend (emptySqlBackendHooks, setConnHooks)
 import Database.Persist.SqlBackend.Internal (SqlBackendHooks (..))
 import Database.Persist.Sqlite (runSqlite)
 import qualified Database.Sqlite as Sqlite
-import GHC.Clock (getMonotonicTimeNSec)
 import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret (..))
 import qualified Haskoin.Store.Data as Store
@@ -62,7 +61,7 @@ import Haskoin.Wallet.Database.Account (AccountKeys (..), NetworkView (..), Port
 import Haskoin.Wallet.Database.Address (AddressBalance (..), AddressView (..))
 import Haskoin.Wallet.Database.BestBlock (LastSync (..), Staleness (..), SyncedBlock (..), updateBest, updateSyncedBlock)
 import Haskoin.Wallet.Database.Coin (JsonCoin (..), LeftCoin)
-import Haskoin.Wallet.Database.CommandLock (LockWait (..), holdingCommandLock)
+import Haskoin.Wallet.Database.CommandLock (LockWait (..), holdingCommandLock, lockFileOf)
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Placed (..), Portfolio (..), PortfolioRef (..), PortfolioShown (..), WalletShown (..), getWallets, insertWallet, placedAt, portfolioAt, portfolioPool, walletIndex)
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), HeldElsewhere (..), MyInputs (..), MyOutputs (..), PendingStatus (..), TxInfo (..), TxStatus (..), TxSummary (..), TxTags (..), TxType (..), noTxTags, pendingSigned, summaryFeeRate)
 import Haskoin.Wallet.Export.Sheet (Cell (..), Sheet (..))
@@ -84,9 +83,9 @@ import Numeric.Natural (Natural)
 import Prettyprinter (Doc)
 import System.Directory (listDirectory)
 import System.FilePath ((</>))
+import System.INotify (EventVariety (Open), addWatch, withINotify)
 import qualified System.IO as IO
-import System.Posix.Files (setFileCreationMask)
-import System.Posix.Types (FileMode)
+import System.Timeout (timeout)
 import Test.Hspec
 import UnliftIO.Async (race, wait, withAsync)
 import UnliftIO.Temporary (withSystemTempDirectory)
@@ -373,6 +372,18 @@ whileHeldInItsJournalMode database = whileHolding $ \hold ->
 whileLockHeld :: FilePath -> IO a -> IO a
 whileLockHeld database = whileHolding (lockedOrFail database)
 
+-- | Run a test as 'whileLockHeld' does, and give it a wait: until a hw
+-- asks for the lock. That hw has read its configuration, and tries the
+-- lock until the test is done. It asks by opening the lock file, which
+-- the kernel reports (inotify): a hw shows nothing of the files it has
+-- open to other programs. A wait of five minutes fails the test.
+whileLockHeldFrom :: FilePath -> (IO () -> IO a) -> IO a
+whileLockHeldFrom database test =
+  whileLockHeld database . withINotify $ \inotify -> do
+    asked <- newEmptyMVar
+    _ <- addWatch inotify [Open] (cs (lockFileOf database)) (const (void (tryPutMVar asked ())))
+    test $ unlessHung (readMVar asked) >>= maybe (fail "No hw asked for the lock within five minutes") return
+
 -- | Whether the lock of the commands of a database file is free now:
 -- whether a command that may change the wallet would start at once. The
 -- lock is taken for no longer than it takes to answer.
@@ -385,13 +396,12 @@ lockedOrFail :: FilePath -> IO () -> IO ()
 lockedOrFail database action =
   holdingCommandLock TryOnce database action >>= either (fail . ("The lock of the commands was not taken: " <>) . show) return
 
--- | Run an action, and give its answer with the seconds it took
-secondsOf :: IO a -> IO (a, Double)
-secondsOf action = do
-  started <- getMonotonicTimeNSec
-  result <- action
-  ended <- getMonotonicTimeNSec
-  return (result, fromIntegral (ended - started) / 1e9)
+-- | Run an action that ends by itself, unless it hangs: nothing when it
+-- did not end within five minutes. The limit only keeps a hang from
+-- holding up the suite, and no test may come near it, however busy the
+-- computer is.
+unlessHung :: IO a -> IO (Maybe a)
+unlessHung = timeout 300000000
 
 -- | Run a test while a holder runs beside it. The holder is given the
 -- action that keeps it where it is until the test is done, and must run
@@ -407,12 +417,6 @@ whileHolding holder test = do
       Right () -> do
         result <- test `finally` putMVar release ()
         result <$ wait holding
-
--- | Run the action with the umask given, then put the one before back. The
--- hw a workflow runs inherits it: what hw makes is shown private whatever
--- the umask of the computer running the tests.
-underUmask :: FileMode -> IO a -> IO a
-underUmask mask action = bracket (setFileCreationMask mask) setFileCreationMask (const action)
 
 {- Checks inside a database action -}
 

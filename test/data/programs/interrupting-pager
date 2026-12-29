@@ -1,0 +1,4 @@
+#!/bin/sh
+# Interrupts the shell that runs it, then pages and ends with the code 0.
+kill -INT $PPID
+exec tee "$HOME/paged"

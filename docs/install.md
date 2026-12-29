@@ -77,13 +77,16 @@ that `hw` uses, so it takes much longer than the next ones.
 
 `stack test` runs most tests against a fake haskoin-store server that the tests
 provide, and needs nothing else. Some tests run `hw` against real nodes and
-real haskoin-store servers, on regtest chains of Bitcoin and Bitcoin Cash in
-containers. They cover what a fake server cannot show: reorganizations,
+real haskoin-store servers, on regtest chains of Bitcoin and Bitcoin Cash.
+They cover what a fake server cannot show: reorganizations,
 replaced payments, and what the server answers about a transaction that every
-node refuses. These tests need [podman]. The first run fetches their programs,
+node refuses. These tests run their programs in [podman]. The first run fetches their programs,
 and may compile the server, which takes ten minutes or more. Without podman,
 `stack test` skips them and reports them as pending, with the reason. See
 [regtest/README.md](../regtest/README.md).
+
+The tests run one after another, which can take an hour with the regtests. To run
+twelve at once, which takes a few minutes, use `stack test --ta --jobs=12`.
 
 ## Put `hw` on your `PATH`
 

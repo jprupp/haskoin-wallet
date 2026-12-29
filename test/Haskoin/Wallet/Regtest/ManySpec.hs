@@ -19,7 +19,7 @@ import Haskoin.Wallet.TestUtils (testMnemonic)
 import Test.Hspec
 
 spec :: Spec
-spec = aroundAll withRegtest $
+spec =
   forM_ [Btc, Bch] $ \chain ->
     describe ("An address on " <> networkOf chain <> " paid 120 times, more than a page of the store") $ do
       it "has each of its 120 payments in the history" $

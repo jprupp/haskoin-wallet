@@ -53,7 +53,6 @@ import Haskoin.Wallet.ShortId (shortHashText)
 import Haskoin.Wallet.Tags (ShownTag (..), tagText)
 import Numeric.Natural (Natural)
 import Prettyprinter (Doc, annotate, indent, pageWidth, pretty, vcat)
-import System.IO
 
 {- Addresses -}
 
@@ -180,7 +179,7 @@ verboseAddressDoc paths net unit pad created addr funds tags =
         ]
 
 -- | An address as an answer shows it, with where it is, and with its QR code
--- when the command gives the address out and someone can scan the screen.
+-- when asked: the command gives the address out, on a terminal.
 -- The active portfolio given, if any, is named when the address is of
 -- another one ('Haskoin.Wallet.Cli.PrettyPrinter.Place.seenPortfolioDoc'),
 -- and the path of the address then names its portfolio (the type
@@ -205,9 +204,8 @@ addressAnswerDoc naming code choice activeM ref addr funds tags contactM followe
       paths = pathsSeenFrom naming (SeenFrom (placePortfolio (accountRefPlace ref)) activeM)
       -- One address: its path needs no padding
       details = verboseAddressDoc paths net unit 0 created addr funds tags
-  terminal <- hIsTerminalDevice stdout
   let rows
-        | code == WithCode && terminal = fromMaybe [] (qrRows (paymentUri net (addressViewAddress addr)))
+        | code == WithCode = fromMaybe [] (qrRows (paymentUri net (addressViewAddress addr)))
         | otherwise = []
       fields = accountRefField naming 12 activeM ref : [alsoContactField 12 contact | Just contact <- [contactM]]
       answered = withCodeDoc (vcat (details : (indent 2 <$> fields))) rows (addressViewAddress addr)

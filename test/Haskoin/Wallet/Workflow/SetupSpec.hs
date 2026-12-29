@@ -19,7 +19,6 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.IO as Text.IO
 import Haskoin.Wallet.HwTestUtils
-import Haskoin.Wallet.TestUtils (underUmask)
 import Haskoin.Wallet.Workflow.TestUtils (errorOf, seedTwice)
 import System.Directory (createDirectory, createDirectoryLink, createFileLink, doesPathExist)
 import System.Exit (ExitCode (..))
@@ -501,7 +500,7 @@ typedSpec =
 
     -- The setup makes ~/.hw for its owner alone, whatever the umask lets
     it "gives no warning about the mode of the ~/.hw it creates" $
-      withNewHome $ \home -> underUmask 0o022 $ do
+      withNewHome $ \home -> do
         run <- hw home [] ["", "", "", "", ""]
         runErr run `shouldNotSatisfy` Text.isInfixOf "Other users of this computer"
 

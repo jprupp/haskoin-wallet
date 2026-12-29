@@ -1,0 +1,3 @@
+#!/bin/sh
+# Ends by a signal, as a pager killed while it is open.
+kill -TERM $$

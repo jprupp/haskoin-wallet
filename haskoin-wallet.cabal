@@ -36,6 +36,12 @@ extra-source-files:
     test/data/message-signing/python-bitcoinlib.json
     test/data/message-signing/trezor.json
     test/data/message-signing/README.md
+    test/data/programs/README.md
+    test/data/programs/bitcoind
+    test/data/programs/interrupting-pager
+    test/data/programs/killed-pager
+    test/data/programs/less
+    test/data/programs/terminal-noting-pager
     test/data/psbt/README.md
     test/data/psbt/core/core-prepared-segwit-v2-finalized.hex
     test/data/psbt/core/core-prepared-v2-finalized.hex
@@ -398,7 +404,7 @@ executable hw
 
 test-suite spec
   type: exitcode-stdio-1.0
-  main-is: Spec.hs
+  main-is: Main.hs
   other-modules:
       Haskoin.Wallet.ActivitySpec
       Haskoin.Wallet.AmountsSpec
@@ -549,6 +555,7 @@ test-suite spec
       Haskoin.Wallet.Workflow.TagSpec
       Haskoin.Wallet.Workflow.TestUtils
       Haskoin.Wallet.Workflow.TokenSpec
+      Spec
       Paths_haskoin_wallet
   hs-source-dirs:
       test
@@ -576,13 +583,13 @@ test-suite spec
     , haskoin-core >=5.0.0 && <5.1
     , haskoin-indexer >=0.1.0 && <0.2
     , haskoin-wallet
+    , hinotify >=0.4
     , hspec >=2.7.1
     , http-api-data
     , http-client >=0.7
     , http-types >=0.12.3
     , monad-logger >=0.3.40
     , mtl >=2.2.2
-    , network >=3.1
     , optparse-applicative >=0.15.1.0
     , path-pieces
     , persistent >=2.14.5.1
@@ -597,7 +604,7 @@ test-suite spec
     , string-conversions >=0.4.0.1
     , template-haskell
     , terminal-size >=0.3
-    , testbed >=0.2.0
+    , testbed ==0.4.*
     , text >=1.2.4.0
     , time >=1.12.2
     , toml-parser >=2.0.2.0

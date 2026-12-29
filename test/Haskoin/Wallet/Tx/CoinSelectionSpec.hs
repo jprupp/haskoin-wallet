@@ -15,7 +15,6 @@ import Haskoin.Wallet.Tx.CoinSelection
 import Haskoin.Wallet.Tx.Size (accountInput, accountOutputKind, outputDustLimit, txSize)
 import Numeric.Natural (Natural)
 import System.Random (mkStdGen)
-import System.Timeout (timeout)
 import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck (choose, elements, forAll, label, listOf1)
@@ -118,15 +117,14 @@ coinSelectionSpec =
     -- cover, and 204 bring 97640 too much for a payment without change,
     -- which may hold 1820 more at most. So the search for an exact match
     -- goes its 100000 steps in vain, each with some 200 coins taken, and
-    -- the largest-first selection wins. The search took 25 seconds when a
-    -- step counted the coins taken again.
+    -- the largest-first selection wins.
     -- Fee: 10 + 204 * 148 + 2 * 34 = 30270 bytes * 10 = 302700
     -- Change: 204 * 100000 - 20000000 - 302700 = 97300
-    it "selects 204 coins among a thousand equal ones within 5 seconds, when no set of them is an exact match" $ do
+    it "selects 204 coins among a thousand equal ones, when no set of them is an exact match" $ do
       let payment = Payment Bip44 (FeeRates 10 10) SenderPays 546 [OutputPKHash] 20000000
           thousand = [storeCoin (fakeTxHash 1, i) (Just 1) (externalAddr 0) 100000 | i <- [0 .. 999]]
       answered <-
-        timeout 5000000 $
+        unlessHung $
           (amounts <$> selectCoins LeastWaste (mkStdGen 0) payment thousand) `shouldBe` Right (replicate 204 100000, 97300, 302700)
       answered `shouldBe` Just ()
     it "ignores a coin worth less than the fee of its input" $

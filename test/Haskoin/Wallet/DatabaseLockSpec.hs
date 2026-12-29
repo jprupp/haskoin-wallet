@@ -52,10 +52,10 @@ spec = do
         writer <- async $ runDBWith 100 database $ do
           rawExecute "create table first (x int)" []
           liftIO $ putMVar held ()
-          -- Held for 0.3 seconds, well within the 2 seconds the other waits
+          -- Held for 0.3 seconds, so that the other command has to wait
           liftIO $ threadDelay 300000
         takeMVar held
-        tryDatabase (runDBWith 2000 database (rawExecute "create table second (x int)" []))
+        tryDatabase (runDBWith 300000 database (rawExecute "create table second (x int)" []))
           `shouldReturn` Right ()
         wait writer
         runDBWith 100 database tables `shouldReturn` ["first", "second"]

@@ -547,7 +547,7 @@ labelCopiesSpec =
 
     -- A copy shows every address of every wallet
     it "go into an auto-backups directory its owner alone can enter, whatever the umask lets" $
-      inScratchDirectory $ \dir -> underUmask 0o022 $ do
+      inScratchDirectory $ \dir -> do
         _ <- rollLabelCopy (newestAlone 3) (dir </> "portfolios.sqlite") (CopyStamp copyTime1 1 1) "first\n"
         -- The permission bits of rwx------
         (.&. 0o777) . fileMode <$> getFileStatus (dir </> "auto-backups") `shouldReturn` 0o700

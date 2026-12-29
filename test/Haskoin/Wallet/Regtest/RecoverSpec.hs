@@ -19,7 +19,7 @@ import Haskoin.Wallet.Workflow.TestUtils (recoveredOf, seedOnce, switchTo, unspe
 import Test.Hspec
 
 spec :: Spec
-spec = aroundAll withRegtest $ do
+spec = do
   -- The wallet of the node pays 100000 satoshis to the address, in a
   -- block
   let paid chains chain address = do

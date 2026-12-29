@@ -5,10 +5,11 @@
 -- as systemd runs it: a node of Bitcoin Core that makes its own chain,
 -- and the index of the test wallet, which hw syncs against. The node is
 -- a bitcoind of Bitcoin Core ("Haskoin.Wallet.IndexerUtils"), and needs
--- neither Podman nor the pod of the other regtests.
+-- none of the chains of the other regtests.
 --
--- The tests run one after the other: each runs the indexer at the port
--- of btcreg, 3104.
+-- Each test runs the indexer at the port of btcreg, 3104, which one run
+-- holds at a time ('withIndexerRun'). The tests are in order, so that they
+-- do not take the turns of others while they wait for it.
 module Haskoin.Wallet.Regtest.IndexerSpec (spec) where
 
 import Control.Monad (void)
@@ -29,7 +30,7 @@ import Test.Hspec
 
 spec :: Spec
 spec =
-  aroundAll withNode $
+  sequential . aroundAll withNode $
     describe "The indexer of hw on btcreg, run by hw runindexer" $ do
       -- 101 blocks of 50 btc each, one coin each: 101 × 50 = 5050 btc,
       -- 505000000000 satoshis
@@ -63,8 +64,7 @@ spec =
         onNode $ \bitcoind ->
           withIndexerHome bitcoind $ \home -> do
             _ <- hwWithNode home ["startindexer", "--network", "btcreg", "--yes"]
-            run <- startIndexerRun home
-            stopIndexerRun run `shouldReturn` ExitSuccess
+            withIndexerRun home stopIndexerRun `shouldReturn` ExitSuccess
 
       -- A portfolio made while the indexer ran has no history: the next
       -- start follows its accounts, with no new first sync. The block pays

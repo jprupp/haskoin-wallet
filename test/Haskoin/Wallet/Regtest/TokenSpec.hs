@@ -21,7 +21,7 @@ import Haskoin.Wallet.TestUtils (testMnemonic)
 import Test.Hspec
 
 spec :: Spec
-spec = aroundAll withRegtest $ do
+spec = do
   describe "A coin of 30000 satoshis that holds tokens, received on bchreg before a payment of 50000 satoshis" $ do
     it "is told by the sync as a new coin that holds tokens" $
       onChains $ \chains ->
