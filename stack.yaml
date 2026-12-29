@@ -26,9 +26,8 @@ nix:
 extra-deps:
   # TEMPORARY, every git entry below but haskoin-indexer: haskoin-core 5
   # and the libraries that go with it are not released. Each is the commit
-  # of its master on GitHub, and the commits go together: haskoin-store
-  # (the commit of test/Haskoin/Wallet/RegtestPrograms.hs) and
-  # haskoin-indexer pin the same haskoin-core. When a library is released
+  # of its master on GitHub, and the commits go together:
+  # haskoin-indexer pins the same haskoin-core. When a library is released
   # on Hackage, its entry becomes the release (haskoin-core-5.0.0, ...).
   #
   # haskoin-core 5: the network of an address, a transaction or a key is
@@ -37,8 +36,8 @@ extra-deps:
     commit: 1407a58cd317c52bef25ad8ac4071c9b725a32ba
   # haskoin-client: the data types and the client of the API of Haskoin
   # Store (Haskoin.Store.*), which haskoin-core 4 held. hw depends on no
-  # Haskell package of haskoin-store: the regtests run the program that
-  # its Nix flake builds.
+  # Haskell package of haskoin-store: the regtests run its program, of the
+  # commit that test/Haskoin/Wallet/RegtestPrograms.hs names.
   - git: https://github.com/jprupp/haskoin-client
     commit: 13779d0ba4968d54b90b4c7e3ca743be87680a1d
   # bytewise: the binary encoding and the JSON of the libraries above, and
@@ -70,7 +69,7 @@ extra-deps:
     commit: 911c2ec46b78ab476edb63faae199c40c51a1e7e
   - git: https://github.com/jprupp/sediment
     commit: 37cc638cb2e02a313602e752cb85a82297ef1ab3
-  # For the tests only: testbed runs the programs of the regtest chains,
-  # from the Nix flake of haskoin-store, in containers
+  # For the tests only: testbed runs the programs of the regtest chains
+  # (test/Haskoin/Wallet/RegtestPrograms.hs)
   - git: https://github.com/jprupp/testbed
-    commit: 67adc8558df858ab9eab8407c3f114215247fe83
+    commit: e5040c8b05f8dc137b158f735c323adf84a6bccb

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Says the version of Bitcoin Cash Node, and does nothing else.
+echo 'Bitcoin Cash Node Daemon version v29.2.0'

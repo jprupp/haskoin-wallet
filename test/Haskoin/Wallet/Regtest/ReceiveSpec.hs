@@ -15,7 +15,7 @@ import Haskoin.Wallet.Workflow.TestUtils (answer)
 import Test.Hspec
 
 spec :: Spec
-spec = aroundAll withRegtest $ do
+spec = do
   -- The addresses are those Bitcoin Core derives from the test mnemonic
   -- and its passphrase, with deriveaddresses, at m/44'/1'/0'/0/0 and
   -- m/84'/1'/0'/0/0. The address of bchreg is the first one, as Bitcoin

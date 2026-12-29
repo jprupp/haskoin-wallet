@@ -4,24 +4,13 @@ The tests of `Haskoin.Wallet.Regtest` run the `hw` of the build against real
 nodes and real haskoin-store servers, on regtest chains of Bitcoin and
 Bitcoin Cash. Nothing in them touches a real network.
 
-| Container | Program | What it is |
-|---|---|---|
-| `node-btc` | `bitcoind` of Bitcoin Core 32.1 | the node of `btcreg` |
-| `node-bch` | `bitcoind` of Bitcoin Cash Node 29.2.0 | the node of `bchreg` |
-| `store-btc`, `store-bch` | `haskoin-store` 4 | one for each chain, reading its node over RPC |
-| `valkey` | `valkey-server` 9.2.0 | the Redis of both stores |
+Each chain has three programs:
 
-Every program comes from the Nix flake of haskoin-store, at the commit
-that `test/Haskoin/Wallet/RegtestPrograms.hs` pins. The nodes and Valkey are
-packages of the flake: the very programs that the tests of
-haskoin-store run. The store is its package `haskoin-store`, the build that
-it releases.
-
-Why one commit of haskoin-store pins them all: hw reads the JSON of the
-store with the haskoin-client that its `stack.yaml` pins, and the store must
-write it with the same haskoin-client. The flake builds any commit of
-haskoin-store, released or not, so the two pins move together, and the
-nodes follow the store.
+| Program | What it is |
+|---|---|
+| `bitcoind` of Bitcoin Core 32.1, or of Bitcoin Cash Node 29.2.0 | the node of `btcreg`, or of `bchreg` |
+| `valkey-server` 9.2.0 | the Redis of the store |
+| `haskoin-store` 4 | the store, which reads the node |
 
 ## Why real chains
 
@@ -51,139 +40,71 @@ haskell-dev test Regtest
 
 `haskell-dev` is the development loop of
 [jprupp/tools](https://github.com/jprupp/tools), on your `PATH`. Without it,
-`stack test` runs these tests too, with all the other tests. The first run
-on a computer fetches the programs (below), some hundreds of megabytes.
-Later runs find them.
+`stack test` runs these tests too, with all the other tests.
 
-Each spec runs one Podman pod, which starts with Valkey alone; the first
-test starts the nodes and the stores, and every test starts from two empty
-chains. The pod is run by
-[testbed](https://github.com/jprupp/testbed), as the integration
-tests of haskoin-store run theirs. It fetches the programs, starts the
-containers, gives the ports of the nodes and of the stores ports of the
-computer, and removes the pod when the tests of the spec end. Each store has
-an address of its own, which the tests give `hw` with `host-btcreg` and
-`host-bchreg` of its configuration.
+[testbed](https://github.com/jprupp/testbed) finds the programs and runs them.
+Each is named by a variable:
 
-The tests are skipped, each marked pending with the reason, when:
-
-- podman is missing, or cannot run a container here;
-- testbed chose Docker: the harness starts the nodes and the stores itself,
-  in a pod, which only Podman has;
-- `HW_NO_REGTEST` or `TESTBED_NO_CONTAINERS` is set.
-
-When podman runs containers and the pod does not start, Valkey does not
-answer within two minutes, or a program cannot be fetched or built, each
-test of the spec fails with the reason: a run that left them pending would
-pass without them.
-
-| Variable | What it sets |
+| Variable | Program |
 |---|---|
-| `HW_NO_REGTEST` | When it is set to any value but `0`, the regtest tests are skipped |
-| `TESTBED_NO_CONTAINERS` | When it is set to any value, every test that uses containers of testbed is skipped, in this package and in the others |
-| `TESTBED_ENGINE` | `podman` or `docker`: the engine of testbed. Without it, testbed takes Podman if it runs. The regtests need `podman` |
+| `HASKOIN_TEST_BITCOIND` | `bitcoind` of Bitcoin Core |
+| `HASKOIN_TEST_BCHN` | `bitcoind` of Bitcoin Cash Node |
+| `HASKOIN_TEST_VALKEY` | `valkey-server` |
+| `HASKOIN_TEST_STORE` | `haskoin-store` |
 
-A test run that is interrupted may leave its pod behind. The pods carry the
-label `testbed.run`, and the next run removes the pods whose test
-process is gone. To list them, and to remove them by hand:
+- **With the variable**, the program runs as a process of the computer. The Nix
+  build sets the four.
+- **Without it**, testbed gets the program from the Nix flake of
+  [jprupp/haskoin](https://github.com/jprupp/haskoin) and runs it in Podman.
+  Nix itself runs in Podman, so the computer needs none. The first run fetches
+  some hundreds of megabytes, and compiles the store if the binary cache of the
+  flake does not hold it. Later runs find the programs.
 
-```console
-podman pod ps --filter label=testbed.run
-podman pod rm --force $(podman pod ps --quiet --filter label=testbed.run)
-```
+A test whose programs cannot be had is pending, with the reason. With
+`TESTBED_NO_SKIP=1` it fails instead: set it where no regtest may be missed.
+A program that does not start fails the test, with its last lines. The README of
+testbed has its other variables.
 
-The second command also removes the pods of a test run that is still going,
-in this package or in another one that uses testbed.
-
-## Where the programs come from
-
-testbed runs Nix in a rootless Podman container, from the image of
-Nix pinned by digest, with a Podman volume (`testbed-nix-…`) for its
-store. Nothing of Nix is needed on the computer. Nix fetches each program
-into the volume, once for the computer, and each container then runs it
-from the volume, mounted read-only, on a small BusyBox image. The volume
-keeps every download and every build between runs; `podman volume rm`
-gives the space back, and the next run fills it again.
-
-The four programs come from the binary caches that the flake names:
-`cache.nixos.org` and the cache of haskoin-store. Nix may not compile the
-nodes or Valkey, so one that no cache holds fails at once, with Nix's "local
-builds are disabled", instead of compiling a node for an hour. Nix may
-build for the store: the flake reads its Haskell packages with
-`callCabal2nix`, whose small derivations Nix builds in seconds while it
-evaluates the flake, and no cache holds them. Nix then fetches the store
-from the cache. If the cache lacks the store, Nix compiles it in half an
-hour, and the build runs the test suite of haskoin-store: on a busy
-computer, as in CI, timed tests of that suite fail, and with them every
-regtest.
-
-## Change the commit of haskoin-store
-
-The commit is `storeCommit` of `test/Haskoin/Wallet/RegtestPrograms.hs`. It
-must pin the haskoin-core and the haskoin-client that `stack.yaml` pins, or
-commits of them with the same libraries: move them together. The cache of
-haskoin-store must hold the four programs of the commit. It holds those of a
-release; a commit after one may lack the store there. After 70bd1e8 the flake
-is no longer in haskoin-store but in jprupp/haskoin, so a later commit needs
-`storeCommit` to name a commit of that repository. To check, print the
-path of each program with Nix in Podman, then ask the cache for it:
+To run the tests with programs of your own, set the variables:
 
 ```console
-$ podman run --rm docker.io/nixos/nix nix --extra-experimental-features 'nix-command flakes' \
-    eval --raw github:jprupp/haskoin-store/COMMIT#packages.x86_64-linux.haskoin-store.outPath
-/nix/store/HASH-haskoin-store-4.0.0
-$ curl -s -o /dev/null -w '%{http_code}\n' https://packages.haskoin.com/nix/HASH.narinfo
-200
+flake='git+https://github.com/jprupp/haskoin?submodules=1'
+store=$(nix build --accept-flake-config --no-link --print-out-paths "$flake#haskoin-store")
+export HASKOIN_TEST_STORE=$store/bin/haskoin-store
 ```
 
-Do the same for `bitcoind` and `bitcoin-cash-node`. Valkey comes from
-nixpkgs: ask `https://cache.nixos.org/HASH.narinfo` for it. The next run
-fetches the programs of the new commit.
+## Change the programs
 
-A run on this computer proves little: the Podman volume of Nix keeps what
-earlier runs fetched and built. To see what CI will do, run Nix in a new
-container, with no volume. `--dry-run` lists what Nix would build beyond
-the `cabal2nix` steps, and what it would fetch:
+`test/Haskoin/Wallet/RegtestPrograms.hs` names one commit of jprupp/haskoin,
+whose flake gives the four programs. The packages of that repository are in
+submodules, so its address is one of Git with `submodules=1`.
 
-```console
-$ podman run --rm docker.io/nixos/nix nix --extra-experimental-features 'nix-command flakes' \
-    build --accept-flake-config --no-link --dry-run \
-    github:jprupp/haskoin-store/COMMIT#.packages.x86_64-linux.haskoin-store
-```
-
-Not every commit of haskoin-store gives a store that the tests can use:
-its comment names commits whose store never answers its best block on a
-new chain. When every regtest fails, each after a minute, with "its best
-block is unknown", the store is the first thing to check.
-
-A store that stops when it starts fails the tests the same way, and its
-log says why. The pod is removed when the test ends, so read the log while
-one group of tests waits its minute: `podman ps --all` names the container,
-`tb-…-hw-regtest-store-btc`, and `podman logs` prints its log. A
-haskoin-store 3.0.0 stopped this way on a Valkey that never evicts a key:
-the Valkey of the pod has `--maxmemory-policy volatile-lru` for it.
+hw reads the JSON of the store with the haskoin-client that `stack.yaml` pins.
+The store of the commit must write the same JSON, so look at the two together
+when one moves. The binary cache holds the nodes, and the store of a release.
+Any other store is compiled at the first run of each computer.
 
 ## How the tests drive the chains
 
-Everything a test changes, it changes with Podman and with the programs'
-own commands. No script runs in a container. The helpers are in
-`test/Haskoin/Wallet/RegtestUtils.hs`.
+The helpers are in `test/Haskoin/Wallet/RegtestUtils.hs`. Each test has two
+chains of its own, and each chain a workspace of testbed: a folder, which is the
+home of its programs, and free ports. The programs end with the test, and the
+folder goes. So tests can run at once, and no test sees what another did.
+
+The node keeps its data in `.bitcoin` of that home. The store finds its node
+there as `bitcoin-cli` would, by `bitcoin.conf` and the cookie, so no test makes
+a password. The RPC of the node and the store listen on `127.0.0.1`. Valkey and
+the ZeroMQ of the node are on Unix sockets.
 
 | To | The helpers do |
 |---|---|
-| start from empty chains | for each chain that may have changed since it started (`startAgain`): remove its node and its store, delete its keys `hs3:NET:*` in Valkey over its socket, delete their folders, and run them again |
-| stop or start a store | `podman stop` and `podman start` of its container |
-| start a node or a store with other options | run a new container of the same program in its place |
-| make a node forget its mempool | stop it, delete its `mempool.dat`, start it again |
+| start from empty chains | kill the programs, delete their folders, start them at the same ports (`startAgain`) |
+| stop a node or a store | ask it to end, and wait until it has (`stopService`) |
+| start a node or a store with other options | stop it, and start it with them (`restartNode`, `startStoreWith`) |
+| make a node forget its mempool | stop it, delete its `mempool.dat`, start it again (`forgetMempool`) |
 | set the clock | `-mocktime` at start, then `setmocktime` before each block |
 | mine | `generatetoaddress` over the RPC of the node |
 | wait for the store | `waitSynced` (below) |
-
-The containers share one folder of the computer, mounted at `/testbed`:
-the data of the nodes and the stores, and the sockets of Valkey and of
-ZeroMQ. The nodes and the stores run as root of their containers, which is
-the user of the tests on the computer, so that a store reads the block files
-of its node and the tests can delete them.
 
 ## What the tests cover
 
@@ -252,8 +173,7 @@ them, so a test that uses the helpers keeps them too.
   block is more than two hours ahead of it.
 - **A node here is always far behind the clock of the world.** The clock of
   the tests is in 2026. `-maxtipage` of some sixty years keeps the node out
-  of its initial block download, which a store before haskoin-store
-  `cc09fef9` waited out.
+  of its initial block download.
 - **The store never calls itself unhealthy for a quiet chain here.** A
   haskoin-store fails its health check when the last block is older than
   its `--block-timeout`. On regtest it has no such limit unless it is given
@@ -280,6 +200,5 @@ them, so a test that uses the helpers keeps them too.
   request of its health makes it ask its node, and the next one says that
   the RPC does not answer. The tests wait for that word (`waitForNodeLost`)
   before they ask `hw`.
-- **A store that is stopped drops the connections to its port.** Its port
-  belongs to the pod, which stays. So `hw` finds the connection lost, or
-  closed without an answer, and not refused.
+- **It needs a Valkey that evicts.** It refuses to start on one that never
+  evicts a key: the Valkey of the tests has `--maxmemory-policy volatile-lru`.

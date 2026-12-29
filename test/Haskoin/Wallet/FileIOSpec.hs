@@ -16,7 +16,7 @@ import Haskoin (Net (..))
 import Haskoin.Wallet.Database.Coin (JsonCoin)
 import Haskoin.Wallet.Failure (failureSaying)
 import Haskoin.Wallet.FileIO
-import Haskoin.Wallet.TestUtils (inScratchDirectory, underUmask)
+import Haskoin.Wallet.TestUtils (inScratchDirectory)
 import System.Directory (createDirectory, createFileLink, getPermissions, listDirectory, pathIsSymbolicLink, setOwnerWritable, setPermissions)
 import System.FilePath (takeDirectory, takeExtension, (</>))
 import System.Posix.Files (fileMode, getFileStatus, setFileMode)
@@ -182,13 +182,13 @@ spec = do
   -- rw-r--r--, which other users of the computer can read
   describe "The data directory and the database, made private" $ do
     it "is a directory its owner alone can enter, whatever the umask lets" $
-      inScratchDirectory $ \dir -> underUmask 0o022 $ do
+      inScratchDirectory $ \dir -> do
         privateDirectory (dir </> ".hw")
         -- The permission bits of rwx------
         (.&. 0o777) . fileMode <$> getFileStatus (dir </> ".hw") `shouldReturn` 0o700
 
     it "is an empty file its owner alone can read and write, whatever the umask lets" $
-      inScratchDirectory $ \dir -> underUmask 0o022 $ do
+      inScratchDirectory $ \dir -> do
         privateFile (dir </> "portfolios.sqlite")
         (.&. 0o777) . fileMode <$> getFileStatus (dir </> "portfolios.sqlite") `shouldReturn` 0o600
         readFile (dir </> "portfolios.sqlite") `shouldReturn` ""

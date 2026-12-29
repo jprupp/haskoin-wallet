@@ -16,8 +16,8 @@
 -- fetch, what is dead, which balances changed
 module Haskoin.Wallet.SyncSpec (spec) where
 
-import Control.Concurrent (threadDelay)
-import Control.Monad (forM_, replicateM_, when)
+import Control.Concurrent (newEmptyMVar, readMVar, threadDelay, tryPutMVar)
+import Control.Monad (forM_, replicateM_, void, when)
 import Control.Monad.Except (ExceptT, runExceptT, throwError)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.Trans (lift)
@@ -3254,12 +3254,15 @@ spec = do
     it "asks at most the given number of questions at a time" $ do
       running <- newIORef (0 :: Int)
       most <- newIORef (0 :: Int)
+      -- No question is answered before three are asked at once
+      threeAsked <- newEmptyMVar
       let countedQuestion = liftIO $ do
             now <- atomicModifyIORef' running $ \n -> (n + 1, n + 1)
             atomicModifyIORef' most $ \m -> (max m now, ())
-            threadDelay 20000
+            when (now == 3) $ void (tryPutMVar threeAsked ())
+            readMVar threeAsked
             atomicModifyIORef' running $ \n -> (n - 1, ())
-      _ <- runExceptT $ inParallel 3 $ replicate 7 countedQuestion
+      _ <- unlessHung . runExceptT $ inParallel 3 $ replicate 7 countedQuestion
       readIORef most `shouldReturn` 3
 
     it "fails with the first failed question" $ do

@@ -29,6 +29,12 @@ extra-source-files:
   - test/data/descriptors/README.md
   - test/data/message-signing/*.json
   - test/data/message-signing/README.md
+  - test/data/programs/README.md
+  - test/data/programs/bitcoind
+  - test/data/programs/interrupting-pager
+  - test/data/programs/killed-pager
+  - test/data/programs/less
+  - test/data/programs/terminal-noting-pager
   - test/data/psbt/README.md
   - test/data/psbt/core/*.hex
   - test/data/psbt/core/*.psbt
@@ -178,7 +184,7 @@ executables:
         extra-lib-dirs: .stack-work-static/c-archives
 tests:
   spec:
-    main: Spec.hs
+    main: Main.hs
     source-dirs: test
     # The tests of whole workflows run the hw of this build: see
     # Haskoin.Wallet.HwTestUtils
@@ -193,13 +199,14 @@ tests:
       - hspec >= 2.7.1
       - QuickCheck >= 2.13.2
       - HUnit >= 1.6.0.0
+      # The kernel says when hw opens its lock file: see whileLockHeldFrom
+      # in Haskoin.Wallet.TestUtils. Linux only, as other tests are.
+      - hinotify >= 0.4
       # The requests of the regtests to their store: see
       # Haskoin.Wallet.RegtestUtils
       - http-client >= 0.7
-      # The Valkey of the regtests, over its Unix socket
-      - network >= 3.1
       - crypton >= 1.1
-      - testbed >= 0.2.0
+      - testbed >= 0.4 && < 0.5
       - typed-process >= 0.2.6
       - wai >= 3.2
       - warp >= 3.3

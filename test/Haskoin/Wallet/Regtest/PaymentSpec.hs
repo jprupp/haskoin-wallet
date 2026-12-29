@@ -27,7 +27,7 @@ import System.FilePath ((</>))
 import Test.Hspec
 
 spec :: Spec
-spec = aroundAll withRegtest $ do
+spec = do
   forM_ [Btc, Bch] $ \chain -> do
     let net = networkOf chain
         -- 30000 satoshis to nobody at 10 satoshis per byte: 226 × 10 =

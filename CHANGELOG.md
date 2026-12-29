@@ -396,10 +396,10 @@ Using `hw`:
 - **`hw` never overwrites a file**, and a crash leaves no half-written file.
 - **New mnemonics take their entropy from `/dev/random`** where the system has
   one. `hw` refuses entropy with a visible pattern.
-- **The tests on regtest chains run the programs of haskoin-store's Nix
-  flake.** Bitcoin Core, Bitcoin Cash Node, Valkey and Haskoin Store 4 run
-  in a Podman pod, all from one pinned commit of haskoin-store. Nix runs in
-  Podman, so the computer needs no Nix.
+- **The tests on regtest chains run the programs of haskoin's Nix
+  flake.** Bitcoin Core, Bitcoin Cash Node, Valkey and Haskoin Store 4 come
+  from one pinned commit of jprupp/haskoin and run in Podman, so the computer
+  needs no Nix. A variable for each names a program to run without Podman.
 - **On Bitcoin Cash, `hw` pays a CashAddr address only.** A legacy address is
   valid on Bitcoin too, and does not say which chain the payee uses. `hw`
   refuses it as a recipient of a payment, as a destination of a sweep and as

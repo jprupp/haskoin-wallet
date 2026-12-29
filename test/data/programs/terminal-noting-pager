@@ -1,0 +1,4 @@
+#!/bin/sh
+# Keeps the modes of the terminal it prints on, then pages.
+stty -a <&1 > "$HOME/pager-terminal"
+exec tee "$HOME/paged"

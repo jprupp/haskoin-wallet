@@ -1,25 +1,25 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE TupleSections #-}
 
 -- | Live regtest chains for the tests of @Haskoin.Wallet.Regtest@: a
--- Bitcoin Core and a Bitcoin Cash Node, a haskoin-store 4 for each, and the
--- Valkey of both stores, each in a container of one Podman pod. Each
--- container runs a program of the Nix flake of haskoin-store
--- ("Haskoin.Wallet.RegtestPrograms"). The tests run the hw of the build
--- against the two stores, each at its own address, and drive the nodes
--- over their JSON-RPC.
+-- Bitcoin Core and a Bitcoin Cash Node, each with a haskoin-store 4 and the
+-- Valkey of that store. The tests run the hw of the build against the two
+-- stores, each at its own address, and drive the nodes over their JSON-RPC.
 --
--- The pod is run by the library testbed ("Testbed.Container"), as the
--- integration tests of haskoin-store run theirs: it fetches the programs,
--- starts the containers, says which ports Podman gave them, and removes the
--- pod when the tests of the spec end. It also removes the pods of a run
--- that was killed, at the start of the next one. What a test changes, it
--- changes with Podman and with the programs' own commands, and no script
--- runs in a container: a node or a store that must start with other
--- options is a new container of the same program in its place ('replace'),
--- the Valkey is emptied with a command sent over its socket, and a node is driven
--- over its RPC.
+-- The library testbed finds the programs ("Haskoin.Wallet.RegtestPrograms")
+-- and runs them, as processes of this computer or with Podman. A test that
+-- cannot have them is pending, with the reason, or fails where
+-- @TESTBED_NO_SKIP=1@ is set.
+--
+-- Each chain has a workspace of testbed, whose folder is the home of its
+-- programs. The node keeps its data in @.bitcoin@ there, as it does for any
+-- user, and the store finds the node as @bitcoin-cli@ would: by the
+-- @bitcoin.conf@ and the cookie of that folder. So no test makes a password,
+-- and none is on a command line. The RPC and the store are on free ports of
+-- @127.0.0.1@, since hw takes its store as a URL and no node serves its RPC
+-- on a socket. Valkey and the ZeroMQ of the node are on Unix sockets.
 --
 -- The fake stores of the other tests answer what a test tells them to.
 -- That is how a store that lies is tested, and a failure at one step of a
@@ -29,13 +29,6 @@
 -- failed for good on such a transaction passed every test. Here the store
 -- is the real one, and so are the nodes behind it: every signature hw
 -- makes is checked by a node, and a reorganisation is one a node made.
---
--- The tests are skipped, each marked pending with the reason, when Podman
--- cannot run containers here, or when @HW_NO_REGTEST@ is set. When Podman
--- runs containers and the pod does not start, each test fails, with the
--- reason. The first run on a computer fetches the programs (some hundreds
--- of megabytes), and compiles the store if no cache holds it (up to half an
--- hour); later runs find them.
 --
 -- A regtest chain has rules that cost a timeout each to find. They are in
 -- @regtest\/README.md@, and the functions here keep them:
@@ -51,7 +44,7 @@
 --   start, so a transaction a node must forget pays an address outside it
 --   ('forgetMempool', 'outsideAddress').
 --
--- Every test starts from two empty chains ('onChains'). The clock of each
+-- Every test has two empty chains of its own ('onChains'). The clock of each
 -- node is set, and every block has a time that follows from its height
 -- alone, so that heights, times and amounts are the same on every run.
 -- The clock starts on 1 January 2026, which is long ago for hw: it then
@@ -61,10 +54,8 @@
 module Haskoin.Wallet.RegtestUtils
   ( -- * The chains
     Regtest,
-    NoChains (..),
     Chain (..),
     networkOf,
-    withRegtest,
     onChains,
     storeOf,
 
@@ -152,8 +143,9 @@ module Haskoin.Wallet.RegtestUtils
     waitSynced,
 
     -- * The services
+    Service (..),
     stopService,
-    startService,
+    startStoreAgain,
     startStoreWith,
     waitForNodeLost,
 
@@ -163,23 +155,19 @@ module Haskoin.Wallet.RegtestUtils
 where
 
 import Control.Concurrent (threadDelay)
-import Control.Exception (Exception, Handler (..), SomeException, bracket, catches, throwIO, try)
-import Control.Monad (filterM, forM_, unless, void, when)
-import Data.ByteString (ByteString)
+import Control.Exception (try)
+import Control.Monad (forM_, unless, void, when)
 import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Char8 as Char8
 import qualified Data.Bytewise.Json as Json
 import qualified Data.Bytewise.Json.KeyMap as KeyMap
-import Data.Char (isSpace)
 import Data.Foldable (toList)
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
 import Data.Int (Int64)
-import Data.List (dropWhileEnd, isPrefixOf, sort, stripPrefix)
+import Data.List (isPrefixOf, sort)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8)
-import qualified Data.Text.Encoding as Text.Encoding
-import qualified Data.Text.IO as Text
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Word (Word64)
 import GHC.Clock (getMonotonicTime)
@@ -189,36 +177,35 @@ import Haskoin.Wallet.Database.Coin (CoinLock)
 import Haskoin.Wallet.Database.Portfolio (Place (..))
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), ListedTx (..), PendingStatus (..), TxInfo (..), TxStatus (..), TxSummary (..), TxType, pendingShownHash, pendingSigned)
 import Haskoin.Wallet.Failure (failureText)
-import Haskoin.Wallet.HwTestUtils (awayOnce, hwJson, hwRunsFile, setConfigKey, setDefaultNetwork, setShownNetworks, useStoreOf, withHome)
+import Haskoin.Wallet.HwTestUtils
+  ( awayOnce,
+    hwJson,
+    setConfigKey,
+    setDefaultNetwork,
+    setShownNetworks,
+    useStoreOf,
+    withHome,
+  )
 import Haskoin.Wallet.Keys (MnemonicPass)
-import Haskoin.Wallet.RegtestPrograms (cashNodeImage, coreImage, storeImage, valkeyImage)
+import Haskoin.Wallet.RegtestPrograms (bitcoinCashNode, bitcoinCore, haskoinStore, valkey)
 import Haskoin.Wallet.Sync (SyncRes (..))
 import Haskoin.Wallet.TestUtils (testMnemonic, testMnemonic2)
 import Haskoin.Wallet.Workflow.TestUtils (answer, coinsShown, listedRows, newPortfolioOf, nosigOf, placedInfo, receiveWith, seedOnceOf, txOf, txidOf)
 import Network.HTTP.Client (HttpException, Manager, ManagerSettings (managerIdleConnectionCount), RequestBody (RequestBodyLBS), applyBasicAuth, defaultManagerSettings, httpLbs, method, newManager, parseRequest, requestBody, requestHeaders, responseBody, responseHeaders, responseStatus)
 import Network.HTTP.Types (hContentType, statusCode, statusIsSuccessful)
-import Network.Socket (Family (AF_UNIX), SockAddr (SockAddrUnix), SocketType (Stream), close, connect, defaultProtocol, socket)
-import Network.Socket.ByteString (recv, sendAll)
 import qualified Network.Wai as Wai
 import Network.Wai.Handler.Warp (testWithApplication)
 import Numeric.Natural (Natural)
-import System.Directory (createDirectoryIfMissing, createFileLink, removePathForcibly)
-import System.Environment (lookupEnv)
-import System.Exit (ExitCode (..))
-import System.FilePath (takeDirectory, (</>))
-import Test.Hspec (Expectation, expectationFailure, pendingWith, shouldReturn)
-import Testbed.Container (Address (..), ContainerSpec (..), Endpoint (..), Engine (..), GroupError, GroupSpec (..), Image (..), Readiness (..), container, containerGroup, containerName, groupName, socketFolder, socketInside, whichEngine, withGroup)
-import qualified Testbed.Container as Container
-import Testbed.Container.Command (EngineError, engineStatus, engineUsable)
-import Testbed.Container.Flake (nixVolume, realise)
-import Testbed.Container.Image (ensureImage)
-import Testbed.Container.Run (runLabel, runName)
+import System.Directory (createDirectory, doesDirectoryExist, removePathForcibly)
+import System.FilePath ((</>))
+import Test.Hspec (Expectation, shouldReturn)
+import Testbed (Program, Ready (..), Server, Workspace, folder, freePort, kill, start, stop, withWorkspace)
 import qualified Toml
 import UnliftIO.Async (mapConcurrently_)
 
 {- The chains -}
 
--- | One of the two chains of the pod
+-- | One of the two chains
 data Chain
   = -- | The regtest chain of Bitcoin Core, which hw calls btcreg
     Btc
@@ -231,326 +218,204 @@ networkOf :: Chain -> String
 networkOf Btc = "btcreg"
 networkOf Bch = "bchreg"
 
--- | The short name of a chain, in the names of its containers and folders
+-- | The short name of a chain, in the messages of a failure
 chainName :: Chain -> String
 chainName Btc = "btc"
 chainName Bch = "bch"
 
--- | The running pod, and how to reach it from here
+-- | The two chains of a test
 data Regtest = Regtest
-  { -- | The pod, for the names of its containers
-    regtestPod :: Container.Group,
-    -- | The folder of the pod on this computer, which its containers see
-    -- as 'socketFolder': the data of the nodes and of the stores
-    regtestFolder :: FilePath,
-    -- | The address of the store of each chain ('storeOf')
-    regtestStore :: Chain -> String,
-    -- | The JSON-RPC address of the node of each chain
-    regtestRpc :: Chain -> String,
+  { -- | The programs of each chain
+    regtestServers :: Chain -> Servers,
     -- | The connections to the nodes and to the stores
-    regtestManager :: Manager,
-    -- | The time the clock of each node is set to, to start the node again
-    -- at that time
-    regtestClock :: IORef [(Chain, Integer)],
-    -- | The image of each container already ensured, by the image of its
-    -- spec, so that a container starts without asking Podman about its
-    -- image again: its reference, and the path of its program in the
-    -- volume of Nix. 'regtestOf' ensures them all before any test.
-    regtestImages :: IORef [(String, (String, Maybe FilePath))],
-    -- | The chains that may have changed since they last started again:
-    -- 'startAgain' starts only these again, as one that nothing touched is
-    -- as it was when it started
-    regtestTouched :: IORef [Chain],
-    -- | The chains that have started at least once. A chain that is not
-    -- here has no containers to remove and no keys in Valkey.
-    regtestStarted :: IORef [Chain],
-    -- | The chains whose store may begin to lack transactions of its
-    -- mempool, and say so up to a second late ('mempoolMayFallShort'):
-    -- 'waitSynced' looks at the store of these a second time
-    regtestLateNews :: IORef [Chain],
-    -- | The socket of Valkey on this computer, to empty its keys
-    regtestValkey :: FilePath
+    regtestManager :: Manager
   }
 
--- | Why a spec has no chains
-data NoChains
-  = -- | The regtests cannot run here: Podman cannot run containers, or
-    -- @HW_NO_REGTEST@ is set. Each test is pending, with the reason.
-    Skipped String
-  | -- | Podman can run containers, and the pod did not start. Each test
-    -- fails, with the reason: a run that skipped them would pass without
-    -- them.
-    NotStarted String
+-- | The programs of one chain, which keep their ports and their folders when
+-- they start again
+data Servers = Servers
+  { workspace :: Workspace,
+    -- | The port of the RPC of the node
+    rpcPort :: Int,
+    storePort :: Int,
+    -- | The programs that run
+    running :: IORef [(Service, Server)],
+    -- | The time the clock of the node is set to, to start the node again
+    -- at that time: a node whose clock is two hours behind its best block
+    -- refuses to start, since the block then comes from the future
+    clock :: IORef Integer,
+    -- | Whether the store may begin to lack transactions of its mempool, and
+    -- say so up to a second late ('mempoolMayFallShort'): 'waitSynced' then
+    -- looks at it a second time
+    lateNews :: IORef Bool
+  }
 
--- | Run the tests of a spec with the chains, or with the reason there are
--- none. One pod serves every test of the spec, and is removed when they
--- end. Used with 'Test.Hspec.aroundAll'.
---
--- A failure after the start is not caught here.
-withRegtest :: (Either NoChains Regtest -> IO ()) -> IO ()
-withRegtest tests = do
-  usable <- regtestUsable
-  case usable of
-    Left why -> tests (Left (Skipped why))
-    Right () -> do
-      started <- newIORef False
-      let onPod running = writeIORef started True >> regtestOf running >>= tests . Right
-          notStarted :: (Exception failure) => failure -> IO ()
-          notStarted failure = do
-            ran <- readIORef started
-            if ran
-              then throwIO failure
-              else tests (Left (NotStarted ("The regtest pod did not start, on a machine where Podman runs containers: " <> show failure)))
-      withGroup regtestPodSpec onPod
-        `catches` [ Handler (\failure -> notStarted (failure :: GroupError)),
-                    Handler (\failure -> notStarted (failure :: EngineError))
-                  ]
+-- | One of the programs of a chain
+data Service = Valkey | Node | Store
+  deriving (Eq, Show)
 
--- | Run one test on two empty chains, with the clock of both nodes at its
--- start, or mark the test pending or failed with the reason there are no
--- chains ('NoChains')
-onChains :: (Regtest -> IO ()) -> Either NoChains Regtest -> Expectation
-onChains _ (Left (Skipped why)) = pendingWith why
-onChains _ (Left (NotStarted why)) = expectationFailure why
-onChains test (Right chains) = startAgain chains >> test chains
+-- | Run a test on two empty chains of its own, with the clock of both nodes
+-- at its start. The programs end with the test.
+onChains :: (Regtest -> IO ()) -> Expectation
+onChains test =
+  withServers $ \core ->
+    withServers $ \cash -> do
+      -- No connection is kept between two requests: a program that started
+      -- again does not know it
+      manager <- newManager defaultManagerSettings {managerIdleConnectionCount = 0}
+      let chains = Regtest {regtestServers = \chain -> if chain == Btc then core else cash, regtestManager = manager}
+      startAgain chains
+      test chains
+  where
+    withServers use = withWorkspace $ \space -> do
+      nodePort <- freePort space
+      port <- freePort space
+      servers <- Servers space nodePort port <$> newIORef [] <*> newIORef epoch <*> newIORef False
+      createDirectory (nodeFolder servers)
+      -- The store reads this file too, to find its node
+      writeFile (nodeFolder servers </> "bitcoin.conf") . unlines $
+        ["regtest=1", "[regtest]", "rpcbind=127.0.0.1", "rpcallowip=127.0.0.1", "rpcport=" <> show servers.rpcPort]
+      use servers
 
--- | Start both chains again from their first block, with the clock of
--- both nodes at its start. Every test begins with this. A test also calls
--- it to put a new chain under a wallet that has a history.
---
--- A chain that nothing changed since it last started is as it was then,
--- and stays: starting it again takes seconds, and most tests use one
--- chain. A chain counts as changed ('touch') after a call of its node
--- that is not 'readOnly', a container of it replaced, stopped or started,
--- a run of hw that named its network ('chainsOfHwRuns'), or with a
--- transaction in the mempool of its node, which hw may have sent.
---
--- The store and the node of each changed chain go, with their data, and
--- Valkey is emptied of the keys of that store, in that order: a store that
--- still ran could write its keys again. A chain that never started has no
--- containers and no keys, and skips this ('regtestStarted'). Then both
--- chains start at once: the node, with an empty wallet, then the store, and
--- this waits until the store is in step with its node.
+-- | Start both chains from their first block, with nothing of what they held
+-- before, and the clock of both nodes at its start. Every test begins with
+-- this. A test also calls it to put a new chain under a wallet that has a
+-- history: the stores keep their addresses.
 startAgain :: Regtest -> IO ()
-startAgain chains = do
-  mapM_ (touch chains) =<< chainsOfHwRuns chains
-  touched <- readIORef (regtestTouched chains)
-  -- hw changes a chain only by sending a transaction through its store,
-  -- which hands it to its node: a sending on a chain that nothing marked
-  -- left the transaction in the mempool of the node
-  holding <- filterM (fmap (not . null) . mempoolOf chains) (filter (`notElem` touched) [Btc, Bch])
-  let again = filter (`elem` (touched <> holding)) [Btc, Bch]
-  unless (null again) $ do
-    started <- readIORef (regtestStarted chains)
-    let old = filter (`elem` started) again
-    unless (null old) $ do
-      void . podmanChecked $
-        ["rm", "--force", "--ignore", "--time", "0"] <> [containerName (regtestPod chains) (name chain) | chain <- old, name <- [storeName, nodeName]]
-      forM_ old $ forgetKeys (regtestValkey chains)
-    modifyIORef' (regtestStarted chains) (again <>)
-    forM_ again $ \chain -> do
-      removePathForcibly (regtestFolder chains </> nodeFolder chain)
-      removePathForcibly (regtestFolder chains </> storeFolder chain)
-    times <- readIORef (regtestClock chains)
-    writeIORef (regtestClock chains) ([(chain, epoch) | chain <- again] <> filter ((`notElem` again) . fst) times)
-    mapConcurrently_ fresh again
-    writeIORef (regtestTouched chains) []
+startAgain chains = mapConcurrently_ fresh [Btc, Bch]
   where
     fresh chain = do
-      -- the node does not make its data directory
-      createDirectoryIfMissing True (regtestFolder chains </> nodeFolder chain)
-      runContainer chains (nodeContainer chain epoch [])
-      nodeStarted chains chain
-      mempoolMayFallShort chains chain
-      runContainer chains (storeContainer chain Nothing defaultTxAge)
+      let servers = regtestServers chains chain
+      mapM_ (kill . snd) =<< readIORef servers.running
+      writeIORef servers.running []
+      removePathForcibly (chainFolder servers)
+      removePathForcibly (storeFolder servers)
+      writeIORef servers.clock epoch
+      startValkey servers
+      startNode chains chain []
+      startStore chains chain Nothing defaultTxAge
       waitSynced chains chain
 
--- | Delete the keys of the store of a chain in Valkey, which listens on the
--- socket given. Each store keeps its keys under the name of its network.
--- The command is sent over the socket in the protocol RESP, as a call of
--- @valkey-cli@ would send it, without a Podman call. An error reply throws
--- an exception with its text.
-forgetKeys :: FilePath -> Chain -> IO ()
-forgetKeys socketPath chain = bracket (socket AF_UNIX Stream defaultProtocol) close $ \sock -> do
-  connect sock (SockAddrUnix socketPath)
-  sendAll sock (respCommand ["EVAL", "for _, k in ipairs(redis.call('KEYS', ARGV[1])) do redis.call('DEL', k) end", "0", "hs3:" <> networkOf chain <> ":*"])
-  reply <- recvLine sock ""
-  when ("-" `ByteString.isPrefixOf` reply) $
-    ioError (userError ("Valkey refused the deletion of the keys of " <> networkOf chain <> ": " <> trim (Char8.unpack (ByteString.drop 1 reply))))
-  where
-    recvLine sock soFar
-      | "\r\n" `ByteString.isSuffixOf` soFar = return soFar
-      | otherwise = do
-          more <- recv sock 4096
-          if ByteString.null more
-            then ioError (userError "Valkey closed the connection before it answered")
-            else recvLine sock (soFar <> more)
+{- The programs -}
 
--- | A command of Valkey as an array of bulk strings of RESP
-respCommand :: [String] -> ByteString
-respCommand arguments = Char8.concat (header : concatMap bulk encoded)
-  where
-    encoded = map (Text.Encoding.encodeUtf8 . Text.pack) arguments
-    header = Char8.pack ("*" <> show (length arguments) <> "\r\n")
-    bulk argument = [Char8.pack ("$" <> show (ByteString.length argument) <> "\r\n"), argument, "\r\n"]
+-- | The data folder of the node of a chain, the folder of its regtest chain
+-- there, and the folder of the store
+nodeFolder, chainFolder, storeFolder :: Servers -> FilePath
+nodeFolder servers = folder servers.workspace </> ".bitcoin"
+chainFolder servers = nodeFolder servers </> "regtest"
+storeFolder servers = folder servers.workspace </> "store"
 
--- | Whether the regtests can run here, or why not: a variable set to skip
--- them, no engine that can run containers, or Docker as the engine that
--- testbed chose. The harness starts the nodes and the stores itself in the
--- pod, a thing of Podman alone ('runContainer').
-regtestUsable :: IO (Either String ())
-regtestUsable = do
-  skip <- lookupEnv "HW_NO_REGTEST"
-  case skip of
-    Just set | set `notElem` ["", "0"] -> return (Left "HW_NO_REGTEST is set")
-    _ -> engineUsable >>= either (return . Left) (const podmanChosen)
-  where
-    podmanChosen =
-      whichEngine >>= \case
-        Podman -> return (Right ())
-        Docker -> return (Left "The regtests need Podman, and testbed chose Docker: TESTBED_ENGINE=podman chooses Podman")
+-- | The socket of the Valkey of a chain
+valkeySocket :: Servers -> FilePath
+valkeySocket servers = folder servers.workspace </> "valkey"
 
-{- The pod -}
+-- | Start a program of a chain, and wait until it is ready
+startService :: Servers -> Service -> Program -> [String] -> Ready -> IO ()
+startService servers service program arguments ready = do
+  server <- start servers.workspace program arguments ready
+  modifyIORef' servers.running ((service, server) :)
 
--- | The pod of the chains: Valkey alone at first. The node and the store
--- of each chain are containers that the first 'startAgain' of the pod
--- starts, as it would start them again anyway: a pod that started them
--- too would start each twice.
---
--- The data of the nodes and of the stores is in the folder of the pod,
--- which is in memory and goes with the pod. The RPC port of each node and
--- the port of each store are published on random ports of the loopback
--- interface, so that several test runs share a computer: hw takes its
--- store as a URL, and so do the tests the RPC of a node, so a socket would
--- not do. Valkey listens on a socket of the pod alone. Podman publishes
--- the ports of a pod when it makes the pod, and testbed takes them
--- from the containers of the spec: the container of Valkey carries those
--- of the nodes and of the stores.
---
--- The pod is ready when the socket of Valkey takes connections.
--- 'startAgain' waits for the nodes and the stores. testbed would wait
--- for a published port with a helper container of one more image, and the
--- tests pull only the images of their table.
-regtestPodSpec :: GroupSpec
-regtestPodSpec =
-  (containerGroup "hw-regtest" [valkeyContainer {endpoints = valkeyContainer.endpoints <> published}])
-    { ready = [Accepts "redis"],
-      readyWithin = 120
-    }
-  where
-    published =
-      concat [(nodeContainer chain epoch []).endpoints <> (storeContainer chain Nothing defaultTxAge).endpoints | chain <- [Btc, Bch]]
+-- | Ask a program of a chain to end, and wait until it has: a node writes its
+-- mempool to its folder, and a store closes its database
+stopService :: Regtest -> Chain -> Service -> IO ()
+stopService chains chain service = do
+  let servers = regtestServers chains chain
+  found <- lookup service <$> readIORef servers.running
+  case found of
+    Nothing -> ioError (userError ("The " <> show service <> " of " <> chainName chain <> " does not run"))
+    Just server -> stop server >> modifyIORef' servers.running (filter ((/= service) . fst))
 
--- | Valkey, the Redis of both stores, from its image and as its user, on
--- the socket @redis@ of the pod, with nothing saved to disk. Each store
--- keeps its keys under the name of its network, so one Valkey does for
--- both.
+-- | Start the Valkey of a chain, the Redis of its store, with nothing saved
+-- to disk.
 --
 -- It evicts the keys that expire, the least used first (@volatile-lru@):
 -- haskoin-store refuses to start on a Redis that never evicts,
 -- whose cache of extended keys would grow without end.
-valkeyContainer :: ContainerSpec
-valkeyContainer =
-  (container "valkey" valkeyImage)
-    { command = ["--port", "0", "--unixsocket", socketInside "redis", "--unixsocketperm", "777", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"],
-      memory = Just "256m",
-      endpoints = [Native "redis"]
-    }
+startValkey :: Servers -> IO ()
+startValkey servers =
+  startService servers Valkey valkey arguments (Prints "Ready to accept connections")
+  where
+    arguments =
+      ["--port", "0", "--unixsocket", valkeySocket servers]
+        <> ["--save", "", "--appendonly", "no"]
+        <> ["--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
 
--- | The container of the node of a chain, with its clock at the time given
--- and more options, such as @-minrelaytxfee=0.0002@.
---
--- Its data directory is in the folder of the pod, made before it starts
--- ('startAgain'). It runs as root of its container, which is the user of
--- the tests on this computer, as the store must read its block files, and
--- the tests remove them.
+-- | Start the node of a chain, with its clock at the time it was set to and
+-- more options, such as @-minrelaytxfee=0.0002@, and give it its wallet.
 --
 -- The node has no peers. Its last block is always old, as the clock of the
 -- tests is in 2026 and the first block of regtest of 2011; @-maxtipage@ of
--- some sixty years keeps it out of its initial block download, which a
--- store before haskoin-store cc09fef9 waited out. It tells its store of
--- each block and transaction over ZeroMQ, on a socket of the pod, with the
--- topics the store reads.
-nodeContainer :: Chain -> Integer -> [String] -> ContainerSpec
-nodeContainer chain time more =
-  (container (nodeName chain) (if chain == Btc then coreImage else cashNodeImage))
-    { memory = Just "1g",
-      options = ["--user", "0:0"],
-      command =
-        [ "-regtest",
-          "-datadir=" <> dataDir,
-          "-printtoconsole",
-          "-server",
-          "-rpcuser=test",
-          "-rpcpassword=test",
-          "-rpcbind=0.0.0.0",
-          "-rpcallowip=0.0.0.0/0",
-          "-rpcport=" <> show (rpcPort chain),
-          "-listen=0",
-          "-txindex=1",
-          "-fallbackfee=0.0002",
-          "-dbcache=16",
-          "-maxmempool=16",
-          "-maxtipage=2000000000",
-          clockOption time,
-          "-zmqpubhashtx=" <> zmq,
-          "-zmqpubhashblock=" <> zmq
-        ]
-          <> ( case chain of
-                 -- each block connected and disconnected; Bitcoin Core
-                 -- writes a Unix socket as unix:
-                 Btc -> ["-nodebuglogfile", "-zmqpubsequence=" <> zmq]
-                 -- releases of Bitcoin Cash Node stop serving RPC some
-                 -- months after they come out unless told not to; it
-                 -- writes a Unix socket as ipc://
-                 Bch -> ["-expire=0", "-zmqpubhashds=" <> zmq]
-             )
-          <> more,
-      endpoints = [Published (rpcEndpoint chain) (rpcPort chain)]
-    }
-  where
-    dataDir = socketFolder </> nodeFolder chain
-    zmq = case chain of
-      Btc -> "unix:" <> socketInside "zmq-btc"
-      Bch -> "ipc://" <> socketInside "zmq-bch"
-
--- | The container of the store of a chain, with limits on the age of its
--- last block and of its last transaction, in seconds. With no limit on
--- the age of its last block, the store takes the one of its chain, which
--- on regtest is none: @max-age@ is @-1@ in its @/health@.
+-- some sixty years keeps it out of its initial block download. It tells its
+-- store of each block and transaction over ZeroMQ, with the topics the store
+-- reads.
 --
--- The store is the program @haskoin-store@ of the flake, run as root of
--- its container as the node is. It trusts its node: it reads the chain over the RPC of
--- the node and from its block files, and hears of each change over
--- ZeroMQ. It has no prices, which would ask a server on the Internet. Its
+-- Bitcoin Cash Node makes and loads a wallet of its own; Bitcoin Core loads
+-- none until it is told to, and the tests make it one, @miner@, at the start
+-- of a chain. Its wallet is made with the clock of the node, which then holds
+-- every block of the chain as one that it may hold coins of.
+startNode :: Regtest -> Chain -> [String] -> IO ()
+startNode chains chain more = do
+  let servers = regtestServers chains chain
+  time <- readIORef servers.clock
+  -- Both nodes print this line once their RPC answers
+  startService servers Node program (arguments servers time) (Prints "Done loading")
+  wallets <- rpc chains chain "listwallets" []
+  when (wallets == Json.Array mempty) $ do
+    made <- doesDirectoryExist (chainFolder servers </> "wallets" </> "miner")
+    void $ rpc chains chain (if made then "loadwallet" else "createwallet") [Json.String "miner"]
+  where
+    program = case chain of
+      Btc -> bitcoinCore
+      Bch -> bitcoinCashNode
+    arguments servers time =
+      [ "-printtoconsole",
+        "-server",
+        "-listen=0",
+        "-txindex=1",
+        "-fallbackfee=0.0002",
+        "-dbcache=16",
+        "-maxmempool=16",
+        "-maxtipage=2000000000",
+        "-mocktime=" <> show time,
+        "-zmqpubhashtx=" <> zmq servers,
+        "-zmqpubhashblock=" <> zmq servers
+      ]
+        <> ( case chain of
+               -- each block connected and disconnected
+               Btc -> ["-nodebuglogfile", "-zmqpubsequence=" <> zmq servers]
+               -- releases of Bitcoin Cash Node stop serving RPC some
+               -- months after they come out unless told not to
+               Bch -> ["-expire=0", "-zmqpubhashds=" <> zmq servers]
+           )
+        <> more
+    -- Bitcoin Core writes a Unix socket as unix:, Bitcoin Cash Node as ipc://
+    zmq :: Servers -> String
+    zmq servers = (if chain == Btc then "unix:" else "ipc://") <> folder servers.workspace </> "zmq"
+
+-- | Start the store of a chain, with limits on the age of its last block and
+-- of its last transaction, in seconds, and wait until it answers. With no
+-- limit on the age of its last block, the store takes the one of its chain,
+-- which on regtest is none: @max-age@ is @-1@ in its @/health@.
+--
+-- It has no prices, which would ask a server on the Internet. Its
 -- Haskell runtime takes two cores and a small allocation area: by itself
 -- it takes every core, and 64 MiB for each.
-storeContainer :: Chain -> Maybe Int -> Int -> ContainerSpec
-storeContainer chain blockAge txAge =
-  (container (storeName chain) storeImage)
-    { memory = Just "1g",
-      options = ["--user", "0:0"],
-      command =
-        [ "--net",
-          networkOf chain,
-          "--dir",
-          socketFolder </> storeFolder chain,
-          "--port",
-          show (storePort chain),
-          "--node-rpc",
-          "http://test:test@127.0.0.1:" <> show (rpcPort chain) <> "/",
-          "--node-blocks",
-          socketFolder </> nodeFolder chain </> "regtest" </> "blocks",
-          "--redis-url",
-          "unix:" <> socketInside "redis",
-          "--tx-timeout",
-          show txAge,
-          "--no-blockchain-info"
-        ]
-          <> concat [["--block-timeout", show limit] | Just limit <- [blockAge]]
-          <> ["+RTS", "-N2", "-A8m", "-RTS"],
-      endpoints = [Published (storeEndpoint chain) (storePort chain)]
-    }
+startStore :: Regtest -> Chain -> Maybe Int -> Int -> IO ()
+startStore chains chain blockAge txAge = do
+  mempoolMayFallShort chains chain
+  startService servers Store haskoinStore arguments . Answers $ do
+    answered <- storeJson chains chain "health"
+    when (answered == Nothing) $ ioError (userError "The store does not answer")
+  where
+    servers = regtestServers chains chain
+    arguments =
+      ["--net", networkOf chain, "--dir", storeFolder servers]
+        <> ["--host", "127.0.0.1", "--port", show servers.storePort]
+        <> ["--redis-url", "unix:" <> valkeySocket servers]
+        <> ["--tx-timeout", show txAge]
+        <> concat [["--block-timeout", show limit] | Just limit <- [blockAge]]
+        <> ["--no-blockchain-info"]
+        <> ["+RTS", "-N2", "-A8m", "-RTS"]
 
 -- | The limit of a store on the age of its last transaction, unless a test
 -- sets another ('startStoreWith'): a hundred years. A regtest chain is as
@@ -559,195 +424,25 @@ storeContainer chain blockAge txAge =
 defaultTxAge :: Int
 defaultTxAge = 3153600000
 
--- | The names of the containers of a chain, and of their folders in the
--- folder of the pod
-nodeName, storeName, nodeFolder, storeFolder :: Chain -> String
-nodeName chain = "node-" <> chainName chain
-storeName chain = "store-" <> chainName chain
-nodeFolder = chainName
-storeFolder = storeName
+-- | Wait until the check holds, or throw after two minutes, with what the
+-- action given last says of it
+waitUntil :: IO Bool -> IO String -> IO ()
+waitUntil check why = do
+  held <- heldWithin 120 check
+  unless held $ why >>= \said -> ioError (userError (said <> ", after two minutes"))
 
--- | The ports of a chain in the pod: the RPC of its node, and its store
-rpcPort, storePort :: Chain -> Int
-rpcPort Btc = 18443
-rpcPort Bch = 18453
-storePort Btc = 3001
-storePort Bch = 3002
-
--- | The names of the endpoints of a chain: the RPC of its node, and its
--- store
-rpcEndpoint, storeEndpoint :: Chain -> String
-rpcEndpoint chain = "rpc-" <> chainName chain
-storeEndpoint chain = "store-" <> chainName chain
-
--- | How to reach the chains of a pod that runs.
---
--- No connection is kept open between two requests. A node that starts
--- again leaves the connections to its published port open on this side,
--- and the next request on one of them waited thirty seconds for an
--- answer.
-regtestOf :: Container.Group -> IO Regtest
-regtestOf running = do
-  valkeySocket <- case Container.address running "redis" of
-    UnixSocket path -> return path
-    TcpPort _ _ -> ioError (userError "The endpoint redis is a port, not a socket in the folder of the pod")
-  let folder = takeDirectory valkeySocket
-  core <- urlOf (rpcEndpoint Btc)
-  cash <- urlOf (rpcEndpoint Bch)
-  coreStore <- urlOf (storeEndpoint Btc)
-  cashStore <- urlOf (storeEndpoint Bch)
-  manager <- newManager defaultManagerSettings {managerIdleConnectionCount = 0}
-  clock <- newIORef []
-  images <- newIORef []
-  touched <- newIORef [Btc, Bch]
-  started <- newIORef []
-  late <- newIORef []
-  writeFile (folder </> hwRunsFile) ""
-  let chains =
-        Regtest
-          { regtestPod = running,
-            regtestFolder = folder,
-            regtestStore = \chain -> if chain == Btc then coreStore else cashStore,
-            regtestRpc = \chain -> if chain == Btc then core else cash,
-            regtestManager = manager,
-            regtestClock = clock,
-            regtestImages = images,
-            regtestTouched = touched,
-            regtestStarted = started,
-            regtestLateNews = late,
-            regtestValkey = valkeySocket
-          }
-  -- Fetch every program now, in this one thread, before any test: the
-  -- first test pays no fetch, and no fetch runs while another thread of
-  -- 'startAgain' starts a container. A testbed before 2321f23 leaked its
-  -- lock of the volume of Nix into such a container, and every later
-  -- fetch, in every process, waited for it.
-  mapM_ (imageOf chains) [coreImage, cashNodeImage, storeImage]
-  return chains
-  where
-    urlOf endpoint = case Container.address running endpoint of
-      TcpPort host port -> return ("http://" <> host <> ":" <> show port <> "/")
-      UnixSocket path -> ioError (userError ("The endpoint " <> endpoint <> " is the socket " <> path <> ", not a port"))
-
--- | Put a new container of the spec in the place of the container of that
--- name in the pod, which is removed at once if it is still there: a node or
--- a store that starts with other options, or from empty. The container
--- has what testbed gives every container of a pod: its label, which
--- removes it with the pod, and the folder of the pod.
-replace :: Regtest -> ContainerSpec -> IO ()
-replace chains spec = do
-  touchContainer chains spec.name
-  removeContainer chains spec.name
-  runContainer chains spec
-
--- | Start a container of the spec in the pod, where no container of that
--- name is. A program of a flake runs from the volume of Nix, mounted
--- read-only, as its entry point, as testbed starts it.
-runContainer :: Regtest -> ContainerSpec -> IO ()
-runContainer chains spec = do
-  (ref, program) <- imageOf chains spec.image
-  void . podmanChecked $
-    [ "run",
-      "--detach",
-      "--pod",
-      groupName (regtestPod chains),
-      "--name",
-      containerName (regtestPod chains) spec.name,
-      "--label",
-      runLabel <> "=" <> runName,
-      "--volume",
-      regtestFolder chains <> ":" <> socketFolder <> ":z"
-    ]
-      <> maybe [] (\limit -> ["--memory", limit]) spec.memory
-      <> concat [["--env", key <> "=" <> value] | (key, value) <- spec.env]
-      <> maybe [] (\path -> ["--volume", nixVolume <> ":/nix:ro", "--entrypoint", path]) program
-      <> spec.options
-      <> [ref]
-      <> spec.command
-
--- | The reference of the image of a container, and the path of its
--- program if it is one of a flake, which Nix fetches: ensured once for the
--- pod
-imageOf :: Regtest -> Image -> IO (String, Maybe FilePath)
-imageOf chains image = do
-  let key = show image
-  known <- lookup key <$> readIORef (regtestImages chains)
-  case known of
-    Just ensured -> return ensured
-    Nothing -> do
-      ref <- ensureImage image
-      program <- case image of
-        Flake flake -> Just <$> realise flake
-        _ -> return Nothing
-      modifyIORef' (regtestImages chains) ((key, (ref, program)) :)
-      return (ref, program)
-
--- | Note that a chain may have changed, so that 'startAgain' starts it again
-touch :: Regtest -> Chain -> IO ()
-touch chains chain = modifyIORef' (regtestTouched chains) (chain :)
-
--- | The chains that the runs of hw since the last call named with
--- @--network@, from the file of the pod that every home of 'withHomeOn'
--- links to ('hwRunsFile'), which this empties. A run that names no network
--- is on the default one, or on all of them for sync: what it may have
--- changed, 'startAgain' finds in the mempools of the nodes.
-chainsOfHwRuns :: Regtest -> IO [Chain]
-chainsOfHwRuns chains = do
-  let runs = regtestFolder chains </> hwRunsFile
-  noted <- lines . Text.unpack <$> Text.readFile runs
-  writeFile runs ""
-  return [chain | line <- noted, name <- named (read line), chain <- [Btc, Bch], networkOf chain == name]
-  where
-    named args =
-      [name | (flag, name) <- zip args (drop 1 args), flag `elem` ["--network", "-n"]]
-        <> [name | arg <- args, Just name <- [stripPrefix "--network=" arg]]
-
--- | Note that the chains a container of the pod serves may have changed,
--- by the name of the container: those of its node or of its store, or
--- both for Valkey, which serves both stores
-touchContainer :: Regtest -> String -> IO ()
-touchContainer chains name = mapM_ (touch chains) (if null served then [Btc, Bch] else served)
-  where
-    served = [chain | chain <- [Btc, Bch], name `elem` [nodeName chain, storeName chain]]
-
--- | Remove a container of the pod at once, if it is there
-removeContainer :: Regtest -> String -> IO ()
-removeContainer chains name = void $ podmanChecked ["rm", "--force", "--ignore", "--time", "0", containerName (regtestPod chains) name]
-
--- | Stop a container of the pod as its program asks to be stopped, and
--- wait until it has: a node writes its mempool to its folder, and a store
--- closes its database. Half a minute at most, then it is killed.
-stopContainer :: Regtest -> String -> IO ()
-stopContainer chains name = touchContainer chains name >> void (podmanChecked ["stop", "--time", "30", containerName (regtestPod chains) name])
-
--- | Run podman with the arguments, and give its exit code and what it
--- printed. A call that has not ended after ten minutes is stuck, and
--- throws.
-podman :: [String] -> IO (ExitCode, String, String)
-podman = engineStatus 600
-
--- | Run podman with the arguments, which must succeed, and give what it
--- printed
-podmanChecked :: [String] -> IO String
-podmanChecked arguments = do
-  (code, out, err) <- podman arguments
-  when (code /= ExitSuccess) $
-    ioError (userError ("podman " <> unwords arguments <> " failed: " <> trim (out <> err)))
-  return out
-
--- | Try the check until it holds, with a pause of the given microseconds
--- after each try, for the given seconds at most: whether it held
-waitFor :: Int -> Int -> IO Bool -> IO Bool
-waitFor pause seconds check = do
+-- | Try the check until it holds, more slowly each time, for the given
+-- seconds at most: whether it held
+heldWithin :: Double -> IO Bool -> IO Bool
+heldWithin seconds check = do
   started <- getMonotonicTime
-  let trying = do
+  let trying pause = do
         holds <- check
-        late <- (> started + fromIntegral seconds) <$> getMonotonicTime
-        if holds || late then return holds else threadDelay pause >> trying
-  trying
-
-trim :: String -> String
-trim = dropWhileEnd isSpace . dropWhile isSpace
+        late <- (> started + seconds) <$> getMonotonicTime
+        -- The pause between two questions to a program that says nothing
+        -- by itself
+        if holds || late then return holds else threadDelay pause >> trying (min 200000 (2 * pause))
+  trying 10000
 
 {- The clock -}
 
@@ -756,37 +451,25 @@ trim = dropWhileEnd isSpace . dropWhile isSpace
 epoch :: Integer
 epoch = 1767225600
 
--- | The option that starts a node with its clock at the time given
-clockOption :: Integer -> String
-clockOption time = "-mocktime=" <> show time
-
 -- | Set the clock of the node of a chain, and keep the time, to start the
 -- node again at that time
 setClock :: Regtest -> Chain -> Integer -> IO ()
 setClock chains chain time = do
   void $ rpc chains chain "setmocktime" [Json.Number (fromIntegral time)]
-  times <- readIORef (regtestClock chains)
-  writeIORef (regtestClock chains) ((chain, time) : filter ((/= chain) . fst) times)
-
--- | The time the clock of the node of a chain is set to. A node that
--- starts with a clock two hours behind its best block refuses to start,
--- since the block then comes from the future, so a node starts again at
--- this time.
-clockOf :: Regtest -> Chain -> IO Integer
-clockOf chains chain = do
-  times <- readIORef (regtestClock chains)
-  maybe (ioError (userError ("The clock of the node of " <> chainName chain <> " was never set"))) return (lookup chain times)
+  writeIORef (regtestServers chains chain).clock time
 
 {- The nodes -}
 
 -- | Call a method of the node of a chain, which must succeed
 rpc :: Regtest -> Chain -> Text -> [Json.Value] -> IO Json.Value
 rpc chains chain name params = do
-  unless (name `elem` readOnly) $ touch chains chain
-  request <- parseRequest (regtestRpc chains chain)
+  let servers = regtestServers chains chain
+  request <- parseRequest ("http://127.0.0.1:" <> show servers.rpcPort <> "/")
+  -- The node writes a new cookie each time it starts
+  (user, password) <- Char8.break (== ':') <$> ByteString.readFile (chainFolder servers </> ".cookie")
   let body = Json.object ["jsonrpc" Json..= ("1.0" :: Text), "id" Json..= ("test" :: Text), "method" Json..= name, "params" Json..= params]
       posted =
-        applyBasicAuth "test" "test" $
+        applyBasicAuth user (ByteString.drop 1 password) $
           request {method = "POST", requestBody = RequestBodyLBS (Json.encode body), requestHeaders = [("Content-Type", "text/plain")]}
   response <- httpLbs posted (regtestManager chains)
   case Json.decode (responseBody response) of
@@ -794,10 +477,6 @@ rpc chains chain name params = do
       | Just result <- field "result" answered, field "error" answered `elem` [Nothing, Just Json.Null] -> return result
       | Just failure <- field "error" answered -> ioError (userError (Text.unpack name <> " failed on the node of " <> chainName chain <> ": " <> show failure))
     _ -> ioError (userError ("The node of " <> chainName chain <> " gave no answer to " <> Text.unpack name))
-
--- | The methods of a node that change nothing in it
-readOnly :: [Text]
-readOnly = ["getbestblockhash", "getblockchaininfo", "getblockcount", "getblockhash", "getmempoolentry", "getrawmempool", "getrawtransaction", "gettxout", "listunspent", "listwallets"]
 
 -- | A field of a JSON object
 field :: Text -> Json.Value -> Maybe Json.Value
@@ -1089,8 +768,8 @@ giveBack chains chain lowest = do
 -- its node holds, and drops what its node forgot.
 forgetMempool :: Regtest -> Chain -> IO ()
 forgetMempool chains chain = do
-  stopContainer chains (nodeName chain)
-  removePathForcibly (regtestFolder chains </> nodeFolder chain </> "regtest" </> "mempool.dat")
+  stopService chains chain Node
+  removePathForcibly (chainFolder (regtestServers chains chain) </> "mempool.dat")
   startNode chains chain []
   waitSynced chains chain
 
@@ -1100,40 +779,13 @@ forgetMempool chains chain = do
 -- it stops. The options last until the node next starts.
 restartNode :: Regtest -> Chain -> String -> IO ()
 restartNode chains chain more = do
-  stopContainer chains (nodeName chain)
+  stopService chains chain Node
   startNode chains chain (words more)
   waitSynced chains chain
 
--- | Start a new container of the node of a chain, with its clock at the
--- time it was set to and the options given, and wait until it answers
-startNode :: Regtest -> Chain -> [String] -> IO ()
-startNode chains chain more = do
-  time <- clockOf chains chain
-  replace chains (nodeContainer chain time more)
-  nodeStarted chains chain
-
--- | Wait until the node of a chain that started answers its RPC, and give
--- it its wallet: a minute and a half at most. Bitcoin Cash Node makes and
--- loads a wallet of its own; Bitcoin Core loads none until it is told to,
--- and the tests make it one, @miner@, at the start of a chain. Its wallet
--- is made with the clock of the node, which then holds every block of the
--- chain as one that it may hold coins of.
-nodeStarted :: Regtest -> Chain -> IO ()
-nodeStarted chains chain = do
-  up <- waitFor 10000 90 (either (const False) (const True) <$> attempt (rpc chains chain "getblockchaininfo" []))
-  unless up $ do
-    said <- Container.logs (regtestPod chains) (nodeName chain)
-    ioError (userError ("The node of " <> chainName chain <> " did not start: " <> unlines (lastLines 20 said)))
-  wallets <- rpc chains chain "listwallets" []
-  when (wallets == Json.Array mempty) $ do
-    loaded <- attempt (rpc chains chain "loadwallet" [Json.String "miner"])
-    either (const (void (rpc chains chain "createwallet" [Json.String "miner"]))) (const (return ())) loaded
-  where
-    lastLines count = reverse . take count . reverse . lines
-
 -- | Wait until the store of a chain has the best block of its node, holds
 -- the mempool of its node and no more, says it is healthy, and says that
--- its mempool has every transaction of its node: a minute at most. hw
+-- its mempool has every transaction of its node. hw
 -- refuses a store that says less of its mempool
 -- ('Haskoin.Wallet.Store.mempoolLoading').
 --
@@ -1148,16 +800,14 @@ waitSynced chains chain = do
         answered <- fromStore "health"
         when (saysShort answered) $ writeIORef saidShort True
         return answered
-      inStepWithinAMinute = do
-        inStep <- waitFor 10000 60 (null <$> behind health)
-        unless inStep $ do
-          why <- behind health
-          ioError (userError ("The store of " <> chainName chain <> " is not in step with its node after a minute: " <> unwords why))
-  inStepWithinAMinute
-  late <- atomicModifyIORef' (regtestLateNews chains) (\noted -> (filter (/= chain) noted, chain `elem` noted))
+      inStep = waitUntil (null <$> behind health) $ do
+        why <- behind health
+        return ("The store of " <> chainName chain <> " is not in step with its node: " <> unwords why)
+  inStep
+  late <- atomicModifyIORef' (regtestServers chains chain).lateNews (False,)
   when late $ do
-    _ <- waitFor 10000 newsAge (health >> readIORef saidShort)
-    inStepWithinAMinute
+    _ <- heldWithin newsAge (health >> readIORef saidShort)
+    inStep
   where
     -- What the store is behind in, each as a few words: nothing when it
     -- is in step. The store is also asked for each transaction of the
@@ -1212,18 +862,17 @@ waitSynced chains chain = do
 -- because its mempool was whole again before it looked, is asked again
 -- 'newsAge' after it was first found in step.
 mempoolMayFallShort :: Regtest -> Chain -> IO ()
-mempoolMayFallShort chains chain = atomicModifyIORef' (regtestLateNews chains) (\noted -> (chain : noted, ()))
+mempoolMayFallShort chains chain = writeIORef (regtestServers chains chain).lateNews True
 
 -- | Wait until the store of a chain names the generation of its mempool
--- ('Haskoin.Wallet.Store.mempoolGeneration'): a minute at most. A new store
+-- ('Haskoin.Wallet.Store.mempoolGeneration'). A new store
 -- names none until its mempool has held a transaction, and says so from a
 -- view up to 'newsAge' old. hw refuses such a store when a sync finds a
 -- transaction gone.
 waitGeneration :: Regtest -> Chain -> IO ()
-waitGeneration chains chain = do
-  named <- waitFor 10000 60 (names <$> storeJson chains chain "health")
-  unless named $
-    ioError (userError ("The store of " <> chainName chain <> " names no generation of its mempool after a minute"))
+waitGeneration chains chain =
+  waitUntil (names <$> storeJson chains chain "health") $
+    return ("The store of " <> chainName chain <> " names no generation of its mempool")
   where
     names health =
       or
@@ -1236,8 +885,9 @@ waitGeneration chains chain = do
 
 -- | The age, in seconds, past which a Haskoin Store 4 no longer answers
 -- from its view of the shared mempool: the freshness window of
--- @docs\/design\/pool-view-cache.md@ of haskoin-store
-newsAge :: Int
+-- @docs\/design\/pool-view-cache.md@ of haskoin-store. The store says nothing
+-- when its view is renewed, so this is a time, and not an event.
+newsAge :: Double
 newsAge = 1
 
 -- | The JSON answer of the store of a chain to the path given, after its
@@ -1245,7 +895,7 @@ newsAge = 1
 -- starting. A health check that fails answers 503, with its report.
 storeJson :: Regtest -> Chain -> String -> IO (Maybe Json.Value)
 storeJson chains chain path = do
-  request <- parseRequest (regtestStore chains chain <> path)
+  request <- parseRequest (storeOf chains chain <> path)
   answered <- try (httpLbs request (regtestManager chains))
   return $ case answered of
     Right response | statusCode (responseStatus response) `elem` [200, 503] -> Json.decode (responseBody response)
@@ -1254,23 +904,13 @@ storeJson chains chain path = do
 
 {- The services -}
 
--- | Stop a container of the pod: @node-btc@, @node-bch@, @store-btc@ or
--- @store-bch@. Podman keeps the port of a stopped container published:
--- it takes a connection there, finds nothing behind it, and drops it.
-stopService :: Regtest -> String -> IO ()
-stopService = stopContainer
-
 -- | Start a store that was stopped ('stopService'), and wait until it is
 -- in step with its node
-startService :: Regtest -> Chain -> IO ()
-startService chains chain = do
-  touch chains chain
-  mempoolMayFallShort chains chain
-  void $ podmanChecked ["start", containerName (regtestPod chains) (storeName chain)]
-  waitSynced chains chain
+startStoreAgain :: Regtest -> Chain -> IO ()
+startStoreAgain chains chain = startStore chains chain Nothing defaultTxAge >> waitSynced chains chain
 
 -- | Start the store of a chain again with other limits on the age of its
--- last block and of its last transaction, in seconds ('storeContainer'),
+-- last block and of its last transaction, in seconds ('startStore'),
 -- and wait until it is ready: its health has checks, none of type
 -- @preparation@, which a store has while it waits for its node, and it
 -- follows its node. On a quiet chain, it then says it is not healthy when
@@ -1278,11 +918,10 @@ startService chains chain = do
 -- check degraded, which fails nothing.
 startStoreWith :: Regtest -> Chain -> Maybe Int -> Int -> IO ()
 startStoreWith chains chain blockAge txAge = do
-  stopContainer chains (storeName chain)
-  mempoolMayFallShort chains chain
-  replace chains (storeContainer chain blockAge txAge)
-  up <- waitFor 100000 60 (ready <$> storeJson chains chain "health")
-  unless up $ ioError (userError ("The store of " <> chainName chain <> " was not ready again within a minute"))
+  stopService chains chain Store
+  startStore chains chain blockAge txAge
+  waitUntil (ready <$> storeJson chains chain "health") $
+    return ("The store of " <> chainName chain <> " is not ready again")
   where
     -- Past its preparation, and past what every start fails for a moment:
     -- the check of its node, while it checks its chain against the node,
@@ -1297,7 +936,7 @@ startStoreWith chains chain blockAge txAge = do
       _ -> False
 
 -- | Wait until the store of a chain says that its node does not answer:
--- @rpc@ of its check of the node is false. A minute at most.
+-- @rpc@ of its check of the node is false.
 --
 -- A store first notices that the messages of its node stopped, and fails
 -- the check for that alone: it then says that it owes a check of its
@@ -1305,20 +944,22 @@ startStoreWith chains chain blockAge txAge = do
 -- that the node does not answer from the question that each request of
 -- its health makes it ask the node, so the next request says so.
 waitForNodeLost :: Regtest -> Chain -> IO ()
-waitForNodeLost chains chain = do
-  told <- waitFor 100000 60 $ do
-    health <- storeJson chains chain "health"
-    return $ or [(field "rpc" =<< field "data" check) == Just (Json.Bool False) | Just (Json.Array checks) <- [field "checks" =<< health], check <- toList checks, field "type" check == Just (Json.String "node")]
-  unless told $ ioError (userError ("The store of " <> chainName chain <> " did not say within a minute that its node does not answer"))
-
--- | Run an action, and give its exception if it throws one
-attempt :: IO a -> IO (Either SomeException a)
-attempt = try
+waitForNodeLost chains chain =
+  waitUntil (lost <$> storeJson chains chain "health") $
+    return ("The store of " <> chainName chain <> " does not say that its node does not answer")
+  where
+    lost health =
+      or
+        [ (field "rpc" =<< field "data" check) == Just (Json.Bool False)
+        | Just (Json.Array checks) <- [field "checks" =<< health],
+          check <- toList checks,
+          field "type" check == Just (Json.String "node")
+        ]
 
 {- A wallet on the chains -}
 
 -- | Run a test with the home of a wallet of the mnemonic, set up for the
--- chains: each regtest network has its store of the pod, it shows the two
+-- chains: each regtest network has its store, it shows the two
 -- regtest networks and no other, and btcreg is its default network. The
 -- wallet has its portfolio0, made without the store.
 withWallet :: Regtest -> MnemonicPass -> (FilePath -> IO a) -> IO a
@@ -1332,8 +973,6 @@ withWallet chains mnemonic test =
 withHomeOn :: Regtest -> (FilePath -> IO a) -> IO a
 withHomeOn chains test =
   withHome $ \home -> do
-    -- Each run of hw notes its arguments for 'startAgain'
-    createFileLink (regtestFolder chains </> hwRunsFile) (home </> hwRunsFile)
     useStoreOf [] home ""
     forM_ [Btc, Bch] $ \chain -> useStore home chain (storeOf chains chain)
     setShownNetworks home regtestNetworks
@@ -1353,7 +992,7 @@ useStore home chain url = setConfigKey home ("host-" <> Text.pack (networkOf cha
 -- | The address of the store of a chain, as the configuration of hw has
 -- it and as the messages of hw name it
 storeOf :: Regtest -> Chain -> String
-storeOf = regtestStore
+storeOf chains chain = "http://127.0.0.1:" <> show (regtestServers chains chain).storePort <> "/"
 
 -- | Run recover in a home with the mnemonic, and the options given, and
 -- its answer

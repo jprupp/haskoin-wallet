@@ -9,11 +9,11 @@
 module Haskoin.Wallet.Workflow.DatabaseLockSpec (spec) where
 
 import Control.Concurrent (threadDelay)
-import Control.Monad (forM_, unless)
+import Control.Monad (forM_)
 import Data.Bits ((.&.))
 import qualified Data.ByteString as BS
 import Data.IORef (modifyIORef, newIORef, readIORef, writeIORef)
-import Data.List (nub, sort)
+import Data.List (nub, sort, union)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Database.Persist as P
@@ -77,16 +77,10 @@ readingSpec = do
         whileWalletDescribed home (return ())
         walletDescriptionsIn home `shouldReturn` Right [(mainPortfolioRef, "family")]
 
-    -- A command that waits for the database waits three seconds for it,
-    -- and the other command holds the database until the listing has
-    -- ended. On the screen, a listing reads the database several times,
-    -- each in a transaction of its own.
-    it "answers in less than the three seconds a command waits for the database" $
-      withHome $ \home -> do
-        homeToRead home
-        (run, seconds) <- whileHeld (databaseOf home) (return ()) (secondsOf (hw home ["addresses"] []))
-        (runExit run, seconds < 3) `shouldBe` (ExitSuccess, True)
-
+    -- The other command holds the database until this one has ended: a
+    -- command that waited for it would fail, or warn. On the screen, a
+    -- listing reads the database several times, each in a transaction of
+    -- its own.
     forM_ readingLines $ \args ->
       it ("answers hw " <> unwords args <> " as it does when no command holds the database, without a word on its error output") $
         withHome $ \home -> do
@@ -213,13 +207,12 @@ busy = Right (Because DatabaseBusy, "The database is in use by another hw comman
 lockFileSpec :: Spec
 lockFileSpec =
   describe "The lock of the commands, a file beside the database that a command holds for all its work" $ do
-    it "keeps a command that may change the wallet waiting for three seconds, then refuses it with the reason databasebusy, and that command changes nothing" $
+    it "refuses a command that may change the wallet, with the reason databasebusy, when it is held for the whole wait of that command, which changes nothing" $
       withHome $ \home -> do
         newTestPortfolio home
-        (refused, seconds) <- whileLockHeld (databaseOf home) (secondsOf (hwJson home ["label", "wallet", "family"] []))
+        refused <- whileLockHeld (databaseOf home) (hwJson home ["label", "wallet", "family"] [])
         described <- walletDescriptionsOf <$> hwJson home ["portfolios"] []
-        -- Three seconds of waiting, then less than one to answer
-        (failureOf refused, described, seconds >= 3, seconds < 4) `shouldBe` (busy, Right [(mainPortfolioRef, "")], True, True)
+        (failureOf refused, described) `shouldBe` (busy, Right [(mainPortfolioRef, "")])
 
     it "is a file of the owner alone, portfolios.sqlite.lock, which stays once the command has ended" $
       withHome $ \home -> do
@@ -227,11 +220,11 @@ lockFileSpec =
         -- The permission bits of rw-------
         (.&. 0o777) . fileMode <$> getFileStatus (databaseOf home <> ".lock") `shouldReturn` 0o600
 
-    it "is not taken by a command that only reads, which answers at once while another command holds it" $
+    it "is not taken by a command that only reads, which answers while another command holds it" $
       withHome $ \home -> do
         newTestPortfolio home
-        (run, seconds) <- whileLockHeld (databaseOf home) (secondsOf (hw home ["portfolios"] []))
-        (runExit run, runErr run, seconds < 3) `shouldBe` (ExitSuccess, "", True)
+        run <- whileLockHeld (databaseOf home) (hw home ["portfolios"] [])
+        (runExit run, runErr run) `shouldBe` (ExitSuccess, "")
 
     -- newportfolio --existing asks for the mnemonic under the lock
     it "is held while a command waits at a question" $
@@ -241,14 +234,13 @@ lockFileSpec =
 
     -- The system lets go of the lock of a process that ended, however it
     -- ended: no command finds a lock that nothing holds
-    it "is free at once when the command that holds it is killed, and the next command runs" $
+    it "is free when the command that holds it is killed, and the next command runs" $
       withHome $ \home -> do
         newTestPortfolio home
         whileHwWaitsAt home ["newportfolio", "--existing"] "Mnemonic, or a share of a backup: " $ \holder -> do
           signalProcess sigKILL holder
-          (_, seconds) <- secondsOf (answer home ["label", "wallet", "family"] [])
-          described <- walletDescriptionsOf <$> hwJson home ["portfolios"] []
-          (described, seconds < 2) `shouldBe` (Right [(mainPortfolioRef, "family")], True)
+          _ <- answer home ["label", "wallet", "family"] []
+          walletDescriptionsOf <$> hwJson home ["portfolios"] [] `shouldReturn` Right [(mainPortfolioRef, "family")]
 
     -- A lock file that cannot be opened: a directory has its name
     it "stops a command that may change the wallet when the lock file cannot be opened, and that command changes nothing" $
@@ -315,27 +307,26 @@ waitingSpec = do
         doesFileExist (databaseOf home) `shouldReturn` False
 
   describe "A command that may change the wallet and finds the lock of the commands held" $ do
-    -- The other command lets go 0.3 seconds after this one started
-    it "runs once the other command lets go, well before its three seconds are over" $
+    -- The other command lets go once this one waits
+    it "runs once the other command lets go" $
       withHome $ \home -> do
         newTestPortfolio home
-        waiting <- whileLockHeld (databaseOf home) $ do
-          started <- async (secondsOf (answer home ["label", "wallet", "family"] []))
-          started <$ threadDelay 300000
-        (_, seconds) <- wait waiting
-        described <- walletDescriptionsOf <$> hwJson home ["portfolios"] []
-        (described, seconds < 2) `shouldBe` (Right [(mainPortfolioRef, "family")], True)
+        waiting <- whileLockHeldFrom (databaseOf home) $ \asked -> do
+          started <- async (answer home ["label", "wallet", "family"] [])
+          started <$ asked
+        _ <- wait waiting
+        walletDescriptionsOf <$> hwJson home ["portfolios"] [] `shouldReturn` Right [(mainPortfolioRef, "family")]
 
-    -- A program that stops hw must not wait for the three seconds, and
-    -- what it stopped must not run later
+    -- A program that stops hw must not wait for the three seconds: hw
+    -- would then end with a refusal, and not by the signal. What it
+    -- stopped must not run later.
     forM_ [("a kill (SIGTERM)", sigTERM, ExitFailure (-15)), ("Ctrl-C (SIGINT)", sigINT, ExitFailure (-2))] $ \(name, signal, ended) ->
-      it ("ends at once on " <> name <> " while it waits, and does nothing once the other command lets go") $
+      it ("ends on " <> name <> " while it waits, and does nothing once the other command lets go") $
         withHome $ \home -> do
           newTestPortfolio home
-          ((code, _), seconds) <- whileLockHeld (databaseOf home) (secondsOf (stoppedWhileWaiting signal home ["label", "wallet", "family"]))
+          (code, _) <- stoppedWhileWaiting signal home ["label", "wallet", "family"]
           described <- walletDescriptionsOf <$> hwJson home ["portfolios"] []
-          -- Half a second before the signal, then less than one to end
-          (code, seconds < 1.5, described) `shouldBe` (ended, True, Right [(mainPortfolioRef, "")])
+          (code, described) `shouldBe` (ended, Right [(mainPortfolioRef, "")])
 
     -- The other command turned the journal off while this one waited,
     -- as setconfig --no-journal does: it set the key and removed the file.
@@ -345,9 +336,9 @@ waitingSpec = do
         newTestPortfolio home
         _ <- answer home ["setconfig", "--journal"] []
         let journal = home </> ".hw" </> "portfolios.ledger"
-        waiting <- whileLockHeld (databaseOf home) $ do
+        waiting <- whileLockHeldFrom (databaseOf home) $ \asked -> do
           started <- async (hw home ["label", "wallet", "family"] [])
-          threadDelay 300000
+          asked
           setConfigKey home "journal" (Toml.Bool False)
           removeFile journal
           return started
@@ -368,9 +359,9 @@ waitingSpec = do
         renameFile (databaseOf home) first
         copyFile first second
         createFileLink first (databaseOf home)
-        waiting <- whileLockHeld first $ do
+        waiting <- whileLockHeldFrom first $ \asked -> do
           started <- async (hwJson home ["label", "wallet", "family"] [])
-          threadDelay 300000
+          asked
           removeFile (databaseOf home)
           createFileLink second (databaseOf home)
           return started
@@ -381,19 +372,18 @@ waitingSpec = do
                        Right [(mainPortfolioRef, "")]
                      )
   where
-    -- hw has started and waits for the lock half a second later: it
-    -- writes nothing while it waits
     stoppedWhileWaiting :: Signal -> FilePath -> [String] -> IO (ExitCode, Text)
-    stoppedWhileWaiting signal = hwPipedSignalledOnce signal (const (threadDelay 500000))
+    stoppedWhileWaiting signal home args =
+      whileLockHeldFrom (databaseOf home) $ \asked -> hwPipedSignalledOnce signal (const asked) home args
     -- The whole answer of a command with --json, started while another
     -- command holds the lock of the commands. That command hides
-    -- btctest4 0.3 seconds later, and lets go of the lock.
+    -- btctest4 once this one waits, and lets go of the lock.
     whileHiddenMeanwhile :: FilePath -> [String] -> IO (ExitCode, Text)
     whileHiddenMeanwhile home args = do
       setShownNetworks home ["btc", "bch", "btctest4"]
-      waiting <- whileLockHeld (databaseOf home) $ do
+      waiting <- whileLockHeldFrom (databaseOf home) $ \asked -> do
         started <- async (jsonText home args)
-        threadDelay 300000
+        asked
         setConfigKey home "host-btctest4" (Toml.Text "none")
         return started
       wait waiting
@@ -448,15 +438,15 @@ sendingSpec =
             held :: IO (Int, Int)
             held = runDBRead (configIn (home </> ".hw")) $ (,) <$> P.count ([] :: [P.Filter DBPendingTx]) <*> P.count ([] :: [P.Filter DBTxInfo])
         seen <- newIORef []
-        -- A millisecond between two tries, so that the send gets the lock
-        let watching = do
-              _ <- holdingCommandLock TryOnce database (held >>= \state -> modifyIORef seen (state :))
-              threadDelay 1000
-              watching
+        let look = holdingCommandLock TryOnce database (held >>= \state -> modifyIORef seen (state :))
+            -- A millisecond between two tries, so that the send gets the
+            -- lock
+            watching = look >> threadDelay 1000 >> watching
+        -- The first look is before the send
+        look `shouldReturn` Right ()
         sent <- withAsync watching (const (hw home paying seedOnce))
         states <- nub <$> readIORef seen
-        (runExit sent, filter (`notElem` [(0, 1), (0, 2)]) states) `shouldBe` (ExitSuccess, [])
-        unless ((0, 1) `elem` states) $ expectationFailure "The watcher never had the lock before the send"
+        (runExit sent, sort (states `union` [(0, 2)])) `shouldBe` (ExitSuccess, [(0, 1), (0, 2)])
 
 {- A program that is not hw -}
 

@@ -46,12 +46,29 @@ are in the working notes of `AGENTS.md`.
 - The `hw` of the build: the path `haskell-dev build` prints after
   "Installing executable hw in", or the newest of `.stack-work/install/*/*/*/bin/hw`.
 
+## Tests at once
+
+- Every example is `parallel` (`test/Main.hs`): `--jobs=12` of the test binary runs
+  twelve at once in one process, as the Nix build does. `haskell-dev` starts
+  several processes instead, and runs one example at a time in each.
+- So a test changes nothing of its own process: no `setEnv`, `withArgs`,
+  umask, working directory, encoding or standard output. Give them to the `hw`
+  it runs (`hwWithEnv`), and a handle to the printer (`printedLinesIn`).
+- Each test has its own folders and ports. The port of the indexer of btcreg,
+  3104, is the one thing shared: `withIndexerRun` holds it under a lock.
+- A test never writes a program and then runs it: Linux may refuse it as busy.
+  The programs that stand in for real ones are in `test/data/programs`
+  (`linkProgram`).
+- No test bounds how long something takes: the computer may be busy. A limit
+  only ends a hang (`unlessHung`, five minutes). To show that a command does
+  not wait, hold what it would wait for until it has ended (`whileHeld`).
+
 ## Reading a run
 
 - `haskell-dev test` hides what a test prints. To read it, run the test binary from
   the root of the repository, with `HOME` and `TMPDIR` in the scratchpad:
-  `.stack-work/dist/*/*/build/spec/spec --match "/Module/"`. Not for a regtest spec:
-  podman keeps the pulled images under the real `HOME`. Take `haskell-dev test --match`.
+  `.stack-work/dist/*/*/build/spec/spec --match "/Module/"`. For a regtest spec,
+  set the four `HASKOIN_TEST_*` too: Podman keeps its images under the real `HOME`.
 - A test fails on CI alone: the temporary directory has a longer name there,
   so a path may be wider than 80 columns. Run it that way with a long `TMPDIR`.
 - A run of `hw` that may never end: read it through `runOrKill` (`HwTestUtils.hs`),
@@ -63,53 +80,20 @@ are in the working notes of `AGENTS.md`.
 
 ## Regtests
 
-- The regtest containers are pods of testbed (`Testbed.Container`). What a killed
-  run left: `podman pod ps --filter label=testbed.run`, then `podman pod rm`.
-- Regtests all fail with "The store of btc is not in step with its node": the
-  store did not start, as with an option its version dropped (`regtest/README.md`).
-- A whole run slow again (11 minutes): count the `nixos/nix` containers
-  with `podman events --format '{{.Status}} {{.Name}} {{.Image}}'`. Since
-  testbed 972bdf5 a pinned flake is fetched once per machine (records in
-  `~/.cache/testbed/flakes`); any other flake queues every process for Nix.
-- Regtests slow, the processors idle: under load each podman call waits on
-  Podman's locks (0.3-3 s, 0.05 alone), and that is most of a regtest. Count
-  the calls with a script `podman` first on the `PATH` that logs its arguments
-  and times. Do the work in the test process (Valkey through its socket).
-- Regtests fail with "The regtest pod did not start, on a machine where Podman
-  runs containers" (`NoChains`, `onChains`): run the named group with `--match`,
-  or `Regtest --jobs 4`. Only no Podman, testbed on Docker or `HW_NO_REGTEST`
-  leaves them pending.
-- The same, with "pasta failed ... Address already in use": another process
-  took the host port between the making of the pod and its start. testbed
-  retries no such pod. Run the group again.
-- `startAgain` starts again only a chain marked changed (`touch`): by `rpc`
-  not in `readOnly`, a container replaced, stopped or started, an `hw` run
-  naming its network (`hwRunsFile`), or a non-empty node mempool. A new helper
-  that changes a chain another way must `touch` it, or the next test inherits it.
-- Every regtest container runs a program of haskoin-store's flake at
-  `storeCommit` (`RegtestPrograms.hs`), through testbed's `Flake`. One that the
-  harness starts itself (`runContainer`) mounts the Nix volume and runs the
-  program as entry point, never an `entrypoint` of the spec. Its base is
-  BusyBox: a tool is called by its Nix path.
-  Why a run left the regtests pending: `regtest/README.md` › Run the tests.
-- The first regtest after a change of `storeCommit` takes ten minutes more when
-  the cache lacks the store (a commit that is no release): Nix compiles it once,
-  with its test suite.
-- Regtests fail in CI alone with a `FlakeError`: the cache lacks a program of
-  `storeCommit`, which the local Nix volume hides, or a timed test of the store
-  failed as it compiled. Check a commit in a fresh Nix container:
-  `regtest/README.md` › Change the commit.
-- `regtestOf` fetches every program once, in one thread. A first `realise`
-  while another thread starts a container leaks testbed's Nix lock into that
-  container's `conmon` before testbed `2321f23`: every run then hung, idle
-  (see `lslocks`). Keep the fetch: the first test pays none.
+- The nodes, Valkey and the stores are programs of testbed 0.4
+  (`RegtestPrograms.hs`): processes when `HASKOIN_TEST_*` names them, else Podman.
+  Which, and why a run left them pending: `regtest/README.md` › Run the tests.
+- Each test starts its own programs and ends them (`onChains`): nothing passes
+  from one test to the next.
+- A regtest fails with "is not in step with its node", or a program ended: testbed
+  prints the last lines of each program of a failed test.
+- `Regtest.Indexer` serves at port 3104, always: two test programs that run it at once fail.
+- The first regtest in Podman after a change of the commit in `RegtestPrograms.hs`
+  compiles the store, if the cache lacks it, once for the computer.
 - A store that starts answers `/health` with a check of type `preparation`
   until it follows its node: wait for it to go, as `startStoreWith` does.
 - Each regtest store has its own URL, with no `/NET/` path. A test server in
   front of one gives its address a `/NET/` part: `awayOnce` drops one segment.
-- A port podman published, with nothing behind it: a request sent under 1 ms
-  after the connection gets a reset, a later one a plain close. A regtest of it
-  takes both sentences of `unreachableStore`.
 - `restoring` and `rebuilding` in the health of Store 4 are up to one second old
   (`newsAge`). A helper that replaces blocks or starts a store calls
   `mempoolMayFallShort`: `waitSynced` then trusts the store only once it has said

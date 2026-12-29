@@ -51,7 +51,7 @@ import Haskoin.Wallet.Workflow.TestUtils
 import System.Directory (createDirectory, doesDirectoryExist, doesFileExist, removeFile)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
-import System.Posix.Files (fileID, fileMode, getFileStatus, modificationTimeHiRes, setFileMode)
+import System.Posix.Files (fileID, fileMode, getFileStatus, modificationTimeHiRes)
 import System.Posix.Signals (sigKILL, signalProcess)
 import Test.Hspec
 import qualified Toml
@@ -1796,16 +1796,7 @@ paged home args = do
 -- prints plain.
 pagerOfTests :: FilePath -> IO [(String, String)]
 pagerOfTests home = do
-  let pager = home </> "less"
-  writeFile pager $
-    unlines
-      [ "#!/bin/sh",
-        "if [ \"$1\" = --version ]; then echo 'less 668 (a pager of the tests)'; exit 0; fi",
-        "printf '%s' \"$LESS\" > \"$HOME/less-options\"",
-        "printf '%s' \"$LESSSECURE\" > \"$HOME/less-secure\"",
-        "exec /usr/bin/tee \"$HOME/paged\""
-      ]
-  setFileMode pager 0o700
+  pager <- linkProgram "less" home
   return [("HW_PAGER", pager), ("PATH", "/usr/bin:/bin"), ("NO_COLOR", "1")]
 
 -- | What the pager of the tests kept in a home: the options hw gave it,
@@ -1824,11 +1815,7 @@ pagerInTests command home = (("HW_PAGER", command) :) . filter ((/= "HW_PAGER") 
 -- | Put in a home a pager that ends by a signal, as a pager killed while
 -- it is open, and give its path
 killedPager :: FilePath -> IO FilePath
-killedPager home = do
-  let pager = home </> "killed-pager"
-  writeFile pager "#!/bin/sh\nkill -TERM $$\n"
-  setFileMode pager 0o700
-  return pager
+killedPager = linkProgram "killed-pager"
 
 -- | Put in a home a pager that sends an interrupt to the shell that runs
 -- it, then pages as the pager of the tests does and ends with the code
@@ -1836,21 +1823,13 @@ killedPager home = do
 -- interrupt to less, which handles it, and to the shell that started
 -- less.
 interruptingPager :: FilePath -> IO FilePath
-interruptingPager home = do
-  let pager = home </> "interrupting-pager"
-  writeFile pager "#!/bin/sh\nkill -INT $PPID\nexec /usr/bin/tee \"$HOME/paged\"\n"
-  setFileMode pager 0o700
-  return pager
+interruptingPager = linkProgram "interrupting-pager"
 
 -- | Put in a home a pager that keeps the modes of the terminal it prints
 -- on, as stty -a tells them, in the file pager-terminal of the home,
 -- then pages as the pager of the tests does, and give its path
 terminalNotingPager :: FilePath -> IO FilePath
-terminalNotingPager home = do
-  let pager = home </> "terminal-noting-pager"
-  writeFile pager "#!/bin/sh\nstty -a <&1 > \"$HOME/pager-terminal\"\nexec /usr/bin/tee \"$HOME/paged\"\n"
-  setFileMode pager 0o700
-  return pager
+terminalNotingPager = linkProgram "terminal-noting-pager"
 
 -- The terminal of the tests has no size, so every table counts as taller
 -- than the screen, which is when less can keep its header at the top
@@ -1974,7 +1953,7 @@ pagerSpec =
         Text.unwords (Text.words (runErr run)) `shouldBe` "The pager false ended with an error. The listing may not have been shown in full."
 
     -- The pager started a program that outlives it and hw, as a pager
-    -- that opens an editor does: sleep, for a minute, which the test
+    -- that opens an editor does: sleep, for ten minutes, which the test
     -- ends. That program keeps open every file hw left open for its
     -- pager. It closes the terminal and the pipes of the test alone,
     -- which would wait for it. A program that kept the lock file of hw
@@ -1986,20 +1965,7 @@ pagerSpec =
         newTestPortfolio home
         _ <- answer home ["receive"] []
         keepJournalIn home
-        let pager = home </> "pager-with-a-child"
-        writeFile pager . unlines $
-          [ "#!/bin/bash",
-            "(",
-            "  for link in /proc/$BASHPID/fd/*; do",
-            "    case \"$(readlink \"$link\")\" in /dev/pt*|pipe:*) eval \"exec ${link##*/}>&-\" ;; esac",
-            "  done",
-            "  echo $BASHPID > \"$HOME/child\"",
-            "  exec sleep 60",
-            ") &",
-            "until [ -s \"$HOME/child\" ]; do sleep 0.01; done",
-            "exec cat"
-          ]
-        setFileMode pager 0o700
+        pager <- linkProgram "pager-with-a-child" home
         environment <- pagerInTests pager home
         run <- hwOnScreen environment home ["addresses"]
         child <- filter isDigit <$> readFile (home </> "child")
@@ -3499,7 +3465,9 @@ keptJournalSpec =
 
     -- A listing answers beside a command that holds the database, a sync
     -- for instance, and the journal is written under the lock of the
-    -- commands: the listing does not wait for it
+    -- commands: the listing does not wait for it. The other command here
+    -- holds the database until the listing has ended, and hw warns when it
+    -- waited in vain ('Haskoin.Wallet.Commands.Run.WhenHeld').
     it "is not written by a listing while another command holds the database, and the listing says nothing of it" $
       withChain paidChain $ \home _ -> do
         synced home
@@ -3507,14 +3475,6 @@ keptJournalSpec =
         run <- whileHeld (databaseOf home) (return ()) (hw home ["txs", "--json"] [])
         written <- doesFileExist (keptJournalOf home)
         (runExit run, runErr run, written) `shouldBe` (ExitSuccess, "", False)
-
-    -- A command that waits for the database waits three seconds for it
-    it "does not make a listing wait while another command holds the database" $
-      withChain paidChain $ \home _ -> do
-        synced home
-        keepJournalIn home
-        (_, seconds) <- whileHeld (databaseOf home) (return ()) (secondsOf (hw home ["txs", "--json"] []))
-        seconds `shouldSatisfy` (< 3)
 
     -- The payment of 50000 has the tag salary, and the journal holds it
     -- as coming from Income:Unknown. The table journal-accounts is then

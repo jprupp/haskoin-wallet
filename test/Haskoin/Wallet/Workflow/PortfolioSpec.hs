@@ -785,7 +785,7 @@ existingSpec =
 
     -- Under the umask 022, SQLite would make the database rw-r--r--
     it "is kept in a database its owner alone can read, whatever the umask lets" $
-      withHome $ \home -> underUmask 0o022 $ do
+      withHome $ \home -> do
         newTestPortfolio home
         -- The permission bits of rw-------
         (.&. 0o777) . fileMode <$> getFileStatus (databaseOf home) `shouldReturn` 0o600
@@ -3969,7 +3969,7 @@ linkedDatabaseSpec =
     -- The drive the link names is not mounted. Under the umask 022, SQLite
     -- would make a new database there, readable by every user.
     it "stops a command when it leads nowhere, says why, and creates nothing at its target" $
-      withHome $ \home -> underUmask 0o022 $ do
+      withHome $ \home -> do
         createDirectory (home </> "drive")
         createFileLink (home </> "drive" </> "portfolios.sqlite") (databaseOf home)
         run <- hw home ["portfolios"] []

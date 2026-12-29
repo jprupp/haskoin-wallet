@@ -39,7 +39,7 @@ dustLimits Bch =
   ]
 
 spec :: Spec
-spec = aroundAll withRegtest $ do
+spec = do
   forM_ [Btc, Bch] $ \chain -> do
     let net = networkOf chain
 

@@ -6,10 +6,10 @@ name: CI
 # fails on any problem that the documentation check of haskell-dev docs
 # finds: hw has no file of known problems, since it has none.
 #
-# The regtests run in Podman pods the programs of the Nix flake of
-# haskoin-store, at the commit of test/Haskoin/Wallet/RegtestPrograms.hs.
-# Where Podman cannot run a pod, they are pending: run them before a change
-# goes in (regtest/README.md).
+# The regtests run in Podman the programs of the Nix flake of jprupp/haskoin,
+# at the commit of test/Haskoin/Wallet/RegtestPrograms.hs. Where Podman
+# cannot run them, they are pending: run them before a change goes in
+# (regtest/README.md).
 
 on:
   push:

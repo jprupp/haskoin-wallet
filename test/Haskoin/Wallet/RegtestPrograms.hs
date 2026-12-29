@@ -1,89 +1,48 @@
 -- | The programs of the regtests ("Haskoin.Wallet.RegtestUtils"): Bitcoin
--- Core, Bitcoin Cash Node, Valkey and haskoin-store, all from the Nix
--- flake of haskoin-store at one commit, 'storeCommit'.
+-- Core, Bitcoin Cash Node, Valkey and haskoin-store.
 --
--- Each container of the regtests runs one of these programs, as
--- testbed runs a program of a flake ("Testbed.Container.Flake"). Nix, in a
--- container of its own, fetches the program into a volume of Podman, once
--- for the computer, and each container then runs it from that volume on a
--- small base image. The computer needs Podman, and no Nix.
+-- Each is the program that its variable names, and without the variable the
+-- one of the Nix flake of jprupp\/haskoin at the commit below, which
+-- [testbed](https://github.com/jprupp/testbed) gets and runs with Podman. The
+-- Nix build sets the four variables. The computer needs one of the two: the
+-- variables, or Podman. It needs no Nix.
 --
--- The nodes and Valkey are packages of the flake: the very
--- programs that the tests of haskoin-store run. The binary caches that the
--- flake names hold the four programs. Nix may not compile a node or Valkey
--- ('BuildsRefused'): one that no cache holds fails at once, instead of
--- compiling Bitcoin Core for an hour. The store must stay allowed to build:
--- the flake reads its Haskell packages with @callCabal2nix@, whose small
--- derivations Nix builds while it evaluates the flake, and no cache holds
--- them. Nix then fetches the store itself from the cache, which holds
--- the store of a release. A store that the cache lacks is compiled, and
--- its build runs the test suite of haskoin-store: on a busy computer, as
--- in CI, timed tests of that suite fail, and the regtests with them. The
--- commit below is such a store, until Haskoin Store 4 is released.
---
--- One commit pins the four programs, and the lock file of the flake pins
--- what each is built from. The store at that commit is built on the
--- haskoin-core that @stack.yaml@ pins: the two move together.
+-- The binary cache of the flake holds the nodes and Valkey. It holds the
+-- store of a release: any other is compiled at its first use, once for the
+-- computer.
 module Haskoin.Wallet.RegtestPrograms
-  ( coreImage,
-    cashNodeImage,
-    valkeyImage,
-    storeImage,
+  ( bitcoinCore,
+    bitcoinCashNode,
+    valkey,
+    haskoinStore,
   )
 where
 
-import System.Info (arch)
-import Testbed.Container (Builds (..), FlakeProgram (..), Image (..), flakeProgram)
+import Testbed (Program, flake, inVariable)
 
--- | The commit of haskoin-store whose flake gives the programs. It must
--- pin the haskoin-core of @stack.yaml@, or a commit of it with the same
--- library: 70bd1e8a, a commit of Haskoin Store 4.0.0 before its release,
--- pins haskoin-core 404637d6, whose library is that of 1407a58c. The cache
--- of haskoin-store may lack the store, which Nix then compiles once for the
--- computer, in about ten minutes.
+-- | @bitcoind@ of Bitcoin Core, or the program in @HASKOIN_TEST_BITCOIND@
+bitcoinCore :: Program
+bitcoinCore = inVariable "HASKOIN_TEST_BITCOIND" (flake (haskoin "bitcoind") "bitcoind")
+
+-- | @bitcoind@ of Bitcoin Cash Node, or the program in @HASKOIN_TEST_BCHN@
+bitcoinCashNode :: Program
+bitcoinCashNode = inVariable "HASKOIN_TEST_BCHN" (flake (haskoin "bitcoin-cash-node") "bitcoind")
+
+-- | @valkey-server@, or the program in @HASKOIN_TEST_VALKEY@
+valkey :: Program
+valkey = inVariable "HASKOIN_TEST_VALKEY" (flake (haskoin "valkey") "valkey-server")
+
+-- | @haskoin-store@, or the program in @HASKOIN_TEST_STORE@
+haskoinStore :: Program
+haskoinStore = inVariable "HASKOIN_TEST_STORE" (flake (haskoin "haskoin-store") "haskoin-store")
+
+-- | A package of the flake of jprupp\/haskoin, at one commit of its master.
 --
--- Not every commit will do. The commits after 70bd1e8a have no flake: the
--- one of github:jprupp/haskoin builds them, with the packages in its
--- submodules. An older commit does not say the generation of its mempool,
--- which a sync that finds a transaction gone needs
--- ('Haskoin.Wallet.Store.MempoolGeneration').
-storeCommit :: String
-storeCommit = "70bd1e8a6c7c553efc5cf3c6ea3ae789af93dd13"
-
--- | The flake of haskoin-store at 'storeCommit', as Nix fetches it
-storeFlake :: String
-storeFlake = "github:jprupp/haskoin-store/" <> storeCommit
-
--- | @bitcoind@ of Bitcoin Core
-coreImage :: Image
-coreImage = Flake (cachedProgram "bitcoind" "bin/bitcoind")
-
--- | @bitcoind@ of Bitcoin Cash Node
-cashNodeImage :: Image
-cashNodeImage = Flake (cachedProgram "bitcoin-cash-node" "bin/bitcoind")
-
--- | @valkey-server@
-valkeyImage :: Image
-valkeyImage = Flake valkeyProgram
-
--- | The program of 'valkeyImage'
-valkeyProgram :: FlakeProgram
-valkeyProgram = cachedProgram "valkey" "bin/valkey-server"
-
--- | @haskoin-store@, the build that haskoin-store releases. Builds stay
--- allowed, for the @callCabal2nix@ steps of the flake (above).
-storeImage :: Image
-storeImage = Flake (flakeProgram storeFlake (packageAttribute "haskoin-store") "bin/haskoin-store")
-
--- | A program of the package of the flake given, by its path in the output
--- of the package, which a cache must hold
-cachedProgram :: String -> FilePath -> FlakeProgram
-cachedProgram package path =
-  (flakeProgram storeFlake (packageAttribute package) path)
-    { builds = BuildsRefused
-    }
-
--- | The attribute of a package of the flake, for this computer. It starts
--- with a dot, which tells Nix to take it as it is.
-packageAttribute :: String -> String
-packageAttribute package = ".packages." <> arch <> "-linux." <> package
+-- The packages of the project are in submodules of that repository, which Nix
+-- fetches only when the address says so, and only by Git. The commit must hold
+-- a store that says the generation of its mempool, which a sync that finds a
+-- transaction gone needs ('Haskoin.Wallet.Store.MempoolGeneration').
+haskoin :: String -> String
+haskoin package = "git+https://github.com/jprupp/haskoin?rev=" <> commit <> "&submodules=1#" <> package
+  where
+    commit = "965c62c3b7e1327c584b839f6ebcda009cc8c20f"

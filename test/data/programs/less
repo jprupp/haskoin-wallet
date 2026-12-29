@@ -1,0 +1,10 @@
+#!/bin/sh
+# Answers --version as less 668 does. Otherwise keeps the options hw gave it
+# and the lines it was given in files of the home, and prints the lines.
+if [ "$1" = --version ]; then
+  echo 'less 668 (a pager of the tests)'
+  exit 0
+fi
+printf '%s' "$LESS" > "$HOME/less-options"
+printf '%s' "$LESSSECURE" > "$HOME/less-secure"
+exec tee "$HOME/paged"

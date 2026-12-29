@@ -1,0 +1,15 @@
+#!/bin/sh
+# Starts a program that outlives it, as a pager that opens an editor does,
+# then pages. The program closes the terminal and the pipes of the test, which
+# would wait for it, and keeps every other file that hw left open. Its process
+# is in the file child.
+(
+  for link in /proc/self/fd/*; do
+    case "$(readlink "$link")" in
+      /dev/pt* | pipe:*) eval "exec ${link##*/}>&-" ;;
+    esac
+  done
+  exec sleep 600
+) &
+echo $! > "$HOME/child"
+exec cat

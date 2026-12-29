@@ -134,7 +134,7 @@ import Haskoin.Wallet.ShortId (shortHashText)
 import Haskoin.Wallet.Util (visibleLines)
 import Prettyprinter (indent, vcat)
 import System.Exit
-import System.IO (hIsTerminalDevice, stdout)
+import System.IO (Handle, hIsTerminalDevice, stdout)
 
 -- | Print the answer of a command. A listing shows each element in the
 -- view given, and an address that goes with a code shows it on a terminal.
@@ -145,24 +145,24 @@ import System.IO (hIsTerminalDevice, stdout)
 -- it follows from the command.
 prettyPrinter :: UnitChoice -> View -> WalletNaming -> AddressCode -> TxShown -> CoinsListed -> WordsLayout -> Response -> IO ()
 prettyPrinter choice view naming code shown listed layout res = do
-  responsePrinter choice view naming code shown listed layout res
+  responsePrinter stdout choice view naming code shown listed layout res
   when (responseFailed res) exitFailure
 
--- | Print the answer of a command, as 'prettyPrinter' does, without the
--- exit status of a failure
-responsePrinter :: UnitChoice -> View -> WalletNaming -> AddressCode -> TxShown -> CoinsListed -> WordsLayout -> Response -> IO ()
-responsePrinter choice view naming code shown listed layout answer =
+-- | Print the answer of a command on the handle, as 'prettyPrinter' does on
+-- stdout, without the exit status of a failure
+responsePrinter :: Handle -> UnitChoice -> View -> WalletNaming -> AddressCode -> TxShown -> CoinsListed -> WordsLayout -> Response -> IO ()
+responsePrinter out choice view naming code shown listed layout answer =
   case answer of
     -- A transaction just signed, shown in full before the secret was asked
-    ResponseTx (On _ (Placed _ info)) _ | SignedTx fileM <- shown -> renderIO $ signedDoc fileM info
-    ResponseOutsideTx (On _ info) | SignedTx fileM <- shown -> renderIO $ signedDoc fileM info
+    ResponseTx (On _ (Placed _ info)) _ | SignedTx fileM <- shown -> renderOn out $ signedDoc fileM info
+    ResponseOutsideTx (On _ info) | SignedTx fileM <- shown -> renderOn out $ signedDoc fileM info
     -- A transaction just sent, shown in full before too: by send,
     -- sendall or sweep before the secret, by broadcast before its question
-    ResponseSentPending (On _ (Placed _ info)) after _ | SentTx <- shown -> renderIO $ withSyncAfter after (sentDoc info)
+    ResponseSentPending (On _ (Placed _ info)) after _ | SentTx <- shown -> renderOn out $ withSyncAfter after (sentDoc info)
     -- The transaction broadcast --yes sent, as the wallet held it
     ResponseSentPending (On net (Placed portfolio info)) after activeM -> do
       shownTx <- txAnswerDoc naming net (Just (SeenFrom portfolio activeM)) choice info
-      renderIO $ withSyncAfter after shownTx
+      renderOn out $ withSyncAfter after shownTx
     -- The listings, which the screen reads in chunks ('sectionsPrinter')
     ResponsePortfolios {} -> listing
     ResponseAddresses {} -> listing
@@ -171,83 +171,85 @@ responsePrinter choice view naming code shown listed layout answer =
     ResponsePendingTxs {} -> listing
     ResponseCoins {} -> listing
     ResponseContacts {} -> listing
-    ResponseError err -> renderIO $ errorDoc (cs (failureText err))
+    ResponseError err -> renderOn out $ errorDoc (cs (failureText err))
     -- The sheet is right below the words it is for. The warning is
     -- apart, below what was created and above the step that switches to
     -- it, so that it is read before the switch.
     ResponseNewPortfolio secretM masterKeyM portfolio active warningM sheetM ->
-      renderIO . vcat . intersperse mempty $
+      renderOn out . vcat . intersperse mempty $
         [secretDoc layout secret | Just secret <- [secretM]]
           <> [secretSheetDoc secret sheet | Just secret <- [secretM], Just sheet <- [sheetM]]
           <> [masterKeyDoc key | Just key <- [masterKeyM]]
           <> [newPortfolioDoc portfolio active]
           <> [sentence (wordsOf (cs warning)) `withStyle` Waiting | Just warning <- [warningM]]
-    ResponsePortfolio portfolio -> renderIO =<< listedPortfolioDoc choice portfolio
+    ResponsePortfolio portfolio -> renderOn out =<< listedPortfolioDoc choice portfolio
     -- The outcome first, then the portfolio as portfolios shows it
     ResponseSwitched portfolio -> do
       portfolioDoc <- listedPortfolioDoc choice portfolio
-      renderIO $ vcat [prose ("The active portfolio is now " <> refText (viewRef portfolio) <> "."), portfolioDoc]
+      renderOn out $ vcat [prose ("The active portfolio is now " <> refText (viewRef portfolio) <> "."), portfolioDoc]
     -- In green when the mnemonic matches, in red otherwise. The master
     -- private key is below, apart, as newportfolio shows it.
     ResponseChecked _ matches said masterKeyM ->
-      renderIO . vcat . intersperse mempty $
+      renderOn out . vcat . intersperse mempty $
         proseIn (if matches then Good else Failure) (cs said) : [masterKeyDoc key | Just key <- [masterKeyM]]
     -- What was deleted, then the backup hw made of it first
     ResponseDeleted said backupM ->
-      renderIO . vcat $
+      renderOn out . vcat $
         proseIn Good (cs said) : maybe [] (backupFilesDocs "Before that, the database was copied to") backupM
     -- No key written: the user was asked about every setting, and the
     -- file held every answer already
-    ResponseSetConfig [] file _ -> renderIO (flow (wordsOf "Nothing changed in" <> [styled UserText file]))
+    ResponseSetConfig [] file _ -> renderOn out (flow (wordsOf "Nothing changed in" <> [styled UserText file]))
     -- The keys written, then where the journal is kept from now on, or
     -- that it is gone, when the command turned it on or off
     ResponseSetConfig settings file journalM ->
-      renderIO . vcat $
+      renderOn out . vcat $
         settingRowsDoc settings
           <> [flow (wordsOf "Written to" <> [styled UserText file])]
           <> [journalSwitchDoc switched | Just switched <- [journalM]]
     -- The keys of the file, then the active portfolio of the database,
     -- apart from them. No key asked for leaves the file out too.
     ResponseShowConfig settings file active ->
-      renderIO . vcat . intersperse mempty $
+      renderOn out . vcat . intersperse mempty $
         [vcat (settingRowsDoc settings <> [flow (wordsOf "Read from" <> [styled UserText file])]) | not (null settings)]
           <> maybeToList (activeShownDoc active)
-    ResponseFile f -> renderIO $ flow (wordsOf "Written to" <> [styled UserText f])
+    ResponseFile f -> renderOn out $ flow (wordsOf "Written to" <> [styled UserText f])
     ResponseBackup database labels ->
-      renderIO $
+      renderOn out $
         vcat
           [ flow (wordsOf "The database was copied to" <> [styled UserText database]),
             flow (wordsOf "Its labels were written to" <> [styled UserText labels])
           ]
-    ResponseRestored file contents backupM damagedM -> renderIO =<< restoredAnswerDoc file contents backupM damagedM
+    ResponseRestored file contents backupM damagedM -> renderOn out =<< restoredAnswerDoc file contents backupM damagedM
     ResponseBackups backups -> do
       now <- getCurrentTime
-      renderIO (backupsDoc now backups)
-    ResponseIndexer done -> renderIO (indexerAnswerDoc done)
-    ResponseImport report active -> renderIO $ importDoc report active
-    ResponseWalletFile file contents -> renderIO $ walletFileAnswerDoc file contents
-    ResponseDatabaseFile file contents -> renderIO =<< databaseFileAnswerDoc file contents
-    ResponseAddress ref addr funds tags contactM followedM activeM ->
-      renderIO =<< addressAnswerDoc naming code choice activeM ref addr funds tags contactM followedM
-    ResponseTags uses -> renderIO (tagUsesDoc uses)
-    ResponseTagRenamed old use -> renderIO (tagRenamedDoc old use)
-    ResponseTagMerged old use -> renderIO (tagMergedDoc old use)
-    ResponseTagDeleted use -> renderIO (tagDeletedDoc use)
-    ResponseContact net contact -> renderIO =<< contactAnswerDoc net contact
-    ResponseContactDeleted _ contact -> renderIO (contactDeletedDoc contact)
-    ResponseDerivedAddr ref path addr -> renderIO $ derivedAddrDoc naming ref path addr
+      renderOn out (backupsDoc now backups)
+    ResponseIndexer done -> renderOn out (indexerAnswerDoc done)
+    ResponseImport report active -> renderOn out $ importDoc report active
+    ResponseWalletFile file contents -> renderOn out $ walletFileAnswerDoc file contents
+    ResponseDatabaseFile file contents -> renderOn out =<< databaseFileAnswerDoc file contents
+    -- The code of an address is for a terminal only
+    ResponseAddress ref addr funds tags contactM followedM activeM -> do
+      onScreen <- hIsTerminalDevice out
+      renderOn out =<< addressAnswerDoc naming (if onScreen then code else WithoutCode) choice activeM ref addr funds tags contactM followedM
+    ResponseTags uses -> renderOn out (tagUsesDoc uses)
+    ResponseTagRenamed old use -> renderOn out (tagRenamedDoc old use)
+    ResponseTagMerged old use -> renderOn out (tagMergedDoc old use)
+    ResponseTagDeleted use -> renderOn out (tagDeletedDoc use)
+    ResponseContact net contact -> renderOn out =<< contactAnswerDoc net contact
+    ResponseContactDeleted _ contact -> renderOn out (contactDeletedDoc contact)
+    ResponseDerivedAddr ref path addr -> renderOn out $ derivedAddrDoc naming ref path addr
     ResponseCoin kind (On net (Placed portfolio coin)) activeM ->
-      renderIO =<< coinAnswerDoc naming choice activeM (AccountRef (Place portfolio (AnyNetwork net)) kind) coin
+      renderOn out =<< coinAnswerDoc naming choice activeM (AccountRef (Place portfolio (AnyNetwork net)) kind) coin
     ResponseTx (On net (Placed portfolio txInfo)) activeM ->
-      renderIO =<< txAnswerDoc naming net (Just (SeenFrom portfolio activeM)) choice txInfo
-    ResponseLabelledTxs edit held activeM -> renderIO =<< editedTxDoc naming choice edit activeM held
+      renderOn out =<< txAnswerDoc naming net (Just (SeenFrom portfolio activeM)) choice txInfo
+    ResponseLabelledTxs edit held activeM -> renderOn out =<< editedTxDoc naming choice edit activeM held
     -- Each portfolio's view of the transaction, a blank line between them
-    ResponseHeldTxs held activeM -> renderIO =<< heldTxsDoc naming choice activeM held
-    ResponsePrepared (On net prepared) activeM -> renderIO =<< preparedDoc naming choice listed net prepared activeM
-    ResponseSweep (On net swept) activeM -> renderIO =<< sweepDoc naming choice net swept activeM
-    ResponseOutsideTx (On net txInfo) -> renderIO =<< txAnswerDoc naming net Nothing choice txInfo
+    ResponseHeldTxs held activeM -> renderOn out =<< heldTxsDoc naming choice activeM held
+    ResponsePrepared (On net prepared) activeM -> renderOn out =<< preparedDoc naming choice listed net prepared activeM
+    ResponseSweep (On net swept) activeM -> renderOn out =<< sweepDoc naming choice net swept activeM
+    ResponseOutsideTx (On net txInfo) -> renderOn out =<< txAnswerDoc naming net Nothing choice txInfo
     ResponseSentTx net h after ->
-      renderIO . withSyncAfter after $
+      renderOn out . withSyncAfter after $
         vcat
           [ field 9 "Sent" <> text (cs $ txHashToHex h),
             indent 2 $ field 9 "Short id" <> text (shortHashText h),
@@ -257,7 +259,7 @@ responsePrinter choice view naming code shown listed layout answer =
     -- coins it spent are free to spend again, and the change addresses it
     -- paid are free for the next transaction.
     ResponseDeleteTx nosigH txidM coins addrs ->
-      renderIO $
+      renderOn out $
         vcat
           [ field 9 "Deleted" <> styled PendingHash (cs $ txHashToHex deleted),
             indent 2 $ field 9 "Short id" <> styled PendingHash (shortHashText deleted),
@@ -275,37 +277,37 @@ responsePrinter choice view naming code shown listed layout answer =
     -- written out, but its line breaks. signmsg warned of it before the
     -- mnemonic ("Haskoin.Wallet.Keys.MessageSigning".'hiddenWarning').
     ResponseSignMsg m s a -> do
-      onScreen <- hIsTerminalDevice stdout
-      Text.putStr $ signedMessageText a s (if onScreen then visibleLines m else m)
+      onScreen <- hIsTerminalDevice out
+      Text.hPutStr out $ signedMessageText a s (if onScreen then visibleLines m else m)
     -- In green when the signature is valid, in red otherwise
     ResponseVerifyMsg _ _ addr valid ->
-      renderIO $
+      renderOn out $
         if valid
           then proseIn Good ("The key of " <> cs addr <> " signed this message")
           else proseIn Failure ("This is not a signature of this message by the key of " <> cs addr)
     -- The networks left out last, where the user sees them
     ResponseSync results notServed notSynced held wallets ->
-      renderIO . vcat . intersperse mempty $
+      renderOn out . vcat . intersperse mempty $
         [syncResultsPrinter choice wallets results | not (null results)]
           <> [heldContactsDoc naming held | not (null held)]
           <> [noServerDoc notServed | not (null notServed)]
           <> [failedNetworksDoc "not synced" notSynced | not (null notSynced)]
     ResponseRecover searched gap walletM created results elsewhere bitcoinLeftOut notServed notSearched activeM hintM ->
-      renderIO . vcat . intersperse mempty $
+      renderOn out . vcat . intersperse mempty $
         [vcat (recoveredDoc searched gap (walletShownIndex <$> walletM) created : [activeDoc active | Just active <- [activeM], not (null created)] <> [prose (cs hint) | Just hint <- [hintM]])]
           <> [syncResultsPrinter choice (maybeToList walletM) results | not (null results)]
           <> [foreignFundsDoc choice elsewhere | not (null elsewhere)]
           <> [bitcoinLeftOutDoc | bitcoinLeftOut]
           <> [noServerDoc notServed | not (null notServed)]
           <> [failedNetworksDoc "left out" notSearched | not (null notSearched)]
-    ResponseActivity groups -> renderIO $ activityDoc choice naming groups
+    ResponseActivity groups -> renderOn out $ activityDoc choice naming groups
     ResponseFees net rates -> do
       now <- getCurrentTime
-      renderIO $ feeRatesDoc net now rates
+      renderOn out $ feeRatesDoc net now rates
   where
     -- The screen reads
     -- a listing chunk by chunk ('chunkDoc'), with the widths of the tags
     -- of the database: an answer printed whole here gives the columns of
     -- tags of a table the width of their heading.
-    listing = mapM_ (renderIO . listingDoc) =<< sectionsPrinter choice view naming (TagWidths 0 0 0) answer
+    listing = mapM_ (renderOn out . listingDoc) =<< sectionsPrinter choice view naming (TagWidths 0 0 0) answer
     withSyncAfter after sent = vcat (intersperse mempty (sent : syncAfterDocs naming choice after))

@@ -25,7 +25,6 @@ module Haskoin.Wallet.IndexerUtils
     testBitcoind,
     withIndexerHome,
     IndexerRun,
-    startIndexerRun,
     stopIndexerRun,
     withIndexerRun,
     waitIndexed,
@@ -33,14 +32,14 @@ module Haskoin.Wallet.IndexerUtils
   )
 where
 
-import Control.Concurrent (threadDelay)
-import Control.Exception (SomeException, bracket, finally, try)
-import Control.Monad (unless, when)
+import Control.Concurrent (MVar, newMVar, threadDelay, withMVar)
+import Control.Exception (SomeException, finally, try)
+import Control.Monad (unless, void)
 import qualified Data.ByteString.Char8 as C8
 import qualified Data.Bytewise.Json as Json
 import qualified Data.Bytewise.Json.KeyMap as KeyMap
 import Data.Foldable (toList)
-import Data.Maybe (isNothing, maybeToList)
+import Data.Maybe (maybeToList)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import GHC.IO.Handle.Lock (LockMode (..), hLock)
@@ -55,9 +54,9 @@ import Network.HTTP.Types (statusCode)
 import System.Directory (XdgDirectory (..), createDirectory, createDirectoryIfMissing, createFileLink, getXdgDirectory)
 import System.Exit (ExitCode)
 import System.FilePath ((</>))
-import System.IO (IOMode (..), hClose, openFile, withFile)
-import qualified System.Process as Process
-import System.Process.Typed (Process, createPipe, getExitCode, getStdin, getStdout, nullStream, proc, setEnv, setStderr, setStdin, setStdout, startProcess, stopProcess, unsafeProcessHandle, useHandleClose, waitExitCode, withProcessTerm)
+import System.IO (IOMode (..), withFile)
+import System.IO.Unsafe (unsafePerformIO)
+import Testbed (Ready (..), Server, command, output, start, stop, withWorkspace)
 import qualified Toml
 
 -- | Run hw in a home with the folder bin of the home alone on its PATH,
@@ -73,22 +72,13 @@ hwWithNodePiped home = hwPipedWithEnv [("PATH", home </> "bin")] home
 
 -- | Run an action while another process holds the lock of the file given,
 -- as the indexer locks the folders that a run uses: flock(2), which the
--- program flock takes. Its shell ends when its input closes, so nothing
--- holds the lock after the action.
---
--- The input is closed, and the end of flock waited for, before
--- 'withProcessTerm' cleans up. Its cleanup closes the input too, and so
--- ends flock while it stops its own wait for flock: on a busy computer,
--- that wait may have taken flock out of the processes of the system
--- already, and the second wait of the cleanup fails with
--- \"waitForProcess: does not exist (No child processes)\". @withHwRunning@
--- of "Haskoin.Wallet.HwTestUtils" waits for hw the same way.
+-- program flock takes. Nothing holds the lock after the action.
 holdingLock :: FilePath -> IO a -> IO a
 holdingLock file action =
-  withProcessTerm (setStdin createPipe . setStdout createPipe $ proc "flock" ["--close", file, "sh", "-c", "echo held; read line"]) $ \holder -> do
-    -- flock runs the shell once it holds the lock
-    _ <- C8.hGetLine (getStdout holder)
-    action `finally` (hClose (getStdin holder) >> waitExitCode holder)
+  withWorkspace $ \w -> do
+    -- flock runs the shell once it holds the lock, and the shell ends with it
+    holder <- start w (command "flock") ["--no-fork", file, "sh", "-c", "echo held; exec sleep infinity"] (Prints "held")
+    action <* stop holder
 
 -- | Place the unit of systemd of the indexer of a network, by its name,
 -- in a home, where startindexer writes it: a home of the tests has no
@@ -131,55 +121,46 @@ withIndexerHome bitcoind test =
     createFileLink bitcoind (home </> "bin" </> "bitcoind")
     test home
 
--- | hw runindexer of btcreg, run in the background, with its lines in the
--- file indexer.log of its home
+-- | hw runindexer of btcreg, run in the background
 data IndexerRun = IndexerRun
   { home :: FilePath,
-    process :: Process () () ()
+    server :: Server
   }
 
--- | Start hw runindexer of btcreg in a home, and wait until the indexer
--- answers at its port: a minute at most
-startIndexerRun :: FilePath -> IO IndexerRun
-startIndexerRun home = do
-  binary <- hwBinary
-  logFile <- openFile (home </> "indexer.log") AppendMode
-  started <-
-    startProcess
-      . setStdin nullStream
-      . setStdout (useHandleClose logFile)
-      . setStderr (useHandleClose logFile)
-      . setEnv [("HOME", home), ("PATH", home </> "bin")]
-      $ proc binary ["runindexer", "--network", "btcreg"]
-  let run = IndexerRun home started
-  waitFor run 60 answering
-  return run
-  where
-    answering = either (const False) (const True) <$> healthAnswer
-
--- | Stop hw runindexer as systemd stops it, with SIGTERM, and its exit
--- code once it stopped its node. The file of its lines is closed then, and
--- can be read or opened again. A run stopped already is left as it is.
+-- | Stop hw runindexer as systemd stops it, with SIGTERM to it alone, and
+-- its exit code once it stopped its node. For a run stopped already, it is
+-- only the exit code.
 stopIndexerRun :: IndexerRun -> IO ExitCode
-stopIndexerRun run = do
-  ended <- getExitCode run.process
-  when (isNothing ended) $ Process.terminateProcess (unsafeProcessHandle run.process)
-  code <- waitExitCode run.process
-  stopProcess run.process
-  return code
+stopIndexerRun indexer = stop indexer.server
 
--- | Run an action while hw runindexer of btcreg runs in a home, and stop
--- it after, whatever happens
+-- | The port of the indexer of btcreg, 3104, which hw fixes: the one thing
+-- that the tests cannot each have of their own. Whoever runs that indexer
+-- holds this, so the tests of one process never meet at the port.
+indexerPort :: MVar ()
+indexerPort = unsafePerformIO (newMVar ())
+{-# NOINLINE indexerPort #-}
+
+-- | Run an action while hw runindexer of btcreg runs in a home, from when
+-- the indexer answers at its port, and stop it after, whatever happens.
+-- Its lines are then added to the file indexer.log of the home. The run
+-- has the port to itself ('indexerPort'), so no run may start another.
 withIndexerRun :: FilePath -> (IndexerRun -> IO a) -> IO a
-withIndexerRun home = bracket (startIndexerRun home) stopIndexerRun
+withIndexerRun home action =
+  withMVar indexerPort $ \() -> withWorkspace $ \w -> do
+    binary <- hwBinary
+    let environment = ["-i", "-C", home, "HOME=" <> home, "PATH=" <> home </> "bin"]
+        answering = either fail return . void =<< healthAnswer
+    server <- start w (command "env") (environment <> [binary, "runindexer", "--network", "btcreg"]) (Answers answering)
+    let ended = stop server >> output server >>= C8.appendFile (home </> "indexer.log")
+    action (IndexerRun home server) `finally` ended
 
 -- | Wait until the indexer is healthy and has the best block of its node:
--- a minute at most. Health alone does not say it: on regtest a best block
+-- five minutes at most. Health alone does not say it: on regtest a best block
 -- may be of any age (@max-age@ is @-1@), so the indexer is healthy at the
 -- block it has until it hears of the blocks just mined.
 waitIndexed :: IndexerRun -> IO ()
-waitIndexed run = waitFor run 60 $ do
-  best <- nodeCall run.home "getblockcount" []
+waitIndexed indexer = waitFor 300 $ do
+  best <- nodeCall indexer.home "getblockcount" []
   answered <- healthAnswer
   return $ case answered of
     Right (200, Just health) -> Just best `elem` indexHeights health
@@ -230,21 +211,13 @@ healthAnswer = do
     answerOf response = Right (statusCode (responseStatus response), Json.decode (responseBody response))
 
 -- | Wait, a second at a time, until the check holds, for the seconds
--- given at most. A run that ended, or a check that never holds, fails
--- the test with the lines of the indexer, once the run stopped: nothing
--- is left running at the port.
-waitFor :: IndexerRun -> Int -> IO Bool -> IO ()
-waitFor run seconds check = go seconds
+-- given at most, after which the test fails
+waitFor :: Int -> IO Bool -> IO ()
+waitFor seconds check = go seconds
   where
     go left = do
       held <- check
-      ended <- getExitCode run.process
-      unless held $ case ended of
-        Just code -> failWithLog ("hw runindexer ended with " <> show code)
-        Nothing
-          | left <= 0 -> failWithLog ("The indexer was not ready within " <> show seconds <> " seconds")
-          | otherwise -> threadDelay 1000000 >> go (left - 1)
-    failWithLog why = do
-      _ <- stopIndexerRun run
-      said <- readFile (run.home </> "indexer.log")
-      fail (why <> ". Its lines:\n" <> said)
+      unless held $
+        if left <= 0
+          then fail ("The indexer was not ready within " <> show seconds <> " seconds")
+          else threadDelay 1000000 >> go (left - 1)

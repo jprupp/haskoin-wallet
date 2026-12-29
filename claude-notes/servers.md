@@ -86,7 +86,7 @@ tests of all this. The memory `host-per-network` has the decisions.
 - `newConfig` (`TestUtils.hs`) shows btc and bch offline: no server. A
   message that names the store then reads "The store at none": give the
   network a server with `withNetworkHost`, or take `storesAt`.
-- Regtest: `withHomeOn` names the store of the pod for btcreg and bchreg,
+- Regtest: `withHomeOn` names the store of the test for btcreg and bchreg,
   each its own URL, and `none` for the six others. `storeOf chains chain` is the address
   that a message names.
 - A test of one question against `withServerAnswering` takes

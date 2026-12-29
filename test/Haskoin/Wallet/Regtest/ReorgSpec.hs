@@ -22,7 +22,7 @@ import Haskoin.Wallet.Workflow.TestUtils (answer)
 import Test.Hspec
 
 spec :: Spec
-spec = aroundAll withRegtest $
+spec =
   forM_ [Btc, Bch] $ \chain -> do
     let -- The payment of the wallet, sent, and in a block of its own
         paid chains home = do
