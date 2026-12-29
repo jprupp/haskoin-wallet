@@ -186,7 +186,7 @@ import Haskoin.Wallet.Database.Account (CoinTotals (..), accountNetwork, account
 import Haskoin.Wallet.Database.Address (CoinBalance (..), addrPath)
 import Haskoin.Wallet.Database.BestBlock
 import Haskoin.Wallet.Database.PendingTx (PendingTx, intercalateAnd, paysPool, pendingHolds, pendingShortId, pendingTxShownHash, poolsPaidBy, sentHolds, tagLockedOutpoints, tagLocks, userLockedOutpoints)
-import Haskoin.Wallet.Database.Portfolio (Place (..), Placed (..), poolPlace)
+import Haskoin.Wallet.Database.Portfolio (Place (..), Placed (..), Portfolio (..), Workplace, namedPortfolio, poolPlace)
 import Haskoin.Wallet.Database.RawTx (getRawTx, lookupRawTx)
 import Haskoin.Wallet.Database.Tag (TagFilter, addressTagsAt, coinAtKept, isTagFiltered, noTagFilter)
 import Haskoin.Wallet.Database.TxInfo (CoinHold (..), coinLabel, liveSummaries, spentTxids, walletTransaction)
@@ -1191,10 +1191,20 @@ touchedPools net tx = do
 -- user is asked for --network, with the networks named. A coin the
 -- wallet has on hidden networks alone is refused, with the way to show
 -- its network ('onHiddenNetworks').
-walletCoin :: (MonadUnliftIO m) => Config -> Maybe AnyNetwork -> OutPoint -> ExceptT Failure (DB m) (AnyNetwork, DBCoin)
-walletCoin cfg netM outpoint = do
+--
+-- With a portfolio named by a program, only the rows of that portfolio
+-- count. Two portfolios hold the same outpoint only when they have a key
+-- in common, which the keys of a mnemonic never give them and the public
+-- keys of a wallet file can. A --network or a default network that chose
+-- among the rows of every portfolio would then hand the command the row
+-- of a portfolio it must not touch. The refusals tell of the named
+-- portfolio alone.
+walletCoin :: (MonadUnliftIO m) => Config -> Workplace -> Maybe AnyNetwork -> OutPoint -> ExceptT Failure (DB m) (AnyNetwork, DBCoin)
+walletCoin cfg work netM outpoint = do
   rows <- lift $ coinRows outpoint
-  everywhere <- forM rows $ \row -> (,row) . accountNetwork <$> getAccountById (dBCoinAccount row)
+  holders <- forM rows $ \row -> (,row) <$> getAccountById (dBCoinAccount row)
+  let atWork acc = maybe True ((== dBAccountPortfolio acc) . (.portfolioId)) (namedPortfolio work)
+      everywhere = [(accountNetwork acc, row) | (acc, row) <- holders, atWork acc]
   let found = onShownNetworks cfg fst everywhere
       onNetwork net = [held | held@(rowNet, _) <- found, rowNet == net]
       networks = nubOrdOn (.name) (fst <$> found)

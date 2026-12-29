@@ -1819,7 +1819,7 @@ spec = do
         pool <- syncedAccount
         accId <- bip44Id pool
         lift $ setTxLabel pool paid20000Id "Rent"
-        _ <- lockCoin =<< walletCoin cfg Nothing (OutPoint paid20000Id 0)
+        _ <- lockCoin =<< walletCoin cfg (AtActive Nothing) Nothing (OutPoint paid20000Id 0)
         lift $ P.update (coinKey accId paid20000Id) [DBCoinValue P.=. 1]
         _ <- fullSync pool
         lift (txLabel pool paid20000Id) `dbShouldBeE` "Rent"

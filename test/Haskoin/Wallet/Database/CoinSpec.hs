@@ -46,7 +46,7 @@ import Haskoin.Wallet.Database.Account (CoinTotals (..), accountPool, getAccount
 import Haskoin.Wallet.Database.Address (AddrType (..), CoinBalance (..), addrPath, extendChainTo, pathText)
 import Haskoin.Wallet.Database.BestBlock (updateBest)
 import Haskoin.Wallet.Database.Coin
-import Haskoin.Wallet.Database.Portfolio (Place (..), Placed (..), placedAt, portfolioPool)
+import Haskoin.Wallet.Database.Portfolio (Place (..), Placed (..), Workplace (..), placedAt, portfolioPool)
 import Haskoin.Wallet.Database.RawTx (insertRawTx)
 import Haskoin.Wallet.Database.Tag (noTagFilter)
 import Haskoin.Wallet.Database.TxInfo (repsertSummary, storeSummary, storeTime)
@@ -242,11 +242,11 @@ spendableOf accId = coinsSpendable <$> withPoolOf accId coinTotals
 
 -- | Lock the coin the user names, as lockcoin does without --network
 lockNamed :: OutPoint -> ExceptT Failure (DB IO) (Place, JsonCoin 'Btc)
-lockNamed outpoint = fmap placedOnBtc . lockCoin =<< walletCoin newConfig Nothing outpoint
+lockNamed outpoint = fmap placedOnBtc . lockCoin =<< walletCoin newConfig (AtActive Nothing) Nothing outpoint
 
 -- | Unlock the coin the user names, as unlockcoin does without --network
 unlockNamed :: OutPoint -> ExceptT Failure (DB IO) (Place, JsonCoin 'Btc)
-unlockNamed outpoint = fmap placedOnBtc . unlockCoin =<< walletCoin newConfig Nothing outpoint
+unlockNamed outpoint = fmap placedOnBtc . unlockCoin =<< walletCoin newConfig (AtActive Nothing) Nothing outpoint
 
 -- | Label a transaction of the pool of an account
 labelTx :: DBAccountId -> TxHash -> Text -> ExceptT Failure (DB IO) ()
@@ -1445,14 +1445,14 @@ tokensSpec =
         _ <- cashAccountWithTokens
         lift $
           dbShouldFailWith "The coin holds tokens (CashTokens), and hw never spends such a coin: it needs no lock" $
-            lockCoin =<< walletCoin newConfig (Just (AnyNetwork bch)) withTokens
+            lockCoin =<< walletCoin newConfig (AtActive Nothing) (Just (AnyNetwork bch)) withTokens
 
     it "is refused by unlockcoin, which says nothing unlocks it" $
       inDatabaseE $ do
         _ <- cashAccountWithTokens
         lift $
           dbShouldFailWith "The coin holds tokens (CashTokens), and nothing unlocks it: hw does not handle tokens and never spends such a coin. Move it with a wallet that handles the tokens of Bitcoin Cash" $
-            unlockCoin =<< walletCoin newConfig (Just (AnyNetwork bch)) withTokens
+            unlockCoin =<< walletCoin newConfig (AtActive Nothing) (Just (AnyNetwork bch)) withTokens
 
     -- A row from a build that did not know tokens, or one gone wrong, says
     -- the coin holds none
@@ -1605,17 +1605,17 @@ sharedKeySpec =
     it "names the row on the --network when a command names the coin" $
       inDatabaseE $ do
         (_, testnet4Id) <- onBothTestnets
-        (taken <$> walletCoin shown (Just (AnyNetwork btcTest4)) firstCoin) `dbShouldBeE` ("btctest4", testnet4Id)
+        (taken <$> walletCoin shown (AtActive Nothing) (Just (AnyNetwork btcTest4)) firstCoin) `dbShouldBeE` ("btctest4", testnet4Id)
 
     it "names the row on the default network without --network" $
       inDatabaseE $ do
         (testnet3Id, _) <- onBothTestnets
-        (taken <$> walletCoin shown {configDefaultNetwork = AnyNetwork btcTestnet3} Nothing firstCoin) `dbShouldBeE` ("btctest", testnet3Id)
+        (taken <$> walletCoin shown {configDefaultNetwork = AnyNetwork btcTestnet3} (AtActive Nothing) Nothing firstCoin) `dbShouldBeE` ("btctest", testnet3Id)
 
     it "takes --network over the default network" $
       inDatabaseE $ do
         (_, testnet4Id) <- onBothTestnets
-        (taken <$> walletCoin shown {configDefaultNetwork = AnyNetwork btcTestnet3} (Just (AnyNetwork btcTest4)) firstCoin) `dbShouldBeE` ("btctest4", testnet4Id)
+        (taken <$> walletCoin shown {configDefaultNetwork = AnyNetwork btcTestnet3} (AtActive Nothing) (Just (AnyNetwork btcTest4)) firstCoin) `dbShouldBeE` ("btctest4", testnet4Id)
 
     -- The default network is btc, where the coin is not
     it "is refused without --network when the default network has no row of it, naming the networks that have" $
@@ -1623,14 +1623,14 @@ sharedKeySpec =
         _ <- onBothTestnets
         lift $
           dbShouldFailWith "The coin 0000000000000000000000000000000000000000000000000000000000000001:0 is on btctest and btctest4: give the --network" $
-            walletCoin shown Nothing firstCoin
+            walletCoin shown (AtActive Nothing) Nothing firstCoin
 
     it "is refused on a --network that has no row of it, naming the networks that have" $
       inDatabaseE $ do
         _ <- onBothTestnets
         lift $
           dbShouldFailWith "The coin 0000000000000000000000000000000000000000000000000000000000000001:0 is on btctest and btctest4, not on the --network btc" $
-            walletCoin shown (Just (AnyNetwork btc)) firstCoin
+            walletCoin shown (AtActive Nothing) (Just (AnyNetwork btc)) firstCoin
 
     -- The coin is on btctest alone, and the default network is btc
     it "names its one row without --network when one network alone has it, whatever the default network" $
@@ -1638,14 +1638,14 @@ sharedKeySpec =
         portfolio <- testPortfolio
         (testnet3Id, _) <- accountOf portfolio btcTestnet3 Bip44
         _ <- refreshCoins btcTestnet3 testnet3Id (const seenTime) [testnetExternalAddr] [reported]
-        (taken <$> walletCoin shown Nothing firstCoin) `dbShouldBeE` ("btctest", testnet3Id)
+        (taken <$> walletCoin shown (AtActive Nothing) Nothing firstCoin) `dbShouldBeE` ("btctest", testnet3Id)
 
     -- hw shows btc, bch and btctest4: btctest, which has the coin too,
     -- is hidden, and is no candidate. The default network is btc.
     it "names its row on the one network hw shows that has it, without --network, though a hidden network has it too" $
       inDatabaseE $ do
         (_, testnet4Id) <- onBothTestnets
-        (taken <$> walletCoin (showingNetworks [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTest4] newConfig) Nothing firstCoin) `dbShouldBeE` ("btctest4", testnet4Id)
+        (taken <$> walletCoin (showingNetworks [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTest4] newConfig) (AtActive Nothing) Nothing firstCoin) `dbShouldBeE` ("btctest4", testnet4Id)
 
     -- The configuration shows btc and bch
     it "is refused when the networks that have it are all hidden, naming them, with the command that shows one" $
@@ -1653,12 +1653,12 @@ sharedKeySpec =
         _ <- onBothTestnets
         lift $
           dbShouldFailWith "The coin 0000000000000000000000000000000000000000000000000000000000000001:0 is on btctest and btctest4, which are hidden. To show one of them, such as btctest, run this command, with the address of its haskoin-store for URL, or offline to work on it without a server:\n  hw setconfig --host btctest=URL" $
-            walletCoin newConfig Nothing firstCoin
+            walletCoin newConfig (AtActive Nothing) Nothing firstCoin
 
     it "is locked by the user on the network named alone" $
       inDatabaseE $ do
         (testnet3Id, testnet4Id) <- onBothTestnets
-        _ <- lockCoin =<< walletCoin shown (Just (AnyNetwork btcTest4)) firstCoin
+        _ <- lockCoin =<< walletCoin shown (AtActive Nothing) (Just (AnyNetwork btcTest4)) firstCoin
         (map coinOutpoint <$> lift (userLockedCoins testnet4Id)) `dbShouldBeE` [Right firstCoin]
         lift (userLockedCoins testnet3Id) `dbShouldBeE` []
 
@@ -1666,16 +1666,55 @@ sharedKeySpec =
       inDatabaseE $ do
         _ <- onBothTestnets
         portfolio <- testPortfolio
-        _ <- lockCoin =<< walletCoin shown (Just (AnyNetwork btcTest4)) firstCoin
+        _ <- lockCoin =<< walletCoin shown (AtActive Nothing) (Just (AnyNetwork btcTest4)) firstCoin
         (map (.outpoint) <$> spendableCoins (portfolioPool portfolio btcTest4) 1) `dbShouldBeE` []
         (map (.outpoint) <$> spendableCoins (portfolioPool portfolio btcTestnet3) 1) `dbShouldBeE` [firstCoin]
 
     it "is shown where it is: in the portfolio, on the network of its row" $
       inDatabaseE $ do
         _ <- onBothTestnets
-        held@(On _ (Placed _ coin)) <- shownCoin =<< walletCoin shown (Just (AnyNetwork btcTest4)) firstCoin
+        held@(On _ (Placed _ coin)) <- shownCoin =<< walletCoin shown (AtActive Nothing) (Just (AnyNetwork btcTest4)) firstCoin
         liftIO $ (placeNetwork (placedAt held)).name `shouldBe` "btctest4"
         liftIO $ (jsonCoinOutpoint coin, jsonCoinValue coin) `shouldBe` (firstCoin, 50000)
+
+    describe "that portfolio0 has on btctest and portfolio1 on btctest4, for a program that names portfolio1" $ do
+      -- The rows are written as a sync writes them: keys do not give two
+      -- portfolios the same outpoint, and the lookup reads the rows alone
+      let inTwoPortfolios = do
+            first <- testPortfolio
+            second <- nextPortfolioOf testMnemonic
+            (firstId, _) <- accountOf first btcTestnet3 Bip44
+            (secondId, _) <- accountOf second btcTest4 Bip44
+            _ <- refreshCoins btcTestnet3 firstId (const seenTime) [testnetExternalAddr] [reported]
+            _ <- refreshCoins btcTest4 secondId (const seenTime) [keyHashOn testnetExternalAddr] [reported4]
+            return (firstId, secondId, AtNamed second)
+          onBtctest = shown {configDefaultNetwork = AnyNetwork btcTestnet3}
+
+      it "is refused on the --network where portfolio0 alone has it, and no row is locked" $
+        inDatabaseE $ do
+          (firstId, secondId, named) <- inTwoPortfolios
+          lift $
+            dbShouldFailWith "The coin 0000000000000000000000000000000000000000000000000000000000000001:0 is on btctest4, not on the --network btctest" $
+              lockCoin =<< walletCoin shown named (Just (AnyNetwork btcTestnet3)) firstCoin
+          lift (userLockedCoins firstId) `dbShouldBeE` []
+          lift (userLockedCoins secondId) `dbShouldBeE` []
+
+      it "names the row of portfolio1 though the default network is the one of the row of portfolio0" $
+        inDatabaseE $ do
+          (_, secondId, named) <- inTwoPortfolios
+          (taken <$> walletCoin onBtctest named Nothing firstCoin) `dbShouldBeE` ("btctest4", secondId)
+
+      it "is locked in portfolio1 alone though the default network is the one of the row of portfolio0" $
+        inDatabaseE $ do
+          (firstId, secondId, named) <- inTwoPortfolios
+          _ <- lockCoin =<< walletCoin onBtctest named Nothing firstCoin
+          (map coinOutpoint <$> lift (userLockedCoins secondId)) `dbShouldBeE` [Right firstCoin]
+          lift (userLockedCoins firstId) `dbShouldBeE` []
+
+      it "names the row on the default network, of either portfolio, when no portfolio is named" $
+        inDatabaseE $ do
+          (firstId, _, _) <- inTwoPortfolios
+          (taken <$> walletCoin onBtctest (AtActive Nothing) Nothing firstCoin) `dbShouldBeE` ("btctest", firstId)
 
 {- The life of a coin -}
 

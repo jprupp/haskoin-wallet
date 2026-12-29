@@ -22,6 +22,7 @@ module Haskoin.Wallet.Commands.ShortId
     chainTxidOf,
     walletTxHashAt,
     walletCoinAt,
+    walletCoinRowAt,
     coinNamed,
     heldViews,
   )
@@ -42,7 +43,7 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Failure (Failure, failWith, failureText, orFail)
-import Haskoin.Wallet.Network (On (..), onNetwork)
+import Haskoin.Wallet.Network (AnyNetwork, On (..), onNetwork)
 import Haskoin.Wallet.ShortId
 
 -- | The pending transaction a command names, by its nosigHash or its txid
@@ -124,8 +125,8 @@ noTransaction :: HashRef -> String
 noTransaction named = "The wallet has no transaction " <> hashRefText named
 
 -- | The coin a command names, by its txid in full or by its short id, and
--- its index, among the coins of every portfolio: what lockcoin,
--- unlockcoin, show and --coin take.
+-- its index, among the coins of every portfolio: what --coin takes, which
+-- then spends it from the pool of the payment alone.
 --
 -- With a portfolio named by a program, the coin must be one of that
 -- portfolio. A coin of another portfolio and a coin that no wallet has
@@ -141,6 +142,15 @@ walletCoinAt cfg work named = do
   return outpoint
   where
     none = "The wallet has no coin " <> coinRefText named
+
+-- | The one row of the coin a command names, with its network: what
+-- lockcoin, unlockcoin and show work on. The coin is found as
+-- 'walletCoinAt' finds it, and its row is chosen by the --network or the
+-- default network ('walletCoin'), in one step: with a portfolio named
+-- by a program, the row is one of that portfolio, whatever another
+-- portfolio holds of the same outpoint on another network.
+walletCoinRowAt :: Config -> Workplace -> Maybe AnyNetwork -> CoinRef -> ExceptT Failure (DB IO) (AnyNetwork, DBCoin)
+walletCoinRowAt cfg work netM named = walletCoin cfg work netM =<< walletCoinAt cfg work named
 
 -- | The coin a command names, as 'walletCoinAt' finds it, with the answer
 -- to an id that matches no coin. A full txid is looked up as a short id

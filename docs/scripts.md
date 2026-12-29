@@ -636,7 +636,7 @@ portfolio named:
 | `show`, `lockcoin` and `unlockcoin` with a coin | The coin must be one of that portfolio |
 | `show`, `label`, `tag` and `untag` with a transaction | The portfolio must hold the transaction, as the one that pays it or as one that it pays. Until a sync has seen a transfer on the network, only the portfolio that pays it holds it. The answer gives the view of that portfolio alone. The label and the tags of a transaction are still shared by every portfolio that holds it |
 | `signtx`, `broadcast`, `bumpfee`, `deletetx`, `exporttx`, `importtx` | The portfolio must be the one that pays the transaction, or hold it as pending. The portfolio that only receives a transfer can show it, and cannot act on it |
-| `sweep`, `preparesweep`, `signsweep` | The sweep must pay an address of that portfolio |
+| `sweep`, `preparesweep`, `signsweep` | One destination of the sweep must be an address of that portfolio. The other destinations can be anywhere: in another portfolio, or outside the wallet |
 | `show` with a file | That portfolio must be the one that pays the transaction of the file, or one that it pays when no portfolio of the wallet pays it. A file of a wallet and a database file are refused, with an error that has no `reason`: nothing of them is in a portfolio of the wallet |
 | `pendingtxs` | It lists the pending transactions of that portfolio alone. Without the options, it lists those of every portfolio. `--network`, `--max` and `--after` work inside the list of that portfolio |
 | `report` | It reports on that portfolio alone. With `--payment`, the portfolio must hold the transaction |
@@ -651,11 +651,20 @@ portfolio named:
 A payment to an address of another portfolio reaches that portfolio too, at
 the sync that follows the sending.
 
-**A `switch` while a command runs.** A command that changes the wallet holds
-the database until it ends. A `switch` that comes while a `send` waits for its
-server waits three seconds, then fails with the
-[reason](#the-reason-of-a-failure) `databasebusy`. The payment ends in its
-portfolio. See
+**A signed sweep file goes back to the database that prepared it.**
+`preparesweep` keeps the sweep as a pending transaction of the portfolio
+named. `broadcast --input` and `importtx` take the signed file of that sweep
+in the database that still holds it as pending. A database without that
+pending copy refuses the file with the [reason](#the-reason-of-a-failure)
+`notinportfolio`. The sweep spends no coin of the portfolio: it only pays it.
+For a program that names a portfolio, `hw` does not send a transaction that
+the portfolio does not pay.
+
+**A `switch` while a command runs.** The portfolio of a command is settled
+when the command starts. A `switch` that comes later cannot move the command
+to another portfolio: a payment ends in the portfolio that it started in.
+While a command holds the database, a `switch` waits three seconds, then
+fails with the [reason](#the-reason-of-a-failure) `databasebusy`. See
 [One command at a time](command-line.md#one-command-at-a-time).
 
 **When the portfolio named does not fit.** The answer is an error with a

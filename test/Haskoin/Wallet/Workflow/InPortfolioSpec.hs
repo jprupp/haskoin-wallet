@@ -573,12 +573,40 @@ sweepSpec =
         placeOf prepared `shouldBe` Right mainPlace
         (paidToWallet <$> txOf prepared) `shouldReturn` Map.fromList [(externalAddr 0, 28080)]
 
+    -- 10000 go to portfolio0, and the rest to portfolio1, at
+    -- 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo. One input and two outputs make
+    -- 226 bytes, 2260 of fee at 10 satoshis a byte:
+    -- 30000 - 10000 - 2260 = 17740
+    it "pays an address of another portfolio too, when one destination is an address of portfolio0" $
+      withChain oldKeyChain $ \home _ -> do
+        syncedTwoPortfolios home
+        keys <- writeKeyFile home
+        prepared <- hwJson home (["preparesweep", "--key-file", keys, "--sweep-to", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj:0.0001", "--sweep-to", "17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo", "--fee-rate", "10"] <> inPortfolio0) []
+        placeOf prepared `shouldBe` Right mainPlace
+        ((\info -> (paidToWallet info, paidToOthers info)) <$> txOf prepared)
+          `shouldReturn` (Map.fromList [(externalAddr 0, 10000)], Map.fromList [(account1Addr, 17740)])
+
     it "is refused with the reason notinportfolio when it pays an address of another portfolio" $
       withChain oldKeyChain $ \home _ -> do
         syncedTwoPortfolios home
         keys <- writeKeyFile home
         (failureOf <$> hwJson home (["preparesweep", "--key-file", keys, "--sweep-to", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "--fee-rate", "10"] <> inPortfolio1) [])
           `shouldReturn` Right (Because NotInPortfolio, "The destinations of the sweep are in portfolio0 of wallet0 on btc, not in portfolio1 of wallet0")
+
+    -- The home that prepared and signed the sweep holds it pending.
+    -- Another home has the same wallet and no pending copy: there, the
+    -- sweep only pays portfolio0, whose coins it does not spend.
+    it "is not sent from its signed file by a database that does not hold it pending: it spends no coin of portfolio0" $
+      withChain oldKeyChain $ \maker _ -> withChain oldKeyChain $ \home chain -> do
+        syncedTwoPortfolios maker
+        keys <- writeKeyFile maker
+        nosig <- nosigOf =<< txOf =<< hwJson maker (["preparesweep", "--key-file", keys, "--sweep-to", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "--fee-rate", "10"] <> inPortfolio0) []
+        _ <- answer maker ["signsweep", nosig, "--key-file", keys] []
+        _ <- answer maker ["exporttx", nosig, maker </> "signed.psbt"] []
+        syncedTwoPortfolios home
+        (failureOf <$> hwJson home (["broadcast", "--input", maker </> "signed.psbt", "--yes"] <> inPortfolio0) [])
+          `shouldReturn` Right (Because NotInPortfolio, "The transaction is not in portfolio0 of wallet0: it pays that portfolio, and spends none of its coins")
+        (inMempool <$> readIORef chain) `shouldReturn` []
 
 -- The portfolio named is all that the file covers
 coverageSpec :: Spec

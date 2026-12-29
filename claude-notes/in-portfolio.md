@@ -29,6 +29,12 @@ coordination folder of the desktop app.
   (`Database/PendingTx.hs`), with `Payer` for a command that acts and
   `PayerOrPayee` for one that shows, and for a sweep. A pending one by its
   hash: `pendingTxNamed cfg work`, which calls `refusePendingElsewhere`.
+- A coin of `lockcoin`, `unlockcoin`, `show`: `walletCoinRowAt`
+  (`Commands/ShortId.hs`) only. `walletCoin` takes the `Workplace` and
+  chooses the network among the rows of the portfolio named: a wallet file
+  can give two portfolios the same public key, and then the same outpoint.
+- A signed sweep spends no coin of a portfolio: without its pending copy,
+  `broadcast --input` and `importtx` refuse it as `Payer`.
 
 ## Tests
 
@@ -41,5 +47,7 @@ coordination folder of the desktop app.
   portfolio, and `txs` shows the label of an address of the other portfolio
   in a transaction that both hold.
 - A `switch` while a command with the options waits for its server is
-  refused with `databasebusy`: a command holds the database for its whole
-  run. The test pins that refusal, and that the command ends in its portfolio.
+  refused with `databasebusy`. The test pins that refusal, and that the
+  command ends in its portfolio. The guarantee is the `Workplace`, read once:
+  a sending command lets go of the database for an instant at each
+  `transactionSave` (`keepSoFar`, `sendPending`, `sendSigned`).

@@ -184,7 +184,10 @@ paymentPartial payment = paymentLeftOut payment > 0
 
 -- | The confirmation of the payment a transaction made, from the side of
 -- the portfolios a scope covers, listing what it pays to the addresses
--- given, or to every address when none is given. The histories are
+-- given, or to every address when none is given. The confirmation is on
+-- the network of the first view of the transaction that the scope
+-- covers, with every view on that network: both sides of a payment from
+-- one portfolio to another stay. The histories are
 -- those of every portfolio of the database, covered or not, each with
 -- the transaction as the portfolio sees it when it does. They may hold
 -- other transactions, which are left aside. The networks come each with
@@ -202,15 +205,20 @@ paymentPartial payment = paymentLeftOut payment > 0
 -- given is not one it pays. Each refusal says which.
 paymentConfirmation :: StatementScope -> ZoneAt -> TxHash -> [Text] -> [(AnyNetwork, Maybe BestBlock)] -> [PortfolioHistory] -> Either String PaymentConfirmation
 paymentConfirmation asked zoneAt txid listed networks histories =
-  case everyView of
+  -- The first view of the side, or else the first of all, whose network
+  -- the refusal of a side with no part then tells of
+  case [view | view@(On _ (Placed ref _)) <- everyView, covers scope ref] <> everyView of
     [] -> Left ("The wallet has no transaction " <> named)
     -- The same keys hold coins on every test network, and a transaction
-    -- is of one of them
+    -- is of one of them: the one where the side has it. Another
+    -- portfolio may hold the same txid on another network, and its view
+    -- must not choose the network for a side that it is not part of.
     On net (Placed _ firstInfo) : _ ->
       confirmationOn net firstInfo [(ref, info) | On viewNet (Placed ref info) <- everyView, Just Refl <- [sameNetwork viewNet net]]
   where
     -- The confirmation of the transaction on its network, given what it
-    -- means to the first portfolio that sees it, and to each of them
+    -- means to the first portfolio of the side that sees it, and to each
+    -- portfolio that sees it there
     confirmationOn :: (HwNetwork n) => Network n -> TxInfo n -> [(PortfolioRef, TxInfo n)] -> Either String PaymentConfirmation
     confirmationOn net firstInfo views = do
       (status, height) <- confirmedStatus firstInfo

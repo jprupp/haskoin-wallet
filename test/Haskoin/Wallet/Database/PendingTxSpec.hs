@@ -707,7 +707,7 @@ importingSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         fundAccount cfg accId
-        _ <- lockCoin =<< walletCoin newConfig Nothing (OutPoint (txHash funding) 0)
+        _ <- lockCoin =<< walletCoin newConfig (AtActive Nothing) Nothing (OutPoint (txHash funding) 0)
         let spend = spendingTx [(txHash funding, 0)] [(otherAddr 3, 19000)]
         lift $
           dbShouldFailWith "The transaction spends the coin 14e52a55:0, which is locked by you: unlockcoin 14e52a55:0 unlocks it" $
@@ -716,7 +716,7 @@ importingSpec =
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         fundAccount cfg accId
-        _ <- lockCoin =<< walletCoin newConfig Nothing (OutPoint (txHash funding) 0)
+        _ <- lockCoin =<< walletCoin newConfig (AtActive Nothing) Nothing (OutPoint (txHash funding) 0)
         lift $
           dbShouldFailWith "A chosen coin does not exist or is not spendable" $
             payment cfg accId [OutPoint (txHash funding) 0] (otherAddr 0) 8000

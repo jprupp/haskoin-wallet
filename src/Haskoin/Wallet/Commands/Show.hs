@@ -27,7 +27,7 @@ import Haskoin.Wallet.Commands.Answer (addressAnswer, coinAnswer, txAnswer)
 import Haskoin.Wallet.Commands.Contact (NamedAddress (..), namedAddress, notHeldToShow)
 import Haskoin.Wallet.Commands.Run (readDBResponse, runDBResponse, runResponse)
 import Haskoin.Wallet.Commands.Scope (workplaceOf)
-import Haskoin.Wallet.Commands.ShortId (heldViews, walletCoinAt)
+import Haskoin.Wallet.Commands.ShortId (heldViews, walletCoinRowAt)
 import Haskoin.Wallet.Commands.TxFile (TxFileRead (..), fileNetwork, txFileForm, txFileOfBytes)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.CutAddress (cutAddress)
@@ -119,7 +119,7 @@ cmdShow cfg target fileScope shownM =
         orFileNamed (hashRefText named) (shownTxs cfg work target named)
       Just (ShownCoin named) -> do
         refuseType "a coin"
-        held <- orFileNamed (coinRefText named) (walletCoin cfg target.network =<< walletCoinAt cfg work named)
+        held <- orFileNamed (coinRefText named) (walletCoinRowAt cfg work target.network named)
         coinAnswer work held =<< shownCoin held
   where
     refuseType :: String -> ExceptT Failure (DB IO) ()

@@ -26,7 +26,7 @@ import Haskoin.Wallet.Database.Account (deletePortfolio)
 import Haskoin.Wallet.Database.Address (AddrType (..), CoinBalance (..), genExtAddress, keptAddressesAfter, nextChangeAddress, taggedAddressesAfter)
 import Haskoin.Wallet.Database.Coin (CoinFilter (..), CoinLock (..), JsonCoin (..), LeftReason (..), coinBalancesAfter, listedCoinsAfter, lockCoin, refreshCoins, spendableCoins, spendableCoinsOpening, unlockCoin, unspendableCoins, walletCoin)
 import Haskoin.Wallet.Database.Contact (addContact, contactAt, tagContact)
-import Haskoin.Wallet.Database.Portfolio (Portfolio (..), portfolioPool)
+import Haskoin.Wallet.Database.Portfolio (Portfolio (..), Workplace (..), portfolioPool)
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Failure (Failure)
@@ -501,7 +501,7 @@ lockingTagSpec =
     it "leaves a coin the user locks as well to lockcoin, which a payment that names the tag does not open" $
       inDatabaseE $ do
         (pool, _, _) <- kycLocksFirst
-        _ <- lockCoin =<< walletCoin newConfig Nothing fiftyCoin
+        _ <- lockCoin =<< walletCoin newConfig (AtActive Nothing) Nothing fiftyCoin
         (map (.outpoint) <$> spendableCoinsOpening [kycTag] pool 1) `dbShouldBeE` [thirtyCoin]
         (map (\(coin, lock) -> (coin.outpoint, lock)) <$> unspendableCoins pool 1) `dbShouldBeE` [(fiftyCoin, Locked LockedByUser)]
 
@@ -510,7 +510,7 @@ lockingTagSpec =
         _ <- kycLocksFirst
         lift $
           dbShouldFailWith "The coin is locked by a tag of its address, not by lockcoin. hw tags shows the tags that lock their coins: hw tag TAG --unlock-coins unlocks them, and --spend-from-tag TAG spends them" $
-            unlockCoin =<< walletCoin newConfig Nothing fiftyCoin
+            unlockCoin =<< walletCoin newConfig (AtActive Nothing) Nothing fiftyCoin
 
 addressTagsSpec :: Spec
 addressTagsSpec =

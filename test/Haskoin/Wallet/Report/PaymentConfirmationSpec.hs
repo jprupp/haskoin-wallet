@@ -162,6 +162,25 @@ spec = do
       confirming (OnePortfolio (PortfolioRef 1 0)) 2 [] (both <> [till])
         `shouldBe` Left ("Portfolio0 of wallet1 has no part in the transaction " <> txid2 <> ": it is a transaction of portfolio0 of wallet0 and portfolio1 of wallet0")
 
+  describe "A transaction that two portfolios have, each on another network" $ do
+    -- The transaction 1 pays 50000 to portfolio0 on btc. portfolio1 has
+    -- a transaction of the same txid on bch alone, where it pays the
+    -- same 50000 to the same key.
+    let holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On bch (PoolHistory PoolNeverSynced [ListedTx (infoOn received) Nothing])]
+        networkAndSide payment = (paymentNetwork payment, paymentSide payment, paidAmount <$> paymentPaid payment)
+
+    it "is confirmed for portfolio1 on the network of portfolio1, when the history of portfolio0 comes first" $
+      fmap networkAndSide (confirming (OnePortfolio (PortfolioRef 0 1)) 1 [] [savings [received], holidays])
+        `shouldBe` Right (AnyNetwork bch, PaymentReceived, [50000])
+
+    it "is confirmed for portfolio1 on the network of portfolio1, when its own history comes first" $
+      fmap networkAndSide (confirming (OnePortfolio (PortfolioRef 0 1)) 1 [] [holidays, savings [received]])
+        `shouldBe` Right (AnyNetwork bch, PaymentReceived, [50000])
+
+    it "is confirmed for portfolio0 on the network of portfolio0, when the history of portfolio1 comes first" $
+      fmap networkAndSide (confirming (OnePortfolio mainPortfolioRef) 1 [] [holidays, savings [received]])
+        `shouldBe` Right (AnyNetwork btc, PaymentReceived, [50000])
+
   describe "The value of a payment" $ do
     it "is refused the price of another network than that of the payment" $
       (paymentValued (Valuation "CHF" [(AnyNetwork bch, Price 400 0)] "") =<< ofSpent)

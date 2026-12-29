@@ -96,8 +96,9 @@ besideCommand notDone whenHeld whatNow cfg action = do
       LeaveAtOnce -> runDBAtOnce cfg
 
 -- | Run a command in one transaction of the database, which no other
--- command changes meanwhile. What a command wrote before it failed is
--- undone, back to where it last called 'keepSoFar', if it did.
+-- command changes meanwhile, except at a 'keepSoFar'. What a command
+-- wrote before it failed is undone, back to where it last called
+-- 'keepSoFar', if it did.
 runDBResponse :: Config -> ExceptT Failure (DB IO) Response -> IO Response
 runDBResponse cfg = runDBResponseOn cfg (runDB cfg)
 
@@ -134,8 +135,19 @@ runDBResponseOn cfg run action = do
 -- while the store waits for its nodes. The signed transaction must be in
 -- the wallet by then, with its coins locked, as it is between signtx and
 -- broadcast. So the command ends its transaction of the database here,
--- and goes on in a new one, which takes the lock of the database again at
--- once.
+-- and goes on in a new one, which asks for the lock of the database as
+-- it begins (persistent's @transactionSave@ commits, then begins as
+-- 'Haskoin.Wallet.Database.runDB' does).
+--
+-- Between the two, nothing holds the database. Another command that
+-- waits for it can take it in that instant and run whole, a switch or a
+-- sync for instance. This command then waits for it as any command
+-- does, and fails with 'Haskoin.Wallet.Database.DatabaseInUse' when the
+-- wait is too long, with what it kept still kept. So nothing after this
+-- point may count on what the command read before it: the command
+-- reads again what it goes on with, and it keeps the portfolio it works
+-- in, which it settled when it started
+-- ('Haskoin.Wallet.Commands.Scope.workplaceOf').
 keepSoFar :: ExceptT Failure (DB IO) ()
 keepSoFar = lift transactionSave
 
