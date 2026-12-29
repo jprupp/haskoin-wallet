@@ -29,9 +29,12 @@
 -- mnemonic and brings the labels and the tags back, and recover, from
 -- the mnemonic.
 module Haskoin.Wallet.Database.Failure
-  ( catchDatabaseFailure,
+  ( Busy (..),
+    catchDatabaseFailure,
     databaseFailureExplained,
+    databaseFailureReason,
     databaseFailureText,
+    heldByOtherProgram,
     newestBackup,
     newestLabels,
     databaseDamage,
@@ -59,12 +62,36 @@ import System.FilePath (takeBaseName, takeDirectory, takeExtension, (</>))
 
 {- What a command answers -}
 
+-- | What a busy SQLite is to the command that met it ('DatabaseInUse'),
+-- by what the command holds itself. The code that runs the work says
+-- which, since it knows how it runs: SQLite gives one failure for both.
+--
+-- The difference is what a program that runs hw may do next. The reason
+-- 'DatabaseBusy' tells it to run the same command again later, and that
+-- is safe only for a command that did nothing.
+data Busy
+  = -- | The command only reads, and holds no lock. It answers with the
+    -- reason 'DatabaseBusy' and the sentence of a database in use: a
+    -- read changes nothing, so to read again is always safe.
+    BusyToRead
+  | -- | The command holds the lock of the commands
+    -- ("Haskoin.Wallet.Database.CommandLock"), so no command of hw holds
+    -- the database: a program that is not one does. The failure has no
+    -- reason, and its sentence does not say to try again
+    -- ('heldByOtherProgram'). The command may have saved something
+    -- before, as a command that sends does, and a second run could pay
+    -- twice. A command that may change the wallet answers 'DatabaseBusy'
+    -- only when it did not get the lock, before it did anything
+    -- ('Haskoin.Wallet.Database.CommandLock.notHeldFailure').
+    BusyUnderLock
+  deriving (Eq, Show)
+
 -- | Run work on the database of hw, answering with a failure that says
 -- what to do, in place of an exception, when SQLite fails on it
 -- ('databaseFailureExplained')
-catchDatabaseFailure :: Config -> IO a -> IO (Either Failure a)
-catchDatabaseFailure cfg action =
-  either (fmap Left . databaseFailureExplained cfg) (return . Right) =<< tryDatabase action
+catchDatabaseFailure :: Busy -> Config -> IO a -> IO (Either Failure a)
+catchDatabaseFailure busy cfg action =
+  either (fmap Left . databaseFailureExplained busy cfg) (return . Right) =<< tryDatabase action
 
 -- | The failure of a command that SQLite failed on the database of hw,
 -- with what hw says of it. It is the one place where a failure of
@@ -74,10 +101,12 @@ catchDatabaseFailure cfg action =
 -- database for a damaged database, and the newest one of the labels
 -- where the wallet is created again.
 --
--- The failure has the reason of its kind (@databaseFailureReason@), set
--- from the constructor and not from the words of SQLite.
-databaseFailureExplained :: Config -> DatabaseFailure -> IO Failure
-databaseFailureExplained cfg failure = do
+-- The failure has the reason of its kind ('databaseFailureReason'), set
+-- from the constructor and not from the words of SQLite. A busy SQLite
+-- is the one kind whose reason and sentence depend on the command that
+-- met it (the type t'Busy').
+databaseFailureExplained :: Busy -> Config -> DatabaseFailure -> IO Failure
+databaseFailureExplained busy cfg failure = do
   let database = databaseFile cfg
       named = case failure of
         DatabaseDamaged _ -> True
@@ -88,18 +117,22 @@ databaseFailureExplained cfg failure = do
   unwritable <- case failure of
     DatabaseReadOnly _ -> unwritablePart database
     _ -> return Nothing
-  return . maybe failureSaying failureBecause (databaseFailureReason failure) $
-    maybe (databaseFailureText database newest labels failure) (unwritableText database) unwritable
+  return . maybe failureSaying failureBecause (databaseFailureReason busy failure) $
+    maybe (databaseFailureText busy database newest labels failure) (unwritableText database) unwritable
 
 -- | The reason of a failure of SQLite on the database, if a program
--- that runs hw acts on it: it tries again later when another command
--- holds the database, and stops with the sentence when this hw cannot
--- use the file, or when the file is damaged. A database that may not be
--- written and any other failure, as a full disk, have none: the sentence
--- says what to do, and it is neither to wait nor to restore a backup.
-databaseFailureReason :: DatabaseFailure -> Maybe Reason.Reason
-databaseFailureReason failure = case failure of
-  DatabaseInUse -> Just DatabaseBusy
+-- that runs hw acts on it: it reads again later when a read found the
+-- database busy, and stops with the sentence when this hw cannot use the
+-- file, or when the file is damaged. A database that may not be written
+-- and any other failure, as a full disk, have none: the sentence says
+-- what to do, and it is neither to wait nor to restore a backup. Nor
+-- has a busy database under the lock of the commands: the command may
+-- have done a part of its work (the type t'Busy').
+databaseFailureReason :: Busy -> DatabaseFailure -> Maybe Reason.Reason
+databaseFailureReason busy failure = case failure of
+  DatabaseInUse -> case busy of
+    BusyToRead -> Just DatabaseBusy
+    BusyUnderLock -> Nothing
   DatabaseDamaged _ -> Just Reason.DatabaseDamaged
   DatabaseOfOtherBuild _ -> Just DatabaseIncompatible
   DatabaseReadOnly _ -> Nothing
@@ -141,6 +174,11 @@ unwritableText database UnwritableFile =
 -- whose newest backup and whose newest copy of the labels are the next
 -- two arguments, if it has them. Each kind of failure gets its way out:
 --
+-- * A busy database: to try again, for a command that only reads. For a
+--   command under the lock of the commands, that a program which is not
+--   hw holds the file, and that what the command saved before stays
+--   saved. It does not say to try again (the type t'Busy').
+--
 -- * A damaged database: the command that restores the newest backup,
 --   written out, since the user may never have run it. Without a backup,
 --   the ways to create the wallet again, from a copy of the labels or
@@ -160,9 +198,11 @@ unwritableText database UnwritableFile =
 -- A paragraph is one line here, and is wrapped where it is printed
 -- ("Haskoin.Wallet.Cli.Wrap"). A command to copy is a line of its own,
 -- indented, which stays whole.
-databaseFailureText :: FilePath -> Maybe FilePath -> Maybe FilePath -> DatabaseFailure -> String
-databaseFailureText database newest labels failure = case failure of
-  DatabaseInUse -> databaseInUse
+databaseFailureText :: Busy -> FilePath -> Maybe FilePath -> Maybe FilePath -> DatabaseFailure -> String
+databaseFailureText busy database newest labels failure = case failure of
+  DatabaseInUse -> case busy of
+    BusyToRead -> databaseInUse
+    BusyUnderLock -> heldByOtherProgram database <> ", so this command stopped: what it saved before that, if anything, stays saved"
   DatabaseDamaged said -> intercalate "\n" (damaged said)
   DatabaseOfOtherBuild said ->
     intercalate "\n" . recreating database labels $
@@ -188,6 +228,15 @@ databaseFailureText database newest labels failure = case failure of
           ""
         ]
           <> recreating database labels "Without one, move the damaged database aside and create the wallet again"
+
+-- | What hw knows when SQLite says that the database file given is busy
+-- while this command holds the lock of the commands: no command of hw
+-- holds the file, so another program does. hw does not know which. The
+-- sentence stands alone in a warning about work that hw does beside a
+-- command ('Haskoin.Wallet.Commands.Run.besideCommand'), and starts the
+-- failure of a command.
+heldByOtherProgram :: FilePath -> String
+heldByOtherProgram database = "A program that is not an hw command holds the database " <> database
 
 -- | The ways to create a wallet again when hw cannot read its database
 -- and no backup of the database helps, after the start of the sentence

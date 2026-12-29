@@ -62,6 +62,7 @@ import Haskoin.Wallet.Database.Account (AccountKeys (..), NetworkView (..), Port
 import Haskoin.Wallet.Database.Address (AddressBalance (..), AddressView (..))
 import Haskoin.Wallet.Database.BestBlock (LastSync (..), SyncedBlock (..), updateBest, updateSyncedBlock)
 import Haskoin.Wallet.Database.Coin (JsonCoin (..), LeftCoin)
+import Haskoin.Wallet.Database.CommandLock (LockWait (..), holdingCommandLock)
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Placed (..), Portfolio (..), PortfolioRef (..), PortfolioShown (..), WalletShown (..), getWallets, insertWallet, placedAt, portfolioAt, portfolioPool, walletIndex)
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), HeldElsewhere (..), MyInputs (..), MyOutputs (..), PendingStatus (..), TxInfo (..), TxStatus (..), TxSummary (..), TxTags (..), TxType (..), noTxTags, pendingSigned, summaryFeeRate)
 import Haskoin.Wallet.Export.Sheet (Cell (..), Sheet (..))
@@ -341,17 +342,21 @@ inScratchDirectory = withSystemTempDirectory "hw-database-test"
 
 {- A database that another command holds -}
 
--- | Run a test while another command holds a database file: a writer that
--- ran the writes given and has not committed them, with the lock an hw
--- command that may change the database takes as it begins. The writer
--- commits once the test is done, so what follows reads its writes. A
--- writer that fails, fails the test.
+-- | Run a test while another hw command holds a database file, as a
+-- command that may change the wallet does: it has the lock of the
+-- commands, and is a writer that ran the writes given and has not
+-- committed them. The writer commits once the test is done, so what
+-- follows reads its writes. A holder that fails, fails the test.
 whileHeld :: FilePath -> DB IO () -> IO a -> IO a
-whileHeld database writes = whileHolding $ \hold -> runDBWith 100 database (writes >> liftIO hold)
+whileHeld database writes = whileHolding $ \hold ->
+  lockedOrFail database (runDBWith 100 database (writes >> liftIO hold))
 
--- | 'whileHeld' for a database file that keeps a rollback journal: the
--- writer takes its lock through SQLite itself, and writes nothing, where
--- a connection of persistent would first turn the file to WAL mode
+-- | Run a test while a program that is not hw holds a database file: a
+-- writer that takes its lock through SQLite itself, and writes nothing.
+-- It does not take the lock of the commands, which only hw knows. It
+-- leaves the journal mode of the file as it is, where a connection of
+-- persistent would first turn a file that keeps a rollback journal to
+-- WAL mode.
 whileHeldInItsJournalMode :: FilePath -> IO a -> IO a
 whileHeldInItsJournalMode database = whileHolding $ \hold ->
   bracket (Sqlite.open (cs database)) Sqlite.close $ \connection -> do
@@ -359,6 +364,26 @@ whileHeldInItsJournalMode database = whileHolding $ \hold ->
     _ <- run "BEGIN IMMEDIATE"
     hold
     void (run "ROLLBACK")
+
+-- | Run a test while another hw command holds the lock of the commands
+-- of a database file, and nothing of SQLite: a command between two of
+-- its transactions, where the lock of SQLite keeps nobody out. The
+-- holder lets go once the test is done. The file is the real one, not a
+-- link to it.
+whileLockHeld :: FilePath -> IO a -> IO a
+whileLockHeld database = whileHolding (lockedOrFail database)
+
+-- | Whether the lock of the commands of a database file is free now:
+-- whether a command that may change the wallet would start at once. The
+-- lock is taken for no longer than it takes to answer.
+lockFree :: FilePath -> IO Bool
+lockFree database = either (const False) (const True) <$> holdingCommandLock TryOnce database (return ())
+
+-- | Run an action under the lock of the commands of a database file,
+-- taken at once, or fail the test: its holder is the only one there
+lockedOrFail :: FilePath -> IO () -> IO ()
+lockedOrFail database action =
+  holdingCommandLock TryOnce database action >>= either (fail . ("The lock of the commands was not taken: " <>) . show) return
 
 -- | Run an action, and give its answer with the seconds it took
 secondsOf :: IO a -> IO (a, Double)

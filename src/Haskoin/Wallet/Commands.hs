@@ -11,8 +11,9 @@
 -- A command runs in one transaction of the database: one that fails
 -- leaves the database as it was, and answers with its error
 -- ("Haskoin.Wallet.Commands.Run"). A command that may change the database
--- holds it meanwhile, and the next one waits. A command that only reads
--- holds nothing, and answers beside it
+-- runs under the lock of the commands, with what hw does around it, and
+-- the next one waits ("Haskoin.Wallet.Database.CommandLock"). A command
+-- that only reads holds nothing, and answers beside it
 -- ('Haskoin.Wallet.Cli.Command.onlyReads'). A command works in the active portfolio,
 -- which the database keeps and switch changes, on the networks hw shows
 -- ("Haskoin.Wallet.Commands.Scope"). A --network that names a hidden
@@ -31,8 +32,8 @@
 -- ("Haskoin.Wallet.Commands.Backup"). It writes the journal it keeps for
 -- ledger again, when the configuration asks for one
 -- ("Haskoin.Wallet.Commands.Journal").
--- And it gives the indexers that hw runs the accounts that a command
--- added ("Haskoin.Wallet.Indexer.Accounts").
+-- And it writes the accounts that a command added for the indexers
+-- that hw runs ("Haskoin.Wallet.Indexer.Accounts").
 --
 -- Where the commands are:
 --
@@ -75,7 +76,9 @@
 -- and "Haskoin.Wallet.Commands.TxFile".
 module Haskoin.Wallet.Commands
   ( commandResponse,
+    restartForNewAccounts,
     journalBeforeCommand,
+    journalBehind,
     commandListing,
     refusedNetwork,
     runsOnDamagedDatabase,
@@ -183,7 +186,7 @@ import Haskoin.Wallet.Commands.Config (cmdSetConfig, cmdShowConfig, setConfigAsk
 import Haskoin.Wallet.Commands.Contact (cmdDeleteContact, cmdNewContact, contactsListing)
 import Haskoin.Wallet.Commands.Export (cmdCsv, cmdExportSheet)
 import Haskoin.Wallet.Commands.Indexer (cmdDeleteIndexer, cmdIndexerStatus, cmdResyncIndexer, cmdStartIndexer, cmdStopIndexer)
-import Haskoin.Wallet.Commands.Journal (cmdExportJournal, journalAfter, journalBeforeCommand)
+import Haskoin.Wallet.Commands.Journal (cmdExportJournal, journalAfter, journalBeforeCommand, journalBehind)
 import Haskoin.Wallet.Commands.Label (cmdLabel)
 import Haskoin.Wallet.Commands.MessageSigning (cmdSignMsg, cmdVerifyMsg)
 import Haskoin.Wallet.Commands.Payment (cmdFees, cmdPrepareSendAll, cmdPrepareTx)
@@ -206,7 +209,8 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Failure (Failure, failureBecause)
 import qualified Haskoin.Wallet.Failure as Reason (Reason (..))
-import Haskoin.Wallet.Indexer.Accounts (followNewAccounts)
+import Haskoin.Wallet.Indexer.Accounts (restartForNewAccounts, writeNewAccounts)
+import Haskoin.Wallet.Network (AnyNetwork)
 
 -- | The answer of hw to a command. After a command that added a wallet
 -- or a portfolio, hw keeps a copy of the database ('backUpDatabase').
@@ -222,14 +226,25 @@ import Haskoin.Wallet.Indexer.Accounts (followNewAccounts)
 -- ('journalAfter'). A command that failed changed nothing the journal
 -- holds.
 --
+-- After a command that changed the portfolios, hw writes the accounts
+-- that the indexers follow ('writeNewAccounts'). The second part of the
+-- answer is the networks whose indexer has accounts to add.
+--
+-- All of this is the work of the command, which a command that may
+-- change the wallet does under the lock of the commands. What is left
+-- runs without the lock, and is for the caller, "Haskoin.Wallet.Main":
+-- to restart those indexers ('restartForNewAccounts'), and to print the
+-- answer. A restart waits for a program, and an answer for its reader,
+-- and neither must keep another command out.
+--
 -- setconfig given no option asks its user about every setting before
 -- anything else, and the command that runs is the setconfig of the
 -- answers ('setConfigAsked'). Questions that are cancelled are the
 -- failure of the command.
-commandResponse :: Config -> UnitChoice -> Command -> IO Response
+commandResponse :: Config -> UnitChoice -> Command -> IO (Response, [AnyNetwork])
 commandResponse cfg choice typed =
   runExceptT (setConfigAsked cfg typed) >>= \case
-    Left cancelled -> return (ResponseError cancelled)
+    Left cancelled -> return (ResponseError cancelled, [])
     Right cmd -> do
       response <- commandAnswer cfg choice cmd
       unless (backsUpBefore response) $ do
@@ -239,9 +254,8 @@ commandResponse cfg choice typed =
           backUpLabels cfg
       unless (isError response) $
         journalAfter cfg cmd
-      when (changesPortfolios response) $
-        followNewAccounts cfg
-      return response
+      followed <- if changesPortfolios response then writeNewAccounts cfg else return []
+      return (response, followed)
   where
     isError = \case
       ResponseError _ -> True

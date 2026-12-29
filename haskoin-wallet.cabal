@@ -200,6 +200,7 @@ library
       Haskoin.Wallet.Database.BestBlock
       Haskoin.Wallet.Database.ChangeChain
       Haskoin.Wallet.Database.Coin
+      Haskoin.Wallet.Database.CommandLock
       Haskoin.Wallet.Database.Contact
       Haskoin.Wallet.Database.Failure
       Haskoin.Wallet.Database.File

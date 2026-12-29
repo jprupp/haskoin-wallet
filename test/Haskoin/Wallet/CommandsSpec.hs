@@ -65,7 +65,7 @@ spec = do
 -- | The answer of hw to the words typed after hw, in the database of the
 -- configuration. Words the command line refuses fail the test.
 hwAnswer :: Config -> [String] -> IO Response
-hwAnswer wallet typed = either fail (commandResponse wallet (DefaultUnit UnitBitcoin)) (parsedLine typed)
+hwAnswer wallet typed = either fail (fmap fst . commandResponse wallet (DefaultUnit UnitBitcoin)) (parsedLine typed)
 
 -- | A wallet in the scratch directory, its data directory, with what the
 -- action creates

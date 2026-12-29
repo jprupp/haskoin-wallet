@@ -68,7 +68,8 @@ import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Commands.Run (runResponse)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database (runDB)
-import Haskoin.Wallet.Database.Failure (catchDatabaseFailure)
+import Haskoin.Wallet.Database.CommandLock (underCommandLock)
+import Haskoin.Wallet.Database.Failure (Busy (..), catchDatabaseFailure)
 import Haskoin.Wallet.Database.Portfolio (noWallets)
 import Haskoin.Wallet.Failure (Failure, Reason (Declined), failBecause, failWith, failureSaying, orFail)
 import Haskoin.Wallet.FileIO (privateDirectory)
@@ -100,14 +101,16 @@ import Prelude hiding (log)
 -- own question, as runindexer says it does, and keeps the index.
 --
 -- The accounts are read from the database in a transaction of their own,
--- which ends before the question: a set-up may wait on its user, and
--- download for minutes, while other commands of hw run.
+-- under the lock of the commands, which the command takes for that read
+-- alone ('underCommandLock'). Both end before the question: a set-up may
+-- wait on its user, and download for minutes, while other commands of
+-- hw run.
 cmdStartIndexer :: Config -> Maybe AnyNetwork -> Bool -> IO Response
 cmdStartIndexer cfg netM yes =
   runResponse $ do
     AnyNetwork net <- indexerNetwork cfg netM
     manager <- reachableManager net
-    descriptors <- ExceptT (catchDatabaseFailure cfg (runDB cfg (networkDescriptors net)))
+    descriptors <- ExceptT (underCommandLock cfg (catchDatabaseFailure BusyUnderLock cfg (runDB cfg (networkDescriptors net))))
     when (null descriptors) $ failWith noWallets
     accounts <- orFail (first (accountsRefusal net) (mapM (parseDescriptor net) descriptors))
     hw <- liftIO hwPath

@@ -1,12 +1,14 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | The database lock, and the connection that reads without it. A
--- command that may change the database takes the lock as it begins, the
--- next such command waits for it a while, and gives up with a message. A
--- command that only reads takes no lock: it reads what was committed
--- while a writer holds the database, keeps no writer from committing,
--- and cannot write. The commands themselves are tested with the hw of
--- the build, in "Haskoin.Wallet.Workflow.DatabaseLockSpec".
+-- | The lock of SQLite on the database, the connection that reads
+-- without it, and what a busy database is to a command. A transaction
+-- that may change the database takes the lock of SQLite as it begins,
+-- and the next one waits for it a while. A command that only reads takes
+-- no lock: it reads what was committed while a writer holds the
+-- database, keeps no writer from committing, and cannot write. The lock
+-- of the commands, which a command of hw holds around its transactions,
+-- is between processes: it is tested with the hw of the build, in
+-- "Haskoin.Wallet.Workflow.DatabaseLockSpec".
 module Haskoin.Wallet.DatabaseLockSpec (spec) where
 
 import Control.Concurrent (threadDelay)
@@ -18,8 +20,10 @@ import Haskoin.Wallet.Cli.Parser (Label (..), Target (..))
 import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Commands (cmdLabel)
 import Haskoin.Wallet.Database
-import Haskoin.Wallet.Failure (Reason (DatabaseBusy), failureBecause)
-import Haskoin.Wallet.TestUtils (configIn, inScratchDirectory, whileHeld)
+import Haskoin.Wallet.Database.CommandLock (NotHeld (..), lockFileOf, notHeldFailure)
+import Haskoin.Wallet.Database.Failure (Busy (..), databaseFailureExplained)
+import Haskoin.Wallet.Failure (Reason (DatabaseBusy), failureBecause, failureSaying, reworded)
+import Haskoin.Wallet.TestUtils (configIn, inScratchDirectory, whileHeld, whileHeldInItsJournalMode)
 import System.Directory (doesFileExist)
 import System.FilePath ((</>))
 import Test.Hspec
@@ -27,21 +31,21 @@ import UnliftIO.Async (async, wait)
 
 spec :: Spec
 spec = do
-  describe "The database lock" $ do
-    -- The first command has only read so far
-    it "is taken as a command that may change the database begins, before its first write" $
+  describe "The lock of SQLite on the database" $ do
+    -- The first transaction has only read so far
+    it "is taken as a transaction that may change the database begins, before its first write" $
       inScratchDirectory $ \dir -> do
         let database = dir </> "portfolios.sqlite"
         whileHeld database (() <$ tables) (tryDatabase (runDBWith 100 database (rawExecute "create table t (x int)" [])))
           `shouldReturn` Left DatabaseInUse
 
-    it "is released at the end of the command" $
+    it "is released at the end of the transaction" $
       inScratchDirectory $ \dir -> do
         let database = dir </> "portfolios.sqlite"
         whileHeld database (return ()) (return ())
         tryDatabase (runDBWith 100 database (rawExecute "create table t (x int)" [])) `shouldReturn` Right ()
 
-    it "waits for a command that finishes in time" $
+    it "waits for a transaction that finishes in time" $
       inScratchDirectory $ \dir -> do
         let database = dir </> "portfolios.sqlite"
         held <- newEmptyMVar
@@ -56,18 +60,50 @@ spec = do
         wait writer
         runDBWith 100 database tables `shouldReturn` ["first", "second"]
 
-    -- The command waits its full 'busyTimeout' before answering
-    it "answers a command with the message when the database stays held" $
-      inScratchDirectory $ \dir -> do
-        let database = dir </> "portfolios.sqlite"
-        whileHeld database (return ()) (cmdLabel (configIn dir) (Label "portfolio" (Just "savings") (Target Nothing Nothing)))
-          `shouldReturn` ResponseError (failureBecause DatabaseBusy "The database is in use by another hw command; try again when it has finished")
-
     it "is refused at once, without a wait, to work that must not wait" $
       inScratchDirectory $ \dir -> do
         let database = dir </> "portfolios.sqlite"
         whileHeld database (return ()) (tryDatabase (runDBAtOnce (configIn dir) tables))
           `shouldReturn` Left DatabaseInUse
+
+  describe "A busy database, for a command that holds the lock of the commands" $ do
+    -- No command of hw holds the database then, so to try again when a
+    -- command has finished is no help. A program that reads the reason
+    -- databasebusy tries again: this failure has no reason. The command
+    -- waits its full 'busyTimeout' before it answers.
+    it "is the failure of the command, with no reason, when a program that is not hw holds the database" $
+      inScratchDirectory $ \dir -> do
+        let database = dir </> "portfolios.sqlite"
+        whileHeldInItsJournalMode database (cmdLabel (configIn dir) (Label "portfolio" (Just "savings") (Target Nothing Nothing)))
+          `shouldReturn` ResponseError (failureSaying ("A program that is not an hw command holds the database " <> database <> ", so this command stopped: what it saved before that, if anything, stays saved"))
+
+    it "has no reason, and says that a program that is not hw holds the database" $
+      inScratchDirectory $ \dir ->
+        databaseFailureExplained BusyUnderLock (configIn dir) DatabaseInUse
+          `shouldReturn` failureSaying ("A program that is not an hw command holds the database " <> dir </> "portfolios.sqlite" <> ", so this command stopped: what it saved before that, if anything, stays saved")
+
+    it "still has no reason when a command puts its own words around it" $
+      inScratchDirectory $ \dir -> do
+        failure <- databaseFailureExplained BusyUnderLock (configIn dir) DatabaseInUse
+        reworded (const "The payment was not saved") failure `shouldBe` failureSaying "The payment was not saved"
+
+  describe "A busy database, for a command that only reads and holds no lock" $
+    it "has the reason databasebusy, and says to try again" $
+      inScratchDirectory $ \dir ->
+        databaseFailureExplained BusyToRead (configIn dir) DatabaseInUse
+          `shouldReturn` failureBecause DatabaseBusy "The database is in use by another hw command; try again when it has finished"
+
+  describe "The lock of the commands" $ do
+    it "is a file named after the database, with .lock at its end" $
+      lockFileOf "/home/user/.hw/portfolios.sqlite" `shouldBe` "/home/user/.hw/portfolios.sqlite.lock"
+
+    it "gives a command the reason databasebusy when another command of hw holds it" $
+      notHeldFailure "/home/user/.hw/portfolios.sqlite" HeldByCommand
+        `shouldBe` failureBecause DatabaseBusy "The database is in use by another hw command; try again when it has finished"
+
+    it "gives a command no reason when its file cannot be opened, and names the file and the cause" $
+      notHeldFailure "/home/user/.hw/portfolios.sqlite" (LockUnusable "permission denied")
+        `shouldBe` failureSaying "The lock file /home/user/.hw/portfolios.sqlite.lock could not be opened: permission denied. It keeps two commands from changing the wallet at the same time, so the command did not run"
 
   describe "A read of the database without the lock" $ do
     -- The writer made the table second, and has not committed it

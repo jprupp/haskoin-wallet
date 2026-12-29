@@ -163,8 +163,8 @@ Read a file before any work on what its line names.
   `+RTS -s` is a word of `hw`, linked `-rtsopts=ignoreAll` (`package.yaml`).
 - What is live in a run: link a scratch copy with `-rtsopts`, then `+RTS -S`
   (the live bytes at each major collection) and `-hT -i0.05` (by kind of value).
-- Database work of a command goes through `catchDatabaseFailure cfg`
-  (`Database/Failure.hs`): a failure of SQLite is then a sentence on stdout.
+- Database work of a command goes through `catchDatabaseFailure busy cfg`
+  (`Database/Failure.hs`; `busy`: `claude-notes/database.md`): a failure of SQLite is then a sentence on stdout.
 - A command fails with a `Failure` (`Failure.hs`; its header says where
   `Either String` stays): `failWith` a sentence, `orFail` an `Either String`,
   `reworded` to change the words, `liftMaybe (failureSaying …)` a built one.

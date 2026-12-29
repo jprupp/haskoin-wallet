@@ -125,8 +125,8 @@ changesPortfolios = \case
 -- ('autoBackupRetention', 'rollDatabaseCopy'). It runs once
 -- the command is done, in a transaction of its own, so that the copy
 -- holds the database as the command left it, and its name the counts of
--- that database. The transaction holds the database while SQLite copies
--- it, so no other command changes it in between.
+-- that database. The command still holds the lock of the commands
+-- while SQLite copies it, so no other command changes it in between.
 backUpDatabase :: Config -> IO ()
 backUpDatabase cfg =
   automaticCopy "The database was not backed up." cfg $ do
@@ -135,8 +135,9 @@ backUpDatabase cfg =
     void . ExceptT . liftIO $ rollDatabaseCopy autoBackupRetention database latestDatabaseVersion stamp
 
 -- | Run a copy hw makes by itself after a command, in a transaction of
--- its own, which holds the database. Two hw at once then cannot write
--- and remove copies at the same time.
+-- its own, under the lock of the commands, which the command still
+-- holds. Two hw at once then cannot write and remove copies at the same
+-- time.
 --
 -- A copy that cannot be made is told on stderr, after the text given,
 -- which says what was not backed up. The command is not undone, and its
@@ -150,13 +151,13 @@ backUpDatabase cfg =
 -- the warning names backup, which makes a copy now. showbackups shows
 -- later how old the newest copy is.
 --
--- Another hw may take the database between the command and its copy,
--- and hold it longer than the copy waits. The copy is then missed. The
--- warning says so in its own words. The words of a command that found
--- the database held tell the user to try again, and here the command is
--- done.
+-- No other hw command can take the database between the command and
+-- its copy: the lock of the commands is held across both. A program
+-- that is not hw can, and hold it longer than the copy waits. The copy
+-- is then missed, and the warning names that cause
+-- ('Haskoin.Wallet.Commands.Run.besideCommand').
 automaticCopy :: String -> Config -> ExceptT Failure (DB IO) () -> IO ()
-automaticCopy notBackedUp = afterCommand notBackedUp "Another hw command took the database before the copy was made" "To make a copy now, run: hw backup"
+automaticCopy notBackedUp = afterCommand notBackedUp "To make a copy now, run: hw backup"
 
 -- | Copy the database and its labels in the transaction of the command,
 -- and answer with the two files. The function given first writes them,

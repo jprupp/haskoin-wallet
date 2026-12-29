@@ -21,12 +21,13 @@
 -- writes it again ('journalAfter'). Before any command, hw writes it when
 -- it is not there, or when it was written for other accounts of tags than
 -- the configuration gives now ('journalBeforeCommand'). A command that
--- only reads the database does so when the database is free, and leaves
--- the journal alone while another command holds it.
+-- only reads the database does so when no command holds the lock of the
+-- commands, and leaves the journal alone while one does.
 module Haskoin.Wallet.Commands.Journal
   ( cmdExportJournal,
     journalAfter,
     journalBeforeCommand,
+    journalBehind,
   )
 where
 
@@ -42,7 +43,7 @@ import Data.Text.Encoding (encodeUtf8)
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Cli.Wrap (warn)
-import Haskoin.Wallet.Commands.Run (WhenHeld (..), afterCommand, besideCommand, runDBResponse)
+import Haskoin.Wallet.Commands.Run (WhenBusy (..), afterCommand, besideCommand, runDBResponse)
 import Haskoin.Wallet.Commands.Scope (listedPools)
 import Haskoin.Wallet.Commands.TagFilter (txSelection)
 import Haskoin.Wallet.Config
@@ -230,7 +231,8 @@ journalAfter cfg cmd
         | opts.journal == Just False -> dropJournal cfg
         | otherwise -> do
             reread <- configAsItIs (configDataDirectory cfg)
-            forM_ reread $ \now -> when (configJournal now) (keepJournal now)
+            -- The file as it is now, for the database of this command
+            forM_ reread $ \now -> when (configJournal now) (keepJournal now {configRealDatabase = configRealDatabase cfg})
       _ -> when (configJournal cfg) (keepJournal cfg)
 
 -- | Write the journal of every portfolio to the file hw keeps next to
@@ -259,7 +261,6 @@ keepJournal :: Config -> IO ()
 keepJournal cfg =
   afterCommand
     ("The journal " <> file <> " was not brought up to date.")
-    "Another hw command took the database before the journal was written"
     "To write the journal now, run: hw setconfig --journal"
     cfg
     (writeJournal cfg)
@@ -282,9 +283,9 @@ writeJournal cfg = do
 
 -- | Write the journal hw keeps, before a command, when the
 -- configuration asks for one and the file is missing, or was written for
--- other accounts of tags than the configuration gives now. hw runs it
--- before every command, once the database is ready, and is given the
--- command.
+-- other accounts of tags than the configuration gives now
+-- ('journalBehind'). hw runs it before every command, once the database
+-- is ready, under the lock of the commands, and is given the command.
 --
 -- The journal is otherwise written after the commands that change it
 -- ('journalAfter'). That leaves two gaps, both made by a change no
@@ -324,29 +325,49 @@ writeJournal cfg = do
 -- still runs ('besideCommand').
 --
 -- The journal is written under the lock of the commands, as after a
--- command. A command that may change the database waits for the lock
--- here as it does for itself, and warns when another command still holds
--- the database. A command that only reads ('onlyReads') answers beside
--- such a command, at once, so it does not wait here either: it leaves
--- the journal as it is, without a warning. The command that holds the
--- database passed here as it began, and the next command that finds the
--- database free writes the journal.
+-- command, and the caller holds that lock ("Haskoin.Wallet.Main"). A
+-- command that may change the database has it for all its work. A
+-- command that only reads ('onlyReads') answers beside such a command,
+-- at once: it comes here only when it got the lock without a wait, and
+-- otherwise leaves the journal as it is, without a warning. The
+-- command that holds the lock passed here as it began, and the next
+-- command that finds the lock free writes the journal. The need is read
+-- here, under the lock: another command may have written the journal
+-- since the caller looked.
+--
+-- A program that is not hw may still hold the database file. A command
+-- that may change the database waits for it as it does for itself, and
+-- warns when the program still holds the file. A command that only
+-- reads does not wait, and says nothing.
 journalBeforeCommand :: Config -> Command -> IO ()
-journalBeforeCommand cfg cmd = when (configJournal cfg) $ do
-  exists <- doesPathExist file
-  upToDate <- if exists then journalWrittenFor cfg else return False
-  unless upToDate $
+journalBeforeCommand cfg cmd = do
+  behind <- journalBehind cfg
+  when behind $ do
+    exists <- doesPathExist file
     besideCommand
       ( if exists
           then "The journal " <> file <> " was written for other accounts than the configuration file gives to tags now, and was not written again."
           else "The journal " <> file <> " is missing, and was not written."
       )
-      (if onlyReads cmd then LeaveAtOnce else WaitThenWarn "Another hw command holds the database")
+      (if onlyReads cmd then LeaveAtOnce else WaitThenWarn)
       "The command runs without it. To write the journal, run: hw setconfig --journal"
       cfg
       (writeJournal cfg)
   where
     file = journalFile cfg
+
+-- | Whether hw must write the journal it keeps before a command
+-- ('journalBeforeCommand'): the configuration asks for one, and the file
+-- is missing or was written for other accounts of tags
+-- (@journalWrittenFor@). A command that only reads asks this before it
+-- tries the lock of the commands, so that it takes no lock when the
+-- journal is as it must be.
+journalBehind :: Config -> IO Bool
+journalBehind cfg
+  | not (configJournal cfg) = return False
+  | otherwise = do
+      exists <- doesPathExist (journalFile cfg)
+      if exists then not <$> journalWrittenFor cfg else return True
 
 -- | Whether the journal hw keeps was written for the accounts the
 -- configuration gives to tags now: whether the file starts with the

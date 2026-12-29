@@ -1748,8 +1748,8 @@ commandLineSpec = do
         _ <- hw home (tabAfter ["switch", "--portfolio", ""]) []
         BS.readFile database `shouldReturn` stored
         -- newportfolio left its copies of the database and of the
-        -- labels in auto-backups
-        sort <$> listDirectory (home </> ".hw") `shouldReturn` ["auto-backups", "config.toml", "portfolios.sqlite"]
+        -- labels in auto-backups, and the lock file of the commands
+        sort <$> listDirectory (home </> ".hw") `shouldReturn` ["auto-backups", "config.toml", "portfolios.sqlite", "portfolios.sqlite.lock"]
 
     it "offers nothing, and creates nothing, in a home where hw never ran" $
       withHome $ \home -> do
@@ -2006,8 +2006,8 @@ commandLineSpec = do
         createDirectoryLink (home </> "drive") (home </> ".hw")
         newTestPortfolio home
         -- newportfolio left its copies of the database and of the labels
-        -- in auto-backups
-        sort <$> listDirectory (home </> "drive") `shouldReturn` ["auto-backups", "config.toml", "portfolios.sqlite"]
+        -- in auto-backups, and the lock file of the commands
+        sort <$> listDirectory (home </> "drive") `shouldReturn` ["auto-backups", "config.toml", "portfolios.sqlite", "portfolios.sqlite.lock"]
 
     -- The drive the link names is not mounted
     it "stops a command when it leads nowhere, says why, and creates nothing" $

@@ -3306,13 +3306,13 @@ otherVersionSpec = do
         inDatabaseFile (databaseOf home) version4Database
         (errorOf <$> hwJson home ["portfolios"] []) `shouldReturn` Right (Text.stripEnd (version4Refusal home))
 
-    it "is left byte for byte as it was, with no copy of it and no other file beside it" $
+    it "is left byte for byte as it was, with no copy of it, and no file beside it but the lock of the commands" $
       withHome $ \home -> do
         inDatabaseFile (databaseOf home) version4Database
         stored <- BS.readFile (databaseOf home)
         forM_ commandsOfEachKind $ \(args, typed) -> hw home args typed
         BS.readFile (databaseOf home) `shouldReturn` stored
-        sort <$> listDirectory (home </> ".hw") `shouldReturn` ["config.toml", "portfolios.sqlite"]
+        sort <$> listDirectory (home </> ".hw") `shouldReturn` ["config.toml", "portfolios.sqlite", "portfolios.sqlite.lock"]
 
     it "is refused before hw asks for a mnemonic" $
       withHome $ \home -> do
@@ -3343,13 +3343,13 @@ otherVersionSpec = do
                            <> "\n"
                        )
 
-    it "is left byte for byte as it was, with no copy of it and no other file beside it" $
+    it "is left byte for byte as it was, with no copy of it, and no file beside it but the lock of the commands" $
       withHome $ \home -> do
         inDatabaseFile (databaseOf home) otherProgramDatabase
         stored <- BS.readFile (databaseOf home)
         forM_ commandsOfEachKind $ \(args, typed) -> hw home args typed
         BS.readFile (databaseOf home) `shouldReturn` stored
-        sort <$> listDirectory (home </> ".hw") `shouldReturn` ["config.toml", "portfolios.sqlite"]
+        sort <$> listDirectory (home </> ".hw") `shouldReturn` ["config.toml", "portfolios.sqlite", "portfolios.sqlite.lock"]
 
   describe "A database of a newer version of hw, at version 6" $ do
     it "is refused by every command, which says it is newer than this hw and exits with 1" $
@@ -3360,13 +3360,13 @@ otherVersionSpec = do
           runExit run `shouldBe` ExitFailure 1
           runErr run `shouldBe` "The database is at version 6, newer than the version 5 of this hw\n"
 
-    it "is left byte for byte as it was, with no copy of it and no other file beside it" $
+    it "is left byte for byte as it was, with no copy of it, and no file beside it but the lock of the commands" $
       withHome $ \home -> do
         inDatabaseFile (databaseOf home) version6Database
         stored <- BS.readFile (databaseOf home)
         forM_ commandsOfEachKind $ \(args, typed) -> hw home args typed
         BS.readFile (databaseOf home) `shouldReturn` stored
-        sort <$> listDirectory (home </> ".hw") `shouldReturn` ["config.toml", "portfolios.sqlite"]
+        sort <$> listDirectory (home </> ".hw") `shouldReturn` ["config.toml", "portfolios.sqlite", "portfolios.sqlite.lock"]
 
 {- A database SQLite cannot read -}
 
@@ -3458,12 +3458,12 @@ damagedDatabaseSpec = do
         BS.writeFile (databaseOf home) (BS.take 8192 whole)
         (unwrappedParagraphs . runErr <$> hw home ["portfolios"] []) `shouldReturn` damagedRefusal home "database disk image is malformed" backup
 
-    it "is left byte for byte as it was, with no other file beside it" $
+    it "is left byte for byte as it was, with no file beside it but the lock of the commands" $
       withHome $ \home -> do
         _ <- damagedAfterPortfolio home
         forM_ commandsOfEachKind $ \(args, typed) -> hw home args typed
         BS.readFile (databaseOf home) `shouldReturn` notADatabase
-        sort <$> listDirectory (home </> ".hw") `shouldReturn` ["auto-backups", "config.toml", "portfolios.sqlite"]
+        sort <$> listDirectory (home </> ".hw") `shouldReturn` ["auto-backups", "config.toml", "portfolios.sqlite", "portfolios.sqlite.lock"]
 
     it "is refused before hw asks for a mnemonic" $
       withHome $ \home -> do
@@ -3595,7 +3595,7 @@ damagedDatabaseSpec = do
       withHome $ \home -> do
         backup <- damagedAfterPortfolio home
         _ <- hw home ["restoredatabase", backup] []
-        sort <$> listDirectory (home </> ".hw") `shouldReturn` ["auto-backups", "broken-databases", "config.toml", "portfolios.sqlite"]
+        sort <$> listDirectory (home </> ".hw") `shouldReturn` ["auto-backups", "broken-databases", "config.toml", "portfolios.sqlite", "portfolios.sqlite.lock"]
 
     -- The user gave the notes in place of a backup
     it "stays where it is when the file given is no database" $
@@ -3605,7 +3605,7 @@ damagedDatabaseSpec = do
         run <- hw home ["restoredatabase", home </> "notes.txt"] []
         run `shouldSatisfy` printed (Text.pack (home </> "notes.txt") <> " is not an SQLite database.")
         BS.readFile (databaseOf home) `shouldReturn` notADatabase
-        sort <$> listDirectory (home </> ".hw") `shouldReturn` ["auto-backups", "config.toml", "portfolios.sqlite"]
+        sort <$> listDirectory (home </> ".hw") `shouldReturn` ["auto-backups", "config.toml", "portfolios.sqlite", "portfolios.sqlite.lock"]
   where
     -- Make portfolio0, then put a file that is no database in place of
     -- the database. The answer is the copy of the database hw made by

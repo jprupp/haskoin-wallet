@@ -313,27 +313,40 @@ csvFileOf cmd = case listingOutputOf cmd of
   Just (CsvFile file) -> Just file
   _ -> Nothing
 
--- | Whether a command only reads the database, so that it runs without
--- the lock of the commands, on a connection that refuses every write
--- ('Haskoin.Wallet.Database.runDBRead'). Such a command answers while
--- another command holds the database, a sync for instance, with what was
--- last committed. --csv of a listing is the same command, and reads the
--- same way.
---
--- hw asks this before a command runs ("Haskoin.Wallet.Main"): a command
--- that only reads opens no connection that writes, unless the database
--- file needs one first. The command itself must then read through
--- 'Haskoin.Wallet.Cli.Listing.readOnce' or
--- 'Haskoin.Wallet.Commands.Run.readDBResponse'.
+-- | What a command does with the lock of the commands
+-- ("Haskoin.Wallet.Database.CommandLock"), which keeps two commands
+-- from changing the wallet at the same time ('lockKind')
+data LockKind
+  = -- | The command only reads the database. It takes no lock, and
+    -- answers while another command holds it, a sync for instance, with
+    -- what was last committed ('onlyReads').
+    ReadsOnly
+  | -- | The command may change the wallet, or is one that nobody asked
+    -- to run beside another command. It holds the lock for all its work:
+    -- from before the configuration is read to after its last write.
+    ChangesWallet
+  | -- | A command of the indexer of hw. It may wait on its user and
+    -- download for minutes, so it does not hold the lock for its whole
+    -- run: it takes the lock for a moment around each of its reads of
+    -- the database. runindexer, which runs for days, takes none.
+    RunsIndexer
+  deriving (Eq, Show)
+
+-- | What a command does with the lock of the commands (the type
+-- t'LockKind'). hw asks this before a command runs
+-- ("Haskoin.Wallet.Main").
 --
 -- Every command is named, with no case for the rest, so that the
--- compiler asks about each new command whether it only reads. A command
--- wrongly left out only keeps the lock it had. A command wrongly counted
--- fails at its first write, since its connection refuses it. So a command
--- in doubt is not counted.
+-- compiler asks about each new command. A command wrongly counted as one
+-- that may change the wallet only keeps a lock it did not need. A
+-- command wrongly counted as one that only reads fails at its first
+-- write, since its connection refuses it. So a command in doubt changes
+-- the wallet.
 --
--- A command counts only when nothing it runs writes the database, on any
--- of its paths:
+-- A command only reads when nothing it runs writes the database, on any
+-- of its paths, and it then reads through
+-- 'Haskoin.Wallet.Cli.Listing.readOnce' or
+-- 'Haskoin.Wallet.Commands.Run.readDBResponse':
 --
 -- * show reads only, but for a file of a wallet. It takes that file into
 --   the database as importwallet would, reads what became of it, and
@@ -345,80 +358,87 @@ csvFileOf cmd = case listingOutputOf cmd of
 -- * The exports, the reports and the backups keep the lock, by a
 --   decision of the maintainer, though they change nothing of the
 --   database.
-onlyReads :: Command -> Bool
-onlyReads = \case
+lockKind :: Command -> LockKind
+lockKind = \case
   -- The listings, on the screen, in JSON and in a CSV file
-  CommandPortfolios _ -> True
-  CommandAddresses {} -> True
-  CommandBalances {} -> True
-  CommandCoins {} -> True
-  CommandTxs {} -> True
-  CommandPendingTxs {} -> True
-  CommandContacts {} -> True
+  CommandPortfolios _ -> ReadsOnly
+  CommandAddresses {} -> ReadsOnly
+  CommandBalances {} -> ReadsOnly
+  CommandCoins {} -> ReadsOnly
+  CommandTxs {} -> ReadsOnly
+  CommandPendingTxs {} -> ReadsOnly
+  CommandContacts {} -> ReadsOnly
   -- The figures of the months, which a program asks for as it asks for
   -- the listings
-  CommandActivity _ _ -> True
+  CommandActivity _ _ -> ReadsOnly
   -- The tags and their uses, and the settings with the active portfolio
-  CommandTags -> True
-  CommandShowConfig _ -> True
+  CommandTags -> ReadsOnly
+  CommandShowConfig _ -> ReadsOnly
   -- A path, an address, a coin or a transaction of the wallet. A file may
   -- be one of a wallet, which is imported, then undone.
-  CommandShow _ _ (Just (ShownFile _)) -> False
-  CommandShow {} -> True
+  CommandShow _ _ (Just (ShownFile _)) -> ChangesWallet
+  CommandShow {} -> ReadsOnly
   -- A file that holds one state of the wallet, or a copy of the database
-  CommandExportWallet {} -> False
-  CommandExportTx _ _ -> False
-  CommandExportSheet _ _ -> False
-  CommandExportJournal _ _ -> False
-  CommandReport _ -> False
-  CommandBackup _ -> False
-  CommandShowBackups -> False
+  CommandExportWallet {} -> ChangesWallet
+  CommandExportTx _ _ -> ChangesWallet
+  CommandExportSheet _ _ -> ChangesWallet
+  CommandExportJournal _ _ -> ChangesWallet
+  CommandReport _ -> ChangesWallet
+  CommandBackup _ -> ChangesWallet
+  CommandShowBackups -> ChangesWallet
   -- The other commands that change nothing of the database, or need
   -- none: nobody asked for them beside another command
-  CommandCheckMnemonic _ -> False
-  CommandMnemonicSheet _ -> False
-  CommandSignMsg _ -> False
-  CommandVerifyMsg _ -> False
-  CommandFees _ -> False
+  CommandCheckMnemonic _ -> ChangesWallet
+  CommandMnemonicSheet _ -> ChangesWallet
+  CommandSignMsg _ -> ChangesWallet
+  CommandVerifyMsg _ -> ChangesWallet
+  CommandFees _ -> ChangesWallet
   -- The commands that change the wallet, its coins or its transactions
-  CommandNewPortfolio _ -> False
-  CommandRecover _ -> False
-  CommandImportWallet _ _ -> False
-  CommandSwitch _ _ -> False
-  CommandSetConfig _ -> False
-  CommandDeletePortfolio _ _ -> False
-  CommandDeleteWallet _ _ -> False
-  CommandRestoreDatabase _ _ -> False
-  CommandReceive _ -> False
-  CommandLabel _ -> False
-  CommandTag _ -> False
-  CommandUntag _ -> False
-  CommandRenameTag _ -> False
-  CommandDeleteTag _ _ -> False
-  CommandNewContact _ -> False
-  CommandDeleteContact {} -> False
-  CommandLockCoin _ _ -> False
-  CommandUnlockCoin _ _ -> False
-  CommandImportTx _ -> False
-  CommandDeleteTx _ _ -> False
-  CommandPrepareTx _ -> False
-  CommandPrepareSendAll _ -> False
-  CommandSend _ -> False
-  CommandSendAll _ -> False
-  CommandSignTx _ -> False
-  CommandBroadcast {} -> False
-  CommandBumpFee _ -> False
-  CommandSweep _ -> False
-  CommandPrepareSweep _ -> False
-  CommandSignSweep {} -> False
-  CommandSync {} -> False
+  CommandNewPortfolio _ -> ChangesWallet
+  CommandRecover _ -> ChangesWallet
+  CommandImportWallet _ _ -> ChangesWallet
+  CommandSwitch _ _ -> ChangesWallet
+  CommandSetConfig _ -> ChangesWallet
+  CommandDeletePortfolio _ _ -> ChangesWallet
+  CommandDeleteWallet _ _ -> ChangesWallet
+  CommandRestoreDatabase _ _ -> ChangesWallet
+  CommandReceive _ -> ChangesWallet
+  CommandLabel _ -> ChangesWallet
+  CommandTag _ -> ChangesWallet
+  CommandUntag _ -> ChangesWallet
+  CommandRenameTag _ -> ChangesWallet
+  CommandDeleteTag _ _ -> ChangesWallet
+  CommandNewContact _ -> ChangesWallet
+  CommandDeleteContact {} -> ChangesWallet
+  CommandLockCoin _ _ -> ChangesWallet
+  CommandUnlockCoin _ _ -> ChangesWallet
+  CommandImportTx _ -> ChangesWallet
+  CommandDeleteTx _ _ -> ChangesWallet
+  CommandPrepareTx _ -> ChangesWallet
+  CommandPrepareSendAll _ -> ChangesWallet
+  CommandSend _ -> ChangesWallet
+  CommandSendAll _ -> ChangesWallet
+  CommandSignTx _ -> ChangesWallet
+  CommandBroadcast {} -> ChangesWallet
+  CommandBumpFee _ -> ChangesWallet
+  CommandSweep _ -> ChangesWallet
+  CommandPrepareSweep _ -> ChangesWallet
+  CommandSignSweep {} -> ChangesWallet
+  CommandSync {} -> ChangesWallet
   -- The indexer, whose commands read the accounts to follow
-  CommandStartIndexer _ _ -> False
-  CommandStopIndexer _ -> False
-  CommandIndexerStatus _ -> False
-  CommandResyncIndexer _ _ -> False
-  CommandDeleteIndexer _ _ -> False
-  CommandRunIndexer _ -> False
+  CommandStartIndexer _ _ -> RunsIndexer
+  CommandStopIndexer _ -> RunsIndexer
+  CommandIndexerStatus _ -> RunsIndexer
+  CommandResyncIndexer _ _ -> RunsIndexer
+  CommandDeleteIndexer _ _ -> RunsIndexer
+  CommandRunIndexer _ -> RunsIndexer
+
+-- | Whether a command only reads the database ('ReadsOnly'), so that it
+-- runs without the lock of the commands, on a connection that refuses
+-- every write ('Haskoin.Wallet.Database.runDBRead'). --csv of a listing
+-- is the same command, and reads the same way.
+onlyReads :: Command -> Bool
+onlyReads cmd = lockKind cmd == ReadsOnly
 
 -- | Whether a command, as it was typed, works in one portfolio, so that a
 -- program may name that portfolio with --in-wallet and --in-portfolio in

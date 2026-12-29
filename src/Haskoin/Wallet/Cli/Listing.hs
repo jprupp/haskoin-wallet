@@ -75,7 +75,7 @@ import qualified Data.Text as Text
 import Haskoin.Wallet.Cli.Response (Response (..), joinListings)
 import Haskoin.Wallet.Config (Config (..))
 import Haskoin.Wallet.Database (DB, ListingOrder (..), runDBRead)
-import Haskoin.Wallet.Database.Failure (catchDatabaseFailure)
+import Haskoin.Wallet.Database.Failure (Busy (..), catchDatabaseFailure)
 import Haskoin.Wallet.Failure (Failure, failWith, failureSaying)
 import Haskoin.Wallet.Tags (ShownTag (..), tagText)
 import Numeric.Natural (Natural)
@@ -365,4 +365,4 @@ streamListing cfg build onChunk = do
 -- command that only reads the database reads through it
 -- ('Haskoin.Wallet.Cli.Command.onlyReads').
 readOnce :: Config -> ExceptT Failure (DB IO) a -> IO (Either Failure a)
-readOnce cfg action = join <$> catchDatabaseFailure cfg (runDBRead cfg (runExceptT action))
+readOnce cfg action = join <$> catchDatabaseFailure BusyToRead cfg (runDBRead cfg (runExceptT action))

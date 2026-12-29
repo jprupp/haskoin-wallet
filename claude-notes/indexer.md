@@ -10,9 +10,10 @@ The built-in haskoin-indexer: `host-NET = "local"`, the commands
 - `Indexer/Address.hs`: the networks and the ports (3100 to 3105).
   `Indexer/Files.hs`: folders, the accounts file, the unit text, pure.
   `Indexer/Systemd.hs`: `systemctl --user`. `Indexer/Accounts.hs`: the
-  accounts file after a command that adds portfolios (`followNewAccounts`, in
-  `commandResponse`). `Indexer/Run.hs`: `runindexer`, called from `Main.hs`
-  before the database opens. `Commands/Indexer.hs`: the other five.
+  accounts file after a command that adds portfolios (`writeNewAccounts`, in
+  `commandResponse`; `restartForNewAccounts`, in `Main.hs` after the lock).
+  `Indexer/Run.hs`: `runindexer`, called from `Main.hs` before the database
+  opens. `Commands/Indexer.hs`: the other five.
 - The library is `Haskoin.Indexer.Embedded` of haskoin-indexer, pinned in
   `stack.yaml`. Read its source at the pinned commit with `git show
   COMMIT:src/...` in a clone: `~/.stack` holds no copy to grep.

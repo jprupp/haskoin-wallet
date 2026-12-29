@@ -47,7 +47,6 @@ coordination folder of the desktop app.
   portfolio, and `txs` shows the label of an address of the other portfolio
   in a transaction that both hold.
 - A `switch` while a command with the options waits for its server is
-  refused with `databasebusy`. The test pins that refusal, and that the
-  command ends in its portfolio. The guarantee is the `Workplace`, read once:
-  a sending command lets go of the database for an instant at each
-  `transactionSave` (`keepSoFar`, `sendPending`, `sendSigned`).
+  refused with `databasebusy`: the command holds the lock of the commands for
+  all its work (`database.md`). The test pins that refusal, and that the
+  command ends in its portfolio. The `Workplace` is still read once.

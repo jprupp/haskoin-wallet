@@ -207,7 +207,7 @@ module Haskoin.Wallet.Config where
 
 import Control.Applicative ((<|>))
 import Control.Monad (foldM, unless, when)
-import Control.Monad.Except (ExceptT, liftEither, runExceptT)
+import Control.Monad.Except (ExceptT (..), liftEither, runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
 import Data.Bits ((.&.))
@@ -226,7 +226,7 @@ import Haskoin.Wallet.Amounts (AmountUnit (..), UnitChoice (..), readUnit, unitN
 import Haskoin.Wallet.Config.JournalAccounts (TagAccounts, noTagAccounts, readAccountName)
 import Haskoin.Wallet.Config.TomlEdit (TomlFile (..), atLine, readToml, setTomlKey, tomlLine, tomlValue)
 import Haskoin.Wallet.Config.View (View (..), readView, viewName, viewNames)
-import Haskoin.Wallet.Failure (Failure, Reason (InvalidConfig, NotSetUp), failBecause, failureBecause, orFail)
+import Haskoin.Wallet.Failure (Failure, Reason (InvalidConfig, NotSetUp), failBecause, failWith, failureBecause, orFail)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Indexer.Address (indexerAddress, indexerNetworks, runsIndexer)
 import Haskoin.Wallet.Keys (AccountKind (..), kindName, kindNamed, kindNames)
@@ -318,14 +318,49 @@ directoryNotCreated dir reason = "The directory " <> dir <> " could not be creat
 configFile :: FilePath -> FilePath
 configFile dir = dir </> "config.toml"
 
--- | The database hw works on: portfolios.sqlite in the data directory,
--- named after what it holds, the portfolios of every wallet
+-- | The database of hw as its user knows it: portfolios.sqlite in the
+-- data directory, named after what it holds, the portfolios of every
+-- wallet. A message names the database by this path, and the
+-- directories of its copies are next to it. The path may be a link:
+-- what hw opens and locks is 'realDatabaseFile'.
 databaseFile :: Config -> FilePath
 databaseFile cfg = databaseFileIn (configDataDirectory cfg)
 
 -- | The database of a data directory ('databaseFile')
 databaseFileIn :: FilePath -> FilePath
 databaseFileIn dir = dir </> "portfolios.sqlite"
+
+-- | The file that hw opens as its database, and beside which the lock
+-- of the commands is ("Haskoin.Wallet.Database.CommandLock"): the real
+-- place of 'databaseFile', which may be a link to a file in another
+-- directory, as found when the command started ('initConfig').
+--
+-- A command works on this one path from then on, and never follows the
+-- link a second time. The lock and the database then cannot come apart
+-- in the middle of a command: a link that changes meanwhile changes
+-- nothing for the command that runs, and the next command finds both the
+-- database and its lock at the new place. Two data directories that link
+-- to one database also share one lock so.
+--
+-- A configuration that no command found the real file for opens the
+-- database by its path in the data directory: the completion of the
+-- shell, which only reads, and the tests, whose directories have no
+-- link.
+realDatabaseFile :: Config -> FilePath
+realDatabaseFile cfg = fromMaybe (databaseFile cfg) (configRealDatabase cfg)
+
+-- | The real place of the database of a data directory: its path with
+-- every link followed, those of the directories too. A database that is
+-- not there yet has the real place of its directory, and its own name.
+-- A link to nothing does not come here: it is refused first
+-- ('checkDataFileLinks'), since nothing must be created at its target.
+-- A path that the system does not let hw follow is a failure with its
+-- reason.
+resolveDatabase :: FilePath -> ExceptT Failure IO FilePath
+resolveDatabase dir = orFail . first notFound =<< liftIO (systemReason (D.canonicalizePath database))
+  where
+    database = databaseFileIn dir
+    notFound reason = "The database " <> database <> " could not be found: " <> reason
 
 -- | The warning about a data directory that other users of the computer
 -- may open, given its path and its mode, or none when the group and the
@@ -400,6 +435,11 @@ data Config = Config
     -- away from the wallet of the user. The defaults ('def') have the
     -- empty path, which is the current directory.
     configDataDirectory :: FilePath,
+    -- | The real file of the database, once hw found it for a command
+    -- ('initConfig'), or Nothing before that: see 'realDatabaseFile'. It
+    -- is no key of the file. It is here because every connection to the
+    -- database is opened from the configuration.
+    configRealDatabase :: Maybe FilePath,
     -- | Whether the command line gave --no-pager: nothing then goes
     -- through the pager, a listing or a view shown before a question
     -- ("Haskoin.Wallet.Cli.Pager"). It is no key of the file either: the
@@ -790,7 +830,7 @@ configOfText text = do
   _ <- maybe (Right ()) (valueOf versionKey versionRead) (Map.lookup versionKey keys)
   hosts <- mapM (\net -> (,) net <$> key (hostKey net) (`hostOf` net) (hostRead net)) portfolioNetworks
   cfg <-
-    Config (configDataDirectory def) (configNoPager def) (configInPortfolio def) hosts
+    Config (configDataDirectory def) (configRealDatabase def) (configNoPager def) (configInPortfolio def) hosts
       <$> key gapKey configGap (countUpTo mostGap)
       <*> key parallelRequestsKey configParallelRequests (countUpTo mostParallelRequests)
       <*> key defaultNetworkKey configDefaultNetwork networkRead
@@ -1008,6 +1048,7 @@ instance Default Config where
   def =
     Config
       { configDataDirectory = "",
+        configRealDatabase = Nothing,
         configNoPager = False,
         configInPortfolio = Nothing,
         configHosts = [(net, HiddenNetwork) | net <- portfolioNetworks],
@@ -1463,14 +1504,42 @@ notSetUp file = "hw is not set up yet: there is no configuration file at " <> fi
 -- have, nor given a new, empty one. The warnings are those of the file
 -- ('readConfig'), then the one about a ~\/.hw that other users may open
 -- ('directoryModeWarning').
+--
+-- The configuration holds the real file of the database, found here
+-- once ('realDatabaseFile'): the command opens and locks that file.
 initConfig :: IO (Either Failure (Config, [String]))
 initConfig = runExceptT $ do
   dir <- liftIO hwDataDirectory
   checkDirectoryLink dir
   checkDataFileLinks dir
   (cfg, warnings) <- readConfig dir
+  database <- resolveDatabase dir
   opened <- liftIO (directoryModeWarning dir)
-  return (cfg, warnings <> opened)
+  return (cfg {configRealDatabase = Just database}, warnings <> opened)
+
+-- | The configuration that a command started with, read again from its
+-- file ('initConfig'), under the lock of the commands: a command that
+-- waited for another one must not act on settings that the other one
+-- changed, as write a journal that setconfig --no-journal has just
+-- removed. The second list is the warnings that the first reading did
+-- not give, so that none is told twice.
+--
+-- The database must still be the file it was. A link that leads
+-- elsewhere now is refused: the lock that the command holds is beside
+-- the file it found first, and the command would work on a database
+-- that it did not lock.
+configUnderLock :: Config -> [String] -> IO (Either Failure (Config, [String]))
+configUnderLock before told = runExceptT $ do
+  (now, warnings) <- ExceptT initConfig
+  when (realDatabaseFile now /= realDatabaseFile before) . failWith $
+    "The database "
+      <> databaseFile before
+      <> " was the file "
+      <> realDatabaseFile before
+      <> " when this command started, and is the file "
+      <> realDatabaseFile now
+      <> " now. The command did not run"
+  return (now {configNoPager = configNoPager before, configInPortfolio = configInPortfolio before}, filter (`notElem` told) warnings)
 
 {- Writing the first file -}
 

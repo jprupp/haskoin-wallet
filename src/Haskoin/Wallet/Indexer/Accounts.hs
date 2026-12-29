@@ -9,25 +9,31 @@
 --
 -- A command that adds portfolios, newportfolio, recover or importwallet,
 -- adds accounts on every network. Once it is done, hw writes the file of
--- each network that has an index, and restarts the service that runs it
--- ('followNewAccounts'). A new start adds the accounts that the index
--- does not follow yet. hw restarts nothing for an account that left: an
--- index never forgets an account, and a restart stops the node, which
--- takes minutes.
+-- each network that has an index ('writeNewAccounts'), and restarts the
+-- service that runs it ('restartForNewAccounts'). A new start adds the
+-- accounts that the index does not follow yet. hw restarts nothing for
+-- an account that left: an index never forgets an account, and a restart
+-- stops the node, which takes minutes.
 --
--- It runs after the transaction of the command, as the copies of the
--- database do ("Haskoin.Wallet.Commands.Backup"). The indexer then reads
--- the accounts that the command left, and a command that failed leaves
--- nothing to follow.
+-- The files are written after the transaction of the command, as the
+-- copies of the database are ("Haskoin.Wallet.Commands.Backup"), and
+-- under the lock of the commands, which the command still holds
+-- ("Haskoin.Wallet.Database.CommandLock"). The indexer then reads the
+-- accounts that the command left, a command that failed leaves nothing
+-- to follow, and no other command writes a file of accounts that it read
+-- before this one. The services are restarted once the lock is
+-- released: a restart starts a program and waits for it, and no other
+-- command has to wait for that.
 module Haskoin.Wallet.Indexer.Accounts
   ( networkDescriptors,
     writeAccounts,
-    followNewAccounts,
+    writeNewAccounts,
+    restartForNewAccounts,
   )
 where
 
 import Conduit (MonadUnliftIO)
-import Control.Monad (forM_, unless)
+import Control.Monad (filterM, forM_)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Haskoin.Indexer.Embedded (Folders (..), IndexState (..), indexState)
@@ -61,26 +67,40 @@ writeAccounts cfg net descriptors = do
     then return (Right [])
     else fmap (const added) <$> replaceTextFile file text
 
--- | After a command that changed the portfolios: the accounts of each
--- network that has an index, written again, and the service of the index
--- restarted when it runs and the file holds an account more, so that the
--- index follows it. What hw does, and what it could not do, goes to
--- stderr: the command is done, and its answer stands.
-followNewAccounts :: Config -> IO ()
-followNewAccounts cfg =
-  forM_ indexerNetworks $ \net ->
-    indexState (indexerFolders cfg net).index >>= \case
-      WalletIndex _ -> follow net
-      _ -> return ()
+-- | After a command that changed the portfolios, under the lock of the
+-- commands: the accounts of each network that has an index, written
+-- again. The answer is the networks whose file holds an account more,
+-- for the caller to restart their services once it released the lock
+-- ('restartForNewAccounts'). What hw could not do goes to stderr: the
+-- command is done, and its answer stands.
+writeNewAccounts :: Config -> IO [AnyNetwork]
+writeNewAccounts cfg = filterM follow =<< filterM hasIndex indexerNetworks
   where
-    follow :: AnyNetwork -> IO ()
+    hasIndex :: AnyNetwork -> IO Bool
+    hasIndex net =
+      indexState (indexerFolders cfg net).index >>= \case
+        WalletIndex _ -> return True
+        _ -> return False
+    -- Whether the file of the network holds an account more
+    follow :: AnyNetwork -> IO Bool
     follow net =
       tryDatabase (runDB cfg (networkDescriptors net)) >>= \case
-        Left _ -> warn (notWritten net "the database could not be read")
+        Left _ -> False <$ warn (notWritten net "the database could not be read")
         Right descriptors ->
           writeAccounts cfg net descriptors >>= \case
-            Left failure -> warn (notWritten net failure)
-            Right added -> unless (null added) (restart net)
+            Left failure -> False <$ warn (notWritten net failure)
+            Right added -> return (not (null added))
+    notWritten :: AnyNetwork -> String -> String
+    notWritten net reason =
+      "The indexer of " <> net.name <> " does not follow the new accounts yet: " <> reason <> ". hw startindexer --network " <> net.name <> " writes them."
+
+-- | Restart the service of the index of each network given, when it
+-- runs, so that the index follows the accounts that its file holds now
+-- ('writeNewAccounts'). It runs without the lock of the commands. What
+-- hw does, and what it could not do, goes to stderr.
+restartForNewAccounts :: [AnyNetwork] -> IO ()
+restartForNewAccounts nets = forM_ nets restart
+  where
     restart :: AnyNetwork -> IO ()
     restart net = do
       manager <- hasUserManager
@@ -92,6 +112,3 @@ followNewAccounts cfg =
                 Left failure -> warn ("The indexer of " <> net.name <> " was not restarted, so it does not follow the new accounts yet: " <> failure <> ". Restart it with hw stopindexer and hw startindexer.")
                 Right () -> warn ("The indexer of " <> net.name <> " restarts to follow the new accounts. It stops its node first, which can take minutes.")
         _ -> warn ("The indexer of " <> net.name <> " follows the new accounts from its next start.")
-    notWritten :: AnyNetwork -> String -> String
-    notWritten net reason =
-      "The indexer of " <> net.name <> " does not follow the new accounts yet: " <> reason <> ". hw startindexer --network " <> net.name <> " writes them."

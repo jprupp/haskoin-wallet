@@ -172,6 +172,7 @@ module Haskoin.Wallet.Database.Migration
     migrateWith,
     FileState (..),
     checkDatabaseFile,
+    checkDatabaseNamed,
     createDatabase,
     recreateSteps,
     moveAsideCommand,
@@ -432,13 +433,20 @@ data FileState
 -- command it runs for would: a sync that ends writes its log into the
 -- database as it closes, and a listing may start at that moment.
 checkDatabaseFile :: FilePath -> IO (Either Failure FileState)
-checkDatabaseFile file = do
+checkDatabaseFile file = checkDatabaseNamed file file
+
+-- | 'checkDatabaseFile' for the database of hw, which a refusal names
+-- by its path in the data directory, the first path, and which hw opens
+-- at its real file, the second one
+-- ('Haskoin.Wallet.Config.realDatabaseFile')
+checkDatabaseNamed :: FilePath -> FilePath -> IO (Either Failure FileState)
+checkDatabaseNamed named file = do
   exists <- doesFileExist file
   if not exists
     then return (Right NeedsPreparing)
     else do
       (stored, wal) <- runDBReadOnly busyTimeout file ((,) <$> storedVersion <*> inWalMode)
-      return $ stateAt wal <$> versionToOpen latestDatabaseVersion (steps :: [Step IO]) file stored
+      return $ stateAt wal <$> versionToOpen latestDatabaseVersion (steps :: [Step IO]) named stored
   where
     stateAt wal version
       | wal && version == Just latestDatabaseVersion = ReadyToRead

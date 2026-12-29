@@ -6,10 +6,20 @@
 -- what every table shares, and the connection that reads a copy of the
 -- database beside it, to put the copy back ('runDBWithAttached').
 --
--- A command that may change the database holds it from its first
--- statement to its last ('runDB'), so such commands run one at a time. A
--- command that only reads ('runDBRead') takes no lock: it answers while
--- another command holds the database, with what was last committed.
+-- The commands that may change the database run one at a time, under
+-- the lock of the commands, which is a file beside the database and no
+-- part of SQLite ("Haskoin.Wallet.Database.CommandLock"): a command
+-- keeps it across its transactions. A transaction that writes ('runDB')
+-- still takes the write lock of SQLite as it begins. Between two
+-- commands of hw that lock never waits, since the lock of the commands
+-- comes first. It keeps out a program that is not hw, which takes no
+-- lock file, for the time of one transaction. A command that only
+-- reads ('runDBRead') takes no lock: it answers while another command
+-- holds the database, with what was last committed.
+--
+-- Every connection opens the real file of the database
+-- ('realDatabaseFile'), which the command found once, and not the path
+-- in the data directory, which may be a link.
 --
 -- The tables are those of
 -- the latest format version, defined in
@@ -159,13 +169,16 @@ import UnliftIO.Exception (Handler (..), catches, throwIO)
 -- it runs in, which 'runDB' and the other runners give it
 type DB m = ReaderT SqlBackend (NoLoggingT (ResourceT m))
 
--- | Run a database action as one transaction that holds the database from
--- its first statement to its last. Every hw command that may change the
--- database takes the write lock as it begins, so that those commands run
--- one at a time: a sync cannot be undercut by a command slipping in while
--- it waits on the store, and what a command reads is what it writes
--- against. A command that finds the database held waits 'busyTimeout' for
--- the other one to finish, then fails with 'DatabaseInUse'.
+-- | Run a database action as one transaction that holds the write lock
+-- of SQLite from its first statement to its last ('lockingAtOnce'), so
+-- that what it reads is what it writes against.
+--
+-- The caller holds the lock of the commands
+-- ("Haskoin.Wallet.Database.CommandLock"), which is what keeps two
+-- commands of hw apart: this transaction then never waits for one. The
+-- lock of SQLite is for a program that is not hw and writes the
+-- database file. The transaction waits 'busyTimeout' for such a
+-- program, then fails with 'DatabaseInUse'.
 --
 -- A command that only reads does not come here: it runs on 'runDBRead',
 -- which takes no lock and waits for no command.
@@ -176,16 +189,16 @@ type DB m = ReaderT SqlBackend (NoLoggingT (ResourceT m))
 runDB :: (MonadUnliftIO m) => Config -> DB m a -> m a
 runDB = holdingDatabase busyTimeout
 
--- | 'runDB' for work that must not wait: when another command holds the
--- database, it fails with 'DatabaseInUse' at once
+-- | 'runDB' for work that must not wait: when a program that is not hw
+-- holds the database, it fails with 'DatabaseInUse' at once
 runDBAtOnce :: (MonadUnliftIO m) => Config -> DB m a -> m a
 runDBAtOnce = holdingDatabase 0
 
 -- | Run a transaction that holds the database of hw, waiting the given
--- milliseconds for the lock
+-- milliseconds for the lock of SQLite
 holdingDatabase :: (MonadUnliftIO m) => Int -> Config -> DB m a -> m a
 holdingDatabase timeout cfg action = do
-  let dbFile = databaseFile cfg
+  let dbFile = realDatabaseFile cfg
   -- A new database is made private before SQLite opens it, which would
   -- give it the mode the umask allows, readable by others as a rule
   liftIO $ privateFile dbFile
@@ -193,11 +206,14 @@ holdingDatabase timeout cfg action = do
 
 -- | How long a command waits for another one to release the database, in
 -- milliseconds: enough for commands run back to back to follow each other,
--- too short to look stuck when a sync holds it
+-- too short to look stuck when a sync holds it. It is the wait for the
+-- lock of the commands, and the wait of a transaction for a program that
+-- is not hw.
 busyTimeout :: Int
 busyTimeout = 3000
 
--- | 'runDB' on a database file, waiting the given milliseconds for the lock
+-- | 'runDB' on a database file, waiting the given milliseconds for the
+-- lock of SQLite
 runDBWith :: (MonadUnliftIO m) => Int -> FilePath -> DB m a -> m a
 runDBWith timeout dbFile action =
   runResourceT . runNoLoggingT $
@@ -216,8 +232,11 @@ field .~ value = runIdentity . field (const (Identity value))
 
 infixr 4 .~
 
--- | The connection with its transactions taking the write lock as they
--- begin rather than at their first write: SQLite's BEGIN IMMEDIATE
+-- | The connection with its transactions taking the write lock of
+-- SQLite as they begin rather than at their first write: SQLite's BEGIN
+-- IMMEDIATE. A program that is not hw and writes the database file then
+-- cannot change, in the middle of a transaction, what the transaction
+-- read.
 lockingAtOnce :: SqlBackend -> SqlBackend
 lockingAtOnce backend =
   backend
@@ -227,7 +246,10 @@ lockingAtOnce backend =
         stmtReset statement
     }
 
--- | What a command answers when another hw command holds the database
+-- | What a command answers when another hw command holds the database:
+-- one that did not get the lock of the commands
+-- ('Haskoin.Wallet.Database.CommandLock.notHeldFailure'), and a command
+-- that only reads when SQLite keeps it from the file
 databaseInUse :: String
 databaseInUse = "The database is in use by another hw command; try again when it has finished"
 
@@ -241,7 +263,10 @@ databaseInUse = "The database is in use by another hw command; try again when it
 -- hw tells a damaged file by the failure of SQLite alone. It checks no
 -- row and no page: a database SQLite reads is taken as sound.
 data DatabaseFailure
-  = -- | Another hw command holds the database past the wait
+  = -- | SQLite says that the file is busy or locked, past the wait:
+    -- another connection holds it. Who that is, and what the command
+    -- answers, depends on what the command holds itself
+    -- (the type t'Haskoin.Wallet.Database.Failure.Busy').
     DatabaseInUse
   | -- | The file is not a database, or it is one cut short, as a copy
     -- that stopped halfway leaves it: SQLite reads nothing of it
@@ -366,7 +391,7 @@ poolNetworkName pool = cs pool.poolNetwork.name
 -- as one that only reads by an oversight
 -- ('Haskoin.Wallet.Cli.Command.onlyReads').
 runDBRead :: (MonadUnliftIO m) => Config -> DB m a -> m a
-runDBRead cfg = runDBReadOnly busyTimeout (databaseFile cfg)
+runDBRead cfg = runDBReadOnly busyTimeout (realDatabaseFile cfg)
 
 -- | Run a read of a database file that exists, for a caller that must
 -- change nothing, waiting the given milliseconds while SQLite holds the
@@ -445,8 +470,9 @@ fileUri file = ("file://" <>) . concatMap escape <$> makeAbsolute file
 -- ('replaceRowsFromAttached').
 --
 -- SQLite attaches a file outside a transaction only, so the file is
--- attached before the transaction begins. The transaction takes the lock
--- of the commands, as every command does.
+-- attached before the transaction begins. The transaction takes the
+-- write lock of SQLite as it begins, as that of every command does, on
+-- the attached file too.
 --
 -- The file must exist. It is opened as a read of a database file opens
 -- it ('runDBReadOnly'), so that it is never created, and the action only
@@ -456,7 +482,7 @@ fileUri file = ("file://" <>) . concatMap escape <$> makeAbsolute file
 -- database whose keys held, so they hold again once all are in.
 runDBWithAttached :: (MonadUnliftIO m) => Config -> FilePath -> DB m a -> m a
 runDBWithAttached cfg attached action = do
-  let dbFile = databaseFile cfg
+  let dbFile = realDatabaseFile cfg
   liftIO $ privateFile dbFile
   uri <- liftIO $ fileUri attached
   runResourceT . runNoLoggingT $

@@ -26,7 +26,7 @@ import Data.Bits ((.&.))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
 import qualified Data.Bytewise.Json as Json
-import Data.Char (isHexDigit)
+import Data.Char (isDigit, isHexDigit)
 import Data.IORef (modifyIORef)
 import Data.List (elemIndex, findIndex, isInfixOf)
 import Data.Text (Text)
@@ -48,10 +48,11 @@ import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Workflow.TestUtils
-import System.Directory (createDirectory, doesFileExist, removeFile)
+import System.Directory (createDirectory, doesDirectoryExist, doesFileExist, removeFile)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import System.Posix.Files (fileID, fileMode, getFileStatus, modificationTimeHiRes, setFileMode)
+import System.Posix.Signals (sigKILL, signalProcess)
 import Test.Hspec
 import qualified Toml
 
@@ -1971,6 +1972,41 @@ pagerSpec =
         run <- hwOnScreen environment home ["addresses"]
         runExit run `shouldBe` ExitSuccess
         Text.unwords (Text.words (runErr run)) `shouldBe` "The pager false ended with an error. The listing may not have been shown in full."
+
+    -- The pager started a program that outlives it and hw, as a pager
+    -- that opens an editor does: sleep, for a minute, which the test
+    -- ends. That program keeps open every file hw left open for its
+    -- pager. It closes the terminal and the pipes of the test alone,
+    -- which would wait for it. A program that kept the lock file of hw
+    -- open would keep the lock. The journal is on and not written yet,
+    -- so the listing took the lock of the commands to write it, before
+    -- the pager.
+    it "leaves the lock of the commands free once hw has ended, while a program that its pager started still runs" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        keepJournalIn home
+        let pager = home </> "pager-with-a-child"
+        writeFile pager . unlines $
+          [ "#!/bin/bash",
+            "(",
+            "  for link in /proc/$BASHPID/fd/*; do",
+            "    case \"$(readlink \"$link\")\" in /dev/pt*|pipe:*) eval \"exec ${link##*/}>&-\" ;; esac",
+            "  done",
+            "  echo $BASHPID > \"$HOME/child\"",
+            "  exec sleep 60",
+            ") &",
+            "until [ -s \"$HOME/child\" ]; do sleep 0.01; done",
+            "exec cat"
+          ]
+        setFileMode pager 0o700
+        environment <- pagerInTests pager home
+        run <- hwOnScreen environment home ["addresses"]
+        child <- filter isDigit <$> readFile (home </> "child")
+        free <- lockFree (databaseOf home)
+        childRuns <- doesDirectoryExist ("/proc" </> child)
+        signalProcess sigKILL (read child)
+        (runExit run, childRuns, free) `shouldBe` (ExitSuccess, True, True)
 
 -- The payment of 20000 of 'paymentSigned' takes 12 lines on the screen,
 -- from its first line to the address it pays and its change. The user
