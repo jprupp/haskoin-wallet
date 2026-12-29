@@ -122,9 +122,9 @@ labelContact :: Config -> Label -> ExceptT Failure (DB IO) Response
 labelContact cfg opts = do
   unless (readsAsAddress typed) $
     failWith "label --contact takes the address of a contact: hw label --contact ADDRESS LABEL"
-  refuseType opts "an address"
   label <- maybe (failWith (labelLeftOut "hw label --contact" "an address" opts)) return opts.label
   orFail $ checkTypedText "label" label
+  refuseType opts "an address"
   (contact, net) <- contactNamed (notInBook typed) cfg opts.target.network typed
   relabelContact net contact label
   where
@@ -196,7 +196,10 @@ labelAlone opts
 -- The command to type keeps the --network and the --type that were
 -- typed: they say which address is meant, where the wallet or the address
 -- book has it on several networks, or which account a path is in. Without
--- them, the command would label another address than the one meant.
+-- them, the command would label another address than the one meant. It
+-- keeps an option only where label takes it: --network with an address or
+-- a path, and --type with a path that does not start with its type. With
+-- any other, the command to type would be refused in its turn.
 labelLeftOut :: String -> String -> Label -> String
 labelLeftOut command shape opts =
   opts.labelled
@@ -205,10 +208,12 @@ labelLeftOut command shape opts =
     <> ". To label it, give the label after it: "
     <> unwords ([command, opts.labelled, "LABEL"] <> typedOptions)
   where
-    typedOptions =
-      concat $
-        [["--network", net.name] | Just net <- [opts.target.network]]
-          <> [["--type", cs (kindName kind)] | Just kind <- [opts.target.kind]]
+    typedOptions = case readLabelled opts.labelled of
+      Right (LabelledPath Nothing _ _) -> network <> kind
+      Right (LabelledTx _) -> []
+      _ -> network
+    network = concat [["--network", net.name] | Just net <- [opts.target.network]]
+    kind = concat [["--type", cs (kindName accountKind)] | Just accountKind <- [opts.target.kind]]
 
 -- | The refusal of a portfolio or a wallet named with its index for
 -- label, as in hw label portfolio1 Savings. The views write these names,
