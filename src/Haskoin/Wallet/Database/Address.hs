@@ -610,17 +610,20 @@ findAddressByText addrTxt = do
 -- address is meant on. An address the wallet has on hidden networks alone
 -- is refused, with the way to show its network ('chooseOnNetwork').
 addressByText :: (MonadUnliftIO m) => Config -> Maybe AnyNetwork -> Text -> ExceptT Failure (DB m) (Portfolio, DBAccountId, DBAddress)
-addressByText cfg netM addrTxt = addressByTextOr ("The wallet has no address " <> cs addrTxt) cfg netM addrTxt
+addressByText cfg netM addrTxt =
+  addressAmong (failureSaying ("The wallet has no address " <> cs addrTxt)) cfg netM addrTxt =<< lift (findAddressByText addrTxt)
 
--- | 'addressByText', with the refusal of an address the wallet does not
--- have given: a command can say there what the user may do instead
-addressByTextOr :: (MonadUnliftIO m) => String -> Config -> Maybe AnyNetwork -> Text -> ExceptT Failure (DB m) (Portfolio, DBAccountId, DBAddress)
-addressByTextOr notHeld cfg netM addrTxt = do
-  found <- lift $ findAddressByText addrTxt
+-- | The one row of an address the user typed among the rows given for
+-- it, as 'addressByText' chooses it among every row of the address
+-- ('findAddressByText'). A command that keeps to one portfolio gives the
+-- rows of that portfolio. The first argument is the refusal when no row
+-- is given: a command can say there what the user may do instead.
+addressAmong :: (MonadUnliftIO m) => Failure -> Config -> Maybe AnyNetwork -> Text -> [(Portfolio, DBAccountId, DBAddress)] -> ExceptT Failure (DB m) (Portfolio, DBAccountId, DBAddress)
+addressAmong notHeld cfg netM addrTxt found = do
   onNetworks <- forM found $ \row@(_, accId, _) -> (row,) . accountNetwork <$> getAccountById accId
   case chooseOnNetwork cfg netM onNetworks of
     Right row -> return row
-    Left FoundNowhere -> failWith notHeld
+    Left FoundNowhere -> throwError notHeld
     Left (OnHiddenNetworks networks) -> failWith (onHiddenNetworks ("The address " <> cs addrTxt) networks)
     Left (NotOnGivenNetwork net networks) ->
       failWith $ "The address " <> cs addrTxt <> " is on " <> networksText networks <> ", not on the --network " <> net.name

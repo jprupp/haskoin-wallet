@@ -32,8 +32,8 @@ import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Answer (SectionSync (..), sectionSync)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
-import Haskoin.Wallet.Commands.Scope (listedPools)
-import Haskoin.Wallet.Commands.ShortId (shownViews, walletTxHashOf)
+import Haskoin.Wallet.Commands.Scope (heldAt, listedPools, shownAmong, workplaceOf)
+import Haskoin.Wallet.Commands.ShortId (walletTxHashAt)
 import Haskoin.Wallet.Commands.TagFilter (addressSelection, txSelection)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
@@ -45,7 +45,7 @@ import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Failure (Failure, failWith, orFail)
 import Haskoin.Wallet.FileIO
-import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), onNetwork)
 import Haskoin.Wallet.Report.AccountStatement (AccountStatement (..), PeriodStart (..), accountBlocksUnnamed, accountStatement, accountStatementReport, accountsSelected, accountsValued, namingAccountBlocks)
 import Haskoin.Wallet.Report.BalanceStatement (Statement (..), balanceStatement, holdingsSelected, lastBlocksUnnamed, namingLastBlocks, statementReport, valued)
 import Haskoin.Wallet.Report.Layout (reportPdf)
@@ -63,7 +63,9 @@ import Numeric.Natural (Natural)
 -- A report is of the whole database, as the spreadsheet and the journal
 -- are: it is what the owner declares, and the active portfolio is only
 -- where the commands work. It holds the networks hw shows. --wallet and
--- --portfolio narrow it down (@reportScope@). The history of every
+-- --portfolio narrow it down (@reportScope@), and so does the portfolio
+-- that a program names for the command with --in-wallet and
+-- --in-portfolio, which the report then covers alone. The history of every
 -- portfolio is read all the same, since a narrowed statement is worked
 -- out from all of them ("Haskoin.Wallet.Report.Statement").
 --
@@ -103,13 +105,14 @@ import Numeric.Natural (Natural)
 cmdReport :: Config -> ReportOptions -> IO Response
 cmdReport cfg opts =
   runDBResponse cfg $ do
+    work <- workplaceOf cfg
     checkFileToWrite opts.file
     orFail $ checkReportOptions opts
     valuation <- orFail $ valuationOf opts
     now <- liftIO getZonedTime
     portfolios <- lift getAllPortfolios
     when (null portfolios) $ failWith noWallets
-    scope <- reportScope opts.wallet opts.portfolio
+    scope <- reportScope work opts.wallet opts.portfolio
     report <- case opts.kind of
       BalanceReport -> do
         date <- statementDateAt "--date" "a statement of now" now opts.date
@@ -128,8 +131,8 @@ cmdReport cfg opts =
         let statement = (namingAccountBlocks hashes priced) {accountsHolder = holderOf opts}
         return (accountStatementReport now statement)
       PaymentReport named -> do
-        txid <- walletTxHashOf named
-        histories <- paymentHistories cfg portfolios named txid
+        txid <- walletTxHashAt work named
+        histories <- paymentHistories cfg work portfolios named txid
         best <- forM (networksOf histories) $ \net -> (net,) <$> getBest net
         zoneAt <- liftIO $ localZonesAt (paymentTimes best histories)
         counted <- orFail $ paymentConfirmation scope zoneAt txid opts.addresses best histories
@@ -153,11 +156,17 @@ cmdReport cfg opts =
 -- (@portfoliosToExport@), so that a user learns them once.
 --
 -- A wallet or a portfolio the database does not have is refused.
-reportScope :: Maybe Natural -> Maybe Natural -> ExceptT Failure (DB IO) StatementScope
-reportScope walletM portfolioM = case (walletM, portfolioM) of
-  (Nothing, Nothing) -> return EveryWallet
-  (Just index, Nothing) -> OneWallet index <$ walletNamed index
-  (_, Just index) -> do
+--
+-- A program that named the portfolio of its command gets the report of
+-- that portfolio. The two options do not go with it: the command line
+-- that has both ways is refused before the command runs
+-- ('Haskoin.Wallet.Cli.Command.coverageOption').
+reportScope :: Workplace -> Maybe Natural -> Maybe Natural -> ExceptT Failure (DB IO) StatementScope
+reportScope work walletM portfolioM = case (namedPortfolio work, walletM, portfolioM) of
+  (Just named, _, _) -> return (OnePortfolio (portfolioRef named))
+  (_, Nothing, Nothing) -> return EveryWallet
+  (_, Just index, Nothing) -> OneWallet index <$ walletNamed index
+  (_, _, Just index) -> do
     wallet <- walletNamedOrActive walletM
     OnePortfolio . portfolioRef <$> portfolioNamed wallet index
 
@@ -348,15 +357,19 @@ poolSync portfolio pool = do
 -- The transaction is read alone, as show reads it ('transactionViews'),
 -- and not with the whole history, which a statement needs and a
 -- confirmation does not. A transaction the wallet does not have is
--- refused, and so is one on hidden networks alone.
+-- refused, and so is one on hidden networks alone, and one that the
+-- portfolio named by a program does not hold ('heldAt').
 --
 -- Each history says how far its portfolio is synced, as every history
 -- does (@poolHistory@). A confirmation does not go by it: it counts the
 -- confirmations up to the best block of the network
 -- ('paymentConfirmation').
-paymentHistories :: Config -> [Portfolio] -> HashRef -> TxHash -> ExceptT Failure (DB IO) [PortfolioHistory]
-paymentHistories cfg portfolios named txid = do
-  views <- shownViews cfg named =<< transactionViews txid
+paymentHistories :: Config -> Workplace -> [Portfolio] -> HashRef -> TxHash -> ExceptT Failure (DB IO) [PortfolioHistory]
+paymentHistories cfg work portfolios named txid = do
+  views <- shownAmong cfg what onNetwork =<< transactionViews txid
+  -- The other side of a transfer stays among the histories: the
+  -- confirmation names it as a portfolio of the same owner
+  _ <- heldAt work what (\(On _ view) -> view.viewPlace.placePortfolio) views
   forM portfolios $ \portfolio ->
     historyOf portfolio
       <$> sequence
@@ -364,6 +377,8 @@ paymentHistories cfg portfolios named txid = do
         | On net view <- views,
           placePortfolio view.viewPlace == portfolioRef portfolio
         ]
+  where
+    what = "The transaction " <> hashRefText named
 
 -- | The hashes of the blocks given, each on its network at its height,
 -- as the server has them: those a statement names and the database does

@@ -189,6 +189,7 @@ import Haskoin.Wallet.Commands.MessageSigning (cmdSignMsg, cmdVerifyMsg)
 import Haskoin.Wallet.Commands.Payment (cmdFees, cmdPrepareSendAll, cmdPrepareTx)
 import Haskoin.Wallet.Commands.Portfolio (cmdCheckMnemonic, cmdDeletePortfolio, cmdDeleteWallet, cmdMnemonicSheet, cmdNewPortfolio, cmdRecover, cmdSwitch, portfoliosListing)
 import Haskoin.Wallet.Commands.Report (cmdReport)
+import Haskoin.Wallet.Commands.Scope (workPortfolioOf)
 import Haskoin.Wallet.Commands.Send (cmdBroadcast, cmdSend, cmdSendAll)
 import Haskoin.Wallet.Commands.Show (cmdShow)
 import Haskoin.Wallet.Commands.Signing (cmdSignTx)
@@ -347,9 +348,10 @@ runsOnDamagedDatabase cmd = case cmd of
   _ -> return False
 
 -- | The listing of a command that lists, which the screen reads chunk by
--- chunk, or Nothing for a command that answers at once. portfolios and
--- pendingtxs list every portfolio, contacts lists the address book, which
--- is of no portfolio, and the others list the active one.
+-- chunk, or Nothing for a command that answers at once. portfolios lists
+-- every portfolio, and so does pendingtxs unless a program names one.
+-- contacts lists the address book, which is of no portfolio, and the
+-- others list the portfolio the command works in ('workPortfolioOf').
 -- Each lists the networks the configuration shows.
 --
 -- The order given is that of a listing whose options ask for none
@@ -359,15 +361,15 @@ runsOnDamagedDatabase cmd = case cmd of
 commandListing :: Config -> ListingOrder -> Command -> Maybe (ExceptT Failure (DB IO) Sections)
 commandListing cfg unasked = \case
   CommandPortfolios _ -> Just (portfoliosListing cfg)
-  CommandAddresses target internal tags _ paging -> Just $ inActive $ \portfolio -> addressesListing cfg portfolio target internal tags (ordered paging)
-  CommandBalances target tags _ paging -> Just $ inActive $ \portfolio -> balancesListing cfg portfolio target tags (ordered paging)
-  CommandCoins target locked tags _ paging -> Just $ inActive $ \portfolio -> coinsListing cfg portfolio target locked tags (ordered paging)
-  CommandTxs netM kept _ paging -> Just $ inActive $ \portfolio -> txsListing cfg portfolio netM kept (ordered paging)
+  CommandAddresses target internal tags _ paging -> Just $ inPortfolio $ \portfolio -> addressesListing cfg portfolio target internal tags (ordered paging)
+  CommandBalances target tags _ paging -> Just $ inPortfolio $ \portfolio -> balancesListing cfg portfolio target tags (ordered paging)
+  CommandCoins target locked tags _ paging -> Just $ inPortfolio $ \portfolio -> coinsListing cfg portfolio target locked tags (ordered paging)
+  CommandTxs netM kept _ paging -> Just $ inPortfolio $ \portfolio -> txsListing cfg portfolio netM kept (ordered paging)
   CommandPendingTxs netM kept _ paging -> Just $ pendingTxsListing cfg netM kept (ordered paging)
   CommandContacts netM tags _ paging -> Just $ contactsListing cfg netM tags (ordered paging)
   _ -> Nothing
   where
-    inActive listing = listing =<< requireActivePortfolio
+    inPortfolio listing = listing =<< workPortfolioOf cfg
     ordered :: Paging after -> Paging after
     ordered = orderUnasked unasked
 

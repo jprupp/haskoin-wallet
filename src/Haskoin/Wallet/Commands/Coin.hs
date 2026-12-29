@@ -19,8 +19,8 @@ import Haskoin.Wallet.Cli.Listing
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Answer (SectionSync (..), coinAnswer, groupOf, grouped, sectionSync)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
-import Haskoin.Wallet.Commands.Scope (byNetwork, listedAccounts)
-import Haskoin.Wallet.Commands.ShortId (coinNamed, walletCoinOf)
+import Haskoin.Wallet.Commands.Scope (byNetwork, listedAccounts, workplaceOf)
+import Haskoin.Wallet.Commands.ShortId (coinNamed, walletCoinAt)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Coin
@@ -73,16 +73,19 @@ coinsListing cfg portfolio target locked kept paging = do
 
 -- | Lock a coin at the user's request, and show it. A coin the wallet has
 -- on several networks is the one on the --network, or on the default
--- network ('walletCoin').
+-- network ('walletCoin'). The coin is found in every portfolio, or in the
+-- one that a program names for the command ('walletCoinAt').
 cmdLockCoin :: Config -> CoinRef -> Maybe AnyNetwork -> IO Response
 cmdLockCoin cfg named netM =
   runDBResponse cfg $ do
-    held <- walletCoin cfg netM =<< walletCoinOf cfg named
-    coinAnswer held =<< lockCoin held
+    work <- workplaceOf cfg
+    held <- walletCoin cfg netM =<< walletCoinAt cfg work named
+    coinAnswer work held =<< lockCoin held
 
 -- | Unlock a coin the user locked, and show it
 cmdUnlockCoin :: Config -> CoinRef -> Maybe AnyNetwork -> IO Response
 cmdUnlockCoin cfg named netM =
   runDBResponse cfg $ do
-    held <- walletCoin cfg netM =<< walletCoinOf cfg named
-    coinAnswer held =<< unlockCoin held
+    work <- workplaceOf cfg
+    held <- walletCoin cfg netM =<< walletCoinAt cfg work named
+    coinAnswer work held =<< unlockCoin held

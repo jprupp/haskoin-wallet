@@ -23,10 +23,11 @@ import Data.Text (Text)
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (shellWord)
 import Haskoin.Wallet.Cli.Response
-import Haskoin.Wallet.Commands.Answer (addressAnswer, viewOfPortfolio)
+import Haskoin.Wallet.Commands.Answer (addressAnswer, labelledAnswer, viewOfWorkPortfolio)
 import Haskoin.Wallet.Commands.Contact (NamedAddress (..), contactAnswer, namedAddress, notHeldOrKept)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
-import Haskoin.Wallet.Commands.ShortId (shownViews, walletTxHashOf)
+import Haskoin.Wallet.Commands.Scope (workplaceOf)
+import Haskoin.Wallet.Commands.ShortId (heldViews)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database
@@ -35,13 +36,13 @@ import Haskoin.Wallet.Database.Contact
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Failure (Failure, failWith, orFail)
-import Haskoin.Wallet.Network (onNetwork)
 import Haskoin.Wallet.Util (checkTypedText)
 
 -- | Label what the word before the label names: a receiving address, the
--- receiving address at a path of the active portfolio, or a transaction
--- ('labelTransaction'). After the word portfolio or the word wallet, the
--- label is the description of the active portfolio or of its wallet
+-- receiving address at a path of the portfolio the command works in, the
+-- active one unless a program names another ('workplaceOf'), or a
+-- transaction ('labelTransaction'). After the word portfolio or the word
+-- wallet, the label is the description of that portfolio or of its wallet
 -- (@describeActive@). The word is never left out: a label alone is
 -- refused with what to type (@labelAlone@), and so are the names
 -- portfolio0 and wallet0 (@describedByName@).
@@ -58,14 +59,20 @@ import Haskoin.Wallet.Util (checkTypedText)
 -- address and a typed path say their type, and a transaction has none.
 -- An option that would change nothing is refused rather than ignored, as
 -- show refuses it.
+--
+-- With a portfolio named by a program, an address is one of that
+-- portfolio, and a transaction one that the portfolio holds
+-- ('heldViews'). The label of a transaction stays the same in every
+-- portfolio that holds it.
 cmdLabel :: Config -> Label -> IO Response
 cmdLabel cfg opts =
   runDBResponse cfg $ do
+    work <- workplaceOf cfg
     let word = opts.labelled
     label <- maybe (failWith (labelAlone word)) return opts.label
     for_ (indexedName word) (failWith . describedByName label)
     case readDescribed word of
-      Just described -> describeActive cfg described opts.target label
+      Just described -> describeActive cfg work described opts.target label
       Nothing -> do
         orFail $ checkTypedText "label" label
         labelled <- orFail (readLabelled word)
@@ -74,31 +81,30 @@ cmdLabel cfg opts =
             unless (readsAsAddress typed) $
               failWith (namesNothing "label" "the label" "ADDRESS|TXID|PATH|portfolio|wallet LABEL" typed)
             refuseType "an address"
-            named <- namedAddress (notHeldOrKept cfg typed) cfg opts.target.network typed
+            named <- namedAddress (notHeldOrKept cfg typed) cfg work opts.target.network typed
             case named of
-              OwnAddress accId row -> addressAnswer accId =<< labelAddress row label
+              OwnAddress accId row -> addressAnswer work accId =<< labelAddress row label
               -- The label of a contact says whose address it is
               BookAddress net contact -> do
                 lift $ setContactLabel net (contactAddress contact) label
                 contactAnswer net (contactAddress contact)
           LabelledPath kindM AddrExternal index -> do
             when (isJust kindM) $ refuseType "a path that starts with its type"
-            portfolio <- requireActivePortfolio
+            portfolio <- requireWorkPortfolio work
             (accId, row) <- heldAddressAt cfg portfolio opts.target.network (kindM <|> opts.target.kind) AddrExternal index
-            addressAnswer accId =<< labelAddress row label
+            addressAnswer work accId =<< labelAddress row label
           LabelledPath _ AddrInternal _ ->
             failWith changeTakesNoLabel
           LabelledTx named -> do
             refuseType "a transaction"
             when (isJust opts.target.network) $
               failWith "label takes no --network with a transaction: its label is the same in every portfolio that holds it"
-            hash <- walletTxHashOf named
             -- One on hidden networks alone is refused before it is
             -- labelled. Otherwise it is labelled wherever it is, and
             -- shown where hw shows it.
-            _ <- shownViews cfg named =<< transactionViews hash
+            hash <- fst <$> heldViews cfg work named
             views <- labelTransaction hash label
-            ResponseLabelledTxs TxLabelled (onShownNetworks cfg onNetwork views) <$> activePortfolioRef
+            return (labelledAnswer cfg work TxLabelled views)
   where
     refuseType :: String -> ExceptT Failure (DB IO) ()
     refuseType what =
@@ -162,24 +168,25 @@ describedByName description = \case
   where
     command described = "hw label " <> describedWord described <> " " <> shellWord (cs description)
 
--- | Set the description of the active portfolio, or of its wallet, to
--- the label typed after the word portfolio or wallet. An empty
--- description removes it. The answer shows the active portfolio, with
--- the description of its wallet too.
+-- | Set the description of the portfolio the command works in, the
+-- active one unless a program named another, or of its wallet, to the
+-- label typed after the word portfolio or wallet. An empty description
+-- removes it. The answer shows that portfolio, marked as active
+-- ('viewOfWorkPortfolio'), with the description of its wallet too.
 --
 -- A description is of the whole portfolio, or of the whole wallet, so
 -- --network and --type are refused with it.
-describeActive :: Config -> Described -> Target -> Text -> ExceptT Failure (DB IO) Response
-describeActive cfg described target description = do
+describeActive :: Config -> Workplace -> Described -> Target -> Text -> ExceptT Failure (DB IO) Response
+describeActive cfg work described target description = do
   when (isJust target.network) $ failWith (refusedOption "--network")
   when (isJust target.kind) $ failWith (refusedOption "--type")
   orFail $ checkTypedText "description" description
-  portfolio <- requireActivePortfolio
+  portfolio <- requireWorkPortfolio work
   lift $ case described of
     DescribedPortfolio -> setPortfolioDescription portfolio.portfolioId description
     DescribedWallet -> setWalletDescription portfolio.portfolioWalletId description
   -- Read again, with the new description
-  ResponsePortfolio <$> (viewOfPortfolio cfg =<< getPortfolio portfolio.portfolioId)
+  ResponsePortfolio <$> (viewOfWorkPortfolio cfg =<< getPortfolio portfolio.portfolioId)
   where
     word = describedWord described
     refusedOption option = "label takes no " <> option <> " with " <> word <> ": a description is of the whole " <> word

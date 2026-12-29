@@ -131,6 +131,7 @@ Read a file before any work on what its line names.
 - `claude-notes/user-text.md`: what labels, descriptions, messages may hold; signed message files.
 - `claude-notes/terminal.md`: hidden input, pasted secrets, Ctrl-C, Ctrl-Z, kill, the pager's signals.
 - `claude-notes/tests.md`: writing or debugging a test, regtest pods, CI-only failures.
+- `claude-notes/in-portfolio.md`: `--in-wallet`, `--in-portfolio`, a command that reads the active portfolio.
 
 ## Working notes
 

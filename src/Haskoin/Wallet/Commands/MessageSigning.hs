@@ -36,7 +36,9 @@ import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Prompt
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Cli.Wrap (warn)
+import Haskoin.Wallet.Commands.Contact (ownAddressAt)
 import Haskoin.Wallet.Commands.Run (runDBResponse, runResponse)
+import Haskoin.Wallet.Commands.Scope (workplaceOf)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
@@ -54,10 +56,13 @@ import System.IO (hPutStrLn, stderr)
 --
 -- An address tells its portfolio, whichever is active. The wallet must
 -- hold it. One it has on several networks is the one on the --network,
--- or on the default network ('addressByText').
+-- or on the default network ('addressByText'). With a portfolio named by
+-- a program, the address must be one of that portfolio, and the command
+-- is refused before the mnemonic is asked otherwise ('ownAddressAt').
 --
 -- A path, such as bip84\/0\/3, names the address the public key of the
--- account derives there, in the active portfolio, on the --network or the
+-- account derives there, in the portfolio the command works in, the
+-- active one unless a program names another, on the --network or the
 -- default network, as show derives it ('derivedAddressAt'). It needs no
 -- row. The offline computer never gives out an address, since receive
 -- runs online, and holds none: a path is how it signs. The signed message
@@ -70,6 +75,7 @@ import System.IO (hPutStrLn, stderr)
 cmdSignMsg :: Config -> SignMsg -> IO Response
 cmdSignMsg cfg opts =
   runDBResponse cfg $ do
+    work <- workplaceOf cfg
     -- Before the mnemonic is asked, not after
     for_ opts.output checkFileToWrite
     (portfolio, acc, path, On net addr) <- case opts.address of
@@ -77,14 +83,14 @@ cmdSignMsg cfg opts =
         unless (readsAsAddress typed) $ failWith (notToSignWith typed)
         -- Without a wallet, the refusal of an address it lacks would
         -- point to a path, which needs a wallet too
-        _ <- requireActivePortfolio
-        (portfolio, accId, row) <- addressByTextOr (notHeldToSign typed) cfg opts.network typed
+        _ <- requireWorkPortfolio work
+        (portfolio, accId, row) <- ownAddressAt (notHeldToSign typed) cfg work opts.network typed
         acc <- getAccountById accId
         AnyNetwork net <- return (accountNetwork acc)
         addr <- orFail $ textToAddrE net typed
         return (portfolio, acc, addrPath row, On net addr)
       NamedByPath kind addrType index -> do
-        portfolio <- requireActivePortfolio
+        portfolio <- requireWorkPortfolio work
         (_, acc) <- chooseAccount cfg portfolio opts.network (Just kind)
         derived <- derivedAddressAt acc addrType index
         return (portfolio, acc, addrDeriv addrType :/ pathStep index, derived)

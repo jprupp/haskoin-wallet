@@ -74,7 +74,8 @@ import Haskoin.Wallet.Database.RawTx
 import Haskoin.Wallet.Database.Tag (addressTagsAmong, clearAddressTags, copyTxTags, deleteTxTags, lockingTags, moveTxTags, setAddressTags, sharedAddressTags, tagTx, untagTx)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Database.TxLabel (setTxLabel, txLabel)
-import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, orFail, reworded)
+import Haskoin.Wallet.Failure (Failure, failBecause, failWith, failureSaying, orFail, reworded)
+import qualified Haskoin.Wallet.Failure as Reason (Reason (..))
 import Haskoin.Wallet.Keys (AccountKind, PoolPath (..), poolPathText)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), networkNamed, onNetwork, sameNetwork)
 import Haskoin.Wallet.ShortId (ShortId, shortCoinText, shortHashText, startsWith)
@@ -802,12 +803,7 @@ builtAlready summary held
 
 -- | A place as a sentence names it: "portfolio0 of wallet0 on btc"
 placeText :: Place -> String
-placeText place =
-  cs (portfolioName (refPortfolio (placePortfolio place)))
-    <> " of "
-    <> cs (walletName (refWallet (placePortfolio place)))
-    <> " on "
-    <> (placeNetwork place).name
+placeText place = portfolioRefText (placePortfolio place) <> " on " <> (placeNetwork place).name
 
 -- | The version a file brings of a transaction the portfolio holds: the
 -- transaction as the file has it, signed where the one held was not, and
@@ -1490,11 +1486,6 @@ data Retag = AddTags | RemoveTags
 tagsNamed :: [Tag] -> String
 tagsNamed tags = (if length tags == 1 then "the tag " else "the tags ") <> cs (tagsText tags)
 
--- | A transaction of the wallet as each portfolio that holds it sees it,
--- found as 'labelTransaction' finds it, with nothing changed: what show
--- answers. A pending transaction is named by either of its hashes, and is
--- of one portfolio. A transaction on the network is named by its id, and
--- is in every portfolio whose history holds it, with the amounts of each.
 -- | A transaction as a pool sees it: the pool, where it is, and the
 -- summary
 data PoolView n = PoolView
@@ -1503,6 +1494,11 @@ data PoolView n = PoolView
     viewInfo :: !(TxInfo n)
   }
 
+-- | A transaction of the wallet as each portfolio that holds it sees it,
+-- found as 'labelTransaction' finds it, with nothing changed: what show
+-- answers. A pending transaction is named by either of its hashes, and is
+-- of one portfolio. A transaction on the network is named by its id, and
+-- is in every portfolio whose history holds it, with the amounts of each.
 transactionViews :: (MonadUnliftIO m) => TxHash -> ExceptT Failure (DB m) [On PoolView]
 transactionViews named = do
   pendingM <- findPendingTx named
@@ -1648,6 +1644,17 @@ conflictRefusal short =
 -- settles nothing else: a transfer is of the portfolio that pays it,
 -- whichever is active, since that one locks its coins and signs.
 --
+-- A program that named the portfolio of its command gets the pool of
+-- that portfolio, or a refusal ('Haskoin.Wallet.Failure.NotInPortfolio'): the pool found
+-- by the rules above must be of the portfolio named, which settles
+-- between several as the active one does ('chosenAt'). So a transfer is
+-- refused to the portfolio it pays, a pending transaction to any
+-- portfolio but its own, and a transaction of no pool always: with a
+-- portfolio named, nothing is signed or sent as a transaction of
+-- somebody else. A command that acts as the payer is refused a
+-- transaction that only pays the portfolio named, unless the portfolio
+-- holds it pending (the type t'NamedPart').
+--
 -- The test networks share their keys, so a transaction of a file that
 -- names no network may involve the same portfolio on several of them. The
 -- default network of the configuration then decides.
@@ -1682,19 +1689,24 @@ transactionPool ::
   (MonadUnliftIO m) =>
   -- | The configuration: its default network, and the networks hw shows
   Config ->
-  -- | The active portfolio, when the database has one
-  Maybe DBPortfolioId ->
+  -- | Where the command works: in the active portfolio, or in the one
+  -- a program named
+  Workplace ->
+  -- | What the portfolio that a program named must be to the
+  -- transaction
+  NamedPart ->
   -- | The network of the file, or of --network
   Maybe AnyNetwork ->
   -- | The signing data, as read on any network ('signDataOnNetwork')
   TxSignData n ->
   ExceptT Failure (DB m) (On PoolOfTx)
-transactionPool cfg activeM netM tsd = do
+transactionPool cfg work part netM tsd = do
   forM_ netM $ \net -> unless (isShown cfg net) $ failWith (onHiddenNetworks "The transaction" [net])
   heldM <- lookupPendingTx (nosigHash (txSignDataTx tsd))
   case heldM of
     Just (On net held) -> do
       let pool = held.pendingTxPool
+      refusePendingElsewhere work pool
       unless (isShown cfg net) $
         failWith (onHiddenNetworks "The transaction" [AnyNetwork net])
       unless (onTxNetwork (AnyNetwork net)) $
@@ -1716,23 +1728,29 @@ transactionPool cfg activeM netM tsd = do
           when elsewhere $ failWith "The transaction involves an account of another network"
           hidden <- involvedOnHidden
           unless (null hidden) $ failWith (onHiddenNetworks "The transaction" hidden)
+          forM_ (namedPortfolio work) $ \named ->
+            failBecause Reason.NotInPortfolio ("The transaction is not in " <> portfolioText named <> ": it involves no portfolio of this wallet")
           case fromMaybe fallback netM of
             AnyNetwork net -> do
               outside <- orFail $ signDataOnNetwork tsd
               orFail $ void (parseOutsideTxSignData net outside)
               return (On net (PoolOfTx Nothing outside))
-        [On net view] -> On net <$> reachedPool view.involvedPool view.involvedData
-        several
-          | [On net view] <- [candidate | candidate@(On _ view) <- several, Just view.involvedPool.poolPortfolio == activeM] ->
-              On net <$> reachedPool view.involvedPool view.involvedData
-          | otherwise -> do
-              places <- mapM (\(On _ view) -> poolPlace view.involvedPool) several
-              failWith $
-                "The transaction "
-                  <> (if null paying then "pays" else "spends from")
-                  <> " several portfolios, "
+        candidates -> do
+          places <- mapM (\(On _ view) -> poolPlace view.involvedPool) candidates
+          -- "pays portfolio1 of wallet0 on btc", or "spends from several
+          -- portfolios," and their places
+          let involves =
+                (if null paying then "pays " else "spends from ")
+                  <> (if length places > 1 then "several portfolios, " else "")
                   <> intercalateAnd (placeText <$> places)
-                  <> ": switch to the one to use first"
+          case chosenAt work (\(On _ view) -> view.involvedPool.poolPortfolio) candidates of
+            ChosenOne (On net view) -> do
+              forM_ (namedPortfolio work) $ \named ->
+                when (part == Payer && null paying) $
+                  failBecause Reason.NotInPortfolio ("The transaction is not in " <> portfolioText named <> ": it pays that portfolio, and spends none of its coins")
+              On net <$> reachedPool view.involvedPool view.involvedData
+            NotOfNamed named -> failBecause Reason.NotInPortfolio ("The transaction is not in " <> portfolioText named <> ": it " <> involves)
+            Undecided -> failWith ("The transaction " <> involves <> ": switch to the one to use first")
   where
     fallback = configDefaultNetwork cfg
     onTxNetwork :: AnyNetwork -> Bool
@@ -1777,6 +1795,36 @@ transactionPool cfg activeM netM tsd = do
                   <> ". Set the network to read it on with setconfig --network"
             onFallback -> return onFallback
         _ -> return found
+
+-- | What the portfolio that a program named for its command must be to
+-- a transaction that the wallet does not hold yet, for
+-- 'transactionPool' to take the transaction as one of that portfolio. A
+-- command in the active portfolio works wherever the transaction is, and
+-- asks nothing of the kind.
+data NamedPart
+  = -- | The portfolio that pays it: what importtx, signtx and broadcast
+    -- ask. They act on the transaction, and the portfolio that only
+    -- receives it has nothing to sign, to keep or to send.
+    Payer
+  | -- | The portfolio that pays it, or one that it pays when no portfolio
+    -- pays it: what show of a file asks, which acts on nothing, and
+    -- signsweep, whose sweep spends no coin of the wallet and is of the
+    -- portfolio of its destinations
+    PayerOrPayee
+  deriving (Eq, Show)
+
+-- | Refuse a pending transaction of another portfolio than the one a
+-- program named for its command ('Haskoin.Wallet.Failure.NotInPortfolio'), with where it
+-- is pending. Such a command acts on the pending transactions of its
+-- portfolio alone: it signs, sends, writes and deletes no other. In the
+-- active portfolio nothing is refused: a pending transaction tells its
+-- portfolio, and the command works there.
+refusePendingElsewhere :: (MonadUnliftIO m, HwNetwork n) => Workplace -> Pool n -> ExceptT Failure (DB m) ()
+refusePendingElsewhere work pool =
+  forM_ (namedPortfolio work) $ \named ->
+    unless (pool.poolPortfolio == named.portfolioId) $ do
+      place <- poolPlace pool
+      failBecause Reason.NotInPortfolio ("The transaction is pending in " <> placeText place <> ", not in " <> portfolioText named)
 
 -- | The pool of a transaction, when the wallet has one for it, and the
 -- signing data of the transaction on the network of that pool, or on the
@@ -1879,8 +1927,8 @@ data Sent
 -- A transaction the wallet does not hold may still be of one of its
 -- portfolios: a payment prepared on another computer, or one deleted
 -- here after its file was written. hw finds that portfolio as show and
--- signtx do ('transactionPool', given the configuration and the active
--- portfolio), shows the transaction as the portfolio sees it, and sends
+-- signtx do ('transactionPool', given the configuration and where the
+-- command works), shows the transaction as the portfolio sees it, and sends
 -- it on the network of the portfolio. Read as a transaction of nobody,
 -- the user's own payment was shown as spending nothing. Only one of no
 -- portfolio, a sweep of outside coins for instance, is shown outside the
@@ -1903,14 +1951,24 @@ data Sent
 -- ('SentOutside'), which is what the wallet is left with. When that
 -- sync fails, the transaction stays pending as sent until a sync finds
 -- it. One of no portfolio is never kept.
-sendSigned :: (MonadUnliftIO m) => Config -> Stores -> BeforeSending m -> Maybe DBPortfolioId -> Maybe AnyNetwork -> TxSignData n -> ExceptT Failure (DB m) (Sent, Listing)
-sendSigned cfg stores beforeSending activeM netM given = do
+--
+-- A program that named the portfolio of its command sends for that
+-- portfolio alone ('Haskoin.Wallet.Failure.NotInPortfolio'). A pending transaction of
+-- another portfolio is refused before the version of the file takes the
+-- place of the one held ('refusePendingElsewhere'). A transaction that
+-- the wallet does not hold is refused before anything is asked of a
+-- store, when the portfolio named does not pay it: one of another
+-- portfolio or of none, and one that only pays the portfolio named
+-- ('transactionPool' as the 'Payer'). Nothing is sent for somebody else.
+sendSigned :: (MonadUnliftIO m) => Config -> Stores -> BeforeSending m -> Workplace -> Maybe AnyNetwork -> TxSignData n -> ExceptT Failure (DB m) (Sent, Listing)
+sendSigned cfg stores beforeSending work netM given = do
   let pendingHash = nosigHash (txSignDataTx given)
   unless (isSigned (txSignDataTx given)) $ failWith "The transaction is not signed"
   heldM <- lookupPendingTx pendingHash
   case heldM of
     Just (On net held) -> do
       let pool = held.pendingTxPool
+      refusePendingElsewhere work pool
       forM_ netM $ \named ->
         when (named /= AnyNetwork net) $ failWith "The transaction is pending on another network"
       tsd <- orFail $ signDataOnNetwork given
@@ -1923,7 +1981,7 @@ sendSigned cfg stores beforeSending activeM netM given = do
     Nothing -> do
       -- The network is the one of the pool, or else the one named, or
       -- the default one
-      On net (PoolOfTx poolM completed) <- transactionPool cfg activeM netM given
+      On net (PoolOfTx poolM completed) <- transactionPool cfg work Payer netM given
       tsd <- orFail $ signDataOnNetwork given
       let signedTx = txSignDataTx tsd
           outside = SentOutside (AnyNetwork net) (txHash signedTx)

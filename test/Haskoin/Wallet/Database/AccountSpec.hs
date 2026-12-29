@@ -846,7 +846,8 @@ figuresOn net view = [figures | figures <- viewNetworks view, networkViewNetwork
 viewNow :: ExceptT Failure (DB IO) PortfolioView
 viewNow = do
   portfolio <- testPortfolio
-  portfolioView portfolio (\_ -> return (CoinTotals 0 0))
+  activeM <- lift activePortfolioId
+  portfolioView activeM portfolio (\_ -> return (CoinTotals 0 0))
 
 -- | Portfolio 0 of the test wallet with addresses and balances on
 -- Bitcoin, as a sync leaves them. Its bip44 account has two receiving
@@ -932,7 +933,7 @@ viewSpec =
         _ <- refreshCoins btc legacyId (const seenTime) [externalAddr 0] [storeCoin (fakeTxHash 1, 0) (Just 800000) (externalAddr 0) 50000]
         _ <- refreshCoins btc segwitId (const seenTime) [segwitExternalAddr 0] [storeCoin (fakeTxHash 2, 0) (Just 800000) (segwitExternalAddr 0) 30000]
         portfolio <- testPortfolio
-        view <- portfolioView portfolio coinTotals
+        view <- portfolioView Nothing portfolio coinTotals
         -- 50000 + 30000 = 80000
         liftIO $ do
           (networkViewSpendable <$> figuresOn (AnyNetwork btc) view) `shouldBe` [80000]
@@ -975,13 +976,22 @@ viewSpec =
           viewFingerprint view `shouldBe` testFingerprint
           viewCreated view `shouldBe` seenTime
 
-    it "says whether it is the active portfolio: the first one created is, the next one is not" $
+    it "says whether it is the portfolio the commands work in: the one given as such is, another one is not" $
       inDatabaseE $ do
         first <- testPortfolio
         second <- nextPortfolioOf testMnemonic
-        firstView <- portfolioView first (\_ -> return (CoinTotals 0 0))
-        secondView <- portfolioView second (\_ -> return (CoinTotals 0 0))
+        firstView <- portfolioView (Just first.portfolioId) first (\_ -> return (CoinTotals 0 0))
+        secondView <- portfolioView (Just first.portfolioId) second (\_ -> return (CoinTotals 0 0))
         liftIO $ (viewActive firstView, viewActive secondView) `shouldBe` (True, False)
+
+    -- The second portfolio is not the active one of the database: a
+    -- program named it for its command
+    it "marks a portfolio that is not the active one of the database, when it is the one given" $
+      inDatabaseE $ do
+        _ <- testPortfolio
+        second <- nextPortfolioOf testMnemonic
+        view <- portfolioView (Just second.portfolioId) second (\_ -> return (CoinTotals 0 0))
+        liftIO $ viewActive view `shouldBe` True
 
 {- JSON -}
 

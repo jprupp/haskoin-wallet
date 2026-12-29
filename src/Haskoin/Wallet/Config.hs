@@ -221,7 +221,7 @@ import Data.Maybe (fromMaybe, mapMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Haskoin (bch, bchTest4, btc, btcTest4)
+import Haskoin (Fingerprint, bch, bchTest4, btc, btcTest4)
 import Haskoin.Wallet.Amounts (AmountUnit (..), UnitChoice (..), readUnit, unitName)
 import Haskoin.Wallet.Config.JournalAccounts (TagAccounts, noTagAccounts, readAccountName)
 import Haskoin.Wallet.Config.TomlEdit (TomlFile (..), atLine, readToml, setTomlKey, tomlLine, tomlValue)
@@ -366,6 +366,28 @@ journalFile cfg = configDataDirectory cfg </> "portfolios.ledger"
 
 {- The configuration -}
 
+-- | The portfolio that a program names for one command, with --in-wallet
+-- and --in-portfolio: the fingerprint of the master key of its wallet,
+-- and its index in that wallet.
+--
+-- A person works in the active portfolio, which the database keeps and
+-- switch changes. A program that runs hw, as a desktop application does,
+-- cannot rely on it: a terminal may switch while the program has a form
+-- open, and its next command would work in another portfolio. So the
+-- program says where each command works, and hw then reads nothing of
+-- the active portfolio ('Haskoin.Wallet.Database.Portfolio.workplace').
+--
+-- The wallet is named by its fingerprint and not by its index: an index
+-- comes back after deletewallet with another master key behind it, and a
+-- database never holds two wallets of one fingerprint.
+data InPortfolio = InPortfolio
+  { -- | The fingerprint of the master key of its wallet (--in-wallet)
+    inPortfolioWallet :: !Fingerprint,
+    -- | Its index in that wallet (--in-portfolio)
+    inPortfolioIndex :: !Natural
+  }
+  deriving (Eq, Show)
+
 -- | The settings of hw, and the data directory they were read from. Each
 -- setting has a default, which the file shows in a comment and which a
 -- key missing from the file keeps.
@@ -385,6 +407,13 @@ data Config = Config
     -- command. It is here because every command that shows a view
     -- before it asks has the configuration at hand.
     configNoPager :: Bool,
+    -- | The portfolio the command line names with --in-wallet and
+    -- --in-portfolio, for a command that a program runs, or Nothing for
+    -- a command that works in the active portfolio (the type
+    -- t'InPortfolio'). It is no key of the file: it is of one command.
+    -- It is here as 'configNoPager' is, because every command that
+    -- works in a portfolio has the configuration at hand.
+    configInPortfolio :: Maybe InPortfolio,
     -- | What the key of each network of a portfolio says, in their order:
     -- whether hw shows the network, and the server it asks about its
     -- chain ('NetworkHost'). A network without a key is hidden. hw asks
@@ -761,7 +790,7 @@ configOfText text = do
   _ <- maybe (Right ()) (valueOf versionKey versionRead) (Map.lookup versionKey keys)
   hosts <- mapM (\net -> (,) net <$> key (hostKey net) (`hostOf` net) (hostRead net)) portfolioNetworks
   cfg <-
-    Config (configDataDirectory def) (configNoPager def) hosts
+    Config (configDataDirectory def) (configNoPager def) (configInPortfolio def) hosts
       <$> key gapKey configGap (countUpTo mostGap)
       <*> key parallelRequestsKey configParallelRequests (countUpTo mostParallelRequests)
       <*> key defaultNetworkKey configDefaultNetwork networkRead
@@ -980,6 +1009,7 @@ instance Default Config where
     Config
       { configDataDirectory = "",
         configNoPager = False,
+        configInPortfolio = Nothing,
         configHosts = [(net, HiddenNetwork) | net <- portfolioNetworks],
         configGap = 20,
         configParallelRequests = 1,

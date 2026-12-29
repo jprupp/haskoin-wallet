@@ -33,7 +33,7 @@ import Haskoin.Wallet.Cli.Events.Channel (writeNotice)
 import Haskoin.Wallet.Cli.HiddenInput (forgetTypedSecrets, hideInputAgain, stoppedWithInputShown)
 import Haskoin.Wallet.Cli.Listing (ChunkAt (..), KeptTags, Sections, configListingOrder, streamListing)
 import Haskoin.Wallet.Cli.Pager (Paged (..), Shown (..), pagerCommand, tableShown, withPager)
-import Haskoin.Wallet.Cli.Parser (GlobalOptions (..), generalOptionsAlone, parserMain)
+import Haskoin.Wallet.Cli.Parser (GlobalOptions (..), generalOptionsAlone, namedInPortfolio, parserMain)
 import Haskoin.Wallet.Cli.PrettyPrinter (prettyPrinter)
 import Haskoin.Wallet.Cli.PrettyPrinter.Listing (chunkOfSections, firstStepDoc, keptTagsDoc, sectionsPrinter, tableHead)
 import Haskoin.Wallet.Cli.PrettyPrinter.NextSteps (printNextSteps)
@@ -179,7 +179,7 @@ runCommand = do
   -- parser says that the command is missing.
   optionsOnly <- generalOptionsAlone <$> getArgs
   when optionsOnly $ either (dieWith . failureText) (const (return ())) =<< initConfig
-  (cmd, GlobalOptions unitGiven json noPager) <- parserMain
+  (cmd, globals@(GlobalOptions unitGiven json noPager _ _)) <- parserMain
   -- sync --events: from here on stderr holds events alone, so each
   -- warning of this run is a notice among them
   when (writesEvents cmd) $ warningsThrough writeNotice
@@ -188,7 +188,8 @@ runCommand = do
   -- database newer than this hw still gets help. A command run before
   -- hw was set up is refused here, and told to run plain hw.
   (fileConfig, warnings) <- either (refuseWith json) return =<< initConfig
-  let cfg = fileConfig {configNoPager = noPager}
+  -- What the command line says of one command, and no key of the file
+  let cfg = fileConfig {configNoPager = noPager, configInPortfolio = namedInPortfolio globals}
   forM_ warnings warn
   let choice = commandUnit cfg unitGiven
       -- The view an option asks for, or that of the configuration

@@ -69,6 +69,8 @@ The schema of the SQLite database and the queries on it.
 - Tests: `whileHeld` (`TestUtils.hs`) holds a database with writes not yet
   committed. `withChainAskedForBalances` and `whileSyncWaits`
   (`HwTestUtils.hs`) hold a real `hw sync` at its store.
+  `withChainAskedForBalancesLater` and `whileHwWaits` hold any command there,
+  after the syncs of the setup: a `send` at the sync that follows its sending.
 - A command that may change the database, on a held database, is refused at
   startup, before `journalBeforeCommand`: its warning that another command
   holds the database shows only when the database is taken between the two.

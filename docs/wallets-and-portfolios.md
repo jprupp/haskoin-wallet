@@ -85,8 +85,10 @@ identify a wallet for ever. The fingerprint of its master key does, and
 
 The database keeps one portfolio as the active one. Most commands work in it.
 `receive` gives out its addresses, `txs` lists its transactions, and
-`send` and `preparetx` pay from it. None of them takes an option to name
-another portfolio.
+`send` and `preparetx` pay from it. You do not name a portfolio when you type
+them. A program that runs `hw` does, with `--in-wallet` and `--in-portfolio`,
+so that a `switch` in a terminal does not change where it works: see
+[The portfolio a program names](scripts.md#the-portfolio-a-program-names).
 
 The first portfolio created in a database becomes the active one, whether
 `newportfolio`, `recover` or `importwallet` creates it. A command that creates
@@ -137,8 +139,10 @@ has another wallet to switch to.
 
 The cost is that the command line does not show which portfolio is active.
 `portfolios` and `showconfig` show it, and so do the answers of the commands
-that create a portfolio. A script that needs a given portfolio runs `switch`
-before its commands, and that portfolio stays active after the script ends.
+that create a portfolio. A script that needs a given portfolio and reads JSON
+[names it](scripts.md#the-portfolio-a-program-names) in each command. Another
+script runs `switch` before its commands, and that portfolio stays active
+after the script ends.
 
 `switch` takes a wallet and a portfolio by their index, `0` for `wallet0`, or
 by their name, as in `hw switch portfolio1`. An index must be below
@@ -350,7 +354,9 @@ that was used on any network.
 Not every command works in the active portfolio. A command about the whole
 wallet, such as `sync`, covers every portfolio. A command that is given a
 transaction, a coin or an address finds the portfolio that it belongs to, so
-it needs no `switch`.
+it needs no `switch`. The table is about the commands as you type them. A
+program can keep a command to one portfolio: see
+[The portfolio a program names](scripts.md#the-portfolio-a-program-names).
 
 | Commands | Where they work |
 |---|---|

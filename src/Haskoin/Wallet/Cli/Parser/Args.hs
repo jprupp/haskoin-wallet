@@ -58,6 +58,7 @@ module Haskoin.Wallet.Cli.Parser.Args
     SecretUse (..),
     CommandGroup (..),
     Program (..),
+    LineFault (..),
   )
 where
 
@@ -367,11 +368,25 @@ data Program cmd opts = Program
     -- off, without its dashes: no-pager. A help is shown before the
     -- options are parsed, so the runner looks for this name itself.
     noPagerName :: String,
-    -- | An option of the command that goes only with an option of the
-    -- program which was not typed, then that option, both as they are
-    -- typed: --events of sync without --json. The parser of a command
+    -- | Why the program refuses a command line that the parser reads, if
+    -- it does: --events of sync without --json. The parser of a command
     -- does not see the options of the program, so it reads such a line,
     -- and the program refuses it once both are read.
-    optionLacking :: cmd -> opts -> Maybe (String, String),
+    lineFault :: cmd -> opts -> Maybe LineFault,
     groups :: [CommandGroup cmd]
   }
+
+-- | Why a program refuses a command line that its parser reads
+-- ('lineFault'): what an option of the program and the command typed
+-- make together. The options are held as they are typed, with their
+-- dashes.
+data LineFault
+  = -- | An option that goes only with another, which was not typed, then
+    -- that other option
+    Lacks String String
+  | -- | Two options of which a command line takes one
+    Excludes String String
+  | -- | Options of the program that the command, as it was typed, does
+    -- not take, with the reason, which ends the sentence about them
+    NotTaken [String] String
+  deriving (Eq, Show)

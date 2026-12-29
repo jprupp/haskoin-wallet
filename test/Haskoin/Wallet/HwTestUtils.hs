@@ -66,6 +66,7 @@ module Haskoin.Wallet.HwTestUtils
     centralEurope,
     hwJson,
     hwJsonValue,
+    jsonOfRun,
     tabAfter,
     bashCompletion,
     bashCompletionIn,
@@ -100,7 +101,9 @@ module Haskoin.Wallet.HwTestUtils
     withChainAskedToTake,
     withChainAskedToList,
     withChainAskedForBalances,
+    withChainAskedForBalancesLater,
     whileSyncWaits,
+    whileHwWaits,
     withChainLosingAnswer,
     withChainAwayOnceItTook,
     withChainNotPublishing,
@@ -1172,8 +1175,13 @@ hwJsonValue = hwJsonAs
 
 -- | Run hw with --json, and its answer, which must read as the type asked
 hwJsonAs :: (Json.FromJSON a) => FilePath -> [String] -> [Text] -> IO a
-hwJsonAs home args typed = do
-  run <- hw home (args <> ["--json"]) typed
+hwJsonAs home args typed = jsonOfRun args =<< hw home (args <> ["--json"]) typed
+
+-- | The answer that a run of hw with --json wrote, for a test that holds
+-- the run, as one that waited for hw: it must read as the type asked.
+-- The words typed after hw name the run in the failure.
+jsonOfRun :: (Json.FromJSON a) => [String] -> Run -> IO a
+jsonOfRun args run =
   either (\e -> fail $ "hw " <> unwords args <> " did not answer in JSON (" <> e <> "): " <> show run) return $
     Json.eitherDecodeStrict (encodeUtf8 run.runOut)
 
@@ -1692,15 +1700,32 @@ withChainHolding alter chain test = do
 -- action that returns once the store was asked, and the action that lets
 -- the store answer, from then on.
 withChainAskedForBalances :: Chain -> (FilePath -> IORef Chain -> IO () -> IO () -> IO a) -> IO a
-withChainAskedForBalances chain test = do
+withChainAskedForBalances chain test =
+  withChainAskedForBalancesLater chain $ \home ref keepNow asked answerNow -> keepNow >> test home ref asked answerNow
+
+-- | 'withChainAskedForBalances', for a test whose home syncs before the
+-- command that must wait: a payment, which needs the coins of a sync,
+-- and waits at the sync that follows its sending. The store answers
+-- every question at first. It keeps the questions about balances once
+-- the test ran the first action it gets. The other two actions are those
+-- of 'withChainAskedForBalances'.
+withChainAskedForBalancesLater :: Chain -> (FilePath -> IORef Chain -> IO () -> IO () -> IO () -> IO a) -> IO a
+withChainAskedForBalancesLater chain test = do
+  keeping <- newIORef False
   asked <- newEmptyMVar
   answering <- newEmptyMVar
   let answerNow = void (tryPutMVar answering ())
       waiting :: Store n -> Store n
-      waiting store = store {storeBalances = \addrs -> liftIO (tryPutMVar asked () >> readMVar answering) >> storeBalances store addrs}
+      waiting store =
+        store
+          { storeBalances = \addrs -> do
+              kept <- liftIO (readIORef keeping)
+              when kept $ liftIO (tryPutMVar asked () >> readMVar answering)
+              storeBalances store addrs
+          }
   -- The store answers at the end whatever the test did, so that no
   -- question keeps the server from closing
-  withChainStore waiting [] 180 chain $ \home ref -> test home ref (readMVar asked) answerNow `finally` answerNow
+  withChainStore waiting [] 180 chain $ \home ref -> test home ref (writeIORef keeping True) (readMVar asked) answerNow `finally` answerNow
 
 -- | Run a test while hw sync runs in a home and waits for its store:
 -- the test starts once the moment given has come, as when the store was
@@ -1710,12 +1735,18 @@ withChainAskedForBalances chain test = do
 -- first let the store answer. A sync that ends before the moment fails
 -- the test.
 whileSyncWaits :: FilePath -> IO () -> (IO Run -> IO a) -> IO a
-whileSyncWaits home moment test =
-  withAsync (hw home ["sync"] []) $ \sync -> do
-    started <- race (wait sync) moment
+whileSyncWaits home = whileHwWaits home ["sync"] []
+
+-- | 'whileSyncWaits', for any command of hw that waits for its store,
+-- with the lines typed as the answers to its questions: a payment waits
+-- at the sync that follows its sending
+whileHwWaits :: FilePath -> [String] -> [Text] -> IO () -> (IO Run -> IO a) -> IO a
+whileHwWaits home args typed moment test =
+  withAsync (hw home args typed) $ \running -> do
+    started <- race (wait running) moment
     case started of
-      Left ended -> fail ("hw sync ended before it waited for the store: " <> show ended)
-      Right () -> test (wait sync)
+      Left ended -> fail ("hw " <> unwords args <> " ended before it waited for the store: " <> show ended)
+      Right () -> test (wait running)
 
 -- | 'withChain', with a store whose answer to a transaction is lost: the
 -- store takes each transaction it is handed, which joins its mempool, and

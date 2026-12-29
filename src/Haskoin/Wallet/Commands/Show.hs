@@ -26,7 +26,8 @@ import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Answer (addressAnswer, coinAnswer, txAnswer)
 import Haskoin.Wallet.Commands.Contact (NamedAddress (..), namedAddress, notHeldToShow)
 import Haskoin.Wallet.Commands.Run (readDBResponse, runDBResponse, runResponse)
-import Haskoin.Wallet.Commands.ShortId (shownViews, walletCoinOf, walletTxHashOf)
+import Haskoin.Wallet.Commands.Scope (workplaceOf)
+import Haskoin.Wallet.Commands.ShortId (heldViews, walletCoinAt)
 import Haskoin.Wallet.Commands.TxFile (TxFileRead (..), fileNetwork, txFileForm, txFileOfBytes)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.CutAddress (cutAddress)
@@ -56,7 +57,8 @@ import System.Directory (doesFileExist, doesPathExist)
 -- or stored.
 --
 -- A path and the newest address are of the account the options pick in
--- the active portfolio, as for receive. A path that starts with its type,
+-- the portfolio the command works in, the active one unless a program
+-- names another ('workplaceOf'), as for receive. A path that starts with its type,
 -- as the views write it (bip84\/0\/3), names its account itself. An address
 -- and a coin tell where they are too, so --type is refused with them, and
 -- with such a path, rather than ignored: the user who typed it may have
@@ -80,36 +82,45 @@ import System.Directory (doesFileExist, doesPathExist)
 -- no file is only read, without that lock ('readDBResponse'), so show
 -- answers while another command holds the database
 -- ('Haskoin.Wallet.Cli.Command.onlyReads').
+--
+-- With a portfolio named by a program, an address and a coin are of that
+-- portfolio, a transaction is shown as that portfolio alone sees it
+-- (@shownTxs@), and the transaction of a file must be of that portfolio
+-- ('transactionPool'). A file of a wallet and a database file are of no
+-- portfolio of the database, and are refused (@notInOnePortfolio@): the
+-- bytes of a file tell its kind, so the command line could not be
+-- refused before.
 cmdShow :: Config -> Target -> ImportScope -> Maybe Shown -> IO Response
 cmdShow cfg target fileScope (Just (ShownFile file)) = do
   kind <- runExceptT (shownFileKind target file)
   case kind of
     Left refusal -> runResponse (throwError refusal)
-    Right DatabaseFile -> runResponse (shownDatabaseFile target fileScope file)
+    Right DatabaseFile -> runResponse (shownDatabaseFile cfg target fileScope file)
     Right OtherFile -> runDBResponse cfg (shownOtherFile cfg target fileScope file)
 cmdShow cfg target fileScope shownM =
   readDBResponse cfg $ do
+    work <- workplaceOf cfg
     when (fileScope /= wholeFile) $ failWith walletFileScopeOnly
     -- Every file is answered above
     case shownM of
-      Nothing -> newestReceiving cfg target
-      Just (ShownPath Nothing addrType index) -> addressAtPath cfg target addrType index
+      Nothing -> newestReceiving cfg work target
+      Just (ShownPath Nothing addrType index) -> addressAtPath cfg work target addrType index
       Just (ShownPath (Just kind) addrType index) -> do
         refuseType "a path that starts with its type"
-        addressAtPath cfg (Target target.network (Just kind)) addrType index
+        addressAtPath cfg work (Target target.network (Just kind)) addrType index
       Just (ShownAddress typed) -> do
         refuseType "an address"
-        named <- orFileNamed (Text.unpack typed) (namedAddress (notHeldToShow cfg typed) cfg target.network typed)
+        named <- orFileNamed (Text.unpack typed) (namedAddress (notHeldToShow cfg typed) cfg work target.network typed)
         case named of
-          OwnAddress accId addr -> addressAnswer accId addr
+          OwnAddress accId addr -> addressAnswer work accId addr
           BookAddress net contact -> return (ResponseContact net contact)
       Just (ShownTx named) -> do
         refuseType "a transaction"
-        orFileNamed (hashRefText named) (shownTxs cfg target named)
+        orFileNamed (hashRefText named) (shownTxs cfg work target named)
       Just (ShownCoin named) -> do
         refuseType "a coin"
-        held <- orFileNamed (coinRefText named) (walletCoin cfg target.network =<< walletCoinOf cfg named)
-        coinAnswer held =<< shownCoin held
+        held <- orFileNamed (coinRefText named) (walletCoin cfg target.network =<< walletCoinAt cfg work named)
+        coinAnswer work held =<< shownCoin held
   where
     refuseType :: String -> ExceptT Failure (DB IO) ()
     refuseType what =
@@ -139,13 +150,13 @@ walletFileScopeOnly =
 
 -- | The newest receiving address of the account, the first one addresses
 -- lists, to give out again
-newestReceiving :: Config -> Target -> ExceptT Failure (DB IO) Response
-newestReceiving cfg target = do
-  portfolio <- requireActivePortfolio
+newestReceiving :: Config -> Workplace -> Target -> ExceptT Failure (DB IO) Response
+newestReceiving cfg work target = do
+  portfolio <- requireWorkPortfolio work
   (accId, _) <- chooseAccount cfg portfolio target.network target.kind
   newest <- lift $ addressesAfter accId AddrExternal Nothing (Just 1)
   case newest of
-    addr : _ -> addressAnswer accId addr
+    addr : _ -> addressAnswer work accId addr
     [] -> failWith "The account has no receiving address yet: receive gives out the first one"
 
 -- | The address of the account at an index of one of its chains, derived
@@ -158,9 +169,9 @@ newestReceiving cfg target = do
 -- out, and it may lie past the gap that a restored wallet looks at, so
 -- nobody must be able to pay it. Its ends are enough to compare it with
 -- the address the online computer shows.
-addressAtPath :: Config -> Target -> AddrType -> KeyIndex -> ExceptT Failure (DB IO) Response
-addressAtPath cfg target addrType index = do
-  portfolio <- requireActivePortfolio
+addressAtPath :: Config -> Workplace -> Target -> AddrType -> KeyIndex -> ExceptT Failure (DB IO) Response
+addressAtPath cfg work target addrType index = do
+  portfolio <- requireWorkPortfolio work
   (accId, acc) <- chooseAccount cfg portfolio target.network target.kind
   let path = addrDeriv addrType :/ pathStep index
   On net addr <- derivedAddressAt acc addrType index
@@ -168,7 +179,7 @@ addressAtPath cfg target addrType index = do
   -- the answer shows what the key derives in either case
   held <- lift $ storedAmong [addr] (accId, acc)
   case held of
-    row : _ -> addressAnswer accId row
+    row : _ -> addressAnswer work accId row
     [] -> ResponseDerivedAddr (accountRef portfolio acc) path <$> liftMaybe "An account derives no address of this kind" (cutAddress net addr)
 
 -- | The kind of a file show names, as its first bytes tell
@@ -207,12 +218,23 @@ shownFileKind target file = do
 -- one of its forms ('txFileForm'), or else a file of a wallet
 shownOtherFile :: Config -> Target -> ImportScope -> FilePath -> ExceptT Failure (DB IO) Response
 shownOtherFile cfg target fileScope file = do
+  work <- workplaceOf cfg
   bytes <- liftEitherIO $ readFileBytes file
   case txFileForm bytes of
     Just _ -> do
       when (fileScope /= wholeFile) $ failWith walletFileScopeOnly
-      shownTxFile cfg target file bytes
-    Nothing -> shownWalletFile cfg target fileScope file bytes
+      shownTxFile cfg work target file bytes
+    Nothing -> do
+      when (isJust (namedPortfolio work)) $ failWith (notInOnePortfolio file "a file of a wallet")
+      shownWalletFile cfg target fileScope file bytes
+
+-- | The refusal of show for a file of a wallet or a database file when
+-- a program named the portfolio of the command: such a file holds
+-- wallets and portfolios of its own, and nothing of it is in the
+-- portfolio named. The second text says what the file is.
+notInOnePortfolio :: FilePath -> String -> String
+notInOnePortfolio file kind =
+  "show takes no --in-wallet and no --in-portfolio with " <> file <> ", which is " <> kind <> ": nothing of it is in a portfolio of this wallet"
 
 -- | A database file: its wallets and their portfolios, read from the file
 -- without changing it ("Haskoin.Wallet.Database.File"). It is what the
@@ -226,8 +248,9 @@ shownOtherFile cfg target fileScope file = do
 -- refuses any option that does not go with its word. Each refusal says
 -- that the file is an SQLite database: --wallet and --portfolio go with a
 -- file of a wallet, and the user may have taken this file for one.
-shownDatabaseFile :: Target -> ImportScope -> FilePath -> ExceptT Failure IO Response
-shownDatabaseFile target fileScope file = do
+shownDatabaseFile :: Config -> Target -> ImportScope -> FilePath -> ExceptT Failure IO Response
+shownDatabaseFile cfg target fileScope file = do
+  when (isJust cfg.configInPortfolio) $ failWith (notInOnePortfolio file "an SQLite database")
   when (isJust target.network) $
     failWith (noOption "--network" <> ": its wallets and their portfolios are on every network")
   when (fileScope /= wholeFile) $
@@ -249,19 +272,24 @@ shownDatabaseFile target fileScope file = do
 -- A transaction that the wallet holds as pending has the time the wallet
 -- created it, as signtx shows it ('asHeldIn'): "from a file" stands where
 -- the time goes for a transaction that the wallet does not hold.
-shownTxFile :: Config -> Target -> FilePath -> BS.ByteString -> ExceptT Failure (DB IO) Response
-shownTxFile cfg target file bytes = do
+--
+-- With a portfolio named by a program, the transaction must be of that
+-- portfolio as hw finds it here: the one that pays it, or one that it
+-- pays when no portfolio pays it. A file is what signtx, importtx and
+-- broadcast act on, so show keeps to the portfolio that they would work
+-- in.
+shownTxFile :: Config -> Workplace -> Target -> FilePath -> BS.ByteString -> ExceptT Failure (DB IO) Response
+shownTxFile cfg work target file bytes = do
   On _ (TxFileRead asRead _) <- txFileOfBytes (commandNetwork cfg target.network) file bytes
   named <- fileNetwork target.network (AnyNetwork <$> txFileNetwork asRead)
-  activeM <- lift activePortfolioId
-  On net (PoolOfTx poolM completed) <- transactionPool cfg activeM named (txFileData asRead)
+  On net (PoolOfTx poolM completed) <- transactionPool cfg work PayerOrPayee named (txFileData asRead)
   txFile <- orFail $ txFileOnNetwork net asRead
   let tsd = txFileData txFile
   case poolM of
     Just pool -> do
       keys <- lift $ poolKeys pool
       info <- orFail (parseTxFile net keys txFile {txFileData = completed})
-      txAnswer cfg pool =<< fillRivals net poolM tsd =<< asHeldIn pool tsd =<< lift (fillAddresses pool info)
+      txAnswer cfg work pool =<< fillRivals net poolM tsd =<< asHeldIn pool tsd =<< lift (fillAddresses pool info)
     Nothing ->
       ResponseOutsideTx . On net <$> (fillRivals net Nothing tsd =<< lift . fillContacts net =<< orFail (parseOutsideTxSignData net tsd))
 
@@ -296,10 +324,14 @@ shownWalletFile cfg target fileScope file bytes = do
 -- portfolio that holds it sees it, on the networks hw shows, or on the
 -- --network when given. The short id is matched among the transactions of
 -- every portfolio, as label matches it.
-shownTxs :: Config -> Target -> HashRef -> ExceptT Failure (DB IO) Response
-shownTxs cfg target named = do
-  hash <- walletTxHashOf named
-  views <- shownViews cfg named =<< transactionViews hash
+--
+-- With a portfolio named by a program, the transaction is shown as that
+-- portfolio alone sees it, in the same answer ('heldViews'): the
+-- portfolio that receives a transfer shows its side of it, though it
+-- cannot act on it.
+shownTxs :: Config -> Workplace -> Target -> HashRef -> ExceptT Failure (DB IO) Response
+shownTxs cfg work target named = do
+  views <- snd <$> heldViews cfg work named
   -- A pending transaction says what a recovery would miss of it
   kept <-
     sequence
@@ -313,4 +345,4 @@ shownTxs cfg target named = do
         <> hashRefText named
         <> " is not in the wallet"
         <> maybe "" ((" on " <>) . (.name)) target.network
-  ResponseHeldTxs kept <$> activePortfolioRef
+  return (ResponseHeldTxs kept (workRef work))

@@ -26,7 +26,7 @@ import Haskoin.Wallet.Cli.Listing
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Answer (SectionSync (..), addressAnswer, fundsAt, groupOf, grouped, sectionSync)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
-import Haskoin.Wallet.Commands.Scope (byNetwork, listedAccounts)
+import Haskoin.Wallet.Commands.Scope (byNetwork, listedAccounts, workplaceOf)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
@@ -39,16 +39,18 @@ import Haskoin.Wallet.Failure (Failure, failWith, orFail)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), withAnyNetwork)
 
 -- | Give out the next receiving address of the account --network and
--- --type pick in the active portfolio ('chooseAccount'), with the label
--- and the tags given for it
+-- --type pick ('chooseAccount') in the portfolio the command works in,
+-- the active one unless a program names another ('workplaceOf'), with
+-- the label and the tags given for it
 cmdReceive :: Config -> Receive -> IO Response
 cmdReceive cfg opts =
   runDBResponse cfg $ do
-    portfolio <- requireActivePortfolio
+    work <- workplaceOf cfg
+    portfolio <- requireWorkPortfolio work
     (accId, _) <- chooseAccount cfg portfolio opts.target.network opts.target.kind
     addr <- genExtAddress cfg accId (fromMaybe "" opts.label)
     lift $ tagAddress addr opts.tags
-    addressAnswer accId addr
+    addressAnswer work accId addr
 
 -- | The addresses of a chain of a portfolio, a section for each of its
 -- accounts on the networks hw shows, or for those --network and --type

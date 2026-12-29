@@ -50,12 +50,12 @@ import GHC.Clock (getMonotonicTimeNSec)
 import Haskoin
 import Haskoin.Crypto.Keys.Slip39 (EncryptedMasterSecret (..))
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.Cli.Parser (Command, program)
+import Haskoin.Wallet.Cli.Parser (Command, namedInPortfolio, program)
 import Haskoin.Wallet.Cli.Parser.Refusal (refusalSentence)
 import Haskoin.Wallet.Cli.Parser.Run (Parsed (..), parseArguments, refusalOfArguments)
 import Haskoin.Wallet.Cli.Response (AccountCounts (..), BackupFiles (..), Group (..), GroupOf (..), Prepared (..), Response (..))
 import Haskoin.Wallet.Cli.Style (Output (..), Style, putDoc, renderPlain, renderWithin)
-import Haskoin.Wallet.Config (Config (..), NetworkHost (..), Server (..), configOfText)
+import Haskoin.Wallet.Config (Config (..), InPortfolio, NetworkHost (..), Server (..), configOfText)
 import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database (DB, DBAccount (..), DBAccountId, DBPendingTx (..), DBVersion (..), DBWallet (..), DBWalletId, Pool (..), hashBytes, migrateAll, poolNetworkName, runDBWith)
 import Haskoin.Wallet.Database.Account (AccountKeys (..), NetworkView (..), PortfolioView (..), createPortfolio, nextPortfolioIndex, poolAccountOf, seedWallet)
@@ -444,6 +444,14 @@ parsedLine typed = case parseArguments program typed of
   Unparsed said -> Left (refusalSentence (refusalOfArguments program typed said))
   Completion _ -> Left "A request of the shell"
   HelpAsked -> Left "A request for help"
+
+-- | The portfolio that the words typed after hw name for the command to
+-- work in, with --in-wallet and --in-portfolio: none without them. A line
+-- that hw refuses gives the refusal, as 'parsedLine' does.
+namedOnLine :: [String] -> Either String (Maybe InPortfolio)
+namedOnLine typed = case parseArguments program typed of
+  Parsed (_, globals) -> Right (namedInPortfolio globals)
+  _ -> Nothing <$ parsedLine typed
 
 -- | Portfolio 0 of a seed, whole, as newportfolio creates it, with the
 -- wallet of the seed: both are created when the database does not have

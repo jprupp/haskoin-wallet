@@ -17,7 +17,7 @@ where
 
 import Control.Applicative ((<|>))
 import Control.Monad (forM, forM_, unless, when, (<=<))
-import Control.Monad.Except (ExceptT (..), withExceptT)
+import Control.Monad.Except (ExceptT (..), throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Foldable (for_)
@@ -36,7 +36,7 @@ import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Answer (txAnswer)
 import Haskoin.Wallet.Commands.Payment (chooseFeeRate, coinsWithDust, confirmFeeRate, dustOptions, namingContactLabel, storePrepared, withLabel)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
-import Haskoin.Wallet.Commands.Scope (poolAmong, shownAmong)
+import Haskoin.Wallet.Commands.Scope (notInNamed, poolAmong, shownAmong, workplaceOf)
 import Haskoin.Wallet.Commands.Send (Agreement (..), sendJustSigned, sendTxRead)
 import Haskoin.Wallet.Commands.Signing (SignedFile (..), ToSign (..), keepSigned, refuseForPrivateKeys, showToSign, signedFileOf, transactionToSign, writeSigned)
 import Haskoin.Wallet.Commands.TxFile (TxFileRead (..), fileReadOn, writeOutput)
@@ -83,17 +83,17 @@ import System.Random (initStdGen)
 cmdPrepareSweep :: Config -> UnitChoice -> PrepareSweep -> IO Response
 cmdPrepareSweep cfg choice opts =
   runDBResponse cfg $ do
+    work <- workplaceOf cfg
     -- Before the keys are typed, not after
     for_ opts.output checkFileToWrite
-    On net (SweepPlace poolM) <- sweepPlace cfg opts
+    On net (SweepPlace poolM) <- sweepPlace cfg work opts
     when (isNothing poolM && isNothing opts.output) $
       failWith "The sweep does not involve this wallet: give an --output file to write it to"
     stores <- liftIO $ webStores cfg
     built <- buildSweep cfg (storeOn stores net) choice opts opts.keys net poolM
     info <- keepBuiltSweep cfg net poolM opts.output built
     swept <- sweptShown poolM info built
-    activeM <- if isJust poolM then activePortfolioRef else return Nothing
-    return $ ResponseSweep (On net swept) activeM
+    return $ ResponseSweep (On net swept) (if isJust poolM then workRef work else Nothing)
 
 -- | Sweep the coins of private keys in one command: prepare the sweep as
 -- preparesweep does, sign it as signsweep does, and send it as broadcast
@@ -128,37 +128,37 @@ cmdPrepareSweep cfg choice opts =
 cmdSweep :: Config -> UnitChoice -> PrepareSweep -> IO Response
 cmdSweep cfg choice opts =
   runDBResponse cfg $ do
-    On net (SweepPlace poolM) <- sweepPlace cfg opts
+    work <- workplaceOf cfg
+    On net (SweepPlace poolM) <- sweepPlace cfg work opts
     stores <- liftIO $ webStores cfg
     -- As preparesweep --key-file: pending and unsigned in the portfolio
     -- it pays. Without a file, the keys are typed, as for signsweep.
     built <- buildSweep cfg (storeOn stores net) choice opts (opts.keys <|> Just KeysOnTerminal) net poolM
     info <- keepBuiltSweep cfg net poolM Nothing built
-    confirm net poolM info built
+    confirm work net poolM info built
     case poolM of
       Just pool -> do
         -- As signsweep NOSIGHASH
         let pendingHash = nosigHash (txSignDataTx built.builtSweep)
             signing = signingPending pendingHash
-        On _ toSign <- transactionToSign cfg Nothing signing
+        On _ toSign <- transactionToSign cfg work PayerOrPayee Nothing signing
         file <- orFail $ fileReadOn net (toSignFile toSign)
         _ <- signPoolSweep signing NoSignedFile pool file built.builtKeys
         -- As broadcast TXID --yes
-        sendJustSigned cfg stores choice pendingHash
+        sendJustSigned cfg work stores choice pendingHash
       Nothing -> do
         -- As signsweep --input and broadcast --input --yes, without the
         -- files
         (signed, _) <- orFail $ signTxWithKeys net built.builtSweep [] built.builtKeys
-        sendTxRead cfg stores choice AgreedBeforeSecret (Just (AnyNetwork net)) (TxFileRead (plainTxFile (Just net) signed) Nothing)
+        sendTxRead cfg work stores choice AgreedBeforeSecret (Just (AnyNetwork net)) (TxFileRead (plainTxFile (Just net) signed) Nothing)
   where
     -- The sweep as preparesweep answers with it, then the question. On
     -- stderr, as every question, to keep the --json answer clean.
-    confirm :: (HwNetwork n) => Network n -> Maybe (Pool n) -> TxInfo n -> BuiltSweep n -> ExceptT Failure (DB IO) ()
-    confirm net poolM info built = do
+    confirm :: (HwNetwork n) => Workplace -> Network n -> Maybe (Pool n) -> TxInfo n -> BuiltSweep n -> ExceptT Failure (DB IO) ()
+    confirm work net poolM info built = do
       swept <- sweptShown poolM info built
-      activeM <- activePortfolioRef
       naming <- lift walletNaming
-      liftIO $ showBeforeQuestion (configNoPager cfg) =<< sweepDoc naming choice net swept activeM
+      liftIO $ showBeforeQuestion (configNoPager cfg) =<< sweepDoc naming choice net swept (workRef work)
       unless opts.yes $ do
         liftIO $ tell terminal ""
         agreed <- askYes terminal (ScriptOption "--yes") "Sign this sweep and send it to the network? This cannot be undone."
@@ -177,8 +177,13 @@ newtype SweepPlace n = SweepPlace (Maybe (Pool n))
 -- not apply. The keys, the coins and the legacy addresses of Bitcoin Cash
 -- read the same on Bitcoin, so a wrong guess would sweep the coins of the
 -- other chain.
-sweepPlace :: Config -> PrepareSweep -> ExceptT Failure (DB IO) (On SweepPlace)
-sweepPlace cfg opts = do
+--
+-- A program that named the portfolio of its command sweeps into that
+-- portfolio: a destination must be an address of it ('poolAmong'). A
+-- sweep that pays no address of the wallet is of no portfolio, and is
+-- refused with the same reason.
+sweepPlace :: Config -> Workplace -> PrepareSweep -> ExceptT Failure (DB IO) (On SweepPlace)
+sweepPlace cfg work opts = do
   -- The portfolio of a destination is found by its address, an amount
   -- after it or not, before the network to read the amounts on is known
   everyHolder <- accountsHolding (\_ -> mapMaybe recipientAddress opts.sweepTo)
@@ -192,6 +197,8 @@ sweepPlace cfg opts = do
       -- of the wallet perhaps: said here, before a --network and an
       -- --output are asked for a sweep that was never meant to leave it
       when (isNothing opts.network) . namingContactLabel opts.sweepTo $ orFail (mapM_ (checkAddressReads allNets) opts.sweepTo)
+      for_ (namedPortfolio work) $ \named ->
+        throwError (notInNamed named "The sweep" (Just "it pays no address of the wallet"))
       AnyNetwork net <-
         liftMaybe
           "Give the --network of a sweep that pays no portfolio of the wallet: the default-network of the configuration file does not apply to it"
@@ -201,7 +208,7 @@ sweepPlace cfg opts = do
       -- The addresses of the wallet it pays tell its portfolio and its
       -- network
       networks <- sweepNetworks
-      On net pool <- poolAmong opts.network "The destinations of the sweep" [p | p <- paid, onNetwork p `elem` networks]
+      On net pool <- poolAmong work opts.network "The destinations of the sweep" [p | p <- paid, onNetwork p `elem` networks]
       return (On net (SweepPlace (Just pool)))
   where
     -- The networks a sweep that pays the wallet can be on: those that hold
@@ -377,7 +384,8 @@ refuseOwnAddresses net addrs = do
 cmdSignSweep :: Config -> UnitChoice -> Signing -> Maybe KeySource -> Maybe AnyNetwork -> IO Response
 cmdSignSweep cfg choice signing keysM givenM =
   runDBResponse cfg $ do
-    On net (ToSign poolM file@(TxFileRead txFile sourceM)) <- transactionToSign cfg givenM signing
+    work <- workplaceOf cfg
+    On net (ToSign poolM file@(TxFileRead txFile sourceM)) <- transactionToSign cfg work PayerOrPayee givenM signing
     let tsd = txFileData txFile
     forM_ poolM $ \pool -> refuseForPrivateKeys signing pool tsd
     -- What the signer refuses without a key, before the keys are read:
@@ -390,11 +398,11 @@ cmdSignSweep cfg choice signing keysM givenM =
       _ -> return Nothing
     signedFile <- signedFileOf signing
     -- Shown before the keys are asked for, as signtx shows it
-    showToSign cfg choice signing net poolM txFile
+    showToSign cfg work choice signing net poolM txFile
     -- Without a file, the keys are typed: signing cannot do without them
     keys <- maybe (keysOn net tsd KeysOnTerminal) return fromFile
     case poolM of
-      Just pool -> txAnswer cfg pool =<< signPoolSweep signing signedFile pool file keys
+      Just pool -> txAnswer cfg work pool =<< signPoolSweep signing signedFile pool file keys
       Nothing -> do
         (signed, bare) <- orFail $ signTxWithKeys net tsd [] keys
         -- No address of the sweep is the wallet's: none has a label

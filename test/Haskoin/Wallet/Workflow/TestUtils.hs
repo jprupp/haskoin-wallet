@@ -65,6 +65,7 @@ module Haskoin.Wallet.Workflow.TestUtils
     paidAllWith,
     sweptWith,
     pendingTxsOf,
+    pendingTxsWith,
     onePendingTx,
     latestTx,
     onePendingState,
@@ -99,6 +100,7 @@ module Haskoin.Wallet.Workflow.TestUtils
 
     -- * Reading an answer
     errorOf,
+    failureOf,
     givenTwice,
     shownAfter,
     alreadyExists,
@@ -153,6 +155,8 @@ module Haskoin.Wallet.Workflow.TestUtils
     addressGroupsOf,
     cutAddressOf,
     heldTxsOf,
+    historyLabels,
+    labelledOf,
     coinsShown,
     coinLabelsShown,
     coinNetworksOf,
@@ -605,8 +609,14 @@ sweptWith WithThreeCommands home keys options typed = do
 -- | The pending transactions of a home, in its active portfolio, as
 -- pendingtxs lists them
 pendingTxsOf :: FilePath -> IO [TxInfo 'Btc]
-pendingTxsOf home = do
-  listed <- hwJson home ["pendingtxs"] []
+pendingTxsOf home = pendingTxsWith home []
+
+-- | The pending transactions of a home as pendingtxs lists them with the
+-- options given: those of a network, a page of them, or those of the
+-- portfolio that a program names
+pendingTxsWith :: FilePath -> [String] -> IO [TxInfo 'Btc]
+pendingTxsWith home options = do
+  listed <- hwJson home ("pendingtxs" : options) []
   case listed of
     ResponsePendingTxs _ held -> return (placedInfo <$> held)
     other -> fail $ "Not the pending transactions: " <> show other
@@ -968,6 +978,12 @@ errorOf :: Response -> Either String Text
 errorOf (ResponseError err) = Right (Text.pack (failureText err))
 errorOf other = Left (show other)
 
+-- | The error of an answer with what hw knows of it beside its sentence:
+-- the reason that a program reads under "reason", when it has one
+failureOf :: Response -> Either String (FailureKind, Text)
+failureOf (ResponseError err) = Right (failureKind err, Text.pack (failureText err))
+failureOf other = Left (show other)
+
 -- | What a view of a transaction shows after an address, on each line
 -- that names it, sorted. A payment shuffles its outputs, so the order of
 -- two outputs to one address differs from run to run.
@@ -1310,6 +1326,19 @@ addressGroupsOf other = Left (show other)
 cutAddressOf :: Response -> Either String Text
 cutAddressOf (ResponseDerivedAddr _ _ cut) = Right cut
 cutAddressOf other = Left (show other)
+
+-- | The transactions of the history, each by its id, with its label, the
+-- sections of the listing one after the other
+historyLabels :: Response -> Either String [(String, Text)]
+historyLabels (ResponseTxs groups) =
+  Right [(Text.unpack (txHashToHex (chainTxid status)), txInfoLabel info) | ListedTx info _ <- listedRows groups, OnChain status <- [txInfoStatus info]]
+historyLabels other = Left (show other)
+
+-- | The answer of label for a transaction: each portfolio that holds it,
+-- by where it is, with the label of the transaction
+labelledOf :: Response -> Either String [(Place, Text)]
+labelledOf (ResponseLabelledTxs _ held _) = Right [(placedAt value, txInfoLabel (placedInfo value)) | value <- held]
+labelledOf other = Left (show other)
 
 -- | A transaction as show answers with it, as each portfolio that holds it
 -- sees it: where, and what the transaction adds to the portfolio there,

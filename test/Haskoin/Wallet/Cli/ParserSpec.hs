@@ -57,7 +57,7 @@ import Haskoin.Wallet.Cli.Parser.Completion (bashScript, completionParts, escape
 import Haskoin.Wallet.Cli.Parser.Help (mentionedCommands, usageParts)
 import Haskoin.Wallet.Cli.Parser.Run (Request (..), commandNamed, pagerOff, requestOf)
 import Haskoin.Wallet.Cli.Style (renderPlain)
-import Haskoin.Wallet.Config (NetworkHost (..), Server (..))
+import Haskoin.Wallet.Config (InPortfolio (..), NetworkHost (..), Server (..))
 import Haskoin.Wallet.Config.View (View (..))
 import Haskoin.Wallet.Database.Address (AddrType (..), AddressNamed (..))
 import Haskoin.Wallet.Database.Tag (TagFilter (..), TxTagFilter (..), noTxTagFilter)
@@ -67,7 +67,7 @@ import Haskoin.Wallet.Report.Price (Price (..))
 import Haskoin.Wallet.ShortId (HashRef (..), coinRefText, shortIdText)
 import Haskoin.Wallet.Sync (SyncMode (..))
 import Haskoin.Wallet.Tags (TagColor (..), readTag, tagText)
-import Haskoin.Wallet.TestUtils (coldTag, parsedLine, rentTag)
+import Haskoin.Wallet.TestUtils (coldTag, namedOnLine, parsedLine, rentTag, testFingerprint)
 import Haskoin.Wallet.Tx.CoinSelection (CoinSelection (..), FeePayer (..))
 import Haskoin.Wallet.Tx.FeeRates (FeeRateChoice (..))
 import Haskoin.Wallet.WalletFile (ImportScope (..))
@@ -656,6 +656,74 @@ spec = do
     -- send syncs after a sending
     it "is not an option of send" $
       parsedLine ["send", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj:0.001", "--json", "--events"] `shouldBe` Left "--events is not an option of hw send"
+
+  -- A program names the portfolio of its command, in the place of the
+  -- active one, by the fingerprint of the wallet and the index of the
+  -- portfolio, as portfolios --json gives them
+  describe "The options --in-wallet and --in-portfolio" $ do
+    it "name the portfolio a command works in, by the fingerprint of its wallet and its index" $
+      namedOnLine ["receive", "--json", "--in-wallet", "bc560f95", "--in-portfolio", "1"]
+        `shouldBe` Right (Just (InPortfolio testFingerprint 1))
+
+    it "name it wherever they are written on the line" $
+      namedOnLine ["--in-portfolio", "1", "label", "--in-wallet", "bc560f95", "portfolio", "Savings", "--json"]
+        `shouldBe` Right (Just (InPortfolio testFingerprint 1))
+
+    it "name no portfolio when they are not given: the command works in the active one" $
+      namedOnLine ["receive", "--json"] `shouldBe` Right Nothing
+
+    it "leave the command as it reads without them" $
+      parsedLine ["lockcoin", "61ecd188:0", "--json", "--in-wallet", "bc560f95", "--in-portfolio", "1"]
+        `shouldBe` parsedLine ["lockcoin", "61ecd188:0", "--json"]
+
+    it "refuse --in-wallet without --in-portfolio" $
+      namedOnLine ["receive", "--json", "--in-wallet", "bc560f95"] `shouldBe` Left "--in-wallet goes only with --in-portfolio"
+
+    it "refuse --in-portfolio without --in-wallet" $
+      namedOnLine ["receive", "--json", "--in-portfolio", "1"] `shouldBe` Left "--in-portfolio goes only with --in-wallet"
+
+    -- They are for a program, which reads its answer in JSON
+    it "refuse the two options without --json" $
+      namedOnLine ["receive", "--in-wallet", "bc560f95", "--in-portfolio", "1"] `shouldBe` Left "--in-wallet goes only with --json"
+
+    -- The index of a wallet names another wallet once the first is deleted
+    it "refuse the index of a wallet for --in-wallet, which takes a fingerprint" $
+      namedOnLine ["receive", "--json", "--in-wallet", "0", "--in-portfolio", "1"]
+        `shouldBe` Left "option --in-wallet: The --in-wallet value 0 is not a fingerprint: 8 hexadecimal digits such as bc560f95, as portfolios --json gives them"
+
+    it "refuse a fingerprint for --in-portfolio, which takes an index" $
+      namedOnLine ["receive", "--json", "--in-wallet", "bc560f95", "--in-portfolio", "bc560f95"]
+        `shouldBe` Left "option --in-portfolio: The --in-portfolio value bc560f95 is not an index, such as 0, or a name, such as portfolio0"
+
+    it "are taken by each command that works in one portfolio" $
+      [line | line <- linesInOnePortfolio, namedOnLine (line <> ["--json", "--in-wallet", "bc560f95", "--in-portfolio", "1"]) /= Right (Just (InPortfolio testFingerprint 1))]
+        `shouldBe` []
+
+    it "are refused by each command that works on the whole database, or on no portfolio" $
+      [(line, said) | line@(command : _) <- linesOfNoPortfolio, let said = namedOnLine (line <> ["--json", "--in-wallet", "bc560f95", "--in-portfolio", "1"]), said /= Left ("hw " <> command <> " does not take --in-wallet and --in-portfolio: this command line does not work in one portfolio")]
+        `shouldBe` []
+
+    -- The colour of a tag and its lock of coins are of the whole database
+    it "are refused by tag with a tag alone" $
+      namedOnLine ["tag", "rent", "--color", "red", "--json", "--in-wallet", "bc560f95", "--in-portfolio", "1"]
+        `shouldBe` Left "hw tag does not take --in-wallet and --in-portfolio: this command line does not work in one portfolio"
+
+    -- Each of the two ways names what the report covers
+    it "are refused with --wallet of report" $
+      namedOnLine ["report", "statement.pdf", "--balances", "--wallet", "0", "--json", "--in-wallet", "bc560f95", "--in-portfolio", "1"]
+        `shouldBe` Left "--wallet and --in-wallet cannot go together"
+
+    it "are refused with --portfolio of report" $
+      namedOnLine ["report", "statement.pdf", "--balances", "--portfolio", "0", "--json", "--in-wallet", "bc560f95", "--in-portfolio", "1"]
+        `shouldBe` Left "--portfolio and --in-wallet cannot go together"
+
+    it "are refused with --wallet of exportwallet" $
+      namedOnLine ["exportwallet", "wallet.jsonl", "--wallet", "0", "--json", "--in-wallet", "bc560f95", "--in-portfolio", "1"]
+        `shouldBe` Left "--wallet and --in-wallet cannot go together"
+
+    it "are refused with --portfolio of exportwallet" $
+      namedOnLine ["exportwallet", "wallet.jsonl", "--portfolio", "0", "--json", "--in-wallet", "bc560f95", "--in-portfolio", "1"]
+        `shouldBe` Left "--portfolio and --in-wallet cannot go together"
 
   describe "The options of the commands of the indexer" $ do
     -- Without --network, the default network of the configuration
@@ -1809,3 +1877,79 @@ preparedWith options = case parsedLine (["preparetx", payment] <> options) of
   Right (CommandPrepareTx opts) -> Right opts
   Right other -> Left ("Not a preparetx: " <> show other)
   Left err -> Left err
+
+-- | A command line of each command that works in one portfolio, and so
+-- takes --in-wallet and --in-portfolio: the commands of the table of the
+-- manual, with the arguments each needs
+linesInOnePortfolio :: [[String]]
+linesInOnePortfolio =
+  [ ["receive"],
+    ["show"],
+    ["show", "bip44/0/0"],
+    ["show", "61ecd188"],
+    ["send", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj:0.001"],
+    ["sendall", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"],
+    ["preparetx", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj:0.001"],
+    ["preparesendall", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"],
+    ["addresses"],
+    ["balances"],
+    ["coins"],
+    ["txs"],
+    ["pendingtxs"],
+    ["activity"],
+    ["checkmnemonic"],
+    ["label", "portfolio", "Savings"],
+    ["label", "wallet", "Family"],
+    ["label", "bip44/0/0", "Rent"],
+    ["tag", "bip44/0/0", "rent"],
+    ["untag", "bip44/0/0", "rent"],
+    ["signmsg", "bip44/0/0", "hello"],
+    ["lockcoin", "61ecd188:0"],
+    ["unlockcoin", "61ecd188:0"],
+    ["signtx", "61ecd188"],
+    ["broadcast", "61ecd188"],
+    ["deletetx", "61ecd188"],
+    ["exporttx", "61ecd188", "payment.psbt"],
+    ["importtx", "payment.psbt"],
+    ["bumpfee", "61ecd188"],
+    ["preparesweep", "--key-file", "keys.txt", "--sweep-to", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"],
+    ["signsweep", "61ecd188", "--key-file", "keys.txt"],
+    ["sweep", "--key-file", "keys.txt", "--sweep-to", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"],
+    ["report", "statement.pdf", "--balances"],
+    ["exportwallet", "wallet.jsonl"]
+  ]
+
+-- | A command line of each command that does not work in one portfolio,
+-- and so refuses --in-wallet and --in-portfolio
+linesOfNoPortfolio :: [[String]]
+linesOfNoPortfolio =
+  [ ["portfolios"],
+    ["sync"],
+    ["recover"],
+    ["newportfolio"],
+    ["importwallet", "wallet.jsonl"],
+    ["switch", "1"],
+    ["deleteportfolio", "1"],
+    ["deletewallet", "1"],
+    ["tags"],
+    ["renametag", "rent", "home"],
+    ["deletetag", "rent"],
+    ["contacts"],
+    ["newcontact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Landlord"],
+    ["deletecontact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"],
+    ["exportsheet", "sheet.csv"],
+    ["exportjournal", "wallet.journal"],
+    ["showconfig"],
+    ["setconfig", "--host", "btc=http://127.0.0.1:3000/"],
+    ["fees"],
+    ["verifymsg", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "signature", "hello"],
+    ["backup", "copy.sqlite"],
+    ["showbackups"],
+    ["restoredatabase", "copy.sqlite"],
+    ["mnemonicsheet", "sheet.pdf"],
+    ["startindexer"],
+    ["stopindexer"],
+    ["indexerstatus"],
+    ["resyncindexer"],
+    ["deleteindexer"]
+  ]

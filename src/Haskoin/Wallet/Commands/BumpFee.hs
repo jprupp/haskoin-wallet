@@ -12,11 +12,10 @@ module Haskoin.Wallet.Commands.BumpFee
 where
 
 import Control.Monad (filterM, forM, forM_, unless, when)
-import Control.Monad.Except (ExceptT (..))
+import Control.Monad.Except (ExceptT (..), throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Foldable (for_)
-import qualified Data.Map.Strict as Map
 import Data.String.Conversions (cs)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
@@ -30,8 +29,8 @@ import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Answer (seenFromPlace)
 import Haskoin.Wallet.Commands.Payment (behindTheChain, chooseFeeRate, confirmBehind, confirmFeeRate, confirmMixing, preparedAnswer)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
-import Haskoin.Wallet.Commands.Scope (shownAmong)
-import Haskoin.Wallet.Commands.ShortId (walletTxHashOf)
+import Haskoin.Wallet.Commands.Scope (notInNamed, shownAmong, unknownAt, workplaceOf)
+import Haskoin.Wallet.Commands.ShortId (walletTxHashAt)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Coin
@@ -71,13 +70,18 @@ import System.Random (initStdGen)
 -- after. The last question is about the coins added: whether they are of
 -- another group than the coins the transaction spends already, by their
 -- tags ('confirmMixing'). The answer is that of preparetx.
+--
+-- With a portfolio named by a program, that portfolio must be the one
+-- that pays the transaction (@bumpedPool@): the portfolio that receives a
+-- transfer does not replace it.
 cmdBumpFee :: Config -> UnitChoice -> BumpFee -> IO Response
 cmdBumpFee cfg choice opts =
   runDBResponse cfg $ do
+    work <- workplaceOf cfg
     -- Before anything is asked, not after
     for_ opts.output checkFileToWrite
-    bumped <- walletTxHashOf opts.bumped
-    On net pool <- bumpedPool bumped
+    bumped <- walletTxHashAt work opts.bumped
+    On net pool <- bumpedPool work bumped
     stores <- liftIO $ webStores cfg
     let store = storeOn stores net
         unit = unitOn net choice
@@ -128,29 +132,30 @@ cmdBumpFee cfg choice opts =
       liftIO $ showBeforeQuestion (configNoPager cfg) (childrenDoc children)
       agreed <- if opts.yes then return True else askYes terminal (ScriptOption "--yes") (childrenQuestion children)
       unless agreed $ failBecause Declined "The transaction was not replaced"
-    tsd <- agreedFunding cfg pool unit feeByte opts.yes opts.recipientsPay built
+    tsd <- agreedFunding cfg work pool unit feeByte opts.yes opts.recipientsPay built
     confirmMixing cfg opts.yes unit pool (addsGroup (addedCoins plan tsd)) "Replace the transaction anyway?" "The transaction was not replaced" tsd
     inheritTags pool tsd
-    preparedAnswer cfg pool Nothing opts.output tsd []
+    preparedAnswer cfg work pool Nothing opts.output tsd []
   where
+    what = "The transaction " <> hashRefText opts.bumped
     -- The pool the transaction is replaced in: the one that holds it on a
     -- network hw shows, or among several the one that pays it. Among
     -- several that pay it, or several that hold it when none pays, the
-    -- one of the active portfolio, when it is one of them.
-    bumpedPool :: TxHash -> ExceptT Failure (DB IO) (On Pool)
-    bumpedPool bumped = do
-      activeM <- lift activePortfolioId
-      holders <- shownAmong cfg ("The transaction " <> hashRefText opts.bumped) onNetwork =<< transactionPools bumped
-      paying <- filterM (\(On _ pool) -> maybe False (not . Map.null . summaryMyInputs . txInfoSummary) <$> storedTxInfo pool bumped) holders
+    -- one of the active portfolio, when it is one of them. A portfolio
+    -- named by a program must be one that pays it.
+    bumpedPool :: Workplace -> TxHash -> ExceptT Failure (DB IO) (On Pool)
+    bumpedPool work bumped = do
+      holders <- shownAmong cfg what onNetwork =<< transactionPools bumped
+      paying <- filterM (\(On _ pool) -> maybe False (paysFrom . txInfoSummary) <$> storedTxInfo pool bumped) holders
       let candidates = if null paying then holders else paying
-      case candidates of
-        [] -> failWith ("The wallet has no transaction " <> cs (txHashToHex bumped))
-        [only] -> return only
-        _
-          | [ofActive] <- [holder | holder@(On _ pool) <- candidates, Just pool.poolPortfolio == activeM] -> return ofActive
-          | otherwise -> do
-              places <- mapM (\(On _ pool) -> poolPlace pool) candidates
-              failWith ("The transaction is in " <> intercalateAnd (placeText <$> places) <> ": switch to the one to use first")
+      places <- intercalateAnd . map placeText <$> mapM (\(On _ pool) -> poolPlace pool) candidates
+      case (candidates, chosenAt work (\(On _ pool) -> pool.poolPortfolio) candidates, namedPortfolio work) of
+        ([], _, _) -> throwError (unknownAt work ("The wallet has no transaction " <> cs (txHashToHex bumped)))
+        (_, ChosenOne _, Just named)
+          | null paying -> throwError (notInNamed named what (Just "it pays that portfolio, and spends none of its coins"))
+        (_, ChosenOne pool, _) -> return pool
+        (_, NotOfNamed named, _) -> throwError (notInNamed named what (Just ((if null paying then "it is in " else "it spends from ") <> places)))
+        (_, Undecided, _) -> failWith ("The transaction is in " <> places <> ": switch to the one to use first")
 
 -- | Give the replacement bumpfee prepared the tags of the transactions
 -- it replaces, as it gets their labels: it is the same payment, and the
@@ -181,8 +186,8 @@ inheritTags pool tsd = do
 -- With --recipients-pay, the one replacement built has all the recipients
 -- pay what the higher fee adds, in equal shares ('fundings'). It is told
 -- as the others are, and taken without a question.
-agreedFunding :: (HwNetwork n) => Config -> Pool n -> AmountUnit -> Natural -> Bool -> FeePayer -> [(Funding n, TxSignData n)] -> ExceptT Failure (DB IO) (TxSignData n)
-agreedFunding cfg pool unit feeByte yes payer built =
+agreedFunding :: (HwNetwork n) => Config -> Workplace -> Pool n -> AmountUnit -> Natural -> Bool -> FeePayer -> [(Funding n, TxSignData n)] -> ExceptT Failure (DB IO) (TxSignData n)
+agreedFunding cfg work pool unit feeByte yes payer built =
   case built of
     (ChangePays, tsd) : _ -> return tsd
     _ -> do
@@ -213,7 +218,7 @@ agreedFunding cfg pool unit feeByte yes payer built =
       views <- poolCoinViews pool [coin.outpoint | (coin, _, _) <- added]
       -- The transaction is replaced in its own portfolio, which may be
       -- another one than the active one
-      seen <- seenFromPlace =<< poolPlace pool
+      seen <- seenFromPlace work <$> poolPlace pool
       naming <- lift walletNaming
       liftIO $ showBeforeQuestion (configNoPager cfg) =<< addedCoinsDoc (pathsSeenFrom naming seen) unit feeByte views
       agreed <- agreedTo (addedQuestion added)

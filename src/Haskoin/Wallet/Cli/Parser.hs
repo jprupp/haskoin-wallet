@@ -56,6 +56,7 @@
 module Haskoin.Wallet.Cli.Parser
   ( -- * The command line
     GlobalOptions (..),
+    namedInPortfolio,
     parserMain,
     generalOptionsAlone,
     program,
@@ -65,10 +66,12 @@ module Haskoin.Wallet.Cli.Parser
   )
 where
 
-import Control.Applicative (optional)
+import Control.Applicative (optional, (<|>))
+import Data.Bifunctor (first)
 import Data.List (intercalate)
 import Data.String.Conversions (cs)
 import Data.Version (showVersion)
+import Haskoin (Fingerprint, textToFingerprint)
 import Haskoin.Wallet.Amounts (AmountUnit, readUnit)
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Parser.Activity (activityCommand)
@@ -84,6 +87,7 @@ import Haskoin.Wallet.Cli.Parser.Indexer (deleteIndexerCommand, indexerStatusCom
 import Haskoin.Wallet.Cli.Parser.Journal (exportJournalCommand)
 import Haskoin.Wallet.Cli.Parser.Label (labelCommand)
 import Haskoin.Wallet.Cli.Parser.MessageSigning (signMsgCommand, verifyMsgCommand)
+import Haskoin.Wallet.Cli.Parser.Options (indexNamed)
 import Haskoin.Wallet.Cli.Parser.Payment (feesCommand, prepareSendAllCommand, prepareTxCommand)
 import Haskoin.Wallet.Cli.Parser.Portfolio (checkMnemonicCommand, deletePortfolioCommand, deleteWalletCommand, mnemonicSheetCommand, newPortfolioCommand, portfoliosCommand, recoverCommand, switchCommand)
 import Haskoin.Wallet.Cli.Parser.Report (reportCommand)
@@ -96,7 +100,9 @@ import Haskoin.Wallet.Cli.Parser.Sync (syncCommand)
 import Haskoin.Wallet.Cli.Parser.Tag (deleteTagCommand, renameTagCommand, tagCommand, tagsCommand, untagCommand)
 import Haskoin.Wallet.Cli.Parser.Transaction (deleteTxCommand, exportTxCommand, importTxCommand, pendingTxsCommand, txsCommand)
 import Haskoin.Wallet.Cli.Parser.WalletFile (exportWalletCommand, importWalletCommand)
+import Haskoin.Wallet.Config (InPortfolio (InPortfolio))
 import Haskoin.Wallet.Database.Migration (latestDatabaseVersion)
+import Numeric.Natural (Natural)
 import qualified Paths_haskoin_wallet as Paths
 import Text.RawString.QQ (r)
 
@@ -111,7 +117,13 @@ data GlobalOptions = GlobalOptions
     -- | Print a listing as it is, through no pager. A help obeys the
     -- same option, but it is shown before the options are parsed
     -- ("Haskoin.Wallet.Cli.Parser.Run").
-    globalNoPager :: !Bool
+    globalNoPager :: !Bool,
+    -- | The wallet of the portfolio that a program names for its command
+    -- (--in-wallet). A command line that the parser gives has it with
+    -- 'globalInPortfolio' or not at all ('lineFault').
+    globalInWallet :: !(Maybe Fingerprint),
+    -- | The index of that portfolio in its wallet (--in-portfolio)
+    globalInPortfolio :: !(Maybe Natural)
   }
   deriving (Eq, Show)
 
@@ -120,6 +132,11 @@ data GlobalOptions = GlobalOptions
 -- they have to and leave.
 parserMain :: IO (Command, GlobalOptions)
 parserMain = withUnitToSet <$> runProgram program
+
+-- | The portfolio that the command line names with --in-wallet and
+-- --in-portfolio, if it names one: the two go together
+namedInPortfolio :: GlobalOptions -> Maybe InPortfolio
+namedInPortfolio globals = InPortfolio <$> globals.globalInWallet <*> globals.globalInPortfolio
 
 -- | Whether a command line holds options that go with any command and
 -- nothing else, as hw --json: it names no command
@@ -258,6 +275,8 @@ listing to a new file for a spreadsheet instead, with every row whole. A help
 longer than the screen goes through less too, such as this one.
 
 The options --unit, --json and --no-pager go before or after the command.
+So do --in-wallet and --in-portfolio, with which a program that runs hw names
+the portfolio a command works in, in place of the active portfolio.
 
 hw asks a server about the chain of each network, or an indexer that it runs
 on this computer, which keeps your addresses to itself. startindexer sets one
@@ -279,9 +298,9 @@ The manual explains it for zsh and fish.
 
 Type hw COMMAND --help for the help of a command.
 |],
-      globals = GlobalOptions <$> unitOption <*> jsonOption <*> noPagerOption,
+      globals = GlobalOptions <$> unitOption <*> jsonOption <*> noPagerOption <*> inWalletOption <*> inPortfolioOption,
       noPagerName = noPagerLongName,
-      optionLacking = eventsWithoutJson,
+      lineFault = \cmd globals -> eventsWithoutJson cmd globals <|> inPortfolioFault cmd globals,
       groups =
         [ CommandGroup
             "Wallets and portfolios"
@@ -383,10 +402,73 @@ Type hw COMMAND --help for the help of a command.
 -- the second: the events of a sync are for a program that reads its
 -- answer too, and the answer in words beside events on stderr would
 -- serve no reader. The command line is refused before hw does any work.
-eventsWithoutJson :: Command -> GlobalOptions -> Maybe (String, String)
+eventsWithoutJson :: Command -> GlobalOptions -> Maybe LineFault
 eventsWithoutJson cmd globals
-  | writesEvents cmd && not globals.globalJson = Just ("--events", "--json")
+  | writesEvents cmd && not globals.globalJson = Just (Lacks "--events" "--json")
   | otherwise = Nothing
+
+-- | Why a command line that has --in-wallet or --in-portfolio is refused,
+-- if it is, before hw does any work. The two name one portfolio
+-- together, for a program: so each goes only with the other, and with
+-- --json. They go only with a command that works in one portfolio
+-- ('worksInOnePortfolio'): another one would do the same as without
+-- them, and the program would believe its command was kept to the
+-- portfolio it named. And they do not go with --wallet or --portfolio of
+-- a command, which name what the command covers in another way
+-- ('coverageOption').
+inPortfolioFault :: Command -> GlobalOptions -> Maybe LineFault
+inPortfolioFault cmd globals = case (globals.globalInWallet, globals.globalInPortfolio) of
+  (Nothing, Nothing) -> Nothing
+  (Just _, Nothing) -> Just (Lacks inWallet inPortfolio)
+  (Nothing, Just _) -> Just (Lacks inPortfolio inWallet)
+  (Just _, Just _)
+    | not (worksInOnePortfolio cmd) -> Just (NotTaken [inWallet, inPortfolio] "this command line does not work in one portfolio")
+    | not globals.globalJson -> Just (Lacks inWallet "--json")
+    | otherwise -> (`Excludes` inWallet) <$> coverageOption cmd
+  where
+    inWallet = "--" <> inWalletLongName
+    inPortfolio = "--" <> inPortfolioLongName
+
+-- | The long name of --in-wallet, without its dashes
+inWalletLongName :: String
+inWalletLongName = "in-wallet"
+
+-- | The long name of --in-portfolio, without its dashes
+inPortfolioLongName :: String
+inPortfolioLongName = "in-portfolio"
+
+-- | --in-wallet, which names with --in-portfolio the portfolio a command
+-- works in, for a program: the fingerprint of the wallet of that
+-- portfolio, as portfolios --json gives it. The shell offers no value:
+-- nobody types the option.
+inWalletOption :: Args (Maybe Fingerprint)
+inWalletOption =
+  optional . option (eitherReader fingerprintTyped) $
+    long inWalletLongName
+      <> metavar "FINGERPRINT"
+      <> help
+        [r|
+For a program that runs hw: the wallet of the portfolio the command works in,
+in place of the active portfolio, by its fingerprint, 8 hexadecimal digits
+such as bc560f95. It goes with --in-portfolio and --json, and with a command
+that works in one portfolio. The command then works in that portfolio only,
+whichever is active, and refuses what the portfolio does not have.
+|]
+  where
+    fingerprintTyped :: String -> Either String Fingerprint
+    fingerprintTyped typed =
+      first (const ("The --in-wallet value " <> typed <> " is not a fingerprint: 8 hexadecimal digits such as bc560f95, as portfolios --json gives them")) $
+        textToFingerprint (cs typed)
+
+-- | --in-portfolio, which names with --in-wallet the portfolio a command
+-- works in: the index of that portfolio in its wallet, a number, as
+-- portfolios --json gives it
+inPortfolioOption :: Args (Maybe Natural)
+inPortfolioOption =
+  optional . option (eitherReader (indexNamed "portfolio" ("The --" <> inPortfolioLongName <> " value"))) $
+    long inPortfolioLongName
+      <> metavar "INT"
+      <> help "For a program that runs hw: the index of the portfolio the command works in, in the wallet that --in-wallet names: 0 for portfolio0. It goes with --in-wallet."
 
 -- | --json, an option of every command: the answer as JSON, for scripts
 jsonOption :: Args Bool

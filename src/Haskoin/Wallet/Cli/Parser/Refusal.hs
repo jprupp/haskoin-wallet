@@ -40,12 +40,12 @@ import Data.Char (isAlpha, isSpace, toLower)
 import Data.Function (on)
 import Data.List (find, inits, intercalate, isPrefixOf, isSuffixOf, nub, nubBy, sortOn, tails)
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
-import Haskoin.Wallet.Cli.Parser.Args (Args (..), CommandGroup (..), CommandSpec (..), Name (..), OptDoc (..), Program (..), Usage (..), nameText)
+import Haskoin.Wallet.Cli.Parser.Args (Args (..), CommandGroup (..), CommandSpec (..), LineFault (..), Name (..), OptDoc (..), Program (..), Usage (..), nameText)
 import Options.Applicative.Help.Levenshtein (editDistance)
 
 -- | What the parse says of a command line that is refused:
 -- optparse-applicative of one that it cannot parse, or the program of one
--- that reads and still cannot run ('Lacks')
+-- that reads and still cannot run ('Unfit')
 data ParserSaid
   = -- | A word it reads as an option and cannot place. For letters typed
     -- as one word, as -vt, it is what is left of the word: -t.
@@ -57,11 +57,10 @@ data ParserSaid
     LacksValue String
   | -- | What the command needs and did not get, as the parser lists it
     Missing String
-  | -- | An option of the command typed without the option of the program
-    -- that it goes with, then that option: the program says so, of a
-    -- line that the parser reads
-    -- ('Haskoin.Wallet.Cli.Parser.Args.optionLacking')
-    Lacks String String
+  | -- | What the program says of a line that the parser reads: an option
+    -- typed without the one it goes with, or with a command that does
+    -- not take it ('Haskoin.Wallet.Cli.Parser.Args.lineFault')
+    Unfit LineFault
   | -- | Anything else, in its words: what the reader of a value refuses.
     -- Empty when it says nothing.
     Said String
@@ -104,6 +103,10 @@ data Refusal
   | -- | An option that goes only with another, typed without it, then
     -- that other option
     GoesOnlyWith String String
+  | -- | Options of the program that the command does not take as it was
+    -- typed, after the command as the user calls it, and before the
+    -- reason
+    NotTakenBy String [String] String
   | -- | An option of the command that the parser refuses for a reason hw
     -- does not find
     NotHere String
@@ -142,6 +145,7 @@ refusalSentence = \case
   TooManyArguments word excess -> quoted word <> " is one argument too many" <> excessText excess
   NeedsValue option valueName -> option <> " needs a value" <> maybe "" (\v -> ": " <> option <> " " <> v) valueName
   GoesOnlyWith option other -> option <> " goes only with " <> other
+  NotTakenBy owner options reason -> owner <> " does not take " <> listed options <> ": " <> reason
   NotHere option -> option <> " cannot be used here"
   AsParserSays text -> text
   where
@@ -181,7 +185,9 @@ refusalOf program command args said
         | isJust command -> TooManyArguments word (excess word)
         | otherwise -> NoSuchCommand program.name word (commandSuggestions word)
       LacksValue word -> valueRefusal word
-      Lacks option other -> GoesOnlyWith option other
+      Unfit (Lacks option other) -> GoesOnlyWith option other
+      Unfit (Excludes one other) -> NotTogether one other
+      Unfit (NotTaken options reason) -> NotTakenBy owner options reason
       Missing text -> AsParserSays text
       Said text -> AsParserSays text
   where

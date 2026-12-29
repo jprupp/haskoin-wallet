@@ -4175,6 +4175,18 @@ accountReportSpec =
         texts `shouldSatisfy` isInfixOf ["Wallets", "portfolio1 only"]
         texts `shouldSatisfy` isInfixOf ["Total Bitcoin", "0.00000000", "0.00030000", "0.00000000", "0.00030000"]
 
+    -- portfolio1 is the active one, and a program names portfolio0, which
+    -- received 50000
+    it "holds the account of the one portfolio a program names with --in-wallet and --in-portfolio, and says so" $
+      withChain (confirmedChain twoPortfoliosTx) $ \home _ -> do
+        syncedTwoPortfolios home
+        switchTo home 0 1
+        let file = home </> "statement.pdf"
+        _ <- statementOf home file ["--from", "2023-11-01", "--to", "2023-11-30", "--json", "--in-wallet", "bc560f95", "--in-portfolio", "0"]
+        texts <- textsOf file
+        texts `shouldSatisfy` isInfixOf ["Wallets", "portfolio0 only"]
+        texts `shouldSatisfy` isInfixOf ["Total Bitcoin", "0.00000000", "0.00050000", "0.00000000", "0.00050000"]
+
     it "names the holder --holder gives" $
       withHome $ \home -> do
         newTestPortfolio home

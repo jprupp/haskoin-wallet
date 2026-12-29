@@ -420,6 +420,114 @@ onlyReads = \case
   CommandDeleteIndexer _ _ -> False
   CommandRunIndexer _ -> False
 
+-- | Whether a command, as it was typed, works in one portfolio, so that a
+-- program may name that portfolio with --in-wallet and --in-portfolio in
+-- place of the active one ('Haskoin.Wallet.Config.InPortfolio').
+--
+-- hw asks this of a command line that has the two options, before it
+-- does any work ("Haskoin.Wallet.Cli.Parser"): a command that does not
+-- work in one portfolio would read them and do the same as without
+-- them, on every portfolio or on none, and a program would believe its
+-- command was kept to the portfolio it named.
+--
+-- Every command is named, with no case for the rest, so that the
+-- compiler asks about each new command. A command counted here must take
+-- where it works from 'Haskoin.Wallet.Commands.Scope.workplaceOf', and
+-- never read the active portfolio itself.
+worksInOnePortfolio :: Command -> Bool
+worksInOnePortfolio = \case
+  -- An address, a secret or a signature of one portfolio
+  CommandReceive _ -> True
+  CommandCheckMnemonic _ -> True
+  CommandSignMsg _ -> True
+  -- The listings of one portfolio, and its figures. The pending
+  -- transactions of every portfolio are listed without the options.
+  CommandAddresses {} -> True
+  CommandBalances {} -> True
+  CommandCoins {} -> True
+  CommandTxs {} -> True
+  CommandPendingTxs {} -> True
+  CommandActivity _ _ -> True
+  -- What one portfolio has: an address, a coin, a transaction. A file
+  -- of a wallet or a copy of the database is no such thing, and its
+  -- bytes alone tell its kind: show refuses it once read.
+  CommandShow {} -> True
+  CommandLabel _ -> True
+  CommandUntag _ -> True
+  CommandLockCoin _ _ -> True
+  CommandUnlockCoin _ _ -> True
+  -- A tag typed alone is set up for every portfolio: its colour, and
+  -- whether it locks its coins
+  CommandTag opts -> not (null opts.tags)
+  -- The payments of one portfolio, and its pending transactions
+  CommandPrepareTx _ -> True
+  CommandPrepareSendAll _ -> True
+  CommandSend _ -> True
+  CommandSendAll _ -> True
+  CommandSignTx _ -> True
+  CommandBroadcast {} -> True
+  CommandBumpFee _ -> True
+  CommandImportTx _ -> True
+  CommandExportTx _ _ -> True
+  CommandDeleteTx _ _ -> True
+  -- A sweep into one portfolio
+  CommandSweep _ -> True
+  CommandPrepareSweep _ -> True
+  CommandSignSweep {} -> True
+  -- A statement and a file of one portfolio
+  CommandReport _ -> True
+  CommandExportWallet {} -> True
+  -- The commands about the wallets and the active portfolio themselves
+  CommandPortfolios _ -> False
+  CommandNewPortfolio _ -> False
+  CommandRecover _ -> False
+  CommandImportWallet _ _ -> False
+  CommandSwitch _ _ -> False
+  CommandDeletePortfolio _ _ -> False
+  CommandDeleteWallet _ _ -> False
+  CommandSync {} -> False
+  -- What every portfolio shares: the tags, the address book, the
+  -- settings, the files that cover every portfolio, the copies of the
+  -- database
+  CommandTags -> False
+  CommandRenameTag _ -> False
+  CommandDeleteTag _ _ -> False
+  CommandContacts {} -> False
+  CommandNewContact _ -> False
+  CommandDeleteContact {} -> False
+  CommandExportSheet _ _ -> False
+  CommandExportJournal _ _ -> False
+  CommandShowConfig _ -> False
+  CommandSetConfig _ -> False
+  CommandBackup _ -> False
+  CommandShowBackups -> False
+  CommandRestoreDatabase _ _ -> False
+  -- The commands that need no portfolio
+  CommandMnemonicSheet _ -> False
+  CommandVerifyMsg _ -> False
+  CommandFees _ -> False
+  -- The indexer, which follows every portfolio
+  CommandStartIndexer _ _ -> False
+  CommandStopIndexer _ -> False
+  CommandIndexerStatus _ -> False
+  CommandResyncIndexer _ _ -> False
+  CommandDeleteIndexer _ _ -> False
+  CommandRunIndexer _ -> False
+
+-- | The option of a command that names the wallet or the portfolio it
+-- covers, when it was typed: --wallet or --portfolio of report and
+-- exportwallet. A program names one portfolio for these commands with
+-- --in-wallet and --in-portfolio, and the two ways cannot go together:
+-- they could name two portfolios.
+coverageOption :: Command -> Maybe String
+coverageOption = \case
+  CommandReport opts -> typedAmong opts.wallet opts.portfolio
+  CommandExportWallet walletM portfolioM _ -> typedAmong walletM portfolioM
+  _ -> Nothing
+  where
+    typedAmong :: Maybe a -> Maybe b -> Maybe String
+    typedAmong walletM portfolioM = ("--wallet" <$ walletM) <|> ("--portfolio" <$ portfolioM)
+
 -- | Whether a listing that has no row says how to get the first one
 -- ('Haskoin.Wallet.Cli.PrettyPrinter.Listing.firstStepDoc'): contacts and
 -- addresses, asked with no --network, no --type, no filter of tags and

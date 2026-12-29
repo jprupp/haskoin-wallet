@@ -516,6 +516,7 @@ test-suite spec
       Haskoin.Wallet.Workflow.DatabaseLockSpec
       Haskoin.Wallet.Workflow.HiddenNetworksSpec
       Haskoin.Wallet.Workflow.IndexerSpec
+      Haskoin.Wallet.Workflow.InPortfolioSpec
       Haskoin.Wallet.Workflow.JsonActivitySpec
       Haskoin.Wallet.Workflow.JsonAnswerSpec
       Haskoin.Wallet.Workflow.JsonChangeSpec

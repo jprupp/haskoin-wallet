@@ -36,12 +36,13 @@ import Data.String.Conversions (cs)
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Prompt
 import Haskoin.Wallet.Cli.Response
-import Haskoin.Wallet.Commands.Answer (retaggedAnswer)
+import Haskoin.Wallet.Commands.Answer (labelledAnswer, retaggedAnswer)
 import Haskoin.Wallet.Commands.Contact (NamedAddress (..), contactAnswer, namedAddress, notHeldOrKept)
 import Haskoin.Wallet.Commands.Deletion (confirmDeletion, deleteTagNotice)
 import Haskoin.Wallet.Commands.Label (namesNothing)
 import Haskoin.Wallet.Commands.Run (readDBResponse, runDBResponse)
-import Haskoin.Wallet.Commands.ShortId (shownViews, walletTxHashOf)
+import Haskoin.Wallet.Commands.Scope (workplaceOf)
+import Haskoin.Wallet.Commands.ShortId (heldViews)
 import Haskoin.Wallet.Commands.TagLock (tellingStopped)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Contacts (Contact (..))
@@ -54,12 +55,13 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Failure (Failure, failWith, orFail)
-import Haskoin.Wallet.Network (On (..), onNetwork)
+import Haskoin.Wallet.Network (On (..))
 import Haskoin.Wallet.Tags (ShownTag (..), Tag, readTag, tagText)
 
 -- | Put tags on what the first word names, besides the tags it has: an
--- address of the wallet, the address at a path of the active portfolio,
--- or a transaction, as label finds each ('readLabelled'). Then give each
+-- address of the wallet, the address at a path of the portfolio the
+-- command works in ('workplaceOf'), or a transaction, as label finds
+-- each ('readLabelled'). Then give each
 -- tag the colour of --color, if any. With no tag after the first word,
 -- that word is a tag, and the command only sets it up: its colour, and
 -- whether it locks its coins (@setUpTag@). --lock-coins and
@@ -80,6 +82,11 @@ import Haskoin.Wallet.Tags (ShownTag (..), Tag, readTag, tagText)
 --
 -- A tag that locks its coins may come to lock a coin that a pending
 -- transaction spends: the user is told ('tellingStopped').
+--
+-- A program names the portfolio of what it tags, and not that of a tag
+-- typed alone, which is set up for the whole database
+-- ('Haskoin.Wallet.Cli.Command.worksInOnePortfolio'). The colour of
+-- --color beside something to tag is of the whole database too.
 cmdTag :: Config -> TagOptions -> IO Response
 cmdTag cfg opts =
   runDBResponse cfg . tellingStopped $
@@ -100,10 +107,11 @@ cmdTag cfg opts =
             <> ". "
             <> forOneCoin
       tags -> do
+        work <- workplaceOf cfg
         -- The colours first, so that the answer shows the tags in them.
         -- A refusal of what to tag undoes them with the rest.
         for_ opts.color $ \colorM -> lift (forM_ tags (`setTagColor` colorM))
-        retagNamed cfg AddTags opts.first tags opts.withChange opts.target
+        retagNamed cfg work AddTags opts.first tags opts.withChange opts.target
 
 -- | Set up the tag typed alone, and answer with the tag as tags lists
 -- it: give it a colour or remove its colour (--color), make it lock its
@@ -161,7 +169,9 @@ setUpTag opts = do
 -- change addresses down its chain (@retagNamed@).
 cmdUntag :: Config -> Untag -> IO Response
 cmdUntag cfg opts =
-  runDBResponse cfg $ retagNamed cfg RemoveTags opts.tagged opts.tags opts.withChange opts.target
+  runDBResponse cfg $ do
+    work <- workplaceOf cfg
+    retagNamed cfg work RemoveTags opts.tagged opts.tags opts.withChange opts.target
 
 -- | Put tags on what a word names, or take them off, and answer with it
 -- as it is now: the address, or the transaction as each portfolio that
@@ -177,8 +187,12 @@ cmdUntag cfg opts =
 -- ("Haskoin.Wallet.Database.ChangeChain"), and the answer lists the
 -- change addresses that did. Only such an address has a chain: the option
 -- is refused with a transaction or a contact.
-retagNamed :: Config -> Retag -> String -> [Tag] -> Bool -> Target -> ExceptT Failure (DB IO) Response
-retagNamed cfg retag word typedTags withChange target = do
+--
+-- With a portfolio named by a program, an address is one of that
+-- portfolio and never a contact, and a transaction one that the
+-- portfolio holds ('heldViews'), as for label.
+retagNamed :: Config -> Workplace -> Retag -> String -> [Tag] -> Bool -> Target -> ExceptT Failure (DB IO) Response
+retagNamed cfg work retag word typedTags withChange target = do
   named <- orFail (readLabelled word)
   case named of
     LabelledAddress typed -> do
@@ -186,7 +200,7 @@ retagNamed cfg retag word typedTags withChange target = do
       unless (readsAsAddress typed) $
         failWith (namesNothing command "the tags" "ADDRESS|TXID|PATH TAG" typed)
       refuseType "an address"
-      found <- namedAddress (notHeldOrKept cfg typed) cfg target.network typed
+      found <- namedAddress (notHeldOrKept cfg typed) cfg work target.network typed
       case found of
         OwnAddress accId row -> retagAddress accId row
         BookAddress net contact -> do
@@ -194,7 +208,7 @@ retagNamed cfg retag word typedTags withChange target = do
           retagContact net (contactAddress contact)
     LabelledPath kindM addrType index -> do
       when (isJust kindM) $ refuseType "a path that starts with its type"
-      portfolio <- requireActivePortfolio
+      portfolio <- requireWorkPortfolio work
       (accId, row) <- heldAddressAt cfg portfolio target.network (kindM <|> target.kind) addrType index
       retagAddress accId row
     LabelledTx hashNamed -> do
@@ -202,13 +216,12 @@ retagNamed cfg retag word typedTags withChange target = do
       refuseWithChange "a transaction: the tags that go down the chain of change are those of an address"
       when (isJust target.network) $
         failWith (command <> " takes no --network with a transaction: its tags are the same in every portfolio that holds it")
-      hash <- walletTxHashOf hashNamed
       -- One on hidden networks alone is refused before it is tagged.
       -- Otherwise it is tagged wherever it is, and shown where hw shows
       -- it.
-      _ <- shownViews cfg hashNamed =<< transactionViews hash
+      hash <- fst <$> heldViews cfg work hashNamed
       views <- retagTransaction retag hash tags
-      ResponseLabelledTxs edit (onShownNetworks cfg onNetwork views) <$> activePortfolioRef
+      return (labelledAnswer cfg work edit views)
   where
     -- A tag typed twice is typed once: untag would otherwise look for
     -- it again once it is off, and say that the address does not have it
@@ -247,7 +260,7 @@ retagNamed cfg retag word typedTags withChange target = do
         (_, Nothing) -> failWith (lacked <> onContact)
         (_, Just []) -> failWith (lacked <> ", and no change address down the chain of its payments has " <> oneOrMore missing "it" "them" <> onContact)
         (_, Just _) -> liftIO $ tell terminal (lacked <> ": " <> oneOrMore missing "it" "they" <> " came off the change addresses alone")
-      retaggedAnswer retag followedM accId row
+      retaggedAnswer work retag followedM accId row
     -- What the refusal of untag adds for an address of the wallet that
     -- is also in the address book, when its contact has tags the address
     -- lacks: the user saw them in contacts, and untag denies them. A

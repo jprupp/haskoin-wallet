@@ -307,6 +307,10 @@ Using `hw`:
 - **The progress of a sync for a program.** `sync --json --events` writes
   what it is doing on stderr, one JSON object a line, and puts its question
   there. The program answers with one line on stdin.
+- **The portfolio a program names.** With `--json`, `--in-wallet` and
+  `--in-portfolio` name the portfolio that one command works in, in place of
+  the active one. So a `switch` in a terminal does not change where a program
+  works.
 - **The time of the last sync.** `portfolios --verbose` says when each
   portfolio last synced on each network, and which block it reached. So does
   `portfolios --json`, for a program that shows the wallet before a sync.

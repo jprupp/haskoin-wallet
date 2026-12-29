@@ -38,6 +38,7 @@ import Haskoin.Wallet.Cli.Prompt
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Answer (seenFromPlace, txAnswer)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
+import Haskoin.Wallet.Commands.Scope (workplaceOf)
 import Haskoin.Wallet.Commands.ShortId (pendingTxNamed)
 import Haskoin.Wallet.Commands.TxFile (TxFileRead (..), fileNetwork, fileReadOn, heldTxRead, notInWallet, poolFileAccounts, readTxFileIn)
 import Haskoin.Wallet.Config
@@ -97,20 +98,30 @@ data SignedInPool n = SignedInPool !(Pool n) !(TxInfo n)
 -- 'refuseForPrivateKeys') and what its signer refuses without a key
 -- ('Haskoin.Wallet.Tx.Signing.checkBeforeSigning'), and settles the file
 -- to write ('signedFileOf'), all before the user types a secret.
+--
+-- With a portfolio named by a program, the transaction is one of that
+-- portfolio: a pending one that it holds ('pendingTxNamed'), or one of a
+-- file that it has the part given in ('transactionPool'), the payer for
+-- signtx and the portfolio of the destinations for signsweep.
 transactionToSign ::
   Config ->
+  -- | Where the command works
+  Workplace ->
+  -- | What a portfolio named by a program must be to the transaction of
+  -- a file
+  NamedPart ->
   -- | The --network of the command, for a file that names none
   Maybe AnyNetwork ->
   Signing ->
   ExceptT Failure (DB IO) (On ToSign)
-transactionToSign cfg givenM signing = do
+transactionToSign cfg work part givenM signing = do
   On _ asRead@(TxFileRead (TxFile netM tsd _ _) _) <- case (signing.nosigHash, signing.input) of
     (Nothing, Nothing) ->
       failWith "Give the NOSIGHASH of a pending transaction, or an --input file"
     (Just _, Just _) ->
       failWith "Can not specify both a NOSIGHASH and an --input file"
     (Just named, _) -> do
-      held@(On _ pending) <- pendingTxNamed cfg named
+      held@(On _ pending) <- pendingTxNamed cfg work named
       refuseBeyondSigning pending
       return (heldTxRead held)
     (_, Just file) -> readTxFileIn (commandNetwork cfg givenM) file
@@ -119,8 +130,7 @@ transactionToSign cfg givenM signing = do
   named <- fileNetwork givenM (AnyNetwork <$> netM)
   -- The pool found is the one that pays, if any: the keys of a portfolio
   -- that does not pay the transaction sign none of its inputs
-  activeM <- lift activePortfolioId
-  On net (PoolOfTx poolM completed) <- transactionPool cfg activeM named tsd
+  On net (PoolOfTx poolM completed) <- transactionPool cfg work part named tsd
   -- The file of a pending transaction, once the search for its pool has
   -- refused one of a hidden network
   when (isJust signing.input) $
@@ -223,8 +233,8 @@ inputsOutside pool tsd = do
 -- addresses another portfolio of the database holds named as such, and
 -- with the time the wallet created it when it holds it. On stderr, as the
 -- questions, to keep the --json answer clean.
-showToSign :: (HwNetwork n) => Config -> UnitChoice -> Signing -> Network n -> Maybe (Pool n) -> TxFile n -> ExceptT Failure (DB IO) ()
-showToSign cfg choice signing net poolM txFile = do
+showToSign :: (HwNetwork n) => Config -> Workplace -> UnitChoice -> Signing -> Network n -> Maybe (Pool n) -> TxFile n -> ExceptT Failure (DB IO) ()
+showToSign cfg work choice signing net poolM txFile = do
   let tsd = txFileData txFile
   (info, seenM) <- case poolM of
     Just pool -> do
@@ -238,7 +248,7 @@ showToSign cfg choice signing net poolM txFile = do
       -- A transaction the pool holds is shown with what the database
       -- knows of it, the time it was created first, as pendingtxs shows it
       info <- asHeldIn pool tsd filled
-      seen <- seenFromPlace =<< poolPlace pool
+      seen <- seenFromPlace work <$> poolPlace pool
       -- With what a recovery would miss of it, and the pending
       -- transactions that hold a coin it spends, which the user reads
       -- before the secret
@@ -291,8 +301,9 @@ keepSigned signing signedFile pool (TxFileRead file sourceM) signed info = do
 cmdSignTx :: Config -> UnitChoice -> Signing -> IO Response
 cmdSignTx cfg choice signing =
   runDBResponse cfg $ do
-    On _ (SignedInPool pool signed) <- signWalletTx cfg signing $ \pool -> showToSign cfg choice signing pool.poolNetwork (Just pool)
-    txAnswer cfg pool signed
+    work <- workplaceOf cfg
+    On _ (SignedInPool pool signed) <- signWalletTx cfg work signing $ \pool -> showToSign cfg work choice signing pool.poolNetwork (Just pool)
+    txAnswer cfg work pool signed
 
 -- | Sign a transaction of a portfolio with the keys of its mnemonic, or of
 -- the shares of its backup, and keep it signed ('keepSigned'): all that
@@ -310,12 +321,15 @@ cmdSignTx cfg choice signing =
 -- 'Haskoin.Wallet.Tx.Signing.checkBeforeSigning').
 signWalletTx ::
   Config ->
+  -- | Where the command works: a portfolio named by a program must pay
+  -- the transaction
+  Workplace ->
   Signing ->
   -- | Show the transaction to sign, given its pool and as its file reads
   (forall n. (HwNetwork n) => Pool n -> TxFile n -> ExceptT Failure (DB IO) ()) ->
   ExceptT Failure (DB IO) (On SignedInPool)
-signWalletTx cfg signing showFirst = do
-  On net (ToSign poolM file@(TxFileRead txFile _)) <- transactionToSign cfg Nothing signing
+signWalletTx cfg work signing showFirst = do
+  On net (ToSign poolM file@(TxFileRead txFile _)) <- transactionToSign cfg work Payer Nothing signing
   -- A file that involves no portfolio may be of a portfolio the database
   -- lacks, or a sweep
   pool <- liftMaybe (failureSaying (notInWallet <> ". The private keys of its coins sign a sweep: hw signsweep " <> signingNamed signing)) poolM

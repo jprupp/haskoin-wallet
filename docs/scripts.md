@@ -274,12 +274,14 @@ database is in use by another hw command", whose
 
 **Whose a row is.** The rows of `balances`, `txs`, `coins` and `addresses` are
 in `groups`. Each group has the keys `wallet`, `portfolio` and `network`, and
-all its groups are of the [active portfolio](wallets-and-portfolios.md#the-active-portfolio).
-`pendingtxs` has no groups: it lists the pending transactions of every
-portfolio, and each row of its `txs` has its own `wallet`, `portfolio` and
-`network` beside the transaction, which is under `tx`. So keep the rows of
-one portfolio before you show them beside its history. The numbers of the
-wallet and of the portfolio are those of `portfolios`.
+all its groups are of the [active portfolio](wallets-and-portfolios.md#the-active-portfolio),
+or of the portfolio that [the program names](#the-portfolio-a-program-names).
+`pendingtxs` has no groups: each row of its `txs` has its own `wallet`,
+`portfolio` and `network` beside the transaction, which is under `tx`. It
+lists the pending transactions of every portfolio, unless the program names
+one. So name the portfolio, or keep its rows alone, before you show them
+beside its history. The numbers of the wallet and of the portfolio are those
+of `portfolios`.
 
 **What is not known is not zero.** Until a portfolio has synced on a network,
 nobody knows what it holds there. The amounts are then zeros, and the key
@@ -565,6 +567,161 @@ So a stop keeps nothing, unless it comes when `sync` has just finished: read
 the wallet again after a stop, and never take a stop for a failure of the
 wallet.
 
+## The portfolio a program names
+
+A person at a terminal works in the
+[active portfolio](wallets-and-portfolios.md#the-active-portfolio), and
+changes it with [`switch`](wallets-and-portfolios.md#hw-switch). A program
+that runs `hw`, as a desktop application does, cannot rely on it. The program
+and the terminal share one database, so a `switch` in the terminal can come
+between two commands of the program. The next payment would then spend the
+coins of another portfolio than the one that the program shows. So a program
+names the portfolio of each command, with two options:
+
+| Option | What it takes |
+|---|---|
+| `--in-wallet FINGERPRINT` | The fingerprint of the wallet, 8 hexadecimal digits: the `fingerprint` of `portfolios --json`. Upper case is accepted |
+| `--in-portfolio N` | The index of the portfolio in that wallet: the `portfolio` of `portfolios --json`. `0` and `portfolio0` are the same |
+
+```console
+hw portfolios --json                        # the fingerprint and the index of each portfolio
+hw receive --json --in-wallet bc560f95 --in-portfolio 0
+hw txs --json --in-wallet bc560f95 --in-portfolio 1
+hw preparetx ADDRESS:0.001 --fee-rate median --yes --json --in-wallet bc560f95 --in-portfolio 0
+```
+
+**The rule.** The portfolio named takes the place of the active one in the
+whole command. The command works in that portfolio only. It does not read
+which portfolio is active, and does not change it. It refuses what the
+portfolio named does not have, and then nothing has changed.
+
+**How to give them.** The two go together, before or after the command, and
+only with `--json`. Give them with each command: a command without them works
+in the active portfolio. A person at a terminal does not type them, and uses
+`switch`.
+
+**Why the fingerprint of the wallet, and not its index.** An index comes back.
+After [`deletewallet`](wallets-and-portfolios.md#hw-deletewallet), the next
+new wallet can take the index of the one that is gone, with another master key
+behind it. A program that kept the index would then work in a wallet that its
+user did not choose. The fingerprint comes from the master key, so it stays
+with its wallet. A database never holds two wallets with the same one.
+
+**The commands that take them** are those that work in one portfolio:
+
+- `receive`, `show`, `addresses`, `balances`, `coins`, `lockcoin` and
+  `unlockcoin`;
+- `send`, `sendall`, `preparetx`, `preparesendall`, `signtx`, `broadcast` and
+  `bumpfee`;
+- `txs`, `activity`, `pendingtxs`, `exporttx`, `importtx` and `deletetx`;
+- `sweep`, `preparesweep` and `signsweep`;
+- `label`, `untag`, and `tag` with something to tag;
+- `checkmnemonic`, `signmsg`, `report` and `exportwallet`.
+
+Every other command refuses them, such as `portfolios`, `sync` or `switch`. So
+does `tag TAG` alone, which sets up a tag for every portfolio. Such a command
+works on the whole database, or on no portfolio. If it took the options and
+did the same as without them, the program would believe that the command was
+kept to one portfolio.
+
+**What a command does with them.** A command that works in the active
+portfolio does the same in the portfolio named. A command that finds the
+portfolio by itself, from an address, a coin or a transaction, keeps to the
+portfolio named:
+
+| Command | With a portfolio named |
+|---|---|
+| `send`, `sendall`, `preparetx`, `preparesendall` | `--coin`, `--spend-from` and `--change-back` must name a coin or an address of that portfolio. `--spend-from-tag` counts the addresses of that portfolio only |
+| `show`, `label`, `tag`, `untag` and `signmsg` with an address | They look for the address in that portfolio only. They refuse an address of another portfolio, a contact of the [address book](address-book.md), and an address that the wallet does not know |
+| `show`, `lockcoin` and `unlockcoin` with a coin | The coin must be one of that portfolio |
+| `show`, `label`, `tag` and `untag` with a transaction | The portfolio must hold the transaction, as the one that pays it or as one that it pays. Until a sync has seen a transfer on the network, only the portfolio that pays it holds it. The answer gives the view of that portfolio alone. The label and the tags of a transaction are still shared by every portfolio that holds it |
+| `signtx`, `broadcast`, `bumpfee`, `deletetx`, `exporttx`, `importtx` | The portfolio must be the one that pays the transaction, or hold it as pending. The portfolio that only receives a transfer can show it, and cannot act on it |
+| `sweep`, `preparesweep`, `signsweep` | The sweep must pay an address of that portfolio |
+| `show` with a file | That portfolio must be the one that pays the transaction of the file, or one that it pays when no portfolio of the wallet pays it. A file of a wallet and a database file are refused, with an error that has no `reason`: nothing of them is in a portfolio of the wallet |
+| `pendingtxs` | It lists the pending transactions of that portfolio alone. Without the options, it lists those of every portfolio. `--network`, `--max` and `--after` work inside the list of that portfolio |
+| `report` | It reports on that portfolio alone. With `--payment`, the portfolio must hold the transaction |
+| `exportwallet` | It writes that portfolio alone, without the address book, as `--wallet` and `--portfolio` together do |
+
+**What the answer says.** No answer of these commands has a key
+`activeportfolio`. In the answer of `label portfolio` and `label wallet`,
+`active` is `true` for the portfolio named, since the command worked there.
+`portfolios` still marks the active portfolio of the database.
+
+**Another portfolio can still change as a result.** The options say who acts.
+A payment to an address of another portfolio reaches that portfolio too, at
+the sync that follows the sending.
+
+**A `switch` while a command runs.** A command that changes the wallet holds
+the database until it ends. A `switch` that comes while a `send` waits for its
+server waits three seconds, then fails with the
+[reason](#the-reason-of-a-failure) `databasebusy`. The payment ends in its
+portfolio. See
+[One command at a time](command-line.md#one-command-at-a-time).
+
+**When the portfolio named does not fit.** The answer is an error with a
+[reason](#the-reason-of-a-failure) of its own. `unknownportfolio` says that
+the database does not have the portfolio named, for example because a terminal
+deleted its wallet. Read the portfolios again:
+
+```console
+$ hw receive --json --in-wallet c0ffee00 --in-portfolio 0
+{
+  "error": "The database has no wallet with the fingerprint c0ffee00: portfolios lists the wallets",
+  "reason": "unknownportfolio",
+  "type": "error"
+}
+```
+
+`notinportfolio` says that the portfolio named does not have what the command
+names. Here the address is one of `portfolio1`:
+
+```console
+$ hw label 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo Rent --json --in-wallet bc560f95 --in-portfolio 0
+{
+  "error": "The address 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo is not in portfolio0 of wallet0: it is in portfolio1 of wallet0",
+  "reason": "notinportfolio",
+  "type": "error"
+}
+```
+
+The sentence says where the thing is, when `hw` knows. These have the same
+reason:
+
+- `The address 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU is not in portfolio0 of
+  wallet0: it is a contact of the address book`
+- `The address 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU is not in portfolio0 of
+  wallet0: the wallet has not generated it on this computer`
+- `The transaction is pending in portfolio0 of wallet0 on btc, not in
+  portfolio1 of wallet0`
+- `The transaction is not in portfolio1 of wallet0: it spends from portfolio0
+  of wallet0 on btc`
+
+A coin or a transaction that no wallet of the database has gets this reason
+too, with the sentence that it has without the options.
+
+**When the command line is wrong.** `hw` refuses it before it does any work,
+as every command line that it cannot read: the error is on stderr, stdout is
+empty, and the exit code is 1. A command that does not work in one portfolio
+says so:
+
+```console
+$ hw sync --json --in-wallet bc560f95 --in-portfolio 0
+Error: hw sync does not take --in-wallet and --in-portfolio: this command line
+does not work in one portfolio
+
+Usage: hw sync [-n|--network NETWORK] [--full] [--new-chain] [--events]
+
+Type hw sync --help for the help of sync.
+```
+
+| Error | What is wrong |
+|---|---|
+| `--in-wallet goes only with --in-portfolio`, `--in-portfolio goes only with --in-wallet` | One of the two is missing |
+| `--in-wallet goes only with --json` | The options are for a program, which reads its answer in JSON |
+| `--wallet and --in-wallet cannot go together`, `--portfolio and --in-wallet cannot go together` | `report` and `exportwallet` have options of their own to name what they cover. The two ways could name two portfolios |
+| `option --in-wallet: The --in-wallet value 0 is not a fingerprint: 8 hexadecimal digits such as bc560f95, as portfolios --json gives them` | `--in-wallet` does not take the index of a wallet |
+| `option --in-portfolio: The --in-portfolio value bc560f95 is not an index, such as 0, or a name, such as portfolio0` | `--in-portfolio` does not take a fingerprint |
+
 ## The reason of a failure
 
 The sentence under `"error"` is written for a person, and its words can
@@ -609,6 +766,8 @@ over several networks fails with the failure of the first one.
 | `cancelled` | The input ended before the answer to a question | Nothing was done. Give the option that answers the question, or the answer |
 | `declined` | The answer to a question was no | Nothing was done, as the user chose |
 | `syncfirst` | `report` refuses a statement that could miss transactions, and a plain `hw sync` is all that it takes | Offer the sync, then run the command again |
+| `unknownportfolio` | The database does not have the portfolio that [the program names](#the-portfolio-a-program-names): no wallet has the fingerprint, or the wallet has no portfolio with the index | Read the portfolios again with `portfolios` |
+| `notinportfolio` | The portfolio that [the program names](#the-portfolio-a-program-names) does not have what the command names: something of another portfolio, a contact, a transaction that the portfolio does not pay or hold, or something that no wallet has | Nothing was done. Show the sentence, which says where the thing is when `hw` knows |
 
 **The failures of a server**, in a row of `notsynced` or `notsearched`, and
 in an answer of type `error`, which then has `network`:
@@ -620,10 +779,10 @@ in an answer of type `error`, which then has `network`:
 | `wrongnetwork` | The server at the address of the network serves another network | Have the user correct the address, with `setconfig --host` |
 | `otherchain` | The server is on another chain than the one the wallet synced with. `sync` and `recover` give it in a row only | Show the sentence, which gives the command that follows the new chain |
 
-**What has no reason.** A refusal of a command about its own arguments. An
-address that has no haskoin-store, or that sends `hw` elsewhere. A server
-whose answer `hw` refuses, such as a store of another version. A database
-that cannot be written, or a disk that is full. After `broadcast`, `send`,
-`sendall` and `sweep`, `syncerror` is a sentence alone.
+**What has no reason.** A refusal of a command about its own arguments, other
+than `notinportfolio`. An address that has no haskoin-store, or that sends
+`hw` elsewhere. A server whose answer `hw` refuses, such as a store of another
+version. A database that cannot be written, or a disk that is full. After
+`broadcast`, `send`, `sendall` and `sweep`, `syncerror` is a sentence alone.
 
 [BIP32]: https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki

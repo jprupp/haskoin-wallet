@@ -144,6 +144,18 @@ data Reason
   | -- | The wallet is behind what the command needs, and a plain sync
     -- brings it there
     SyncFirst
+  | -- | The command names a portfolio with --in-wallet and --in-portfolio,
+    -- and the database has no such portfolio: no wallet with that
+    -- fingerprint, or no portfolio at that index in it. A program reads
+    -- the portfolios again.
+    UnknownPortfolio
+  | -- | The command names a portfolio with --in-wallet and --in-portfolio,
+    -- and something else that this portfolio does not have: an address,
+    -- a coin or a transaction of another portfolio, a contact, a
+    -- transaction that the portfolio does not pay, or something that no
+    -- wallet of the database has. A program asks its user for another
+    -- one, or shows the portfolio that has it.
+    NotInPortfolio
   deriving (Eq, Show, Enum, Bounded)
 
 -- | Why the server of a network failed a command, where hw knows it for
@@ -178,6 +190,8 @@ reasonWord reason = case reason of
   Cancelled -> "cancelled"
   Declined -> "declined"
   SyncFirst -> "syncfirst"
+  UnknownPortfolio -> "unknownportfolio"
+  NotInPortfolio -> "notinportfolio"
 
 -- | The word of a reason about a server in a --json answer, as
 -- 'reasonWord' gives that of the other reasons

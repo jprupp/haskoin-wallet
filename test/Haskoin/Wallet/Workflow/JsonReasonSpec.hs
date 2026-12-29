@@ -38,6 +38,7 @@ spec = do
   networkSpec
   questionSpec
   syncFirstSpec
+  inPortfolioSpec
   chainSpec
   recoverSpec
   noReasonSpec
@@ -115,6 +116,28 @@ syncFirstSpec =
         synced home
         portfolio1WithAddress home
         jsonText home ["report", home </> "balances.pdf", "--balances"] `shouldReturn` (ExitFailure 1, syncFirstText)
+
+-- A program names the portfolio of its command with --in-wallet and
+-- --in-portfolio. The home has portfolio0 and portfolio1 of the test
+-- wallet, whose fingerprint is bc560f95.
+inPortfolioSpec :: Spec
+inPortfolioSpec =
+  describe "The whole answer of a command with --in-wallet and --in-portfolio, with --json" $ do
+    -- No wallet of the home has the fingerprint c0ffee00
+    it "has the reason unknownportfolio when the database does not have the portfolio named" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        portfolio1WithAddress home
+        jsonText home ["receive", "--in-wallet", "c0ffee00", "--in-portfolio", "0"] `shouldReturn` (ExitFailure 1, unknownPortfolioText)
+
+    -- 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo is the first receiving address
+    -- of portfolio1
+    it "has the reason notinportfolio when the command names something that the portfolio named does not have" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        portfolio1WithAddress home
+        jsonText home ["label", "17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo", "Rent", "--in-wallet", "bc560f95", "--in-portfolio", "0"]
+          `shouldReturn` (ExitFailure 1, notInPortfolioText)
 
 -- The wallet synced btc with a store at block 800002. The health check of
 -- the store passes afterwards, and its chain is refused: the network is
@@ -246,6 +269,24 @@ syncFirstText =
   [r|{
   "error": "The addresses of portfolio1 on btc were never synced: the statement could miss their transactions. Run hw sync first",
   "reason": "syncfirst",
+  "type": "error"
+}
+|]
+
+unknownPortfolioText :: Text
+unknownPortfolioText =
+  [r|{
+  "error": "The database has no wallet with the fingerprint c0ffee00: portfolios lists the wallets",
+  "reason": "unknownportfolio",
+  "type": "error"
+}
+|]
+
+notInPortfolioText :: Text
+notInPortfolioText =
+  [r|{
+  "error": "The address 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo is not in portfolio0 of wallet0: it is in portfolio1 of wallet0",
+  "reason": "notinportfolio",
   "type": "error"
 }
 |]

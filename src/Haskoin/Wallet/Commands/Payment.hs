@@ -61,8 +61,8 @@ import Haskoin.Wallet.Cli.PrettyPrinter.Payment (dustReportDoc, feeRatesDoc, mix
 import Haskoin.Wallet.Cli.Prompt
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Run (runDBResponse, runResponse)
-import Haskoin.Wallet.Commands.Scope (shownAmong)
-import Haskoin.Wallet.Commands.ShortId (walletCoinOf)
+import Haskoin.Wallet.Commands.Scope (notInNamed, shownAmong, unknownAt, workplaceOf)
+import Haskoin.Wallet.Commands.ShortId (walletCoinAt)
 import Haskoin.Wallet.Commands.TxFile (writeOutput)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
@@ -76,7 +76,7 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
-import Haskoin.Wallet.Failure (Failure, Reason (Declined), failBecause, failWith, failureText, orFail, reworded)
+import Haskoin.Wallet.Failure (Failure, Reason (Declined), failBecause, failWith, failureSaying, failureText, orFail, reworded)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), onNetwork)
@@ -385,15 +385,15 @@ changeTaggedPrepared True prepared = do
 
 -- | The answer that shows a transaction just prepared, with the coins it
 -- leaves in the portfolio
-preparedResponse :: On PreparedTx -> ExceptT Failure (DB IO) Response
-preparedResponse (On net prepared) = ResponsePrepared (On net prepared.preparedShown) <$> activePortfolioRef
+preparedResponse :: Workplace -> On PreparedTx -> Response
+preparedResponse work (On net prepared) = ResponsePrepared (On net prepared.preparedShown) (workRef work)
 
 -- | Keep a transaction of the pool just prepared, as 'storePrepared' does,
 -- and answer with the coins it leaves in the portfolio, each as coins
 -- shows it, and why it stays
-preparedAnswer :: (HwNetwork n) => Config -> Pool n -> Maybe (Address n) -> Maybe FilePath -> TxSignData n -> [(OutPoint, LeftReason)] -> ExceptT Failure (DB IO) Response
-preparedAnswer cfg pool changeBackM output tsd leftOut =
-  preparedResponse . On pool.poolNetwork =<< keepPreparedLeaving cfg pool changeBackM [] output tsd leftOut
+preparedAnswer :: (HwNetwork n) => Config -> Workplace -> Pool n -> Maybe (Address n) -> Maybe FilePath -> TxSignData n -> [(OutPoint, LeftReason)] -> ExceptT Failure (DB IO) Response
+preparedAnswer cfg work pool changeBackM output tsd leftOut =
+  preparedResponse work . On pool.poolNetwork <$> keepPreparedLeaving cfg pool changeBackM [] output tsd leftOut
 
 -- | What a payment spends from, on its network ('controlledPool'): the
 -- pool, the addresses named with --spend-from, and those that have a tag
@@ -401,12 +401,14 @@ preparedAnswer cfg pool changeBackM output tsd leftOut =
 data PaidFrom n = PaidFrom !(Pool n) ![Address n] ![Address n]
 
 -- | The pool a transaction is prepared from, with the addresses that coin
--- control chose, read on its network. The pool is that of the active
--- portfolio on a network: the --network, or else the one the coins of
+-- control chose, read on its network. The pool is that of the portfolio
+-- the command works in, the active one unless a program named another,
+-- on a network: the --network, or else the one the coins of
 -- --coin and the addresses of --spend-from are on, or else the default
--- network. Those coins and addresses must be in the active portfolio: one
--- in another portfolio is refused, with the portfolio that holds it and
--- the switch to it. A payment from another portfolio than the one the
+-- network. Those coins and addresses must be in that portfolio: one
+-- in another portfolio is refused, with the portfolio that holds it and,
+-- in the active portfolio, the switch to it (@networksAtWork@). A payment
+-- from another portfolio than the one the
 -- user works in would surprise. The test networks share their keys, so
 -- the coins and addresses may be on several networks: --network or the
 -- default network then names one ('paymentNetwork'). Each --spend-from
@@ -436,25 +438,36 @@ data PaidFrom n = PaidFrom !(Pool n) ![Address n] ![Address n]
 -- refuses an address named that is of the other type, since the two
 -- options disagree about it. A tag is a group, which may hold addresses
 -- of both types, so --coin-type narrows it instead ('chosenAddresses').
-controlledPool :: Config -> Maybe AnyNetwork -> [OutPoint] -> [AddressNamed] -> [Tag] -> ExceptT Failure (DB IO) (On PaidFrom)
-controlledPool cfg netM outpoints spendFrom spendFromTags = do
-  portfolio <- requireActivePortfolio
+--
+-- With a portfolio named by a program, what the portfolio does not have
+-- is refused with the reason 'Haskoin.Wallet.Failure.NotInPortfolio': an address of
+-- another portfolio or of none, and a tag that none of its addresses
+-- has.
+controlledPool :: Config -> Workplace -> Maybe AnyNetwork -> [OutPoint] -> [AddressNamed] -> [Tag] -> ExceptT Failure (DB IO) (On PaidFrom)
+controlledPool cfg work netM outpoints spendFrom spendFromTags = do
+  portfolio <- requireWorkPortfolio work
   _ <- requireTags spendFromTags
   accounts <- onShownNetworks cfg (accountNetwork . snd) <$> lift (portfolioAccountRows portfolio.portfolioId)
   byTag <- forM spendFromTags $ \tag -> do
     tagged <- lift $ filterM (\(accId, _) -> not . null <$> taggedAddressRows accId [tag]) accounts
-    when (null tagged) $
-      failWith ("No address of " <> portfolioText portfolio <> " has the tag " <> cs (tagText tag) <> ": hw addresses --tag " <> cs (tagText tag) <> " lists those of the active portfolio")
+    when (null tagged) . throwError $
+      unknownAt work $
+        "No address of "
+          <> portfolioText portfolio
+          <> " has the tag "
+          <> cs (tagText tag)
+          -- A program lists the addresses of the portfolio it named
+          <> maybe (": hw addresses --tag " <> cs (tagText tag) <> " lists those of the active portfolio") (const "") (namedPortfolio work)
     return (nub (accountNetwork . snd <$> tagged))
   byCoin <- forM outpoints $ \outpoint -> do
     let what = "The coin " <> shortCoinText outpoint
     holders <- shownAmong cfg what onNetwork . map (accountPool . snd) =<< coinHolders [outpoint]
-    networksInActive what portfolio holders
+    networksAtWork work what portfolio holders
   byAddress <- forM spendFrom $ \case
     NamedByAddress typed -> do
       let what = "The address " <> cs typed
       holders <- shownAmong cfg what onNetwork . map (\(_, _, acc) -> accountPool acc) =<< accountsHolding (\_ -> maybeToList (textToAddr typed))
-      networksInActive what portfolio holders
+      networksAtWork work what portfolio holders
     NamedByPath kind addrType index -> onShownNetworks cfg id . map snd <$> lift (rowsAtPath cfg portfolio (Just kind) addrType index)
   AnyNetwork net <- orFail $ paymentNetwork cfg netM (nub (concat (byCoin <> byAddress <> byTag)))
   let pool = portfolioPool portfolio net
@@ -463,12 +476,12 @@ controlledPool cfg netM outpoints spendFrom spendFromTags = do
     addrM <- poolAddressNamed pool named
     case (addrM, named) of
       (Just addr, _) -> return addr
-      (Nothing, NamedByAddress typed) -> failWith ("The address " <> cs typed <> " is not in " <> placeText place)
+      (Nothing, NamedByAddress typed) -> throwError (unknownAt work ("The address " <> cs typed <> " is not in " <> placeText place))
       (Nothing, NamedByPath {}) -> failWith (placeText place <> " has no address at " <> addressNamedText named)
   tagged <- forM spendFromTags $ \tag -> do
     held <- map fst <$> taggedPoolAddresses pool tag
     when (null held) $
-      failWith ("No address of " <> placeText place <> " has the tag " <> cs (tagText tag))
+      throwError (unknownAt work ("No address of " <> placeText place <> " has the tag " <> cs (tagText tag)))
     return held
   return (On net (PaidFrom pool addrs (nub (concat tagged))))
 
@@ -496,18 +509,22 @@ taggedPoolAddresses pool tag = do
       addr <- orFail $ textToAddrE pool.poolNetwork text
       return (addr, PoolPath (accountKind acc) (chainPath internal index))
 
--- | The networks of the active portfolio that hold a coin or an address
--- the user gave, among the pools that hold it, or the refusal of one that
--- only another portfolio holds, with the switch to that portfolio. The
--- text names what was given, as in "The coin a1075db5:1". Nothing at all
--- holds a coin the wallet does not have, which coin control refuses
--- later, with the reason.
-networksInActive :: String -> Portfolio -> [On Pool] -> ExceptT Failure (DB IO) [AnyNetwork]
-networksInActive what active holders =
-  case ([AnyNetwork net | On net pool <- holders, pool.poolPortfolio == active.portfolioId], holders) of
+-- | The networks of the portfolio a payment is made from that hold a
+-- coin or an address the user gave, among the pools that hold it, or the
+-- refusal of one that only another portfolio holds: with the switch to
+-- that portfolio, for the user of the active portfolio, and with the
+-- reason of what the portfolio does not have, for a program that named
+-- it ('notInNamed'). The text names what was given, as in "The coin
+-- a1075db5:1". Nothing at all holds a coin the wallet does not have,
+-- which coin control refuses later, with the reason.
+networksAtWork :: Workplace -> String -> Portfolio -> [On Pool] -> ExceptT Failure (DB IO) [AnyNetwork]
+networksAtWork work what portfolio holders =
+  case ([AnyNetwork net | On net pool <- holders, pool.poolPortfolio == portfolio.portfolioId], holders) of
     ([], On _ holder : _) -> do
       other <- getPortfolio holder.poolPortfolio
-      failWith (what <> " is in " <> portfolioText other <> ", not in the active portfolio: run " <> switchCommandText (portfolioRef other) <> " first")
+      throwError $ case namedPortfolio work of
+        Just named -> notInNamed named what (Just ("it is in " <> portfolioText other))
+        Nothing -> failureSaying (what <> " is in " <> portfolioText other <> ", not in the active portfolio: run " <> switchCommandText (portfolioRef other) <> " first")
     (networks, _) -> return networks
 
 -- | The network of a payment: the --network, or else the one the coins
@@ -592,14 +609,17 @@ refuseOtherType kindM chosen =
       failWith $
         "The coin " <> shortCoinText coin.outpoint <> " is a " <> cs (kindName (coinKind coin)) <> " coin, and --coin-type " <> cs (kindName kind) <> " spends " <> cs (kindName kind) <> " coins only"
 
--- | Prepare a payment from the active portfolio on a network, unsigned,
+-- | Prepare a payment from the portfolio the command works in, the
+-- active one unless a program names another ('workplaceOf'), on a
+-- network, unsigned,
 -- and answer with it: 'preparePayment', which send starts with too, says
 -- how the options are read.
 cmdPrepareTx :: Config -> UnitChoice -> PrepareTx -> IO Response
 cmdPrepareTx cfg choice opts =
   runDBResponse cfg $ do
+    work <- workplaceOf cfg
     stores <- liftIO $ webStores cfg
-    preparedResponse =<< preparePayment cfg stores choice opts
+    preparedResponse work <$> preparePayment cfg work stores choice opts
 
 -- | Build the payment the options ask for, and keep it as a pending
 -- transaction of the active portfolio, unsigned, which locks its coins.
@@ -655,10 +675,10 @@ cmdPrepareTx cfg choice opts =
 -- The amounts are read in the unit of the command, which must be a unit
 -- of the network of the payment: --unit bch is refused on a network of
 -- Bitcoin, and --unit btc on one of Bitcoin Cash ('paymentUnit').
-preparePayment :: Config -> Stores -> UnitChoice -> PrepareTx -> ExceptT Failure (DB IO) (On PreparedTx)
-preparePayment cfg stores choice opts = do
-  coins <- mapM (walletCoinOf cfg) opts.coins
-  On net (PaidFrom pool namedAddrs taggedAddrs) <- controlledPool cfg opts.network coins opts.spendFrom opts.spendFromTags
+preparePayment :: Config -> Workplace -> Stores -> UnitChoice -> PrepareTx -> ExceptT Failure (DB IO) (On PreparedTx)
+preparePayment cfg work stores choice opts = do
+  coins <- mapM (walletCoinAt cfg work) opts.coins
+  On net (PaidFrom pool namedAddrs taggedAddrs) <- controlledPool cfg work opts.network coins opts.spendFrom opts.spendFromTags
   let spendFrom = chosenAddresses opts.coinType namedAddrs taggedAddrs
       controlled = not (null coins && null namedAddrs && null opts.spendFromTags)
   unit <- orFail (paymentUnit net choice)
@@ -687,7 +707,7 @@ preparePayment cfg stores choice opts = do
       let refused = "The change can only go back to an address of " <> placeText place <> ", and "
       case (addrM, named) of
         (Just addr, _) -> return (ChangeBackTo addr)
-        (Nothing, NamedByAddress typed) -> failWith (refused <> cs typed <> " is not one")
+        (Nothing, NamedByAddress typed) -> throwError (unknownAt work (refused <> cs typed <> " is not one"))
         (Nothing, NamedByPath {}) -> failWith (refused <> "it has none at " <> addressNamedText named)
   -- Before the transaction is built, not after
   for_ opts.output checkFileToWrite
@@ -838,15 +858,17 @@ coinsWorth unit value = amountWithUnit unit (fromIntegral value)
 coinCount :: HeldBack -> String
 coinCount back = if back.heldBackCoins == 1 then "1 coin" else show back.heldBackCoins <> " coins"
 
--- | Prepare a payment of all the coins of the active portfolio on a
+-- | Prepare a payment of all the coins of the portfolio the command
+-- works in, on a
 -- network, unsigned, and answer with it: 'prepareSendAll', which sendall
 -- starts with too, says which coins are sent and how the options are
 -- read.
 cmdPrepareSendAll :: Config -> UnitChoice -> PrepareSendAll -> IO Response
 cmdPrepareSendAll cfg choice opts =
   runDBResponse cfg $ do
+    work <- workplaceOf cfg
     stores <- liftIO $ webStores cfg
-    preparedResponse =<< prepareSendAll cfg stores choice opts
+    preparedResponse work <$> prepareSendAll cfg work stores choice opts
 
 -- | Build a transaction sending the coins of the portfolio on a network
 -- to the recipients, with no change, and keep it as a pending transaction
@@ -875,10 +897,10 @@ cmdPrepareSendAll cfg choice opts =
 --
 -- The fixed amounts are read in the unit of the command, which must be a
 -- unit of the network, as for preparetx ('paymentUnit').
-prepareSendAll :: Config -> Stores -> UnitChoice -> PrepareSendAll -> ExceptT Failure (DB IO) (On PreparedTx)
-prepareSendAll cfg stores choice opts = do
-  coins <- mapM (walletCoinOf cfg) opts.coins
-  On net (PaidFrom pool namedAddrs taggedAddrs) <- controlledPool cfg opts.network coins opts.spendFrom opts.spendFromTags
+prepareSendAll :: Config -> Workplace -> Stores -> UnitChoice -> PrepareSendAll -> ExceptT Failure (DB IO) (On PreparedTx)
+prepareSendAll cfg work stores choice opts = do
+  coins <- mapM (walletCoinAt cfg work) opts.coins
+  On net (PaidFrom pool namedAddrs taggedAddrs) <- controlledPool cfg work opts.network coins opts.spendFrom opts.spendFromTags
   let spendFrom = chosenAddresses opts.coinType namedAddrs taggedAddrs
       controlled = not (null coins && null namedAddrs && null opts.spendFromTags)
   unit <- orFail (paymentUnit net choice)

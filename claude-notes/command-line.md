@@ -10,10 +10,10 @@ options of one command are in the note of its feature.
   to `Refusal` (`Cli/Parser/Refusal.hs`), its sentence in `refusalSentence`
   and its case in `refusalOf`. optparse-applicative gives only the word it
   cannot place (`parseArguments`, `Cli/Parser/Run.hs`), never the reason.
-- A line that parses, but lacks an option that another goes with: name the
-  two in `optionLacking` of `Program` (`Cli/Parser/Args.hs`), set in
-  `Cli/Parser.hs`, as `eventsWithoutJson`. `parseArguments` then gives `Lacks`,
-  which `refusalOf` (`Cli/Parser/Refusal.hs`) makes `GoesOnlyWith`.
+- A line that parses, but that an option of the program makes wrong with the
+  command typed: give a `LineFault` (`Lacks`, `Excludes`, `NotTaken`) in
+  `lineFault` of `Program` (`Cli/Parser/Args.hs`), set in `Cli/Parser.hs`, as
+  `eventsWithoutJson` and `inPortfolioFault`. `refusalOf` words `Unfit` of it.
 - Comparing an option of a command with the `Usage` tree: take both from
   `items usage`. A row of `args.rows` differs from its `Item` once
   `optionGroup` gave it a subheading, so `==` between the two fails.

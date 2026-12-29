@@ -25,7 +25,7 @@ import Haskoin.Wallet.Activity
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Answer (SectionSync (..), sectionSync)
 import Haskoin.Wallet.Commands.Run (readDBResponse)
-import Haskoin.Wallet.Commands.Scope (listedPools)
+import Haskoin.Wallet.Commands.Scope (listedPools, workPortfolioOf)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account (poolAccounts)
@@ -59,7 +59,9 @@ data Clock = Clock
     clockZoneAt :: !(UTCTime -> IO TimeZone)
   }
 
--- | The activity of the active portfolio on the networks hw shows, or on
+-- | The activity of the portfolio the command works in, the active one
+-- unless a program names another ('workPortfolioOf'), on the networks hw
+-- shows, or on
 -- the one given, as txs chooses them ('listedPools'), over as many months
 -- as given, the last of which is the month of the clock.
 --
@@ -71,7 +73,7 @@ data Clock = Clock
 -- one network of the several that hw shows.
 activityAnswer :: Config -> Clock -> Maybe AnyNetwork -> Natural -> ExceptT Failure (DB IO) Response
 activityAnswer cfg clock netM count = do
-  portfolio <- requireActivePortfolio
+  portfolio <- workPortfolioOf cfg
   pools <- listedPools cfg portfolio netM
   groups <- forM pools $ \(On net pool) -> do
     accounts <- lift $ poolAccounts pool

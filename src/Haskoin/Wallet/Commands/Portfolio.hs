@@ -48,6 +48,7 @@ import Haskoin.Wallet.Commands.Answer (viewOfPortfolio)
 import Haskoin.Wallet.Commands.Backup (backUpBeforeLosing)
 import Haskoin.Wallet.Commands.Deletion (confirmDeletion, deletePortfolioNotice, deleteWalletNotice)
 import Haskoin.Wallet.Commands.Run (runDBResponse, runResponse)
+import Haskoin.Wallet.Commands.Scope (workPortfolioOf)
 import Haskoin.Wallet.Commands.Sync (terminalWatcher)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
@@ -380,7 +381,9 @@ passphraseHint = \case
     hintFor secret = "If " <> secret <> " was paid, check the passphrase: another passphrase, or none, gives another wallet."
 
 -- | Check a mnemonic and its passphrase, the shares of a backup, or a
--- master private key, against the active portfolio: they match when they give the key of
+-- master private key, against the portfolio the command works in, the
+-- active one unless a program names another ('workPortfolioOf'), before
+-- the secret is asked: they match when they give the key of
 -- every account the portfolio has. Nothing is written. An answer that
 -- they do not match makes hw exit with an error ('responseFailed').
 --
@@ -398,7 +401,7 @@ passphraseHint = \case
 cmdCheckMnemonic :: Config -> CheckMnemonic -> IO Response
 cmdCheckMnemonic cfg opts =
   runDBResponse cfg $ do
-    portfolio <- requireActivePortfolio
+    portfolio <- workPortfolioOf cfg
     accounts <- lift $ portfolioAccountRows portfolio.portfolioId
     secret <- askSeedSecret terminal
     seed <- orFail $ secretSeed secret

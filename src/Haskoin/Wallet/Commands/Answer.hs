@@ -9,14 +9,18 @@
 -- so that it shows what the command changed. The address, the coin or the
 -- transaction may be of another portfolio than the active one, when the
 -- command found it from what the user named. So these answers carry the
--- active portfolio, for the screen to say when the portfolio shown is
--- another one ("Haskoin.Wallet.Cli.Response").
+-- portfolio the command works in, for the screen to say when the
+-- portfolio shown is another one ("Haskoin.Wallet.Cli.Response"). Each
+-- takes it from where the command works (the type t'Workplace'), and
+-- none reads the active portfolio.
 module Haskoin.Wallet.Commands.Answer
   ( viewOfPortfolio,
+    viewOfWorkPortfolio,
     fundsAt,
     addressAnswer,
     retaggedAnswer,
     txAnswer,
+    labelledAnswer,
     seenFromPlace,
     SectionSync (..),
     sectionSync,
@@ -35,6 +39,7 @@ import Data.Text (Text)
 import Haskoin
 import Haskoin.Wallet.Cli.PrettyPrinter.Place (SeenFrom (..))
 import Haskoin.Wallet.Cli.Response
+import Haskoin.Wallet.Commands.Scope (ofWorkplace)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
@@ -49,17 +54,34 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Failure (Failure)
-import Haskoin.Wallet.Network (AnyNetwork, HwNetwork, On (..))
+import Haskoin.Wallet.Network (AnyNetwork, HwNetwork, On (..), onNetwork)
 import Haskoin.Wallet.Tags (ShownTag (..))
 
 -- | A portfolio as the answers show it, with what its coins are worth
 -- and what it can spend now on each network hw shows. Its hidden
 -- networks are left out of every view of it, and of its JSON. The view
 -- only says whether the portfolio is used on one of them
--- ('viewUsedOnHidden'), without a name.
+-- ('viewUsedOnHidden'), without a name. The view marks the active
+-- portfolio of the database: it is for the commands about the wallets
+-- and the active portfolio themselves, as portfolios and switch.
 viewOfPortfolio :: Config -> Portfolio -> ExceptT Failure (DB IO) PortfolioView
 viewOfPortfolio cfg portfolio = do
-  view <- portfolioView portfolio coinTotals
+  activeM <- lift activePortfolioId
+  shownView cfg activeM portfolio
+
+-- | The portfolio a command works in, as the answers show it
+-- ('viewOfPortfolio'): the answer of the command that describes it. It
+-- is marked as active, since the command works in it. A program that
+-- named it reads the same answer whichever portfolio a terminal made
+-- active.
+viewOfWorkPortfolio :: Config -> Portfolio -> ExceptT Failure (DB IO) PortfolioView
+viewOfWorkPortfolio cfg portfolio = shownView cfg (Just portfolio.portfolioId) portfolio
+
+-- | The view of a portfolio on the networks hw shows, given the key of
+-- the portfolio that it marks as active, if any
+shownView :: Config -> Maybe DBPortfolioId -> Portfolio -> ExceptT Failure (DB IO) PortfolioView
+shownView cfg activeM portfolio = do
+  view <- portfolioView activeM portfolio coinTotals
   return
     view
       { viewNetworks = onShownNetworks cfg networkViewNetwork (viewNetworks view),
@@ -92,8 +114,8 @@ fundsAt everSynced totals addr
 -- ("Haskoin.Wallet.Contacts"). Every command that answers with an address
 -- of the wallet then tells the user, receive at the moment it gives such
 -- an address out.
-addressAnswer :: DBAccountId -> DBAddress -> ExceptT Failure (DB IO) Response
-addressAnswer = retaggedAnswer AddTags Nothing
+addressAnswer :: Workplace -> DBAccountId -> DBAddress -> ExceptT Failure (DB IO) Response
+addressAnswer work = retaggedAnswer work AddTags Nothing
 
 -- | The answer of tag and of untag about an address of the account: the
 -- address, as 'addressAnswer' shows it, then, when the command went down
@@ -101,8 +123,8 @@ addressAnswer = retaggedAnswer AddTags Nothing
 -- followed it, each read again as it is now, and where the tags stopped
 -- (@stopShown@). There may be none, and the answer then says so: the user
 -- asked for them.
-retaggedAnswer :: Retag -> Maybe ChainRetagged -> DBAccountId -> DBAddress -> ExceptT Failure (DB IO) Response
-retaggedAnswer retag followedM accId addr = do
+retaggedAnswer :: Workplace -> Retag -> Maybe ChainRetagged -> DBAccountId -> DBAddress -> ExceptT Failure (DB IO) Response
+retaggedAnswer work retag followedM accId addr = do
   acc <- getAccountById accId
   ref <- accountRefOf acc
   (shown, funds, tags) <- addressShown addr
@@ -111,7 +133,7 @@ retaggedAnswer retag followedM accId addr = do
   contactM <- lift $ contactAt (accountNetwork acc) (dBAddressAddress addr)
   changeM <- forM followedM $ \followed ->
     ChangeFollowed retag <$> mapM addressShown followed.chainChanged <*> mapM stopShown followed.chainStops
-  ResponseAddress ref shown funds tags contactM changeM <$> activePortfolioRef
+  return (ResponseAddress ref shown funds tags contactM changeM (workRef work))
   where
     stopShown :: ChainStop -> ExceptT Failure (DB IO) ChangeStop
     stopShown stop =
@@ -138,16 +160,27 @@ addressShown addr = do
 -- found it from the transaction. A transaction in preparation says which
 -- of its outputs a recovery from the mnemonic would not find
 -- ('fillPastGap').
-txAnswer :: (HwNetwork n) => Config -> Pool n -> TxInfo n -> ExceptT Failure (DB IO) Response
-txAnswer cfg pool info = do
+txAnswer :: (HwNetwork n) => Config -> Workplace -> Pool n -> TxInfo n -> ExceptT Failure (DB IO) Response
+txAnswer cfg work pool info = do
   place <- poolPlace pool
   filled <- fillPastGap (configGap cfg) pool info
-  ResponseTx (On pool.poolNetwork (Placed (placePortfolio place) filled)) <$> activePortfolioRef
+  return (ResponseTx (On pool.poolNetwork (Placed (placePortfolio place) filled)) (workRef work))
 
--- | The portfolio of a place, with the active portfolio, as the view of a
--- transaction names them: what signtx and broadcast show before they ask
-seenFromPlace :: Place -> ExceptT Failure (DB IO) SeenFrom
-seenFromPlace place = SeenFrom (placePortfolio place) <$> activePortfolioRef
+-- | The answer of label, tag and untag about a transaction, given the
+-- transaction as each portfolio that holds it sees it now: its views on
+-- the networks hw shows. A program that named a portfolio reads the view
+-- of that portfolio alone, as show gives it ('ofWorkplace'), though the
+-- label and the tags changed in every portfolio that holds the
+-- transaction.
+labelledAnswer :: Config -> Workplace -> TxEdit -> [On (Placed TxInfo)] -> Response
+labelledAnswer cfg work edit views =
+  ResponseLabelledTxs edit (ofWorkplace work (\(On _ placed) -> placed.placedPortfolio) (onShownNetworks cfg onNetwork views)) (workRef work)
+
+-- | The portfolio of a place, with the portfolio the command works in,
+-- as the view of a transaction names them: what signtx and broadcast
+-- show before they ask
+seenFromPlace :: Workplace -> Place -> SeenFrom
+seenFromPlace work place = SeenFrom (placePortfolio place) (workRef work)
 
 -- | How a listing counts the addresses of an account, for the widths of
 -- its paths
@@ -198,7 +231,7 @@ grouped state answer group rows
 -- | The answer showing a coin, with the account that holds it. The account
 -- may be of another portfolio than the active one: show, lockcoin and
 -- unlockcoin find the coin in every portfolio.
-coinAnswer :: (AnyNetwork, DBCoin) -> On (Placed JsonCoin) -> ExceptT Failure (DB IO) Response
-coinAnswer (_, row) coin = do
+coinAnswer :: Workplace -> (AnyNetwork, DBCoin) -> On (Placed JsonCoin) -> ExceptT Failure (DB IO) Response
+coinAnswer work (_, row) coin = do
   account <- getAccountById (dBCoinAccount row)
-  ResponseCoin (accountKind account) coin <$> activePortfolioRef
+  return (ResponseCoin (accountKind account) coin (workRef work))

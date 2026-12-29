@@ -28,8 +28,9 @@
 -- deleting wallet0 leaves wallet1 as it is, and the next wallet made is
 -- wallet0 again.
 --
--- This module holds the rows of the two tables, the active portfolio, the
--- one a command works in ('requireActivePortfolio', 'switchTo'), and how
+-- This module holds the rows of the two tables, the active portfolio
+-- ('switchTo'), where a command works, in the active portfolio or in the
+-- one a program names ('workplace'), and how
 -- the answers name a portfolio, a network of it, and an account of it (the
 -- types t'PortfolioRef', t'Place' and t'AccountRef'), and the wallets of a
 -- database with their portfolios as the views that list wallets show them
@@ -43,6 +44,7 @@ import Control.Monad.Except
 import Control.Monad.IO.Class (MonadIO (liftIO))
 import Control.Monad.Reader (MonadTrans (lift))
 import Data.Bytewise.Json (FromJSON (..), Object, Pair, Parser, ToJSON (..), object, withObject, (.:), (.=))
+import Data.Foldable (find)
 import Data.Kind (Type)
 import Data.Maybe (isJust, isNothing, listToMaybe)
 import Data.String.Conversions (cs)
@@ -50,8 +52,10 @@ import Data.Text (Text)
 import Data.Time (UTCTime, getCurrentTime)
 import qualified Database.Persist as P
 import Haskoin
+import Haskoin.Wallet.Config (InPortfolio (..))
 import Haskoin.Wallet.Database
-import Haskoin.Wallet.Failure (Failure, failWith, failureSaying)
+import Haskoin.Wallet.Failure (Failure, failBecause, failWith, failureBecause, failureSaying)
+import qualified Haskoin.Wallet.Failure as Reason (Reason (..))
 import Haskoin.Wallet.Keys (AccountKind, accountDeriv, indexFits, kindName)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), networkNamed)
 import Haskoin.Wallet.Util (jsonTime, liftMaybe)
@@ -509,6 +513,125 @@ activeAfterFrom before = do
   after <- activePortfolioRef
   return ((\ref -> ActiveAfter ref (isNothing before)) <$> after)
 
+{- Where a command works -}
+
+-- A person at a terminal works in the active portfolio. A program that
+-- runs hw names the portfolio of each command, with --in-wallet and
+-- --in-portfolio, since a terminal may switch between two of its
+-- commands. Both are one value for a command, its workplace: the command
+-- asks for it once, with 'workplace', before any question, any secret
+-- and any change, and never reads the active portfolio itself. So a
+-- command cannot work in the active portfolio by an oversight when a
+-- program named another one.
+
+-- | Where a command works.
+--
+-- The two cases differ in more than the portfolio. Some commands find
+-- their portfolio from what they are given: an address, a coin, a
+-- transaction, the destinations of a sweep. In the active portfolio,
+-- such a command works wherever the thing is, and the active portfolio
+-- only settles a choice between several. With a portfolio named, the
+-- command keeps to it: what is elsewhere is refused
+-- ('Haskoin.Wallet.Failure.NotInPortfolio'), and nothing changes.
+data Workplace
+  = -- | The active portfolio, when the database has one: a command typed
+    -- with no --in-wallet and no --in-portfolio
+    AtActive !(Maybe Portfolio)
+  | -- | The portfolio that --in-wallet and --in-portfolio name, which the
+    -- command keeps to
+    AtNamed !Portfolio
+  deriving (Eq, Show)
+
+-- | Where a command works, given the portfolio its command line names,
+-- if any: that portfolio, or else the active one. It is the one place
+-- where a command that works in a portfolio learns which one, and the
+-- active portfolio is not read when one is named.
+--
+-- A portfolio named that the database does not have is refused, with a
+-- reason of its own ('Haskoin.Wallet.Failure.UnknownPortfolio'): a terminal deleted its
+-- wallet since the program listed the portfolios, or the wallet is of
+-- another database. The index of a wallet is not asked: another wallet
+-- may have taken it.
+workplace :: (MonadUnliftIO m) => Maybe InPortfolio -> ExceptT Failure (DB m) Workplace
+workplace = maybe (AtActive <$> activePortfolio) (fmap AtNamed . portfolioIn)
+
+-- | The portfolio that a command line names by the fingerprint of its
+-- wallet and its index, or the refusal that says which of the two the
+-- database does not have
+portfolioIn :: (MonadUnliftIO m) => InPortfolio -> ExceptT Failure (DB m) Portfolio
+portfolioIn named = do
+  held <- lift $ walletWithFingerprint named.inPortfolioWallet
+  (walletId, wallet) <-
+    liftMaybe (failureBecause Reason.UnknownPortfolio ("The database has no wallet with the fingerprint " <> fingerprint <> ": portfolios lists the wallets")) held
+  found <- lift $ portfolioAt walletId named.inPortfolioIndex
+  case found of
+    Just (key, row) -> return (Portfolio key row walletId wallet)
+    Nothing ->
+      failBecause Reason.UnknownPortfolio $
+        "The wallet " <> fingerprint <> ", " <> cs (walletName (walletIndex wallet)) <> ", has no " <> cs (portfolioName named.inPortfolioIndex) <> ": portfolios lists the portfolios"
+  where
+    fingerprint = cs (fingerprintToText named.inPortfolioWallet)
+
+-- | The portfolio a command works in, if the database has one
+workPortfolio :: Workplace -> Maybe Portfolio
+workPortfolio work = case work of
+  AtActive activeM -> activeM
+  AtNamed named -> Just named
+
+-- | The portfolio a command works in, the one that takes an address, a
+-- label or a payment. A database without any portfolio has none, and the
+-- command is refused ('noWallets').
+requireWorkPortfolio :: (MonadError Failure m) => Workplace -> m Portfolio
+requireWorkPortfolio = maybe (throwError (failureSaying noWallets)) return . workPortfolio
+
+-- | The portfolio that a program named, which its command keeps to, or
+-- Nothing for a command that works in the active portfolio
+namedPortfolio :: Workplace -> Maybe Portfolio
+namedPortfolio work = case work of
+  AtActive _ -> Nothing
+  AtNamed named -> Just named
+
+-- | How the answers name the portfolio a command works in, for the
+-- screen to say when a portfolio shown is another one
+workRef :: Workplace -> Maybe PortfolioRef
+workRef = fmap portfolioRef . workPortfolio
+
+-- | The key of the portfolio a command works in: the one that settles
+-- between several portfolios, and that a view marks as active
+workId :: Workplace -> Maybe DBPortfolioId
+workId = fmap (.portfolioId) . workPortfolio
+
+-- | What a command works on among the candidates it found in several
+-- portfolios ('chosenAt')
+data Chosen a
+  = -- | The one to work on
+    ChosenOne !a
+  | -- | None is of this portfolio, which a program named: the command
+    -- refuses ('Haskoin.Wallet.Failure.NotInPortfolio')
+    NotOfNamed !Portfolio
+  | -- | They are of several portfolios, and the active portfolio is none
+    -- of them: nothing says which one is meant
+    Undecided
+
+-- | What a command works on among the candidates it found for what the
+-- user named, at least one, given the portfolio of each. In the active
+-- portfolio, a lone candidate is taken wherever it is, and among several
+-- the one of the active portfolio: the user who switched to a portfolio
+-- means that one. With a portfolio named, only its candidate is taken,
+-- and a candidate of another portfolio never is.
+--
+-- The candidates are on one network, which the caller settled first, so
+-- a portfolio has one at most.
+chosenAt :: Workplace -> (a -> DBPortfolioId) -> [a] -> Chosen a
+chosenAt work portfolioOf candidates = case work of
+  AtNamed named -> maybe (NotOfNamed named) ChosenOne (ofPortfolio named)
+  AtActive activeM
+    | [only] <- candidates -> ChosenOne only
+    | Just one <- ofPortfolio =<< activeM -> ChosenOne one
+    | otherwise -> Undecided
+  where
+    ofPortfolio portfolio = find ((== portfolio.portfolioId) . portfolioOf) candidates
+
 {- Naming a wallet and a portfolio -}
 
 -- | The wallet of an index the user typed, or a refusal that tells where
@@ -578,8 +701,11 @@ switchCommandText ref = "switch " <> show (refPortfolio ref) <> " --wallet " <> 
 
 -- | A portfolio as a sentence names it: "portfolio0 of wallet0"
 portfolioText :: Portfolio -> String
-portfolioText portfolio =
-  cs (portfolioName (portfolioIndex portfolio.portfolioRow)) <> " of " <> cs (walletName (walletIndex portfolio.portfolioWallet))
+portfolioText = portfolioRefText . portfolioRef
+
+-- | A portfolio as a sentence names it, from how the answers name it
+portfolioRefText :: PortfolioRef -> String
+portfolioRefText ref = cs (portfolioName (refPortfolio ref)) <> " of " <> cs (walletName (refWallet ref))
 
 {- The wallets as the views list them -}
 

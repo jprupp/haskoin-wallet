@@ -57,6 +57,7 @@ command with what it does.
 - [Scripts](scripts.md)
   - [Reading a listing](scripts.md#reading-a-listing)
   - [The events of a sync](scripts.md#the-events-of-a-sync)
+  - [The portfolio a program names](scripts.md#the-portfolio-a-program-names)
   - [The reason of a failure](scripts.md#the-reason-of-a-failure)
 - [Configuration](configuration.md)
   - [The setup](configuration.md#the-setup)

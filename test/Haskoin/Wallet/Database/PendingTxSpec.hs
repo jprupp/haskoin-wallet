@@ -1301,7 +1301,7 @@ sendingFileSpec =
         pendingHash <- importTo accId unsigned
         -- The file the offline signer returns
         (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
-        (sent, _) <- sendSigned cfg (btcStores (toStore (storeKnowing signed))) withoutAsking Nothing Nothing signed
+        (sent, _) <- sendSigned cfg (btcStores (toStore (storeKnowing signed))) withoutAsking (AtActive Nothing) Nothing signed
         liftIO $ case sent of
           SentPending (On _ (Placed _ info)) -> pendingFlags info `shouldBe` Just ((pendingHash, True, True, False))
           SentOutside _ _ -> expectationFailure "A transaction of the wallet was sent as an outside one"
@@ -1317,7 +1317,7 @@ sendingFileSpec =
         unsigned <- unsignedPayment cfg accId
         (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         pendingHash <- importTo accId signed {txSignDataLabel = "Rent of October"}
-        (sent, _) <- sendSigned cfg (btcStores (toStore (storeKnowing signed))) withoutAsking Nothing Nothing signed {txSignDataLabel = "Rent"}
+        (sent, _) <- sendSigned cfg (btcStores (toStore (storeKnowing signed))) withoutAsking (AtActive Nothing) Nothing signed {txSignDataLabel = "Rent"}
         liftIO $ case sent of
           SentPending (On _ (Placed _ info)) -> (pendingFlags info, txInfoLabel info) `shouldBe` (Just (pendingHash, True, True, False), "Rent of October")
           SentOutside _ _ -> expectationFailure "A transaction of the wallet was sent as an outside one"
@@ -1329,7 +1329,7 @@ sendingFileSpec =
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
         (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
-        (sent, _) <- sendSigned cfg (btcStores (toStore (storeKnowing signed))) withoutAsking Nothing Nothing signed
+        (sent, _) <- sendSigned cfg (btcStores (toStore (storeKnowing signed))) withoutAsking (AtActive Nothing) Nothing signed
         liftIO $ case sent of
           SentOutside net txid -> (net.name, txid) `shouldBe` ("btc", txHash (txSignDataTx signed))
           SentPending _ -> expectationFailure "A transaction the wallet does not hold was sent as pending"
@@ -1342,7 +1342,7 @@ sendingFileSpec =
         (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         lift $
           dbShouldFailWith "The transaction is pending on another network" $
-            sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking Nothing (Just (AnyNetwork bch)) signed
+            sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking (AtActive Nothing) (Just (AnyNetwork bch)) signed
     -- The payment is built but never held, as a file prepared elsewhere
     -- would be. The sync that follows the sending retires it, which
     -- brings it into the history.
@@ -1352,7 +1352,7 @@ sendingFileSpec =
         unsigned <- unsignedPayment cfg accId
         (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         published <- liftIO $ newIORef []
-        (sent, listing) <- sendSigned cfg (btcStores (notingPublished published (toStore (storeKnowing signed)))) withoutAsking Nothing (Just (AnyNetwork btc)) signed
+        (sent, listing) <- sendSigned cfg (btcStores (notingPublished published (toStore (storeKnowing signed)))) withoutAsking (AtActive Nothing) (Just (AnyNetwork btc)) signed
         liftIO $ listing `shouldBe` Listed
         liftIO $ case sent of
           SentOutside net txid -> (net.name, txid) `shouldBe` ("btc", txHash (txSignDataTx signed))
@@ -1366,7 +1366,7 @@ sendingFileSpec =
         unsigned <- unsignedPayment cfg accId
         (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         (ending, leftPending) <- endingAtListing accId
-        _ <- sendSigned cfg (btcStores (ending (toStore emptyStore))) withoutAsking Nothing (Just (AnyNetwork btc)) signed
+        _ <- sendSigned cfg (btcStores (ending (toStore emptyStore))) withoutAsking (AtActive Nothing) (Just (AnyNetwork btc)) signed
         liftIO $ leftPending `shouldReturn` [Just (nosigHash (txSignDataTx signed), True, True, False)]
     -- The other payment spends the coin of the file, which holds it
     -- first: the file cannot become pending beside it
@@ -1377,7 +1377,7 @@ sendingFileSpec =
         (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         other <- importTo accId =<< payment cfg accId [] (otherAddr 1) 7000
         (ending, leftPending) <- endingAtListing accId
-        _ <- sendSigned cfg (btcStores (ending (toStore emptyStore))) withoutAsking Nothing (Just (AnyNetwork btc)) signed
+        _ <- sendSigned cfg (btcStores (ending (toStore emptyStore))) withoutAsking (AtActive Nothing) (Just (AnyNetwork btc)) signed
         liftIO $ leftPending `shouldReturn` [Just (other, False, False, True)]
     -- The request went, and the answer was lost
     it "keeps as pending and sent a transaction of the wallet that it does not hold, when no answer says that the store took it" $
@@ -1385,7 +1385,7 @@ sendingFileSpec =
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
         (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
-        (sent, listing) <- sendSigned cfg (btcStores (maybePublishing "The store at https://api.haskoin.com/ could not be reached: it did not answer in time" (toStore emptyStore))) withoutAsking Nothing (Just (AnyNetwork btc)) signed
+        (sent, listing) <- sendSigned cfg (btcStores (maybePublishing "The store at https://api.haskoin.com/ could not be reached: it did not answer in time" (toStore emptyStore))) withoutAsking (AtActive Nothing) (Just (AnyNetwork btc)) signed
         liftIO $ listing `shouldBe` NotListed "The store at https://api.haskoin.com/ could not be reached: it did not answer in time. The transaction may have been handed to the network all the same"
         liftIO $ case sent of
           SentPending (On _ (Placed _ info)) -> pendingFlags info `shouldBe` Just ((nosigHash (txSignDataTx signed), True, True, False))
@@ -1397,7 +1397,7 @@ sendingFileSpec =
         (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         lift $
           dbShouldFailWith "The store at https://api.haskoin.com/ could not be reached: the connection failed" $
-            sendSigned cfg (btcStores (failingToPublish "The store at https://api.haskoin.com/ could not be reached: the connection failed" (toStore emptyStore))) withoutAsking Nothing (Just (AnyNetwork btc)) signed
+            sendSigned cfg (btcStores (failingToPublish "The store at https://api.haskoin.com/ could not be reached: the connection failed" (toStore emptyStore))) withoutAsking (AtActive Nothing) (Just (AnyNetwork btc)) signed
         pendingOf accId Nothing Nothing `dbShouldBeE` []
         lift (hasRawTx (txHash (txSignDataTx signed))) `dbShouldBeE` False
     -- The network may have the payment, and the wallet would have no
@@ -1407,7 +1407,7 @@ sendingFileSpec =
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
         (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
-        (sent, listing) <- sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking Nothing (Just (AnyNetwork btc)) signed
+        (sent, listing) <- sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking (AtActive Nothing) (Just (AnyNetwork btc)) signed
         liftIO $ listing `shouldBe` NotListed "The transaction was handed to the network but the store has not seen it after 10 seconds"
         liftIO $ case sent of
           SentPending (On _ (Placed _ info)) -> pendingFlags info `shouldBe` Just ((nosigHash (txSignDataTx signed), True, True, False))
@@ -1426,7 +1426,7 @@ sendingFileSpec =
         unsigned <- unsignedPayment cfg accId
         (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         other <- importTo accId =<< payment cfg accId [] (otherAddr 1) 7000
-        (sent, listing) <- sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking Nothing (Just (AnyNetwork btc)) signed
+        (sent, listing) <- sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking (AtActive Nothing) (Just (AnyNetwork btc)) signed
         liftIO $ listing `shouldBe` NotListed "The transaction was handed to the network but the store has not seen it after 10 seconds"
         liftIO $ sent `shouldBe` SentOutside (AnyNetwork btc) (txHash (txSignDataTx signed))
         ((pendingFlags <$>) <$> pendingOf accId Nothing Nothing)
@@ -1444,7 +1444,7 @@ sendingFileSpec =
         otherHash <- importTo accId other
         (signed, _) <- orFail $ signWalletTx btc unsigned {txSignDataReplaces = [txHash (txSignDataTx other)]} [(Bip44, testAccountKey)]
         let pendingHash = nosigHash (txSignDataTx signed)
-        (sent, _) <- sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking Nothing (Just (AnyNetwork btc)) signed
+        (sent, _) <- sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking (AtActive Nothing) (Just (AnyNetwork btc)) signed
         liftIO $ case sent of
           SentPending (On _ (Placed _ info)) -> pendingFlags info `shouldBe` Just (pendingHash, True, True, False)
           SentOutside _ _ -> expectationFailure "A transaction of the wallet that the store does not list was not kept"
@@ -1461,7 +1461,7 @@ sendingFileSpec =
         (paidHash, paid) <- signedPending cfg accId
         lift (setPendingTxOnline paidHash) `dbShouldBeE` 1
         (signed, _) <- orFail $ signWalletTx btc replacementOfFunding {txSignDataReplaces = [txHash (txSignDataTx paid)]} [(Bip44, testAccountKey)]
-        _ <- sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking Nothing (Just (AnyNetwork btc)) signed
+        _ <- sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking (AtActive Nothing) (Just (AnyNetwork btc)) signed
         ((pendingFlags <$>) <$> pendingOf accId Nothing Nothing)
           `dbShouldBeE` [Just (nosigHash (txSignDataTx signed), True, True, False)]
     -- The payment is never held, as a file prepared elsewhere: its nosigHash
@@ -1472,7 +1472,7 @@ sendingFileSpec =
         unsigned <- unsignedPayment cfg accId
         (signed, _) <- orFail $ signWalletTx btc unsigned [(Bip44, testAccountKey)]
         seen <- liftIO $ newIORef []
-        _ <- sendSigned cfg (btcStores (toStore (storeKnowing signed))) (noting seen) Nothing (Just (AnyNetwork btc)) signed
+        _ <- sendSigned cfg (btcStores (toStore (storeKnowing signed))) (noting seen) (AtActive Nothing) (Just (AnyNetwork btc)) signed
         liftIO $ readIORef seen `shouldReturn` [("btc", Just (nosigHash (txSignDataTx signed), True, False, False))]
     it "sends nothing when the step before sending refuses a transaction the wallet does not hold" $
       inDatabaseE $ do
@@ -1482,7 +1482,7 @@ sendingFileSpec =
         published <- liftIO $ newIORef []
         lift $
           dbShouldFailWith "The transaction was not sent" $
-            sendSigned cfg (btcStores (notingPublished published (toStore (storeKnowing signed)))) refusing Nothing (Just (AnyNetwork btc)) signed
+            sendSigned cfg (btcStores (notingPublished published (toStore (storeKnowing signed)))) refusing (AtActive Nothing) (Just (AnyNetwork btc)) signed
         liftIO $ readIORef published `shouldReturn` []
     it "refuses a transaction the wallet does not hold whose signatures do not check out" $
       inDatabaseE $ do
@@ -1492,14 +1492,14 @@ sendingFileSpec =
         let broken = signed {txSignDataTx = withBrokenSignature (txSignDataTx signed)}
         lift $
           dbShouldFailWith "Invalid signature for input 0 (1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj)" $
-            sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking Nothing (Just (AnyNetwork btc)) broken
+            sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking (AtActive Nothing) (Just (AnyNetwork btc)) broken
     it "refuses an unsigned file" $
       inDatabaseE $ do
         (accId, _) <- testNewAcc
         unsigned <- unsignedPayment cfg accId
         lift $
           dbShouldFailWith "The transaction is not signed" $
-            sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking Nothing (Just (AnyNetwork btc)) unsigned
+            sendSigned cfg (sameStores (toStore emptyStore)) withoutAsking (AtActive Nothing) (Just (AnyNetwork btc)) unsigned
 
 deletingSpec :: Spec
 deletingSpec =
@@ -1928,8 +1928,8 @@ poolOfTxSpec =
         -- The pool as the commands look for it, with the active portfolio
         -- of the database
         poolFound netM fallback tsd = do
-          activeM <- lift activePortfolioId
-          transactionPool (showingEveryNetwork cfg {configDefaultNetwork = fallback}) activeM netM tsd
+          work <- workplace Nothing
+          transactionPool (showingEveryNetwork cfg {configDefaultNetwork = fallback}) work PayerOrPayee netM tsd
     it "is the pool that holds it pending" $
       inDatabaseE $ do
         (accId, _) <- testNewAcc
@@ -2129,8 +2129,8 @@ poolOfTxSpec =
     it "is on the one network hw shows among the test networks that share its keys, whatever the default network" $
       inDatabaseE $ do
         portfolio <- testPortfolio
-        activeM <- lift activePortfolioId
-        found (transactionPool (showingNetworks [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTest4] cfg) activeM Nothing testnetSpend)
+        work <- workplace Nothing
+        found (transactionPool (showingNetworks [AnyNetwork btc, AnyNetwork bch, AnyNetwork btcTest4] cfg) work PayerOrPayee Nothing testnetSpend)
           `dbShouldBeE` Just (On btcTest4 (portfolioPool portfolio btcTest4))
 
     -- The default configuration shows btc and bch. Read as a transaction
@@ -2138,28 +2138,28 @@ poolOfTxSpec =
     it "is refused when the transaction involves hidden networks alone, naming them, with the command that shows one" $
       inDatabaseE $ do
         _ <- testPortfolio
-        activeM <- lift activePortfolioId
+        work <- workplace Nothing
         lift $
           dbShouldFailWith "The transaction is on btctest, btctest4, btcreg, bchtest3, bchtest4 and bchreg, which are hidden. To show one of them, such as btctest, run this command, with the address of its haskoin-store for URL, or offline to work on it without a server:\n  hw setconfig --host btctest=URL" $
             found $
-              transactionPool cfg activeM Nothing testnetSpend
+              transactionPool cfg work PayerOrPayee Nothing testnetSpend
 
     it "is refused when the file, or --network, names a hidden network, with the command that shows it" $
       inDatabaseE $ do
         _ <- testPortfolio
-        activeM <- lift activePortfolioId
+        work <- workplace Nothing
         lift $
           dbShouldFailWith "The transaction is on btctest4, which is hidden. To show btctest4, run this command, with the address of its haskoin-store for URL, local for the indexer of hw, or offline to work on it without a server:\n  hw setconfig --host btctest4=URL" $
             found $
-              transactionPool cfg activeM (Just (AnyNetwork btcTest4)) testnetSpend
+              transactionPool cfg work PayerOrPayee (Just (AnyNetwork btcTest4)) testnetSpend
 
     -- A transaction between addresses of no portfolio stays outside the
     -- wallet, with the test networks hidden
     it "is no pool for a transaction that involves no portfolio, though hw hides networks" $
       inDatabaseE $ do
         _ <- testPortfolio
-        activeM <- lift activePortfolioId
-        found (transactionPool cfg activeM Nothing outsideTx) `dbShouldBeE` Nothing
+        work <- workplace Nothing
+        found (transactionPool cfg work PayerOrPayee Nothing outsideTx) `dbShouldBeE` Nothing
 
 -- The pending payment fecdc9bb spends the coin of 20000 of the funded
 -- account, 14e52a55:0. The file spends that coin whole: 19000 to another

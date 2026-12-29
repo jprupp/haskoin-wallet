@@ -688,9 +688,14 @@ coinsUnspendable totals = totals.coinsTotal - totals.coinsSpendable
 -- compute: see 'Haskoin.Wallet.Database.Coin.coinTotals'. No network is
 -- left out, so 'viewUsedOnHidden' is false: the caller that leaves the
 -- hidden networks out sets it.
-portfolioView :: (MonadUnliftIO m) => Portfolio -> (forall n. (HwNetwork n) => Pool n -> ExceptT Failure (DB m) CoinTotals) -> ExceptT Failure (DB m) PortfolioView
-portfolioView portfolio totalsOf = do
-  activeM <- lift activePortfolioId
+--
+-- The view says whether the portfolio is the one the commands work in
+-- ('viewActive'), given the key of that one, if any
+-- ('Haskoin.Wallet.Database.Portfolio.workId'): the active portfolio,
+-- or the portfolio that a program named for its command, which takes the
+-- place of the active one in the whole command.
+portfolioView :: (MonadUnliftIO m) => Maybe DBPortfolioId -> Portfolio -> (forall n. (HwNetwork n) => Pool n -> ExceptT Failure (DB m) CoinTotals) -> ExceptT Failure (DB m) PortfolioView
+portfolioView activeM portfolio totalsOf = do
   accounts <- lift $ portfolioAccountRows portfolio.portfolioId
   networks <- forM (nub (accountNetwork . snd <$> accounts)) $ \named@(AnyNetwork net) -> do
     let onNet = [acc | (_, acc) <- accounts, accountNetwork acc == named]

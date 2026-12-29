@@ -15,6 +15,7 @@
 module Haskoin.Wallet.Commands.Contact
   ( NamedAddress (..),
     namedAddress,
+    ownAddressAt,
     notHeldOrKept,
     notHeldToShow,
     contactAnswer,
@@ -24,8 +25,8 @@ module Haskoin.Wallet.Commands.Contact
   )
 where
 
-import Control.Monad (forM, forM_)
-import Control.Monad.Except (ExceptT (..))
+import Control.Monad (forM, forM_, when)
+import Control.Monad.Except (ExceptT (..), throwError)
 import Control.Monad.Trans.Class (lift)
 import Data.List (genericTake, intercalate, nub)
 import qualified Data.Map.Strict as Map
@@ -38,6 +39,7 @@ import Haskoin.Wallet.Cli.Listing
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Deletion (confirmDeletion, deleteContactNotice)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
+import Haskoin.Wallet.Commands.Scope (heldAt, notInNamed)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Contacts (Contact (..), Holder)
 import Haskoin.Wallet.Database
@@ -45,7 +47,7 @@ import Haskoin.Wallet.Database.Address
 import Haskoin.Wallet.Database.Contact
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
-import Haskoin.Wallet.Failure (Failure, failWith, orFail)
+import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, orFail)
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Network (AnyNetwork (..), On (..), onNetwork, portfolioNetworks, withAnyNetwork)
 import Haskoin.Wallet.PayeeAddress (LegacyForm, PayeeUse (..), legacyForm, legacyRefusal, payeeAddress)
@@ -71,12 +73,41 @@ data NamedAddress
 -- ('chooseOnNetwork'): the one on --network, or the only one, or else
 -- the one on the default network. The first argument is the refusal of
 -- an address that is in neither.
-namedAddress :: String -> Config -> Maybe AnyNetwork -> Text -> ExceptT Failure (DB IO) NamedAddress
-namedAddress notFound cfg netM typed = do
+--
+-- A program that named the portfolio of its command gets an address of
+-- that portfolio or a refusal ('ownAddressAt'): the address book, which
+-- is of no portfolio, is not looked in.
+namedAddress :: String -> Config -> Workplace -> Maybe AnyNetwork -> Text -> ExceptT Failure (DB IO) NamedAddress
+namedAddress notFound cfg work netM typed = do
   own <- lift $ findAddressByText typed
-  if not (null own)
-    then (\(_, accId, row) -> OwnAddress accId row) <$> addressByTextOr notFound cfg netM typed
-    else uncurry (flip BookAddress) <$> contactNamed notFound cfg netM typed
+  case namedPortfolio work of
+    Nothing | null own -> uncurry (flip BookAddress) <$> contactNamed notFound cfg netM typed
+    _ -> (\(_, accId, row) -> OwnAddress accId row) <$> ownAmong notFound cfg work netM typed own
+
+-- | The address of a wallet of the database that the user typed, with
+-- its account and its portfolio, where the command works: what signmsg
+-- takes, which signs for no contact. In the active portfolio, the
+-- address is found in every portfolio ('addressByText'). With a
+-- portfolio named by a program, it is found in that portfolio only. An
+-- address of another portfolio, a contact and an address that the
+-- database does not have are then refused with the reason
+-- 'Haskoin.Wallet.Failure.NotInPortfolio', and the sentence says where
+-- the address is. The first argument is the refusal of an address that
+-- no wallet has.
+ownAddressAt :: String -> Config -> Workplace -> Maybe AnyNetwork -> Text -> ExceptT Failure (DB IO) (Portfolio, DBAccountId, DBAddress)
+ownAddressAt notHeld cfg work netM typed = ownAmong notHeld cfg work netM typed =<< lift (findAddressByText typed)
+
+-- | 'ownAddressAt', given every row the wallets have for the address
+ownAmong :: String -> Config -> Workplace -> Maybe AnyNetwork -> Text -> [(Portfolio, DBAccountId, DBAddress)] -> ExceptT Failure (DB IO) (Portfolio, DBAccountId, DBAddress)
+ownAmong notHeld cfg work netM typed found = do
+  forM_ (namedPortfolio work) $ \named -> when (null found) $ do
+    contacts <- lift (contactsNamed typed)
+    throwError . notInNamed named what . Just $
+      if null contacts then "the wallet has not generated it on this computer" else "it is a contact of the address book"
+  kept <- heldAt work what (\(portfolio, _, _) -> portfolioRef portfolio) found
+  addressAmong (failureSaying notHeld) cfg netM typed kept
+  where
+    what = "The address " <> cs typed
 
 -- | The one contact an address the user typed names, with its network,
 -- or the refusal given when the address book has none with it

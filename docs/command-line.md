@@ -30,6 +30,7 @@ Did you mean one of these?
     newcontact
 
 Usage: hw COMMAND [-u|--unit UNIT] [-j|--json] [--no-pager]
+          [--in-wallet FINGERPRINT] [--in-portfolio INT]
        hw COMMAND --help
        hw --version
 
@@ -117,6 +118,12 @@ These options work with every command, before or after it:
 | `--unit UNIT` | Sets the unit of the amounts shown, and of the amounts typed without a unit: `btc`, `bch`, `bit` or `sat`. `btc` and `bch` both stand for whole coins, which show as `btc` on Bitcoin and as `bch` on Bitcoin Cash. A command that reads amounts refuses the one of the other chain. See [Amounts](#amounts). A bit is 100 satoshis. Without it, the unit is the one that the key `unit` of the [configuration](configuration.md#configuration) names, or `btc`. [`setconfig --unit`](wallets-and-portfolios.md#hw-setconfig) sets that key. In [`hw showconfig --unit`](wallets-and-portfolios.md#hw-showconfig), the option takes no value and shows that key. |
 | `--json` | Prints the answer as JSON. Questions and warnings go to stderr. |
 | `--no-pager` | Prints a listing, a help, or a transaction shown before a question, as it is, through no pager. |
+
+`--in-wallet` and `--in-portfolio` go before or after the command too, but not
+with every command. They are for a program that runs `hw`, and you do not type
+them. They name the portfolio that one command works in, in place of the
+[active portfolio](wallets-and-portfolios.md#the-active-portfolio): see
+[The portfolio a program names](scripts.md#the-portfolio-a-program-names).
 
 ## Amounts
 

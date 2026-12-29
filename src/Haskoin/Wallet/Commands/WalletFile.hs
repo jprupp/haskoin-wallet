@@ -17,6 +17,7 @@ import Control.Monad.Trans.Class (lift)
 import Data.Maybe (isNothing)
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Run (runDBResponse)
+import Haskoin.Wallet.Commands.Scope (workplaceOf)
 import Haskoin.Wallet.Commands.TagLock (tellingStopped)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
@@ -59,6 +60,9 @@ notAWalletFile =
 -- the user locked. Without options, the file holds every portfolio of
 -- every wallet, then the address book ('databaseRecords'). --wallet and
 -- --portfolio write less (@portfoliosToExport@), and no address book.
+-- A program that names the portfolio of the command with --in-wallet and
+-- --in-portfolio gets the file of that portfolio alone, as --wallet and
+-- --portfolio write it.
 --
 -- A database without a wallet may hold an address book, since a contact
 -- is of no wallet. The file is then the address book alone, which
@@ -70,11 +74,13 @@ notAWalletFile =
 cmdExportWallet :: Config -> Maybe Natural -> Maybe Natural -> FilePath -> IO Response
 cmdExportWallet cfg walletM portfolioM file =
   runDBResponse cfg $ do
-    portfolios <- portfoliosToExport walletM portfolioM
+    work <- workplaceOf cfg
+    portfolios <- maybe (portfoliosToExport walletM portfolioM) (return . pure) (namedPortfolio work)
     checkFileToWrite file
     -- The address book goes in the file of the whole database alone: a
     -- file narrowed to a wallet or a portfolio is made to show less
-    records <- if isNothing walletM && isNothing portfolioM then databaseRecords portfolios else walletRecords portfolios
+    let whole = isNothing walletM && isNothing portfolioM && isNothing (namedPortfolio work)
+    records <- if whole then databaseRecords portfolios else walletRecords portfolios
     liftEitherIO $ writeTextFile file (recordsText records)
     return $ ResponseFile file
 

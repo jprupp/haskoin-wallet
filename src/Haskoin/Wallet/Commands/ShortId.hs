@@ -20,24 +20,26 @@ module Haskoin.Wallet.Commands.ShortId
     namingPending,
     noLongerPending,
     chainTxidOf,
-    walletTxHashOf,
-    walletCoinOf,
+    walletTxHashAt,
+    walletCoinAt,
     coinNamed,
-    shownViews,
+    heldViews,
   )
 where
 
-import Control.Monad (forM, unless)
+import Control.Monad (forM, unless, void, when)
 import Control.Monad.Except (ExceptT (..), catchError, runExceptT, throwError)
 import Control.Monad.Trans.Class (lift)
 import Data.List (nub)
-import Data.Maybe (catMaybes, fromMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust)
 import Haskoin
-import Haskoin.Wallet.Commands.Scope (shownAmong)
+import Haskoin.Wallet.Commands.Scope (heldAt, shownAmong, unknownAt)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
+import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.PendingTx
+import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Failure (Failure, failWith, failureText, orFail)
 import Haskoin.Wallet.Network (On (..), onNetwork)
@@ -54,18 +56,32 @@ pendingHashOf = fullHashOf noPendingTx pendingNamed pendingHashesWith
 -- signtx, signsweep and broadcast all take a pending transaction by its
 -- hash, and none of them works on a hidden network. A hash that names
 -- none is refused by name ('namingPending').
-pendingTxNamed :: Config -> HashRef -> ExceptT Failure (DB IO) (On PendingTx)
-pendingTxNamed cfg named = pendingTxNamedOr (noLongerPending named) cfg named
+--
+-- These commands act on the transaction. So with a portfolio named by a
+-- program, it must be pending in that portfolio
+-- ('refusePendingElsewhere'): the portfolio that a transfer pays may
+-- show it, and cannot sign, send, write or delete it. A hash that names
+-- nothing, and a transaction of the history of another portfolio alone,
+-- are refused with the same reason ('unknownAt', 'heldViews').
+pendingTxNamed :: Config -> Workplace -> HashRef -> ExceptT Failure (DB IO) (On PendingTx)
+pendingTxNamed cfg work named = pendingTxNamedOr (noLongerPending named) cfg work named
 
 -- | 'pendingTxNamed', with the refusal of a transaction of the history,
 -- which broadcast words for a payment sent
-pendingTxNamedOr :: String -> Config -> HashRef -> ExceptT Failure (DB IO) (On PendingTx)
-pendingTxNamedOr inHistory cfg named = do
-  held <- namingPending inHistory none named (requirePendingTx =<< pendingHashOf named)
-  _ <- shownAmong cfg ("The pending transaction " <> hashRefText named) onNetwork [held]
-  return held
+pendingTxNamedOr :: String -> Config -> Workplace -> HashRef -> ExceptT Failure (DB IO) (On PendingTx)
+pendingTxNamedOr inHistory cfg work named = do
+  found@(On _ held) <- unknownAs work none (namingPending inHistory none named (requirePendingTx =<< pendingHashOf named)) `catchError` elsewhereFirst
+  refusePendingElsewhere work held.pendingTxPool
+  _ <- shownAmong cfg ("The pending transaction " <> hashRefText named) onNetwork [found]
+  return found
   where
     none = "The wallet has no pending transaction " <> hashRefText named <> ": hw pendingtxs lists them"
+    -- A transaction of the history is refused as one of another
+    -- portfolio when the portfolio named does not hold it
+    elsewhereFirst :: Failure -> ExceptT Failure (DB IO) a
+    elsewhereFirst failure = do
+      when (isJust (namedPortfolio work) && failureText failure == inHistory) $ void (heldViews cfg work named)
+      throwError failure
 
 -- | Look up the pending transaction a hash names, with the refusals of a
 -- hash that names none, which name it as typed: the first for a
@@ -95,9 +111,13 @@ chainTxidOf named = fullHashOf none transactionsNamed (lift . walletTxidsWith) n
 
 -- | The transaction a command names, pending or on the chain, by its
 -- txid, or by its nosigHash while it is pending, in full or by its short
--- id: what label and bumpfee take
-walletTxHashOf :: HashRef -> ExceptT Failure (DB IO) TxHash
-walletTxHashOf named = fullHashOf (noTransaction named) walletTxsNamed walletHashesWith named
+-- id: what show, label, bumpfee and a payment confirmation take. A hash
+-- that names no transaction of the wallet is refused, with the reason
+-- that a program reads when it named a portfolio ('unknownAt').
+walletTxHashAt :: Workplace -> HashRef -> ExceptT Failure (DB IO) TxHash
+walletTxHashAt work named = unknownAs work none (fullHashOf none walletTxsNamed walletHashesWith named)
+  where
+    none = noTransaction named
 
 -- | The answer to a hash that names no transaction of the wallet
 noTransaction :: HashRef -> String
@@ -105,11 +125,24 @@ noTransaction named = "The wallet has no transaction " <> hashRefText named
 
 -- | The coin a command names, by its txid in full or by its short id, and
 -- its index, among the coins of every portfolio: what lockcoin,
--- unlockcoin and --coin take
-walletCoinOf :: Config -> CoinRef -> ExceptT Failure (DB IO) OutPoint
-walletCoinOf cfg named = coinNamed cfg ("The wallet has no coin " <> coinRefText named) named
+-- unlockcoin, show and --coin take.
+--
+-- With a portfolio named by a program, the coin must be one of that
+-- portfolio. A coin of another portfolio and a coin that no wallet has
+-- are refused with the reason of what the portfolio does not have
+-- ('heldAt', 'unknownAt'), before the command locks, shows or spends
+-- anything.
+walletCoinAt :: Config -> Workplace -> CoinRef -> ExceptT Failure (DB IO) OutPoint
+walletCoinAt cfg work named = do
+  outpoint <- unknownAs work none (coinNamed cfg none named)
+  rows <- lift $ coinRows outpoint
+  holders <- forM rows $ \row -> accountRefOf =<< getAccountById (dBCoinAccount row)
+  _ <- heldAt work ("The coin " <> coinRefText named) (.accountRefPlace.placePortfolio) holders
+  return outpoint
+  where
+    none = "The wallet has no coin " <> coinRefText named
 
--- | The coin a command names, as 'walletCoinOf' finds it, with the answer
+-- | The coin a command names, as 'walletCoinAt' finds it, with the answer
 -- to an id that matches no coin. A full txid is looked up as a short id
 -- is, so both get the same answer: a payment said of a full one that the
 -- portfolio had no such coin on the network of the payment, which sent
@@ -149,7 +182,31 @@ goneCoin cfg named@(CoinRef ref index) = do
       Just ("The coin " <> coinRefText named <> " does not exist: the network dropped the transaction that made it. hw show " <> shortHashText outpoint.hash <> " shows that transaction")
     _ -> Nothing
 
--- | The views of a transaction the user named, among those of every
--- portfolio that holds it: those on the networks hw shows ('shownAmong')
-shownViews :: Config -> HashRef -> [On PoolView] -> ExceptT Failure (DB IO) [On PoolView]
-shownViews cfg named = shownAmong cfg ("The transaction " <> hashRefText named) onNetwork
+-- | The transaction that show, label, tag and untag take, by its hash as
+-- 'walletTxHashAt' reads it, with its views: the transaction as each
+-- portfolio that holds it sees it, on the networks hw shows
+-- ('shownAmong'). One on hidden networks alone is refused.
+--
+-- With a portfolio named by a program, the view is that of the portfolio
+-- named alone, which must hold the transaction, as the one that pays it
+-- or as one that it pays: to view a transaction or to label it is not to
+-- act on it, and the portfolio that receives a transfer may show it.
+-- Otherwise the command is refused, with the portfolios that hold the
+-- transaction ('heldAt').
+heldViews :: Config -> Workplace -> HashRef -> ExceptT Failure (DB IO) (TxHash, [On PoolView])
+heldViews cfg work named = do
+  hash <- walletTxHashAt work named
+  views <- unknownAs work (noTransaction named) (transactionViews hash)
+  held <- heldAt work what (\(On _ view) -> view.viewPlace.placePortfolio) views
+  (,) hash <$> shownAmong cfg what onNetwork held
+  where
+    what = "The transaction " <> hashRefText named
+
+-- | Run the lookup of what the user named, whose refusal of a name that
+-- matches nothing is the sentence given. For a program that named a
+-- portfolio, that refusal gets the reason of what its portfolio does not
+-- have ('unknownAt'). Every other refusal of the lookup stays as it is:
+-- a short id that matches several things, for instance.
+unknownAs :: Workplace -> String -> ExceptT Failure (DB IO) a -> ExceptT Failure (DB IO) a
+unknownAs work none looking =
+  looking `catchError` \failure -> throwError (if failureText failure == none then unknownAt work none else failure)

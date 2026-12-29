@@ -29,7 +29,7 @@ import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Answer (SectionSync (..), groupOf, grouped, sectionSync, txAnswer)
 import Haskoin.Wallet.Commands.Deletion (confirmDeletion, deleteTxNotice)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
-import Haskoin.Wallet.Commands.Scope (listedPools)
+import Haskoin.Wallet.Commands.Scope (listedPools, workplaceOf)
 import Haskoin.Wallet.Commands.ShortId (chainTxidOf, namingPending, noLongerPending, pendingHashOf, pendingTxNamed)
 import Haskoin.Wallet.Commands.TxFile (TxFileRead (..), notInWallet, readTxFileIn, writeTxFile)
 import Haskoin.Wallet.Config
@@ -98,7 +98,9 @@ txsListing cfg portfolio netM kept paging = do
         [] -> failWith ("The transaction " <> hashRefText named <> " is not among those listed")
   return $ Sections paging.pagingMax (zipWith ($) from (startM : repeat Nothing))
 
--- | The pending transactions of every portfolio of every wallet, on
+-- | The pending transactions of every portfolio of every wallet, or of
+-- the one portfolio that a program names for the command
+-- ('workplaceOf'), on
 -- every network hw shows, or on the --network alone (@pendingListing@).
 -- Unlike the other listings, pendingtxs does not keep to the active
 -- portfolio. A pending transaction waits for the user: to be signed, sent
@@ -106,6 +108,12 @@ txsListing cfg portfolio netM kept paging = do
 -- coins it spends stay locked until then. There are few of them, so one
 -- list of them all stays short. The commands that take one find its
 -- portfolio by themselves, so the user acts on it without a switch.
+--
+-- A program that named a portfolio lists the pending transactions of
+-- that portfolio alone: it shows one portfolio at a time, and the
+-- commands it runs act on the transactions of that portfolio only. The
+-- portfolio narrows the pools before anything is counted, so --max and
+-- --after page through its transactions alone.
 --
 -- pendingtxs keeps to the shown networks, as the other listings do. A
 -- transaction pending on a hidden network locks coins of that network
@@ -115,15 +123,17 @@ txsListing cfg portfolio netM kept paging = do
 -- filter keeps, as txs does (@pendingListing@).
 pendingTxsListing :: Config -> Maybe AnyNetwork -> TxTagFilter -> Paging HashRef -> ExceptT Failure (DB IO) Sections
 pendingTxsListing cfg netM kept paging = do
+  work <- workplaceOf cfg
   _ <- requireTags (kept.keptTxTags <> kept.keptAddressTags)
-  pools <- onShownNetworks cfg onNetwork <$> lift allPools
-  pendingListing (Just [pool | pool <- pools, maybe True (== onNetwork pool) netM]) kept paging
+  pools <- onShownNetworks cfg onNetwork <$> lift (maybe allPools (portfolioPools . (.portfolioId)) (namedPortfolio work))
+  pendingListing work (Just [pool | pool <- pools, maybe True (== onNetwork pool) netM]) kept paging
 
 -- | The pending transactions of the pools, or of every pool, in one list
 -- rather than in sections: by wallet, by portfolio and by network, in the
 -- order of the networks of a portfolio, and the newest first on each, or
 -- the oldest first with --reverse. The places keep their order, as the
--- sections of the other listings do. Each says where it is. The answer carries the active portfolio, for the
+-- sections of the other listings do. Each says where it is. The answer
+-- carries the portfolio the command works in, for the
 -- screen to name the portfolio after the paths of a transaction of
 -- another one. The one to go on after is named by either of its
 -- hashes. There are few of them, so the listing is read whole, and its
@@ -139,13 +149,13 @@ pendingTxsListing cfg netM kept paging = do
 -- so the filter is applied to the transactions once read, each with its
 -- tags. Each one kept is told the tags of addresses the listing keeps, for
 -- its short views to show them (the type t'TxTags').
-pendingListing :: Maybe [On Pool] -> TxTagFilter -> Paging HashRef -> ExceptT Failure (DB IO) Sections
-pendingListing poolsM kept paging = do
+pendingListing :: Workplace -> Maybe [On Pool] -> TxTagFilter -> Paging HashRef -> ExceptT Failure (DB IO) Sections
+pendingListing work poolsM kept paging = do
   start <- forM paging.pagingAfter $ \named ->
     -- The refusals name the hash as typed, as those of txs --after do
     let notListed = "The pending transaction " <> hashRefText named <> " is not among those listed"
      in namingPending (noLongerPending named) notListed named (snd <$> (pendingCursor poolsM =<< pendingHashOf named))
-  activeM <- activePortfolioRef
+  let activeM = workRef work
   return . oneSection paging.pagingMax $
     Listing
       { listingStart = start,
@@ -196,7 +206,8 @@ pendingListing poolsM kept paging = do
 -- labels of the wallet, not those of the file. hw finds the portfolio by
 -- itself: the one that pays, when the transaction moves funds between
 -- two, or the active one among several it cannot tell apart
--- ('transactionPool').
+-- ('transactionPool'). With a portfolio named by a program, that
+-- portfolio must pay the transaction ('Payer'), or the file is refused.
 --
 -- A file of a transaction the wallet holds already, in the same version
 -- or signed where the file is not, changes nothing. The command says so
@@ -207,15 +218,15 @@ pendingListing poolsM kept paging = do
 cmdImportTx :: Config -> FilePath -> IO Response
 cmdImportTx cfg file =
   runDBResponse cfg $ do
+    work <- workplaceOf cfg
     On net (TxFileRead file' _) <- readTxFileIn (configDefaultNetwork cfg) file
-    activeM <- lift activePortfolioId
-    On _ (PoolOfTx poolM completed) <- transactionPool cfg activeM (AnyNetwork net <$ file'.txFileNetwork) file'.txFileData
+    On _ (PoolOfTx poolM completed) <- transactionPool cfg work Payer (AnyNetwork net <$ file'.txFileNetwork) file'.txFileData
     pool <- liftMaybe (failureSaying (notInWallet <> ". " <> sweepStaysInFile)) poolM
     refuseListedAlready pool completed
     (pendingHash, did) <- importedTx pool completed
     On _ held <- requirePendingTx pendingHash
     when (did == HeldAlready) $ liftIO $ tell terminal (heldAlreadyNotice held)
-    txAnswer cfg held.pendingTxPool =<< pendingSummary held
+    txAnswer cfg work held.pendingTxPool =<< pendingSummary held
   where
     sweepStaysInFile =
       "A sweep that pays no address of the wallet stays in its file: \
@@ -244,11 +255,13 @@ heldAlreadyNotice held = "The wallet holds this transaction already, " <> state 
       | otherwise = "not signed"
 
 -- | Write a pending transaction to a file, with the labels of its
--- addresses as the wallet has them now
+-- addresses as the wallet has them now. With a portfolio named by a
+-- program, the transaction is one of that portfolio ('pendingTxNamed').
 cmdExportTx :: Config -> HashRef -> FilePath -> IO Response
 cmdExportTx cfg named file =
   runDBResponse cfg $ do
-    On _ held <- pendingTxNamed cfg named
+    work <- workplaceOf cfg
+    On _ held <- pendingTxNamed cfg work named
     checkFileToWrite file
     let pool = held.pendingTxPool
     info <- txInfoOf pool held.pendingTxData
@@ -262,10 +275,15 @@ cmdExportTx cfg named file =
 -- stands ('confirmDeletion', 'deleteTxNotice'). The question comes after
 -- the store was asked: a transaction the server still knows is refused
 -- without a question ('deleteTxAfter').
+--
+-- With a portfolio named by a program, the transaction is one of that
+-- portfolio ('pendingTxNamed'): another one is refused before the store
+-- is asked.
 cmdDeleteTx :: Config -> HashRef -> Bool -> IO Response
 cmdDeleteTx cfg named yes =
   runDBResponse cfg $ do
-    On _ held <- pendingTxNamed cfg named
+    work <- workplaceOf cfg
+    On _ held <- pendingTxNamed cfg work named
     let tx = txSignDataTx held.pendingTxData
         txidM = if isSigned tx then Just (txHash tx) else Nothing
         asking :: PendingTx n -> ExceptT Failure (DB IO) ()
