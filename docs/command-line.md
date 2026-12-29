@@ -334,7 +334,11 @@ sync. Run the listing again once the sync is done.
 > - **`hw` never changes the wallet without the lock.** When it cannot open
 >   the file, the command stops with `The lock file
 >   /home/you/.hw/portfolios.sqlite.lock could not be opened:` and the reason
->   of the system. The command did nothing.
+>   of the system. The command did nothing. The one exception is
+>   `startindexer` after its question: it may have set up the index by then,
+>   and says so, with `the accounts that the indexer follows were not written.
+>   What startindexer did before that stays done`. Run it again once the file
+>   can be opened.
 > - **A program that is not `hw` does not know this lock.** When such a program
 >   holds the database, as a tool that opens SQLite files can, a command that
 >   may change the wallet stops with `A program that is not an hw command holds

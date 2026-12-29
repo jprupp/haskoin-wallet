@@ -68,7 +68,7 @@ import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Commands.Run (runResponse)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database (runDB)
-import Haskoin.Wallet.Database.CommandLock (LockWait (..), NotHeld (..), holdingCommandLock, notHeldFailure, underCommandLock)
+import Haskoin.Wallet.Database.CommandLock (LockWait (..), NotHeld (..), holdingCommandLock, lockUnusable, underCommandLock)
 import Haskoin.Wallet.Database.Failure (Busy (..), catchDatabaseFailure, databaseFailureExplained)
 import Haskoin.Wallet.Database.Portfolio (noWallets)
 import Haskoin.Wallet.Failure (Failure, Reason (Declined), failBecause, failWith, failureSaying, orFail)
@@ -154,25 +154,39 @@ cmdStartIndexer cfg netM yes =
 -- ('writeDatabaseAccounts'). The hold is short, and comes after the
 -- question and the download, which ran without the lock.
 --
--- A lock that another command still holds after the wait is a failure
--- with no reason here, which says what to run. The reason databasebusy
--- tells a program that the command did nothing, and startindexer may
--- have set an index up and downloaded a node by now. The next
--- startindexer finds them, and goes on to this write.
+-- Without the lock, the accounts are not written, and the failure says
+-- what stays done (@accountsNotWritten@): startindexer may have set an
+-- index up and downloaded a node by now.
 writeAccountsNow :: (NetworkRecord net) => Config -> net -> ExceptT Failure IO [Text]
 writeAccountsNow cfg net =
-  ExceptT $
-    holdingCommandLock WaitForCommands database write >>= \case
-      Left HeldByCommand -> return (Left (failureSaying heldAfterSetUp))
-      Left unusable -> return (Left (notHeldFailure database unusable))
-      Right written -> return written
+  ExceptT $ either (Left . accountsNotWritten database) id <$> holdingCommandLock WaitForCommands database write
   where
     database = realDatabaseFile cfg
     write =
       writeDatabaseAccounts cfg net >>= \case
         Left failure -> Left <$> databaseFailureExplained BusyUnderLock cfg failure
         Right written -> return (first failureSaying written)
-    heldAfterSetUp = "Another hw command holds the wallet, so the accounts that the indexer follows were not written. What startindexer did before that stays done: run it again when the other command has finished"
+
+-- | The failure of startindexer when it does not get the lock of the
+-- commands of the database file given for its last step, the write of
+-- the accounts that the indexer follows. It has no reason, whatever kept
+-- the lock from startindexer, and says what to run. The reason
+-- databasebusy tells a program that the command did nothing
+-- ('Haskoin.Wallet.Database.CommandLock.notHeldFailure'), and so do the
+-- words \"the command did not run\" of a lock file that cannot be opened:
+-- neither is true here. The question was answered, and an index may be
+-- set up and a node downloaded. The next startindexer finds them, and
+-- goes on to this write.
+--
+-- A lock that another command holds, and a lock file that the system
+-- does not open, with its reason, end the same way: with what was not
+-- done, what stays done, and when to run startindexer again.
+accountsNotWritten :: FilePath -> NotHeld -> Failure
+accountsNotWritten database notHeld = failureSaying $ case notHeld of
+  HeldByCommand -> "Another hw command holds the wallet, so " <> notWritten <> "when the other command has finished"
+  LockUnusable reason -> lockUnusable database reason <> notWritten <> "once the lock file can be opened"
+  where
+    notWritten = "the accounts that the indexer follows were not written. What startindexer did before that stays done: run it again "
 
 -- | The program of the node that a set-up runs, found or downloaded,
 -- after the question of the set-up: the room it needs, the node it runs,

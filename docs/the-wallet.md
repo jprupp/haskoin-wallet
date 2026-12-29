@@ -512,10 +512,14 @@ Next, sync the wallet, to bring the history of the copy up to date:
 
 `restoredatabase` asks nothing here, and makes no backup first: `hw` cannot
 read what the damaged database holds. It moves the file instead, and deletes
-nothing. It builds the new database beside the damaged one first, and moves the
-damaged file only when the new one is whole. So a restore that fails, as with a
-copy that `hw` cannot read, leaves the damaged database where it was, and you
-can try another copy. Three steps bring the wallet back as it was:
+nothing. It builds the new database beside the damaged one first, in a new
+file of its own, and moves the damaged file only when the new one is whole. So
+a restore that fails before that move, as with a copy that `hw` cannot read,
+leaves the damaged database where it was, and you can try another copy. The
+move itself seldom fails. When the new database cannot take the place of the
+damaged one after it, the answer says where the damaged database is now, and
+that nothing was restored: run `restoredatabase` again with the same copy.
+Three steps bring the wallet back as it was:
 
 ```console
 hw restoredatabase FILE     # the newest copy of the database
@@ -540,6 +544,13 @@ directory again and never removes a file there. Delete the files once your
 wallet is back. When `~/.hw/portfolios.sqlite` is a
 [link to a file elsewhere](configuration.md#keep-hw-on-another-disk),
 `broken-databases` is next to that file, on the same disk, and the link stays.
+
+**The file of the new database.** `hw` builds the new database in
+`portfolios.sqlite`, followed by a number and `.tmp`, beside the database.
+The file takes the name of the database at the end, and `hw` removes it when
+the restore fails. A restore that is killed can leave it, at times with files
+that end in `.tmp-wal` and `.tmp-shm`: delete them when you find them. `hw`
+never writes over or removes another file there, whatever its name.
 
 **Why `hw` does not move the file at once.** `hw` could move a damaged
 database aside as soon as it sees one, and start a new database. The next

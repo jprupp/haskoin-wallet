@@ -25,7 +25,8 @@
 -- hand would leave those behind, and SQLite would apply them to the new
 -- database. Nothing is deleted: the user may still look into the file.
 -- The damaged database moves only once the database that takes its
--- place is whole, so a restore that fails leaves it where it was.
+-- place is whole, so a restore that fails before that leaves it where it
+-- was.
 --
 -- When no backup of the database helps, the wallet is created again in
 -- a new database. The answer then gives two ways, with their commands:
@@ -50,7 +51,10 @@ where
 
 import Control.Exception (onException)
 import Control.Monad (forM, forM_, join, when)
-import Data.Bifunctor (bimap, first)
+import Control.Monad.Except (ExceptT (..), runExceptT, withExceptT)
+import Control.Monad.IO.Class (liftIO)
+import Data.Bifunctor (first)
+import Data.Either (isLeft)
 import Data.List (intercalate, sortOn)
 import Data.Maybe (listToMaybe)
 import Data.Ord (Down (..))
@@ -61,7 +65,7 @@ import Haskoin.Wallet.Database.Backup (autoBackupDirectory, databaseCopyTime, la
 import Haskoin.Wallet.Database.Migration (checkDatabaseFile, moveAsideCommand, recreateSteps)
 import Haskoin.Wallet.Failure (Failure, Reason (DatabaseBusy, DatabaseIncompatible), failureBecause, failureSaying)
 import qualified Haskoin.Wallet.Failure as Reason (Reason (..))
-import Haskoin.Wallet.FileIO (ignoringFailure, privateDirectory, shellWord, syncDirectory, systemReason, unfinishedExtension)
+import Haskoin.Wallet.FileIO (ignoringFailure, newFileNextTo, privateDirectory, shellWord, syncDirectory, systemReason)
 import System.Directory (doesFileExist, doesPathExist, getPermissions, removeFile, renameFile, writable)
 import System.FilePath (takeBaseName, takeDirectory, takeExtension, (</>))
 
@@ -389,39 +393,66 @@ brokenDatabaseName database time = takeBaseName database <> "-" <> stampText tim
 -- renames. To move it first and fill a new database in its place was
 -- turned down: a copy that hw could not read after all, or a copy that
 -- another program held, then left the user with an empty database and
--- the damaged one elsewhere. A restore that fails leaves the damaged
--- database in place, and the file it was building is removed.
+-- the damaged one elsewhere. A restore that fails before the renames
+-- leaves the damaged database in place.
 --
--- The file of the new database has the name of the database and .tmp,
--- as every file hw is still writing ('unfinishedExtension'). One that a
--- restore left when it was killed is removed first: the caller holds the
--- lock of the commands, so no other command builds there.
+-- The new database is built in a file that this run made, and that no
+-- other program can have made ('newFileNextTo'): the name of the
+-- database, a number and .tmp. Only that file is ever removed here, with
+-- the files SQLite keeps beside it, and only when the restore fails.
+-- The build once used the fixed name of the database and .tmp, and
+-- removed a file of that name first. A file of that name is not always
+-- one of hw: it was the copy to restore itself, when the user had named
+-- a backup so, and the restore then deleted the backup with the
+-- database damaged. The lock of the commands says who may change the
+-- wallet, and not whose file that is. So a file that a restore left
+-- when it was killed stays, as what a kill leaves of any file hw
+-- writes: the user deletes it.
+--
+-- A failure of the last rename comes after the damaged database moved,
+-- so nothing has the name of the database then (@notPlaced@). The new
+-- database is removed, as after any failure, and the failure says to
+-- run restoredatabase again, which restores into no database as into
+-- one. To keep the new database and tell the user to give it the name
+-- of the database was turned down: any command of hw that runs
+-- meanwhile makes an empty database under that name, and a file moved
+-- over a database by hand is what restoredatabase exists to avoid.
 replacingDamaged :: FilePath -> FilePath -> (FilePath -> IO (Either Failure a)) -> IO (Either Failure (a, FilePath))
-replacingDamaged place real build = do
-  let new = real <> unfinishedExtension
-  removeDatabaseFiles new
-  built <- build new `onException` removeDatabaseFiles new
-  case built of
-    Left refusal -> Left refusal <$ removeDatabaseFiles new
-    Right held ->
-      setDamagedAside place real >>= \case
-        Left reason -> Left (failureSaying reason) <$ removeDatabaseFiles new
-        Right moved -> bimap (failureSaying . notPlaced new moved) (const (held, moved)) <$> systemReason (renameFile new real >> syncDirectory (takeDirectory real))
+replacingDamaged place real build =
+  systemReason (newFileNextTo real) >>= \case
+    Left reason -> return (Left (failureSaying (notStarted reason)))
+    Right new -> do
+      replaced <- runExceptT (placing new) `onException` removeDatabaseFiles new
+      replaced <$ when (isLeft replaced) (removeDatabaseFiles new)
   where
-    notPlaced new moved reason =
+    placing new = do
+      held <- ExceptT (build new)
+      moved <- withExceptT failureSaying (ExceptT (setDamagedAside place real))
+      withExceptT (failureSaying . notPlaced moved) (ExceptT (systemReason (renameFile new real)))
+      liftIO (syncDirectory (takeDirectory real))
+      return (held, moved)
+    notStarted reason =
+      "The file of the new database could not be made in the folder "
+        <> takeDirectory real
+        <> ": "
+        <> reason
+        <> ". Nothing was restored, and the damaged database "
+        <> place
+        <> " is where it was"
+    notPlaced moved reason =
       "The damaged database was moved to "
         <> moved
-        <> ", and the restored database could not take its place: "
+        <> ", and the new database could not take its place: "
         <> reason
-        <> ". It is the file "
-        <> new
-        <> ": give it the name "
-        <> real
+        <> ". Nothing was restored, and no database is at "
+        <> place
+        <> " now. Run restoredatabase again with the same copy"
 
--- | Remove a database file that hw made and no connection uses, with
+-- | Remove the file that 'replacingDamaged' built a database in, with
 -- the files SQLite keeps beside a database, those of them that are
--- there. It is a cleanup, which reports no failure: a file that stays
--- is removed by the next restore, or replaced by it.
+-- there. No connection uses them by then. It is a cleanup, which reports
+-- no failure: a file that stays is one more file for the user to
+-- delete.
 removeDatabaseFiles :: FilePath -> IO ()
 removeDatabaseFiles file = forM_ ["-wal", "-shm", ""] $ \suffix ->
   ignoringFailure (removeFile (file <> suffix))

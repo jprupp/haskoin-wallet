@@ -434,6 +434,7 @@ test-suite spec
       Haskoin.Wallet.Database.BestBlockSpec
       Haskoin.Wallet.Database.CoinSpec
       Haskoin.Wallet.Database.ContactSpec
+      Haskoin.Wallet.Database.FailureSpec
       Haskoin.Wallet.Database.FileSpec
       Haskoin.Wallet.Database.Migration.TestUtils
       Haskoin.Wallet.Database.MigrationSpec

@@ -451,8 +451,10 @@ cmdShowBackups cfg =
 -- then moved into broken-databases ('replacingDamaged'). The answer
 -- names where the damaged database is. Nothing is asked: the file is
 -- kept, and a restore of the wrong copy is undone by a restore of
--- another one. A restore that fails leaves the damaged database where it
--- was.
+-- another one. A restore that fails before that move leaves the damaged
+-- database where it was. The file that the new database is built in is
+-- one of this run alone, so no file of the user is ever written over or
+-- removed, whatever its name: the copy given least of all.
 --
 -- The copy is only read. It is attached read-only when SQLite can read
 -- it so, as every copy that hw wrote ('runDBWithAttached'), and two

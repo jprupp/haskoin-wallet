@@ -138,6 +138,28 @@ readingSpec = do
         created <- doesFileExist (databaseOf home)
         (missing, listed, created) `shouldBe` (True, Right [], True)
 
+    -- The journal is on when the listing reads its settings. The
+    -- listing then stops at its first warning, for as long as the test
+    -- wants: the configuration file has 20000 keys that hw does not
+    -- know, and the warning that names them does not fit in the pipe of
+    -- the error output, which the test does not read yet (20000 keys of
+    -- 15 bytes each, with their commas = 300000 bytes, and a pipe holds
+    -- 65536). setconfig --no-journal runs meanwhile, and removes the
+    -- journal. The test then reads the pipe, and the listing goes on.
+    it "writes no journal that setconfig --no-journal removed after the command read its settings" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["setconfig", "--journal"] []
+        appendFile (configOf home) (concat ["unknown-" <> show key <> " = 0\n" | key <- [10000 .. 29999 :: Int]])
+        (code, _) <- hwPiped home ["portfolios", "--json"] $ \listing -> do
+          -- The first line of the warning: the settings are read
+          _ <- nextErrorLine listing
+          _ <- answer home ["setconfig", "--no-journal"] []
+          let readToEnd = nextErrorLine listing >>= mapM_ (const readToEnd)
+          readToEnd
+          pipedEnd listing
+        (,) code <$> doesFileExist (home </> ".hw" </> "portfolios.ledger") `shouldReturn` (ExitSuccess, False)
+
     -- The first command of a home makes the tables, under the lock of
     -- the commands: it waits for that lock as any command
     it "waits for the database of a home whose database has no tables yet, and says so when the database stays held" $
@@ -270,7 +292,28 @@ lockFileSpec =
 {- A command that waits for the lock -}
 
 waitingSpec :: Spec
-waitingSpec =
+waitingSpec = do
+  -- The home shows btc, bch and btctest4. The other command hides
+  -- btctest4 while this one waits, as setconfig --host btctest4=none
+  -- does. This one read the configuration before that, with btctest4
+  -- shown.
+  describe "A command on a network that another command hides while it waits for the lock of the commands" $ do
+    it "is refused with the reason hiddennetwork when it may change the wallet" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        whileHiddenMeanwhile home ["receive", "--network", "btctest4"] `shouldReturn` (ExitFailure 1, hiddenMeanwhile)
+
+    -- The home has no database yet, so the listing waits for the lock
+    -- to make one
+    it "is refused with the reason hiddennetwork when it only reads, in a home that has no database yet" $
+      withHome $ \home ->
+        whileHiddenMeanwhile home ["addresses", "--network", "btctest4"] `shouldReturn` (ExitFailure 1, hiddenMeanwhile)
+
+    it "makes no database in a home that has none" $
+      withHome $ \home -> do
+        _ <- whileHiddenMeanwhile home ["addresses", "--network", "btctest4"]
+        doesFileExist (databaseOf home) `shouldReturn` False
+
   describe "A command that may change the wallet and finds the lock of the commands held" $ do
     -- The other command lets go 0.3 seconds after this one started
     it "runs once the other command lets go, well before its three seconds are over" $
@@ -342,6 +385,25 @@ waitingSpec =
     -- writes nothing while it waits
     stoppedWhileWaiting :: Signal -> FilePath -> [String] -> IO (ExitCode, Text)
     stoppedWhileWaiting signal = hwPipedSignalledOnce signal (const (threadDelay 500000))
+    -- The whole answer of a command with --json, started while another
+    -- command holds the lock of the commands. That command hides
+    -- btctest4 0.3 seconds later, and lets go of the lock.
+    whileHiddenMeanwhile :: FilePath -> [String] -> IO (ExitCode, Text)
+    whileHiddenMeanwhile home args = do
+      setShownNetworks home ["btc", "bch", "btctest4"]
+      waiting <- whileLockHeld (databaseOf home) $ do
+        started <- async (jsonText home args)
+        threadDelay 300000
+        setConfigKey home "host-btctest4" (Toml.Text "none")
+        return started
+      wait waiting
+    hiddenMeanwhile :: Text
+    hiddenMeanwhile =
+      "{\n\
+      \  \"error\": \"The network btctest4 is hidden. hw shows btc and bch. To show btctest4 too, run this command, with the address of its haskoin-store for URL, local for the indexer of hw, or offline to work on it without a server:\\n  hw setconfig --host btctest4=URL\",\n\
+      \  \"reason\": \"hiddennetwork\",\n\
+      \  \"type\": \"error\"\n\
+      \}\n"
 
 {- A command that sends -}
 

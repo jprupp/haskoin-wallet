@@ -11,6 +11,7 @@
 -- regtest runs the indexer of btcreg, at port 3104, at the same time.
 module Haskoin.Wallet.Workflow.IndexerSpec (spec) where
 
+import Control.Concurrent (threadDelay)
 import Control.Monad (forM_)
 import qualified Data.Text as Text
 import qualified Data.Text.IO as Text.IO
@@ -18,11 +19,12 @@ import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.IndexerUtils (holdingLock, hwWithNode, hwWithNodePiped, placeUnit)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Workflow.TestUtils
-import System.Directory (canonicalizePath, createDirectory, doesDirectoryExist, doesFileExist, getPermissions, listDirectory, removeFile, setOwnerExecutable, setPermissions)
+import System.Directory (canonicalizePath, createDirectory, doesDirectoryExist, doesFileExist, getPermissions, listDirectory, removeDirectory, removeFile, setOwnerExecutable, setPermissions)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import Test.Hspec
 import qualified Toml
+import UnliftIO.Async (async, wait)
 
 spec :: Spec
 spec = do
@@ -116,6 +118,52 @@ startSpec =
                        \}\n"
                      )
 
+    -- The lock file cannot be opened once startindexer waits at its
+    -- question: a directory took its name. The index is set up after the
+    -- answer, before startindexer needs the lock again. So the failure
+    -- must not say that the command did not run.
+    it "fails with no reason when the lock file cannot be opened after its question, and says that the accounts were not written and that the rest stays done" $
+      withNodeHome $ \home -> do
+        let sentence = "The lock file " <> Text.pack (databaseOf home) <> ".lock could not be opened: is a directory. It keeps two commands from changing the wallet at the same time, so the accounts that the indexer follows were not written. What startindexer did before that stays done: run it again once the lock file can be opened"
+        startedThenWithoutLock home `shouldReturn` (ExitFailure 1, "{\n  \"error\": \"" <> sentence <> "\",\n  \"type\": \"error\"\n}\n")
+
+    it "keeps the index that it set up, without the file of its accounts, when the lock file cannot be opened after its question" $
+      withNodeHome $ \home -> do
+        _ <- startedThenWithoutLock home
+        removeDirectory (databaseOf home <> ".lock")
+        status <- hwWithNode home ["indexerstatus"]
+        written <- doesFileExist (bchregFolder home </> "hw-accounts")
+        (filter (Text.isPrefixOf "  Index") (Text.lines (runOut status)), written) `shouldBe` (["  Index   : set up"], False)
+
+    it "writes the accounts when it is run again once the lock file can be opened" $
+      withNodeHome $ \home -> do
+        _ <- startedThenWithoutLock home
+        removeDirectory (databaseOf home <> ".lock")
+        _ <- hwWithNode home ["startindexer", "--network", "bchreg", "--yes"]
+        Text.IO.readFile (bchregFolder home </> "hw-accounts")
+          `shouldReturn` Text.unlines ["# The accounts that the indexer of hw follows on bchreg. hw writes this file.", bchregDescriptor]
+
+    -- Another command holds the wallet as startindexer starts, and hides
+    -- bchreg 0.3 seconds later, as setconfig --host bchreg=none does,
+    -- before it lets go. startindexer read the configuration before
+    -- that, with bchreg shown. The home shows btc, bch and bchreg.
+    it "is refused with the reason hiddennetwork when another command hid its network while it waited for the wallet" $
+      withNodeHome $ \home -> do
+        run <- startedThenHidden home
+        (runExit run, runOut run)
+          `shouldBe` ( ExitFailure 1,
+                       "{\n\
+                       \  \"error\": \"The network bchreg is hidden. hw shows btc and bch. To show bchreg too, run this command, with the address of its haskoin-store for URL, local for the indexer of hw, or offline to work on it without a server:\\n  hw setconfig --host bchreg=URL\",\n\
+                       \  \"reason\": \"hiddennetwork\",\n\
+                       \  \"type\": \"error\"\n\
+                       \}\n"
+                     )
+
+    it "sets nothing up, and makes no folder for an indexer, when another command hid its network while it waited for the wallet" $
+      withNodeHome $ \home -> do
+        _ <- startedThenHidden home
+        doesDirectoryExist (home </> ".hw" </> "indexer") `shouldReturn` False
+
     -- The question says what the set-up costs, and an input that ends
     -- answers nothing
     it "sets nothing up without an answer to its question, and names --yes" $
@@ -157,6 +205,28 @@ startSpec =
       withHome $ \home -> do
         (errorOf <$> hwJson home ["startindexer", "--network", "bchreg", "--yes"] [])
           `shouldReturn` Right "There is no wallet yet: newportfolio makes one, and recover or importwallet bring one back"
+  where
+    -- startindexer --json, answered yes at its question, once a
+    -- directory has taken the name of the lock file: how it ended, and
+    -- all it wrote on its output
+    startedThenWithoutLock home =
+      hwWithNodePiped home ["startindexer", "--network", "bchreg", "--json"] $ \run -> do
+        _ <- errorLinesTo run ("runindexer." `Text.isSuffixOf`)
+        removeFile (databaseOf home <> ".lock")
+        createDirectory (databaseOf home <> ".lock")
+        writeLine run "y"
+        pipedEnd run
+    -- startindexer --yes --json, started while another command holds
+    -- the lock of the commands. That command hides bchreg 0.3 seconds
+    -- later, and lets go of the lock.
+    startedThenHidden home = do
+      setShownNetworks home ["btc", "bch", "bchreg"]
+      waiting <- whileLockHeld (databaseOf home) $ do
+        started <- async (hwWithNode home ["startindexer", "--network", "bchreg", "--yes", "--json"])
+        threadDelay 300000
+        setConfigKey home "host-bchreg" (Toml.Text "none")
+        return started
+      wait waiting
 
 statusSpec :: Spec
 statusSpec =

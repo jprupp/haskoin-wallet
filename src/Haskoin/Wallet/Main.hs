@@ -15,13 +15,12 @@
 -- wallet:
 --
 -- * A command that may change the wallet holds the lock for all its work
---   (@walletWork@): it reads the configuration again, opens the database
---   to write, which makes or migrates its tables, writes a missing
---   journal, runs, with its questions and its saves, and writes the
---   copies, the journal and the accounts of the indexer. The lock is
---   released before the answer is printed and before an indexer is
---   restarted: a pager or a pipe that nobody reads must not keep the
---   wallet held.
+--   (@walletWork@): it opens the database to write, which makes or
+--   migrates its tables, writes a missing journal, runs, with its
+--   questions and its saves, and writes the copies, the journal and the
+--   accounts of the indexer. The lock is released before the answer is
+--   printed and before an indexer is restarted: a pager or a pipe that
+--   nobody reads must not keep the wallet held.
 --
 -- * A command that only reads ('Haskoin.Wallet.Cli.Command.onlyReads')
 --   takes no lock when the database file is ready (the type
@@ -35,6 +34,13 @@
 -- * A command of the indexer holds the lock while the database is
 --   opened to write, and for each of its own reads, not for its run:
 --   it may wait on its user and download for minutes.
+--
+-- Whatever hw does under the lock, it does with the configuration as its
+-- file has it then, read again under the lock (@underLockOf@): the
+-- command that held the lock before may have changed it, and a command
+-- that waited must not act on what it read before the wait. So it
+-- writes no journal that setconfig --no-journal has just removed, and
+-- does not go on with a --network that setconfig has just hidden.
 --
 -- Help, --version and a usage error stop before the configuration is
 -- read: they work without a wallet, and leave the data directory as it is.
@@ -220,12 +226,16 @@ runCommand = do
   -- What the command line says of one command, and no key of the file
   let cfg = fileConfig {configNoPager = globals.globalNoPager, configInPortfolio = namedInPortfolio globals}
       -- The work under the lock of the commands, which reads the
-      -- configuration again
+      -- configuration again, and refuses a network that it hides now
       locked :: (Config -> IO (Either Failure a)) -> IO a
-      locked work = orRefuse line =<< underLockOf cfg warnings work
+      locked work = do
+        outcome <- orRefuse line =<< underLockOf line cfg warnings work
+        either (uncurry (answerHidden line)) return outcome
   case lockKind cmd of
     ChangesWallet -> finish line =<< locked (walletWork line)
     RunsIndexer -> do
+      -- Before the wait for the lock, which checks again: a network
+      -- hidden already is refused at once
       refuseHidden line cfg
       -- runindexer runs for days, and holds no database, so that the
       -- other commands run beside it. It ends here.
@@ -253,37 +263,43 @@ data Line = Line
 -- ('commandResponse')
 data Done = Done !Config !Response ![AnyNetwork]
 
--- | Run work under the lock of the commands, which hw waits for as a
--- command does, with the configuration read again under the lock
--- ('configUnderLock'). The work starts from the configuration given,
--- which found the database, and from the warnings told already. A lock
--- that another command still holds after the wait is the failure with
--- the reason databasebusy: nothing was done.
-underLockOf :: Config -> [String] -> (Config -> IO (Either Failure a)) -> IO (Either Failure a)
-underLockOf cfg told work =
+-- | Run the work of a command under the lock of the commands, which hw
+-- waits for as a command does, with the configuration read again under
+-- the lock ('configUnderLock'). The work starts from the configuration
+-- given, which found the database, and from the warnings told already.
+-- A lock that another command still holds after the wait is the failure
+-- with the reason databasebusy: nothing was done.
+--
+-- A --network that the configuration read under the lock hides is
+-- refused here, before any work: the answer is then that refusal, with
+-- the configuration that hides the network, and the work does not run
+-- ('refusedNetwork'). It is the one place where a command under the
+-- lock is checked, whatever its kind. The check before the lock
+-- (@refuseHidden@) is not enough for a command that waited: setconfig
+-- may have hidden the network meanwhile, and the command then set up an
+-- index, or made a database, for a network that hw no longer shows. The
+-- caller prints the refusal once the lock is released (@answerHidden@).
+underLockOf :: Line -> Config -> [String] -> (Config -> IO (Either Failure a)) -> IO (Either Failure (Either (Config, Failure) a))
+underLockOf line cfg told work =
   underCommandLock cfg . runExceptT $ do
     (now, warnings) <- ExceptT (configUnderLock cfg told)
     liftIO (forM_ warnings warn)
-    ExceptT (work now)
+    case refusedNetwork now line.lineCommand of
+      Just refusal -> return (Left (now, refusal))
+      Nothing -> Right <$> ExceptT (work now)
 
 -- | All the work of a command that may change the wallet, under the lock
--- of the commands, which the caller holds from before this to after it.
--- It is the one place where such a command runs.
+-- of the commands, which the caller holds from before this to after it
+-- (@underLockOf@). It is the one place where such a command runs.
 --
--- A --network the configuration hides is refused before the database is
--- opened: nothing but the configuration says so. The refusal is an
--- answer, in JSON too. Then comes 'startUp', the command, and what hw
--- does by itself after it ('commandResponse'). What is left is printed
--- once the lock is released (@finish@).
+-- First comes 'startUp', then the command, and what hw does by itself
+-- after it ('commandResponse'). What is left is printed once the lock is
+-- released (@finish@).
 walletWork :: Line -> Config -> IO (Either Failure Done)
-walletWork line cfg = case refusedNetwork cfg cmd of
-  Just refusal -> return (Right (Done cfg (ResponseError refusal) []))
-  Nothing -> runExceptT $ do
-    _ <- ExceptT (startUp line BusyUnderLock (const True) cfg)
-    (response, followed) <- liftIO (commandResponse cfg (commandUnit cfg line.lineOptions.globalUnit) cmd)
-    return (Done cfg response followed)
-  where
-    cmd = line.lineCommand
+walletWork line cfg = runExceptT $ do
+  _ <- ExceptT (startUp line BusyUnderLock (const True) cfg)
+  (response, followed) <- liftIO (commandResponse cfg (commandUnit cfg line.lineOptions.globalUnit) line.lineCommand)
+  return (Done cfg response followed)
 
 -- | What hw does on the database before a command, under the lock of
 -- the commands, which the caller holds: the configuration given, for the
@@ -346,6 +362,17 @@ openDatabase line busy writes cfg = do
 -- the command must answer now, and the command that holds the lock
 -- passed here as it began.
 --
+-- Whether the journal is behind is asked two times. The first time
+-- costs no lock, and goes by the configuration that the command read as
+-- it started. The second time is under the lock, and goes by the
+-- configuration read again there ('configUnderLock'): a setconfig
+-- --no-journal that ended in between removed the journal, and the first
+-- configuration would write it again. That second reading serves the
+-- journal alone. The command runs with the configuration it had, tells
+-- no warning of the second reading, and leaves the journal alone,
+-- without a word, when the second reading fails: the journal is no part
+-- of its answer.
+--
 -- A file that is not ready, a new one, one to migrate or one that is not
 -- in WAL mode, is opened to write under the lock, which the command
 -- waits for as any command. The file is looked at again under the lock:
@@ -361,17 +388,25 @@ readStart line cfg locked = do
     then locked (startUp line BusyToRead (/= ReadyToRead))
     else do
       behind <- journalBehind cfg
-      when behind . void $
-        holdingCommandLock TryOnce (realDatabaseFile cfg) (journalBeforeCommand cfg line.lineCommand)
+      when behind . void . holdingCommandLock TryOnce (realDatabaseFile cfg) $
+        configUnderLock cfg [] >>= mapM_ (\(now, _) -> journalBeforeCommand now line.lineCommand)
       return cfg
 
 -- | Refuse a command whose --network names a network that the
--- configuration hides, before the database is opened, for a command
--- that holds no lock for its run ('refusedNetwork'). The refusal is an
--- answer, in JSON too.
+-- configuration hides, before the database is looked at and before any
+-- lock, for a command that holds no lock for its run ('refusedNetwork').
+-- A command that only reads most often takes no lock at all: this is
+-- then its one check. A command that goes on to the lock is checked
+-- again there, with the configuration of that moment (@underLockOf@).
 refuseHidden :: Line -> Config -> IO ()
-refuseHidden line cfg = forM_ (refusedNetwork cfg line.lineCommand) $ \refusal ->
-  printAnswer line cfg (ResponseError refusal) >> exitFailure
+refuseHidden line cfg = forM_ (refusedNetwork cfg line.lineCommand) (answerHidden line cfg)
+
+-- | End hw with the refusal of a --network that the configuration given
+-- hides. The refusal is the answer of the command, in JSON too, with the
+-- reason hiddennetwork: it goes where an answer goes, and not where the
+-- refusal of a database does (@refuseWith@). No lock is held here.
+answerHidden :: Line -> Config -> Failure -> IO a
+answerHidden line cfg refusal = printAnswer line cfg (ResponseError refusal) >> exitFailure
 
 -- | Run a command that holds no lock of the commands for its run, one
 -- that only reads or one of the indexer, and print its answer.

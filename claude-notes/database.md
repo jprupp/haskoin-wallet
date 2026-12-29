@@ -89,6 +89,7 @@ The schema of the SQLite database and the queries on it.
 - Tests (`HwTestUtils.hs`): `withChainAskedForBalances` and `whileSyncWaits`
   hold a real `hw sync` at its store, `withChainAskedForBalancesLater` and
   `whileHwWaits` any command, a `send` at the sync that follows its sending.
+- An hw held once it read its settings: `Workflow.DatabaseLock`, "20000 keys".
 - `whileHwWaits` with a store that never answers (`withChainAskedToTake`)
   takes 40 seconds to stop `hw`. Look inside the moment of `hwInterruptedOnce`.
 
@@ -102,10 +103,9 @@ The schema of the SQLite database and the queries on it.
   (`databaseToRestore`): its bytes change and the `-wal` goes. Not avoidable.
 - A busy file there is `BusyRestoring` (no reason): it may be the copy, held
   by a restore in another home. Test it with `whileHeldInItsJournalMode copy`.
-- Over a damaged database (`replacingDamaged`, `Database/Failure.hs`): the new
-  database is built in `REAL.tmp`, then two renames. A failure before them
-  leaves the damaged file in place. `broken-databases` is beside the real
-  file, named by `databasePlace` (`Config.hs`) when the database is a link.
+- Over a damaged database (`replacingDamaged`, `Database/Failure.hs`): built in
+  a file of `newFileNextTo real`, the one file ever removed, then two renames.
+  `broken-databases` is beside the real file (`databasePlace` for a link).
 
 ## A database file of someone else
 

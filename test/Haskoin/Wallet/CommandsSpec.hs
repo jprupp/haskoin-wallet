@@ -974,17 +974,20 @@ restoreSpec =
         _ <- hwAnswer wallet ["restoredatabase", copy]
         sort <$> listDirectory dir `shouldReturn` ["copies", "portfolios.sqlite"]
 
-    -- What a restore that was killed left of the database it was building
-    it "replaces a damaged database when a file of an earlier restore that did not end is beside it, and leaves no such file" $
+    -- What a restore that was killed left of the database it was
+    -- building: the name of the database, a number and .tmp. hw cannot
+    -- tell it from a file of the user, and removes neither.
+    it "replaces a damaged database when a file of an earlier restore that did not end is beside it, and leaves that file as it was" $
       inScratchDirectory $ \dir -> do
         wallet <- versionedWalletIn dir twoWallets
         copy <- copyOf wallet dir
         writeFile (dir </> "portfolios.sqlite") "These are the notes of the user, not a database\n"
-        writeFile (dir </> "portfolios.sqlite.tmp") "half a database"
+        writeFile (dir </> "portfolios.sqlite1234-5.tmp") "half a database"
         _ <- hwAnswer wallet ["restoredatabase", copy]
         held <- inDatabaseFile (dir </> "portfolios.sqlite") (runExceptT walletsHeld)
         files <- sort <$> listDirectory dir
-        (held, files) `shouldBe` (Right [(0, "bc560f95"), (1, "4435aa1c")], ["broken-databases", "copies", "portfolios.sqlite"])
+        left <- readFile (dir </> "portfolios.sqlite1234-5.tmp")
+        (held, files, left) `shouldBe` (Right [(0, "bc560f95"), (1, "4435aa1c")], ["broken-databases", "copies", "portfolios.sqlite", "portfolios.sqlite1234-5.tmp"], "half a database")
 
     -- The database file itself, copied while no command ran: it keeps
     -- the WAL mode of the database, where a backup has a rollback journal

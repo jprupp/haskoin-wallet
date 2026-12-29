@@ -55,6 +55,7 @@ module Haskoin.Wallet.Database.CommandLock
     holdingCommandLock,
     underCommandLock,
     notHeldFailure,
+    lockUnusable,
   )
 where
 
@@ -172,17 +173,27 @@ underCommandLock cfg work =
     database = realDatabaseFile cfg
 
 -- | The failure of a command that did not get the lock of the commands
--- of the database file given. A lock that another command holds is the
--- one failure with the reason 'DatabaseBusy' that a command which may
--- change the wallet gives: the command did nothing, so a program runs it
--- again later.
+-- of the database file given, and did nothing before it asked for it. A
+-- lock that another command holds is the one failure with the reason
+-- 'DatabaseBusy' that a command which may change the wallet gives: the
+-- command did nothing, so a program runs it again later.
+--
+-- It is not the failure of a step that follows other work: startindexer
+-- asks for the lock a last time once its index may be set up, and says
+-- then what stays done ("Haskoin.Wallet.Commands.Indexer").
 notHeldFailure :: FilePath -> NotHeld -> Failure
 notHeldFailure database = \case
   HeldByCommand -> failureBecause DatabaseBusy databaseInUse
-  LockUnusable reason ->
-    failureSaying $
-      "The lock file "
-        <> lockFileOf database
-        <> " could not be opened: "
-        <> reason
-        <> ". It keeps two commands from changing the wallet at the same time, so the command did not run"
+  LockUnusable reason -> failureSaying (lockUnusable database reason <> "the command did not run")
+
+-- | What hw says of the lock file of a database file that it could not
+-- open or lock, with the reason of the system, up to what hw did not do
+-- for want of the lock: the caller ends the sentence with that. hw never
+-- does without the lock what the lock is for.
+lockUnusable :: FilePath -> String -> String
+lockUnusable database reason =
+  "The lock file "
+    <> lockFileOf database
+    <> " could not be opened: "
+    <> reason
+    <> ". It keeps two commands from changing the wallet at the same time, so "

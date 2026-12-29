@@ -3630,6 +3630,40 @@ damagedDatabaseSpec = do
         besideNow <- sort <$> listDirectory (takeDirectory backup)
         (same, besideNow == beside) `shouldBe` (True, True)
 
+  -- hw builds the new database in a file beside the damaged one. It once
+  -- gave that file the name of the database and .tmp, and removed what
+  -- had that name first: the backup itself, when the user had named it
+  -- so, with the database damaged.
+  describe "A damaged database with a file named portfolios.sqlite.tmp beside it, which restoredatabase replaces" $ do
+    it "gives way to a backup of that name: the restore succeeds, and the database holds the portfolios of the backup" $
+      withHome $ \home -> do
+        backup <- damagedAfterBackupTo home (databaseOf home <> ".tmp")
+        run <- hw home ["restoredatabase", backup] []
+        refs <- portfolioRefsOf <$> hwJson home ["portfolios"] []
+        (runExit run, refs) `shouldBe` (ExitSuccess, Right [PortfolioRef 0 0])
+
+    -- backup writes a copy that keeps a rollback journal, which a
+    -- restore only reads
+    it "leaves a backup of that name where it is, byte for byte as it was" $
+      withHome $ \home -> do
+        backup <- damagedAfterBackupTo home (databaseOf home <> ".tmp")
+        untouched <- BS.readFile backup
+        _ <- hw home ["restoredatabase", backup] []
+        there <- doesFileExist backup
+        same <- if there then (== untouched) <$> BS.readFile backup else return False
+        (there, same) `shouldBe` (True, True)
+
+    -- The notes of the user have that name, and the backup is the copy
+    -- that hw made by itself
+    it "leaves a file of that name which is not the backup where it is, byte for byte as it was" $
+      withHome $ \home -> do
+        backup <- damagedAfterPortfolio home
+        BS.writeFile (databaseOf home <> ".tmp") "The notes of the user on the wallet\n"
+        run <- hw home ["restoredatabase", backup] []
+        there <- doesFileExist (databaseOf home <> ".tmp")
+        left <- if there then BS.readFile (databaseOf home <> ".tmp") else return ""
+        (runExit run, left) `shouldBe` (ExitSuccess, "The notes of the user on the wallet\n")
+
   -- A user keeps the database on another drive, with a link to it in the
   -- data directory. The directory drive of the home stands for that
   -- drive.
@@ -3697,6 +3731,14 @@ damagedDatabaseSpec = do
       backup <- onlyDatabaseCopy home
       BS.writeFile (databaseOf home) notADatabase
       return backup
+    -- Make portfolio0, write a backup of its database to the file given
+    -- with the backup command, then put a file that is no database in
+    -- place of the database. The answer is that backup.
+    damagedAfterBackupTo home file = do
+      newTestPortfolio home
+      _ <- answer home ["backup", file] []
+      BS.writeFile (databaseOf home) notADatabase
+      return file
     -- Make portfolio0, move its database to the directory drive of the
     -- home, with a link to it in the data directory, and run a command
     -- there, which makes the lock of the commands beside the file. Then
