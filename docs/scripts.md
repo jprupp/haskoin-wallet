@@ -304,7 +304,10 @@ which says when the last sync that worked ended, and which block it reached.
 Read it when your program starts, to say how old the amounts are before the
 first `sync`. It is `null` when `synced` is `false`. `time` says when `hw` last
 asked the server, and `blocktime` how far it knows the chain: do not show one
-for the other. A sync that fails moves neither. The section of
+for the other. A sync that fails for a portfolio on a network moves neither
+there. Read `lastsync` for each portfolio: when a server fails in the middle of
+a sync, the portfolios read before the failure have a new one on that network,
+and the others keep theirs. The section of
 [`portfolios`](wallets-and-portfolios.md#hw-portfolios) has the keys.
 
 **The balance beside a transaction is that of the whole history.** `balance`
@@ -384,7 +387,7 @@ virtual byte, is the one number here that can have a fraction. `type` and
 | Exit code | stdout | What happened |
 |---|---|---|
 | 0 | The answer of the command | It worked. After `broadcast`, `send`, `sendall` and `sweep`, `syncerror` holds the sentence of the failure when the payment was sent and the sync that follows failed. It is `null` otherwise |
-| 1 | `"type": "sync"` | Some networks did not sync: `notsynced` names each, with its `error`, and its `reason` when it has one. `syncres` holds those that did |
+| 1 | `"type": "sync"` | Some networks did not sync: `notsynced` names each, with its `error`, and its `reason` when it has one. `syncres` holds each sync that worked, of one portfolio on one network. A network of `notsynced` can have syncs there too: those of the portfolios read before its server failed |
 | 1 | `"type": "error"` | Nothing was done or read, such as a tag that does not exist, a row of `--after` that the listing does not have, or a `sync` that reached no server. `reason` says which failure it is, when a program can act on it |
 | 1 | nothing | `hw` could not read the command line |
 

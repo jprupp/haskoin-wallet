@@ -1853,10 +1853,13 @@ server. The second says how far `hw` knows the chain. They differ when the
 network found no block for a while, or when the server was behind the chain:
 `hw` then asked a moment ago, and what it knows is older.
 
-A `sync` that fails on a network changes neither row there, so they still
-describe what `hw` shows. Each portfolio has its own last sync on each network.
-Two portfolios can differ on one network, since the sync after a payment reads
-the portfolios of that payment only.
+A `sync` that fails for a portfolio on a network changes neither row of that
+portfolio there, so they still describe what `hw` shows. Each portfolio has its
+own last sync on each network, and two portfolios can differ on one network.
+The sync after a payment reads the portfolios of that payment only. And when a
+server fails in the middle of a [`sync`](#hw-sync), the portfolios that `sync`
+read before the failure have a new last sync on that network, and the others
+keep theirs.
 
 `--json` gives both as the key `lastsync` of each network:
 

@@ -5,7 +5,10 @@
 -- of each network with --json, which the desktop app reads after a
 -- restart, and the rows of --verbose. A program that shows the wallet
 -- offline goes by it, so a sync that fails must not move it, and a sync of
--- one portfolio or of one network must leave that of the others.
+-- one portfolio or of one network must leave that of the others. A server
+-- that fails in the middle of a sync leaves a network synced for the
+-- portfolios read before and not for the others: the answer of that sync
+-- says both, so it is here too.
 --
 -- The clock of a run is not fixed. The time of a sync is set between the
 -- times the test reads around it. The JSON of a network that never synced
@@ -19,7 +22,7 @@ import Database.Esqueleto.Legacy (rawExecute)
 import Haskoin (blockHashToHex)
 import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Database.BestBlock (LastSync (..))
-import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..))
+import Haskoin.Wallet.Database.Portfolio (Place (..), PortfolioRef (..))
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Sync (SyncRes (..))
 import Haskoin.Wallet.TestUtils (inDatabaseFile)
@@ -31,6 +34,7 @@ import Test.Hspec
 spec :: Spec
 spec = do
   jsonSpec
+  syncAnswerSpec
   verboseSpec
 
 jsonSpec :: Spec
@@ -80,6 +84,21 @@ jsonSpec =
         lastSyncOf 0 "bch" home `shouldReturn` earlier
         (lastSyncHeight <$> lastSyncOf 0 "btc" home) `shouldReturn` 800003
 
+    -- A block was mined since the first sync, and the store of btc then
+    -- fails when asked about the address of portfolio1. A sync reads
+    -- portfolio0 first.
+    it "moves for a portfolio read before the server of the network failed, and stays as it was for the portfolio the server failed at" $
+      withChainFailingAt "17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo" paidToPortfolio1Chain $ \home chain failAtPortfolio1 -> do
+        setShownNetworks home ["btc"]
+        syncedTwoPortfolios home
+        earlier <- lastSyncOf 1 "btc" home
+        modifyIORef chain mine
+        failAtPortfolio1
+        run <- hw home ["sync"] []
+        runExit run `shouldBe` ExitFailure 1
+        (lastSyncHeight <$> lastSyncOf 0 "btc" home) `shouldReturn` 800003
+        lastSyncOf 1 "btc" home `shouldReturn` earlier
+
     -- The sync after a sending reads portfolio0 alone
     it "is that of each portfolio: a sync that reads portfolio0 leaves the one of portfolio1 as it was" $
       withChain paidToPortfolio1Chain $ \home chain -> do
@@ -106,6 +125,20 @@ jsonSpec =
         _ <- answer home ["sync"] []
         _ <- answer home ["restoredatabase", home </> "copy.sqlite", "--yes"] []
         lastSyncsIn home `shouldReturn` earlier
+
+syncAnswerSpec :: Spec
+syncAnswerSpec =
+  describe "The answer of a sync whose server fails at the second portfolio of a network" $
+    -- The store of btc fails when asked about the address of portfolio1.
+    -- A sync reads portfolio0 first.
+    it "has the sync of the first portfolio on that network, and names the network as not synced" $
+      withChainFailingAt "17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo" paidToPortfolio1Chain $ \home _ failAtPortfolio1 -> do
+        setShownNetworks home ["btc"]
+        syncedTwoPortfolios home
+        failAtPortfolio1
+        answered <- hwJson home ["sync"] []
+        (map (placePortfolio . fst) <$> syncedOf answered) `shouldBe` Right [PortfolioRef 0 0]
+        (map fst <$> notSyncedOf answered) `shouldBe` Right ["btc"]
 
 verboseSpec :: Spec
 verboseSpec =

@@ -87,6 +87,7 @@ module Haskoin.Wallet.HwTestUtils
     serverOf,
     storeAddress,
     withChainFailingOn,
+    withChainFailingAt,
     withChainSaying,
     HealthChecks (..),
     sinceLastAnswer,
@@ -1467,6 +1468,28 @@ failingAfterHealth failing app req respond
       respond $ responseLBS status502 [] "<html><body><h1>502 Bad Gateway</h1></body></html>"
   | otherwise = app req respond
 
+-- | 'withChain', with a store that fails in the middle of a sync once the
+-- test has it do so. The store answers every question at first, so that a
+-- test sets up its home. The test gets the action that turns the failure
+-- on: from then on, each question that names the address given gets the
+-- error page of 'downOn'. A sync asks for the balances of the addresses of
+-- a portfolio as it starts on that portfolio. So hw finds the network up,
+-- syncs the portfolios before the one that holds the address, and finds
+-- the store failing at that one, which 'withChainFailingOn' cannot show:
+-- its store fails at the first portfolio.
+withChainFailingAt :: Text -> Chain -> (FilePath -> IORef Chain -> IO () -> IO a) -> IO a
+withChainFailingAt address chain test =
+  withChainFlagged (failingWhenNamed address) chain $ \home ref failing -> test home ref (writeIORef failing True)
+
+-- | The server, failing on each question that names the address while the
+-- flag is up: such a question gets the error page of 'downOn'
+failingWhenNamed :: Text -> IORef Bool -> Application -> Application
+failingWhenNamed address failing app req respond = do
+  failingNow <- readIORef failing
+  if failingNow && address `Text.isInfixOf` decodeUtf8 (rawQueryString req)
+    then respond $ responseLBS status502 [] "<html><body><h1>502 Bad Gateway</h1></body></html>"
+    else app req respond
+
 -- | The health checks of the store of 'withChainSaying', which a test
 -- scripts and reads, with the times of its other answers
 data HealthChecks = HealthChecks
@@ -1713,14 +1736,19 @@ withChainAwayOnceItTook = withChainThrough (answerLost True)
 -- | 'withChain', with the server altered by the function, which is given
 -- a flag of its own, down at first
 withChainThrough :: (IORef Bool -> Application -> Application) -> Chain -> (FilePath -> IORef Chain -> IO a) -> IO a
-withChainThrough alter chain test = do
+withChainThrough alter chain test = withChainFlagged alter chain $ \home ref _ -> test home ref
+
+-- | 'withChainThrough', for a test that moves the flag itself: it gets the
+-- flag after the chain
+withChainFlagged :: (IORef Bool -> Application -> Application) -> Chain -> (FilePath -> IORef Chain -> IORef Bool -> IO a) -> IO a
+withChainFlagged alter chain test = do
   ref <- newIORef chain
   flag <- newIORef False
   bestTime <- subtract 180 . floor <$> getPOSIXTime
   testWithApplication (return (alter flag (storeApp (chainStore ref bestTime)))) $ \port ->
     withHome $ \home -> do
       useStore home ("http://127.0.0.1:" <> show port <> "/")
-      test home ref
+      test home ref flag
 
 -- | The server, with the answer to each transaction it is handed lost on
 -- its way: the store behind it takes the transaction, and the request
