@@ -181,6 +181,18 @@ somebody else to the address book, run: hw newcontact
 A path is on the default network, unless `--network` names another. So the
 refusal adds `--network` to `hw show PATH` when the address is on another
 network, such as an address of Bitcoin Cash while the default network is `btc`.
+The test networks share the form of their addresses. When several networks that
+you show can have the address, and the default network cannot, `hw` does not
+know which one it is on. Both commands of the refusal then end with
+`--network NETWORK`: put the name of the network in place of `NETWORK`.
+
+An address that is not of the network you type is refused as such, and the
+refusal names no command. `label`, `tag` and `untag` refuse it the same way:
+
+```console
+$ hw show 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ --network btctest4
+Error: 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ is not an address of btctest4
+```
 
 `show` does not search the addresses that the accounts would derive next. A
 search has an end, so it would find the address in a small wallet and refuse

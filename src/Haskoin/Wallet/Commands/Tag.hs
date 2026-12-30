@@ -87,7 +87,9 @@ import Haskoin.Wallet.Tags (ShownTag (..), Tag, readTag, tagText)
 -- change nothing is refused rather than ignored, as label refuses it.
 --
 -- A tag that locks its coins may come to lock a coin that a pending
--- transaction spends: the user is told ('tellingStopped').
+-- transaction spends: the user is told ('tellingStopped'). A tag on a
+-- contact locks no coin, so --contact does not read the pending
+-- transactions for that.
 --
 -- A program names the portfolio of what it tags, and not that of a tag
 -- typed alone, which is set up for the whole database
@@ -95,7 +97,7 @@ import Haskoin.Wallet.Tags (ShownTag (..), Tag, readTag, tagText)
 -- --color beside something to tag is of the whole database too.
 cmdTag :: Config -> TagOptions -> IO Response
 cmdTag cfg opts =
-  runDBResponse cfg . tellingStopped $
+  runDBResponse cfg . (if opts.contact then id else tellingStopped) $
     case opts.tags of
       []
         | opts.contact -> failWith (contactTagsLeftOut opts)

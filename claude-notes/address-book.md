@@ -13,7 +13,9 @@ contacts of a transaction are in `claude-notes/transaction-view.md`.
 - A sentence that advises a command on an address keeps the `--network` and the
   `--type` typed (`completedCommand` in `Commands/Label.hs`, `networkOption` in
   `Commands/Contact.hs`), and names the network when the address is found on
-  several (`networkWhenSeveral`): the command would work on another one.
+  several (`networkWhenSeveral`): the command would work on another one. Where hw
+  cannot tell the network, it ends with `--network NETWORK` (`networkToChoose`).
+  An address that starts with 1 reads on btc and on bch: on btc it needs none.
 
 ## A label where a payment takes an address
 

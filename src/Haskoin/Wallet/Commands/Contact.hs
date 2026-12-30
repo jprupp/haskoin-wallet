@@ -35,7 +35,7 @@ import Control.Monad.Except (ExceptT (..), throwError)
 import Control.Monad.Trans.Class (lift)
 import Data.List (genericTake, intercalate, nub)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import Haskoin
@@ -149,20 +149,21 @@ notHeldOrKept cfg = notGeneratedOrKept cfg []
 -- it: the --network typed, or else the only shown network that reads the
 -- address, when it is not the default one. Without it, the user would
 -- compare the address with one of another network, and take the wallet for
--- tampered with.
+-- tampered with. When several shown networks read the address and none of
+-- them is the default one, hw does not know which it is, and the command
+-- leaves the network to the user (@networkToChoose@).
 notHeldToShow :: Config -> Maybe AnyNetwork -> Text -> String
 notHeldToShow cfg netM typed =
   notGeneratedOrKept
     cfg
-    ["To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH" <> networkOption networkM]
+    ["To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH" <> pathNetwork]
     netM
     typed
   where
-    shown = onShownNetworks cfg id (onNetwork <$> readingNetworks typed)
-    networkM
-      | Just net <- netM, net `elem` shown = Just net
-      | [only] <- shown, only /= configDefaultNetwork cfg = Just only
-      | otherwise = Nothing
+    pathNetwork
+      | isJust netM = networkOption netM
+      | [only] <- shownReading cfg typed, only /= configDefaultNetwork cfg = networkOption (Just only)
+      | otherwise = networkToChoose cfg typed
 
 -- | The refusal of an address that no wallet of the database has
 -- generated and that is not in the address book, with the advice of the
@@ -185,36 +186,63 @@ notHeldToShow cfg netM typed =
 -- in a large one, after the user learned to trust the answer. A path
 -- names an address at any size, so the refusal of show sends there.
 --
+-- An address that the --network typed does not read is refused as
+-- newcontact refuses it (@notAddressOf@), and no command is advised. One
+-- without the --network typed would work on another network: newcontact
+-- added a contact of btc for an address given with --network btctest4.
+--
 -- An address that only hidden networks read is refused as anything else
 -- on hidden networks alone is ('onHiddenNetworks'), with the command
 -- that shows one of them. Every advice here ends in a refusal for it:
 -- newcontact keeps no contact on a hidden network, and a path needs the
 -- --network of the address. Showing the network is the first step.
 --
--- The command that adds a contact keeps the --network typed, when the
--- address reads there: without it, newcontact would add the address on
--- another network, or ask for the network again. The address is then
--- written as hw writes it on that network, since newcontact refuses the
--- legacy form on Bitcoin Cash.
+-- The command that adds a contact keeps the --network typed: without it,
+-- newcontact would add the address on another network, or ask for the
+-- network again. The address is then written as hw writes it on that
+-- network, since newcontact refuses the legacy form on Bitcoin Cash. With
+-- no --network typed, the command leaves the network to the user where
+-- newcontact would ask for it (@networkToChoose@).
 --
 -- The word is an address: the commands refuse before one that reads as
 -- an address on no network, as what it is (@namesNothing@), and show
 -- takes such a word for a file.
 notGeneratedOrKept :: Config -> [String] -> Maybe AnyNetwork -> Text -> String
 notGeneratedOrKept cfg advice netM typed
-  | reading@(_ : _) <- onNetwork <$> readingNetworks typed,
-    null (onShownNetworks cfg id reading) =
-      onHiddenNetworks ("The address " <> cs typed) reading
+  | Just net <- netM, net `notElem` reading = notAddressOf typed net
+  | not (null reading), null (shownReading cfg typed) = onHiddenNetworks ("The address " <> cs typed) reading
   | otherwise =
       intercalate ". " $
         ["The wallet has not generated the address " <> cs typed <> " on this computer, and it is not in the address book"]
           <> advice
           <> ["To add an address of somebody else to the address book, run: hw newcontact " <> contactToAdd]
   where
+    reading = onNetwork <$> readingNetworks typed
     contactToAdd =
       case [contactText addr | On net addr <- readingNetworks typed, netM == Just (AnyNetwork net)] of
         address : _ -> cs address <> " LABEL" <> networkOption netM
-        [] -> cs typed <> " LABEL"
+        [] -> cs typed <> " LABEL" <> networkToChoose cfg typed
+
+-- | The networks hw shows that read a text as an address
+shownReading :: Config -> Text -> [AnyNetwork]
+shownReading cfg typed = onShownNetworks cfg id (onNetwork <$> readingNetworks typed)
+
+-- | The end of a command hw advises for an address typed without
+-- --network, when several shown networks read the address and none is the
+-- default one: --network with the word NETWORK, for the user to fill in.
+-- Without it, the command would work on the default network, which the
+-- address is not of, or be refused until the network is given. It is
+-- empty when the default network reads the address, as btc does an address
+-- that starts with 1, which reads on bch too: the commands work there.
+networkToChoose :: Config -> Text -> String
+networkToChoose cfg typed
+  | shown@(_ : _ : _) <- shownReading cfg typed, configDefaultNetwork cfg `notElem` shown = " --network NETWORK"
+  | otherwise = ""
+
+-- | The refusal of an address that does not read on the network of
+-- --network
+notAddressOf :: Text -> AnyNetwork -> String
+notAddressOf typed net = cs typed <> " is not an address of " <> net.name
 
 -- | The --network option at the end of a command hw advises, for the
 -- network given, if any
@@ -294,7 +322,7 @@ contactNetwork cfg netM typed =
     (Just (AnyNetwork net), _) -> case (payeeAddress net typed, legacyForm net typed) of
       (Just addr, _) -> Right (On net addr)
       (Nothing, Just legacy) -> Left (legacyOn (AnyNetwork net, legacy))
-      (Nothing, Nothing) -> Left (cs typed <> " is not an address of " <> net.name)
+      (Nothing, Nothing) -> Left (notAddressOf typed (AnyNetwork net))
     (Nothing, [only]) -> Right only
     (Nothing, [])
       | not (null legacies) -> Left . legacyOn =<< chosen fst legacies

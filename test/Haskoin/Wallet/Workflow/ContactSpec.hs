@@ -384,12 +384,29 @@ changeSpec =
         (errorOf <$> hwJson home ["tag", cashLegacy, "friends", "--network", "bch"] [])
           `shouldReturn` Right "The wallet has not generated the address 1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu on this computer, and it is not in the address book. To add an address of somebody else to the address book, run: hw newcontact bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a LABEL --network bch"
 
-    -- An address that starts with 1 is none of a test network: newcontact
-    -- would refuse it there
-    it "must be in the address book, and the command that adds it leaves out a --network that does not read it" $
-      withHome $ \home ->
-        (errorOf <$> hwJson home ["tag", landlord, "friends", "--network", "btctest"] [])
-          `shouldReturn` Right "The wallet has not generated the address 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU on this computer, and it is not in the address book. To add an address of somebody else to the address book, run: hw newcontact 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU LABEL"
+    -- An address that starts with 1 is none of a test network. A command
+    -- without the network would add a contact of btc.
+    it "must be an address of the --network typed: the refusal is that of newcontact, and advises no command" $
+      withHome $ \home -> do
+        let refusalOf args = errorOf <$> hwJson home (args <> ["--network", "btctest4"]) []
+        refusalOf ["label", landlord, "Landlord"] `shouldReturn` Right "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU is not an address of btctest4"
+        refusalOf ["tag", landlord, "friends"] `shouldReturn` Right "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU is not an address of btctest4"
+        refusalOf ["untag", landlord, "friends"] `shouldReturn` Right "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU is not an address of btctest4"
+        refusalOf ["newcontact", landlord, "Landlord"] `shouldReturn` Right "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU is not an address of btctest4"
+
+    it "is said to be on its own network when it is in the address book, for a --network that does not read it" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", landlord, "Landlord"] []
+        (errorOf <$> hwJson home ["tag", landlord, "friends", "--network", "btctest4"] [])
+          `shouldReturn` Right "The contact 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU is on btc, not on the --network btctest4"
+
+    -- The default network is btc. Without a network, newcontact would ask
+    -- for one.
+    it "must be in the address book, and the command that adds an address of two test networks asks for the network" $
+      withHome $ \home -> do
+        setShownNetworks home ["btc", "btctest", "btctest4"]
+        (errorOf <$> hwJson home ["tag", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "friends"] [])
+          `shouldReturn` Right "The wallet has not generated the address mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn on this computer, and it is not in the address book. To add an address of somebody else to the address book, run: hw newcontact mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn LABEL --network NETWORK"
 
 deleteSpec :: Spec
 deleteSpec =

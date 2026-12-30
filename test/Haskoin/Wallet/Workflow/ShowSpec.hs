@@ -406,6 +406,39 @@ addressSpec =
         (errorOf <$> hwJson home ["show", "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a"] [])
           `shouldReturn` Right "The wallet has not generated the address bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a on this computer, and it is not in the address book. To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH --network bch. To add an address of somebody else to the address book, run: hw newcontact bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a LABEL"
 
+    -- The address is one of btc. A command without the network would add a
+    -- contact of btc, and show a path of btc.
+    it "is refused as no address of the --network typed, with no command to run, when that network does not read it" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        (errorOf <$> hwJson home ["show", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "--network", "btctest4"] [])
+          `shouldReturn` Right "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU is not an address of btctest4"
+
+    it "is said to be on its own network when the wallet has it, for a --network that does not read it" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        (errorOf <$> hwJson home ["show", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "--network", "btctest4"] [])
+          `shouldReturn` Right "The address 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj is on btc, not on the --network btctest4"
+
+    -- The default network is btc, which does not read the address: hw does
+    -- not know which of the two test networks it is on
+    it "is refused with commands that ask for the network, when two shown networks read it and the default one does not" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        setShownNetworks home ["btc", "btctest", "btctest4"]
+        (errorOf <$> hwJson home ["show", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn"] [])
+          `shouldReturn` Right "The wallet has not generated the address mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn on this computer, and it is not in the address book. To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH --network NETWORK. To add an address of somebody else to the address book, run: hw newcontact mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn LABEL --network NETWORK"
+
+    -- Both commands work on the default network
+    it "is refused with commands that name no network, when two shown networks read it and one is the default" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        setShownNetworks home ["btctest", "btctest4"]
+        setDefaultNetwork home (Just "btctest4")
+        (errorOf <$> hwJson home ["show", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn"] [])
+          `shouldReturn` Right "The wallet has not generated the address mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn on this computer, and it is not in the address book. To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH. To add an address of somebody else to the address book, run: hw newcontact mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn LABEL"
+
 {- An address and a coin on two test networks -}
 
 testNetworksSpec :: Spec
