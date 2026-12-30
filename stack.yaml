@@ -72,4 +72,4 @@ extra-deps:
   # For the tests only: testbed runs the programs of the regtest chains
   # (test/Haskoin/Wallet/RegtestPrograms.hs)
   - git: https://github.com/jprupp/testbed
-    commit: e5040c8b05f8dc137b158f735c323adf84a6bccb
+    commit: a0a97f7f6739f4c5e13b09073a84e35636c00672
