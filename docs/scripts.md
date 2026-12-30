@@ -619,12 +619,13 @@ with its wallet. A database never holds two wallets with the same one.
   `bumpfee`;
 - `txs`, `activity`, `pendingtxs`, `exporttx`, `importtx` and `deletetx`;
 - `sweep`, `preparesweep` and `signsweep`;
-- `label` without `--contact`, `untag`, and `tag` with something to tag;
+- `label` and `untag` without `--contact`, and `tag` with something to tag and
+  without `--contact`;
 - `checkmnemonic`, `signmsg`, `report` and `exportwallet`.
 
 Every other command refuses them, such as `portfolios`, `sync` or `switch`. So
-does `tag TAG` alone, which sets up a tag for every portfolio, and
-`label --contact`, which labels a contact of the
+does `tag TAG` alone, which sets up a tag for every portfolio. So do `label`,
+`tag` and `untag` with `--contact`, which work on a contact of the
 [address book](address-book.md). Such a command works on the whole database,
 or on no portfolio. If it took the options and did the same as without them,
 the program would believe that the command was kept to one portfolio.

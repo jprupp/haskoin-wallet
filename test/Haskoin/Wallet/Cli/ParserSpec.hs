@@ -396,23 +396,35 @@ spec = do
 
     it "read the words of tag as what to tag, then the tags" $
       parsedLine ["tag", "bip84/0/3", "kyc", "cold", "--color", "RED"]
-        `shouldBe` (\kyc cold -> CommandTag (TagOptions "bip84/0/3" [kyc, cold] (Just (Just TagRed)) False False False (Target Nothing Nothing))) <$> readTag "kyc" <*> readTag "cold"
+        `shouldBe` (\kyc cold -> CommandTag (TagOptions "bip84/0/3" [kyc, cold] (Just (Just TagRed)) False False False False (Target Nothing Nothing))) <$> readTag "kyc" <*> readTag "cold"
 
     it "read --with-change of tag, which asks for the change down the chain too" $
       parsedLine ["tag", "bip84/0/3", "kyc", "--with-change"]
-        `shouldBe` (\kyc -> CommandTag (TagOptions "bip84/0/3" [kyc] Nothing False False True (Target Nothing Nothing))) <$> readTag "kyc"
+        `shouldBe` (\kyc -> CommandTag (TagOptions "bip84/0/3" [kyc] Nothing False False True False (Target Nothing Nothing))) <$> readTag "kyc"
 
     it "read --lock-coins of tag after a tag alone, which makes the tag lock its coins" $
       parsedLine ["tag", "savings", "--lock-coins"]
-        `shouldBe` Right (CommandTag (TagOptions "savings" [] Nothing True False False (Target Nothing Nothing)))
+        `shouldBe` Right (CommandTag (TagOptions "savings" [] Nothing True False False False (Target Nothing Nothing)))
 
     it "read --unlock-coins of tag after a tag alone, which stops the tag from locking its coins" $
       parsedLine ["tag", "savings", "--unlock-coins"]
-        `shouldBe` Right (CommandTag (TagOptions "savings" [] Nothing False True False (Target Nothing Nothing)))
+        `shouldBe` Right (CommandTag (TagOptions "savings" [] Nothing False True False False (Target Nothing Nothing)))
 
     it "read --with-change of untag" $
       parsedLine ["untag", "bip84/0/3", "kyc", "--with-change"]
-        `shouldBe` (\kyc -> CommandUntag (Untag "bip84/0/3" [kyc] True (Target Nothing Nothing))) <$> readTag "kyc"
+        `shouldBe` (\kyc -> CommandUntag (Untag "bip84/0/3" [kyc] True False (Target Nothing Nothing))) <$> readTag "kyc"
+
+    it "read --contact of tag, before or after its words, which are then the address of a contact and its tags" $ do
+      parsedLine ["tag", "--contact", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "rent"]
+        `shouldBe` (\rent -> CommandTag (TagOptions "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" [rent] Nothing False False False True (Target Nothing Nothing))) <$> readTag "rent"
+      parsedLine ["tag", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "rent", "--contact"]
+        `shouldBe` (\rent -> CommandTag (TagOptions "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" [rent] Nothing False False False True (Target Nothing Nothing))) <$> readTag "rent"
+
+    it "read --contact of untag, before or after its words" $ do
+      parsedLine ["untag", "--contact", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "rent"]
+        `shouldBe` (\rent -> CommandUntag (Untag "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" [rent] False True (Target Nothing Nothing))) <$> readTag "rent"
+      parsedLine ["untag", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "rent", "--contact"]
+        `shouldBe` (\rent -> CommandUntag (Untag "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" [rent] False True (Target Nothing Nothing))) <$> readTag "rent"
 
     it "make --spend-from of preparetx take the path of an address, with its type" $
       (.spendFrom) <$> preparedWith ["--spend-from", "bip44/1/0", "--spend-from", "bip84/0/2"]
@@ -712,6 +724,14 @@ spec = do
     it "are refused by label with --contact" $
       namedOnLine ["label", "--contact", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Mr Smith", "--json", "--in-wallet", "bc560f95", "--in-portfolio", "1"]
         `shouldBe` Left "hw label does not take --in-wallet and --in-portfolio: this command line does not work in one portfolio"
+
+    it "are refused by tag with --contact" $
+      namedOnLine ["tag", "--contact", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "rent", "--json", "--in-wallet", "bc560f95", "--in-portfolio", "1"]
+        `shouldBe` Left "hw tag does not take --in-wallet and --in-portfolio: this command line does not work in one portfolio"
+
+    it "are refused by untag with --contact" $
+      namedOnLine ["untag", "--contact", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "rent", "--json", "--in-wallet", "bc560f95", "--in-portfolio", "1"]
+        `shouldBe` Left "hw untag does not take --in-wallet and --in-portfolio: this command line does not work in one portfolio"
 
     -- Each of the two ways names what the report covers
     it "are refused with --wallet of report" $

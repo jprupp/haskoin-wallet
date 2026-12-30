@@ -58,12 +58,6 @@ spec = do
 
 {- What an answer shows of tags -}
 
--- | The addresses of an answer, each with its tags
-addressTagsOf :: Response -> Either String [(Text, [Text])]
-addressTagsOf (ResponseAddress _ addr _ tags _ _ _) = Right [(addressViewAddress addr, namesOf tags)]
-addressTagsOf (ResponseAddresses groups) = Right [(addressViewAddress addr, namesOf tags) | g <- groups, (addr, _, tags) <- groupRows g]
-addressTagsOf other = Left (show other)
-
 -- | The change addresses an answer of tag says took tags with its
 -- address, each with its tags as they are now: none when it names none
 changeTaggedOf :: Response -> Either String [(Text, [Text])]
@@ -172,6 +166,38 @@ tagCommandSpec =
         synced home
         (errorOf <$> hwJson home ["tag", firstAddress] [])
           `shouldReturn` Right "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj reads as an address. To tag it, give the tags after it: hw tag 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj TAG"
+
+    -- The options say which address is meant: the command to type keeps
+    -- them
+    it "is refused an address alone with the command to type, which keeps the --network typed" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        (errorOf <$> hwJson home ["tag", firstAddress, "--network", "btc"] [])
+          `shouldReturn` Right "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj reads as an address. To tag it, give the tags after it: hw tag 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj TAG --network btc"
+
+    -- With --color, a word typed alone is a tag to colour. An address is
+    -- no tag: its tags were left out, and --network was typed for it.
+    it "is refused an address alone with --color and --network as an address whose tags were left out" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        (errorOf <$> hwJson home ["tag", firstAddress, "--color", "red", "--network", "btc"] [])
+          `shouldReturn` Right "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj reads as an address, not as a tag. To tag it, give the tags after it: hw tag 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj TAG --network btc"
+
+    it "is refused a path alone without its type with the command to type, which keeps the --type typed" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        (errorOf <$> hwJson home ["tag", "/0/3", "--type", "bip84"] [])
+          `shouldReturn` Right "/0/3 reads as a path. To tag it, give the tags after it: hw tag /0/3 TAG --type bip84"
+
+    -- tag takes no --type with an address, and neither --network nor
+    -- --type with a transaction: the command to type would be refused
+    it "is refused a word alone with the command to type, without an option that tag refuses with it" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        (errorOf <$> hwJson home ["tag", firstAddress, "--type", "bip84"] [])
+          `shouldReturn` Right "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj reads as an address. To tag it, give the tags after it: hw tag 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj TAG"
+        (errorOf <$> hwJson home ["tag", "61ecd188", "--network", "btc", "--type", "bip84"] [])
+          `shouldReturn` Right "61ecd188 reads as the id of a transaction. To tag it, give the tags after it: hw tag 61ecd188 TAG"
 
     it "is refused a first word that names nothing to tag" $
       withChain paidChain $ \home _ -> do

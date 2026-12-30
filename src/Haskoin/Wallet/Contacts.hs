@@ -37,8 +37,8 @@
 -- know, and receive or a sync reaches it. The address is then the
 -- wallet's everywhere: the views name it by its path, and label, tag,
 -- untag and show work on the address of the wallet. The contact stays in
--- the address book, where only label --contact and deletecontact still
--- reach it, and no view of a transaction shows it. hw does not delete
+-- the address book, where only deletecontact, and label, tag and untag
+-- with --contact, still reach it, and no view of a transaction shows it. hw does not delete
 -- it: its label and its tags are what the user typed. It says so
 -- instead, with the address of the wallet the contact is now (the type
 -- t'Holder'), wherever the user meets the contact or the address:

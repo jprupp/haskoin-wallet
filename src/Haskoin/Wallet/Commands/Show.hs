@@ -110,7 +110,7 @@ cmdShow cfg target fileScope shownM =
         addressAtPath cfg work (Target target.network (Just kind)) addrType index
       Just (ShownAddress typed) -> do
         refuseType "an address"
-        named <- orFileNamed (Text.unpack typed) (namedAddress (notHeldToShow cfg typed) cfg work target.network typed)
+        named <- orFileNamed (Text.unpack typed) (namedAddress (notHeldToShow cfg target.network typed) cfg work target.network typed)
         case named of
           OwnAddress accId addr -> addressAnswer work accId addr
           BookAddress net contact -> return (ResponseContact net contact)

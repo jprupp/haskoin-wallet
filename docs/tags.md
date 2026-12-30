@@ -230,6 +230,7 @@ its coins.
 | Words | What `tag` does |
 |---|---|
 | `ADDRESS TAG...` | Tags that address of the wallet, a receiving or a change address, or that contact of the address book |
+| `--contact ADDRESS TAG...` | Tags that contact of the address book, and never an address of the wallet |
 | `bip84/0/i TAG...` | Tags the receiving address `i` of the account of that type, in the active portfolio, or the change address `i` with `bip84/1/i`. Without the type, as in `/0/i`, the account is the one `--type` picks |
 | `TXID TAG...` | Tags that transaction, by its txid, or by its nosigHash while it is pending |
 | `TAG --color COLOR` | Gives the tag a colour, and tags nothing |
@@ -245,6 +246,7 @@ hw tag ADDRESS kyc --with-change            # the address, and its change down t
 hw tag TXID rent                            # a transaction
 hw tag a1075db5 rent                        # the same, by its short id
 hw tag ADDRESS friends                      # a contact of the address book, by its address
+hw tag --contact ADDRESS friends            # a contact, also when a wallet holds its address
 hw tag ADDRESS kyc --color red              # tag the address, and colour the tag
 hw tag kyc --color red                      # colour the tag kyc
 hw tag kyc --color none                     # remove its colour
@@ -296,6 +298,27 @@ the address itself. So it takes no `--type`, and it tags the address
 whichever portfolio is active. A change address takes tags too, although it
 takes no label: a tag says which group its coins belong to.
 [`addresses --change`](addresses.md#hw-addresses) lists the change addresses.
+
+**A contact, with `--contact`.** When no wallet of the database holds the
+address, `tag` looks for it in the address book, and tags its contact. A
+wallet may
+[come to hold the address of a contact](address-book.md#address-book).
+`tag` then tags the address of the wallet, and a tag that locks its coins
+locks the coins there. To tag the contact, add `--contact`. `tag` looks for
+the address in the address book only, and changes the tags of the contact and
+nothing else. It refuses an address that is not in the address book, also when
+a wallet holds it:
+
+```console
+$ hw tag --contact 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj family
+Error: The address book has no contact 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj. hw
+contacts lists them.
+```
+
+`--contact` goes with an address and its tags. It never sets up a tag alone,
+and it does not go with `--with-change`. A script that tags a contact gives it
+each time: without it, the same command could one day tag an address of the
+wallet.
 
 **The change down the chain, with `--with-change`.** A coin does not stay at
 the address that received it. A payment spends it, and what is left goes to a
@@ -536,15 +559,13 @@ hw untag ADDRESS kyc                        # the address is no longer in the gr
 hw untag bip84/0/3 kyc                      # the address at a path
 hw untag ADDRESS kyc --with-change          # the address, and its change down the chain
 hw untag TXID rent tax                      # take two tags off a transaction
+hw untag --contact ADDRESS friends          # a contact, also when a wallet holds its address
 ```
 
 `untag` answers with the address or the transaction as it is now, as `tag`
 does. `untag` refuses a tag that the address or the transaction does not
 have, and changes nothing. You most likely mistyped the tag, or named the
-wrong address. The tag may also be on a contact whose address the wallet came
-to hold: the refusal then says so, and names the command that deletes the
-contact ([The address book](address-book.md)). When it refuses one of
-several tags, it takes none of them off:
+wrong address. When it refuses one of several tags, it takes none of them off:
 
 ```console
 $ hw untag bip84/0/0 cold
@@ -558,6 +579,23 @@ tag cold
 ```
 
 A transaction that several portfolios hold loses the tags in each.
+
+**`--contact`** takes the tags off a contact of the address book, and never
+off an address of the wallet, as for [`tag --contact`](#hw-tag). You need it
+when the wallet
+[came to hold the address of the contact](address-book.md#address-book).
+Without it, `untag` works on the address of the wallet. When that address
+lacks the tag and the contact has it, the refusal gives the command to type:
+
+```console
+$ hw untag 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj friends
+Error: The address 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj does not have the tag
+friends. The contact of the address book at this address has the tag friends,
+but the wallet holds the address now, and untag works on the address of the
+wallet. To take it off the contact, run: hw untag --contact
+1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj friends. To delete the contact, run: hw
+deletecontact 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj
+```
 
 **`--with-change`** also takes the tags off the change of every payment that
 spent from the address, then off the change of the payments that spent that

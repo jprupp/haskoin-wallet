@@ -54,7 +54,7 @@ spec = do
     it "name nothing after --, where every word is an argument" $
       optionsTyped ["signmsg", "--", "--wallet", "1", "-n", "bch"] `shouldBe` Typed Nothing Nothing Nothing False
 
-    it "say with --contact that label labels a contact" $
+    it "say with --contact that the command works on a contact" $
       optionsTyped ["label", "--contact", "--network", "bch"] `shouldBe` Typed Nothing (Just (AnyNetwork bch)) Nothing True
 
     -- After --, it is the word to label or its label

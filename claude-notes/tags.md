@@ -2,6 +2,7 @@
 
 Tags on addresses, transactions and contacts: the tags of a change address,
 the tags that lock their coins, and the `--tag` filters of reports and exports.
+`--contact` of `tag` and `untag`: `address-book.md`.
 
 ## The tags of a change address
 

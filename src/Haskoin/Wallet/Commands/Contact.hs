@@ -10,10 +10,11 @@
 -- label, tag, untag and show take a contact by its address, where they
 -- take an address of the wallet ('namedAddress'): the user need not
 -- remember which of the two an address is. An address that is both is
--- taken for that of the wallet: only deletecontact and label --contact,
--- which look in the address book alone ('contactNamed'), then reach the
--- contact. A transaction shows its addresses that are contacts as such,
--- with their labels ('Haskoin.Wallet.Database.TxInfo.fillContacts').
+-- taken for that of the wallet: only deletecontact, and label, tag and
+-- untag with --contact, which look in the address book alone
+-- ('contactNamed'), then reach the contact. A transaction shows its
+-- addresses that are contacts as such, with their labels
+-- ('Haskoin.Wallet.Database.TxInfo.fillContacts').
 module Haskoin.Wallet.Commands.Contact
   ( NamedAddress (..),
     namedAddress,
@@ -115,8 +116,9 @@ ownAmong notHeld cfg work netM typed found = do
 
 -- | The one contact an address the user typed names, with its network,
 -- or the refusal given when the address book has none with it. The wallets
--- are not looked in: deletecontact and label --contact work on the
--- contact, whether a wallet holds its address or not.
+-- are not looked in: deletecontact, and label, tag and untag with
+-- --contact, work on the contact, whether a wallet holds its address or
+-- not.
 contactNamed :: String -> Config -> Maybe AnyNetwork -> Text -> ExceptT Failure (DB IO) (Contact, AnyNetwork)
 contactNamed notFound cfg netM typed = do
   found <- lift $ contactsNamed typed
@@ -132,7 +134,7 @@ contactNamed notFound cfg netM typed = do
 -- | The refusal of label, tag and untag for an address that the wallet
 -- has not generated on this computer and that is not in the address
 -- book (@notGeneratedOrKept@).
-notHeldOrKept :: Config -> Text -> String
+notHeldOrKept :: Config -> Maybe AnyNetwork -> Text -> String
 notHeldOrKept cfg = notGeneratedOrKept cfg []
 
 -- | The refusal of show for such an address. It also says how to check
@@ -140,11 +142,27 @@ notHeldOrKept cfg = notGeneratedOrKept cfg []
 -- which show derives from the key of the account, whether this computer
 -- generated the address or not. The offline computer generates no
 -- address, and checking one there is what a user pastes it for.
-notHeldToShow :: Config -> Text -> String
-notHeldToShow cfg =
+--
+-- show takes a path on the default network, unless --network names
+-- another, and a portfolio has another address at that path on each
+-- network. So the command names the network of the address, when hw knows
+-- it: the --network typed, or else the only shown network that reads the
+-- address, when it is not the default one. Without it, the user would
+-- compare the address with one of another network, and take the wallet for
+-- tampered with.
+notHeldToShow :: Config -> Maybe AnyNetwork -> Text -> String
+notHeldToShow cfg netM typed =
   notGeneratedOrKept
     cfg
-    ["To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH"]
+    ["To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH" <> networkOption networkM]
+    netM
+    typed
+  where
+    shown = onShownNetworks cfg id (onNetwork <$> readingNetworks typed)
+    networkM
+      | Just net <- netM, net `elem` shown = Just net
+      | [only] <- shown, only /= configDefaultNetwork cfg = Just only
+      | otherwise = Nothing
 
 -- | The refusal of an address that no wallet of the database has
 -- generated and that is not in the address book, with the advice of the
@@ -173,11 +191,17 @@ notHeldToShow cfg =
 -- newcontact keeps no contact on a hidden network, and a path needs the
 -- --network of the address. Showing the network is the first step.
 --
+-- The command that adds a contact keeps the --network typed, when the
+-- address reads there: without it, newcontact would add the address on
+-- another network, or ask for the network again. The address is then
+-- written as hw writes it on that network, since newcontact refuses the
+-- legacy form on Bitcoin Cash.
+--
 -- The word is an address: the commands refuse before one that reads as
 -- an address on no network, as what it is (@namesNothing@), and show
 -- takes such a word for a file.
-notGeneratedOrKept :: Config -> [String] -> Text -> String
-notGeneratedOrKept cfg advice typed
+notGeneratedOrKept :: Config -> [String] -> Maybe AnyNetwork -> Text -> String
+notGeneratedOrKept cfg advice netM typed
   | reading@(_ : _) <- onNetwork <$> readingNetworks typed,
     null (onShownNetworks cfg id reading) =
       onHiddenNetworks ("The address " <> cs typed) reading
@@ -185,7 +209,17 @@ notGeneratedOrKept cfg advice typed
       intercalate ". " $
         ["The wallet has not generated the address " <> cs typed <> " on this computer, and it is not in the address book"]
           <> advice
-          <> ["To add an address of somebody else to the address book, run: hw newcontact " <> cs typed <> " LABEL"]
+          <> ["To add an address of somebody else to the address book, run: hw newcontact " <> contactToAdd]
+  where
+    contactToAdd =
+      case [contactText addr | On net addr <- readingNetworks typed, netM == Just (AnyNetwork net)] of
+        address : _ -> cs address <> " LABEL" <> networkOption netM
+        [] -> cs typed <> " LABEL"
+
+-- | The --network option at the end of a command hw advises, for the
+-- network given, if any
+networkOption :: Maybe AnyNetwork -> String
+networkOption = maybe "" ((" --network " <>) . (.name))
 
 -- | The answer showing a contact of a network as it is now, read again
 -- by its address after a command that changed it
@@ -283,9 +317,9 @@ contactNetwork cfg netM typed =
         (listToMaybe [reading | reading <- readings, networkOfReading reading == configDefaultNetwork cfg])
 
 -- | Delete a contact from the address book, by its address, and answer
--- with the contact as it was. The contact is found as label --contact
--- finds it: on --network, or the only one, or else on the default network
--- ('contactNamed').
+-- with the contact as it was. The contact is found as label, tag and untag
+-- with --contact find it: on --network, or the only one, or else on the
+-- default network ('contactNamed').
 --
 -- The user is asked first, unless --yes, and shown the contact with its
 -- label ('confirmDeletion', 'deleteContactNotice'). The command deletes
@@ -294,9 +328,9 @@ contactNetwork cfg netM typed =
 --
 -- A contact whose address a wallet of the database holds is found here
 -- too, and the question then says where the wallet holds the address.
--- label --contact finds such a contact as well. label without that flag,
--- tag, untag and show take its address for that of the wallet
--- ('namedAddress').
+-- label, tag and untag find such a contact as well with --contact.
+-- Without that flag, they take its address for that of the wallet, as
+-- show does ('namedAddress').
 cmdDeleteContact :: Config -> Text -> Maybe AnyNetwork -> Bool -> IO Response
 cmdDeleteContact cfg typed netM yes =
   runDBResponse cfg $ do
@@ -306,8 +340,8 @@ cmdDeleteContact cfg typed netM yes =
     lift $ deleteContact net (contactAddress contact)
     return (ResponseContactDeleted net contact)
 
--- | The refusal of deletecontact and of label --contact for an address
--- the address book does not have
+-- | The refusal of deletecontact, and of label, tag and untag with
+-- --contact, for an address the address book does not have
 notInBook :: Text -> String
 notInBook typed = "The address book has no contact " <> cs typed <> ". hw contacts lists them."
 

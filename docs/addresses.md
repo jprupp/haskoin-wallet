@@ -178,6 +178,10 @@ somebody else to the address book, run: hw newcontact
 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ LABEL
 ```
 
+A path is on the default network, unless `--network` names another. So the
+refusal adds `--network` to `hw show PATH` when the address is on another
+network, such as an address of Bitcoin Cash while the default network is `btc`.
+
 `show` does not search the addresses that the accounts would derive next. A
 search has an end, so it would find the address in a small wallet and refuse
 it again in a large one. A path works whatever the size of the wallet.

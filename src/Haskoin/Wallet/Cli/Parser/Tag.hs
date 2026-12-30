@@ -154,6 +154,14 @@ ADDRESS friends. `contacts` --tag TAG then lists the contacts that have the
 tag, and txs --address-tag TAG lists the transactions that pay them or that
 they paid.
 
+A wallet may come to hold the address of a contact. hw tag ADDRESS TAG then
+tags the address of the wallet. To tag the contact, add --contact:
+
+  hw tag --contact ADDRESS friends   the contact, and never an address of a
+                                     wallet
+
+`tag` then looks for the address in the address book only.
+
 `untag` takes tags off, `tags` lists them, renametag gives one a new name, and
 deletetag deletes one everywhere. exportwallet writes the tags to its file,
 and importwallet reads them back.
@@ -183,6 +191,7 @@ and importwallet reads them back.
                         <> help "With a tag alone: the tag no longer locks its coins."
                     )
                   <*> withChangeOption "Also tag the change of the payments that spent from the address, then the change of the payments that spent that change, and so on down to the coins held now. A change address takes a tag only when every coin that the payment spent has the tag. With an address or a path only."
+                  <*> contactOption "Tag the contact of the address book that has this ADDRESS, and never an address of a wallet. It is needed when a wallet holds the address of the contact too."
                   <*> ( Target
                           <$> namedAddressNetworkOption
                           <*> typeOptionWith "With a path without its type, such as /0/3, the type of its account. Without it, the default-type of the configuration file, or bip44."
@@ -221,6 +230,12 @@ to take a tag put by mistake off the whole chain at once:
 It does so even when the address has lost the tag already, and is refused
 only when no address of the chain has the tag.
 
+A wallet may come to hold the address of a contact. hw untag ADDRESS TAG then
+works on the address of the wallet. To take the tag off the contact, add
+--contact. `untag` then looks for the address in the address book only:
+
+  hw untag --contact ADDRESS friends
+
 The tag itself stays, with its colour, even when nothing has it any more.
 `tags` then shows it as not used. deletetag deletes a tag everywhere.
 |],
@@ -234,6 +249,7 @@ The tag itself stays, with its colour, even when nothing has it any more.
                     )
                   <*> some (argument tagArgReader (metavar "TAG" <> completer (mkCompleter tagNames) <> help "A tag to take off it. Give several tags one after the other."))
                   <*> withChangeOption "Also take the tags off the change of the payments that spent from the address, then off the change of the payments that spent that change, and so on down. With an address or a path only."
+                  <*> contactOption "Take the tags off the contact of the address book that has this ADDRESS, and never off an address of a wallet. It is needed when a wallet holds the address of the contact too."
                   <*> ( Target
                           <$> namedAddressNetworkOption
                           <*> typeOptionWith "With a path without its type, such as /0/3, the type of its account. Without it, the default-type of the configuration file, or bip44."
@@ -376,6 +392,13 @@ turns the copies off. importwallet brings the tags of such a copy back.
 -- the group to follow its coins says so.
 withChangeOption :: String -> Args Bool
 withChangeOption what = switch (long "with-change" <> help what)
+
+-- | The --contact option of tag and of untag, with the help of the
+-- command about it: whether the first word is the address of a contact,
+-- and of nothing else
+-- ('Haskoin.Wallet.Commands.Contact.contactNamed').
+contactOption :: String -> Args Bool
+contactOption what = switch (long "contact" <> help what)
 
 -- | A tag typed as an argument of tag or untag, after what to tag. A word
 -- that is no tag and reads as an address, a path or a hash was most

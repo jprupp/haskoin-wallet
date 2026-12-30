@@ -174,6 +174,7 @@ module Haskoin.Wallet.Workflow.TestUtils
     namesOf,
     ownTagsOf,
     addressTagsIn,
+    addressTagsOf,
     txTagsOf,
     tagUsesOf,
     tagLocksOf,
@@ -1455,6 +1456,12 @@ ownTagsOf = namesOf . txOwnTags . txInfoTags
 -- tags
 addressTagsIn :: TxInfo 'Btc -> Address 'Btc -> [Text]
 addressTagsIn info addr = namesOf (Map.findWithDefault [] addr (txAddressTags (txInfoTags info)))
+
+-- | The addresses of an answer, each with its tags
+addressTagsOf :: Response -> Either String [(Text, [Text])]
+addressTagsOf (ResponseAddress _ addr _ tags _ _ _) = Right [(addressViewAddress addr, namesOf tags)]
+addressTagsOf (ResponseAddresses groups) = Right [(addressViewAddress addr, namesOf tags) | g <- groups, (addr, _, tags) <- groupRows g]
+addressTagsOf other = Left (show other)
 
 -- | The tags of each transaction of an answer, its own
 txTagsOf :: Response -> Either String [[Text]]

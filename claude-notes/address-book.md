@@ -8,8 +8,12 @@ contacts of a transaction are in `claude-notes/transaction-view.md`.
 
 - `label`, `tag`, `untag` and `show` go through `namedAddress`
   (`Commands/Contact.hs`): the wallets first, on any network, then the
-  address book. Only `deletecontact` and `label --contact` (`contactNamed`)
-  reach a contact whose address a wallet holds.
+  address book. Only `deletecontact`, and `label`, `tag` and `untag` with
+  `--contact` (`contactNamed`), reach a contact whose address a wallet holds.
+- A sentence that advises a command on an address keeps the `--network` and the
+  `--type` typed (`completedCommand` in `Commands/Label.hs`, `networkOption` in
+  `Commands/Contact.hs`), and names the network when the address is found on
+  several (`networkWhenSeveral`): the command would work on another one.
 
 ## A label where a payment takes an address
 

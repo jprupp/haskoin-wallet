@@ -21,10 +21,11 @@
 -- so --coin, --spend-from and --change-back are offered those of the
 -- active portfolio ('Looked'). The options typed before the word narrow
 -- what is offered (the type t'Typed'): --wallet the portfolios of switch,
--- --network and --type the accounts, and --contact what label labels. The
--- defaults of the configuration are not applied. Without an option, every
--- network hw shows counts, so that the shell offers a value the user may
--- still narrow down with an option typed after it.
+-- --network and --type the accounts, and --contact what label, tag and
+-- untag work on. The defaults of the configuration are not applied.
+-- Without an option, every network hw shows counts, so that the shell
+-- offers a value the user may still narrow down with an option typed after
+-- it.
 --
 -- Nothing is offered from a hidden network: neither its name for
 -- --network, nor an address, a coin or a transaction the wallet has on it
@@ -169,7 +170,7 @@ portfolioIndexes = do
 -- | What the options typed before the word to complete say: the wallet of
 -- switch or of exportwallet, and the network and the type of the accounts
 -- a value is offered from, each when its option was typed, and whether
--- label was told to label a contact
+-- label, tag or untag was told to work on a contact
 data Typed = Typed
   { typedWallet :: !(Maybe Natural),
     typedNetwork :: !(Maybe AnyNetwork),
@@ -478,32 +479,40 @@ startsLikeCoin typed = case break (== ':') typed of
 -- offered before these, however many the others are: they are two, and a
 -- Tab on an empty word then shows them even in a large wallet.
 --
--- After --contact, label labels a contact and nothing else, so only the
--- contacts are offered.
+-- After --contact, only the contacts are offered (@contactsOr@).
 labelTargets :: String -> IO [String]
-labelTargets typed = do
-  options <- typedOptions
-  if options.typedContact
-    then contactAddresses typed
-    else (describedWords <>) <$> addressesAndTxs [AddrExternal] typed
+labelTargets typed =
+  contactsOr ((describedWords <>) <$> addressesAndTxs [AddrExternal] typed) typed
   where
     describedWords = filter (typed `isPrefixOf`) ["portfolio", "wallet"]
 
+-- | What the first argument of label, tag or untag may be, given what is
+-- offered without --contact. After it, the command works on a contact and
+-- nothing else, so only the contacts are offered.
+contactsOr :: IO [String] -> String -> IO [String]
+contactsOr others typed = do
+  options <- typedOptions
+  if options.typedContact then contactAddresses typed else others
+
 -- | What untag takes tags off, for its first argument, among what starts
 -- with the word typed: what label labels, with the change addresses,
--- which take tags too
+-- which take tags too. After --contact, only the contacts are offered
+-- (@contactsOr@).
 untagTargets :: String -> IO [String]
-untagTargets = addressesAndTxs [AddrExternal, AddrInternal]
+untagTargets typed = contactsOr (addressesAndTxs [AddrExternal, AddrInternal] typed) typed
 
 -- | What the first argument of tag may be, among what starts with the
 -- word typed: what tag tags ('untagTargets'), and the tags of the
 -- database, since the word is a tag when --color colours it. Among more
--- than 'offeredAtMost' of them all, none.
+-- than 'offeredAtMost' of them all, none. After --contact, the word is
+-- never a tag, and only the contacts are offered (@contactsOr@).
 tagTargets :: String -> IO [String]
-tagTargets typed = do
-  targets <- untagTargets typed
-  tags <- tagNames typed
-  return (fewEnough (targets <> tags))
+tagTargets typed = contactsOr targetsAndTags typed
+  where
+    targetsAndTags = do
+      targets <- untagTargets typed
+      tags <- tagNames typed
+      return (fewEnough (targets <> tags))
 
 -- | The tags of the database that start with the word typed, for every
 -- option and argument that takes a tag. The word is matched in small
@@ -746,9 +755,9 @@ bookAddressesStarting cfg options typed =
 bookNetworks :: Config -> Typed -> [AnyNetwork]
 bookNetworks cfg options = [net | net <- portfolioNetworks, isShown cfg net, maybe True (== net) options.typedNetwork]
 
--- | The contacts of the address book, for deletecontact, label --contact
--- and the --after of contacts, among those whose address starts with
--- the word typed
+-- | The contacts of the address book, for deletecontact, for label, tag
+-- and untag with --contact, and for the --after of contacts, among those
+-- whose address starts with the word typed
 contactAddresses :: String -> IO [String]
 contactAddresses typed = do
   options <- typedOptions

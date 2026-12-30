@@ -475,15 +475,15 @@ worksInOnePortfolio = \case
   -- of a wallet or a copy of the database is no such thing, and its
   -- bytes alone tell its kind: show refuses it once read.
   CommandShow {} -> True
-  -- With --contact, label works on the address book alone, which every
-  -- portfolio shares
+  -- With --contact, label, tag and untag work on the address book alone,
+  -- which every portfolio shares
   CommandLabel opts -> not opts.contact
-  CommandUntag _ -> True
+  CommandUntag opts -> not opts.contact
   CommandLockCoin _ _ -> True
   CommandUnlockCoin _ _ -> True
   -- A tag typed alone is set up for every portfolio: its colour, and
   -- whether it locks its coins
-  CommandTag opts -> not (null opts.tags)
+  CommandTag opts -> not (null opts.tags || opts.contact)
   -- The payments of one portfolio, and its pending transactions
   CommandPrepareTx _ -> True
   CommandPrepareSendAll _ -> True
@@ -977,6 +977,9 @@ data TagOptions = TagOptions
     -- | Whether the change down the chain of the payments of the address
     -- takes the tags too (--with-change)
     withChange :: !Bool,
+    -- | Whether the first word is the address of a contact, and of nothing
+    -- else (--contact), as for label (the type t'Label')
+    contact :: !Bool,
     -- | The network of an address or a path the wallet has on several
     -- networks, and the type of a path typed without its type
     target :: !Target
@@ -1002,11 +1005,14 @@ data RenameTag = RenameTag
 
 -- | The options of untag: what to take tags off, as the word names it,
 -- the tags, whether the change down the chain of the payments of the
--- address loses them too (--with-change), and where to look, as for tag
+-- address loses them too (--with-change), whether the word is the address
+-- of a contact and of nothing else (--contact), and where to look, as for
+-- tag
 data Untag = Untag
   { tagged :: !String,
     tags :: ![Tag],
     withChange :: !Bool,
+    contact :: !Bool,
     target :: !Target
   }
   deriving (Eq, Show)

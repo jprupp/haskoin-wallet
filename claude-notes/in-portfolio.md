@@ -14,7 +14,7 @@ coordination folder of the desktop app.
 - A new command: `worksInOnePortfolio` (`Cli/Command.hs`) has a case for each
   command and no default, so the build stops until it is named. `True` there
   is a promise that the command reads nothing of the active portfolio. An
-  option can decide, as `--contact` of `label` does.
+  option can decide, as `--contact` of `label`, `tag` and `untag` does.
 - The options are of the program, not of a command (`GlobalOptions`,
   `Cli/Parser.hs`). `Main.hs` puts them in `configInPortfolio`.
 

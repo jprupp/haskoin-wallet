@@ -390,6 +390,22 @@ addressSpec =
         (errorOf <$> hwJson home ["show", "1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1"] [])
           `shouldReturn` Right "The wallet has not generated the address 1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1 on this computer, and it is not in the address book. To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH. To add an address of somebody else to the address book, run: hw newcontact 1yQZuJjA6w7hXpc3C2LRiCv22rKCas7F1 LABEL"
 
+    -- Without the network, show would derive the address at that path on
+    -- btc, the default network, and newcontact would ask for the network
+    it "is refused with commands that keep the --network typed" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        (errorOf <$> hwJson home ["show", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "--network", "btctest4"] [])
+          `shouldReturn` Right "The wallet has not generated the address mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn on this computer, and it is not in the address book. To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH --network btctest4. To add an address of somebody else to the address book, run: hw newcontact mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn LABEL --network btctest4"
+
+    -- A CashAddr address reads on bch alone, and btc is the default network
+    it "is refused with the network of its path, when it reads on one shown network that is not the default one" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        setShownNetworks home ["btc", "bch"]
+        (errorOf <$> hwJson home ["show", "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a"] [])
+          `shouldReturn` Right "The wallet has not generated the address bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a on this computer, and it is not in the address book. To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH --network bch. To add an address of somebody else to the address book, run: hw newcontact bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a LABEL"
+
 {- An address and a coin on two test networks -}
 
 testNetworksSpec :: Spec

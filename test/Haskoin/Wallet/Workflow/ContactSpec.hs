@@ -6,8 +6,8 @@
 
 -- | The address book, through the commands of hw: newcontact, contacts
 -- and deletecontact, the label, the tags and the view of a contact,
--- label --contact for one whose address a wallet holds, the
--- contacts in the views of a transaction, the Tab key, and the address
+-- label, tag and untag with --contact for one whose address a wallet
+-- holds, the contacts in the views of a transaction, the Tab key, and the address
 -- book in the file of a wallet and in a spreadsheet.
 --
 -- The contacts are addresses of other wallets. The landlord is at
@@ -55,6 +55,7 @@ spec = do
   listingSpec
   heldSpec
   labelContactSpec
+  tagContactSpec
   transactionSpec
   labelRecipientSpec
   completionSpec
@@ -367,6 +368,27 @@ changeSpec =
     it "must be in the address book for untag to take a tag off it, and the refusal says how to add it" $
       withHome $ \home ->
         (errorOf <$> hwJson home ["untag", landlord, "rent"] [])
+          `shouldReturn` Right "The wallet has not generated the address 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU on this computer, and it is not in the address book. To add an address of somebody else to the address book, run: hw newcontact 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU LABEL"
+
+    -- Without the network, newcontact would ask for it
+    it "must be in the address book, and the command that adds it keeps the --network typed" $
+      withHome $ \home -> do
+        (errorOf <$> hwJson home ["label", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Tester", "--network", "btctest4"] [])
+          `shouldReturn` Right "The wallet has not generated the address mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn on this computer, and it is not in the address book. To add an address of somebody else to the address book, run: hw newcontact mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn LABEL --network btctest4"
+        (errorOf <$> hwJson home ["tag", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "friends", "--network", "btctest4"] [])
+          `shouldReturn` Right "The wallet has not generated the address mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn on this computer, and it is not in the address book. To add an address of somebody else to the address book, run: hw newcontact mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn LABEL --network btctest4"
+
+    -- newcontact refuses the legacy form on bch
+    it "must be in the address book, and the command that adds a legacy address on bch gives its CashAddr form" $
+      withHome $ \home ->
+        (errorOf <$> hwJson home ["tag", cashLegacy, "friends", "--network", "bch"] [])
+          `shouldReturn` Right "The wallet has not generated the address 1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu on this computer, and it is not in the address book. To add an address of somebody else to the address book, run: hw newcontact bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a LABEL --network bch"
+
+    -- An address that starts with 1 is none of a test network: newcontact
+    -- would refuse it there
+    it "must be in the address book, and the command that adds it leaves out a --network that does not read it" $
+      withHome $ \home ->
+        (errorOf <$> hwJson home ["tag", landlord, "friends", "--network", "btctest"] [])
           `shouldReturn` Right "The wallet has not generated the address 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU on this computer, and it is not in the address book. To add an address of somebody else to the address book, run: hw newcontact 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU LABEL"
 
 deleteSpec :: Spec
@@ -697,7 +719,25 @@ heldSpec =
       withHome $ \home -> do
         holdingContact home
         (errorOf <$> hwJson home ["untag", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "friends"] [])
-          `shouldReturn` Right "The address 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj does not have the tag friends. The contact of the address book at this address has the tag friends, but the wallet holds the address now, and untag works on the address of the wallet. To delete the contact, run: hw deletecontact 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"
+          `shouldReturn` Right "The address 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj does not have the tag friends. The contact of the address book at this address has the tag friends, but the wallet holds the address now, and untag works on the address of the wallet. To take it off the contact, run: hw untag --contact 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj friends. To delete the contact, run: hw deletecontact 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"
+
+    it "is named in the refusal of untag for two tags that it has, with the command that takes both off it" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["newcontact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Savings", "--tag", "family", "--tag", "friends"] []
+        _ <- answer home ["receive"] []
+        (errorOf <$> hwJson home ["untag", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "family", "friends"] [])
+          `shouldReturn` Right "The address 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj does not have the tags family friends. The contact of the address book at this address has the tags family friends, but the wallet holds the address now, and untag works on the address of the wallet. To take them off the contact, run: hw untag --contact 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj family friends. To delete the contact, run: hw deletecontact 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"
+
+    -- The wallet holds the address mhHhjvhZ… on btctest4 alone. Without the
+    -- network, the two commands would ask for it.
+    it "is named in the refusal of untag with commands that name its network, for an address that is a contact on two networks" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        onTwoTestNetworks home "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih"
+        _ <- answer home ["receive", "--network", "btctest4"] []
+        (errorOf <$> hwJson home ["untag", "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih", "friends"] [])
+          `shouldReturn` Right "The address mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih does not have the tag friends. The contact of the address book at this address has the tag friends, but the wallet holds the address now, and untag works on the address of the wallet. To take it off the contact, run: hw untag --contact mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih friends --network btctest4. To delete the contact, run: hw deletecontact mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih --network btctest4"
 
     it "is not named in the refusal of untag for a tag that it does not have either" $
       withHome $ \home -> do
@@ -911,6 +951,258 @@ labelledContactText =
         "name": "friends"
       }
     ]
+  },
+  "network": "btc",
+  "type": "contact"
+}
+|]
+
+{- The tags of a contact, by --contact -}
+
+tagContactSpec :: Spec
+tagContactSpec =
+  describe "tag --contact and untag --contact" $ do
+    it "put a tag on a contact, which the answer shows beside the tags it had" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["newcontact", landlord, "Landlord", "--tag", "rent"] []
+        (contactOf <$> hwJson home ["tag", "--contact", landlord, "kyc"] [])
+          `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord", ["kyc", "rent"])
+
+    it "take a tag off a contact, which keeps its other tag and its label" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["newcontact", landlord, "Landlord", "--tag", "rent", "--tag", "kyc"] []
+        (contactOf <$> hwJson home ["untag", "--contact", landlord, "kyc"] [])
+          `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord", ["rent"])
+
+    it "give the tag the colour of --color" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", landlord, "Landlord"] []
+        _ <- answer home ["tag", "--contact", landlord, "rent", "--color", "red"] []
+        (tagUsesOf <$> hwJson home ["tags"] []) `shouldReturn` Right [("rent", Just "red", 0, 0)]
+
+    -- The contact is Savings, tagged friends
+    it "tag the contact alone when a wallet holds its address: the address of the wallet has no tag" $
+      withHome $ \home -> do
+        holdingContact home
+        (contactOf <$> hwJson home ["tag", "--contact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "family"] [])
+          `shouldReturn` Right ("btc", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Savings", ["family", "friends"])
+        (addressTagsOf <$> hwJson home ["addresses"] []) `shouldReturn` Right [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", [])]
+
+    -- tag without --contact puts friends on the address of the wallet
+    it "take a tag off the contact alone when a wallet holds its address: the address of the wallet keeps the same tag" $
+      withHome $ \home -> do
+        holdingContact home
+        _ <- answer home ["tag", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "friends"] []
+        (contactOf <$> hwJson home ["untag", "--contact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "friends"] [])
+          `shouldReturn` Right ("btc", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Savings", [])
+        (addressTagsOf <$> hwJson home ["addresses"] []) `shouldReturn` Right [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", ["friends"])]
+
+    -- The chain pays 50000 to the address, which is of the wallet and of
+    -- the contact. The coin stays free to spend.
+    it "lock no coin of the wallet with a tag that locks its coins, put on a contact whose address the wallet holds" $
+      withChain paidChain $ \home _ -> do
+        holdingContact home
+        _ <- answer home ["sync"] []
+        _ <- answer home ["tag", "savings", "--lock-coins"] []
+        _ <- answer home ["tag", "--contact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "savings"] []
+        (fmap (fmap (\(_, _, _, lock, spendable) -> (lock, spendable))) . coinsShown <$> hwJson home ["coins"] [])
+          `shouldReturn` Right [(Nothing, True)]
+
+    -- The tag friends stays in the database once the contact is gone
+    it "refuse to tag a contact that was deleted, although a wallet holds its address, and make no contact and no tag" $
+      withHome $ \home -> do
+        holdingContact home
+        _ <- answer home ["deletecontact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "--yes"] []
+        (failureOf <$> hwJson home ["tag", "--contact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "family"] [])
+          `shouldReturn` Right (NoReason, "The address book has no contact 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj. hw contacts lists them.")
+        (listedOf <$> hwJson home ["contacts"] []) `shouldReturn` Right []
+        (addressTagsOf <$> hwJson home ["addresses"] []) `shouldReturn` Right [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", [])]
+        (tagUsesOf <$> hwJson home ["tags"] []) `shouldReturn` Right [("friends", Nothing, 0, 0)]
+
+    it "colour no tag when they refuse the contact" $
+      withHome $ \home -> do
+        holdingContact home
+        _ <- answer home ["deletecontact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "--yes"] []
+        (errorOf <$> hwJson home ["tag", "--contact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "friends", "--color", "red"] [])
+          `shouldReturn` Right "The address book has no contact 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj. hw contacts lists them."
+        (tagUsesOf <$> hwJson home ["tags"] []) `shouldReturn` Right [("friends", Nothing, 0, 0)]
+
+    it "refuse to untag a contact that was deleted, although a wallet holds its address with the same tag" $
+      withHome $ \home -> do
+        holdingContact home
+        _ <- answer home ["tag", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "friends"] []
+        _ <- answer home ["deletecontact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "--yes"] []
+        (failureOf <$> hwJson home ["untag", "--contact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "friends"] [])
+          `shouldReturn` Right (NoReason, "The address book has no contact 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj. hw contacts lists them.")
+        (addressTagsOf <$> hwJson home ["addresses"] []) `shouldReturn` Right [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", ["friends"])]
+
+    it "tag the contact on the network of --network alone, for an address that is a contact on two" $
+      withHome $ \home -> do
+        onTwoTestNetworks home "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn"
+        (contactOf <$> hwJson home ["tag", "--contact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "family", "--network", "btctest4"] [])
+          `shouldReturn` Right ("btctest4", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Tester", ["family", "friends"])
+        (contactOf <$> hwJson home ["show", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "--network", "btctest"] [])
+          `shouldReturn` Right ("btctest", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Tester", ["friends"])
+
+    it "untag the contact on the network of --network alone, for an address that is a contact on two" $
+      withHome $ \home -> do
+        onTwoTestNetworks home "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn"
+        (contactOf <$> hwJson home ["untag", "--contact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "friends", "--network", "btctest4"] [])
+          `shouldReturn` Right ("btctest4", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Tester", [])
+        (contactOf <$> hwJson home ["show", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "--network", "btctest"] [])
+          `shouldReturn` Right ("btctest", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "Tester", ["friends"])
+
+    -- The default network is btc
+    it "ask for --network when the address is a contact on two networks, neither of them the default one" $
+      withHome $ \home -> do
+        onTwoTestNetworks home "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn"
+        (errorOf <$> hwJson home ["tag", "--contact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "family"] [])
+          `shouldReturn` Right "The contact mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn is on btctest and btctest4: give the --network"
+        (errorOf <$> hwJson home ["untag", "--contact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "friends"] [])
+          `shouldReturn` Right "The contact mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn is on btctest and btctest4: give the --network"
+
+    it "work in a home without a portfolio" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", landlord, "Landlord"] []
+        (contactOf <$> hwJson home ["tag", "--contact", landlord, "rent"] [])
+          `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord", ["rent"])
+        (contactOf <$> hwJson home ["untag", "--contact", landlord, "rent"] [])
+          `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord", [])
+
+    it "refuse to take off a tag that the contact does not have, and leave it its tags" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", landlord, "Landlord", "--tag", "rent"] []
+        (errorOf <$> hwJson home ["untag", "--contact", landlord, "rent", "kyc"] [])
+          `shouldReturn` Right "The contact 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU does not have the tag kyc"
+        (contactOf <$> hwJson home ["show", landlord] [])
+          `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord", ["rent"])
+
+    -- What tag tags without --contact: a path and the short id of a
+    -- transaction. The word kyc names nothing.
+    it "refuse what is not an address, and say what they take" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        let refusalOf command word = errorOf <$> hwJson home [command, "--contact", word, "family"] []
+        refusalOf "tag" "bip44/0/0" `shouldReturn` Right "tag --contact takes the address of a contact: hw tag --contact ADDRESS TAG"
+        refusalOf "tag" "61ecd188" `shouldReturn` Right "tag --contact takes the address of a contact: hw tag --contact ADDRESS TAG"
+        refusalOf "tag" "kyc" `shouldReturn` Right "tag --contact takes the address of a contact: hw tag --contact ADDRESS TAG"
+        refusalOf "untag" "bip44/0/0" `shouldReturn` Right "untag --contact takes the address of a contact: hw untag --contact ADDRESS TAG"
+        refusalOf "untag" "61ecd188" `shouldReturn` Right "untag --contact takes the address of a contact: hw untag --contact ADDRESS TAG"
+        refusalOf "untag" "kyc" `shouldReturn` Right "untag --contact takes the address of a contact: hw untag --contact ADDRESS TAG"
+        (addressTagsOf <$> hwJson home ["addresses"] []) `shouldReturn` Right [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", [])]
+        (tagUsesOf <$> hwJson home ["tags"] []) `shouldReturn` Right []
+
+    it "refuse an address whose tags were left out, with the command to type" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", landlord, "Landlord"] []
+        (errorOf <$> hwJson home ["tag", "--contact", landlord] [])
+          `shouldReturn` Right "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU reads as an address. To tag it, give the tags after it: hw tag --contact 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU TAG"
+
+    it "keep the --network typed in the command to type, for an address whose tags were left out" $
+      withHome $ \home -> do
+        onTwoTestNetworks home "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn"
+        (errorOf <$> hwJson home ["tag", "--contact", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "--network", "btctest4"] [])
+          `shouldReturn` Right "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn reads as an address. To tag it, give the tags after it: hw tag --contact mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn TAG --network btctest4"
+
+    -- Without --contact, each of these sets up the tag rent
+    it "set up no tag typed alone" $
+      withHome $ \home -> do
+        let refusalOf options = errorOf <$> hwJson home (["tag", "--contact", "rent"] <> options) []
+        refusalOf [] `shouldReturn` Right "tag --contact takes the address of a contact: hw tag --contact ADDRESS TAG"
+        refusalOf ["--color", "red"] `shouldReturn` Right "tag --contact takes the address of a contact: hw tag --contact ADDRESS TAG"
+        refusalOf ["--lock-coins"] `shouldReturn` Right "tag --contact takes the address of a contact: hw tag --contact ADDRESS TAG"
+        (tagUsesOf <$> hwJson home ["tags"] []) `shouldReturn` Right []
+
+    it "refuse --with-change, and the contact keeps its tags" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", landlord, "Landlord", "--tag", "rent"] []
+        (errorOf <$> hwJson home ["tag", "--contact", landlord, "kyc", "--with-change"] [])
+          `shouldReturn` Right "tag takes no --with-change with a contact: its payments are not of the wallet, so hw knows no change of them"
+        (errorOf <$> hwJson home ["untag", "--contact", landlord, "rent", "--with-change"] [])
+          `shouldReturn` Right "untag takes no --with-change with a contact: its payments are not of the wallet, so hw knows no change of them"
+        (contactOf <$> hwJson home ["show", landlord] [])
+          `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord", ["rent"])
+
+    it "refuse --type, and the contact keeps its tags" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", landlord, "Landlord", "--tag", "rent"] []
+        (errorOf <$> hwJson home ["tag", "--contact", landlord, "kyc", "--type", "bip44"] [])
+          `shouldReturn` Right "tag takes no --type with an address"
+        (errorOf <$> hwJson home ["untag", "--contact", landlord, "rent", "--type", "bip44"] [])
+          `shouldReturn` Right "untag takes no --type with an address"
+        (contactOf <$> hwJson home ["show", landlord] [])
+          `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord", ["rent"])
+
+    it "refuse --lock-coins and --unlock-coins, and the contact keeps its tags" $
+      withHome $ \home -> do
+        _ <- answer home ["newcontact", landlord, "Landlord", "--tag", "rent"] []
+        (errorOf <$> hwJson home ["tag", "--contact", landlord, "savings", "--lock-coins"] [])
+          `shouldReturn` Right "--lock-coins goes with a tag alone, and is about the coins at every address that has the tag: hw tag savings --lock-coins. To lock one coin, use lockcoin."
+        (errorOf <$> hwJson home ["tag", "--contact", landlord, "savings", "--unlock-coins"] [])
+          `shouldReturn` Right "--unlock-coins goes with a tag alone, and is about the coins at every address that has the tag: hw tag savings --unlock-coins. To unlock one coin, use unlockcoin."
+        (contactOf <$> hwJson home ["show", landlord] [])
+          `shouldReturn` Right ("btc", "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "Landlord", ["rent"])
+
+    -- A program reads these two texts
+    it "answer with this text for a contact tagged whose address a wallet holds, with --json" $
+      withHome $ \home -> do
+        holdingContact home
+        datedAsFixtures home
+        jsonText home ["tag", "--contact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "family"]
+          `shouldReturn` (ExitSuccess, taggedContactText)
+
+    it "answer with this text for a contact untagged whose address a wallet holds, with --json" $
+      withHome $ \home -> do
+        holdingContact home
+        datedAsFixtures home
+        jsonText home ["untag", "--contact", "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "friends"]
+          `shouldReturn` (ExitSuccess, untaggedContactText)
+
+-- | An address as the contact Tester, tagged friends, on btctest and on
+-- btctest4
+onTwoTestNetworks :: FilePath -> String -> IO ()
+onTwoTestNetworks home address = do
+  _ <- answer home ["newcontact", address, "Tester", "--tag", "friends", "--network", "btctest"] []
+  void $ answer home ["newcontact", address, "Tester", "--tag", "friends", "--network", "btctest4"] []
+
+-- | The contact at 1KEn7jEX…, tagged friends, once tag --contact gave it
+-- the tag family too
+taggedContactText :: Text
+taggedContactText =
+  [r|{
+  "contact": {
+    "address": "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj",
+    "created": "2023-11-14T22:13:20Z",
+    "label": "Savings",
+    "tags": [
+      {
+        "color": null,
+        "name": "family"
+      },
+      {
+        "color": null,
+        "name": "friends"
+      }
+    ]
+  },
+  "network": "btc",
+  "type": "contact"
+}
+|]
+
+-- | The contact at 1KEn7jEX…, tagged friends, once untag --contact took
+-- that tag off it
+untaggedContactText :: Text
+untaggedContactText =
+  [r|{
+  "contact": {
+    "address": "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj",
+    "created": "2023-11-14T22:13:20Z",
+    "label": "Savings",
+    "tags": []
   },
   "network": "btc",
   "type": "contact"
@@ -1270,9 +1562,30 @@ completionSpec =
           `shouldReturn` ["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ"]
         bashCompletion home ["label", "--contact", "por"] `shouldReturn` []
 
-    it "completes the option --contact of label" $
-      withHome $ \home ->
+    -- The wallet gave out 1KEn7jEX…, and two contacts start with 1. The
+    -- database has the tag friends, which tag offers without --contact.
+    it "completes the contacts alone for the first word of tag and untag after --contact" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        _ <- answer home ["receive"] []
+        threeContacts home
+        (sort <$> bashCompletion home ["tag", "--contact", "1"])
+          `shouldReturn` ["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ"]
+        (sort <$> bashCompletion home ["untag", "--contact", "1"])
+          `shouldReturn` ["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ"]
+        bashCompletion home ["tag", "--contact", "fri"] `shouldReturn` []
+
+    it "completes the tags after the contact of tag --contact and untag --contact" $
+      withHome $ \home -> do
+        threeContacts home
+        bashCompletion home ["tag", "--contact", landlord, "fri"] `shouldReturn` ["friends"]
+        bashCompletion home ["untag", "--contact", alice, "fri"] `shouldReturn` ["friends"]
+
+    it "completes the option --contact of label, tag and untag" $
+      withHome $ \home -> do
         bashCompletion home ["label", "--con"] `shouldReturn` ["--contact"]
+        bashCompletion home ["tag", "--con"] `shouldReturn` ["--contact"]
+        bashCompletion home ["untag", "--con"] `shouldReturn` ["--contact"]
 
 walletFileSpec :: Spec
 walletFileSpec =

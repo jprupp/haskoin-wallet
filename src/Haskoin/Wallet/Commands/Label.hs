@@ -6,10 +6,13 @@
 -- contact, and the description of the active portfolio or of its wallet.
 -- The word before the label names what is labelled. With --contact, it
 -- names a contact and nothing else. 'namesNothing' is the refusal of a
--- word that names nothing, which tag and untag share.
+-- word that names nothing, which tag and untag share, and
+-- 'completedCommand' the command to type for a word typed alone, which tag
+-- shares.
 module Haskoin.Wallet.Commands.Label
   ( cmdLabel,
     namesNothing,
+    completedCommand,
   )
 where
 
@@ -86,7 +89,7 @@ cmdLabel cfg opts
               unless (readsAsAddress typed) $
                 failWith (namesNothing "label" "the label" "ADDRESS|TXID|PATH|portfolio|wallet LABEL" typed)
               refuseType opts "an address"
-              named <- namedAddress (notHeldOrKept cfg typed) cfg work opts.target.network typed
+              named <- namedAddress (notHeldOrKept cfg opts.target.network typed) cfg work opts.target.network typed
               case named of
                 OwnAddress accId row -> addressAnswer work accId =<< labelAddress row label
                 BookAddress net contact -> relabelContact net contact label
@@ -190,30 +193,39 @@ labelAlone opts
     word = opts.labelled
 
 -- | The refusal of a word whose label was left out, with the command to
--- type. The arguments are that command up to the word, what the word
--- reads as, and the command line, for the word and its options.
---
--- The command to type keeps the --network and the --type that were
--- typed: they say which address is meant, where the wallet or the address
--- book has it on several networks, or which account a path is in. Without
--- them, the command would label another address than the one meant. It
--- keeps an option only where label takes it: --network with an address or
--- a path, and --type with a path that does not start with its type. With
--- any other, the command to type would be refused in its turn.
+-- type ('completedCommand'). The arguments are that command up to the
+-- word, what the word reads as, and the command line, for the word and its
+-- options.
 labelLeftOut :: String -> String -> Label -> String
 labelLeftOut command shape opts =
   opts.labelled
     <> " reads as "
     <> shape
     <> ". To label it, give the label after it: "
-    <> unwords ([command, opts.labelled, "LABEL"] <> typedOptions)
+    <> completedCommand command opts.labelled "LABEL" opts.target
+
+-- | The command to type for a word of label or tag typed alone, whose
+-- label or tags were left out. The arguments are the command up to the
+-- word, the word, what comes after it, as the usage line writes it, and the
+-- options that were typed.
+--
+-- The command keeps the --network and the --type that were typed: they
+-- say which address is meant, where the wallet or the address book has it
+-- on several networks, or which account a path is in. Without them, the
+-- command would work on another address than the one meant. It keeps an
+-- option only where label and tag take it: --network with an address or a
+-- path, and --type with a path that does not start with its type. With
+-- any other, the command to type would be refused in its turn.
+completedCommand :: String -> String -> String -> Target -> String
+completedCommand command word after target =
+  unwords ([command, word, after] <> typedOptions)
   where
-    typedOptions = case readLabelled opts.labelled of
+    typedOptions = case readLabelled word of
       Right (LabelledPath Nothing _ _) -> network <> kind
       Right (LabelledTx _) -> []
       _ -> network
-    network = concat [["--network", net.name] | Just net <- [opts.target.network]]
-    kind = concat [["--type", cs (kindName accountKind)] | Just accountKind <- [opts.target.kind]]
+    network = concat [["--network", net.name] | Just net <- [target.network]]
+    kind = concat [["--type", cs (kindName accountKind)] | Just accountKind <- [target.kind]]
 
 -- | The refusal of a portfolio or a wallet named with its index for
 -- label, as in hw label portfolio1 Savings. The views write these names,

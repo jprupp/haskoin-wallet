@@ -112,9 +112,9 @@ verboseContactDoc netM added contact heldM =
 -- | A contact as an answer shows it, with every detail and its network:
 -- what newcontact answers, and label, tag, untag and show for an address
 -- of the address book. These commands take an address a wallet holds for
--- that of the wallet, but for label --contact: a wallet may hold the
--- address of the contact it answers with. The answer does not say so:
--- contacts and sync do.
+-- that of the wallet, but for label, tag and untag with --contact: a
+-- wallet may hold the address of the contact they answer with. The answer
+-- does not say so: contacts and sync do.
 contactAnswerDoc :: AnyNetwork -> Contact -> IO (Doc Style)
 contactAnswerDoc net contact = do
   added <- utcToLocalZonedTime (contactCreated contact)

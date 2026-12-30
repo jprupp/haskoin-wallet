@@ -14,6 +14,7 @@ hw contacts                                 # list the address book
 hw label ADDRESS "Mr Smith"                 # change the label of a contact
 hw label --contact ADDRESS "Mr Smith"       # the same, also when a wallet holds the address
 hw tag ADDRESS rent                         # tag a contact
+hw tag --contact ADDRESS rent               # the same, also when a wallet holds the address
 hw show ADDRESS                             # show one contact
 hw deletecontact ADDRESS                    # delete it
 ```
@@ -166,7 +167,7 @@ completes nothing: type more of the word.
 | [`newcontact`](#hw-newcontact), [`deletecontact`](#hw-deletecontact) | Add an address to the address book, and delete one |
 | [`contacts`](#hw-contacts) | Lists the address book. `--tag` lists only the contacts that have a tag, and `--untagged` only those that have none |
 | [`label ADDRESS LABEL`](addresses.md#hw-label) | Changes the label of a contact. With `--contact`, it does so also when a wallet of the database holds the address |
-| [`tag`](tags.md#hw-tag), [`untag`](tags.md#hw-untag) | Put tags on a contact, and take them off |
+| [`tag`](tags.md#hw-tag), [`untag`](tags.md#hw-untag) | Put tags on a contact, and take them off. With `--contact`, they do so also when a wallet of the database holds the address |
 | [`show ADDRESS`](addresses.md#hw-show) | Shows one contact |
 | [`txs`](transactions.md#hw-txs), [`pendingtxs`](transactions.md#hw-pendingtxs), `show`, and the answers of the payment commands | Underline the address of a contact, and give its label |
 | `--address-tag TAG` on `txs` and `pendingtxs` | Lists only the transactions that pay a contact that has the tag, or that such a contact paid |
@@ -219,10 +220,14 @@ bip44/0/0  1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj
   Address book: also a contact, "Savings" [friends]: delete the contact
 ```
 
-Two commands still take the address for the contact.
-[`deletecontact`](#hw-deletecontact) deletes the contact, and
-[`label --contact`](addresses.md#hw-label) changes its label. Delete the
-contact when you do not need it any more. Until then its tags still
+These commands still take the address for the contact.
+[`label --contact`](addresses.md#hw-label) changes its label.
+[`tag --contact`](tags.md#hw-tag) puts tags on it, and
+[`untag --contact`](tags.md#hw-untag) takes them off.
+[`deletecontact`](#hw-deletecontact) deletes it. None of them changes the
+address of the wallet.
+
+Delete the contact when you do not need it any more. Until then its tags still
 count: [`tags`](tags.md#hw-tags) counts the contact, and `txs --address-tag` and
 `txs --untagged` look at its tags, although no view of a transaction names it.
 To keep its label or its tags, put them on the address of the wallet first,
@@ -333,6 +338,8 @@ hw label ADDRESS ""                         # removes the label
 hw label --contact ADDRESS "Mr Smith"       # when a wallet holds the address too
 hw tag ADDRESS rent kyc
 hw untag ADDRESS kyc
+hw tag --contact ADDRESS rent               # when a wallet holds the address too
+hw untag --contact ADDRESS rent
 hw show ADDRESS
 ```
 

@@ -1,4 +1,5 @@
 {-# LANGUAGE FlexibleContexts #-}
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -15,6 +16,9 @@
 -- ("Haskoin.Wallet.Database.ChangeChain"). A payment that spends coins of
 -- different tags together asks first
 -- ('Haskoin.Wallet.Commands.Payment.confirmMixing').
+--
+-- With --contact, tag and untag work on a contact of the address book and
+-- on nothing else (@retagContactAt@).
 module Haskoin.Wallet.Commands.Tag
   ( cmdTag,
     cmdUntag,
@@ -37,9 +41,9 @@ import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Prompt
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Answer (labelledAnswer, retaggedAnswer)
-import Haskoin.Wallet.Commands.Contact (NamedAddress (..), contactAnswer, namedAddress, notHeldOrKept)
+import Haskoin.Wallet.Commands.Contact (NamedAddress (..), contactAnswer, contactNamed, namedAddress, notHeldOrKept, notInBook)
 import Haskoin.Wallet.Commands.Deletion (confirmDeletion, deleteTagNotice)
-import Haskoin.Wallet.Commands.Label (namesNothing)
+import Haskoin.Wallet.Commands.Label (completedCommand, namesNothing)
 import Haskoin.Wallet.Commands.Run (readDBResponse, runDBResponse)
 import Haskoin.Wallet.Commands.Scope (workplaceOf)
 import Haskoin.Wallet.Commands.ShortId (heldViews)
@@ -55,7 +59,7 @@ import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Failure (Failure, failWith, orFail)
-import Haskoin.Wallet.Network (On (..))
+import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.Tags (ShownTag (..), Tag, readTag, tagText)
 
 -- | Put tags on what the first word names, besides the tags it has: an
@@ -69,7 +73,9 @@ import Haskoin.Wallet.Tags (ShownTag (..), Tag, readTag, tagText)
 -- would read as locking the coins of that address, which they do not:
 -- the tag locks the coins of every address that has it.
 -- With --with-change, the change down the chain of the payments of an
--- address takes the tags too (@retagNamed@).
+-- address takes the tags too (@retagNamed@). With --contact, the first
+-- word is the address of a contact, and never a tag to set up
+-- (@retagContactAt@).
 --
 -- An address and a transaction tell where they are, so they are tagged in
 -- their portfolio, whichever is active. A change address takes tags, at
@@ -91,7 +97,9 @@ cmdTag :: Config -> TagOptions -> IO Response
 cmdTag cfg opts =
   runDBResponse cfg . tellingStopped $
     case opts.tags of
-      [] -> setUpTag opts
+      []
+        | opts.contact -> failWith (contactTagsLeftOut opts)
+        | otherwise -> setUpTag opts
       tag : _ | opts.lockCoins || opts.unlockCoins -> do
         let (option, forOneCoin) =
               if opts.lockCoins
@@ -106,12 +114,19 @@ cmdTag cfg opts =
             <> option
             <> ". "
             <> forOneCoin
-      tags -> do
-        work <- workplaceOf cfg
-        -- The colours first, so that the answer shows the tags in them.
-        -- A refusal of what to tag undoes them with the rest.
-        for_ opts.color $ \colorM -> lift (forM_ tags (`setTagColor` colorM))
-        retagNamed cfg work AddTags opts.first tags opts.withChange opts.target
+      tags
+        | opts.contact -> do
+            colour tags
+            retagContactAt cfg AddTags opts.first tags opts.withChange opts.target
+        | otherwise -> do
+            work <- workplaceOf cfg
+            colour tags
+            retagNamed cfg work AddTags opts.first tags opts.withChange opts.target
+  where
+    -- The colours first, so that the answer shows the tags in them. A
+    -- refusal of what to tag undoes them with the rest.
+    colour :: [Tag] -> ExceptT Failure (DB IO) ()
+    colour tags = for_ opts.color $ \colorM -> lift (forM_ tags (`setTagColor` colorM))
 
 -- | Set up the tag typed alone, and answer with the tag as tags lists
 -- it: give it a colour or remove its colour (--color), make it lock its
@@ -131,23 +146,18 @@ cmdTag cfg opts =
 -- a short id, and that is no tag of the database yet, is refused too, for
 -- the same reason: tag would otherwise make a tag out of the id of a
 -- transaction. A tag of that shape that exists is coloured as any other.
--- --network and --type name nothing here, and are refused.
+-- --network, --type and --with-change name nothing beside a tag, and are
+-- refused.
 setUpTag :: TagOptions -> ExceptT Failure (DB IO) Response
 setUpTag opts = do
   let typed = opts.first
-      forgotten = "To tag it, give the tags after it: hw tag " <> typed <> " TAG"
+      forgotten = tagsAfterIt "hw tag" typed opts.target
   when (opts.lockCoins && opts.unlockCoins) $
     failWith "--lock-coins and --unlock-coins say opposite things: give one of them"
   when (isNothing opts.color && not (opts.lockCoins || opts.unlockCoins)) $
     failWith $ case labelledShapeOf typed of
       Just shape -> typed <> " reads as " <> shape <> ". " <> forgotten
       Nothing -> "tag needs what to tag, then the tags: hw tag ADDRESS|TXID|PATH TAG. To colour the tag " <> typed <> ", add --color COLOR"
-  when (isJust opts.target.network) $
-    failWith "tag takes no --network with a tag alone: a tag is the same in the whole database"
-  when (isJust opts.target.kind) $
-    failWith "tag takes no --type with a tag alone: a tag is the same in the whole database"
-  when opts.withChange $
-    failWith "tag takes no --with-change with a tag alone: nothing is tagged"
   tag <- case readTag (cs typed) of
     Right tag -> return tag
     Left refusal -> failWith $ case labelledShapeOf typed of
@@ -157,21 +167,117 @@ setUpTag opts = do
   for_ (labelledShapeOf typed) $ \shape ->
     when (isNothing heldM) $
       failWith (typed <> " reads as " <> shape <> ", and is no tag yet. " <> forgotten)
+  -- After the word was read: a word that is no tag, typed with --color
+  -- and the --network of an address, lacks its tags, and is told so
+  when (isJust opts.target.network) $
+    failWith "tag takes no --network with a tag alone: a tag is the same in the whole database"
+  when (isJust opts.target.kind) $
+    failWith "tag takes no --type with a tag alone: a tag is the same in the whole database"
+  when opts.withChange $
+    failWith "tag takes no --with-change with a tag alone: nothing is tagged"
   when (opts.unlockCoins && isNothing heldM) $ failWith (noSuchTag tag)
   for_ opts.color $ lift . setTagColor tag
   when (opts.lockCoins || opts.unlockCoins) $ lift (setTagLocksCoins tag opts.lockCoins)
   ResponseTags . filter ((== tag) . shownTag . (.tagUseTag)) <$> lift tagUses
 
+-- | The advice for a word typed alone that reads as something to tag,
+-- whose tags were left out: the command to type, with the options typed
+-- that go with the word ('completedCommand'). The first argument is the
+-- command up to the word.
+tagsAfterIt :: String -> String -> Target -> String
+tagsAfterIt command word target =
+  "To tag it, give the tags after it: " <> completedCommand command word "TAG" target
+
+-- | The refusal of tag --contact with one word and no tag. Without the
+-- flag, such a word is a tag to set up. With it, the word is an address
+-- whose tags were left out, or it names no contact.
+contactTagsLeftOut :: TagOptions -> String
+contactTagsLeftOut opts
+  | readsAsAddress (cs opts.first) =
+      opts.first <> " reads as an address. " <> tagsAfterIt "hw tag --contact" opts.first opts.target
+  | otherwise = takesContact AddTags
+
 -- | Take tags off what the first word names, which is found as tag finds
 -- it. A tag it does not have is refused, and nothing is changed: the
 -- command fails, which undoes the tags it took off before. With
 -- --with-change, a tag the address does not have still comes off the
--- change addresses down its chain (@retagNamed@).
+-- change addresses down its chain (@retagNamed@). With --contact, the
+-- tags come off a contact of the address book (@retagContactAt@).
 cmdUntag :: Config -> Untag -> IO Response
-cmdUntag cfg opts =
-  runDBResponse cfg $ do
-    work <- workplaceOf cfg
-    retagNamed cfg work RemoveTags opts.tagged opts.tags opts.withChange opts.target
+cmdUntag cfg opts
+  | opts.contact = runDBResponse cfg $ retagContactAt cfg RemoveTags opts.tagged opts.tags opts.withChange opts.target
+  | otherwise = runDBResponse cfg $ do
+      work <- workplaceOf cfg
+      retagNamed cfg work RemoveTags opts.tagged opts.tags opts.withChange opts.target
+
+-- | Put tags on the contact at an address, or take them off, for tag and
+-- untag with --contact.
+--
+-- Without the flag, an address that a wallet holds is the one of the
+-- wallet, and its contact, if it has one, is out of reach
+-- ('namedAddress'). A tag meant for the contact would then go on the
+-- address of the wallet, where a tag that locks its coins locks them. So
+-- the flag says what is meant, and the wallets are not looked in: the
+-- command tags the contact or refuses. The contact is found as
+-- deletecontact finds it ('contactNamed'), and needs no portfolio.
+retagContactAt :: Config -> Retag -> String -> [Tag] -> Bool -> Target -> ExceptT Failure (DB IO) Response
+retagContactAt cfg retag word tags withChange target = do
+  unless (readsAsAddress typed) $ failWith (takesContact retag)
+  refuseType retag target "an address"
+  refuseWithChange retag withChange noChangeOfContact
+  (contact, net) <- contactNamed (notInBook typed) cfg target.network typed
+  retagContact retag net contact tags
+  where
+    typed = cs word
+
+-- | The refusal of tag or untag with --contact for a first word that is
+-- not an address: what the command takes
+takesContact :: Retag -> String
+takesContact retag =
+  command <> " --contact takes the address of a contact: hw " <> command <> " --contact ADDRESS TAG"
+  where
+    command = retagCommand retag
+
+-- | Put tags on a contact of the address book, or take them off, and
+-- answer with the contact as it is now. It takes tags as an address of
+-- the wallet does, and untag is refused a tag it does not have.
+retagContact :: Retag -> AnyNetwork -> Contact -> [Tag] -> ExceptT Failure (DB IO) Response
+retagContact retag net contact typedTags = do
+  case retag of
+    AddTags -> lift $ tagContact net address tags
+    RemoveTags -> do
+      missing <- lift $ untagContact net address tags
+      unless (null missing) $
+        failWith ("The contact " <> cs address <> " does not have " <> tagsNamed missing)
+  contactAnswer net address
+  where
+    address = contactAddress contact
+    tags = nubOrd typedTags
+
+-- | The command that puts tags on, or takes them off, as its refusals
+-- name it
+retagCommand :: Retag -> String
+retagCommand = \case
+  AddTags -> "tag"
+  RemoveTags -> "untag"
+
+-- | Refuse --type with something that has no use for it, named as the
+-- sentence names it
+refuseType :: Retag -> Target -> String -> ExceptT Failure (DB IO) ()
+refuseType retag target what =
+  when (isJust target.kind) $
+    failWith (retagCommand retag <> " takes no --type with " <> what)
+
+-- | Refuse --with-change, when it was typed, with something that has no
+-- chain of change, named with the reason
+refuseWithChange :: Retag -> Bool -> String -> ExceptT Failure (DB IO) ()
+refuseWithChange retag withChange what =
+  when withChange $
+    failWith (retagCommand retag <> " takes no --with-change with " <> what)
+
+-- | A contact, as the refusal of --with-change names it, with the reason
+noChangeOfContact :: String
+noChangeOfContact = "a contact: its payments are not of the wallet, so hw knows no change of them"
 
 -- | Put tags on what a word names, or take them off, and answer with it
 -- as it is now: the address, or the transaction as each portfolio that
@@ -198,24 +304,24 @@ retagNamed cfg work retag word typedTags withChange target = do
     LabelledAddress typed -> do
       -- The user most likely put a tag first
       unless (readsAsAddress typed) $
-        failWith (namesNothing command "the tags" "ADDRESS|TXID|PATH TAG" typed)
-      refuseType "an address"
-      found <- namedAddress (notHeldOrKept cfg typed) cfg work target.network typed
+        failWith (namesNothing (retagCommand retag) "the tags" "ADDRESS|TXID|PATH TAG" typed)
+      refuseType retag target "an address"
+      found <- namedAddress (notHeldOrKept cfg target.network typed) cfg work target.network typed
       case found of
         OwnAddress accId row -> retagAddress accId row
         BookAddress net contact -> do
-          refuseWithChange "a contact: its payments are not of the wallet, so hw knows no change of them"
-          retagContact net (contactAddress contact)
+          refuseWithChange retag withChange noChangeOfContact
+          retagContact retag net contact tags
     LabelledPath kindM addrType index -> do
-      when (isJust kindM) $ refuseType "a path that starts with its type"
+      when (isJust kindM) $ refuseType retag target "a path that starts with its type"
       portfolio <- requireWorkPortfolio work
       (accId, row) <- heldAddressAt cfg portfolio target.network (kindM <|> target.kind) addrType index
       retagAddress accId row
     LabelledTx hashNamed -> do
-      refuseType "a transaction"
-      refuseWithChange "a transaction: the tags that go down the chain of change are those of an address"
+      refuseType retag target "a transaction"
+      refuseWithChange retag withChange "a transaction: the tags that go down the chain of change are those of an address"
       when (isJust target.network) $
-        failWith (command <> " takes no --network with a transaction: its tags are the same in every portfolio that holds it")
+        failWith (retagCommand retag <> " takes no --network with a transaction: its tags are the same in every portfolio that holds it")
       -- One on hidden networks alone is refused before it is tagged.
       -- Otherwise it is tagged wherever it is, and shown where hw shows
       -- it.
@@ -226,18 +332,9 @@ retagNamed cfg work retag word typedTags withChange target = do
     -- A tag typed twice is typed once: untag would otherwise look for
     -- it again once it is off, and say that the address does not have it
     tags = nubOrd typedTags
-    command = case retag of
-      AddTags -> "tag"
-      RemoveTags -> "untag"
     edit = case retag of
       AddTags -> TxTagged
       RemoveTags -> TxUntagged
-    refuseType what =
-      when (isJust target.kind) $
-        failWith (command <> " takes no --type with " <> what)
-    refuseWithChange what =
-      when withChange $
-        failWith (command <> " takes no --with-change with " <> what)
     -- untag is refused a tag the address does not have. With
     -- --with-change it still goes down the chain, and is refused only
     -- when no change address had the tags either: a user who forgot
@@ -265,32 +362,32 @@ retagNamed cfg work retag word typedTags withChange target = do
     -- is also in the address book, when its contact has tags the address
     -- lacks: the user saw them in contacts, and untag denies them. A
     -- wallet came to hold the address of the contact, so the command
-    -- works on the address of the wallet ('namedAddress'). Only
-    -- deletecontact and label --contact still reach the contact, and
-    -- neither takes one tag off it.
+    -- works on the address of the wallet ('namedAddress'). It says what
+    -- takes the tags off the contact, and what deletes the contact. The
+    -- two commands name the network when the address is a contact on
+    -- another one too: they would work on that one otherwise.
+    tagsOfContactAt :: DBAccountId -> DBAddress -> [Tag] -> ExceptT Failure (DB IO) String
     tagsOfContactAt accId row missing = do
-      net <- accountNetwork <$> getAccountById accId
-      contactM <- lift $ contactAt net (dBAddressAddress row)
+      AnyNetwork net <- accountNetwork <$> getAccountById accId
+      let address = dBAddressAddress row
+      contactM <- lift $ contactAt net address
+      networkWords <- lift $ networkWhenSeveral net <$> contactsNamed address
       return $ case [tag | Just contact <- [contactM], tag <- shownTag <$> contactTags contact, tag `elem` missing] of
         [] -> ""
         had ->
           ". The contact of the address book at this address has "
             <> tagsNamed had
-            <> ", but the wallet holds the address now, and untag works on the address of the wallet. To delete the contact, run: hw deletecontact "
-            <> cs (dBAddressAddress row)
+            <> ", but the wallet holds the address now, and untag works on the address of the wallet. To take "
+            <> oneOrMore had "it" "them"
+            <> " off the contact, run: hw untag --contact "
+            <> unwords (cs address : [cs (tagText tag) | tag <- had])
+            <> networkWords
+            <> ". To delete the contact, run: hw deletecontact "
+            <> cs address
+            <> networkWords
     -- A word for the tags a sentence named before
     oneOrMore :: [Tag] -> String -> String -> String
     oneOrMore named one several = if length named == 1 then one else several
-    -- A contact of the address book takes tags as an address of the
-    -- wallet does
-    retagContact net address = do
-      case retag of
-        AddTags -> lift $ tagContact net address tags
-        RemoveTags -> do
-          missing <- lift $ untagContact net address tags
-          unless (null missing) $
-            failWith ("The contact " <> cs address <> " does not have " <> tagsNamed missing)
-      contactAnswer net address
 
 -- | List every tag of the database, with its colour and with how many
 -- addresses and transactions have it, in every portfolio: a tag is of the
