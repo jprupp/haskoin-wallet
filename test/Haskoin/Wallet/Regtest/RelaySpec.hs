@@ -45,7 +45,7 @@ spec = do
 
     describe ("A payment on " <> net <> " at 1 satoshi per byte, the least the nodes relay") $ do
       it "is taken by the node" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- pay chains chain home testMnemonic [outsideAddress chain <> ":0.0003", "--fee-rate", "1"]
             mempoolOf chains chain `shouldReturn` [Text.pack txid]
@@ -53,7 +53,7 @@ spec = do
       -- 226 bytes × 1 = 226 of fee. A node that measured more bytes than
       -- hw counted would find the rate too low, and refuse.
       it "pays the 226 satoshis hw states, over no more bytes than hw counted" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- pay chains chain home testMnemonic [outsideAddress chain <> ":0.0003", "--fee-rate", "1"]
             (fee, size) <- nodeFeeOf chains chain (Text.pack txid)
@@ -63,7 +63,7 @@ spec = do
     describe ("A payment on " <> net <> " at 10 satoshis per byte") $
       -- 226 bytes × 10 = 2260
       it "pays the node the 2260 satoshis hw states" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- pay chains chain home testMnemonic [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
             (fst <$> nodeFeeOf chains chain (Text.pack txid)) `shouldReturn` 2260
@@ -71,7 +71,7 @@ spec = do
     describe ("A payment on " <> net <> " of the least a node relays") $
       forM_ (dustLimits chain) $ \(kind, address, limit) ->
         it ("to " <> kind <> ", " <> show limit <> " satoshis, is taken by the node") $
-          onChains $ \chains ->
+          onChain chain $ \chains ->
             withPaidWallet chains chain $ \home -> do
               txid <- pay chains chain home testMnemonic [address <> ":" <> show limit <> "sat", "--fee-rate", "1"]
               mempoolOf chains chain `shouldReturn` [Text.pack txid]
@@ -86,7 +86,7 @@ spec = do
             return (first, second)
 
       it "is taken by the node, beside the payment it spends from" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             (first, second) <- twice chains home
             held <- mempoolOf chains chain
@@ -95,7 +95,7 @@ spec = do
       -- The second payment is listed above the first, which it spends
       -- from. 20000 + 2260 = 22260, and 30000 + 2260 = 32260.
       it "is listed above the payment it spends from, both unconfirmed" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- twice chains home
             _ <- syncNow home
@@ -103,7 +103,7 @@ spec = do
 
       -- 67740 - 22260 = 45480
       it "leaves the change of the second payment as the one coin of the wallet, once a block holds both" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- twice chains home
             mine chains chain 1
@@ -118,7 +118,7 @@ spec = do
     -- best block.
     describe ("A payment on " <> net <> " prepared when the best block is fresh") $ do
       it "carries a lock time, at most the height of that block" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             mineNow chains chain
             _ <- syncNow home
@@ -127,7 +127,7 @@ spec = do
             lockTime `shouldSatisfy` (\height -> height >= 1 && height <= 103)
 
       it "is taken by the node, with that lock time" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             mineNow chains chain
             _ <- syncNow home
@@ -139,7 +139,7 @@ spec = do
     -- 31 = 143.5, which rounds up to 144 virtual bytes × 1 = 144 of fee.
     -- The node counts the witness as it is signed, a little under.
     it "pays the 144 satoshis hw states, over no more virtual bytes than hw counted" $
-      onChains $ \chains -> do
+      onChain Btc $ \chains -> do
         mine chains Btc 101
         withWallet chains testMnemonic $ \home -> do
           address <- receiveOn home Btc "bip84"
@@ -156,7 +156,7 @@ spec = do
           pay chains Btc home testMnemonic ([address <> ":" <> show limit <> "sat" | (_, address, limit) <- dustLimits Btc] <> ["--fee-rate", "1"])
 
     it "is taken by the node" $
-      onChains $ \chains ->
+      onChain Btc $ \chains ->
         withPaidWallet chains Btc $ \home -> do
           txid <- everyKind chains home
           mempoolOf chains Btc `shouldReturn` [Text.pack txid]
@@ -166,7 +166,7 @@ spec = do
     -- 546 + 540 + 294 + 330 + 330 = 2040, so 2040 + 375 = 2415 leave the
     -- portfolio.
     it "takes the five amounts and the fee of its 375 bytes from the portfolio" $
-      onChains $ \chains ->
+      onChain Btc $ \chains ->
         withPaidWallet chains Btc $ \home -> do
           _ <- everyKind chains home
           _ <- syncNow home

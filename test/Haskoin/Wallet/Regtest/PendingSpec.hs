@@ -38,7 +38,7 @@ spec =
 
     describe ("A pending transaction on " <> networkOf chain <> " whose coin the other computer of the wallet spent") $ do
       it "is in conflict once a block holds the payment of the other computer" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withTwoComputers chains chain $ \home other -> do
             nosig <- preparedPayment other
             _ <- pay chains chain home testMnemonic [otherOutsideAddress chain <> ":0.0004", "--fee-rate", "20"]
@@ -47,7 +47,7 @@ spec =
             pendingOf other `shouldReturn` [(nosig, False, False, True)]
 
       it "is counted by the sync that finds the conflict" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withTwoComputers chains chain $ \home other -> do
             _ <- preparedPayment other
             _ <- pay chains chain home testMnemonic [otherOutsideAddress chain <> ":0.0004", "--fee-rate", "20"]
@@ -56,7 +56,7 @@ spec =
 
     describe ("A pending transaction on " <> networkOf chain <> " whose coin went with its payment in a reorganisation") $ do
       it "is in conflict when it is not signed" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withReceived chains chain $ \received -> do
             let home = receivedHome received
             nosig <- preparedPayment home
@@ -65,7 +65,7 @@ spec =
             pendingOf home `shouldReturn` [(nosig, False, False, True)]
 
       it "is in conflict when it is signed and not sent" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withReceived chains chain $ \received -> do
             let home = receivedHome received
             txid <- signedPayment home
@@ -74,7 +74,7 @@ spec =
             pendingOf home `shouldReturn` [(txid, True, False, True)]
 
       it "is in conflict when it was sent and no sync saw it" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withReceived chains chain $ \received -> do
             let home = receivedHome received
             txid <- sentPayment chains home
@@ -84,7 +84,7 @@ spec =
 
       -- The store would refuse it: its coin is gone
       it "is not sent again by the sync, which then syncs the network" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withReceived chains chain $ \received -> do
             let home = receivedHome received
             _ <- sentPayment chains home
@@ -94,7 +94,7 @@ spec =
             sentAgainOn chain synced `shouldReturn` 0
 
       it "leaves the payment that funded it dead in the history" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withReceived chains chain $ \received -> do
             let home = receivedHome received
             _ <- sentPayment chains home
@@ -103,7 +103,7 @@ spec =
             txsOn home chain `shouldReturn` [(TxIncoming, 100000, Nothing)]
 
       it "is deleted with deletetx" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withReceived chains chain $ \received -> do
             let home = receivedHome received
             txid <- sentPayment chains home
@@ -113,7 +113,7 @@ spec =
             pendingOf home `shouldReturn` []
 
       it "is out of conflict when the chain that held its coin comes back longer" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withReceived chains chain $ \received -> do
             let home = receivedHome received
             nosig <- preparedPayment home
@@ -124,7 +124,7 @@ spec =
             pendingOf home `shouldReturn` [(nosig, False, False, False)]
 
       it "is taken by the node once the chain that held its coin is back" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withReceived chains chain $ \received -> do
             let home = receivedHome received
             nosig <- preparedPayment home
@@ -138,7 +138,7 @@ spec =
 
     describe ("A payment on " <> networkOf chain <> " that the network forgot before any sync saw it") $ do
       it "is sent again by the sync, and the node takes it" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- sentPayment chains home
             forgetMempool chains chain
@@ -148,7 +148,7 @@ spec =
             mempoolOf chains chain `shouldReturn` [Text.pack txid]
 
       it "stays pending and sent after the sync that sent it again" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- sentPayment chains home
             forgetMempool chains chain
@@ -157,7 +157,7 @@ spec =
 
       -- 226 bytes × 10 = 2260 of fee: the payment takes 32260
       it "is in the history, unconfirmed, after the next sync" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- sentPayment chains home
             forgetMempool chains chain
@@ -174,14 +174,14 @@ spec =
             restartNode chains chain "-minrelaytxfee=0.0002"
 
       it "does not stop the sync of its network" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- sentPayment chains home
             feesRise chains
             (notSyncedOn chain =<< syncNow home) `shouldReturn` Nothing
 
       it "is told by the sync as not sent again, with what the store said" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- sentPayment chains home
             feesRise chains
@@ -189,14 +189,14 @@ spec =
             [(sent', upTo (store chains <> notTaken chain) why) | (sent', why) <- refused] `shouldBe` [(txid, store chains <> notTaken chain)]
 
       it "is not counted as sent again" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- sentPayment chains home
             feesRise chains
             (sentAgainOn chain =<< syncedOn chain home) `shouldReturn` 0
 
       it "stays pending and sent, for the user to delete" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- sentPayment chains home
             feesRise chains
@@ -204,7 +204,7 @@ spec =
             pendingOf home `shouldReturn` [(txid, True, True, False)]
 
       it "gives its coin back once deleted" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- sentPayment chains home
             feesRise chains
@@ -213,7 +213,7 @@ spec =
             spendableOf home chain `shouldReturn` 100000
 
       it "is refused by broadcast with what the store said, when it was never sent" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- signedPayment home
             restartNode chains chain "-minrelaytxfee=0.0002"
@@ -221,7 +221,7 @@ spec =
             upTo (store chains <> notTaken chain) (Text.unpack failure) `shouldBe` store chains <> notTaken chain
 
       it "stays signed and not sent after broadcast was refused" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- signedPayment home
             restartNode chains chain "-minrelaytxfee=0.0002"
@@ -239,7 +239,7 @@ spec =
       -- payment too, and the next sync finds it gone. Other nodes may
       -- still hold it, so hw makes it pending again and sends it again
       it "is sent again by the next sync, and the node takes it" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- forgotten chains home
             synced <- syncedOn chain home
@@ -248,7 +248,7 @@ spec =
             mempoolOf chains chain `shouldReturn` [Text.pack txid]
 
       it "is pending and sent after that sync" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- forgotten chains home
             _ <- syncedOn chain home
@@ -257,7 +257,7 @@ spec =
       -- The coin of 100000 it spends is the wallet's again, and the
       -- payment holds it
       it "leaves the wallet nothing to spend after that sync" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- forgotten chains home
             _ <- syncedOn chain home
@@ -265,7 +265,7 @@ spec =
 
       -- 226 bytes × 10 = 2260 of fee: the payment takes 32260
       it "is in the history, unconfirmed, after the sync that follows" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- forgotten chains home
             _ <- syncedOn chain home
@@ -276,7 +276,7 @@ spec =
       -- The history still has the payment: a sync saw it, and none has
       -- found it gone
       it "is refused by broadcast before any sync found it gone, which says that it was sent already" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- forgotten chains home
             (errorOf =<< hwJson home ["broadcast", txid, "--yes"] [])
@@ -286,7 +286,7 @@ spec =
       -- payment pays 10
       describe "and that the network no longer takes for its fee" $ do
         it "is told by the next sync as not sent again, with what the store said" $
-          onChains $ \chains ->
+          onChain chain $ \chains ->
             withPaidWallet chains chain $ \home -> do
               txid <- forgotten chains home
               restartNode chains chain "-minrelaytxfee=0.0002"
@@ -294,7 +294,7 @@ spec =
               [(sent', upTo (store chains <> notTaken chain) why) | (sent', why) <- refused] `shouldBe` [(txid, store chains <> notTaken chain)]
 
         it "stays pending and sent, for the user to delete or replace" $
-          onChains $ \chains ->
+          onChain chain $ \chains ->
             withPaidWallet chains chain $ \home -> do
               txid <- forgotten chains home
               restartNode chains chain "-minrelaytxfee=0.0002"
@@ -302,7 +302,7 @@ spec =
               pendingOf home `shouldReturn` [(txid, True, True, False)]
 
         it "gives its coin back once deleted" $
-          onChains $ \chains ->
+          onChain chain $ \chains ->
             withPaidWallet chains chain $ \home -> do
               txid <- forgotten chains home
               restartNode chains chain "-minrelaytxfee=0.0002"
@@ -314,7 +314,7 @@ spec =
         -- node relays the replacement.
         when (chain == Btc) $
           it "is replaced by bumpfee at a fee the network takes" $
-            onChains $ \chains ->
+            onChain chain $ \chains ->
               withPaidWallet chains chain $ \home -> do
                 txid <- forgotten chains home
                 restartNode chains chain "-minrelaytxfee=0.0002"
@@ -326,7 +326,7 @@ spec =
       -- The other computer made the payment. This one never held it as
       -- pending, and has it from the store alone.
       it "is sent again by the computer that did not make it, and the node takes it" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withTwoComputers chains chain $ \home other -> do
             txid <- pay chains chain other testMnemonic [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
             _ <- syncNow home
@@ -340,7 +340,7 @@ spec =
       -- not sent, and sends it once the node forgot the first: no node
       -- takes the first again
       it "stays dead, and names its rival, when the other computer then spent its coin" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withTwoComputers chains chain $ \home other -> do
             rival <- signedBy other testMnemonic =<< prepared other chain [otherOutsideAddress chain <> ":0.0004", "--fee-rate", "20"]
             txid <- pay chains chain home testMnemonic [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
@@ -354,7 +354,7 @@ spec =
       -- The store also says that it gets no news from its node, once it
       -- notices, so the test reads the first reason and the end
       it "is refused by broadcast, which says that the store is not healthy, and that the transaction stays signed and pending" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- signedPayment home
             stopService chains chain Node

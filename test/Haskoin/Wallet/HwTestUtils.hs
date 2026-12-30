@@ -175,7 +175,6 @@ import System.Posix.Terminal (TerminalMode (EnableEcho, ProcessInput), getTermin
 import System.Posix.Types (Fd, ProcessID)
 import qualified System.Process as Process
 import System.Process.Typed (Process, ProcessConfig, byteStringInput, byteStringOutput, createPipe, getExitCode, getStderr, getStdin, getStdout, nullStream, proc, readProcessStderr, readProcessStdout, runProcess_, setCreateGroup, setEnv, setNewSession, setStderr, setStdin, setStdout, setWorkingDir, unsafeProcessHandle, useHandleClose, useHandleOpen, waitExitCode, waitExitCodeSTM, withProcessTerm, withProcessWait)
-import qualified Testbed
 import qualified Toml
 import UnliftIO.Async (race, wait, withAsync)
 import UnliftIO.Temporary (withSystemTempDirectory)
@@ -421,8 +420,13 @@ hwBinary = do
   tests <- getExecutablePath
   let builds = takeDirectory (takeDirectory tests)
       -- stack: build/spec/spec, build/hw/hw; cabal: t/spec/build/spec/spec,
-      -- x/hw/build/hw/hw
-      candidates = [builds </> "hw" </> "hw", takeDirectory (takeDirectory builds) </> "x" </> "hw" </> "build" </> "hw" </> "hw"]
+      -- x/hw/build/hw/hw; cabal -O0: t/spec/noopt/build/spec/spec,
+      -- x/hw/noopt/build/hw/hw
+      candidates =
+        [ builds </> "hw" </> "hw",
+          takeDirectory (takeDirectory builds) </> "x" </> "hw" </> "build" </> "hw" </> "hw",
+          takeDirectory (takeDirectory (takeDirectory (takeDirectory builds))) </> "x" </> "hw" </> "noopt" </> "build" </> "hw" </> "hw"
+        ]
   found <- filterM doesFileExist candidates
   case found of
     binary : _ -> return binary
@@ -483,13 +487,22 @@ hwReadingFrom input home args = do
 -- with an input. The first text is what a shell writes after a command, to
 -- redirect or close its streams or to add an argument, or nothing.
 runAlone :: String -> [(String, String)] -> FilePath -> [String] -> BS.ByteString -> IO Run
-runAlone after vars workingDir line input =
-  Testbed.withWorkspace $ \w -> do
-    (code, out, err) <- Testbed.run w (Testbed.command "bash") (["-c", script, "bash", "-C", workingDir] <> assigned <> line) input
-    return $ Run code (decodeUtf8 out) (decodeUtf8 err)
-  where
-    script = "exec env -i \"$@\" " <> after
-    assigned = [name <> "=" <> value | (name, value) <- vars]
+runAlone after vars workingDir line input = do
+  process <- case (after, line) of
+    ("", program : arguments) -> return (proc program arguments)
+    _ -> do
+      bash <- maybe (fail "There is no bash on the PATH") return =<< findExecutable "bash"
+      return (proc bash (["-c", "exec \"$@\" " <> after, "bash"] <> line))
+  let configured =
+        setStdin (byteStringInput (BL.fromStrict input))
+          . setStdout byteStringOutput
+          . setStderr byteStringOutput
+          . setEnv vars
+          . setWorkingDir workingDir
+          $ process
+  (code, out, err) <- runOrKill configured $ \running ->
+    (,,) <$> waitExitCodeSTM running <*> getStdout running <*> getStderr running
+  return $ Run code (textOf out) (textOf err)
 
 -- | The process of a run of 'hwWithEnv', with the lines typed on its input
 hwProcess :: [(String, String)] -> FilePath -> [String] -> [Text] -> IO (ProcessConfig () () ())
@@ -1013,11 +1026,13 @@ hwStoppedAt home args prompt =
 hwStoppedThenInBackground :: FilePath -> [String] -> IO () -> IO (Bool, Bool)
 hwStoppedThenInBackground home args busy = do
   binary <- hwBinary
+  bash <- maybe (fail "There is no bash on the PATH") return =<< findExecutable "bash"
+  tty <- maybe (fail "There is no tty on the PATH") return =<< findExecutable "tty"
   -- A session leader with no controlling terminal takes the first one it
   -- opens: the shell opens its terminal again, and runs hw from "$@"
-  let shell = "export PS1='" <> shellPrompt <> "'; exec bash --norc --noprofile -i -s -- \"$@\" <>\"$(tty)\" >&0 2>&0"
+  let shell = "export PS1='" <> shellPrompt <> "'; exec \"" <> bash <> "\" --norc --noprofile -i -s -- \"$@\" <>\"$(\"" <> tty <> "\")\" >&0 2>&0"
       shellPrompt = "shell> "
-  waitingAt (setNewSession True) home "bash" (["-c", shell, "bash", binary] <> args) (Text.pack shellPrompt) $ \waiting -> do
+  waitingAt (setNewSession True) home bash (["-c", shell, "bash", binary] <> args) (Text.pack shellPrompt) $ \waiting -> do
     let atShell keys = do
           typeOn waiting.itsKeyboard (Keys keys)
           void (shownUpTo (Text.pack shellPrompt) waiting.onScreen)

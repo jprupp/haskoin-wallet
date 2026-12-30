@@ -23,13 +23,13 @@ spec =
   forM_ [Btc, Bch] $ \chain ->
     describe ("An address on " <> networkOf chain <> " paid 120 times, more than a page of the store") $ do
       it "has each of its 120 payments in the history" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withManyPayments chains chain 120 $ \home -> do
             listed <- txsOn home chain
             [(kind, amount) | (kind, amount, _) <- listed] `shouldBe` replicate 120 (TxIncoming, 10000)
 
       it "holds a coin for each of its 120 payments, all of them spendable" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withManyPayments chains chain 120 $ \home -> do
             held <- coinsOn home chain
             [(value, spendable) | (value, _, spendable) <- held] `shouldBe` replicate 120 (10000, True)
@@ -37,14 +37,14 @@ spec =
       -- 120 inputs of 148 bytes and one output of 34: 10 + 17760 + 34 =
       -- 17804 bytes × 1 = 17804 of fee
       it "is emptied by one payment of its 120 coins, which the node takes at the fee of its 17804 bytes" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withManyPayments chains chain 120 $ \home -> do
             txid <- payAll chains chain home testMnemonic [outsideAddress chain, "--fee-rate", "1"]
             mempoolOf chains chain `shouldReturn` [Text.pack txid]
             (fst <$> nodeFeeOf chains chain (Text.pack txid)) `shouldReturn` 17804
 
       it "leaves the wallet without a coin once that payment is sent" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withManyPayments chains chain 120 $ \home -> do
             _ <- payAll chains chain home testMnemonic [outsideAddress chain, "--fee-rate", "1"]
             _ <- syncNow home

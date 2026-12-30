@@ -37,7 +37,7 @@ spec =
       -- Block 102 held it. Blocks 102 and 103 of the new chain follow, and
       -- it is in the first: 103 - 102 + 1 = 2 confirmations.
       it "is confirmed in its new block when the block that replaced its own holds it" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- takeOff chains chain 1
             mine chains chain 2
@@ -45,7 +45,7 @@ spec =
             txsOn home chain `shouldReturn` [(TxIncoming, 100000, Just 2)]
 
       it "can be spent again when the block that replaced its own holds it" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- takeOff chains chain 1
             mine chains chain 2
@@ -53,7 +53,7 @@ spec =
             coinsOn home chain `shouldReturn` [(100000, 2, True)]
 
       it "is unconfirmed again when the blocks that replaced its own leave it out" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- takeOff chains chain 1
             mineLeavingMempool chains chain 2
@@ -62,7 +62,7 @@ spec =
 
       -- A payment of somebody else that has no block can be replaced
       it "cannot be spent while the blocks that replaced its own leave it out" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- takeOff chains chain 1
             mineLeavingMempool chains chain 2
@@ -70,7 +70,7 @@ spec =
             coinsOn home chain `shouldReturn` [(100000, 0, False)]
 
       it "is confirmed once it gets a block after the blocks that left it out" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- takeOff chains chain 1
             mineLeavingMempool chains chain 2
@@ -80,14 +80,14 @@ spec =
             txsOn home chain `shouldReturn` [(TxIncoming, 100000, Just 1)]
 
       it "is dead when its payer spent the coin elsewhere in the chain that replaced its block" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withReceived chains chain $ \received -> do
             _ <- replaceWithRival chains chain (receivedRivalHome received) (receivedRival received)
             _ <- syncedOn chain (receivedHome received)
             txsOn (receivedHome received) chain `shouldReturn` [(TxIncoming, 100000, Nothing)]
 
       it "leaves no coin when its payer spent the coin elsewhere in the chain that replaced its block" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withReceived chains chain $ \received -> do
             _ <- replaceWithRival chains chain (receivedRivalHome received) (receivedRival received)
             _ <- syncedOn chain (receivedHome received)
@@ -96,7 +96,7 @@ spec =
       -- The first chain comes back with its block 102, and blocks 103 to
       -- 105 on top: 105 - 102 + 1 = 4 confirmations
       it "lives again when the chain that held it comes back longer" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withReceived chains chain $ \received -> do
             lowest <- replaceWithRival chains chain (receivedRivalHome received) (receivedRival received)
             _ <- syncedOn chain (receivedHome received)
@@ -105,7 +105,7 @@ spec =
             txsOn (receivedHome received) chain `shouldReturn` [(TxIncoming, 100000, Just 4)]
 
       it "can be spent again when the chain that held it comes back longer" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withReceived chains chain $ \received -> do
             lowest <- replaceWithRival chains chain (receivedRivalHome received) (receivedRival received)
             _ <- syncedOn chain (receivedHome received)
@@ -117,7 +117,7 @@ spec =
       -- Block 103 held it. It is in block 103 of the new chain, under
       -- block 104: 2 confirmations, and 3 for the payment received in 102.
       it "is confirmed in its new block when the block that replaced its own holds it" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- paid chains home
             _ <- takeOff chains chain 1
@@ -126,7 +126,7 @@ spec =
             txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Just 2), (TxIncoming, 100000, Just 3)]
 
       it "is unconfirmed again when the blocks that replaced its own leave it out" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- paid chains home
             _ <- takeOff chains chain 1
@@ -136,7 +136,7 @@ spec =
 
       -- The wallet made the payment, so nobody else can replace it
       it "leaves its change spendable when the blocks that replaced its own leave it out" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- paid chains home
             _ <- takeOff chains chain 1
@@ -145,7 +145,7 @@ spec =
             coinsOn home chain `shouldReturn` [(67740, 0, True)]
 
       it "is dead when the node and the store both forgot it after its block was replaced" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- paid chains home
             _ <- takeOff chains chain 1
@@ -155,7 +155,7 @@ spec =
             txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Nothing), (TxIncoming, 100000, Just 3)]
 
       it "gives its coin back when the node and the store both forgot it after its block was replaced" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- paid chains home
             _ <- takeOff chains chain 1
@@ -166,7 +166,7 @@ spec =
 
       -- Nothing took its place: it was dropped
       it "names no replacement when the node and the store both forgot it" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- paid chains home
             _ <- takeOff chains chain 1
@@ -179,7 +179,7 @@ spec =
       -- confirmation. The payment received is in 102: 105 - 102 + 1 = 4.
       -- The dead payment keeps the place of its block, 103.
       it "is dead, under its rival, when the other computer of the wallet spent the coin in the chain that replaced its block" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withTwoComputers chains chain $ \home other -> do
             rival <- rivalOf other
             _ <- paid chains home
@@ -188,7 +188,7 @@ spec =
             txsOn home chain `shouldReturn` [(TxOutgoing, -44520, Just 1), (TxOutgoing, -32260, Nothing), (TxIncoming, 100000, Just 4)]
 
       it "names its rival as its replacement on the computer that made it" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withTwoComputers chains chain $ \home other -> do
             rival <- rivalOf other
             txid <- paid chains home
@@ -197,7 +197,7 @@ spec =
             deadOn home chain `shouldReturn` [(txid, [rival])]
 
       it "leaves the change of its rival when the other computer of the wallet spent the coin" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withTwoComputers chains chain $ \home other -> do
             rival <- rivalOf other
             _ <- paid chains home
@@ -209,7 +209,7 @@ spec =
       -- blocks 104 to 106, so 4 confirmations, and 5 for the payment
       -- received. The rival is dead now, where its block 105 was.
       it "lives again, and its rival is dead, when the chain that held it comes back longer" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withTwoComputers chains chain $ \home other -> do
             rival <- rivalOf other
             _ <- paid chains home
@@ -224,7 +224,7 @@ spec =
     -- not: the payment stays in the history, dead.
     describe ("A full sync on " <> networkOf chain <> ", after a reorganisation") $ do
       it "gives the history a plain sync gives, when the block that replaced another holds the payment" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- paid chains home
             _ <- takeOff chains chain 1
@@ -233,7 +233,7 @@ spec =
             txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Just 2), (TxIncoming, 100000, Just 3)]
 
       it "keeps a payment dead, under the rival that took its place" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withTwoComputers chains chain $ \home other -> do
             rival <- rivalOf other
             _ <- paid chains home
@@ -244,7 +244,7 @@ spec =
 
       -- The wallet learns of the reorganisation from the full sync itself
       it "finds a payment dead, under its rival, when no plain sync came first" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withTwoComputers chains chain $ \home other -> do
             rival <- rivalOf other
             _ <- paid chains home
@@ -257,7 +257,7 @@ spec =
       -- 107. Both are in block 102 of the new chain, which ends at 108:
       -- 108 - 102 + 1 = 7 confirmations each.
       it "leaves a payment received and the payment that spends it confirmed in one block" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             mine chains chain 4
             _ <- paid chains home
@@ -267,7 +267,7 @@ spec =
             txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Just 7), (TxIncoming, 100000, Just 7)]
 
       it "leaves the change of the payment as the one coin of the wallet" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             mine chains chain 4
             _ <- paid chains home
@@ -299,14 +299,14 @@ spec =
             notSyncedOn chain answered `shouldReturn` Nothing
 
       it "is refused by sync while it has not reached the block the wallet keeps" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             startedAgain chains home 2
             refusal <- notSyncedOn chain =<< syncNow home
             refusal `shouldSatisfy` maybe False (Text.isInfixOf (" has reached block 2 of " <> net <> " only, and the wallet synced as far as block 103. "))
 
       it "is refused by sync once it has another block at the height of the block the wallet keeps" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             startedAgain chains home 3
             refusal <- notSyncedOn chain =<< syncNow home
@@ -325,28 +325,28 @@ spec =
 
       -- The payment is in block 103 and the payment received in block 102
       it "leaves the wallet as it was when sync refuses it" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             startedAgain chains home 3
             _ <- syncNow home
             txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Just 1), (TxIncoming, 100000, Just 2)]
 
       it "leaves every transaction of the wallet dead once sync follows it with --new-chain" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             startedAgainAndUsed chains home
             followed home
             txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Nothing), (TxIncoming, 100000, Nothing)]
 
       it "leaves the wallet without a coin once sync follows it with --new-chain" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             startedAgainAndUsed chains home
             followed home
             coinsOn home chain `shouldReturn` []
 
       it "is synced with as any chain after sync followed it with --new-chain" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             startedAgainAndUsed chains home
             followed home
@@ -374,21 +374,21 @@ spec =
             return (stuck, replacement)
 
       it "leaves the first payment confirmed, and its replacement dead" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains Btc $ \home -> do
             _ <- undone chains home
             listed <- txsOn home Btc
             listed `shouldMatchList` [(TxOutgoing, -30452, Just 2), (TxOutgoing, -34520, Nothing), (TxIncoming, 100000, Just 3)]
 
       it "names the first payment as what took the place of the replacement" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains Btc $ \home -> do
             (stuck, replacement) <- undone chains home
             deadOn home Btc `shouldReturn` [(replacement, [stuck])]
 
       -- 100000 - 30000 - 452 = 69548
       it "leaves the change of the first payment as the one coin of the wallet" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains Btc $ \home -> do
             _ <- undone chains home
             coinsOn home Btc `shouldReturn` [(69548, 2, True)]
