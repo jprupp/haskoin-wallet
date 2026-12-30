@@ -1149,10 +1149,12 @@ liveSummary pool tid = do
     return (ref, summary)
 
 -- | The stored summaries of a live transaction, one for each portfolio
--- the sync has stored it for on the network, each with its block: none
--- when the sync has stored it for no portfolio, or found it dead for
--- each. A transaction from before the fork of Bitcoin Cash has the same
--- id on both chains, so the summaries of the other network are left out.
+-- the sync has stored it for on the network, each with that portfolio
+-- and its block: none when the sync has stored it for no portfolio, or
+-- found it dead for each. The portfolio tells whose sync read the block:
+-- one that is stale read it on a branch that the chain replaced. A
+-- transaction from before the fork of Bitcoin Cash has the same id on both
+-- chains, so the summaries of the other network are left out.
 --
 -- The key of a summary starts with its portfolio and its network, and no
 -- index starts with the txid: a query by the txid alone would read the
@@ -1160,21 +1162,21 @@ liveSummary pool tid = do
 -- @trustedTx@ of "Haskoin.Wallet.Database.Coin" looks at. So
 -- the query goes over the portfolios, a few rows, and looks up the
 -- summary of each by its key ('liveSummariesQuery').
-liveSummaries :: (MonadUnliftIO m, HwNetwork n) => Network n -> TxHash -> ExceptT Failure (DB m) [(Store.BlockRef, TxSummary n)]
+liveSummaries :: (MonadUnliftIO m, HwNetwork n) => Network n -> TxHash -> ExceptT Failure (DB m) [(DBPortfolioId, Store.BlockRef, TxSummary n)]
 liveSummaries net tid = do
   rows <- lift . select $ liveSummariesQuery net tid
-  forM rows $ \(Value refBytes, Value blob) -> do
+  forM rows $ \(Value portfolio, Value refBytes, Value blob) -> do
     ref <- orFail $ decodeSerial refBytes
     summary <- orFail $ decodeSummary net tid blob
-    return (ref, summary)
+    return (portfolio, ref, summary)
 
--- | The query of 'liveSummaries': the block and the blob of the live
--- summary of the transaction in each portfolio on the network. It goes
--- over the portfolios, and looks up the summary of each by its key. The
--- cross join tells SQLite to take the portfolios first: an inner join
+-- | The query of 'liveSummaries': the portfolio, the block and the blob
+-- of the live summary of the transaction in each portfolio on the
+-- network. It goes over the portfolios, and looks up the summary of each
+-- by its key. The cross join tells SQLite to take the portfolios first: an inner join
 -- leaves it the order, and with no statistics of the tables it reads
 -- every summary instead, then their portfolios.
-liveSummariesQuery :: Network n -> TxHash -> SqlQuery (SqlExpr (E.Value BS.ByteString), SqlExpr (E.Value BS.ByteString))
+liveSummariesQuery :: Network n -> TxHash -> SqlQuery (SqlExpr (E.Value DBPortfolioId), SqlExpr (E.Value BS.ByteString), SqlExpr (E.Value BS.ByteString))
 liveSummariesQuery net tid =
   from $ \(p `CrossJoin` t) -> do
     where_ $
@@ -1182,7 +1184,7 @@ liveSummariesQuery net tid =
         &&. t ^. DBTxInfoNetwork ==. val (cs net.name)
         &&. t ^. DBTxInfoTxid ==. val (hashBytes tid)
         &&. t ^. DBTxInfoDead ==. val False
-    return (t ^. DBTxInfoBlockRef, t ^. DBTxInfoBlob)
+    return (t ^. DBTxInfoPortfolio, t ^. DBTxInfoBlockRef, t ^. DBTxInfoBlob)
 
 -- | A summary as the database stores it
 decodeSummary :: (HwNetwork n) => Network n -> TxHash -> BS.ByteString -> Either String (TxSummary n)

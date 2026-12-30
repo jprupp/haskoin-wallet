@@ -1679,6 +1679,12 @@ coinSpec = do
       (renderedLines (compactCoinDoc ownPathsAlone UnitBitcoin (Just seenTimeInCet) spendableCoinRow {jsonCoinConfirmations = 1, jsonCoinSpendable = False, jsonCoinImmature = True}) !! 0)
         `shouldBe` "00000000:0  14 Nov 2023 23:13      0.00050000 btc  mined, 1 of 100 confirmations"
 
+    -- A sync keeps a coin of a block that came while it read as
+    -- unconfirmed, until the next one
+    it "counts no confirmation of a coinbase coin against the 100 it needs, and does not say unconfirmed" $
+      (renderedLines (compactCoinDoc ownPathsAlone UnitBitcoin (Just seenTimeInCet) spendableCoinRow {jsonCoinBlock = Store.MemRef 1700000000, jsonCoinConfirmations = 0, jsonCoinSpendable = False, jsonCoinImmature = True}) !! 0)
+        `shouldBe` "00000000:0  14 Nov 2023 23:13      0.00050000 btc  mined, 0 of 100 confirmations"
+
     -- A coin shows one state, and its lock comes first
     it "says a coinbase coin that waits to mature and that the user locked is locked by you" $
       (renderedLines (compactCoinDoc ownPathsAlone UnitBitcoin (Just seenTimeInCet) spendableCoinRow {jsonCoinConfirmations = 99, jsonCoinLock = Just LockedByUser, jsonCoinSpendable = False, jsonCoinImmature = True}) !! 0)

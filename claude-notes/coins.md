@@ -41,18 +41,30 @@ pending transaction holds in `claude-notes/payments.md`.
   transaction of the coin. It gives `jsonCoinImmature` (JSON `immature`) and
   the reason `Immature` of `unspendableCoins`. A view reads `coinMaturing`:
   the first line says "mined, 99 of 100 confirmations", a cell "mined, needs 100".
+- Such a coin can have 0 confirmations: its block came during the sync
+  (`storeAsOf`). `canSpend` asks `isImmature` at every count, before
+  `trustedTx`. In `CoinSpec.hs`: `coinbaseOfLaterBlock`.
 - To test one: the transaction `coinbase` of `CoinSpec.hs` with `insertRawTx`
   and `bestAt`. The fake store of `HwTestUtils.hs` has no coinbase: a test of
   the commands is a regtest, with `mineTo` (`Regtest/PaymentSpec.hs`).
 - A new field of `JsonCoin`: eight places build one by position, which the
   build names (`TestUtils.hs`, `Arbitrary.hs`, `CoinSpec.hs`).
 
+## An unconfirmed coin that can be spent
+
+- `trustedTx` of `Database/Coin.hs`: the transaction is confirmed for a
+  portfolio that is not stale (`staleHeight`), or the wallet made it from
+  trusted coins. `liveSummaries` gives the portfolio of each summary.
+
 ## Tests
 
 - A store of `SyncSpec` lists each coin under the hash of its raw
   transaction: `sync` refuses another raw transaction (`rawAnswer` of
-  `Store.hs`), and a coin without one. Name a paid transaction by `fundingId`
-  or an id beside `paymentStore`; `fakeTxHash n` only one with no coin.
+  `Store.hs`), and a coin without one. It also refuses a coin whose
+  transaction `fakeTxRefs` does not list at the address of the coin, and a
+  listed transaction it asks for that `fakeTransactions` lacks
+  (`sync-chain.md`). Name a paid transaction by `fundingId` or an id beside
+  `paymentStore`; `fakeTxHash n` only one with no coin.
 - `summaries`, `coins` and `paidAddresses` of `SyncSpec` sort by txid: a
   literal list there follows the order of the hashes, not of the payments.
 - A payment that its sender replaces: `unsettledPayment` and

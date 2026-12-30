@@ -390,12 +390,56 @@ jointPaymentToOtherTx =
 jointlyPaidToOther :: Store.Unspent 'Btc
 jointlyPaidToOther = storeCoin (fakeTxHash 12, 0) Nothing account1Addr 69000
 
+-- | Transaction 13, at the place given: someone else pays 30000 to the
+-- account and 20000 to the other account, from a coin of theirs
+paidToBothTx :: Store.BlockRef -> Store.Transaction 'Btc
+paidToBothTx block = spendingStoreTx (fakeTxHash 13) block (fakeTxHash 25, 0) (otherAddr 1) [(externalAddr 0, 30000), (account1Addr, 20000)]
+
+-- | The coin of the account from transaction 13, waiting in the mempool
+paidToBoth :: Store.Unspent 'Btc
+paidToBoth = storeCoin (fakeTxHash 13, 0) Nothing (externalAddr 0) 30000
+
 -- | The coinbase of block 800000, paying the reward of 312500000 to the
 -- first receiving address. Its single input spends nothing and carries the
 -- height of the block, as BIP34 asks.
 coinbase :: Tx 'Btc
 coinbase =
   Tx 1 [TxIn nullOutPoint (BS.pack [0x03, 0x00, 0x35, 0x0c]) finalSequence] [TxOut (Satoshi 312500000) (addressScript (externalAddr 0))] [] (LockTime 0)
+
+-- | The coinbase of block 800000 of a pool that pays two portfolios of the
+-- wallet: 150000000 to the first receiving address of the account, and
+-- 162500000 to that of the other account
+sharedCoinbase :: Tx 'Btc
+sharedCoinbase =
+  Tx
+    1
+    [TxIn nullOutPoint (BS.pack [0x03, 0x00, 0x35, 0x0c]) finalSequence]
+    [TxOut (Satoshi 150000000) (addressScript (externalAddr 0)), TxOut (Satoshi 162500000) (addressScript account1Addr)]
+    []
+    (LockTime 0)
+
+-- | The coin of the account from that coinbase, as a sync keeps it when
+-- block 800000 came while it read: unconfirmed
+sharedCoinbaseCoin :: Store.Unspent 'Btc
+sharedCoinbaseCoin = storeCoin (txHash sharedCoinbase, 0) Nothing (externalAddr 0) 150000000
+
+-- | The account with that coin, while the other portfolio, synced after
+-- the block came, has the coinbase confirmed in block 800000
+coinbaseOfLaterBlock :: ExceptT Failure (DB IO) DBAccountId
+coinbaseOfLaterBlock = do
+  accId <- account
+  otherId <- otherAccount
+  lift $ insertRawTx sharedCoinbase
+  summariseFor otherAccountPaths otherId $
+    storeTx
+      (txHash sharedCoinbase)
+      (Store.BlockRef 800000 0)
+      [Store.StoreCoinbase nullOutPoint finalSequence (BS.pack [0x03, 0x00, 0x35, 0x0c]) []]
+      [outputTo (externalAddr 0) 150000000, outputTo account1Addr 162500000]
+      0
+  _ <- refresh accId [sharedCoinbaseCoin]
+  bestAt 800000
+  return accId
 
 {- Refreshing -}
 
@@ -694,6 +738,21 @@ listingSpec =
         bestAt 800099
         confirmedAndImmature accId `dbShouldBeE` [(100, False)]
 
+    -- A sync keeps a coin of a block that came while it read as
+    -- unconfirmed: a coinbase coin can have no confirmation
+    it "says a coinbase coin with no confirmation is immature" $
+      inDatabaseE $ do
+        accId <- coinbaseOfLaterBlock
+        confirmedAndImmature accId `dbShouldBeE` [(0, True)]
+
+    -- Another portfolio has the coinbase confirmed, which gives a payment
+    -- the trust to be spent unconfirmed. No coinbase can be spent before
+    -- it has matured.
+    it "does not mark as spendable a coinbase coin with no confirmation that another portfolio has confirmed" $
+      inDatabaseE $ do
+        accId <- coinbaseOfLaterBlock
+        spendableFlags accId `dbShouldBeE` [(OutPoint (txHash sharedCoinbase) 0, False)]
+
     -- The lock is the state the coin shows, and the coin is still one
     -- that has not matured
     it "says a coinbase coin with 99 confirmations that the user locked is immature too" $
@@ -886,6 +945,16 @@ spendableSpec =
         staleAt accId 800098 800099
         spendable accId 1 `dbShouldBeE` []
 
+    it "holds back at zero confirmations a coinbase coin with no confirmation that another portfolio has confirmed" $
+      inDatabaseE $ do
+        accId <- coinbaseOfLaterBlock
+        spendable accId 0 `dbShouldBeE` []
+
+    it "says why it holds back a coinbase coin with no confirmation: it is immature" $
+      inDatabaseE $ do
+        accId <- coinbaseOfLaterBlock
+        unspendable accId 0 `dbShouldBeE` [(OutPoint (txHash sharedCoinbase) 0, Immature)]
+
     -- The coinbase is in block 800000, and has 99 confirmations
     it "says why it holds back a coinbase coin with 99 confirmations: it is immature" $
       inDatabaseE $ do
@@ -1000,6 +1069,31 @@ spendableSpec =
         summariseFor otherAccountPaths otherId jointPaymentToOtherTx
         _ <- refreshCoins btc otherId (const seenTime) [account1Addr] [jointlyPaidToOther]
         spendable otherId 0 `dbShouldBeE` []
+
+    -- The other portfolio read the payment in the block 800001, at a
+    -- sync after the last one of the account: the payment is confirmed
+    it "offers at zero confirmations an unconfirmed coin someone else paid once another portfolio has its transaction confirmed" $
+      inDatabaseE $ do
+        accId <- account
+        otherId <- otherAccount
+        summarise accId (paidToBothTx (Store.MemRef 0))
+        _ <- refresh accId [paidToBoth]
+        summariseFor otherAccountPaths otherId (paidToBothTx (Store.BlockRef 800001 0))
+        withPoolOf otherId $ poolSyncedTo (SyncedTo 800001 (fakeBlockHash 2) seenTime)
+        spendable accId 0 `dbShouldBeE` [OutPoint (fakeTxHash 13) 0]
+
+    -- The other portfolio read the payment in the block 800001, which the
+    -- chain replaced since. The account synced after that, and has the
+    -- payment unconfirmed: its sender can still replace it.
+    it "holds back an unconfirmed coin someone else paid, though a portfolio whose block the chain replaced keeps its transaction confirmed" $
+      inDatabaseE $ do
+        accId <- account
+        otherId <- otherAccount
+        summariseFor otherAccountPaths otherId (paidToBothTx (Store.BlockRef 800001 0))
+        staleAt otherId 800001 800002
+        summarise accId (paidToBothTx (Store.MemRef 0))
+        _ <- refresh accId [paidToBoth]
+        spendable accId 0 `dbShouldBeE` []
 
     it "offers each coin as the store last reported it" $
       inDatabaseE $ do
@@ -1116,6 +1210,11 @@ balancesSpec =
         spendableOf accId `dbShouldBeE` 0
         bestAt 800099
         spendableOf accId `dbShouldBeE` 312500000
+
+    it "do not count a coinbase coin with no confirmation that another portfolio has confirmed" $
+      inDatabaseE $ do
+        accId <- coinbaseOfLaterBlock
+        spendableOf accId `dbShouldBeE` 0
 
     it "are those of the pool only" $
       inDatabaseE $ do

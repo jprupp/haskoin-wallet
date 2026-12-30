@@ -723,30 +723,48 @@ tokenOutpoints net
       Set.fromList <$> mapM (orFail . coinOutpoint . P.entityVal) rows
 
 -- | Whether the builder may spend a coin with at least the given
--- confirmations: nothing locks it, neither the tokens it holds, nor a pending transaction, which
--- spends it or replaces its transaction, nor the user nor a tag, a coin from a coinbase has matured (@isImmature@), and an unconfirmed coin comes
--- from a transaction the wallet trusts ('trustedTx'): one it made itself,
--- whether the coin is its change or what one of its portfolios paid another.
--- At zero confirmations, this says whether the coin can be spent now: the
--- spendable flag and balances.
+-- confirmations: nothing locks it, neither the tokens it holds, nor a
+-- pending transaction, which spends it or replaces its transaction, nor
+-- the user nor a tag, a coin from a coinbase has matured (@isImmature@),
+-- and an unconfirmed coin comes from a transaction the wallet trusts
+-- ('trustedTx'): one it made itself, whether the coin is its change or
+-- what one of its portfolios paid another. At zero confirmations, this
+-- says whether the coin can be spent now: the spendable flag and balances.
+--
+-- The maturity is asked before the trust, at every count: a coinbase
+-- coin can have no confirmation (@isImmature@), and the trust of
+-- 'trustedTx' is for a payment, which the network takes unconfirmed. It
+-- gave such a coin to the builder when another portfolio had the coinbase
+-- confirmed.
 canSpend :: (MonadUnliftIO m, HwNetwork n) => Spending n -> Natural -> OutPoint -> Store.BlockRef -> ExceptT Failure (DB m) Bool
 canSpend rules minConf outpoint block
   | confirmations < minConf || outpoint `Map.member` rules.spendingLocks = return False
-  | confirmations == 0 = trustedTx rules.spendingNetwork outpoint.hash
-  | otherwise = not <$> isImmature rules outpoint block
+  | otherwise = do
+      immature <- isImmature rules outpoint block
+      case (immature, confirmations) of
+        (True, _) -> return False
+        (False, 0) -> trustedTx rules.spendingNetwork outpoint.hash
+        (False, _) -> return True
   where
     confirmations = getConfirmations rules.spendingBest block
 
 -- | Whether a coin is a coinbase coin that has not matured: it has fewer
--- confirmations than 'coinbaseMaturity', and its transaction is a
--- coinbase. Only a coin in a block young enough is looked up: a coinbase
--- is never unconfirmed, and most coins of a wallet are older.
+-- confirmations than 'coinbaseMaturity', none included, and its
+-- transaction is a coinbase.
+--
+-- No coinbase is in the mempool of a node, and a coin of one can still
+-- have no confirmation here: a sync keeps what a block that came while it
+-- read holds as unconfirmed (@storeAsOf@ of "Haskoin.Wallet.Sync"), and
+-- the next sync gives it its block. Such a coin was taken for a payment
+-- received, and for one the builder could spend when another portfolio
+-- had read the block.
+--
+-- Only a coin young enough is looked up, by the key of its raw
+-- transaction: most coins of a wallet are older.
 isImmature :: (MonadUnliftIO m, HwNetwork n) => Spending n -> OutPoint -> Store.BlockRef -> ExceptT Failure (DB m) Bool
 isImmature rules outpoint block
-  | 0 < confirmations && confirmations < coinbaseMaturity = isCoinbaseTx rules.spendingNetwork outpoint.hash
+  | getConfirmations rules.spendingBest block < coinbaseMaturity = isCoinbaseTx rules.spendingNetwork outpoint.hash
   | otherwise = return False
-  where
-    confirmations = getConfirmations rules.spendingBest block
 
 -- | The coins of a pool the builder may spend, with at least the
 -- confirmations asked, as the store last reported them: those of every
@@ -1045,9 +1063,10 @@ isCoinbaseTx _ tid = maybe False coinbase <$> lookupRawTx tid
 
 -- | Whether the coins of a transaction can be spent before it confirms: it
 -- is confirmed, or the wallet made it ('walletTransaction') from coins that
--- can be spent by this same rule. Whoever holds the keys of the inputs can
--- replace the transaction until it confirms, which also undoes every
--- transaction built on it. When the inputs are coins of the wallet's own
+-- can be spent by this same rule. It is confirmed when a portfolio that is
+-- not stale has it in a block (@confirmedInChain@). Whoever holds the keys
+-- of the inputs can replace the transaction until it confirms, which also
+-- undoes every transaction built on it. When the inputs are coins of the wallet's own
 -- portfolios, that is the user: the change of a payment and what one
 -- portfolio pays another are as safe as each other. A transaction the
 -- sync has not stored for every portfolio that spends in it, or has found
@@ -1078,9 +1097,20 @@ trustedTx net tid = evalStateT (trusted tid) Map.empty
           return verdict
     judge t = do
       stored <- lift $ liveSummaries net t
-      if any (Store.confirmed . fst) stored
+      confirmed <- lift $ confirmedInChain [portfolio | (portfolio, block, _) <- stored, Store.confirmed block]
+      if confirmed
         then return True
-        else trustedUnconfirmed (snd <$> stored)
+        else trustedUnconfirmed [summary | (_, _, summary) <- stored]
+    -- Whether one of the portfolios given, which have the transaction in
+    -- a block, is not stale. A stale portfolio read its blocks on a branch
+    -- that the chain replaced since
+    -- (the type t'Haskoin.Wallet.Database.BestBlock.Staleness'): the
+    -- transaction may be back in the mempool, where a portfolio synced
+    -- later has it, and whoever made it can replace it again. Its block
+    -- gave the trust of a confirmation to a payment that had none. The
+    -- row of a portfolio is read only when it has the transaction in a
+    -- block, by its key.
+    confirmedInChain portfolios = any isNothing <$> mapM (staleHeight . (`Pool` net)) portfolios
     -- The wallet made it, from transactions trusted by this same rule
     trustedUnconfirmed summaries
       | walletTransaction summaries = allM trusted (nubOrd (concatMap spentTxids summaries))
