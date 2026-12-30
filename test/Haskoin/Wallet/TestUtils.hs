@@ -2220,9 +2220,9 @@ takingPublished published store =
 -- | A store whose chain changes while a command asks it: it answers as
 -- the first store until the moment of the change, and as the second one
 -- from then on. The moment is a question that the function gives, which
--- gets the action that makes the change: 'whenAskedForBalances' or
--- 'whenAskedForCoins'. The change comes just before that question is
--- answered.
+-- gets the action that makes the change: 'whenAskedForBalances',
+-- 'whenAskedForTransactions' or 'whenAskedForCoins'. The change comes
+-- just before that question is answered.
 changingChain :: forall n. (IO () -> Store n -> Store n) -> Store n -> Store n -> IO (Store n)
 changingChain moment old new = do
   changed <- newIORef False
@@ -2249,6 +2249,12 @@ changingChain moment old new = do
 -- once it checked the chain
 whenAskedForBalances :: IO () -> Store n -> Store n
 whenAskedForBalances action store = store {storeBalances = \addrs -> liftIO action >> storeBalances store addrs}
+
+-- | The store, with an action run each time it is asked for
+-- transactions, before it answers: a sync asks for them after the
+-- listings of the addresses, and before the coins
+whenAskedForTransactions :: IO () -> Store n -> Store n
+whenAskedForTransactions action store = store {storeTransactions = \tids -> liftIO action >> storeTransactions store tids}
 
 -- | The store, with an action run each time it is asked for the coins of
 -- addresses, before it answers: a sync asks for them after the

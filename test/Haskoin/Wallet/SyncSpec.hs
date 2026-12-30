@@ -1668,6 +1668,14 @@ spec = do
       staleAt (blockAt 800001 4) [deepBlock 799901, blockAt 800001 4]
         `shouldBe` Right [SyncedBlock "bae41a8b76810d8c25e298dc9dc91f9ee1a78f7862de94cc6797b8864c614422" 800002]
 
+    -- The store said that its best block was 800001, and has the block
+    -- 800002 by the time it is asked about the heights: it went on
+    -- between the two questions. The sync vouches for the chain up to its
+    -- best block only.
+    it "takes a block above the best block of the sync for stale, though the store has it by then" $
+      staleAt (blockAt 800001 4) [deepBlock 799901, blockAt 800001 4, blockAt 800002 1]
+        `shouldBe` Right [SyncedBlock "bae41a8b76810d8c25e298dc9dc91f9ee1a78f7862de94cc6797b8864c614422" 800002]
+
     it "tells nothing when no other portfolio of the network synced" $
       fmap (.staleElsewhere) (chainSeen Incremental Nothing Nothing [] (blockAt 800003 7) [deepBlock 799903, blockAt 800003 7]) `shouldBe` Right []
 
@@ -1869,6 +1877,101 @@ spec = do
         synced <- syncOf store [mainPool, secondPool]
         liftIO $ syncedDown synced `shouldBe` []
         balancesStated EveryWallet `dbShouldBeE` Right [[], [79000]]
+
+  -- Another wallet pays the first receiving address 30000, and the
+  -- portfolio syncs. That wallet then replaces its payment with one of the
+  -- same 30000 and a higher fee, while the next sync reads
+  -- ('unsettledPayment', 'raisedFeePayment'). The store of these tests
+  -- serves a chain held in a reference ('chainStore').
+  describe "A sync during which a payment received is replaced" $ do
+    let syncOn chain pool = sync cfg (chainStore chain 1700000000) pool Incremental noQuestion
+        -- A sync of the pool, the payment replaced at a question of it:
+        -- 'whenAskedForTransactions' or 'whenAskedForCoins'
+        syncReplacedAt moment chain pool =
+          syncPools cfg (btcStores (moment (writeIORef chain (Chain 800002 [(raisedFeePayment, Nothing)])) (chainStore chain 1700000000))) [On btc pool] Incremental noQuestion
+        -- The pool synced with the first payment, and its chain
+        paidPool = do
+          pool <- account
+          chain <- liftIO $ newIORef (Chain 800002 [(unsettledPayment, Nothing)])
+          _ <- syncOn chain pool
+          return (pool, chain)
+        -- The transactions that txs lists, the dead ones too, in the
+        -- order of their ids
+        listedIds pool = map (\(tid, _, _) -> tid) <$> summaries pool
+        firstId = "73d619a7cd7c03ce17c9e22a6a7d2e5790a773f588c68e0f82290d8aa46e2480"
+        secondId = "58465f2b9fcc370bf71736de2fd325605d717c956db3aad3d3ec893736cc0094"
+
+    -- The listing of the address names the first payment, and the store
+    -- no longer returns it
+    it "leaves the network out, not ready, when the payment is replaced after the addresses were listed" $
+      inDatabaseE $ do
+        (pool, chain) <- paidPool
+        synced <- syncReplacedAt whenAskedForTransactions chain pool
+        liftIO $
+          (syncedPools synced, syncedDown synced)
+            `shouldBe` ( [],
+                         [ ( AnyNetwork btc,
+                             serverFailure (AnyNetwork btc) (Just ServerNotReady) $
+                               "The unconfirmed transactions of btc changed during the sync: the store at https://api.haskoin.com/btc/ no longer has the transaction "
+                                 <> "73d619a7cd7c03ce17c9e22a6a7d2e5790a773f588c68e0f82290d8aa46e2480 that it listed. "
+                                 <> "What hw read could mix two states of these transactions, so hw did not keep it. Run hw sync"
+                           )
+                         ]
+                       )
+
+    -- The store returned the first payment, and its coin is of the second
+    it "leaves the network out, not ready, when the payment is replaced after the transactions were fetched" $
+      inDatabaseE $ do
+        (pool, chain) <- paidPool
+        synced <- syncReplacedAt whenAskedForCoins chain pool
+        liftIO $
+          (syncedPools synced, syncedDown synced)
+            `shouldBe` ( [],
+                         [ ( AnyNetwork btc,
+                             serverFailure (AnyNetwork btc) (Just ServerNotReady) $
+                               "The unconfirmed transactions of btc changed during the sync: the store at https://api.haskoin.com/btc/ lists the coin "
+                                 <> "58465f2b9fcc370bf71736de2fd325605d717c956db3aad3d3ec893736cc0094:0, and did not list its transaction before. "
+                                 <> "What hw read could mix two states of these transactions, so hw did not keep it. Run hw sync"
+                           )
+                         ]
+                       )
+
+    forM_ [("the addresses were listed", whenAskedForTransactions), ("the transactions were fetched", whenAskedForCoins)] $ \(name, moment) -> do
+      it ("keeps the history and the coin of the sync before, when the payment is replaced after " <> name) $
+        inDatabaseE $ do
+          (pool, chain) <- paidPool
+          _ <- syncReplacedAt moment chain pool
+          listedIds pool `dbShouldBeE` [Just firstId]
+          deadSummaries pool `dbShouldBeE` []
+          coins pool `dbShouldBeE` [OutPoint firstId 0]
+
+      it ("has the second payment alive after the next sync, and the first one dead, when the payment is replaced after " <> name) $
+        inDatabaseE $ do
+          (pool, chain) <- paidPool
+          _ <- syncReplacedAt moment chain pool
+          _ <- syncOn chain pool
+          listedIds pool `dbShouldBeE` [Just secondId, Just firstId]
+          deadSummaries pool `dbShouldBeE` [Just firstId]
+          coins pool `dbShouldBeE` [OutPoint secondId 0]
+
+    -- The portfolio of the second test wallet was never synced. The
+    -- store lists its payment of the block 800001, then replaces its
+    -- block 800002 and no longer has the payment ('secondLeftOutStore').
+    it "says that the chain changed when a transaction is gone because it did" $
+      inDatabaseE $ do
+        secondPool <- secondAccount
+        store <- liftIO $ changingChain whenAskedForTransactions (toStore twoWalletsStore) (toStore secondLeftOutStore)
+        synced <- syncPools cfg (btcStores store) [On btc secondPool] Incremental noQuestion
+        liftIO $
+          (syncedPools synced, syncedDown synced)
+            `shouldBe` ( [],
+                         [ ( AnyNetwork btc,
+                             serverFailure (AnyNetwork btc) (Just ServerNotReady) $
+                               "The chain of btc changed during the sync: the store at https://api.haskoin.com/btc/ no longer has the block it had at height 800002. "
+                                 <> "What hw read could mix two states of the chain, so hw did not keep it. Run hw sync"
+                           )
+                         ]
+                       )
 
   -- The wallet is synced as far as the block 800002, and the block 800003
   -- comes during a sync, which began with 800002 as the best block. The
@@ -3652,6 +3755,34 @@ spec = do
     it "counts a known transaction no address lists any more as dead, when the sync looked at every address only" $ do
       deadTransactions True known [] (aliveIds []) [listedRef] `shouldBe` [fakeTxHash 1]
       deadTransactions False known [] (aliveIds []) [listedRef] `shouldBe` []
+
+  describe "Telling answers of the store that do not agree" $ do
+    -- The listing of the first receiving address names transaction 1, in
+    -- the mempool. The sync asks for transactions 1 and 2: the second is
+    -- one that the pool holds unconfirmed, and that no listing names.
+    let listedRef = Store.TxRef (Store.MemRef 0) (fakeTxHash 1)
+        balance = Store.Balance (externalAddr 0) (Satoshi 0) (Satoshi 50000) 1 1 (Satoshi 50000)
+        listings = [(balance, [listedRef])]
+
+    it "takes the transactions for agreeing with the listings when the store returns alive each one listed" $
+      returnedAsListed [listedRef] [fakeTxHash 1, fakeTxHash 2] (Set.fromList [fakeTxHash 1, fakeTxHash 2]) `shouldBe` Right ()
+
+    it "refuses a transaction that a listing names and that the store does not return alive" $
+      returnedAsListed [listedRef] [fakeTxHash 1, fakeTxHash 2] (Set.fromList [fakeTxHash 2]) `shouldBe` Left (ListedNotReturned (fakeTxHash 1))
+
+    -- The store lost it before this sync: the sync marks it dead
+    it "does not refuse a transaction that is gone and that no listing names" $
+      returnedAsListed [listedRef] [fakeTxHash 1, fakeTxHash 2] (Set.fromList [fakeTxHash 1]) `shouldBe` Right ()
+
+    it "takes a coin for agreeing with the listings when the listing of its address names its transaction" $
+      coinsAsListed listings [storeCoin (fakeTxHash 1, 0) Nothing (externalAddr 0) 50000] `shouldBe` Right ()
+
+    it "refuses a coin of a transaction that the listing of its address does not name" $
+      coinsAsListed listings [storeCoin (fakeTxHash 3, 0) Nothing (externalAddr 0) 50000] `shouldBe` Left (CoinNotListed (OutPoint (fakeTxHash 3) 0))
+
+    -- The listing of another address names the transaction
+    it "refuses a coin at an address that has no listing" $
+      coinsAsListed listings [storeCoin (fakeTxHash 1, 1) Nothing (externalAddr 1) 50000] `shouldBe` Left (CoinNotListed (OutPoint (fakeTxHash 1) 1))
 
   describe "The balances to update" $ do
     -- externalAddr 0 holds 50000 as stored; externalAddr 1 was empty and

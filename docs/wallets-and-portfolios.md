@@ -2754,6 +2754,23 @@ New blocks on top of the chain are no problem: the next `sync` reads them. A
 payment in a block that arrives while `sync` works shows as unconfirmed until
 then.
 
+An unconfirmed payment can change while `sync` reads too: its sender replaces
+it, or the network drops it. `sync` asks the server several questions about
+a portfolio, one after the other. The transactions of the first answers and
+the coins of the last ones could then be of two different payments. `sync`
+compares the answers. When they do not agree, it leaves the portfolio as it
+was before, and names the network as not synced:
+
+```console
+btc  not synced: The unconfirmed transactions of btc changed during the sync:
+the store at http://localhost:3000/ no longer has the transaction
+73d619a7cd7c03ce17c9e22a6a7d2e5790a773f588c68e0f82290d8aa46e2480 that it listed.
+What hw read could mix two states of these transactions, so hw did not keep it.
+Run hw sync
+```
+
+Run `hw sync` again: it reads the transactions as they are now.
+
 `sync` refuses a server whose chain is not the one of the last sync. From one
 sync to the next, it keeps two blocks of each network: the block it reached,
 and the block a hundred blocks below it. A reorganization replaces the last

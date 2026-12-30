@@ -103,6 +103,7 @@ module Haskoin.Wallet.HwTestUtils
     withChainAskedToList,
     withChainAskedForBalances,
     withChainAskedForBalancesLater,
+    withChainActingAtTransactions,
     whileSyncWaits,
     whileHwWaits,
     withChainLosingAnswer,
@@ -157,7 +158,7 @@ import Haskoin.Wallet.Cli.Response (Response)
 import Haskoin.Wallet.Failure (Failure, failWith, failureText)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, networkNamed, portfolioNetworks, withAnyNetwork)
 import Haskoin.Wallet.Store (PublishFailure (..), Store (..), checkHealth, transactionsOf)
-import Haskoin.Wallet.TestUtils (addressScript, blockMinedAt, keyHashOn, otherAddr, retypedTx, wellReport)
+import Haskoin.Wallet.TestUtils (addressScript, blockMinedAt, keyHashOn, otherAddr, retypedTx, wellReport, whenAskedForTransactions)
 import Network.HTTP.Types (Status, hContentType, hLocation, status200, status202, status400, status404, status429, status500, status502)
 import Network.Wai (Application, pathInfo, queryString, rawPathInfo, rawQueryString, requestMethod, responseLBS, strictRequestBody)
 import Network.Wai.Handler.Warp (defaultSettings, setOnOpen, setTimeout, testWithApplication, testWithApplicationSettings)
@@ -1698,6 +1699,17 @@ withChainHolding alter chain test = do
   asked <- newEmptyMVar
   let hold = tryPutMVar asked () >> forever (threadDelay 1000000)
   withChainStore (alter hold) [] 180 chain $ \home ref -> test home ref (takeMVar asked)
+
+-- | 'withChain', for a test whose chain changes between two answers of the
+-- store to one sync. The test gets a function that takes an action, such
+-- as a change of the chain: the store runs it once, just before it next
+-- answers a question about transactions, which a sync asks after the
+-- listings of the addresses and before the coins.
+withChainActingAtTransactions :: Chain -> (FilePath -> IORef Chain -> (IO () -> IO ()) -> IO a) -> IO a
+withChainActingAtTransactions chain test = do
+  next <- newIORef (return ())
+  let act = join (atomicModifyIORef' next (\action -> (return (), action)))
+  withChainStore (whenAskedForTransactions act) [] 180 chain $ \home ref -> test home ref (writeIORef next)
 
 -- | 'withChain', for a test that looks at the wallet while a sync waits
 -- for the store, and again once the sync is done. The store keeps every

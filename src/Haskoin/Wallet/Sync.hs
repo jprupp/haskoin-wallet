@@ -776,6 +776,13 @@ accountPlaceName naming place acc =
 -- undone. So nothing that a pool keeps as confirmed is above the block
 -- that it reached, and the next sync sees any change below it.
 --
+-- The unconfirmed transactions can change between two answers too, with
+-- no change of the chain: a payment is replaced, or dropped. The sync
+-- sets the listings of the addresses against the transactions and the
+-- coins that the store gives after them ('returnedAsListed',
+-- 'coinsAsListed'), and fails as for a chain that changed when they do
+-- not agree ('agreedAnswers'), before it sends anything again.
+--
 -- A full sync, which the user asks for, is the way out of whatever went
 -- wrong in the database. It goes by nothing the store said before: it
 -- fetches every transaction listed and writes it again, it checks the raw
@@ -831,6 +838,9 @@ sync cfg plainStore pool mode watch = do
         return (transactionsToFetch known addrBals listings, Map.keysSet known)
   -- The plain store, since the batches tell the step themselves
   fetched <- mconcat <$> countedBatches tell FetchingTransactions (storeFetched (storeAsOf best plainStore) pool addrPaths) toFetch
+  -- A transaction that a listing just named and that is gone was
+  -- replaced or dropped between the two answers
+  agreedAnswers cfg plainStore pool best $ returnedAsListed listed toFetch fetched.fetchedAlive
   -- A payment of the pool that the store stopped listing is pending
   -- again, and every other transaction that is gone is dead. One that
   -- died in the mempool stands at the block the pool had reached when it
@@ -851,6 +861,7 @@ sync cfg plainStore pool mode watch = do
   when full $ lift $ dropUnreadableDead pool
   -- The coins, and the balances they give the addresses of each account
   unspents <- listCoins (storeAsOf best store) lookedAt
+  agreedAnswers cfg plainStore pool best $ coinsAsListed listings unspents
   refreshed <- syncCoins store pool full lookedAt unspents
   synced <- forM accounts $ \(accId, _) -> lift $ do
     updateAddressBalances accId (balancesFromCoins unspents lookedAt)
@@ -938,11 +949,12 @@ data ChainSeen = ChainSeen
     settledNow :: !SyncedBlock,
     -- | Of the blocks that the last syncs of the other pools of the
     -- network reached, those that the main chain of the store does not
-    -- hold: the pools that reached them are stale
-    -- (the type t'Haskoin.Wallet.Database.BestBlock.Staleness'), and every
-    -- other pool is not. The chain replaced such a block, or the store
-    -- has not reached its height: the store then knows less than that
-    -- pool read, and hw does not add the two up either.
+    -- hold up to the best block of this sync: the pools that reached them
+    -- are stale (the type t'Haskoin.Wallet.Database.BestBlock.Staleness'),
+    -- and every other pool is not. The chain replaced such a block, or
+    -- the block is above the best block of this sync: the sync then
+    -- knows less than that pool read, and hw does not add the two up
+    -- either.
     staleElsewhere :: ![SyncedBlock]
   }
   deriving (Eq, Show)
@@ -984,10 +996,20 @@ data ChainRefusal
 -- A pool that was never synced keeps no block, and takes any chain. So
 -- does a sync told to follow a new chain.
 --
--- A block that another pool reached is stale exactly when the main
--- chain of the store has another block at its height, or none. It
--- refuses nothing here: the sync of this pool is sound, and it is the
--- other pool that a statement must not count with it.
+-- A block that another pool reached is stale when the main chain of the
+-- store has another block at its height, or none, and also when it is
+-- above the best block that the sync began with, as for the block of the
+-- pool itself ('chainMoved'). The store is asked for its best block, and
+-- then about the heights. A store that went on in between has a block
+-- above its first answer, which may well be the one the other pool
+-- reached. The sync still ends at the lower block, and its last question
+-- protects that block alone ('refuseChangedChain'): the chain could
+-- replace the higher one with nothing here to tell. A pool taken for in
+-- the chain would then count its confirmations, and a receipt its
+-- payment, up to a block below what the pool holds.
+--
+-- A stale block refuses nothing here: the sync of this pool is sound,
+-- and it is the other pool that a statement must not count with it.
 chainSeen :: SyncMode -> Maybe SyncedBlock -> Maybe SyncedBlock -> [SyncedBlock] -> Store.BlockData n -> [Store.BlockData n] -> Either ChainRefusal ChainSeen
 chainSeen mode reachedM settledM others best blocks = do
   unless (mode == NewChain) $
@@ -1000,13 +1022,16 @@ chainSeen mode reachedM settledM others best blocks = do
   settled <- maybe (Left (NoBlockBelowBest settledHeight)) Right (find (\b -> b.main && b.height == settledHeight) blocks)
   return
     ChainSeen
-      { chainMoved = maybe True (\reached -> reached.syncedHeight > best.height || not (blocks `holdInMain` reached)) reachedM,
+      { chainMoved = maybe True (not . vouchedFor) reachedM,
         lastSeenAlive = maybe best.height (.syncedHeight) reachedM,
         settledNow = asSynced settled,
-        staleElsewhere = filter (not . (blocks `holdInMain`)) others
+        staleElsewhere = filter (not . vouchedFor) others
       }
   where
     settledHeight = settledHeightBelow best.height
+    -- The sync vouches for the chain up to its best block, and for no
+    -- block above it, whatever the store has there by now
+    vouchedFor block = block.syncedHeight <= best.height && blocks `holdInMain` block
 
 -- | Whether a block is in the main chain of a store, by the blocks the
 -- store has at its height, which are among those given: the one there
@@ -1134,7 +1159,10 @@ seenChain cfg store pool mode best = do
 -- can replace that block and still hold the best block of this sync. The
 -- next sync would then see no change, and never ask about the payment
 -- again. An unconfirmed transaction is asked about at every sync, so the
--- next one confirms the payment, or finds it gone.
+-- next one confirms the payment, or finds it gone. A coin that the later
+-- block mined is unconfirmed here too, and no payment can spend it: it is
+-- immature at every count of confirmations under a hundred (@isImmature@
+-- of "Haskoin.Wallet.Database.Coin").
 --
 -- Two other ways were rejected. A sync that refuses when a block comes
 -- would fail for nothing: a block with a payment of the wallet is no
@@ -1169,7 +1197,8 @@ storeAsOf best store =
 
 -- | Refuse what the sync of a pool read when the main chain of the store
 -- no longer holds the best block that the sync began with: the last
--- question of a sync to its store ('sync').
+-- question of a sync to its store ('sync'). A sync whose answers do not
+-- agree asks it earlier, and ends there ('agreedAnswers').
 --
 -- A sync asks many questions, and the chain may be reorganised between
 -- two of them. The pool then held the transactions of the new branch
@@ -1193,12 +1222,114 @@ refuseChangedChain cfg store pool best = do
   acceptedChain cfg store pool $ unless (blocks `holdInMain` asSynced best) $ Left (ChangedDuringSync best.height)
 
 -- | What the check of the chain of the store gives, a chain that is
--- refused as a failure of the store ('chainRefused', 'answeredBy')
+-- refused as a failure of the store ('chainRefused')
 acceptedChain :: (MonadIO m, HwNetwork n) => Config -> Store n -> Pool n -> Either ChainRefusal a -> ExceptT Failure m a
-acceptedChain cfg store pool =
-  answeredBy store . liftEither . first (chainRefused (fromMaybe noHostWord (networkHost cfg net)) net)
+acceptedChain = refusedAs chainRefused
+
+-- | What a check of the answers of the store of a pool gives, a refusal
+-- as a failure of the store ('answeredBy'), made by the function given
+-- for the store at its address, on its network
+refusedAs :: (MonadIO m, HwNetwork n) => (Text -> Network n -> refusal -> Failure) -> Config -> Store n -> Pool n -> Either refusal a -> ExceptT Failure m a
+refusedAs failure cfg store pool =
+  answeredBy store . liftEither . first (failure (fromMaybe noHostWord (networkHost cfg net)) net)
   where
     net = pool.poolNetwork
+
+{- Answers that do not agree -}
+
+-- | How two answers of a store to one sync do not agree: the
+-- transactions of the addresses changed between them.
+--
+-- A sync reads the balances, then the listings of the addresses, then
+-- the transactions, then the coins. A payment that its sender replaces
+-- between two of these left a coin of the new payment under the history
+-- of the old one, which the sync then found gone and marked dead. The
+-- stored balance matched the store from then on and no live unconfirmed
+-- summary pointed to the address, so no incremental sync looked at it
+-- again ('balancesToLookAt'): the new payment stayed out of the history,
+-- the journal and the statements until a full sync.
+--
+-- A check of the coins alone is not enough. A payment of the wallet with
+-- no change, replaced the same way, leaves no coin to notice: so the
+-- transactions are set against the listings too.
+data AnswersDisagree
+  = -- | A transaction that a listing of this sync names was asked for,
+    -- and the store did not return it alive
+    ListedNotReturned !TxHash
+  | -- | A coin comes from a transaction that the listing of its address
+    -- does not name
+    CoinNotListed !OutPoint
+  deriving (Eq, Show)
+
+-- | Refuse the transactions that the store returned when one that the
+-- listings of this sync name, among those asked for, is not returned
+-- alive: given the listings, the ids asked for, and the ids returned
+-- alive ('aliveIds').
+--
+-- A transaction asked for that no listing names is no disagreement. It
+-- is a live transaction of the pool that the store had lost before this
+-- sync began, which the sync marks dead or makes pending again
+-- ('deadTransactions').
+returnedAsListed :: [Store.TxRef] -> [TxHash] -> Set TxHash -> Either AnswersDisagree ()
+returnedAsListed listed asked alive =
+  mapM_ (Left . ListedNotReturned) (find (\tid -> tid `Set.member` named && tid `Set.notMember` alive) asked)
+  where
+    named = Set.fromList ((.txid) <$> listed)
+
+-- | Refuse the coins that the store listed when one comes from a
+-- transaction that the listing of its address does not name: given the
+-- listings of this sync, each with the balance of its address, and the
+-- coins. A coin at no address is none of the pool, and the sync leaves
+-- it out.
+coinsAsListed :: [(Store.Balance n, [Store.TxRef])] -> [Store.Unspent n] -> Either AnswersDisagree ()
+coinsAsListed listings unspents =
+  mapM_ (Left . CoinNotListed . (.outpoint)) (find (not . listed) unspents)
+  where
+    namedAt = Map.fromList [(bal.address, Set.fromList ((.txid) <$> refs)) | (bal, refs) <- listings]
+    listed coin = maybe True (\addr -> coin.outpoint.hash `Set.member` Map.findWithDefault Set.empty addr namedAt) coin.address
+
+-- | The sentences of answers that do not agree, for the store at the
+-- address given, on the network. They end with the plain sync that
+-- reads one state of the transactions, as those of a chain that changed
+-- during the sync do ('chainRefusalMessage').
+answersDisagreeMessage :: (NetworkRecord net) => Text -> net -> AnswersDisagree -> String
+answersDisagreeMessage host net disagreement =
+  "The unconfirmed transactions of "
+    <> net.name
+    <> " changed during the sync: the store at "
+    <> cs host
+    <> what
+    <> ". What hw read could mix two states of these transactions, so hw did not keep it. Run hw sync"
+  where
+    what = case disagreement of
+      ListedNotReturned tid -> " no longer has the transaction " <> cs (txHashToHex tid) <> " that it listed"
+      CoinNotListed outpoint -> " lists the coin " <> coinText outpoint <> ", and did not list its transaction before"
+
+-- | The failure of a sync whose store gave answers that do not agree
+-- ('answersDisagreeMessage'). The store is not ready, as one whose chain
+-- changed during the sync ('chainRefused'): the next sync reads one state
+-- of the transactions, and works.
+answersRefused :: (HwNetwork n) => Text -> Network n -> AnswersDisagree -> Failure
+answersRefused host net disagreement = serverFailure (AnyNetwork net) (Just ServerNotReady) (answersDisagreeMessage host net disagreement)
+
+-- | Refuse what the sync of a pool read when two answers of its store do
+-- not agree, as the check given says: a failure of the store, which
+-- undoes the sync of the pool ('syncEach'). hw does not start the sync
+-- again by itself, for the reasons 'refuseChangedChain' gives.
+--
+-- A chain that changed during the sync makes answers disagree as well: a
+-- transaction of a block that the chain replaced is gone. The store is
+-- then first asked the last question of a sync, so that the user reads
+-- that the chain changed when it did. The sentence of the transactions
+-- is true of what is left: the chain still holds the best block of the
+-- sync, and what changed is above it, unconfirmed for this sync
+-- ('storeAsOf').
+agreedAnswers :: (MonadIO m, HwNetwork n) => Config -> Store n -> Pool n -> Store.BlockData n -> Either AnswersDisagree () -> ExceptT Failure m ()
+agreedAnswers cfg store pool best check = case check of
+  Right () -> return ()
+  Left disagreement -> do
+    refuseChangedChain cfg store pool best
+    refusedAs answersRefused cfg store pool (Left disagreement)
 
 {- The balances -}
 

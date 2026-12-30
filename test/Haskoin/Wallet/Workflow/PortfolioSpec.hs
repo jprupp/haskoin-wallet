@@ -4469,6 +4469,35 @@ syncSpec =
         run `shouldSatisfy` printed "\n  hw sync --network btc --new-chain\n"
         (spendableOn (AnyNetwork btc) <$> hwJson home ["portfolios"] []) `shouldReturn` Right [(PortfolioRef 0 0, 50000)]
 
+    -- Another wallet pays the portfolio 30000, and replaces that payment
+    -- with one of the same 30000 after the store listed the first one for
+    -- the address, before hw asks for the transactions
+    it "leaves a network as it was when a payment received is replaced during the sync, and says to sync again" $
+      withChainActingAtTransactions (takingTx unsettledPayment paidChain) $ \home chain atTransactions -> do
+        synced home
+        atTransactions (modifyIORef chain (takingTx raisedFeePayment))
+        run <- hw home ["sync", "--network", "btc"] []
+        runExit run `shouldBe` ExitFailure 1
+        run `shouldSatisfy` printed "btc  not synced: The unconfirmed transactions of btc changed during the sync: the store at http://127.0.0.1:"
+        run
+          `shouldSatisfy` printed
+            ( "/ no longer has the transaction 73d619a7cd7c03ce17c9e22a6a7d2e5790a773f588c68e0f82290d8aa46e2480 that it listed. "
+                <> "What hw read could mix two states of these transactions, so hw did not keep it. Run hw sync"
+            )
+
+    -- The portfolio holds 50000. The first payment is dead, without a
+    -- balance, and the one that replaced it is in the history:
+    -- 50000 + 30000 = 80000
+    it "has the payment that replaced another one during a sync in its history after the next sync, and the first one dead" $
+      withChainActingAtTransactions (takingTx unsettledPayment paidChain) $ \home chain atTransactions -> do
+        synced home
+        atTransactions (modifyIORef chain (takingTx raisedFeePayment))
+        _ <- hw home ["sync", "--network", "btc"] []
+        _ <- answer home ["sync", "--network", "btc"] []
+        listed <- hwJson home ["txs", "--network", "btc"] []
+        deadTxsOf listed `shouldBe` Right ["73d619a7cd7c03ce17c9e22a6a7d2e5790a773f588c68e0f82290d8aa46e2480"]
+        (sort <$> txBalancesOf listed) `shouldBe` Right [Nothing, Just 50000, Just 80000]
+
     -- From 500,000,000 on, the lock time of a payment, which hw takes
     -- from the height of the best block, is a time and not a height
     it "leaves out a network whose store reports its best block at height 4000000000, and keeps nothing of that block" $

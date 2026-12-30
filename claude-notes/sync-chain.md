@@ -15,6 +15,10 @@ being on another chain, and `sync --new-chain`.
   holds the block it began with (`refuseChangedChain`). If not, the sync is
   undone, `servernotready`. A new question to the store goes before it. It
   asks `plainStore`: no step of the status line, no event of `--events`.
+- The unconfirmed transactions can change between two answers too. The pure
+  checks `returnedAsListed` and `coinsAsListed` set the listings against the
+  transactions and the coins; `agreedAnswers` refuses, `servernotready`,
+  after it asked `refuseChangedChain`, which gives its own sentence first.
 - Nothing a pool keeps as confirmed is above the block it reached. The history
   and the coins are read through `storeAsOf best`, which gives a later block
   as the mempool, and `balancesFromCoins` splits the balances the same way. A
@@ -41,7 +45,9 @@ being on another chain, and `sync --new-chain`.
   from `LastSync` (`lastSyncPairs`). By hand: `portfolio1StaleActive`.
 - Each sync writes it for every other pool of the network, both ways
   (`markOthers`), from `staleElsewhere` of `chainSeen`, in the savepoint of
-  the sync. A pool's own sync clears its own (`updateSyncedBlock`).
+  the sync. A block above the best block of the sync is stale, whatever the
+  store has at its height by then (`vouchedFor`). A pool's own sync clears its
+  own (`updateSyncedBlock`).
 - The heights of the other pools go in the one question of `seenChain`. The
   web store sends them a hundred at a time (`batched`): Store 4 refuses more
   than 5000 heights in one request (`maxFullItemCount`).
@@ -59,6 +65,8 @@ being on another chain, and `sync --new-chain`.
 - A block that comes during a sync: `whenAskedForBalances (writeIORef chain
   later) (chainStore chain time)` in `SyncSpec`. Through hw: `laterBlockSpec`
   of `Workflow/LastSyncSpec.hs`.
+- A payment replaced during a sync: the same with `whenAskedForTransactions`
+  or `whenAskedForCoins`. Through hw: `withChainActingAtTransactions`.
 - The `Chain` of `HwTestUtils.hs` names a block by its height alone: it can be
   shorter, never another chain at the same height. Shorten it during a sync
   with `withChainAskedForBalancesLater`.

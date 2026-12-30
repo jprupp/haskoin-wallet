@@ -244,6 +244,15 @@ chainSpec =
           answerNow >> syncEnd
         (,) (runExit run) <$> fixedText home (runOut run) `shouldReturn` (ExitFailure 1, changedText)
 
+    -- Another wallet pays the portfolio, which syncs. It then replaces its
+    -- payment, after the store listed the first one for the address and
+    -- before hw asks for the transactions.
+    it "names btc with the reason servernotready when a payment received is replaced during the sync" $
+      withChainActingAtTransactions (takingTx unsettledPayment paidChain) $ \home chain atTransactions -> do
+        syncedOnBtc home
+        atTransactions (modifyIORef chain (takingTx raisedFeePayment))
+        jsonText home ["sync", "--network", "btc"] `shouldReturn` (ExitFailure 1, replacedText)
+
     -- The other store has the same heights, and blocks mined two hours
     -- earlier: none of its blocks is one the wallet kept
     it "names btc with the reason otherchain when the store has other blocks than the wallet kept" $
@@ -496,6 +505,16 @@ changedText :: Text
 changedText =
   notSyncedAnswer
     [r|      "error": "The chain of btc changed during the sync: the store at http://127.0.0.1:1/btc/ no longer has the block it had at height 800002. What hw read could mix two states of the chain, so hw did not keep it. Run hw sync",
+      "network": "btc",
+      "reason": "servernotready"
+|]
+
+-- | Nothing synced: btc is named with its store, which no longer has the
+-- payment that it listed
+replacedText :: Text
+replacedText =
+  notSyncedAnswer
+    [r|      "error": "The unconfirmed transactions of btc changed during the sync: the store at http://127.0.0.1:1/btc/ no longer has the transaction 73d619a7cd7c03ce17c9e22a6a7d2e5790a773f588c68e0f82290d8aa46e2480 that it listed. What hw read could mix two states of these transactions, so hw did not keep it. Run hw sync",
       "network": "btc",
       "reason": "servernotready"
 |]
