@@ -227,9 +227,12 @@ paymentPartial payment = paymentLeftOut payment > 0
 --   newest sync found the block of that portfolio in its chain, so the
 --   blocks up to the best one do confirm the transaction.
 --
+-- * holds an address of the transaction that its last sync did not count
+--   as its own ('refuseUnread'): the portfolio gave it out after that sync.
+--
 -- These come before what the transaction itself is refused for, since all
 -- of that rests on what the portfolios read. Only a transaction that is in
--- no block is refused before the last of the three, which needs its block.
+-- no block is refused before the last two, which need its block.
 -- A portfolio that is not of the side refuses nothing: the confirmation
 -- rests on nothing it holds.
 --
@@ -252,7 +255,9 @@ paymentConfirmation asked zoneAt txid listed networks histories =
       refuseNeverSynced "confirmation" scope (AnyNetwork net) histories
       inBlock@(_, height) <- first failureSaying (confirmedStatus firstInfo)
       refuseAhead "confirmation" scope (AnyNetwork net) (Just height) histories
-      first failureSaying $ confirmationOn net firstInfo inBlock [(ref, info) | On viewNet (Placed ref info) <- everyView, Just Refl <- [sameNetwork viewNet net]]
+      let views = [(ref, info) | On viewNet (Placed ref info) <- everyView, Just Refl <- [sameNetwork viewNet net]]
+      refuseUnread "confirmation" scope (const True) naming net (concat [sharedTxs ref [info] | (ref, info) <- views])
+      first failureSaying $ confirmationOn net firstInfo inBlock views
   where
     -- The confirmation of the transaction on its network, given what it
     -- means to the first portfolio of the side that sees it, with the

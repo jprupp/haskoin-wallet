@@ -25,9 +25,9 @@
 -- commands, and leaves the journal alone while one does.
 --
 -- exportjournal is refused while a portfolio must sync first
--- ('refuseBeforeSync'). The journal hw keeps never is. hw writes it with
--- nobody there to run a sync, ledger refuses a journal that includes a
--- missing file, and the next sync writes it again.
+-- ('refuseBeforeSync', 'refuseHalfRead'). The journal hw keeps never is. hw
+-- writes it with nobody there to run a sync, ledger refuses a journal that
+-- includes a missing file, and the next sync writes it again.
 module Haskoin.Wallet.Commands.Journal
   ( cmdExportJournal,
     journalAfter,
@@ -48,7 +48,7 @@ import Data.Text.Encoding (encodeUtf8)
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Cli.Wrap (warn)
-import Haskoin.Wallet.Commands.LastSync (refuseBeforeSync)
+import Haskoin.Wallet.Commands.LastSync (refuseBeforeSync, refuseHalfRead, sharedAmong)
 import Haskoin.Wallet.Commands.Run (WhenBusy (..), afterCommand, besideCommand, runDBResponse)
 import Haskoin.Wallet.Commands.Scope (listedPools)
 import Haskoin.Wallet.Commands.TagFilter (txSelection)
@@ -79,7 +79,7 @@ import UnliftIO.Exception (tryAny)
 --
 -- The transactions are those txs lists, read for every portfolio in one
 -- transaction of the database, so that both sides of a payment between
--- two portfolios agree (@journalNow@). The networks the configuration
+-- two portfolios agree (@everyHistory@). The networks the configuration
 -- hides are left out, as they are of txs. What a payment is posted to
 -- follows the accounts the configuration gives to tags
 -- ('configJournalAccounts').
@@ -89,9 +89,9 @@ import UnliftIO.Exception (tryAny)
 -- states no balances at its end ('txSelection').
 --
 -- The journal is refused while a portfolio must sync first, whatever the
--- tags ('refuseBeforeSync'). A payment to a portfolio that did not read
--- it would be posted as an expense, and the reader of the file could not
--- tell.
+-- tags ('refuseBeforeSync', 'refuseHalfRead'). A payment to a portfolio
+-- that did not read it would be posted as an expense, and the reader of the
+-- file could not tell.
 --
 -- The file is written whole, and a path that is taken is refused, as
 -- for every file hw writes. The user deletes the old journal first.
@@ -103,30 +103,45 @@ cmdExportJournal cfg file kept =
     when (null portfolios) $ failWith noWallets
     selected <- txSelection cfg portfolios kept
     refuseBeforeSync cfg "journal" portfolios
-    journal <- journalNow cfg selected portfolios
+    histories <- everyHistory cfg portfolios
+    refuseHalfRead "journal" . concat =<< forM histories (\(On _ history) -> sharedAmong history.ofPortfolio history.ofPool history.wholeRead)
+    journal <- liftIO $ journalOf cfg selected histories
     liftEitherIO $ writeFileBytes file journal
     return $ ResponseFile file
 
 -- | The journal of the portfolios given as the bytes of its file, as the
 -- database has them now, on the networks hw shows, its dates on the clock
 -- of this computer, and its payments filed under the accounts the
--- configuration gives to tags ("Haskoin.Wallet.Export.Journal"). With a
--- selection, it is the journal of the transactions the selection keeps.
--- Without one, exportjournal and the journal hw keeps write the same
--- bytes. It refuses nothing for a portfolio that is behind: that is for
+-- configuration gives to tags ("Haskoin.Wallet.Export.Journal"): what the
+-- journal hw keeps holds, and what exportjournal writes without a
+-- selection. It refuses nothing for a portfolio that is behind: that is for
 -- 'cmdExportJournal', since the journal hw keeps must always be there.
 --
 -- The transactions are those txs lists for each portfolio, on each
 -- network hw shows. They are read whole, in a few queries for each
 -- portfolio and network ('wholeHistory').
-journalNow :: Config -> Maybe TxSelection -> [Portfolio] -> ExceptT Failure (DB IO) BS.ByteString
-journalNow cfg selected portfolios = do
-  histories <- forM portfolios $ \portfolio -> do
+journalNow :: Config -> [Portfolio] -> ExceptT Failure (DB IO) BS.ByteString
+journalNow cfg portfolios = liftIO . journalOf cfg Nothing =<< everyHistory cfg portfolios
+
+-- | The whole history of a portfolio on a network
+data WholeHistory n = WholeHistory
+  { ofPortfolio :: !Portfolio,
+    ofPool :: !(Pool n),
+    wholeRead :: ![ListedTx n]
+  }
+
+-- | The history of each portfolio given, on each network hw shows
+everyHistory :: Config -> [Portfolio] -> ExceptT Failure (DB IO) [On WholeHistory]
+everyHistory cfg portfolios =
+  fmap concat . forM portfolios $ \portfolio -> do
     pools <- listedPools cfg portfolio Nothing
-    forM pools $ \(On net pool) -> do
-      listed <- wholeHistory pool
-      return [On net (Placed (portfolioRef portfolio) row) | row <- listed]
-  encodeUtf8 <$> liftIO (localJournal (configJournalAccounts cfg) selected (concat (concat histories)))
+    forM pools $ \(On net pool) -> On net . WholeHistory portfolio pool <$> wholeHistory pool
+
+-- | The bytes of the journal of the histories given ('journalNow'), of the
+-- transactions that the selection keeps when there is one
+journalOf :: Config -> Maybe TxSelection -> [On WholeHistory] -> IO BS.ByteString
+journalOf cfg selected histories =
+  encodeUtf8 <$> localJournal (configJournalAccounts cfg) selected [On net (Placed (portfolioRef history.ofPortfolio) row) | On net history <- histories, row <- history.wholeRead]
 
 -- | Whether a command may change the journal hw keeps: the live
 -- transactions of the chain, their labels and their tags, the labels of
@@ -287,7 +302,7 @@ keepJournal cfg =
 writeJournal :: Config -> ExceptT Failure (DB IO) ()
 writeJournal cfg = do
   portfolios <- lift getAllPortfolios
-  journal <- journalNow cfg Nothing portfolios
+  journal <- journalNow cfg portfolios
   current <- liftIO (readFileBytes file)
   unless (current == Right journal) $
     liftEitherIO (replaceFileBytes file journal)

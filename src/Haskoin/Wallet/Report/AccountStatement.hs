@@ -376,7 +376,9 @@ assetTransactions asset = length (nubOrd [lineTxid line | activity <- activityPo
 -- there. It is refused too when the last sync of a portfolio it rests
 -- on reached a block that the chain replaced since
 -- ('refuseTwoChains'), and when it counts a block above the block that
--- a portfolio it covers reached ('refuseAhead'). Any statement is
+-- a portfolio it covers reached ('refuseAhead'), or a transaction with an
+-- address that such a portfolio learnt after its last sync
+-- ('refuseUnread'). Any statement is
 -- refused when the history takes the balance of a portfolio below zero,
 -- which a sound history never does.
 accountStatement :: StatementScope -> ZoneAt -> PeriodStart -> StatementDate -> [PortfolioHistory] -> Either Failure AccountStatement
@@ -397,6 +399,7 @@ accountStatement asked zoneAt start@(PeriodStart firstDay startZone) end histori
     refuseTwoChains "statement" scope (AnyNetwork net) histories
     -- The block before the period is no higher than the last one
     refuseAhead "statement" scope (AnyNetwork net) lastBlock histories
+    refuseUnreadStatement scope end naming net lastBlock everyPool
     portfolios <- forM pools $ \(history, transactions) ->
       orFail (portfolioActivity zoneAt naming net seenBy openingBlock lastBlock history transactions)
     return

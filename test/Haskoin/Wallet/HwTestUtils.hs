@@ -117,6 +117,7 @@ module Haskoin.Wallet.HwTestUtils
     misnameStore,
     withChainStore,
     withChainLyingOn,
+    withChainReplacing,
     withServerSending,
     withServerHolding,
     withServerCountingConnections,
@@ -1642,6 +1643,27 @@ withChainLyingOn liars chain test = do
               storeBalances (if lies && (network @n).name `elem` liars then everyAddressUsed store else store) addrs
           }
   withChainStore lyingNow [] 180 chain $ \home ref -> test home ref (writeIORef lying)
+
+-- | 'withChain', with a store that gets other blocks at the height given
+-- and above it once the test says so, as after a reorganisation: the test
+-- gets the action that replaces them. The new blocks have the heights of
+-- the old ones and other hashes, and the transactions stay as they were.
+withChainReplacing :: BlockHeight -> Chain -> (FilePath -> IO () -> IO a) -> IO a
+withChainReplacing lowest chain test = do
+  replaced <- newIORef False
+  let replacing :: forall n. (HwNetwork n) => Store n -> Store n
+      replacing store =
+        store
+          { storeBlocksAtHeights = \heights -> do
+              isReplaced <- liftIO (readIORef replaced)
+              blocks <- storeBlocksAtHeights store heights
+              return (if isReplaced then newBlock <$> blocks else blocks)
+          }
+      -- The nonce makes the hash another one
+      newBlock block
+        | block.height >= lowest = blockMinedAt block.height (909090 + fromIntegral block.height) 1700000000 0
+        | otherwise = block
+  withChainStore replacing [] 180 chain $ \home _ -> test home (writeIORef replaced True)
 
 -- | 'withChain', with a store that reports each transaction changed by
 -- the function, as a store that lies does: its raw transactions stay

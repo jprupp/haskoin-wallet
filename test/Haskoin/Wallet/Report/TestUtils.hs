@@ -14,6 +14,8 @@ module Haskoin.Wallet.Report.TestUtils
     savings,
     spending,
     paidInPart,
+    withLearntAddress,
+    beforeItsPayment,
     day14,
     day13,
     syncedInJanuary,
@@ -35,6 +37,7 @@ module Haskoin.Wallet.Report.TestUtils
   )
 where
 
+import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -45,6 +48,7 @@ import Haskoin.Wallet.Activity (Coverage (..), MonthFigures (..))
 import Haskoin.Wallet.Database.BestBlock (BestBlock (..), Staleness (..))
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Keys (legacyPath)
 import Haskoin.Wallet.Network (On (..))
 import Haskoin.Wallet.Report.Layout
 import Haskoin.Wallet.Report.Pdf (Mark (..))
@@ -104,6 +108,17 @@ paidInPart =
   [ savings [txOnChain batchSummary 5 (Store.BlockRef 800001 1) 2 False "", txOnChain paymentSummary 3 (Store.BlockRef 800000 2) 3 False "", received],
     PortfolioHistory (PortfolioRef 0 1) "" "Spending" [On btc (PoolHistory PoolNeverSynced [ListedTx (txOnChain batchSeenByPortfolio1 5 (Store.BlockRef 800001 1) 2 False "") Nothing])]
   ]
+
+-- | The transaction of portfolio0 as the database gives it once
+-- 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU, which it pays, is an address of
+-- portfolio1. The summary still counts it as one of others.
+withLearntAddress :: TxInfo 'Btc -> TxInfo 'Btc
+withLearntAddress info = info {txInfoElsewhere = Map.fromList [(otherAddr 0, HeldElsewhere (PortfolioRef 0 1) (legacyPath (Deriv :/ idx 0 :/ idx 4)) "")]}
+
+-- | portfolio1 without the payment that portfolio0 made to it: it gave out
+-- the address after its last sync, which reached the block 800002
+beforeItsPayment :: PortfolioHistory
+beforeItsPayment = reaching syncedInJanuary (PortfolioHistory (PortfolioRef 0 1) "" "Spending" [On btc (PoolHistory PoolNeverSynced [])])
 
 -- | 14 Nov 2023, the day of seenTime on a clock of Central Europe
 day14, day13 :: Day

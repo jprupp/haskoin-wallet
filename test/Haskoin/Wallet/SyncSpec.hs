@@ -2133,10 +2133,19 @@ spec = do
             _ <- syncMeanwhile withTransfer chain secondPool
             return (mainPool, secondPool, chain)
 
-      it "is not counted twice: a statement has the 50000 of the payer alone" $
+      it "is not counted twice: the payer still has its 50000, and the 40000 of the payee are unconfirmed" $
+        inDatabaseE $ do
+          (mainPool, secondPool, _) <- paidAcross
+          balances mainPool `dbShouldBeE` (50000, 0, 1)
+          balances secondPool `dbShouldBeE` (0, 40000, 1)
+
+      -- The statement also says what the unconfirmed transactions would
+      -- change: 1000 less, the fee. With the side of the payee alone, it
+      -- would say 40000 more.
+      it "holds a statement of now back until the payer has read it" $
         inDatabaseE $ do
           _ <- paidAcross
-          balancesStated EveryWallet `dbShouldBeE` Right [[50000], []]
+          balancesStated EveryWallet `dbShouldBeE` Left (failureBecause SyncFirst "The transaction f763201b on btc has an address of portfolio0 of wallet0, which the last sync of portfolio0 of wallet0 did not count as its own: the statement would count it as an address of somebody else. Run hw sync first")
 
       it "is not counted after the next sync of both when the chain replaced its block without it" $
         inDatabaseE $ do

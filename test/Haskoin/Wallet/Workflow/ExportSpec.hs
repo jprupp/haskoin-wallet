@@ -13,6 +13,7 @@ module Haskoin.Wallet.Workflow.ExportSpec (spec) where
 import Data.IORef (writeIORef)
 import Data.Text (Text)
 import Haskoin.Wallet.HwTestUtils
+import Haskoin.Wallet.TestUtils (externalAddr)
 import Haskoin.Wallet.Workflow.TestUtils
 import System.Directory (doesFileExist)
 import System.Exit (ExitCode (..))
@@ -28,7 +29,9 @@ spec = do
         { neverSynced = "The addresses of portfolio1 on btc were never synced: the journal could miss their transactions. Run hw sync first",
           stale = "The block that the last sync of portfolio1 on btc reached, at height 800002, was not in the chain at a later sync of another portfolio: the journal would count blocks that the chain may have replaced. Run hw sync first",
           stoppedUnder = "The last sync of portfolio1 on btc stopped at block 800000, and the journal counts a transaction of block 800001: it could miss transactions. Run hw sync first",
-          transferNotRead = "The last sync of portfolio1 on btc did not read the unconfirmed transaction def7e21b between it and portfolio0: the journal could miss transactions. Run hw sync first"
+          transferNotRead = "The transaction def7e21b on btc has an address of portfolio1, which the last sync of portfolio1 did not count as its own: the journal would count it as an address of somebody else. Run hw sync first",
+          transferToLater = "The transaction 6b7eadc7 on btc has an address of portfolio0, which the last sync of portfolio0 did not count as its own: the journal would count it as an address of somebody else. Run hw sync first",
+          paymentToOwnLater = "The transaction 9fd654b3 on btc has an address of portfolio0, which the last sync of portfolio0 did not count as its own: the journal would count it as an address of somebody else. Run hw sync first"
         }
   describe "The spreadsheet of exportsheet, when a portfolio is behind" $
     exportSpec
@@ -37,7 +40,9 @@ spec = do
         { neverSynced = "The addresses of portfolio1 on btc were never synced: the spreadsheet could miss their transactions. Run hw sync first",
           stale = "The block that the last sync of portfolio1 on btc reached, at height 800002, was not in the chain at a later sync of another portfolio: the spreadsheet would count blocks that the chain may have replaced. Run hw sync first",
           stoppedUnder = "The last sync of portfolio1 on btc stopped at block 800000, and the spreadsheet counts a transaction of block 800001: it could miss transactions. Run hw sync first",
-          transferNotRead = "The last sync of portfolio1 on btc did not read the unconfirmed transaction def7e21b between it and portfolio0: the spreadsheet could miss transactions. Run hw sync first"
+          transferNotRead = "The transaction def7e21b on btc has an address of portfolio1, which the last sync of portfolio1 did not count as its own: the spreadsheet would count it as an address of somebody else. Run hw sync first",
+          transferToLater = "The transaction 6b7eadc7 on btc has an address of portfolio0, which the last sync of portfolio0 did not count as its own: the spreadsheet would count it as an address of somebody else. Run hw sync first",
+          paymentToOwnLater = "The transaction 9fd654b3 on btc has an address of portfolio0, which the last sync of portfolio0 did not count as its own: the spreadsheet would count it as an address of somebody else. Run hw sync first"
         }
 
 -- | What a command says when it refuses its file, for each of the rules
@@ -45,7 +50,9 @@ data Sentences = Sentences
   { neverSynced :: !Text,
     stale :: !Text,
     stoppedUnder :: !Text,
-    transferNotRead :: !Text
+    transferNotRead :: !Text,
+    transferToLater :: !Text,
+    paymentToOwnLater :: !Text
   }
 
 -- | The rules of an export, given its command and its sentences. In the
@@ -103,6 +110,38 @@ exportSpec command sentences = do
       failed <- hw home ["sync"] []
       failed.runExit `shouldBe` ExitFailure 1
       isRefused home [] sentences.transferNotRead
+
+  -- Both portfolios reached the block 800002. The payment is in the block
+  -- 800001, and the address of portfolio0 was given out after that sync.
+  it "is refused when a portfolio paid an address that another portfolio gave out after its last sync, and is not written" $
+    withChain (chainPaidByPortfolio1 transferToLaterAddress) $ \home _ -> do
+      addressGivenOutAfterSync home
+      isRefused home [] sentences.transferToLater
+
+  -- The payment has no tag, and no contact has one
+  it "is refused for that address in the same words with --untagged, and with a tag that the payment does not have" $
+    withChain (chainPaidByPortfolio1 transferToLaterAddress) $ \home _ -> do
+      addressGivenOutAfterSync home
+      _ <- answer home ["tag", textOf (externalAddr 0), "rent"] []
+      isRefused home ["--untagged"] sentences.transferToLater
+      isRefused home ["--tag", "rent"] sentences.transferToLater
+
+  it "is refused when a portfolio paid an address of its own that it gave out after its last sync, and is not written" $
+    withChain (Chain 800002 [(payment, Just 800000), (paymentToOwnLaterAddress, Just 800001)]) $ \home _ -> do
+      ownAddressGivenOutAfterSync home
+      isRefused home [] sentences.paymentToOwnLater
+
+  it "is made once a sync has read the payment for the address given out later" $
+    withChain (chainPaidByPortfolio1 transferToLaterAddress) $ \home _ -> do
+      addressGivenOutAfterSync home
+      _ <- answer home ["sync"] []
+      isMade home
+
+  it "is made once a sync has read the payment of a portfolio for its own address given out later" $
+    withChain (Chain 800002 [(payment, Just 800000), (paymentToOwnLaterAddress, Just 800001)]) $ \home _ -> do
+      ownAddressGivenOutAfterSync home
+      _ <- answer home ["sync"] []
+      isMade home
 
   it "is made when both portfolios of an unconfirmed payment between them have read it" $
     withChain transferWaitsChain $ \home _ -> do

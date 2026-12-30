@@ -210,6 +210,12 @@ module Haskoin.Wallet.Workflow.TestUtils
     spentChain,
     paymentToPortfolio1,
     paidToPortfolio1Chain,
+    chainPaidByPortfolio1,
+    transferToLaterAddress,
+    paymentPartlyToLaterAddress,
+    addressGivenOutAfterSync,
+    paymentToOwnLaterAddress,
+    ownAddressGivenOutAfterSync,
     feesChain,
     chainPaying,
     shortIdClashChain,
@@ -248,7 +254,7 @@ module Haskoin.Wallet.Workflow.TestUtils
   )
 where
 
-import Control.Monad (forM_, unless, void)
+import Control.Monad (forM_, replicateM_, unless, void)
 import Control.Monad.Except (runExceptT)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
@@ -292,6 +298,7 @@ import Numeric.Natural (Natural)
 import System.Directory (copyFile)
 import System.Exit (ExitCode)
 import System.FilePath ((</>))
+import qualified Toml
 
 {- What the user types -}
 
@@ -1706,6 +1713,57 @@ paymentToPortfolio1 = spendingTx [(txHash payment, 0)] [(account1Addr, 40000), (
 -- block 800001
 paidToPortfolio1Chain :: Chain
 paidToPortfolio1Chain = Chain 800002 [(payment, Just 800000), (paymentToPortfolio1, Just 800001)]
+
+-- | A chain with a coin of 50000 at the first receiving address of
+-- portfolio1, 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo, in block 800000, and
+-- the transaction given in block 800001
+chainPaidByPortfolio1 :: Tx 'Btc -> Chain
+chainPaidByPortfolio1 tx = Chain 800002 [(coinOfPortfolio1, Just 800000), (tx, Just 800001)]
+
+-- | The coin of 50000 that portfolio1 spends in 'transferToLaterAddress'
+-- and in 'paymentPartlyToLaterAddress'
+coinOfPortfolio1 :: Tx 'Btc
+coinOfPortfolio1 = fundingTx 1 [(account1Addr, 50000)]
+
+-- | portfolio1 pays 49000 of its 50000 to the second receiving address of
+-- portfolio0, 1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg, with 1000 of fee
+transferToLaterAddress :: Tx 'Btc
+transferToLaterAddress = spendingTx [(txHash coinOfPortfolio1, 0)] [(externalAddr 1, 49000)]
+
+-- | portfolio1 pays 40000 of its 50000 to that same address of portfolio0,
+-- and 9000 to another wallet, at 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU, with
+-- 1000 of fee
+paymentPartlyToLaterAddress :: Tx 'Btc
+paymentPartlyToLaterAddress = spendingTx [(txHash coinOfPortfolio1, 0)] [(externalAddr 1, 40000), (otherAddr 0, 9000)]
+
+-- | 'syncedTwoPortfolios', then portfolio0 gives out its second receiving
+-- address, which 'transferToLaterAddress' already paid. The sync looked one
+-- address past those given out, so it did not find that address: this is
+-- what a payment past the gap meets. portfolio1 then has the payment, and
+-- portfolio0 has the address and not the payment. Both reached the block
+-- 800002. The configuration has its usual gap again afterwards.
+addressGivenOutAfterSync :: FilePath -> IO ()
+addressGivenOutAfterSync home = do
+  setConfigKey home "gap" (Toml.Integer 1)
+  syncedTwoPortfolios home
+  removeConfigKey home "gap"
+  void $ receiveWith home []
+
+-- | The payment that portfolio0 makes from the coin of 'payment' to its own
+-- third receiving address: 49000, with 1000 of fee
+paymentToOwnLaterAddress :: Tx 'Btc
+paymentToOwnLaterAddress = spendingTx [(txHash payment, 0)] [(externalAddr 2, 49000)]
+
+-- | 'synced', then portfolio0 gives out its second and its third receiving
+-- address. 'paymentToOwnLaterAddress' already paid the third, and the sync
+-- looked at one address past the first, which is in use. portfolio0 then
+-- has the payment, as one to somebody else, and the address it pays.
+ownAddressGivenOutAfterSync :: FilePath -> IO ()
+ownAddressGivenOutAfterSync home = do
+  setConfigKey home "gap" (Toml.Integer 1)
+  synced home
+  removeConfigKey home "gap"
+  replicateM_ 2 (receiveWith home [])
 
 -- | A chain whose latest two blocks hold three transactions: one paying
 -- the wallet, of 85 bytes and a fee of 1000 satoshis (11.76 per byte);

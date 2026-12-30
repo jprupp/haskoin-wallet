@@ -21,8 +21,17 @@ by.
   It compares no hash. Through hw: `portfolio1Stale`; by real syncs: `SyncSpec`.
 - `exportjournal` and `exportsheet` go by the same rules (`refuseExport`,
   called through `refuseBeforeSync`), never the kept journal (`journalNow`).
-  They have one more: an unconfirmed transfer, which a statement leaves out,
-  must be in both of its portfolios (`unreadTransfers`, `Database/TxInfo.hs`).
+- `refuseUnread` (`Report/Statement.hs`) is one rule and sentence for the
+  reports and the exports: a live transaction has an address that a covered
+  portfolio holds and did not count as its own (given out after its last
+  sync, or a sync that failed halfway). It needs `txInfoElsewhere` of every
+  portfolio, plus the addresses the pool itself learnt
+  (`withLearntAddresses`, `Database/TxInfo.hs`; `poolHistory` adds them). The
+  exports check it on the history they read (`sharedAmong`, `refuseHalfRead`).
+  Through hw: `addressGivenOutAfterSync`, `ownAddressGivenOutAfterSync`.
+- The hash of a block from the server goes through `blocksReadAt`
+  (`Database/BestBlock.hs`): none unless the same answer still has the best
+  block. Through hw: `withChainReplacing`.
 - A transaction row has no block hash, only a height and a time. Do not tell
   two blocks apart by a time of a transaction against the time of a sync:
   the fake store dates every transaction 14 Nov 2023, whatever its block.

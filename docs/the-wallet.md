@@ -992,12 +992,11 @@ portfolio on every network that `hw` shows, also with `--tag`,
 - The last sync of a portfolio reached a block that the chain replaced since.
 - A portfolio has an address on a network and never synced there, while another
   portfolio did.
-
-One more rule is for the journal alone, since a statement counts confirmed
-transactions only. A payment between two of your portfolios is still
-unconfirmed, and one of the two has not read it, for instance because the
-server failed in the middle of the sync. The journal would then show the
-payment as money that left the wallet.
+- A transaction, confirmed or not, has an address of a portfolio, and the last
+  sync of that portfolio did not count the address as its own. The portfolio
+  gave out the address after that sync, or the server failed in the middle of
+  the sync. The journal would then show a payment between your portfolios as
+  money that left the wallet.
 
 ```console
 $ hw exportjournal hw.ledger
@@ -1663,11 +1662,30 @@ Run `sync` without options, then `report` again. A portfolio that `--wallet` or
 one that is behind the others and read the block of the payment. The rule about
 the end of a day is for the statements alone.
 
+`hw` refuses a statement or a confirmation when one of its transactions has an
+address of a portfolio it covers, and the last sync of that portfolio did not
+count the address as its own. This happens when a portfolio gives out an
+address with [`receive`](addresses.md#hw-receive) after its last sync, and the
+address was paid before. `hw` then knows whose the address is, but the
+portfolio did not read the payment, and the report would show it as a payment
+to somebody else:
+
+```console
+$ hw report transfer.pdf --payment 6b7eadc7
+Error: The transaction 6b7eadc7 on btc has an address of portfolio0, which the
+last sync of portfolio0 did not count as its own: the confirmation would count
+it as an address of somebody else. Run hw sync first
+```
+
+Run `sync` without options, then `report` again. A portfolio that `--wallet` or
+`--portfolio` leaves out holds nothing back here either. A statement for the
+end of a day looks only at the blocks that it counts. A statement for now also
+looks at the unconfirmed transactions, since it states what they would change.
+
 [`exportjournal`](#hw-exportjournal) and [`exportsheet`](#hw-exportsheet) are
 refused by the same rules as a statement for now, since their files go to an
-accountant too, and by one more, for an unconfirmed payment between two
-portfolios. They always cover every portfolio, so no option leaves out the
-one that is behind.
+accountant too. They always cover every portfolio, so no option leaves out the
+one that is behind, and no filter of tags does.
 
 `hw` knows this from the syncs themselves. Each sync of a portfolio asks its
 server about the block that the last sync of every other portfolio of the
@@ -1712,7 +1730,10 @@ yours, and a note of the report says so. An account statement also names the
 last such block before its period. A payment confirmation names the block of its transaction. The hash
 lets a reader check the report against the chain. `hw` asks the server for
 the hashes it does not have. This is the only thing that a report asks of a
-server.
+server. `hw` takes a hash only when the chain of the server still has the block
+that the newest sync of the network reached. Otherwise the chain may have
+replaced the block of a payment, and the report says that the hash is not
+available. Run `sync`, then `report` again.
 
 **The look.** A report is a plain document on A4 paper, with one typeface, in
 black and one dark blue. Every amount is in coins with eight decimals, in a
@@ -1822,7 +1843,8 @@ whose text is in the folder `fonts` of the source.
 >   out, [hide it](wallets-and-portfolios.md#shown-and-hidden-networks) and write the statement again.
 > - **A server that does not answer does not stop a report.** `hw` writes the
 >   report all the same, and the report says that the hash of a block is not
->   available.
+>   available. It says the same when the chain replaced the block that the
+>   newest sync reached.
 > - **A block may be dated before the block under it**, as
 >   [`txs`](transactions.md#hw-txs) explains. A statement for a day finds the last block
 >   dated on that day or before, and counts every block up to it. So it may

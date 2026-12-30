@@ -1,3 +1,4 @@
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -32,12 +33,15 @@
 -- * How far a statement knows each network: the block every portfolio it
 --   covers has reached ('reachedByAll'), the portfolio that holds a
 --   statement back ('refuseBehind', 'refuseNeverSynced'), the portfolio
---   that stopped under a block the statement counts ('refuseAhead'), and
---   the portfolio whose last sync reached a block that the chain replaced
---   since ('refuseTwoChains', 'refuseStaleBlock'). The confirmation of a
+--   that stopped under a block the statement counts ('refuseAhead'), the
+--   portfolio whose last sync reached a block that the chain replaced
+--   since ('refuseTwoChains', 'refuseStaleBlock'), and the portfolio that
+--   holds an address of a transaction and did not count it
+--   ('refuseUnread'). The confirmation of a
 --   payment goes by the same rules, those of a day aside
 --   ("Haskoin.Wallet.Report.PaymentConfirmation"), and so do the journal
---   and the spreadsheet of every portfolio ('refuseExport').
+--   and the spreadsheet of every portfolio ('refuseExport',
+--   'refuseUnreadExport').
 --
 -- * What a statement covers (the type t'StatementScope'): every wallet, one
 --   wallet, or one portfolio.
@@ -80,7 +84,11 @@ module Haskoin.Wallet.Report.Statement
     refuseAhead,
     refuseTwoChains,
     refuseStaleBlock,
-    UnreadTransfer (..),
+    SharedTx,
+    sharedTxs,
+    refuseUnread,
+    refuseUnreadStatement,
+    refuseUnreadExport,
     refuseExport,
     staleUnder,
     reachedByAll,
@@ -136,12 +144,14 @@ import Data.Containers.ListUtils (nubOrd)
 import Data.List (mapAccumL, nub, sortOn, (\\))
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust, listToMaybe, mapMaybe)
+import qualified Data.Set as Set
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (encodeUtf8)
 import Data.Time (Day, LocalTime (..), TimeZone, UTCTime, ZonedTime (..), defaultTimeLocale, formatTime, utcToLocalTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
+import Data.Type.Equality ((:~:) (..))
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts (showCoins)
@@ -149,11 +159,11 @@ import Haskoin.Wallet.Database.BestBlock (LastReached (..), Staleness (..), Sync
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), WalletNaming (..), portfolioRefName, walletName, walletNamingOf)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Failure (Failure, Reason (SyncFirst), failureBecause)
-import Haskoin.Wallet.Network (AnyNetwork, NetworkRecord, On (..), onNetwork)
+import Haskoin.Wallet.Network (AnyNetwork (..), NetworkRecord, On (..), onNetwork, sameNetwork)
 import Haskoin.Wallet.Report.Layout (Fact (..))
 import Haskoin.Wallet.Report.Price (Price, priceText)
 import Haskoin.Wallet.ShortId (shortHashText)
-import Haskoin.Wallet.Util (ZoneAt, offsetText)
+import Haskoin.Wallet.Util (ZoneAt, offsetText, wholeList)
 import Numeric.Natural (Natural)
 
 {- What a statement is made from -}
@@ -369,7 +379,8 @@ scopeStated scope = case scope of
 -- --portfolio give the statement of the portfolios that are up to date.
 --
 -- The refusal has a reason ('SyncFirst'), as those of @refuseDayNotWhole@,
--- 'refuseNeverSynced', 'refuseAhead' and 'refuseTwoChains' have: each ends
+-- 'refuseNeverSynced', 'refuseAhead', 'refuseTwoChains' and 'refuseUnread'
+-- have: each ends
 -- by saying to run hw sync first, and a plain sync is all that it takes. A
 -- program that runs hw offers that sync without reading the sentence. Only
 -- this code knows that a refusal of a statement is one of these, so it
@@ -547,23 +558,124 @@ refuseStaleBlock counting naming net stale =
         <> counting
         <> " would count blocks that the chain may have replaced. Run hw sync first"
 
--- | An unconfirmed transaction between two portfolios that one of them has
--- not read yet
-data UnreadTransfer = UnreadTransfer
-  { unreadTxid :: !TxHash,
+-- | A live transaction of a portfolio that also has addresses of a
+-- portfolio of the database among those it counts as of others: what
+-- 'refuseUnread' needs of it, and nothing of the transaction itself. An
+-- export reads its portfolios one after the other, and keeps these alone.
+data SharedTx n = SharedTx
+  { sharedTxid :: !TxHash,
     -- | The portfolio that has the transaction
-    unreadOf :: !PortfolioRef,
-    -- | The portfolio that has an address in it and must sync first
-    unreadBy :: !PortfolioRef
+    sharedOf :: !PortfolioRef,
+    -- | The height of its block. Nothing for an unconfirmed one.
+    sharedBlock :: !(Maybe BlockHeight),
+    -- | The addresses that the portfolio counts as of others and that a
+    -- portfolio of the database holds, with the one that holds each
+    sharedHeld :: !(Map.Map (Address n) PortfolioRef),
+    -- | The addresses that the portfolio counts as its own
+    sharedOwn :: !(Set.Set (Address n))
   }
+
+-- | The live transactions of a portfolio that have addresses of a
+-- portfolio of the database among those of others ('txInfoElsewhere'),
+-- all worked out before this ends ('wholeList')
+sharedTxs :: PortfolioRef -> [TxInfo n] -> [SharedTx n]
+sharedTxs ref infos =
+  wholeList
+    [ SharedTx (chainTxid status) ref block (Map.map elsewherePortfolio (txInfoElsewhere info)) (Map.keysSet (summaryMyOutputs summary) <> Map.keysSet (summaryMyInputs summary))
+    | info <- infos,
+      not (Map.null (txInfoElsewhere info)),
+      OnChain status <- [txInfoStatus info],
+      not (chainDead status),
+      let summary = txInfoSummary info
+          block = case chainBlock status of
+            Store.BlockRef height _ -> Just height
+            Store.MemRef _ -> Nothing
+    ]
+
+-- | Refuse a statement, the confirmation of a payment, or an export, when
+-- a transaction it counts has an address of a portfolio it covers, and the
+-- last sync of that portfolio did not count the address as its own. It is
+-- given what is refused, as the sentence names it, the scope, whether it
+-- counts a transaction of a block, or an unconfirmed one, how the
+-- portfolios are named, the network, and the transactions there that
+-- portfolios share, those of every portfolio of the database
+-- ('sharedTxs'). The refusal names the first such portfolio.
+--
+-- A sync knows the addresses its portfolio has at that time. Two things
+-- leave a transfer half read, with no height that shows it:
+--
+-- * The portfolio gave out the address later. Its last sync may be far
+--   above the block of the transaction, which it never asked about. When
+--   the portfolio also made the transaction, it has it, and counts its own
+--   address as one of somebody else.
+--
+-- * The transaction is unconfirmed, and the sync that read it ended for
+--   one portfolio and failed for the other.
+--
+-- The transfer would then pass for a payment to somebody else, though the
+-- database knows whose the address is. The next sync asks about every
+-- address of the portfolio, and makes the summaries of an address that it
+-- sees paid for the first time again.
+--
+-- Each portfolio that has a transaction has an address in it. So when two
+-- have it, each finds the address of the other, and both are among the
+-- transactions given: one that is not there does not have it.
+--
+-- As for the other rules, a portfolio that is left out holds nothing back:
+-- the one that paid still gets the confirmation of its own side.
+refuseUnread :: (NetworkRecord net) => String -> StatementScope -> (Maybe BlockHeight -> Bool) -> WalletNaming -> net -> [SharedTx n] -> Either Failure ()
+refuseUnread counting scope counts naming net shared =
+  forM_ (listToMaybe unread) $ \(txid, holder) ->
+    syncFirst $
+      "The transaction "
+        <> shortHashText txid
+        <> " on "
+        <> net.name
+        <> " has an address of "
+        <> nameOf holder
+        <> ", which the last sync of "
+        <> nameOf holder
+        <> " did not count as its own: the "
+        <> counting
+        <> " would count it as an address of somebody else. Run hw sync first"
+  where
+    nameOf = cs . portfolioRefName naming
+    unread =
+      [ (sharedTxid tx, holder)
+      | tx <- shared,
+        counts (sharedBlock tx),
+        (address, holder) <- Map.toList (sharedHeld tx),
+        covers scope holder,
+        (sharedTxid tx, holder, address) `Set.notMember` owned
+      ]
+    owned = Set.fromList [(sharedTxid tx, sharedOf tx, address) | tx <- shared, address <- Set.toList (sharedOwn tx)]
+
+-- | 'refuseUnread' for a statement, given its scope, its date, the network,
+-- the last block it counts there and the transactions of every portfolio
+-- on that network. A statement for the end of a day looks at the blocks it
+-- counts alone. A statement of now also looks at the unconfirmed
+-- transactions: it leaves them out, and states what they would change
+-- ('unconfirmedLeftOut'), which one side of a transfer gives wrong.
+refuseUnreadStatement :: (NetworkRecord net) => StatementScope -> StatementDate -> WalletNaming -> net -> Maybe BlockHeight -> [(PortfolioHistory, [ListedTx n])] -> Either Failure ()
+refuseUnreadStatement scope date naming net lastBlock pools =
+  refuseUnread "statement" scope counts naming net (concat [sharedTxs (historyRef history) (listedTxInfo <$> transactions) | (history, transactions) <- pools])
+  where
+    counts block = if isJust block then block <= lastBlock else date == AtPreparation
+
+-- | 'refuseUnread' for an export, which covers every portfolio and has
+-- every transaction, given the transactions that portfolios share on each
+-- network
+refuseUnreadExport :: String -> WalletNaming -> [On SharedTx] -> Either Failure ()
+refuseUnreadExport export naming shared =
+  forM_ (nubOrd (onNetwork <$> shared)) $ \(AnyNetwork net) ->
+    refuseUnread export EveryWallet (const True) naming net [tx | On txNet tx <- shared, Just Refl <- [sameNetwork txNet net]]
 
 -- | Refuse an export of every portfolio of the database, named as the
 -- sentence names it: the journal of exportjournal or the spreadsheet of
 -- exportsheet. It is given the last block with a confirmed transaction of
--- any portfolio and the transfers that a portfolio has not read, on each
--- network that has some, and the histories of every portfolio. Only the
--- syncs of the histories are read, so they need no transaction. This is
--- the one place that states the rules of the exports.
+-- any portfolio on each network that has some, and the histories of every
+-- portfolio. Only the syncs of the histories are read, so they need no
+-- transaction.
 --
 -- An export goes to an accountant, as a statement does. A payment that
 -- the chain no longer has must not be in it. Neither must a transfer
@@ -572,33 +684,18 @@ data UnreadTransfer = UnreadTransfer
 -- statement of now that covers every wallet: it has every transaction up
 -- to now, and the rule about the end of a day has no use for it.
 --
--- Those rules go by blocks. An export also has the unconfirmed
--- transactions, which a statement leaves out, so it has a rule of its own
--- for a transfer among them.
+-- These rules go by the syncs, and come before the export reads its
+-- transactions. The last rule needs the transactions, and comes once the
+-- export has read them ('refuseUnreadExport').
 --
 -- As for a statement, a network that no portfolio ever synced with refuses
 -- nothing ('refuseNeverSynced'): an offline computer gets its exports.
-refuseExport :: String -> Map.Map AnyNetwork BlockHeight -> Map.Map AnyNetwork [UnreadTransfer] -> [PortfolioHistory] -> Either Failure ()
-refuseExport export lastBlocks unread histories =
+refuseExport :: String -> Map.Map AnyNetwork BlockHeight -> [PortfolioHistory] -> Either Failure ()
+refuseExport export lastBlocks histories =
   forM_ (networksOf histories) $ \net -> do
     refuseNeverSynced export EveryWallet net histories
     refuseTwoChains export EveryWallet net histories
     refuseAhead export EveryWallet net (Map.lookup net lastBlocks) histories
-    forM_ (Map.findWithDefault [] net unread) $ \transfer ->
-      syncFirst $
-        "The last sync of "
-          <> nameOf transfer.unreadBy
-          <> " on "
-          <> net.name
-          <> " did not read the unconfirmed transaction "
-          <> shortHashText transfer.unreadTxid
-          <> " between it and "
-          <> nameOf transfer.unreadOf
-          <> ": the "
-          <> export
-          <> " could miss transactions. Run hw sync first"
-  where
-    nameOf = cs . portfolioRefName (databaseNaming histories)
 
 -- | The portfolios under a statement of a scope, on a network, whose
 -- last sync reached a block that is stale, each with the height of that

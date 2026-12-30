@@ -20,6 +20,9 @@ module Haskoin.Wallet.Database.BestBlock
     bestHeight,
     updateBest,
     SyncedBlock (..),
+    asSynced,
+    holdInMain,
+    blocksReadAt,
     syncedBlock,
     Staleness (..),
     LastReached (..),
@@ -126,6 +129,35 @@ data SyncedBlock = SyncedBlock
     syncedHeight :: !BlockHeight
   }
   deriving (Eq, Show)
+
+-- | A block of the store as a pool keeps one
+asSynced :: Store.BlockData n -> SyncedBlock
+asSynced block = SyncedBlock (headerHash block.header) block.height
+
+-- | Whether a block is in the main chain of a store, by the blocks the
+-- store has at its height, which are among those given: the one there
+-- that is in the main chain has the same hash. A store also lists the
+-- blocks that a reorganisation left out of its main chain.
+holdInMain :: [Store.BlockData n] -> SyncedBlock -> Bool
+holdInMain blocks block = block `elem` [asSynced b | b <- blocks, b.main]
+
+-- | The blocks at the heights given that a sync read, by what the store has
+-- now: the best block that the newest sync kept, the heights, and the
+-- blocks of one answer of the store at all of these heights. They are the
+-- blocks of the main chain there, when that chain still holds the best
+-- block and at the heights up to it.
+--
+-- A height alone does not name a block that a sync read: the chain may have
+-- replaced it since, and the block there now never held the transactions
+-- that the wallet has at that height. A block has all its ancestors in its
+-- chain. So under a best block that is still there, nothing was replaced.
+-- When the best block is gone, a lower block may still be the one read, and
+-- the store cannot tell: none is given.
+blocksReadAt :: BestBlock -> [BlockHeight] -> [Store.BlockData n] -> [SyncedBlock]
+blocksReadAt best heights blocks
+  | blocks `holdInMain` SyncedBlock best.blockHash best.blockHeight =
+      [asSynced b | b <- blocks, b.main, b.height `elem` heights, b.height <= best.blockHeight]
+  | otherwise = []
 
 -- | The block the last sync of a pool reached, or nothing before its
 -- first sync. A stored block that does not read is refused, as every row

@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -15,9 +16,11 @@ module Haskoin.Wallet.Database.BestBlockSpec (spec) where
 import Control.Monad.Trans (lift)
 import Data.List (sortOn)
 import Data.Time (UTCTime (..), fromGregorian)
+import Data.Word (Word32)
 import qualified Database.Persist as P
 import Database.Persist.Sql (PersistValue (..))
 import Haskoin
+import qualified Haskoin.Store.Data as BlockData (BlockData (..))
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.BestBlock
@@ -33,6 +36,7 @@ spec = do
   staleSpec
   lastSyncSpec
   settledSpec
+  blocksReadSpec
   confirmationsHeightSpec
   confirmationsSpec
 
@@ -398,6 +402,44 @@ settledSpec =
     -- A chain of 101 blocks has the heights 0 to 100
     it "is the first block of a chain that has a hundred blocks or fewer above it" $
       (settledHeightBelow <$> [0, 40, 100, 101]) `shouldBe` [0, 0, 0, 1]
+
+{- The blocks of a store that a sync read -}
+
+-- A report asks the server for the hash of a block by its height. The
+-- chain may have replaced the block since the last sync.
+blocksReadSpec :: Spec
+blocksReadSpec =
+  describe "The blocks of a store that a sync read, at the heights asked" $ do
+    -- The newest sync reached the block 800002, whose nonce is 2 here. The
+    -- hash of a block depends on its nonce.
+    let hashOf height nonce = headerHash (mined height nonce).header
+        mined :: BlockHeight -> Word32 -> Store.BlockData 'Btc
+        mined = blockAt
+        best = BestBlock (hashOf 800002 2) 800002 (Just 1700000000)
+        readAt heights blocks = blocksReadAt best heights blocks
+
+    it "are those of its main chain when that chain still has the best block" $
+      readAt [800000, 800001] [mined 800000 0, mined 800001 1, mined 800002 2]
+        `shouldBe` [SyncedBlock (hashOf 800000 0) 800000, SyncedBlock (hashOf 800001 1) 800001]
+
+    it "are none when another block took the place of the best one" $
+      readAt [800001] [mined 800001 7, mined 800002 8] `shouldBe` []
+
+    it "are none when the store no longer has a block as high as the best one" $
+      readAt [800001] [mined 800001 1] `shouldBe` []
+
+    it "are none when the best block is no longer in the main chain" $
+      readAt [800001] [mined 800001 1, (mined 800002 2) {BlockData.main = False}] `shouldBe` []
+
+    it "leave out a block that the store has beside its main chain" $
+      readAt [800001] [(mined 800001 7) {BlockData.main = False}, mined 800001 1, mined 800002 2]
+        `shouldBe` [SyncedBlock (hashOf 800001 1) 800001]
+
+    it "leave out a block above the best one, which the sync did not read" $
+      readAt [800003] [mined 800002 2, mined 800003 3] `shouldBe` []
+
+    it "are the best block itself when its height is asked" $
+      readAt [800002] [mined 800002 2] `shouldBe` [SyncedBlock (hashOf 800002 2) 800002]
 
 {- The height the confirmations of a pool are counted up to -}
 

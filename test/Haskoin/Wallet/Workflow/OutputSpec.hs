@@ -134,6 +134,8 @@ spec = do
   reportSpec
   accountReportSpec
   paymentReportSpec
+  addressGivenOutLaterSpec
+  replacedBlockHashSpec
   staleConfirmationsSpec
   balancesListSpec
   coinsListSpec
@@ -4733,6 +4735,133 @@ paymentReportSpec =
         synced home
         let file = home </> "receipt.pdf"
         hwJson home ["report", file, "--payment", "a16ab47f"] [] `shouldReturn` ResponseFile file
+
+{- An address that a portfolio gave out after its last sync -}
+
+-- portfolio1 received 50000 in the block 800000, and paid the second
+-- receiving address of portfolio0, 1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg, in
+-- the block 800001. One sync brought both to the block 800002. portfolio0
+-- gave out that address after the sync, so hw knows whose it is, and
+-- portfolio0 does not have the payment ('addressGivenOutAfterSync').
+addressGivenOutLaterSpec :: Spec
+addressGivenOutLaterSpec =
+  describe "A report when a payment in a block paid an address that a portfolio gave out after its last sync" $ do
+    let textsOf file = pdfTexts <$> BS.readFile file
+        withTransfer = withChain (chainPaidByPortfolio1 transferToLaterAddress)
+        reportOf home options = do
+          let file = home </> "report.pdf"
+          run <- hwWithEnv [("TZ", "UTC0")] home (["report", file] <> options) []
+          return (file, run)
+        isRefused home options sentence = do
+          (file, run) <- reportOf home options
+          run.runExit `shouldBe` ExitFailure 1
+          run `shouldSatisfy` printedSentence sentence
+          doesFileExist file `shouldReturn` False
+        isMade home options = do
+          (file, run) <- reportOf home options
+          run.runExit `shouldBe` ExitSuccess
+          textsOf file
+        ofTransfer = ["--payment", txidArg transferToLaterAddress]
+        ofPart = ["--payment", txidArg paymentPartlyToLaterAddress]
+
+    it "is refused as the confirmation of that payment for all the wallets, names the portfolio that must sync, and writes no file" $
+      withTransfer $ \home _ -> do
+        addressGivenOutAfterSync home
+        isRefused home ofTransfer "The transaction 6b7eadc7 on btc has an address of portfolio0, which the last sync of portfolio0 did not count as its own: the confirmation would count it as an address of somebody else. Run hw sync first"
+
+    it "is refused as the confirmation of that payment for the portfolio that gave out the address" $
+      withTransfer $ \home _ -> do
+        addressGivenOutAfterSync home
+        isRefused home (ofTransfer <> ["--portfolio", "0"]) "The transaction 6b7eadc7 on btc has an address of portfolio0, which the last sync of portfolio0 did not count as its own: the confirmation would count it as an address of somebody else. Run hw sync first"
+
+    it "is made as the confirmation of that payment for the portfolio that paid" $
+      withTransfer $ \home _ -> do
+        addressGivenOutAfterSync home
+        texts <- isMade home (ofTransfer <> ["--portfolio", "1"])
+        texts `shouldSatisfy` isInfixOf ["1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", "0.00049000", "Total paid", "0.00049000"]
+
+    it "is refused as the confirmation of a payment that pays somebody else too" $
+      withChain (chainPaidByPortfolio1 paymentPartlyToLaterAddress) $ \home _ -> do
+        addressGivenOutAfterSync home
+        isRefused home ofPart "The transaction 96c127c5 on btc has an address of portfolio0, which the last sync of portfolio0 did not count as its own: the confirmation would count it as an address of somebody else. Run hw sync first"
+
+    -- 40000 of the 49000 paid went to portfolio0
+    it "confirms what the payment paid to somebody else alone after the sync that the refusal asks for" $
+      withChain (chainPaidByPortfolio1 paymentPartlyToLaterAddress) $ \home _ -> do
+        addressGivenOutAfterSync home
+        _ <- answer home ["sync"] []
+        texts <- isMade home ofPart
+        texts `shouldSatisfy` isInfixOf ["1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU", "0.00009000", "Total paid", "0.00009000"]
+
+    it "is refused as the confirmation of a payment of a portfolio to an address of its own" $
+      withChain (Chain 800002 [(payment, Just 800000), (paymentToOwnLaterAddress, Just 800001)]) $ \home _ -> do
+        ownAddressGivenOutAfterSync home
+        isRefused home ["--payment", txidArg paymentToOwnLaterAddress] "The transaction 9fd654b3 on btc has an address of portfolio0, which the last sync of portfolio0 did not count as its own: the confirmation would count it as an address of somebody else. Run hw sync first"
+
+    it "is refused as a balance statement and as an account statement of all the wallets" $
+      withTransfer $ \home _ -> do
+        addressGivenOutAfterSync home
+        let sentence = "The transaction 6b7eadc7 on btc has an address of portfolio0, which the last sync of portfolio0 did not count as its own: the statement would count it as an address of somebody else. Run hw sync first"
+        isRefused home ["--balances"] sentence
+        isRefused home ["--transactions", "--from", "2023-11-01"] sentence
+
+    -- portfolio1 paid 49000 and 1000 of fee from its 50000
+    it "is made as a balance statement of the portfolio that paid" $
+      withTransfer $ \home _ -> do
+        addressGivenOutAfterSync home
+        texts <- isMade home ["--balances", "--portfolio", "1"]
+        texts `shouldSatisfy` isInfixOf ["Bitcoin", "BTC", "0", "0.00000000"]
+
+    it "is refused as a balance statement of the portfolio that paid an address of its own" $
+      withChain (Chain 800002 [(payment, Just 800000), (paymentToOwnLaterAddress, Just 800001)]) $ \home _ -> do
+        ownAddressGivenOutAfterSync home
+        isRefused home ["--balances", "--portfolio", "0"] "The transaction 9fd654b3 on btc has an address of portfolio0, which the last sync of portfolio0 did not count as its own: the statement would count it as an address of somebody else. Run hw sync first"
+
+    it "is made as a balance statement with the coin at that address after the sync that the refusal asks for" $
+      withTransfer $ \home _ -> do
+        addressGivenOutAfterSync home
+        _ <- answer home ["sync"] []
+        texts <- isMade home ["--balances"]
+        texts `shouldSatisfy` isInfixOf ["Bitcoin", "BTC", "1", "0.00049000"]
+
+{- The hash of a block that the chain replaced after the last sync -}
+
+-- The payment of 50000 is in the block 800000, and the payment made in the
+-- block 800001. The last sync reached the block 800002. The chain then
+-- replaced its blocks from 800001 on, and no sync followed.
+replacedBlockHashSpec :: Spec
+replacedBlockHashSpec =
+  describe "The hash of the block of a payment in a report, once the chain replaced that block after the last sync" $ do
+    let textsOf file = pdfTexts <$> BS.readFile file
+        namesNoHash options =
+          withChainReplacing 800001 spentChain $ \home replaceBlocks -> do
+            synced home
+            replaceBlocks
+            let file = home </> "report.pdf"
+            _ <- hwWithEnv [("TZ", centralEurope)] home (["report", file] <> options) []
+            texts <- textsOf file
+            texts `shouldSatisfy` isInfixOf ["Block 800001, dated 14 November 2023, 23:13", "Hash not available: the server did not give it"]
+
+    it "is not that of the new block in a payment confirmation, which says that it is not available" $
+      namesNoHash ["--payment", txidArg paymentSpent]
+
+    it "is not that of the new block in a balance statement, which says that it is not available" $
+      namesNoHash ["--balances"]
+
+    it "is not that of the new block in an account statement, which says that it is not available" $
+      namesNoHash ["--transactions", "--from", "2023-11-01"]
+
+    -- The chain has the block 800003 now. The hash is 64 hexadecimal
+    -- digits, after the word Hash and a space: 69 characters.
+    it "is still named when the chain only went on after the last sync" $
+      withChain spentChain $ \home chain -> do
+        synced home
+        modifyIORef chain mine
+        let file = home </> "report.pdf"
+        _ <- hwWithEnv [("TZ", centralEurope)] home ["report", file, "--payment", txidArg paymentSpent] []
+        texts <- textsOf file
+        [(Text.take 5 next, Text.length next) | (block, next) <- zip texts (drop 1 texts), block == "Block 800001, dated 14 November 2023, 23:13"]
+          `shouldBe` [("Hash ", 69)]
 
 {- The confirmations of a portfolio whose last block was replaced -}
 

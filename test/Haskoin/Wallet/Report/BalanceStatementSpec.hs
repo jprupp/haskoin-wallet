@@ -329,6 +329,33 @@ spec = do
       balancesBy (balanceStatement EveryWallet (const cet) AtPreparation [reaching syncedInJanuary (savings [spent, received]), reaching at800001 spending])
         `shouldBe` Right [[9000], [40000]]
 
+  describe "A statement when portfolio1 gave out an address after its last sync that a payment of portfolio0 had paid" $ do
+    let paying transaction = [reaching syncedInJanuary (savings [withLearntAddress transaction, received]), beforeItsPayment]
+        refusal = failureBecause SyncFirst "The transaction 00000000 on btc has an address of portfolio1, which the last sync of portfolio1 did not count as its own: the statement would count it as an address of somebody else. Run hw sync first"
+
+    it "is refused for the day of the payment, and names the transaction and the portfolio that must sync" $
+      balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) (paying spent) `shouldBe` Left refusal
+
+    -- The payment is in a block dated 2 Jan 2024. On 14 Nov 2023,
+    -- portfolio0 held the 50000 it received that day.
+    it "is made for a day before the block of the payment, which it does not count" $
+      heldBy (balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) (paying (datedAt (noonOf 2024 1 2) spent))) `shouldBe` Right [[paidAddress], []]
+
+    -- A statement of now says what the unconfirmed transactions would
+    -- change: 41000 less for portfolio0 alone, 1000 less with portfolio1
+    it "is refused for now when the payment is unconfirmed" $
+      balanceStatement EveryWallet (const cet) AtPreparation (paying spentUnconfirmed) `shouldBe` Left refusal
+
+    it "is made for a day when the payment is unconfirmed" $
+      heldBy (balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) (paying spentUnconfirmed)) `shouldBe` Right [[paidAddress], []]
+
+    it "is made when it is narrowed down to the portfolio that paid" $
+      heldBy (balanceStatement (OnePortfolio mainPortfolioRef) (const cet) AtPreparation (paying spent)) `shouldBe` Right [[changeAddress]]
+
+    -- The payment was replaced or dropped, and paid nothing
+    it "is made when the payment is dead" $
+      heldBy (balanceStatement EveryWallet (const cet) AtPreparation (paying (txOnChain spendSummary 2 (Store.BlockRef 800001 1) 0 True ""))) `shouldBe` Right [[paidAddress], []]
+
   describe "A statement with a portfolio that never synced on a network" $ do
     -- portfolio0 synced in January 2024. portfolio1 never synced.
     let neverSynced state = [reaching syncedInJanuary (savings [received]), PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory state [])]]

@@ -323,7 +323,9 @@ assetFunded = sum . map (length . holdingsAddresses) . assetPortfolios
 -- and never synced there. It is refused too when the last sync of a
 -- portfolio it rests on reached a block that the chain replaced since
 -- ('refuseTwoChains'), and when it counts a block above the block that
--- a portfolio it covers reached ('refuseAhead'). Any statement is
+-- a portfolio it covers reached ('refuseAhead'), or a transaction with an
+-- address that such a portfolio learnt after its last sync
+-- ('refuseUnread'). Any statement is
 -- refused when the history spends more from an address than it
 -- received, which a sound history never does.
 balanceStatement :: StatementScope -> ZoneAt -> StatementDate -> [PortfolioHistory] -> Either Failure Statement
@@ -337,6 +339,7 @@ balanceStatement asked zoneAt date histories = do
         synced = syncedBlock zoneAt <$> reachedByAll (AnyNetwork net) covered
     refuseTwoChains "statement" scope (AnyNetwork net) histories
     refuseAhead "statement" scope (AnyNetwork net) lastBlock histories
+    refuseUnreadStatement scope date (databaseNaming histories) net lastBlock (onNetwork histories)
     portfolios <- forM pools $ \(history, transactions) ->
       PortfolioHoldings (historyRef history) (historyDescription history)
         <$> orFail (addressHoldings net (historyRef history) (countedSummaries lastBlock transactions))

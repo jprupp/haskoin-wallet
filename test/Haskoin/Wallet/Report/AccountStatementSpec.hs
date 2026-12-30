@@ -437,6 +437,18 @@ spec = do
       fmap (map activityClosing) (accountsOf (accountStatement EveryWallet (const cet) (PeriodStart november1 cet) AtPreparation [reaching syncedInJanuary (savings [spent, received]), reaching at800001 spending]))
         `shouldBe` Right [9000, 40000]
 
+  describe "An account statement when portfolio1 gave out an address after its last sync that a payment of portfolio0 had paid" $ do
+    let paying transaction = [reaching syncedInJanuary (savings [withLearntAddress transaction, received]), beforeItsPayment]
+        upToDay14 = accountStatement EveryWallet (const cet) (PeriodStart november1 cet) (AtEndOf day14 cet)
+
+    it "is refused for a period with the payment, and names the transaction and the portfolio that must sync" $
+      upToDay14 (paying spent)
+        `shouldBe` Left (failureBecause SyncFirst "The transaction 00000000 on btc has an address of portfolio1, which the last sync of portfolio1 did not count as its own: the statement would count it as an address of somebody else. Run hw sync first")
+
+    -- The payment is in a block dated 2 Jan 2024
+    it "is made for a period that ends before the block of the payment, and lists the payment received alone" $
+      linesOf lineTxid (upToDay14 (paying (datedAt (noonOf 2024 1 2) spent))) `shouldBe` Right [fakeTxHash 1]
+
   describe "An account statement that stops now" $ do
     it "says how many unconfirmed transactions it leaves out, and what they add up to" $
       fmap (map activityUnconfirmed . accountsAssets) (statementOver november1 AtPreparation [spentUnconfirmed, received]) `shouldBe` Right [(1, -41000)]

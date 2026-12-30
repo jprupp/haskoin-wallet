@@ -1033,17 +1033,6 @@ chainSeen mode reachedM settledM others best blocks = do
     -- block above it, whatever the store has there by now
     vouchedFor block = block.syncedHeight <= best.height && blocks `holdInMain` block
 
--- | Whether a block is in the main chain of a store, by the blocks the
--- store has at its height, which are among those given: the one there
--- that is in the main chain has the same hash. A store also lists the
--- blocks that a reorganisation left out of its main chain.
-holdInMain :: [Store.BlockData n] -> SyncedBlock -> Bool
-holdInMain blocks block = block `elem` [asSynced b | b <- blocks, b.main]
-
--- | A block of the store as a pool keeps one
-asSynced :: Store.BlockData n -> SyncedBlock
-asSynced block = SyncedBlock (headerHash block.header) block.height
-
 -- | The heights 'chainSeen' needs the blocks of the store at, each once,
 -- lowest first: those of the two blocks the pool keeps, those of the
 -- blocks the other pools of its network reached, and that of the settled

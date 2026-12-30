@@ -139,7 +139,7 @@ module Haskoin.Wallet.Database.TxInfo
     bareUnconfirmed,
     poolHasTxs,
     confirmedBlocksOf,
-    unreadTransfers,
+    withLearntAddresses,
     confirmedBlocksQuery,
     keptTxsAfter,
     keptLookedUpAtMost,
@@ -248,7 +248,7 @@ import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address (addrPoolPath, chainIndex, heldRowsOnNetwork, isInternal, poolAddressRows)
 import Haskoin.Wallet.Database.BestBlock
 import Haskoin.Wallet.Database.Contact (contactsAmong)
-import Haskoin.Wallet.Database.Portfolio (Portfolio (..), PortfolioRef, getAllPortfolios, parsePortfolioRef, portfolioPool, portfolioRef, portfolioRefPairs)
+import Haskoin.Wallet.Database.Portfolio (Portfolio (..), PortfolioRef, getAllPortfolios, parsePortfolioRef, portfolioRef, portfolioRefPairs)
 import Haskoin.Wallet.Database.Tag (TxTagFilter (..), addressTagsAmong, deleteTxAddresses, fewKeptTxids, isTxFiltered, txKept, txTagsAmong, txsKeptAmong, writeTxAddresses, writeTxOtherAddresses)
 import Haskoin.Wallet.Database.TxLabel (txLabelsAmong)
 import Haskoin.Wallet.Failure (Failure, failureSaying, orFail)
@@ -361,7 +361,8 @@ data TxInfo n = TxInfo
     -- | The addresses of others, in the summary, that another portfolio of
     -- the database holds on the network, each with where it is
     -- ('heldElsewhere'). Filled in from the database, and empty for a
-    -- transaction of no portfolio.
+    -- transaction of no portfolio. A report also has here those that the
+    -- portfolio itself learnt since ('withLearntAddresses').
     txInfoElsewhere :: !(Map (Address n) HeldElsewhere),
     -- | The tags of the transaction and of its addresses (the type
     -- t'TxTags'). Filled in from the database, and empty for a transaction
@@ -1767,25 +1768,6 @@ confirmedBlocksQuery pool =
         &&. t ^. DBTxInfoDead ==. val False
     return (t ^. DBTxInfoBlockRef, t ^. DBTxInfoTime)
 
--- | The unconfirmed transactions of the pool that also spend from or pay
--- an address of another portfolio of the database, while that portfolio
--- does not have them: each with that portfolio, which must sync first.
---
--- A payment between two portfolios is in the history of both once both
--- synced. The sync after a sending can end for the portfolio that paid and
--- fail for the one it paid. The payment then passes for one to somebody
--- else. For a payment in a block, the height of the last sync of each
--- portfolio tells ('Haskoin.Wallet.Report.Statement.refuseAhead'). An
--- unconfirmed one has no height, so it is looked for by its id.
-unreadTransfers :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT Failure (DB m) [(TxHash, PortfolioRef)]
-unreadTransfers pool = do
-  unconfirmed <- mempoolSummaries pool Nothing
-  held <- lift $ heldRowsOnNetwork ((/= pool.poolPortfolio) . (.portfolioId)) pool.poolNetwork (nubOrd (concatMap (addressesOfOthers . snd) unconfirmed))
-  let holdersOf summary = Map.elems (Map.fromList [(portfolio.portfolioId, portfolio) | (portfolio, _) <- Map.elems (Map.restrictKeys held (Set.fromList (addressesOfOthers summary)))])
-      isUnread tid portfolio = maybe True dBTxInfoDead <$> P.get (txInfoKey (portfolioPool portfolio pool.poolNetwork) tid)
-  lift . fmap concat . forM unconfirmed $ \(tid, summary) ->
-    map ((tid,) . portfolioRef) <$> filterM (isUnread tid) (holdersOf summary)
-
 -- | The transactions of txs that a filter of tags keeps, after the
 -- cursor, or the first ones, up to the count, or all of them, in the
 -- order given: 'listedTxsAfter' for a listing with --tag,
@@ -2557,11 +2539,36 @@ withElsewhere held info = info {txInfoElsewhere = Map.restrictKeys held (Set.fro
 -- no address here. Otherwise each account of the other portfolios on the
 -- network is asked for the addresses, with one query for each account.
 heldElsewhere :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [Address n] -> DB m (Map (Address n) HeldElsewhere)
-heldElsewhere pool addrs =
-  Map.mapMaybe elsewhere <$> heldRowsOnNetwork ((/= pool.poolPortfolio) . (.portfolioId)) net addrs
+heldElsewhere pool = heldByPortfolios ((/= pool.poolPortfolio) . (.portfolioId)) pool.poolNetwork
+
+-- | The addresses among the given ones that the portfolios kept by the
+-- function hold on the network, each with where it is
+heldByPortfolios :: (MonadUnliftIO m, HwNetwork n) => (Portfolio -> Bool) -> Network n -> [Address n] -> DB m (Map (Address n) HeldElsewhere)
+heldByPortfolios keeps net addrs = Map.mapMaybe place <$> heldRowsOnNetwork keeps net addrs
   where
-    net = pool.poolNetwork
-    elsewhere (portfolio, row) = (\path -> HeldElsewhere (portfolioRef portfolio) path (dBAddressLabel row)) <$> addrPoolPath (AnyNetwork net) row
+    place (portfolio, row) = (\path -> HeldElsewhere (portfolioRef portfolio) path (dBAddressLabel row)) <$> addrPoolPath (AnyNetwork net) row
+
+-- | The transactions of the pool, with the addresses that the pool itself
+-- learnt since it summed them up. A summary is made with the addresses
+-- that the pool had at that sync. A transaction that pays an address the
+-- pool gives out later still counts it as of others, until the next sync
+-- makes the summary again. Such an address joins those that another
+-- portfolio holds ('txInfoElsewhere'), under the portfolio of the pool.
+--
+-- Only the files for somebody else ask for this, to refuse such a
+-- transaction ('Haskoin.Wallet.Report.Statement.refuseUnread'). A view
+-- shows the address as the summary has it.
+--
+-- The accounts of the pool are asked about the addresses of 'inListBatch'
+-- transactions at a time, so that those of a long history are never in
+-- memory together. Nearly always no address is found, and the
+-- transactions given are the answer.
+withLearntAddresses :: (MonadUnliftIO m, HwNetwork n) => Pool n -> [ListedTx n] -> DB m [ListedTx n]
+withLearntAddresses pool listed = do
+  learnt <- fmap Map.fromList . askInBatches listed $ \some ->
+    Map.toList <$> heldByPortfolios ((== pool.poolPortfolio) . (.portfolioId)) pool.poolNetwork (nubOrd (concatMap (addressesOfOthers . txInfoSummary . listedTxInfo) some))
+  let withLearnt info = info {txInfoElsewhere = txInfoElsewhere (withElsewhere learnt info) <> txInfoElsewhere info}
+  return $ if Map.null learnt then listed else [row {listedTxInfo = withLearnt (listedTxInfo row)} | row <- listed]
 
 -- | The labels of the transactions of the pool as the database has them
 -- now: those of the portfolio's addresses, and those the coins they

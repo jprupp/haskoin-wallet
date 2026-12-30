@@ -12,7 +12,7 @@ module Haskoin.Wallet.Commands.Export
   )
 where
 
-import Control.Monad (when)
+import Control.Monad (forM, when)
 import Control.Monad.Except (ExceptT (..), runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
@@ -23,19 +23,22 @@ import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Address (addressesListing, balancesListing)
 import Haskoin.Wallet.Commands.Coin (coinsListing)
 import Haskoin.Wallet.Commands.Contact (contactsListing)
-import Haskoin.Wallet.Commands.LastSync (refuseBeforeSync)
+import Haskoin.Wallet.Commands.LastSync (refuseBeforeSync, refuseHalfRead, sharedAmong)
 import Haskoin.Wallet.Commands.Portfolio (portfoliosListing)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
+import Haskoin.Wallet.Commands.Scope (listedPools)
 import Haskoin.Wallet.Commands.Transaction (pendingTxsListing, txsListing)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
+import Haskoin.Wallet.Database.TxInfo (wholeHistory)
 import Haskoin.Wallet.Export.Csv (sheetCsv)
 import Haskoin.Wallet.Export.Ods (workbookOds)
 import Haskoin.Wallet.Export.Sheet (PortfolioSheets (..), Sheet, TxSheets, localListingSheet, localTxSheets, stacked, walletSheets)
 import Haskoin.Wallet.Failure (Failure, failWith, failureSaying)
 import Haskoin.Wallet.FileIO
+import Haskoin.Wallet.Network (On (..))
 import Haskoin.Wallet.Util
 
 -- | Write every row of a listing to a new CSV file, for a spreadsheet,
@@ -83,9 +86,9 @@ cmdCsv cfg file listing = do
 -- anything is read.
 --
 -- A spreadsheet is refused while a portfolio must sync first, whatever
--- the tags ('refuseBeforeSync'): it goes to a reader who cannot see that
--- a transaction is missing. A listing written with --csv is not refused:
--- it is what the listing shows.
+-- the tags ('refuseBeforeSync', 'refuseHalfRead'): it goes to a reader who
+-- cannot see that a transaction is missing. A listing written with --csv is
+-- not refused: it is what the listing shows.
 cmdExportSheet :: Config -> FilePath -> TagFilter -> IO Response
 cmdExportSheet cfg file kept =
   runDBResponse cfg $ do
@@ -95,7 +98,8 @@ cmdExportSheet cfg file kept =
     when (null portfolios) $ failWith noWallets
     refuseBeforeSync cfg "spreadsheet" portfolios
     summary <- sheetOf (portfoliosListing cfg)
-    held <- mapM portfolioSheets portfolios
+    (held, shared) <- unzip <$> mapM portfolioSheets portfolios
+    refuseHalfRead "spreadsheet" (concat shared)
     -- The pending transactions of every portfolio in one tab, and their
     -- addresses in another
     pending <- txSheetsOf (pendingTxsListing cfg Nothing keptTxs everyRow)
@@ -109,15 +113,30 @@ cmdExportSheet cfg file kept =
     keptTxs = txFilterOfRows kept
     -- The listings of one portfolio, over every network hw shows: its
     -- receiving addresses then its change addresses, its balances, all
-    -- its coins, and its transactions with their addresses
+    -- its coins, and its transactions with their addresses. With them come
+    -- the transactions that are not of this portfolio alone
+    -- ('sharedAmong').
     portfolioSheets portfolio = do
       let whole = Target Nothing Nothing
       receiving <- sheetOf (addressesListing cfg portfolio whole False kept everyRow)
       change <- sheetOf (addressesListing cfg portfolio whole True kept everyRow)
-      PortfolioSheets (stacked [receiving, change])
-        <$> sheetOf (balancesListing cfg portfolio whole kept everyRow)
-        <*> sheetOf (coinsListing cfg portfolio whole False kept everyRow)
-        <*> txSheetsOf (txsListing cfg portfolio Nothing keptTxs everyRow)
+      balances <- sheetOf (balancesListing cfg portfolio whole kept everyRow)
+      coins <- sheetOf (coinsListing cfg portfolio whole False kept everyRow)
+      listed <- wholeListing (txsListing cfg portfolio Nothing keptTxs everyRow)
+      shared <- sharedOf portfolio listed
+      transactions <- madeFrom localTxSheets listed
+      return (PortfolioSheets (stacked [receiving, change]) balances coins transactions, shared)
+    -- The listing of the transactions has the whole history, which is then
+    -- not read again. With a filter it does not, and the refusal goes by
+    -- every transaction, whatever the tags.
+    sharedOf portfolio listed
+      | isTxFiltered keptTxs = do
+          pools <- listedPools cfg portfolio Nothing
+          concat <$> forM pools (\(On _ pool) -> sharedAmong portfolio pool =<< wholeHistory pool)
+      | otherwise = case listed of
+          ResponseTxs groups -> concat <$> forM groups (\(On net (GroupOf group)) -> sharedAmong portfolio (portfolioPool portfolio net) group.groupRows)
+          -- The listing answers with nothing else: that would be a bug
+          _ -> failWith "The listing has no transactions"
 
 -- | The sheet of a listing, read whole in the transaction the caller
 -- runs, its local times on the clock of this computer
@@ -133,8 +152,11 @@ txSheetsOf = sheetsOf localTxSheets
 -- | What the function given makes of the answer of a listing, read whole
 -- in the transaction the caller runs: its sheet, or its sheets
 sheetsOf :: (Response -> IO (Maybe sheets)) -> ExceptT Failure (DB IO) Sections -> ExceptT Failure (DB IO) sheets
-sheetsOf sheetsFrom listing = do
-  answer <- wholeListing listing
+sheetsOf sheetsFrom listing = madeFrom sheetsFrom =<< wholeListing listing
+
+-- | What the function given makes of an answer: its sheet, or its sheets
+madeFrom :: (Response -> IO (Maybe sheets)) -> Response -> ExceptT Failure (DB IO) sheets
+madeFrom sheetsFrom answer = do
   made <- liftIO (sheetsFrom answer)
   -- Every listing has a sheet: an answer without one would be a bug
   maybe (failWith "The listing has no sheet") return made

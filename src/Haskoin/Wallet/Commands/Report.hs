@@ -22,14 +22,13 @@ import Control.Monad.Except (ExceptT (..), liftEither, runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.List (nub)
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (fromMaybe, isJust, maybeToList)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (Day, LocalTime (..), TimeZone, ZonedTime (..), addDays, fromGregorian, getTimeZone, getZonedTime, localTimeToUTC, midnight, toGregorian, utc)
 import Data.Type.Equality ((:~:) (..))
 import Haskoin
-import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.LastSync (historyOf, poolHistory)
@@ -39,7 +38,7 @@ import Haskoin.Wallet.Commands.ShortId (walletTxHashAt)
 import Haskoin.Wallet.Commands.TagFilter (addressSelection, txSelection)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
-import Haskoin.Wallet.Database.BestBlock (getBest)
+import Haskoin.Wallet.Database.BestBlock (BestBlock (..), SyncedBlock (..), blocksReadAt, getBest)
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
@@ -96,7 +95,9 @@ import Numeric.Natural (Natural)
 -- portfolio whose last sync stopped under a block the statement counts
 -- ('Haskoin.Wallet.Report.Statement.refuseAhead'), and so does a
 -- portfolio whose last sync reached a block that the chain replaced
--- since ('Haskoin.Wallet.Report.Statement.refuseTwoChains'). A payment
+-- since ('Haskoin.Wallet.Report.Statement.refuseTwoChains'), and one that
+-- learnt an address of a transaction after its last sync
+-- ('Haskoin.Wallet.Report.Statement.refuseUnread'). A payment
 -- confirmation has these refusals too, that of a day aside, for the block
 -- of its transaction and the portfolios of its side
 -- ('Haskoin.Wallet.Report.PaymentConfirmation.paymentConfirmation').
@@ -369,19 +370,29 @@ paymentHistories cfg work portfolios named txid = do
       ]
     what = "The transaction " <> hashRefText named
 
--- | The hashes of the blocks given, each on its network at its height,
--- as the server has them: those a statement names and the database does
--- not have. The server lists the blocks it knows at a height, and the
--- one of its main chain is taken.
+-- | The hashes of the blocks given, each on its network at its height, as
+-- the server has them: those a statement names and the database does not
+-- have.
 --
--- A server that does not answer, or that has no such block, gives no
--- hash for it, and the statement says so. A report is of the balances
+-- The chain may have replaced a block since the last sync, and the block at
+-- its height then never held what the report says of it. So the server is
+-- asked, in the same question, for the best block of the network too, which
+-- the newest sync read: a hash is taken under that block alone
+-- ('blocksReadAt'). Two questions could be answered from two states of the
+-- chain. No block that a report names is above the best block: a portfolio
+-- that reached a higher block is stale, and the report was refused
+-- ('Haskoin.Wallet.Report.Statement.refuseStaleBlock').
+--
+-- A server that does not answer, or whose chain no longer has the best
+-- block, gives no hash, and the report says so. A report is of the balances
 -- and of the transactions, which need no server: a hash that cannot be
 -- had today must not hold it back.
 blockHashesAt :: Config -> [(AnyNetwork, BlockHeight)] -> ExceptT Failure (DB IO) [(AnyNetwork, BlockHeight, BlockHash)]
 blockHashesAt cfg blocks = do
   stores <- liftIO $ webStores cfg
-  hashes <- forM blocks $ \(named@(AnyNetwork net), height) -> do
-    answer <- liftIO $ runExceptT (storeBlocksAtHeights (storeOn stores net) [height])
-    return [(named, height, headerHash block.header) | Right blocks' <- [answer], block <- take 1 (filter (.main) blocks')]
-  return (concat hashes)
+  fmap concat . forM (nub (fst <$> blocks)) $ \named@(AnyNetwork net) -> do
+    let heights = [height | (blockNet, height) <- blocks, blockNet == named]
+    bestM <- getBest net
+    fmap concat . forM (maybeToList bestM) $ \best -> do
+      answer <- liftIO $ runExceptT (storeBlocksAtHeights (storeOn stores net) (nub (best.blockHeight : heights)))
+      return [(named, block.syncedHeight, block.syncedHash) | Right found <- [answer], block <- blocksReadAt best heights found]
