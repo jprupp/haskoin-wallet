@@ -19,7 +19,7 @@ module Haskoin.Wallet.Report.TestUtils
     syncedInJanuary,
     bestInJanuary,
     reaching,
-    reachingAbove,
+    reachingStale,
     whole,
     upToSync,
     preparedAt,
@@ -42,7 +42,7 @@ import Data.Time (Day, LocalTime (..), TimeOfDay (..), UTCTime (..), ZonedTime (
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Activity (Coverage (..), MonthFigures (..))
-import Haskoin.Wallet.Database.BestBlock (BestBlock (..), SyncedBlock (..))
+import Haskoin.Wallet.Database.BestBlock (BestBlock (..), Staleness (..))
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Network (On (..))
@@ -124,17 +124,22 @@ bestInJanuary = BestBlock (fakeBlockHash 2) 800002 (Just 1704196800)
 -- | A portfolio whose last sync reached the block given on each of its
 -- networks. The portfolios of the story have an address on each of
 -- their networks and never synced, until a test says so with this. The
--- settled block of that sync is the block it reached, as 'poolSyncedTo'
--- stores it: the portfolio then keeps one block of the chain, and a
--- test that needs another settled block says so with 'reachingAbove'.
+-- block is in the chain, as 'poolSyncedTo' stores it: a test of a block
+-- that the chain replaced says so with 'reachingStale'.
 reaching :: SyncedTo -> PortfolioHistory -> PortfolioHistory
-reaching reached = reachingAbove (SyncedBlock (syncedToHash reached) (syncedToHeight reached)) reached
+reaching = reachingWith InMainChain
 
--- | A portfolio whose last sync, on each of its networks, kept the
--- settled block given first and reached the block given second
-reachingAbove :: SyncedBlock -> SyncedTo -> PortfolioHistory -> PortfolioHistory
-reachingAbove settled reached history =
-  history {historyPools = [On net (PoolHistory (PoolReached reached settled) transactions) | On net (PoolHistory _ transactions) <- historyPools history]}
+-- | A portfolio whose last sync reached the block given on each of its
+-- networks, which a later sync of another portfolio no longer found in
+-- the chain
+reachingStale :: SyncedTo -> PortfolioHistory -> PortfolioHistory
+reachingStale = reachingWith Stale
+
+-- | A portfolio whose last sync reached the block given on each of its
+-- networks, with whether that block is stale
+reachingWith :: Staleness -> SyncedTo -> PortfolioHistory -> PortfolioHistory
+reachingWith staleness reached history =
+  history {historyPools = [On net (PoolHistory (PoolReached reached staleness) transactions) | On net (PoolHistory _ transactions) <- historyPools history]}
 
 -- | The figures of a month the wallet knows whole, as activity gives
 -- them: how many transactions, what came in, what went out, the fees, and

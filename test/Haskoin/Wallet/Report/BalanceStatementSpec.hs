@@ -15,7 +15,7 @@ import qualified Data.Text as Text
 import Data.Time (LocalTime (..), TimeOfDay (..), TimeZone (..), UTCTime (..), ZonedTime (..), fromGregorian)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.Database.BestBlock (SyncedBlock (..))
+import Haskoin.Wallet.Database.BestBlock (Staleness (..))
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), WalletNaming (..))
 import Haskoin.Wallet.Database.Tag (TagFilter (..))
 import Haskoin.Wallet.Database.TxInfo
@@ -242,7 +242,7 @@ spec = do
         `shouldBe` Right [Just (BlockNamed 800009 (Just (fakeBlockHash 9)) (Just (LocalTime (fromGregorian 2024 1 2) (TimeOfDay 13 0 0))))]
 
     it "names the portfolio that is behind with its wallet when the database has several wallets" $ do
-      let till = PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [On btc (PoolHistory (PoolReached (SyncedTo 800001 (fakeBlockHash 1) seenTime) (SyncedBlock (fakeBlockHash 1) 800001)) [])]
+      let till = PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [On btc (PoolHistory (PoolReached (SyncedTo 800001 (fakeBlockHash 1) seenTime) InMainChain) [])]
       balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) [reaching syncedInJanuary (savings [received]), till]
         `shouldBe` Left (failureBecause SyncFirst "The last sync of portfolio0 of wallet1 on btc reached a block dated 14 November 2023, and the statement is for the end of 14 November 2023: it could miss transactions. Run hw sync first")
 
@@ -252,7 +252,7 @@ spec = do
     -- at the block 800002. Both blocks are dated 2 Jan 2024.
     let inBlock800003 = txOnChain paymentSummary 3 (Store.BlockRef 800003 1) 1 False ""
         ahead = reaching (SyncedTo 800003 (fakeBlockHash 3) (noonOf 2024 1 2)) (savings [inBlock800003, received])
-        holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory (PoolReached syncedInJanuary (SyncedBlock (fakeBlockHash 2) 800002)) [])]
+        holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory (PoolReached syncedInJanuary InMainChain) [])]
         refusal = failureBecause SyncFirst "The last sync of portfolio1 on btc stopped at block 800002, and the statement counts a transaction of block 800003: it could miss transactions. Run hw sync first"
 
     it "is refused for now when a portfolio has a transaction in a block above the block another portfolio reached, and names the portfolio that is behind and both blocks" $
@@ -272,80 +272,62 @@ spec = do
     -- portfolio1 stopped at it, and so knows the 14th whole.
     it "is refused for a day when a block dated on that day lies above the block a portfolio reached, which is dated after the day" $ do
       let fiveAfterMidnight = UTCTime (fromGregorian 2023 11 14) (23 * 3600 + 300)
-          stoppedAt800000 = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory (PoolReached (SyncedTo 800000 (fakeBlockHash 0) fiveAfterMidnight) (SyncedBlock (fakeBlockHash 0) 800000)) [])]
+          stoppedAt800000 = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory (PoolReached (SyncedTo 800000 (fakeBlockHash 0) fiveAfterMidnight) InMainChain) [])]
       balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) [reaching syncedInJanuary (savings [spent, datedAt fiveAfterMidnight received]), stoppedAt800000]
         `shouldBe` Left (failureBecause SyncFirst "The last sync of portfolio1 on btc stopped at block 800000, and the statement counts a transaction of block 800001: it could miss transactions. Run hw sync first")
 
-  describe "A statement of portfolios whose last syncs saw two different blocks at one height" $ do
+  describe "A statement that rests on a portfolio whose last sync reached a block that the chain replaced" $ do
     -- portfolio0 holds the 50000 it received in the block 800000.
     -- portfolio1 holds 40000, which portfolio0 paid it in the block
-    -- 800001 of the chain that portfolio1 read. Both last syncs stopped
-    -- at the height 800001 on 2 Jan 2024, at two blocks: the chain
-    -- replaced its last block between them, and portfolio0 never read
-    -- its payment. Their balances add up to 90000, which the wallets
-    -- held in neither state of the chain.
-    let onBlock hash = reaching (SyncedTo 800001 (fakeBlockHash hash) (noonOf 2024 1 2))
-        -- A last sync that went on to the block 800101, and kept the
-        -- block 800001 of the chain it read as its settled block
-        aHundredAbove hash = reachingAbove (SyncedBlock (fakeBlockHash hash) 800001) (SyncedTo 800101 (fakeBlockHash 8) (noonOf 2024 1 2))
-        apart = [onBlock 1 (savings [received]), onBlock 2 spending]
+    -- 800001 of the chain that portfolio1 read. The chain then replaced
+    -- its block 800001 and went on to the block 800002, where a sync
+    -- ended for portfolio0 alone: portfolio0 never read its payment, and
+    -- that sync found the block of portfolio1 out of the chain. Their
+    -- balances add up to 90000, which the wallets held in neither state
+    -- of the chain. Both blocks are dated 2 Jan 2024.
+    let at800001 = SyncedTo 800001 (fakeBlockHash 1) (noonOf 2024 1 2)
+        leftBehind = [reaching syncedInJanuary (savings [received]), reachingStale at800001 spending]
         -- The balance of each address that holds something, for each portfolio
         balancesBy = fmap (map (map holdingBalance)) . heldBy
-        refusal = failureBecause SyncFirst "The last syncs of portfolio0 and portfolio1 on btc saw two different blocks at height 800001: the chain changed between them, and the statement would mix its two states. Run hw sync first"
+        refusal = failureBecause SyncFirst "The block that the last sync of portfolio1 on btc reached, at height 800001, was not in the chain at a later sync of another portfolio: the statement would count blocks that the chain may have replaced. Run hw sync first"
 
-    it "is refused for now, and names both portfolios and the height" $
-      balanceStatement EveryWallet (const cet) AtPreparation apart `shouldBe` Left refusal
+    it "is refused for now, and names the portfolio that was left behind and the height of its block" $
+      balanceStatement EveryWallet (const cet) AtPreparation leftBehind `shouldBe` Left refusal
 
     it "is refused for a day that both last syncs came after" $
-      balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) apart `shouldBe` Left refusal
+      balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) leftBehind `shouldBe` Left refusal
 
-    it "is refused when it is narrowed down to one of them, since the other has a confirmed transaction, whose block says where a statement stops" $
-      balanceStatement (OnePortfolio mainPortfolioRef) (const cet) AtPreparation apart `shouldBe` Left refusal
+    it "is refused when it is narrowed down to the portfolio that was left behind" $
+      balanceStatement (OnePortfolio (PortfolioRef 0 1)) (const cet) AtPreparation leftBehind `shouldBe` Left refusal
 
-    it "is made when it is narrowed down to one of them and the other has no transaction" $ do
-      let holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory (PoolReached (SyncedTo 800001 (fakeBlockHash 2) (noonOf 2024 1 2)) (SyncedBlock (fakeBlockHash 2) 800001)) [])]
-      heldBy (balanceStatement (OnePortfolio mainPortfolioRef) (const cet) AtPreparation [onBlock 1 (savings [received]), holidays]) `shouldBe` Right [[paidAddress]]
+    it "is refused when it is narrowed down to the other portfolio, since the one left behind has a confirmed transaction, whose block says where a statement stops" $
+      balanceStatement (OnePortfolio mainPortfolioRef) (const cet) AtPreparation leftBehind `shouldBe` Left refusal
+
+    it "is made when it is narrowed down to the other portfolio and the one left behind has no transaction" $ do
+      let holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory (PoolReached at800001 Stale) [])]
+      heldBy (balanceStatement (OnePortfolio mainPortfolioRef) (const cet) AtPreparation [reaching syncedInJanuary (savings [received]), holidays]) `shouldBe` Right [[paidAddress]]
+
+    it "names the first portfolio that was left behind, in the order of the portfolios, when both were" $
+      balanceStatement EveryWallet (const cet) AtPreparation [reachingStale syncedInJanuary (savings [received]), reachingStale at800001 spending]
+        `shouldBe` Left (failureBecause SyncFirst "The block that the last sync of portfolio0 on btc reached, at height 800002, was not in the chain at a later sync of another portfolio: the statement would count blocks that the chain may have replaced. Run hw sync first")
+
+    it "names the portfolio that was left behind with its wallet when the database has several wallets" $ do
+      let till = PortfolioHistory (PortfolioRef 1 0) "Business" "Till" [On btc (PoolHistory (PoolReached at800001 Stale) [])]
+      balanceStatement EveryWallet (const cet) AtPreparation [reaching syncedInJanuary (savings [received]), till]
+        `shouldBe` Left (failureBecause SyncFirst "The block that the last sync of portfolio0 of wallet1 on btc reached, at height 800001, was not in the chain at a later sync of another portfolio: the statement would count blocks that the chain may have replaced. Run hw sync first")
 
     -- portfolio0 has read its payment here: 50000 - 40000 - 1000 of fee
     -- = 9000. With the 40000 of portfolio1, the wallets hold 49000.
-    it "is made when both last syncs reached the same block at that height" $
-      balancesBy (balanceStatement EveryWallet (const cet) AtPreparation [onBlock 1 (savings [spent, received]), onBlock 1 spending])
+    it "is made when both last syncs reached one block that is in the chain" $
+      balancesBy (balanceStatement EveryWallet (const cet) AtPreparation [reaching at800001 (savings [spent, received]), reaching at800001 spending])
         `shouldBe` Right [[9000], [40000]]
 
-    -- portfolio0 went on to the block 800002. The last block with a
-    -- transaction is 800001, which both reached: 9000 and 40000 again
-    it "is made when the last syncs stopped at different heights and both reached the last block counted" $
-      balancesBy (balanceStatement EveryWallet (const cet) AtPreparation [reaching syncedInJanuary (savings [spent, received]), onBlock 1 spending])
+    -- portfolio0 went on to the block 800002 of the chain that has the
+    -- block 800001 of portfolio1. The last block with a transaction is
+    -- 800001, which both reached: 9000 and 40000 again
+    it "is made when the last syncs stopped at different heights of one chain and both reached the last block counted" $
+      balancesBy (balanceStatement EveryWallet (const cet) AtPreparation [reaching syncedInJanuary (savings [spent, received]), reaching at800001 spending])
         `shouldBe` Right [[9000], [40000]]
-
-    -- portfolio0 went on to the block 800101. Its sync kept the block
-    -- 800001 of the chain it read as its settled block, which is not the
-    -- block 800001 that portfolio1 stopped at, and portfolio0 never read
-    -- its payment: 50000 + 40000 = 90000 again, held in neither state.
-    it "is refused when one last sync went a hundred blocks further, and its settled block is another block than the one the other sync reached at that height" $
-      balanceStatement EveryWallet (const cet) AtPreparation [aHundredAbove 1 (savings [received]), onBlock 2 spending] `shouldBe` Left refusal
-
-    it "is refused for a day too when the settled block of one sync is another block than the one the other sync reached" $
-      balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) [aHundredAbove 1 (savings [received]), onBlock 2 spending] `shouldBe` Left refusal
-
-    -- The settled block of portfolio0 is the block 800001 that portfolio1
-    -- reached, and portfolio0 has read its payment there: 9000, and
-    -- 40000 for portfolio1. The wallets hold 49000.
-    it "is made when one last sync went a hundred blocks further, and its settled block is the block the other sync reached" $
-      balancesBy (balanceStatement EveryWallet (const cet) AtPreparation [aHundredAbove 2 (savings [spent, received]), onBlock 2 spending])
-        `shouldBe` Right [[9000], [40000]]
-
-    -- On a chain of a hundred blocks or fewer, the settled block of every
-    -- sync is the first block of the chain. The two portfolios stopped at
-    -- the blocks 60 and 50, and hold nothing.
-    it "is made when the two last syncs share the first block of a short chain as their settled block, and no other height" $ do
-      let firstBlock = SyncedBlock (fakeBlockHash 0) 0
-          holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory PoolNeverSynced [])]
-          onShortChain =
-            [ reachingAbove firstBlock (SyncedTo 60 (fakeBlockHash 6) (noonOf 2024 1 2)) (savings []),
-              reachingAbove firstBlock (SyncedTo 50 (fakeBlockHash 5) (noonOf 2024 1 2)) holidays
-            ]
-      heldBy (balanceStatement EveryWallet (const cet) AtPreparation onShortChain) `shouldBe` Right [[], []]
 
   describe "A statement with a portfolio that never synced on a network" $ do
     -- portfolio0 synced in January 2024. portfolio1 never synced.

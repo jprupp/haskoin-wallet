@@ -2,7 +2,8 @@
 
 -- | Reorganisations of live regtest chains under the transactions of a
 -- wallet: what sync makes of a payment received, and of a payment made,
--- when the block that held it is replaced. Every case runs on both chains.
+-- when the block that held it is replaced, and what report makes of a
+-- portfolio that no sync read since. Every case runs on both chains.
 -- See "Haskoin.Wallet.RegtestUtils" for the chains and the histories.
 --
 -- The amounts follow from three payments. The wallet is paid 100000
@@ -16,9 +17,13 @@ module Haskoin.Wallet.Regtest.ReorgSpec (spec) where
 import Control.Monad (forM_, void, when)
 import qualified Data.Text as Text
 import Haskoin.Wallet.Database.TxInfo (TxType (..))
+import Haskoin.Wallet.HwTestUtils (Run (..), hw)
 import Haskoin.Wallet.RegtestUtils
 import Haskoin.Wallet.TestUtils (testMnemonic)
-import Haskoin.Wallet.Workflow.TestUtils (answer)
+import Haskoin.Wallet.Workflow.TestUtils (answer, newTestPortfolio, printedSentence, switchTo)
+import System.Directory (doesFileExist)
+import System.Exit (ExitCode (..))
+import System.FilePath ((</>))
 import Test.Hspec
 
 spec :: Spec
@@ -341,6 +346,46 @@ spec = aroundAll withRegtest $
             followed home
             mine chains chain 1
             (notSyncedOn chain =<< syncNow home) `shouldReturn` Nothing
+
+    -- portfolio0 and portfolio1 of the wallet synced at block 102. Blocks
+    -- 102 and 103 of a new chain replace it. Then portfolio0 pays, and
+    -- the sync that follows its sending reads portfolio0 alone: the wallet
+    -- holds portfolio0 on the new chain, and portfolio1 at a block that
+    -- chain does not have.
+    describe ("A statement of report on " <> networkOf chain <> ", after a reorganisation that the sync of one portfolio alone saw") $ do
+      let onePortfolioSynced chains home = do
+            newTestPortfolio home
+            switchTo home 0 1
+            _ <- receiveOn home chain "bip44"
+            switchTo home 0 0
+            _ <- syncedOn chain home
+            _ <- takeOff chains chain 1
+            mine chains chain 2
+            void $ pay chains chain home testMnemonic [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
+
+      it "is refused, names the portfolio whose block the chain replaced and the height of that block, and writes no file" $
+        onChains $ \chains ->
+          withPaidWallet chains chain $ \home -> do
+            onePortfolioSynced chains home
+            let file = home </> "balances.pdf"
+            run <- hw home ["report", file, "--balances"] []
+            run
+              `shouldSatisfy` printedSentence
+                ( "The block that the last sync of portfolio1 on "
+                    <> Text.pack (networkOf chain)
+                    <> " reached, at height 102, was not in the chain at a later sync of another portfolio: the statement would count blocks that the chain may have replaced. Run hw sync first"
+                )
+            doesFileExist file `shouldReturn` False
+
+      it "is made after the sync that the refusal asks for" $
+        onChains $ \chains ->
+          withPaidWallet chains chain $ \home -> do
+            onePortfolioSynced chains home
+            _ <- syncedOn chain home
+            let file = home </> "balances.pdf"
+            run <- hw home ["report", file, "--balances"] []
+            runExit run `shouldBe` ExitSuccess
+            doesFileExist file `shouldReturn` True
 
     -- The payment pays 2 satoshis per byte, 226 × 2 = 452 of fee, and
     -- its replacement 20, 226 × 20 = 4520. Block 103 held the replacement.

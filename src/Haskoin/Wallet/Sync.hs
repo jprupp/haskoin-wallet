@@ -758,6 +758,14 @@ accountPlaceName naming place acc =
 -- transactions that moved: a reorganisation cannot change what a
 -- transaction holds, and a test network has them often.
 --
+-- The same question tells whether the block that each other pool of the
+-- network reached is still in the main chain of the store. Once the
+-- sync is done, it says so in the rows of those pools
+-- ('Haskoin.Wallet.Database.BestBlock.markOthers'): a pool that read
+-- blocks which the chain replaced since is stale until its own sync, and
+-- no statement and no figure of activity adds it to the pool that just
+-- synced (the type t'Haskoin.Wallet.Database.BestBlock.Staleness').
+--
 -- A full sync, which the user asks for, is the way out of whatever went
 -- wrong in the database. It goes by nothing the store said before: it
 -- fetches every transaction listed and writes it again, it checks the raw
@@ -842,6 +850,7 @@ sync cfg plainStore pool mode watch = do
   lift $ do
     updateBest net (headerHash best.header) best.height best.header.timestamp
     updateSyncedBlock pool (SyncedBlock (headerHash best.header) best.height) best.header.timestamp seen.settledNow ended
+    markOthers pool seen.staleElsewhere
   -- After the best block, which matures the coins of a coinbase
   totals <- coinTotals pool
   return
@@ -883,7 +892,7 @@ data SyncMode
   deriving (Eq, Show)
 
 -- | How the chain of a store stands to what a pool keeps of its last
--- sync
+-- sync, and to the blocks the other pools of its network reached
 data ChainSeen = ChainSeen
   { -- | Whether the chain may have moved under the pool since its last
     -- sync: the block that sync reached is no longer in the main chain at
@@ -905,7 +914,15 @@ data ChainSeen = ChainSeen
     -- | The settled block of the chain as it is now, which the sync
     -- stores once it is done
     -- ('Haskoin.Wallet.Database.BestBlock.settledBlock')
-    settledNow :: !SyncedBlock
+    settledNow :: !SyncedBlock,
+    -- | Of the blocks that the last syncs of the other pools of the
+    -- network reached, those that the main chain of the store does not
+    -- hold: the pools that reached them are stale
+    -- (the type t'Haskoin.Wallet.Database.BestBlock.Staleness'), and every
+    -- other pool is not. The chain replaced such a block, or the store
+    -- has not reached its height: the store then knows less than that
+    -- pool read, and hw does not add the two up either.
+    staleElsewhere :: ![SyncedBlock]
   }
   deriving (Eq, Show)
 
@@ -923,9 +940,10 @@ data ChainRefusal
   deriving (Eq, Show)
 
 -- | How the chain of a store stands to the two blocks a pool keeps of
--- its last sync, the one it reached and its settled block, given the
--- best block of the store and the blocks it has at their heights and at
--- the height of its own settled block ('chainHeights').
+-- its last sync, the one it reached and its settled block, and to the
+-- blocks that the other pools of its network reached, given the best
+-- block of the store and the blocks it has at their heights and at the
+-- height of its own settled block ('chainHeights').
 --
 -- The chain is refused when its main chain does not hold the settled
 -- block of the pool. A reorganisation replaces the last few blocks of a
@@ -940,8 +958,13 @@ data ChainRefusal
 --
 -- A pool that was never synced keeps no block, and takes any chain. So
 -- does a sync told to follow a new chain.
-chainSeen :: SyncMode -> Maybe SyncedBlock -> Maybe SyncedBlock -> Store.BlockData n -> [Store.BlockData n] -> Either ChainRefusal ChainSeen
-chainSeen mode reachedM settledM best blocks = do
+--
+-- A block that another pool reached is stale exactly when the main
+-- chain of the store has another block at its height, or none. It
+-- refuses nothing here: the sync of this pool is sound, and it is the
+-- other pool that a statement must not count with it.
+chainSeen :: SyncMode -> Maybe SyncedBlock -> Maybe SyncedBlock -> [SyncedBlock] -> Store.BlockData n -> [Store.BlockData n] -> Either ChainRefusal ChainSeen
+chainSeen mode reachedM settledM others best blocks = do
   unless (mode == NewChain) $
     forM_ settledM $ \settled ->
       unless (inMainChain settled) $
@@ -954,7 +977,8 @@ chainSeen mode reachedM settledM best blocks = do
     ChainSeen
       { chainMoved = maybe True (not . inMainChain) reachedM,
         lastSeenAlive = maybe best.height (.syncedHeight) reachedM,
-        settledNow = SyncedBlock (headerHash settled.header) settledHeight
+        settledNow = SyncedBlock (headerHash settled.header) settledHeight,
+        staleElsewhere = filter (not . inMainChain) others
       }
   where
     settledHeight = settledHeightBelow best.height
@@ -962,11 +986,12 @@ chainSeen mode reachedM settledM best blocks = do
     inMainChain block = any (\b -> b.height == block.syncedHeight && headerHash b.header == block.syncedHash) mainChain
 
 -- | The heights 'chainSeen' needs the blocks of the store at, each once,
--- lowest first: those of the two blocks the pool keeps, and that of the
--- settled block below the best block of the store
-chainHeights :: Maybe SyncedBlock -> Maybe SyncedBlock -> Store.BlockData n -> [BlockHeight]
-chainHeights reachedM settledM best =
-  Set.toAscList . Set.fromList $ settledHeightBelow best.height : [block.syncedHeight | Just block <- [reachedM, settledM]]
+-- lowest first: those of the two blocks the pool keeps, those of the
+-- blocks the other pools of its network reached, and that of the settled
+-- block below the best block of the store
+chainHeights :: Maybe SyncedBlock -> Maybe SyncedBlock -> [SyncedBlock] -> Store.BlockData n -> [BlockHeight]
+chainHeights reachedM settledM others best =
+  Set.toAscList . Set.fromList $ settledHeightBelow best.height : map (.syncedHeight) (catMaybes [reachedM, settledM] <> others)
 
 -- | The sentences of a chain that is refused, for the store at the address
 -- given, on the network. They end with the sync that follows the store all the
@@ -1025,10 +1050,15 @@ chainRefused host net refusal = serverFailure (AnyNetwork net) reason (chainRefu
       NoBlockBelowBest _ -> Nothing
 
 -- | How the chain of the store stands to what the pool keeps of its last
--- sync ('chainSeen'), the store asked once about all the blocks that
+-- sync, and to the blocks that the other pools of its network reached
+-- ('chainSeen'), the store asked once about all the blocks that
 -- takes. A chain that is refused is a failure of the store
 -- ('chainRefused'): the sync of the pool ends there, and the other
 -- networks go on ('syncEach').
+--
+-- The other pools are those of every portfolio of the database on the
+-- network ('reachedByOthers'): the sync of one portfolio is the one
+-- moment hw can tell that another was left on blocks the chain replaced.
 --
 -- A block of the pool that does not read stops an incremental sync, which
 -- cannot tell without it whether the chain moved. A full sync goes by
@@ -1038,9 +1068,10 @@ seenChain :: (MonadUnliftIO m, HwNetwork n) => Config -> Store n -> Pool n -> Sy
 seenChain cfg store pool mode best = do
   reachedM <- kept (syncedBlock pool)
   settledM <- kept (settledBlock pool)
-  blocks <- fromStore $ storeBlocksAtHeights store (chainHeights reachedM settledM best)
+  others <- lift $ reachedByOthers pool
+  blocks <- fromStore $ storeBlocksAtHeights store (chainHeights reachedM settledM others best)
   answeredBy store . liftEither $
-    first (chainRefused (fromMaybe noHostWord (networkHost cfg net)) net) (chainSeen mode reachedM settledM best blocks)
+    first (chainRefused (fromMaybe noHostWord (networkHost cfg net)) net) (chainSeen mode reachedM settledM others best blocks)
   where
     net = pool.poolNetwork
     kept block

@@ -24,7 +24,6 @@ import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Commands.Activity (Clock (..), activityAnswer)
 import Haskoin.Wallet.Database (DB, Pool (..))
 import Haskoin.Wallet.Database.Address (genExtAddress)
-import Haskoin.Wallet.Database.BestBlock (SyncedBlock (..), updateSyncedBlock)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo (markTxInfoDead, repsertSummary)
 import Haskoin.Wallet.Failure (Failure, Reason (SyncFirst), failureBecause, failureText)
@@ -298,31 +297,25 @@ spec =
 
     -- The clock is at UTC, and reads 15 Dec 2023. portfolio0 received
     -- 50000 in the block 800000, dated 1 Dec 2023 at 00:01, and its last
-    -- sync reached the block 800001, dated 00:05. portfolio1 has the
-    -- 40000 of a block 800001 dated 30 Nov 2023 at 23:59, and its own
-    -- last sync stopped at another block 800001: the chain replaced that
-    -- block between the two syncs.
-    it "is refused, as the account statement of the portfolio is, when another portfolio that has a confirmed transaction reached another block at the height the portfolio reached" $
-      answeredAt (const utc) (fromGregorian 2023 12 15) 2 Nothing (reached800001Beside True (poolSyncedTo (SyncedTo 800001 (fakeBlockHash 2) lastOfNovember)))
-        `shouldReturn` Left twoStates
+    -- sync reached the block 800002, dated 00:05. portfolio1 has the
+    -- 40000 of a block 800001 dated 30 Nov 2023 at 23:59, where its own
+    -- last sync stopped. The chain replaced that block before the sync
+    -- of portfolio0, which no longer found it: it is stale.
+    it "is refused, as the account statement of the portfolio is, when the last sync of another portfolio that has a confirmed transaction reached a block that is stale" $
+      answeredAt (const utc) (fromGregorian 2023 12 15) 2 Nothing (reached800002Beside True (\pool -> stoppedAt800001 pool >> poolStale pool))
+        `shouldReturn` Left (failureBecause SyncFirst "The block that the last sync of portfolio1 on btc reached, at height 800001, was not in the chain at a later sync of another portfolio: the figures would count blocks that the chain may have replaced. Run hw sync first")
 
-    -- portfolio1 went on to the block 800101, dated 1 Dec 2023 at 16:00
-    -- UTC, which is 1701446400 seconds after 1970, and kept the other
-    -- block 800001 as its settled block
-    it "is refused when the settled block of the last sync of that other portfolio is another block than the one the portfolio reached" $
-      answeredAt
-        (const utc)
-        (fromGregorian 2023 12 15)
-        2
-        Nothing
-        (reached800001Beside True (\pool -> lift (updateSyncedBlock pool (SyncedBlock (fakeBlockHash 8) 800101) 1701446400 (SyncedBlock (fakeBlockHash 2) 800001) (noonOf 2023 12 2))))
-        `shouldReturn` Left twoStates
+    -- Here it is the block 800002 of portfolio0 that a sync of
+    -- portfolio1 no longer found
+    it "is refused when the last sync of the portfolio itself reached a block that is stale" $
+      answeredAt (const utc) (fromGregorian 2023 12 15) 2 Nothing (reached800002Beside True stoppedAt800001 >> testPool >>= poolStale)
+        `shouldReturn` Left (failureBecause SyncFirst "The block that the last sync of portfolio0 on btc reached, at height 800002, was not in the chain at a later sync of another portfolio: the figures would count blocks that the chain may have replaced. Run hw sync first")
 
-    -- Both last syncs stopped at one block 800001. The block of
-    -- portfolio1, dated 30 Nov, makes the block 800000 count for 30 Nov:
+    -- The block 800001 of portfolio1 is in the chain that portfolio0
+    -- read. Dated 30 Nov, it makes the block 800000 count for 30 Nov:
     -- the receipt of portfolio0 is of November.
-    it "answers when that other portfolio reached the same block, and its block says which day a block counts for" $
-      answeredAt (const utc) (fromGregorian 2023 12 15) 2 Nothing (reached800001Beside True (poolSyncedTo (SyncedTo 800001 (fakeBlockHash 1) lastOfNovember)))
+    it "answers when no block is stale, and the block of that other portfolio says which day a block counts for" $
+      answeredAt (const utc) (fromGregorian 2023 12 15) 2 Nothing (reached800002Beside True stoppedAt800001)
         `shouldReturn` Right
           ( ResponseActivity
               [ ( mainPlace,
@@ -342,8 +335,8 @@ spec =
 
     -- portfolio1 has no transaction here: its block dates nothing, and
     -- the receipt of portfolio0 stays on 1 Dec
-    it "answers when the other portfolio reached another block at that height and has no confirmed transaction on the network" $
-      answeredAt (const utc) (fromGregorian 2023 12 15) 2 Nothing (reached800001Beside False (poolSyncedTo (SyncedTo 800001 (fakeBlockHash 2) lastOfNovember)))
+    it "answers when the other portfolio reached a block that is stale and has no confirmed transaction on the network" $
+      answeredAt (const utc) (fromGregorian 2023 12 15) 2 Nothing (reached800002Beside False (\pool -> stoppedAt800001 pool >> poolStale pool))
         `shouldReturn` Right
           ( ResponseActivity
               [ ( mainPlace,
@@ -452,21 +445,24 @@ spec =
     justInDecember = UTCTime (fromGregorian 2023 12 1) 60
     lastOfNovember = UTCTime (fromGregorian 2023 11 30) (23 * 3600 + 59 * 60)
     -- portfolio0, with the payment received in the block 800000, dated
-    -- 1 Dec 2023 at 00:01 UTC, whose last sync reached the block 800001,
+    -- 1 Dec 2023 at 00:01 UTC, whose last sync reached the block 800002,
     -- dated 00:05 UTC. Then portfolio1 of the test wallet, with the
     -- 40000 of a block 800001 dated 30 Nov 2023 at 23:59 UTC when asked,
     -- after a last sync that the function given stores. portfolio0 stays
     -- the active one.
-    reached800001Beside :: Bool -> (Pool 'Btc -> ExceptT Failure (DB IO) ()) -> ExceptT Failure (DB IO) ()
-    reached800001Beside paid syncPortfolio1 = do
+    reached800002Beside :: Bool -> (Pool 'Btc -> ExceptT Failure (DB IO) ()) -> ExceptT Failure (DB IO) ()
+    reached800002Beside paid syncPortfolio1 = do
       pool <- testPool
       (account, _) <- testNewAcc
       _ <- genExtAddress def account ""
       _ <- lift $ repsertSummary pool (fakeTxHash 1) (Store.BlockRef 800000 1) justInDecember paymentSummary Nothing
-      poolSyncedTo (SyncedTo 800001 (fakeBlockHash 1) (UTCTime (fromGregorian 2023 12 1) 300)) pool
+      poolSyncedTo (SyncedTo 800002 (fakeBlockHash 2) (UTCTime (fromGregorian 2023 12 1) 300)) pool
       second <- nextPortfolioOf testMnemonic
       (secondAccount, _) <- accountOf second btc Bip44
       _ <- genExtAddress def secondAccount ""
       when paid . void . lift $ repsertSummary (portfolioPool second btc) (fakeTxHash 2) (Store.BlockRef 800001 1) lastOfNovember spendSeenByPortfolio1 Nothing
       syncPortfolio1 (portfolioPool second btc)
-    twoStates = failureBecause SyncFirst "The last syncs of portfolio0 and portfolio1 on btc saw two different blocks at height 800001: the chain changed between them, and the figures would mix its two states. Run hw sync first"
+    -- A last sync that reached the block 800001, dated 30 Nov 2023 at
+    -- 23:59 UTC
+    stoppedAt800001 :: Pool 'Btc -> ExceptT Failure (DB IO) ()
+    stoppedAt800001 = poolSyncedTo (SyncedTo 800001 (fakeBlockHash 1) lastOfNovember)

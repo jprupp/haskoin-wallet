@@ -7,10 +7,12 @@
 -- last sync: the block the sync reached, which tells that pool whether the
 -- chain moved under it, and whose time says up to when the pool knows the
 -- network, and a settled block below it, which tells whether the store is
--- still on the chain of that sync at all. The two together tell whether
--- two pools read one state of the chain (the type t'LastBlocks'). Beside them
--- is the clock time at which that sync ended, which says when the wallet
--- last asked (the type t'LastSync').
+-- still on the chain of that sync at all. With the block it reached, a
+-- pool keeps whether a later sync of another pool still found that block
+-- in the chain (the type t'Staleness'): this tells whether the pools of a
+-- network read one state of the chain. Beside them is the clock time at
+-- which that sync ended, which says when the wallet last asked (the type
+-- t'LastSync').
 module Haskoin.Wallet.Database.BestBlock
   ( BestBlock (..),
     getBest,
@@ -18,8 +20,11 @@ module Haskoin.Wallet.Database.BestBlock
     updateBest,
     SyncedBlock (..),
     syncedBlock,
-    LastBlocks (..),
-    lastBlocks,
+    Staleness (..),
+    LastReached (..),
+    lastReached,
+    reachedByOthers,
+    markOthers,
     settledBlock,
     settledDepth,
     settledHeightBelow,
@@ -32,7 +37,7 @@ module Haskoin.Wallet.Database.BestBlock
 where
 
 import Conduit (MonadUnliftIO)
-import Control.Monad (forM)
+import Control.Monad (forM, void)
 import Control.Monad.Except
 import Control.Monad.Reader (MonadTrans (lift))
 import Data.Bytewise.Json (FromJSON (..), ToJSON (..), object, withObject, (.:), (.=))
@@ -42,6 +47,7 @@ import Data.Text (Text)
 import Data.Time (UTCTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Data.Word (Word32)
+import Database.Esqueleto.Legacy (Value (..), distinct, from, select, val, where_, (!=.), (&&.), (==.), (^.))
 import qualified Database.Persist as P
 import Haskoin
 import qualified Haskoin.Store.Data as Store
@@ -120,31 +126,65 @@ data SyncedBlock = SyncedBlock
 syncedBlock :: (MonadUnliftIO m) => Pool n -> ExceptT Failure (DB m) (Maybe SyncedBlock)
 syncedBlock = storedBlock dBSyncedBlockBlock dBSyncedBlockHeight
 
--- | The two blocks a pool keeps of its last sync, as one read of its row
--- gives them
-data LastBlocks = LastBlocks
+-- | Whether the block that the last sync of a pool reached was still in
+-- the chain at the last sync of any pool of its network.
+--
+-- The chain sometimes replaces its last blocks with others: a
+-- reorganisation. A sync that then ends for one pool alone, as when the
+-- store fails partway or after a sending, leaves the other pools of the
+-- network with what they read in the blocks that were replaced. Their
+-- balances and those of the pool that synced are of two states of the
+-- chain that never stood together, and nothing a pool keeps of its own
+-- sync shows it: the blocks two pools reached are most often at two
+-- heights, since the chain that replaces a block ends higher. So each
+-- sync says it of the other pools, while it has the store at hand: it
+-- asks whether the block each of them reached is still in the main
+-- chain, and keeps the answer in their rows ('markOthers').
+--
+-- Every sync of a pool that works writes the answer again for every
+-- other pool of its network, both ways, and takes its own pool for in
+-- the chain. So after any sync, the pools that are not stale all reached
+-- a block of one chain, the main chain of the store at that sync: what
+-- they hold can be added up. A statement of report and the figures of
+-- activity refuse to rest on a pool that is stale
+-- ('Haskoin.Wallet.Report.Statement.refuseStaleBlock'), and the sync of
+-- that pool ends it.
+data Staleness
+  = -- | The block was in the main chain of the store at the last sync of
+    -- any pool of the network
+    InMainChain
+  | -- | A later sync of another pool did not find the block in the main
+    -- chain of its store: the chain replaced it, or the store of that
+    -- sync had not reached it
+    Stale
+  deriving (Eq, Show)
+
+-- | The staleness that the column of a row holds
+stalenessOf :: Bool -> Staleness
+stalenessOf stale = if stale then Stale else InMainChain
+
+-- | The block the last sync of a pool reached, as one read of its row
+-- gives it
+data LastReached = LastReached
   { -- | The block the sync reached ('syncedBlock')
-    lastReached :: !SyncedBlock,
+    reachedBlock :: !SyncedBlock,
     -- | When that block was mined, by its header, in seconds of Unix time
-    lastReachedTime :: !Word32,
-    -- | Its settled block ('settledBlock')
-    lastSettled :: !SyncedBlock
+    reachedTime :: !Word32,
+    -- | Whether a later sync of another pool still found it in the chain
+    reachedStaleness :: !Staleness
   }
   deriving (Eq, Show)
 
--- | The two blocks a pool keeps of its last sync, with the time the block
--- it reached was mined, or nothing before its first sync. The block it
--- reached, with its time, is what a statement of report names as the
--- block a portfolio knows the network up to, and dates
+-- | The block the last sync of a pool reached, with the time it was
+-- mined and whether it is stale, or nothing before the first sync of the
+-- pool. The block, with its time, is what a statement of report names
+-- as the block a portfolio knows the network up to, and dates
 -- ("Haskoin.Wallet.Report.Statement"), and what says where the figures
--- of activity stop ("Haskoin.Wallet.Activity"). The two blocks together
--- are every block of the chain whose hash the pool has: two pools that
--- keep two different blocks at one height read two states of the chain
--- ('Haskoin.Wallet.Report.Statement.refuseTwoChains').
+-- of activity stop ("Haskoin.Wallet.Activity"). Both refuse to rest on
+-- a block that is stale.
 --
 -- They come from one read of the row, so that a block always has its
--- time, and the two blocks are those of one sync. They are refused when
--- one of them does not read.
+-- time. They are refused when the block or its time does not read.
 --
 -- The best block of a network has a time too ('getBest'), and it is not
 -- this one: it is the block of the newest sync of any portfolio there. A
@@ -152,16 +192,49 @@ data LastBlocks = LastBlocks
 -- follows a sending reads those of the payment alone, so a portfolio is
 -- often behind the best block of its network. What it knows stops at its
 -- own block.
---
--- The settled block has no time: it is compared with other blocks by its
--- hash, and nothing dates it.
-lastBlocks :: (MonadUnliftIO m) => Pool n -> ExceptT Failure (DB m) (Maybe LastBlocks)
-lastBlocks =
+lastReached :: (MonadUnliftIO m) => Pool n -> ExceptT Failure (DB m) (Maybe LastReached)
+lastReached =
   storedOf $ \row ->
-    LastBlocks
+    LastReached
       <$> blockOf dBSyncedBlockBlock dBSyncedBlockHeight row
       <*> word32 (dBSyncedBlockTime row)
-      <*> blockOf dBSyncedBlockSettledBlock dBSyncedBlockSettledHeight row
+      <*> Just (stalenessOf (dBSyncedBlockStale row))
+
+-- | The blocks that the last syncs of the other pools of the network of
+-- a pool reached, each once: those of every other portfolio of the
+-- database, of any wallet. A sync asks its store about them
+-- (@seenChain@ of "Haskoin.Wallet.Sync"). A row whose block does not
+-- read gives none: what goes by that block refuses it ('lastReached').
+--
+-- One query gives the blocks and not the rows: after a sync of every
+-- portfolio they all reached one block, however many they are.
+reachedByOthers :: (MonadUnliftIO m) => Pool n -> DB m [SyncedBlock]
+reachedByOthers pool = do
+  blocks <-
+    select . distinct . from $ \row -> do
+      where_ $ row ^. DBSyncedBlockNetwork ==. val (poolNetworkName pool) &&. row ^. DBSyncedBlockPortfolio !=. val pool.poolPortfolio
+      return (row ^. DBSyncedBlockBlock, row ^. DBSyncedBlockHeight)
+  return [block | (Value hash, Value height) <- blocks, Just block <- [SyncedBlock <$> hexToBlockHash hash <*> word32 height]]
+
+-- | Say again of every other pool of the network of a pool whether the
+-- block it reached is stale (the type t'Staleness'): it is when the block is
+-- among those given, which are the ones that the store of the sync of
+-- the pool does not have in its main chain (@chainSeen@ of
+-- "Haskoin.Wallet.Sync"). Every other one is in the chain again,
+-- whatever an earlier sync said of it.
+--
+-- The sync of a pool does so once it is done, with the block of its own
+-- pool ('updateSyncedBlock'), and inside its savepoint: a sync that is
+-- undone leaves what the sync before it said.
+markOthers :: (MonadUnliftIO m) => Pool n -> [SyncedBlock] -> DB m ()
+markOthers pool staleBlocks = do
+  P.updateWhere others [DBSyncedBlockStale P.=. False]
+  void . flatForM staleBlocks $ \block ->
+    P.updateWhere
+      (others <> [DBSyncedBlockBlock P.==. blockHashToHex block.syncedHash, DBSyncedBlockHeight P.==. fromIntegral block.syncedHeight])
+      [DBSyncedBlockStale P.=. True]
+  where
+    others = [DBSyncedBlockNetwork P.==. poolNetworkName pool, DBSyncedBlockPortfolio P.!=. pool.poolPortfolio]
 
 -- | The settled block of a pool: the block of the main chain that stood
 -- 'settledDepth' blocks below the one its last sync reached, or nothing
@@ -279,7 +352,9 @@ poolEverSynced pool = isJust <$> P.get (syncedBlockKey pool)
 -- gives, its settled block, and the clock time at which the sync ended,
 -- in place of the ones before: the sync does so once it is done. A sync
 -- that fails never comes here, or is undone, so the clock time is always
--- that of a sync that worked.
+-- that of a sync that worked. The block is the best block of the store
+-- of that sync, so it is in the chain (the type t'Staleness'): the same sync
+-- says it of the other pools ('markOthers').
 updateSyncedBlock :: (MonadUnliftIO m) => Pool n -> SyncedBlock -> Word32 -> SyncedBlock -> UTCTime -> DB m ()
 updateSyncedBlock pool reached time settled ended =
   P.repsert (syncedBlockKey pool) $
@@ -291,7 +366,8 @@ updateSyncedBlock pool reached time settled ended =
         dBSyncedBlockTime = fromIntegral time,
         dBSyncedBlockSettledBlock = blockHashToHex settled.syncedHash,
         dBSyncedBlockSettledHeight = fromIntegral settled.syncedHeight,
-        dBSyncedBlockSynced = ended
+        dBSyncedBlockSynced = ended,
+        dBSyncedBlockStale = False
       }
 
 -- | The row of the blocks of a pool

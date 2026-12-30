@@ -376,6 +376,16 @@ blockQuestionSpec =
         -- A comma inside a parameter is written %2C in a request
         asked `shouldReturn` ["/block/heights?heights=799902%2C800002&notx=true"]
 
+    -- A store refuses a request that names too many heights. A wallet
+    -- asks about the height each of its portfolios reached: 250 heights
+    -- go in requests of 100, 100 and 50, and a comma, written %2C,
+    -- stands between two heights.
+    it "asks for the blocks at more than a hundred heights in several requests, a hundred heights each at most" $
+      withServerNotingRequests "[]" $ \url asked -> do
+        stores <- uncheckedWebStores (storesAt (cs url))
+        _ <- runExceptT (storeBlocksAtHeights (storeOn stores btc) [800001 .. 800250])
+        (map (Text.count "%2C") <$> asked) `shouldReturn` [99, 99, 49]
+
     it "asks for the latest blocks without the lists of their transactions" $
       withServerNotingRequests "[]" $ \url asked -> do
         stores <- uncheckedWebStores (storesAt (cs url))

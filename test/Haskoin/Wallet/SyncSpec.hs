@@ -27,11 +27,15 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
 import qualified Data.Set as Set
 import Data.Text (Text)
-import Data.Time (UTCTime (..), fromGregorian, getCurrentTime)
+import Data.Time (UTCTime (..), fromGregorian, getCurrentTime, utc)
 import Data.Word (Word32, Word64, Word8)
 import qualified Database.Persist as P
 import Haskoin
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Wallet.Activity (Activity (..), BalancePoint (..), CalendarMonth (..), Coverage (..), LeftOut (..), MonthActivity (..), MonthFigures (..))
+import Haskoin.Wallet.Cli.Response (Response (..))
+import Haskoin.Wallet.Commands.Activity (Clock (..), activityAnswer)
+import Haskoin.Wallet.Commands.Report (statementAt)
 import Haskoin.Wallet.Config (Config (..), NetworkHost (..), Server (..), networkHost, withNetworkHost)
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
@@ -43,10 +47,12 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.RawTx (hasRawTx, insertRawTx, lookupRawTx)
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), ListedTx (..), MyInputs (..), MyOutputs (..), TxInfo (..), TxSummary (..), TxType (..), listedTxsAfter, markTxInfoDead, repsertSummary, summaryKinds, txInfoHash, txInfoKey, txsAfter)
 import Haskoin.Wallet.Database.TxLabel (setTxLabel, txLabel)
-import Haskoin.Wallet.Failure (Failure, Reason (Declined), ServerReason (ServerNotReady), failureBecause, failureSaying, orFail, serverFailure)
+import Haskoin.Wallet.Failure (Failure, Reason (Declined, SyncFirst), ServerReason (ServerNotReady), failureBecause, failureSaying, orFail, serverFailure)
 import Haskoin.Wallet.HwTestUtils (Chain (..), chainStore, inMempool, takingTx)
 import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), legacyPath, networkForeignKinds)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), portfolioNetworks)
+import Haskoin.Wallet.Report.BalanceStatement (AddressHolding (..), AssetHoldings (..), PortfolioHoldings (..), Statement (..), balanceStatement)
+import Haskoin.Wallet.Report.Statement (StatementDate (..), StatementScope (..))
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Sync
 import Haskoin.Wallet.Sync.Status
@@ -1356,8 +1362,8 @@ spec = do
         let laterChain = twoWalletsStore {fakeBest = blockMinedAt 800003 7 1704196800 0, fakeBlocks = [blockAt 800002 1, blockMinedAt 800003 7 1704196800 0]}
         _ <- syncWith twoWalletsStore mainPool
         _ <- syncWith laterChain secondPool
-        (fmap (.lastReachedTime) <$> lastBlocks mainPool) `dbShouldBeE` Just 1700000000
-        (fmap (.lastReachedTime) <$> lastBlocks secondPool) `dbShouldBeE` Just 1704196800
+        (fmap (.reachedTime) <$> lastReached mainPool) `dbShouldBeE` Just 1700000000
+        (fmap (.reachedTime) <$> lastReached secondPool) `dbShouldBeE` Just 1704196800
 
     -- The hash is that of the 80 bytes of the header of the block 800002,
     -- computed apart from hw. The block was mined at 'seenTime'.
@@ -1384,8 +1390,11 @@ spec = do
         _ <- sync cfg store mainPool Incremental noQuestion
         _ <- sync cfg store secondPool Incremental noQuestion
         -- Each asks about the block it reached and the one a hundred
-        -- below, and about the block a hundred below the best one, 799903
-        liftIO $ readIORef asked `shouldReturn` [[799902, 799903, 800002], [799903, 800003]]
+        -- below, and about the block a hundred below the best one,
+        -- 799903. The first also asks about the block 800003 that the
+        -- other portfolio reached, which it has reached itself when the
+        -- second asks.
+        liftIO $ readIORef asked `shouldReturn` [[799902, 799903, 800002, 800003], [799903, 800003]]
 
     -- No reorganisation tells of it: only looking at every address does
     it "makes a sync look at every address when the portfolio has no block it last synced to" $
@@ -1616,6 +1625,189 @@ spec = do
         asked <- liftIO $ newIORef []
         _ <- sync cfg (notingTxRequests asked (toStore oneMovedStore)) pool Incremental noQuestion
         liftIO $ (concat <$> readIORef asked) `shouldReturn` [paid20000Id]
+
+  describe "Telling the blocks of the other portfolios of a network that are stale" $ do
+    -- The store is at the block 800003. Another portfolio reached the
+    -- block 800002 with the nonce 1, whose hash is computed apart from
+    -- hw, from the 80 bytes of its header.
+    let outOfMain (Store.BlockData h _ w hd z wt t o f s) = Store.BlockData h False w hd z wt t o f s
+        reachedByAnother = SyncedBlock (headerHash (blockAt 800002 1).header) 800002
+        staleAt best blocks = fmap (.staleElsewhere) (chainSeen Incremental Nothing Nothing [reachedByAnother] best blocks)
+
+    it "takes a block that is in the main chain of the store for one that is not stale" $
+      staleAt (blockAt 800003 7) [deepBlock 799903, blockAt 800002 1, blockAt 800003 7] `shouldBe` Right []
+
+    it "takes a block for stale when the main chain of the store has another block at its height" $
+      staleAt (blockAt 800003 7) [deepBlock 799903, blockAt 800002 9, blockAt 800003 7]
+        `shouldBe` Right [SyncedBlock "bae41a8b76810d8c25e298dc9dc91f9ee1a78f7862de94cc6797b8864c614422" 800002]
+
+    it "takes a block for stale when the store still has it at its height, out of its main chain" $
+      staleAt (blockAt 800003 7) [deepBlock 799903, outOfMain (blockAt 800002 1), blockAt 800002 9, blockAt 800003 7]
+        `shouldBe` Right [SyncedBlock "bae41a8b76810d8c25e298dc9dc91f9ee1a78f7862de94cc6797b8864c614422" 800002]
+
+    -- The store is at the block 800001, and has no block at the height
+    -- 800002. 800001 - 100 = 799901.
+    it "takes a block above the best block of the store for stale" $
+      staleAt (blockAt 800001 4) [deepBlock 799901, blockAt 800001 4]
+        `shouldBe` Right [SyncedBlock "bae41a8b76810d8c25e298dc9dc91f9ee1a78f7862de94cc6797b8864c614422" 800002]
+
+    it "tells nothing when no other portfolio of the network synced" $
+      fmap (.staleElsewhere) (chainSeen Incremental Nothing Nothing [] (blockAt 800003 7) [deepBlock 799903, blockAt 800003 7]) `shouldBe` Right []
+
+    -- The pool reached the block 800002 and keeps the block 799902. Two
+    -- other portfolios reached two blocks at the height 800005, and a
+    -- third the block 800002. 800003 - 100 = 799903.
+    it "asks the store about the height of each block another portfolio reached, once, with the heights of its own blocks" $
+      chainHeights
+        (Just (SyncedBlock (fakeBlockHash 1) 800002))
+        (Just (SyncedBlock (fakeBlockHash 0) 799902))
+        [SyncedBlock (fakeBlockHash 5) 800005, SyncedBlock (fakeBlockHash 6) 800005, SyncedBlock (fakeBlockHash 1) 800002]
+        (blockAt 800003 7 :: Store.BlockData 'Btc)
+        `shouldBe` [799902, 799903, 800002, 800005]
+
+  describe "A portfolio whose last sync reached a block that the chain replaced" $ do
+    -- Portfolio 0 of each of the two test wallets synced with a store at
+    -- the block 800002: wallet0 holds the 50000 of the block 800000, and
+    -- wallet1 the 30000 of the block 800001. The store then replaces its
+    -- block 800002 and goes on to the block 800003, and no longer lists
+    -- the payment to wallet1 ('secondLeftOutStore'): on that chain the
+    -- wallets hold 50000, and they held 80000 on the first.
+    let bothAt800002 = do
+          mainPool <- account
+          secondPool <- secondAccount
+          _ <- syncWith twoWalletsStore mainPool
+          _ <- syncWith twoWalletsStore secondPool
+          return (mainPool, secondPool)
+        staleness pool = fmap (.reachedStaleness) <$> lastReached pool
+        unreachable = "The store at https://api.haskoin.com/ could not be reached: the connection failed"
+        failsOnCoins store = store {storeUnspents = \_ -> throwError unreachable}
+        -- The balance of each address that holds something on btc, for
+        -- each portfolio that a balance statement of now covers
+        balancesStated scope = do
+          portfolios <- lift getAllPortfolios
+          made <- lift . runExceptT $ statementAt cfg portfolios (\zoneAt -> balanceStatement scope zoneAt AtPreparation)
+          return (map (map holdingBalance . holdingsAddresses) . concatMap assetPortfolios . take 1 . statementAssets <$> made)
+        -- What activity answers on btc for the active portfolio on 15
+        -- Dec 2023, on a clock at UTC, for November and December
+        activityOnBtc = lift . runExceptT $ activityAnswer cfg (Clock (fromGregorian 2023 12 15) (const (return utc))) (Just (AnyNetwork btc)) 2
+        refusalOf counting =
+          failureBecause SyncFirst $
+            "The block that the last sync of portfolio0 of wallet1 on btc reached, at height 800002, was not in the chain at a later sync of another portfolio: the "
+              <> counting
+              <> " would count blocks that the chain may have replaced. Run hw sync first"
+
+    it "is stale once another portfolio syncs after that, and the portfolio that synced is not" $
+      inDatabaseE $ do
+        (mainPool, secondPool) <- bothAt800002
+        _ <- syncWith secondLeftOutStore mainPool
+        staleness mainPool `dbShouldBeE` Just InMainChain
+        staleness secondPool `dbShouldBeE` Just Stale
+
+    it "is in the chain again once its own sync ends, and so is the block of the other portfolio" $
+      inDatabaseE $ do
+        (mainPool, secondPool) <- bothAt800002
+        _ <- syncWith secondLeftOutStore mainPool
+        _ <- syncWith secondLeftOutStore secondPool
+        staleness mainPool `dbShouldBeE` Just InMainChain
+        staleness secondPool `dbShouldBeE` Just InMainChain
+
+    -- The store fails when the sync of wallet1 asks for the coins, and
+    -- that sync is undone
+    it "stays stale when its own sync is undone, since the store failed partway" $
+      inDatabaseE $ do
+        (mainPool, secondPool) <- bothAt800002
+        _ <- syncWith secondLeftOutStore mainPool
+        synced <- syncPools cfg (btcStores (failsOnCoins (toStore secondLeftOutStore))) [On btc secondPool] Incremental noQuestion
+        liftIO $ (fst <$> syncedDown synced) `shouldBe` [AnyNetwork btc]
+        staleness mainPool `dbShouldBeE` Just InMainChain
+        staleness secondPool `dbShouldBeE` Just Stale
+
+    -- The sync of wallet0 is the one that would find the block of
+    -- wallet1 replaced, and it is undone
+    it "is not said stale by a sync of another portfolio that is undone" $
+      inDatabaseE $ do
+        (mainPool, secondPool) <- bothAt800002
+        synced <- syncPools cfg (btcStores (failsOnCoins (toStore secondLeftOutStore))) [On btc mainPool] Incremental noQuestion
+        liftIO $ (fst <$> syncedDown synced) `shouldBe` [AnyNetwork btc]
+        staleness mainPool `dbShouldBeE` Just InMainChain
+        staleness secondPool `dbShouldBeE` Just InMainChain
+
+    -- wallet0 is covered or has a confirmed transaction in each case, and
+    -- so has wallet1
+    it "refuses a statement of every wallet, and of either wallet alone, with the portfolio that was left behind and the height of its block" $
+      inDatabaseE $ do
+        (mainPool, _) <- bothAt800002
+        _ <- syncWith secondLeftOutStore mainPool
+        balancesStated EveryWallet `dbShouldBeE` Left (refusalOf "statement")
+        balancesStated (OneWallet 0) `dbShouldBeE` Left (refusalOf "statement")
+        balancesStated (OneWallet 1) `dbShouldBeE` Left (refusalOf "statement")
+
+    it "refuses the figures of activity for either portfolio, with the same portfolio and height" $
+      inDatabaseE $ do
+        (mainPool, secondPool) <- bothAt800002
+        _ <- syncWith secondLeftOutStore mainPool
+        activityOnBtc `dbShouldBeE` Left (refusalOf "figures")
+        lift $ setActivePortfolio secondPool.poolPortfolio
+        activityOnBtc `dbShouldBeE` Left (refusalOf "figures")
+
+    -- On the chain that stands, wallet0 holds its 50000 and wallet1
+    -- nothing. The block 800003 is dated 14 Nov 2023 at 22:13:20 UTC, as
+    -- the payment is: the figures of November stop on that day.
+    it "refuses nothing once the portfolio that was left behind has synced, and the statement and the figures are those of the chain that stands" $
+      inDatabaseE $ do
+        (mainPool, secondPool) <- bothAt800002
+        _ <- syncWith secondLeftOutStore mainPool
+        _ <- syncWith secondLeftOutStore secondPool
+        balancesStated EveryWallet `dbShouldBeE` Right [[50000], []]
+        activityOnBtc
+          `dbShouldBeE` Right
+            ( ResponseActivity
+                [ ( Place (PortfolioRef 0 0) (AnyNetwork btc),
+                    Just
+                      Activity
+                        { months = [MonthActivity (CalendarMonth 2023 11) (Just (UpToSync, MonthFigures 1 50000 0 0 50000)), MonthActivity (CalendarMonth 2023 12) Nothing],
+                          through = fromGregorian 2023 11 14,
+                          unconfirmed = LeftOut 0 0,
+                          balances = [BalancePoint (fromGregorian 2023 11 14) 50000]
+                        }
+                  )
+                ]
+            )
+
+    -- The chain goes on to the block 800003 above the block 800002 that
+    -- both reached, and a sync ends for wallet0 alone: wallet1 is behind,
+    -- on the same chain. 50000 for wallet0 and 30000 for wallet1.
+    it "is not stale, and refuses nothing, when the chain only went on above it: two portfolios at two heights of one chain make a statement" $
+      inDatabaseE $ do
+        (mainPool, secondPool) <- bothAt800002
+        _ <- syncWith (twoWalletsStore {fakeBest = blockAt 800003 7, fakeBlocks = [blockAt 800002 1, blockAt 800003 7]}) mainPool
+        syncedBlock mainPool `dbShouldBeE` Just (SyncedBlock (headerHash (blockAt 800003 7).header) 800003)
+        staleness secondPool `dbShouldBeE` Just InMainChain
+        balancesStated EveryWallet `dbShouldBeE` Right [[50000], [30000]]
+
+    -- The store of the next sync is at the block 799950, 52 blocks under
+    -- the block that both portfolios reached: it knows less than wallet1
+    -- read, and hw does not add the two up either
+    it "is stale when the store of a later sync of another portfolio has not reached its block, until its own sync with that store" $
+      inDatabaseE $ do
+        (mainPool, secondPool) <- bothAt800002
+        let behind = twoWalletsStore {fakeBest = blockAt 799950 1, fakeBlocks = [blockAt 799950 1]}
+        _ <- syncWith behind mainPool
+        staleness secondPool `dbShouldBeE` Just Stale
+        _ <- syncWith behind secondPool
+        staleness mainPool `dbShouldBeE` Just InMainChain
+        staleness secondPool `dbShouldBeE` Just InMainChain
+
+    -- Portfolio 0 of the test wallet on bch reached a block of the store
+    -- of bch, which the store of btc does not have
+    it "is told for its own network alone: a sync on another network says nothing of it" $
+      inDatabaseE $ do
+        mainPool <- account
+        cashPool <- (`portfolioPool` bch) <$> testPortfolio
+        _ <- nextAddress cashPool
+        _ <- sync cfg (toStore (cashPaymentStore {fakeBest = blockAt 800005 3, fakeBlocks = [blockAt 800005 3]})) cashPool Incremental noQuestion
+        _ <- syncWith paymentStore mainPool
+        staleness cashPool `dbShouldBeE` Just InMainChain
 
   describe "A full sync, over a database gone wrong" $ do
     let -- The pool with the two payments, and the store that has them

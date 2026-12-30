@@ -1559,19 +1559,19 @@ last one with a transaction of any portfolio, so the statement of
 portfolios that reached that block is made. When no transaction lies above
 the block of the portfolio that is behind, the statement is made.
 
-`hw` refuses a statement, for a day or for now, when the last syncs of two
-of its portfolios saw two different blocks at the same height. The chain
-sometimes replaces its last blocks with others. A sync that then ends for
-one portfolio only, as when its server fails partway, leaves the other
-portfolio with the balances of the blocks that were replaced. The statement
-would add up the balances of two states of the chain, which the wallets
-never held together:
+`hw` refuses a statement, for a day or for now, when the last sync of one of
+its portfolios reached a block that the chain replaced since. The chain
+sometimes replaces its last blocks with others. A sync that then reads one
+portfolio only, as the sync that follows a payment does, or as when its
+server fails partway, leaves the other portfolio with the balances of the
+blocks that were replaced. The statement would add up the balances of two
+states of the chain, which the wallets never held together:
 
 ```console
 $ hw report balances.pdf --balances
-Error: The last syncs of portfolio0 and portfolio1 on btc saw two different
-blocks at height 800001: the chain changed between them, and the statement would
-mix its two states. Run hw sync first
+Error: The block that the last sync of portfolio1 on btc reached, at height
+800001, was not in the chain at a later sync of another portfolio: the statement
+would count blocks that the chain may have replaced. Run hw sync first
 ```
 
 Run `sync` without options, then `report` again. A portfolio that the
@@ -1580,15 +1580,15 @@ the network: the blocks of every portfolio say where a statement stops.
 [`activity`](transactions.md#hw-activity) is refused in the same way, for
 the portfolio that it shows.
 
-`hw` tells two blocks apart by their hashes. It keeps two hashes of each
-sync of a portfolio: that of the last block, and that of the block a hundred
-blocks below it, as [`sync`](wallets-and-portfolios.md#hw-sync) explains. It
-keeps none for the block of a transaction. So it sees two such portfolios
-when they stopped at the same height, and when they stopped a hundred blocks
-from each other: the lower block of the one is then at the height where the
-other stopped. When the blocks that `hw` kept for two portfolios share no
-height, `hw` cannot tell that the two are on two states of the chain, and it
-makes the statement.
+`hw` knows this from the syncs themselves. Each sync of a portfolio asks its
+server about the block that the last sync of every other portfolio of the
+network reached, and `hw` keeps the answer with that portfolio: whether the
+block is still in the chain. The heights of the blocks do not matter, so two
+portfolios that stopped at different heights are seen too. A block that the
+server does not have yet counts as replaced: a sync with a server that is
+behind gives the same refusal. The refusal ends with the next sync of the
+portfolio that it names, or when a later sync of another portfolio finds the
+block in the chain again.
 
 `hw` also refuses a statement, for a day or for now, when a portfolio it
 covers has an address on a network and never synced there, while another
@@ -1658,11 +1658,11 @@ whose text is in the folder `fonts` of the source.
 >   now is refused that way too. Run `sync`, then `report` again, as **The
 >   last sync** explains above. The last block with a transaction that a
 >   statement names is then never higher than the block of the last sync.
-> - **`hw` refuses a statement when the last syncs of two of its portfolios
->   saw two different blocks at the same height.** The chain replaced
->   its last blocks between the two syncs, and the statement would add up
->   balances of both states. Run `sync`, then `report` again, as **The last
->   sync** explains above.
+> - **`hw` refuses a statement when the last sync of one of its portfolios
+>   reached a block that the chain replaced since.** A later sync of another
+>   portfolio no longer found that block in the chain, and the statement
+>   would add up balances of both states. Run `sync`, then `report` again, as
+>   **The last sync** explains above.
 > - **`--date` is the day of a balance statement, and `--from` and `--to` the
 >   period of an account statement.** `hw` refuses a date option that does
 >   not go with the report, so that it never ignores one without telling

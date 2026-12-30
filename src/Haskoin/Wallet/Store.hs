@@ -86,7 +86,8 @@ data Store n = Store
     storeBestBlock :: ExceptT Failure IO (Store.BlockData n),
     -- | The blocks the store knows at each of the heights, in the main
     -- chain or not, without their lists of transactions: one question for
-    -- all the heights. A height the store has no block at gives none.
+    -- all the heights, which the web store sends a hundred heights at a
+    -- time ('requestBatch'). A height the store has no block at gives none.
     storeBlocksAtHeights :: [BlockHeight] -> ExceptT Failure IO [Store.BlockData n],
     -- | The latest blocks of the main chain, newest first: a hundred at
     -- most, without their lists of transactions
@@ -1062,11 +1063,12 @@ unreachableStore host reason =
     indexerHint net =
       ". It is the indexer that hw runs for " <> net.name <> ", which may not run. To see why:\n  hw indexerstatus --network " <> net.name
 
--- | How many addresses or transactions one request to the store asks
--- about. A question about more of them goes in several requests. The store
--- puts no limit on a request; a hundred keeps each one short. The sync
--- asks again in halves a batch of transactions whose answer passes
--- 'answerLimit' ('TxsTooLarge').
+-- | How many addresses, transactions or heights one request to the store
+-- asks about. A question about more of them goes in several requests. A
+-- store refuses a request that names too many (Haskoin Store 4 takes five
+-- thousand unless it is set otherwise), and a hundred keeps each one
+-- short. The sync asks again in halves a batch of transactions whose
+-- answer passes 'answerLimit' ('TxsTooLarge').
 requestBatch :: Natural
 requestBatch = 100
 
@@ -1301,8 +1303,8 @@ webStore connections net host =
       -- answer, and waits for nothing ('checkedOnce' does both)
       storeHealthAgain = health,
       storeBestBlock = orFail . reachableBest host =<< call getBlockBest (GetBlockBest (NoTx True)),
-      storeBlocksAtHeights = \heights ->
-        callList getBlockHeights (GetBlockHeights (HeightsParam (fromIntegral <$> heights)) (NoTx True)),
+      storeBlocksAtHeights =
+        batched callFailed $ \heights -> askList getBlockHeights (GetBlockHeights (HeightsParam (fromIntegral <$> heights)) (NoTx True)),
       storeLatestBlocks = callList getBlockLatest (GetBlockLatest (NoTx True)),
       storeBlockTransactions = callList getTxsBlock . GetTxsBlock,
       storeBalances =

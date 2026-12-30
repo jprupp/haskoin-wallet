@@ -3892,6 +3892,39 @@ otherBuildSpec =
             )
         run `shouldNotSatisfy` printed "xception"
 
+    -- An earlier build did not keep whether a later sync of another
+    -- portfolio still found that block in the chain, which activity and
+    -- report go by. The row does not read.
+    it "is refused by activity when the block of the last sync of the portfolio has no column that says whether it is stale, with no trace of an exception" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        inDatabaseFile (databaseOf home) (rawExecute "alter table d_b_synced_block drop column stale" [])
+        run <- hw home ["activity"] []
+        runExit run `shouldBe` ExitFailure 1
+        run
+          `shouldSatisfy` printedSentence
+            ( "The database "
+                <> Text.pack (databaseOf home)
+                <> " does not have the tables of this hw (its table d_b_synced_block has other columns), so another build of hw made it."
+            )
+        run `shouldNotSatisfy` printed "xception"
+
+    -- The sync of a portfolio says of the other portfolios of the
+    -- network whether their blocks are stale, once it has stored its own
+    it "is refused by a sync when the blocks of the last syncs have no column that says whether they are stale, with no trace of an exception" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        inDatabaseFile (databaseOf home) (rawExecute "alter table d_b_synced_block drop column stale" [])
+        run <- hw home ["sync"] []
+        runExit run `shouldBe` ExitFailure 1
+        run
+          `shouldSatisfy` printedSentence
+            ( "The database "
+                <> Text.pack (databaseOf home)
+                <> " does not have the tables of this hw (its table d_b_synced_block has other columns), so another build of hw made it."
+            )
+        run `shouldNotSatisfy` printed "xception"
+
     -- An earlier build kept no clock time for the last sync, which
     -- portfolios gives
     it "is refused by portfolios when the last sync has no column for the time it ended, with no trace of an exception" $

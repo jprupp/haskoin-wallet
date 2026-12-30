@@ -94,8 +94,7 @@ module Haskoin.Wallet.Workflow.TestUtils
     lastSyncInJanuary,
     portfolio1SyncInNovember,
     portfolio1StoppedAt800000,
-    portfolio1OnAnotherBlock,
-    portfolio1SettledOnAnotherBlock,
+    portfolio1Stale,
     activityTextOn,
     pendingPayments,
     everyPendingState,
@@ -908,28 +907,16 @@ portfolio1StoppedAt800000 home =
   inDatabaseFile (databaseOf home) $
     rawExecute "update d_b_synced_block set height = 800000 where portfolio in (select id from d_b_portfolio where \"index\" = 1)" []
 
--- | Set the hash of the block that the last sync of portfolio1 reached
--- to 62 zeros then 01, on every network it synced with: its height and
--- its time stay those of its own last sync. The other portfolios keep
--- their block. portfolio1 is then at another block than a portfolio that
--- stopped at the same height: a state that takes a reorganisation, then
--- a sync that ends for one portfolio alone, to reach through hw.
-portfolio1OnAnotherBlock :: FilePath -> IO ()
-portfolio1OnAnotherBlock home =
+-- | Say that the block the last sync of portfolio1 reached is stale, on
+-- every network it synced with: what a later sync of another portfolio
+-- stores when it no longer finds that block in the chain. The blocks
+-- themselves stay those of its own last sync. It is a state that takes a
+-- reorganisation, then a sync that ends for one portfolio alone, to
+-- reach through hw: @SyncSpec@ reaches it by such a sync.
+portfolio1Stale :: FilePath -> IO ()
+portfolio1Stale home =
   inDatabaseFile (databaseOf home) $
-    rawExecute "update d_b_synced_block set block = '0000000000000000000000000000000000000000000000000000000000000001' where portfolio in (select id from d_b_portfolio where \"index\" = 1)" []
-
--- | Set the block that the last sync of portfolio1 reached to the block
--- 800102, and its settled block to a block 800002 whose hash is 62
--- zeros then 01, on every network it synced with. The other portfolios
--- keep their blocks. The settled block of portfolio1 is then another
--- block than the one a portfolio that stopped at the height 800002
--- reached: a state that takes a reorganisation, a sync that ends for one
--- portfolio alone, and a hundred blocks, to reach through hw.
-portfolio1SettledOnAnotherBlock :: FilePath -> IO ()
-portfolio1SettledOnAnotherBlock home =
-  inDatabaseFile (databaseOf home) $
-    rawExecute "update d_b_synced_block set height = 800102, settled_height = 800002, settled_block = '0000000000000000000000000000000000000000000000000000000000000001' where portfolio in (select id from d_b_portfolio where \"index\" = 1)" []
+    rawExecute "update d_b_synced_block set stale = 1 where portfolio in (select id from d_b_portfolio where \"index\" = 1)" []
 
 -- | What activity writes with --json in a home, for as many months as
 -- given and on the one network given or on each shown one, on a computer

@@ -528,25 +528,26 @@ make the account statement of that month.
 
 **The portfolios must be on one state of the chain.** The chain sometimes
 replaces its last blocks with others. `activity` cuts the months by the
-blocks of every portfolio on the network, as a statement does. When the last
-sync of another portfolio saw another block than the last sync of this
-portfolio at the same height, `hw` does not know which of the two blocks
-stands, and a block of the other state could move a transaction to another
-month. So `activity` is refused, exactly when `report` refuses the account
-statement of this portfolio for that reason:
+blocks of every portfolio on the network, as a statement does. When a sync
+of one portfolio no longer finds in the chain the block that the last sync
+of another portfolio reached, that other portfolio still holds the
+transactions of the blocks that were replaced, and a block of the other
+state could move a transaction to another month. So `activity` is refused,
+exactly when `report` refuses the account statement of this portfolio for
+that reason:
 
 ```console
 $ hw activity
-Error: The last syncs of portfolio0 and portfolio1 on btc saw two different
-blocks at height 800001: the chain changed between them, and the figures would
-mix its two states. Run hw sync first
+Error: The block that the last sync of portfolio1 on btc reached, at height
+800001, was not in the chain at a later sync of another portfolio: the figures
+would count blocks that the chain may have replaced. Run hw sync first
 ```
 
 Run `sync`, then `activity` again. The refusal is that of the whole command,
-and no figure is shown: `--network` still shows another network. A portfolio
-that has no confirmed transaction on the network refuses nothing. **The last
-sync**, under [`report`](the-wallet.md#hw-report), says which blocks `hw`
-compares, and what it cannot see.
+and no figure is shown: `--network` still shows another network. Another
+portfolio that has no confirmed transaction on the network refuses nothing.
+**The last sync**, under [`report`](the-wallet.md#hw-report), says how `hw`
+knows that a block was replaced, and when the refusal ends.
 
 **With `--json`**, each network is a group, as in `txs`:
 

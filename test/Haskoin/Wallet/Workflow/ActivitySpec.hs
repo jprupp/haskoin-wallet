@@ -251,23 +251,23 @@ olderSyncSpec =
 
 -- One sync brought portfolio0 and portfolio1 to the block 800002, and
 -- portfolio1 holds the 40000 that portfolio0 paid it. The block of
--- portfolio1 has another hash here ('portfolio1OnAnotherBlock'): the
--- account statement of portfolio0 is refused, and its figures with it.
+-- portfolio1 is stale here ('portfolio1Stale'): the account statement of
+-- portfolio0 is refused, and its figures with it.
 twoStatesSpec :: Spec
 twoStatesSpec =
-  describe "The activity of a portfolio when the last sync of another portfolio reached another block at the same height" $ do
-    it "is refused, names both portfolios and the height, and says to sync first" $
+  describe "The activity of a portfolio when the last sync of another portfolio reached a block that the chain replaced since" $ do
+    it "is refused, names that portfolio and the height of its block, and says to sync first" $
       withChain paidToPortfolio1Chain $ \home _ -> do
         syncedTwoPortfolios home
-        portfolio1OnAnotherBlock home
+        portfolio1Stale home
         run <- hw home ["activity"] []
         run.runExit `shouldBe` ExitFailure 1
-        run `shouldSatisfy` printedSentence "The last syncs of portfolio0 and portfolio1 on btc saw two different blocks at height 800002: the chain changed between them, and the figures would mix its two states. Run hw sync first"
+        run `shouldSatisfy` printedSentence "The block that the last sync of portfolio1 on btc reached, at height 800002, was not in the chain at a later sync of another portfolio: the figures would count blocks that the chain may have replaced. Run hw sync first"
 
     -- 50000 - 41000 = 9000 in portfolio0
     it "is answered again after the sync that the refusal asks for" $
       withChain paidToPortfolio1Chain $ \home _ -> do
         syncedTwoPortfolios home
-        portfolio1OnAnotherBlock home
+        portfolio1Stale home
         _ <- answer home ["sync"] []
         (fmap (take 1 . closings) <$> activityIn home ["--months", "2"]) `shouldReturn` Right [9000]

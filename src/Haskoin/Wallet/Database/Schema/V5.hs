@@ -105,7 +105,10 @@
 -- reorganisation of the chain moves that block past it for the others. The
 -- row also has the clock time at which that sync ended, in synced: the time
 -- of the block, in time, says how far the wallet read the chain, and not
--- when it last asked.
+-- when it last asked. And it has whether that block is stale: a later sync
+-- of another portfolio of the network no longer found it in the chain, so
+-- what this portfolio read is of blocks that the chain replaced
+-- ("Haskoin.Wallet.Database.BestBlock").
 --
 -- The keys are made for large wallets. An address is keyed by its account,
 -- its chain and its index, the order the command addresses lists it in, and
@@ -431,6 +434,7 @@ DBSyncedBlock
   settledBlock Text
   settledHeight Int
   synced UTCTime
+  stale Bool
   Primary portfolio network
   deriving Show
   deriving Eq

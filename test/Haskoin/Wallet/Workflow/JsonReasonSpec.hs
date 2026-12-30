@@ -164,14 +164,15 @@ syncFirstSpec =
         jsonText home ["report", home </> "balances.pdf", "--balances"] `shouldReturn` (ExitFailure 1, syncFirstText)
 
 -- One sync brought portfolio0 and portfolio1 to the block 800002. The
--- block of portfolio1 has another hash here.
+-- block of portfolio1 is stale here, as a later sync of portfolio0 alone
+-- leaves it after the chain replaced that block.
 twoStatesSpec :: Spec
 twoStatesSpec =
-  describe "The whole answer of activity when the last syncs of two portfolios saw two different blocks at one height, with --json" $
+  describe "The whole answer of activity when the last sync of a portfolio reached a block that the chain replaced since, with --json" $
     it "has the reason syncfirst, as the answer of report has" $
       withChain paidToPortfolio1Chain $ \home _ -> do
         syncedTwoPortfolios home
-        portfolio1OnAnotherBlock home
+        portfolio1Stale home
         jsonText home ["activity"] `shouldReturn` (ExitFailure 1, twoStatesText)
 
 -- A program names the portfolio of its command with --in-wallet and
@@ -396,7 +397,7 @@ syncFirstText =
 twoStatesText :: Text
 twoStatesText =
   [r|{
-  "error": "The last syncs of portfolio0 and portfolio1 on btc saw two different blocks at height 800002: the chain changed between them, and the figures would mix its two states. Run hw sync first",
+  "error": "The block that the last sync of portfolio1 on btc reached, at height 800002, was not in the chain at a later sync of another portfolio: the figures would count blocks that the chain may have replaced. Run hw sync first",
   "reason": "syncfirst",
   "type": "error"
 }

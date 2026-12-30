@@ -14,11 +14,25 @@ being on another chain, and `sync --new-chain`.
 - A chain of 100 blocks or fewer has its first block as settled block, which
   every chain of the network shares: no refusal comes from it.
 
+## A stale block
+
+- The row has `stale`: a later sync of another pool of the network did not
+  find the reached block in the main chain of its store. `report` and
+  `activity` refuse on it (`pdf-reports.md`); `sync` prints nothing of it.
+- Each sync writes it for every other pool of the network, both ways
+  (`markOthers`), from `staleElsewhere` of `chainSeen`, in the savepoint of
+  the sync. A pool's own sync clears its own (`updateSyncedBlock`).
+- The heights of the other pools go in the one question of `seenChain`. The
+  web store sends them a hundred at a time (`batched`): Store 4 refuses more
+  than 5000 heights in one request (`maxFullItemCount`).
+
 ## Tests
 
 - A store of `TestUtils.hs` has `deepBlock` at every height below the blocks
   it lists. For another chain, list another block at the height of the best
   block less 100. For a server that is behind, lower `fakeBest`.
+- A stale pool by hand: `poolStale` (`TestUtils.hs`). A sync of a second
+  pool asks about one more height: a spec that pins the heights asked changes.
 - The `Chain` of `HwTestUtils.hs` names a block by its height alone: it can be
   shorter, never another chain at the same height.
 - A regtest that calls `startAgain` under a wallet that synced: `sync` then

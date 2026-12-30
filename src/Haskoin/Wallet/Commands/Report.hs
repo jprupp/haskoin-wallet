@@ -13,6 +13,7 @@
 -- "Haskoin.Wallet.Report.PaymentConfirmation").
 module Haskoin.Wallet.Commands.Report
   ( cmdReport,
+    statementAt,
   )
 where
 
@@ -37,7 +38,7 @@ import Haskoin.Wallet.Commands.TagFilter (addressSelection, txSelection)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account (poolAccounts)
-import Haskoin.Wallet.Database.BestBlock (LastBlocks (..), getBest, lastBlocks)
+import Haskoin.Wallet.Database.BestBlock (LastReached (..), getBest, lastReached)
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
@@ -92,9 +93,9 @@ import Numeric.Natural (Natural)
 -- --portfolio give the statement of those that are up to date
 -- ('Haskoin.Wallet.Report.Statement.refuseBehind'). So does a
 -- portfolio whose last sync stopped under a block the statement counts
--- ('Haskoin.Wallet.Report.Statement.refuseAhead'), and so do two
--- portfolios whose last syncs saw two different blocks at one height
--- ('Haskoin.Wallet.Report.Statement.refuseTwoChains').
+-- ('Haskoin.Wallet.Report.Statement.refuseAhead'), and so does a
+-- portfolio whose last sync reached a block that the chain replaced
+-- since ('Haskoin.Wallet.Report.Statement.refuseTwoChains').
 --
 -- Everything that can refuse the report comes first: the options that do
 -- not go together, the days, the last syncs, a missing price. The server
@@ -333,16 +334,16 @@ poolHistory portfolio pool transactions = do
   return (On pool.poolNetwork (PoolHistory sync transactions))
 
 -- | How far a portfolio knows a network: the block its own last sync
--- reached there, with the time of that block, and the settled block of
--- that sync, which the sync stores with it ('lastBlocks'). A portfolio
+-- reached there, with the time of that block, and whether a later sync
+-- of another portfolio still found it in the chain ('lastReached'). A portfolio
 -- that never synced there counts as not synced when it has an address
 -- on the network, by the rule of the views ('sectionSync'): one without
 -- an address holds nothing.
 poolSync :: Portfolio -> Pool n -> ExceptT Failure (DB IO) PoolSync
 poolSync portfolio pool = do
-  blocks <- lastBlocks pool
-  case blocks of
-    Just kept -> return (PoolReached (syncedTo kept) kept.lastSettled)
+  reached <- lastReached pool
+  case reached of
+    Just kept -> return (PoolReached (syncedTo kept) kept.reachedStaleness)
     Nothing -> do
       accounts <- lift $ poolAccounts pool
       state <- sectionSync portfolio pool.poolNetwork accounts

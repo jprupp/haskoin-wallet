@@ -6,11 +6,13 @@
 -- transactions txs lists, and those of the coins coins lists and the
 -- builder spends. Also the block the last sync of each pool reached, a
 -- portfolio on a network, which the best block of the network cannot
--- stand for: each pool is synced apart. And the settled block stored with
--- it, a hundred blocks below.
+-- stand for: each pool is synced apart. The settled block stored with
+-- it, a hundred blocks below. And whether a later sync of another pool
+-- still found the block of a pool in the chain.
 module Haskoin.Wallet.Database.BestBlockSpec (spec) where
 
 import Control.Monad.Trans (lift)
+import Data.List (sortOn)
 import Data.Time (UTCTime (..), fromGregorian)
 import qualified Database.Persist as P
 import Database.Persist.Sql (PersistValue (..))
@@ -27,6 +29,7 @@ spec :: Spec
 spec = do
   storedSpec
   syncedSpec
+  staleSpec
   lastSyncSpec
   settledSpec
   confirmationsSpec
@@ -187,17 +190,16 @@ syncedSpec =
         lift $ updateBest btc nextBitcoinBlock 814038 1698523063
         syncedBlock pool `dbShouldBeE` Just (SyncedBlock bitcoinBlock 814037)
 
-    -- A statement names the block and dates it, and compares it and the
-    -- settled block with those of the other portfolios: it reads the
-    -- three at once. Block 814037 was mined on 2023-10-28 at 19:47:43
-    -- UTC, which is 1698522463 seconds after 1970.
-    it "is read with the time of its header and the settled block of its sync at once, as they were stored, and is nothing with them before the first sync of the pool" $
+    -- A statement names the block and dates it, and rests on it only
+    -- when it is not stale: it reads the three at once. Block 814037 was
+    -- mined on 2023-10-28 at 19:47:43 UTC, which is 1698522463 seconds
+    -- after 1970.
+    it "is read with the time of its header at once, as they were stored, as a block that is in the chain, and is nothing before the first sync of the pool" $
       inDatabaseE $ do
         pool <- testPool
-        lastBlocks pool `dbShouldBeE` Nothing
+        lastReached pool `dbShouldBeE` Nothing
         lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin seenTime
-        lastBlocks pool
-          `dbShouldBeE` Just (LastBlocks (SyncedBlock bitcoinBlock 814037) 1698522463 (SyncedBlock "000000000003ba27aa200b1cecaad478d2b00432346c3f1f3986da1afd33e506" 813937))
+        lastReached pool `dbShouldBeE` Just (LastReached (SyncedBlock bitcoinBlock 814037) 1698522463 InMainChain)
 
     -- Portfolio 1 synced ten minutes after portfolio 0, at the next
     -- block, which is then the best block of the network
@@ -208,8 +210,8 @@ syncedSpec =
         lift $ updateSyncedBlock (portfolioPool first btc) reachedBitcoin 1698522463 settledBitcoin seenTime
         lift $ updateSyncedBlock (portfolioPool second btc) (SyncedBlock nextBitcoinBlock 814038) 1698523063 (SyncedBlock (fakeBlockHash 3) 813938) seenTime
         lift $ updateBest btc nextBitcoinBlock 814038 1698523063
-        (fmap (.lastReachedTime) <$> lastBlocks (portfolioPool first btc)) `dbShouldBeE` Just 1698522463
-        (fmap (.lastReachedTime) <$> lastBlocks (portfolioPool second btc)) `dbShouldBeE` Just 1698523063
+        (fmap (.reachedTime) <$> lastReached (portfolioPool first btc)) `dbShouldBeE` Just 1698522463
+        (fmap (.reachedTime) <$> lastReached (portfolioPool second btc)) `dbShouldBeE` Just 1698523063
 
     it "is refused when its stored time is no Unix time" $
       inDatabaseE $ do
@@ -218,9 +220,9 @@ syncedSpec =
         lift $ P.update (DBSyncedBlockKey pool.poolPortfolio (poolNetworkName pool)) [DBSyncedBlockTime P.=. (-1)]
         lift $
           dbShouldFailWith "The block the last sync of the portfolio reached does not read: sync --full stores it again" $
-            lastBlocks pool
+            lastReached pool
 
-    it "is stored under its portfolio and the name of its network, with the hash as it is displayed, the time of the block in seconds and the time the sync ended in UTC" $
+    it "is stored under its portfolio and the name of its network, with the hash as it is displayed, the time of the block in seconds, the time the sync ended in UTC, and 0 for a block that is not stale" $
       inDatabaseE $ do
         pool <- testPool
         lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin seenTime
@@ -232,9 +234,90 @@ syncedSpec =
                             PersistInt64 1698522463,
                             PersistText "000000000003ba27aa200b1cecaad478d2b00432346c3f1f3986da1afd33e506",
                             PersistInt64 813937,
-                            PersistText "2023-11-14T22:13:20Z"
+                            PersistText "2023-11-14T22:13:20Z",
+                            PersistInt64 0
                           ]
                         ]
+
+{- Whether the block of a pool is stale -}
+
+-- Portfolios 0, 1 and 2 of the test wallet synced on Bitcoin. The first
+-- two reached the block 814037, and the third the block 814038.
+staleSpec :: Spec
+staleSpec =
+  describe "Whether the block the last sync of a pool reached is stale" $ do
+    let threeSynced = do
+          first <- (`portfolioPool` btc) <$> testPortfolio
+          second <- (`portfolioPool` btc) <$> nextPortfolioOf testMnemonic
+          third <- (`portfolioPool` btc) <$> nextPortfolioOf testMnemonic
+          lift $ updateSyncedBlock first reachedBitcoin 1698522463 settledBitcoin seenTime
+          lift $ updateSyncedBlock second reachedBitcoin 1698522463 settledBitcoin seenTime
+          lift $ updateSyncedBlock third (SyncedBlock nextBitcoinBlock 814038) 1698523063 (SyncedBlock (fakeBlockHash 3) 813938) seenTime
+          return (first, second, third)
+        staleness pool = fmap (.reachedStaleness) <$> lastReached pool
+
+    it "is said of each other pool of the network that reached a block given, and of no other pool" $
+      inDatabaseE $ do
+        (first, second, third) <- threeSynced
+        lift $ markOthers third [SyncedBlock bitcoinBlock 814037]
+        staleness first `dbShouldBeE` Just Stale
+        staleness second `dbShouldBeE` Just Stale
+        staleness third `dbShouldBeE` Just InMainChain
+
+    -- The block 814038 is the block of the third pool, the one that says
+    -- it of the others
+    it "is not said of the pool whose sync says it of the others, though its own block is given" $
+      inDatabaseE $ do
+        (first, _, third) <- threeSynced
+        lift $ markOthers third [SyncedBlock nextBitcoinBlock 814038]
+        staleness third `dbShouldBeE` Just InMainChain
+        staleness first `dbShouldBeE` Just InMainChain
+
+    it "ends for every other pool whose block is no longer given, whatever was said before" $
+      inDatabaseE $ do
+        (first, second, third) <- threeSynced
+        lift $ markOthers third [SyncedBlock bitcoinBlock 814037]
+        lift $ markOthers first []
+        staleness second `dbShouldBeE` Just InMainChain
+        staleness third `dbShouldBeE` Just InMainChain
+
+    it "ends for a pool when its own sync stores the block it reached" $
+      inDatabaseE $ do
+        (first, _, third) <- threeSynced
+        lift $ markOthers third [SyncedBlock bitcoinBlock 814037]
+        lift $ updateSyncedBlock first (SyncedBlock nextBitcoinBlock 814038) 1698523063 (SyncedBlock (fakeBlockHash 3) 813938) seenTime
+        staleness first `dbShouldBeE` Just InMainChain
+
+    -- Portfolio 0 reached a block with the same hash and height on
+    -- Bitcoin Cash, which is another chain
+    it "is said on the network of the sync alone" $
+      inDatabaseE $ do
+        (_, _, third) <- threeSynced
+        cashPool <- (`portfolioPool` bch) <$> testPortfolio
+        lift $ updateSyncedBlock cashPool reachedBitcoin 1698522463 settledBitcoin seenTime
+        lift $ markOthers third [SyncedBlock bitcoinBlock 814037]
+        staleness cashPool `dbShouldBeE` Just InMainChain
+
+    -- The block 814037 at the height 814038 is no block that a pool reached
+    it "is said of a block by its hash and its height together" $
+      inDatabaseE $ do
+        (first, _, third) <- threeSynced
+        lift $ markOthers third [SyncedBlock bitcoinBlock 814038]
+        staleness first `dbShouldBeE` Just InMainChain
+
+    it "is asked about the blocks that the other pools of the network reached, each once, and not about the block of the pool itself" $
+      inDatabaseE $ do
+        (first, _, third) <- threeSynced
+        cashPool <- (`portfolioPool` bch) <$> testPortfolio
+        lift $ updateSyncedBlock cashPool (SyncedBlock (fakeBlockHash 9) 800000) 1698522463 settledBitcoin seenTime
+        (sortOn (.syncedHeight) <$> lift (reachedByOthers first)) `dbShouldBeE` [SyncedBlock bitcoinBlock 814037, SyncedBlock nextBitcoinBlock 814038]
+        lift (reachedByOthers third) `dbShouldBeE` [SyncedBlock bitcoinBlock 814037]
+
+    it "is asked about no block when no other pool of the network synced" $
+      inDatabaseE $ do
+        pool <- testPool
+        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin seenTime
+        lift (reachedByOthers pool) `dbShouldBeE` []
 
 {- The last sync of a pool -}
 

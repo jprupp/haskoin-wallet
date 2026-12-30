@@ -57,7 +57,7 @@ import Haskoin.Wallet.Cli.Response (AccountCounts (..), BackupFiles (..), Group 
 import Haskoin.Wallet.Cli.Style (Output (..), Style, putDoc, renderPlain, renderWithin)
 import Haskoin.Wallet.Config (Config (..), InPortfolio, NetworkHost (..), Server (..), configOfText)
 import Haskoin.Wallet.Contacts (Contact (..))
-import Haskoin.Wallet.Database (DB, DBAccount (..), DBAccountId, DBPendingTx (..), DBVersion (..), DBWallet (..), DBWalletId, Pool (..), hashBytes, migrateAll, poolNetworkName, runDBWith)
+import Haskoin.Wallet.Database (DB, DBAccount (..), DBAccountId, DBPendingTx (..), DBSyncedBlock, DBVersion (..), DBWallet (..), DBWalletId, EntityField (DBSyncedBlockStale), Key (DBSyncedBlockKey), Pool (..), hashBytes, migrateAll, poolNetworkName, runDBWith)
 import Haskoin.Wallet.Database.Account (AccountKeys (..), NetworkView (..), PortfolioView (..), createPortfolio, nextPortfolioIndex, poolAccountOf, seedWallet)
 import Haskoin.Wallet.Database.Address (AddressBalance (..), AddressView (..))
 import Haskoin.Wallet.Database.BestBlock (LastSync (..), SyncedBlock (..), updateBest, updateSyncedBlock)
@@ -615,6 +615,14 @@ poolSyncedTo to pool = lift $ do
   where
     reached = SyncedBlock (syncedToHash to) (syncedToHeight to)
     time = floor (utcTimeToPOSIXSeconds (syncedToTime to))
+
+-- | Store what a later sync of another pool of the network leaves in the
+-- row of a pool whose block it no longer found in the chain: the block
+-- that the last sync of the pool reached is stale
+-- (the type t'Haskoin.Wallet.Database.BestBlock.Staleness'). The pool has a
+-- last sync ('poolSyncedTo').
+poolStale :: Pool n -> ExceptT Failure (DB IO) ()
+poolStale pool = lift $ P.update (DBSyncedBlockKey pool.poolPortfolio (poolNetworkName pool)) [DBSyncedBlockStale P.=. True]
 
 -- | The BIP44 account of portfolio 0 of the test wallet on Bitcoin,
 -- m/44'/0'/0', the portfolio created when missing

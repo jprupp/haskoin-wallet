@@ -18,7 +18,7 @@ import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Containers.ListUtils (nubOrd)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (maybeToList)
+import Data.Maybe (listToMaybe, maybeToList)
 import Data.Time (Day, LocalTime (..), TimeZone, UTCTime, ZonedTime (..), getTimeZone, getZonedTime, utc)
 import Haskoin.Wallet.Activity
 import Haskoin.Wallet.Cli.Response
@@ -28,13 +28,13 @@ import Haskoin.Wallet.Commands.Scope (listedPools, workPortfolioOf)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account (poolAccounts)
-import Haskoin.Wallet.Database.BestBlock (LastBlocks (..), lastBlocks)
+import Haskoin.Wallet.Database.BestBlock (LastReached (..), Staleness (..), SyncedBlock (..), lastReached)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo (bareUnconfirmed, confirmedBlocksOf, poolHasTxs, settledHistoryWith)
 import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
 import Haskoin.Wallet.Report.AccountStatement (AccountEntry (..), accountEntry)
-import Haskoin.Wallet.Report.Statement (SyncedTo (..), blocksKept, syncedTo, unconfirmedLeftOut)
+import Haskoin.Wallet.Report.Statement (SyncedTo (..), syncedTo, unconfirmedLeftOut)
 import Numeric.Natural (Natural)
 
 -- | Answer with the activity of the active portfolio over as many months
@@ -82,9 +82,9 @@ activityAnswer cfg clock netM count = do
   groups <- forM pools $ \(On net pool) -> do
     accounts <- lift $ poolAccounts pool
     state <- sectionSync portfolio net accounts
-    blocks <- lastBlocks pool
+    reached <- lastReached pool
     let place = portfolioPlace portfolio (AnyNetwork net)
-    case blocks of
+    case reached of
       Just kept -> map ((place,) . Just) . maybeToList <$> poolActivity clock asked portfolio pool kept
       Nothing -> return [(place, Nothing) | state.sectionShownNotSynced]
   return $ ResponseActivity (concat groups)
@@ -92,8 +92,8 @@ activityAnswer cfg clock netM count = do
     asked = monthsUpTo count (monthOf clock.clockToday)
 
 -- | The activity of a portfolio on a network over the months given
--- ('monthlyActivity'), from what the database has now and the blocks hw
--- kept of the last sync of the portfolio there. Nothing when the
+-- ('monthlyActivity'), from what the database has now and what hw kept
+-- of the block that the last sync of the portfolio reached there. Nothing when the
 -- portfolio has no transaction there: txs then has no section for the
 -- network. A portfolio whose transactions are all dead or unconfirmed
 -- has one, with months that count none of them.
@@ -107,11 +107,11 @@ activityAnswer cfg clock netM count = do
 --
 -- The best block of the network is not read: it is that of the newest
 -- sync of any portfolio there, and the figures of a portfolio stop at its
--- own last sync ('lastBlocks').
+-- own last sync ('lastReached').
 --
 -- The days are read on the clock of this computer, each with the zone
 -- the computer had on that day, as in a statement.
-poolActivity :: (HwNetwork n) => Clock -> [CalendarMonth] -> Portfolio -> Pool n -> LastBlocks -> ExceptT Failure (DB IO) (Maybe Activity)
+poolActivity :: (HwNetwork n) => Clock -> [CalendarMonth] -> Portfolio -> Pool n -> LastReached -> ExceptT Failure (DB IO) (Maybe Activity)
 poolActivity clock asked portfolio pool kept = do
   listed <- lift $ poolHasTxs pool
   if not listed
@@ -129,7 +129,7 @@ poolActivity clock asked portfolio pool kept = do
           (\time -> Map.findWithDefault utc time zones)
           asked
           reached
-          kept.lastSettled
+          kept.reachedStaleness
           others
           (LeftOut (fromIntegral unconfirmed) amount)
           entries
@@ -141,23 +141,23 @@ poolActivity clock asked portfolio pool kept = do
 -- database has it: the block of each of its confirmed transactions
 -- there, which the rule that cuts a month needs, and which say with the
 -- height the portfolio of the activity reached where its figures stop
--- ('Haskoin.Wallet.Report.Statement.knownThrough'). Then the blocks hw
--- kept of its last sync there, which say whether it read the state of
--- the chain that the portfolio of the activity read.
+-- ('Haskoin.Wallet.Report.Statement.knownThrough'). Then whether the
+-- block its last sync reached there is stale, which says that it read
+-- another state of the chain than the portfolio of the activity.
 --
 -- Both are cheap, as the command runs each time a program shows the
 -- wallet. The blocks come from an index alone ('confirmedBlocksOf'). The
--- kept blocks are one row, and are read only for a portfolio that has a
--- confirmed transaction there: the figures rest on no other
+-- block it reached is one row, and is read only for a portfolio that has
+-- a confirmed transaction there: the figures rest on no other
 -- ('monthlyActivity').
 otherPool :: Pool n -> Portfolio -> ExceptT Failure (DB IO) OtherPool
 otherPool ownPool other = do
   blocks <- confirmedBlocksOf pool
-  kept <- if null blocks then return Nothing else lastBlocks pool
+  reached <- if null blocks then return Nothing else lastReached pool
   return
     OtherPool
       { ref = portfolioRef other,
-        kept = maybe [] (\found -> blocksKept (syncedTo found) found.lastSettled) kept,
+        staleAt = listToMaybe [kept.reachedBlock.syncedHeight | Just kept <- [reached], kept.reachedStaleness == Stale],
         blocks = [(height, Just time) | (height, time) <- blocks]
       }
   where

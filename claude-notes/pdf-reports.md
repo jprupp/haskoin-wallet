@@ -11,10 +11,10 @@ by.
   `poolSync` of `Commands/Report.hs` reads from `d_b_synced_block`. The rules
   are `refuseBehind` and `reachedByAll` (`Report/Statement.hs`). The payment
   confirmation alone reads the best block (`getBest`), for its confirmations.
-- `refuseBlocksApart` is the one rule and sentence for two hashes at one
-  height: it compares both kept blocks (reached, settled) of each pool that
-  `restedOn` gives `refuseTwoChains`, and of those `monthlyActivity` gives it.
-  Through hw: `portfolio1OnAnotherBlock`, `portfolio1SettledOnAnotherBlock`.
+- `refuseStaleBlock` is the one rule and sentence for two states of the
+  chain: it names the first stale pool (`sync-chain.md`) among those that
+  `staleUnder` gives `refuseTwoChains`, and those `monthlyActivity` gives it.
+  It compares no hash. Through hw: `portfolio1Stale`; by real syncs: `SyncSpec`.
 - A transaction row has no block hash, only a height and a time. Do not tell
   two blocks apart by a time of a transaction against the time of a sync:
   the fake store dates every transaction 14 Nov 2023, whatever its block.
@@ -24,8 +24,8 @@ by.
   `portfolio1LeftOut`, then `portfolio1StoppedAt800000`.
 - Tests: a pool of the builders (`savings`, `spending`) never synced, which
   refuses nothing until another pool of its network has a block. `reaching`
-  (`Report/TestUtils.hs`) gives one, which is its settled block too, and
-  `reachingAbove` another settled block.
+  (`Report/TestUtils.hs`) gives one that is in the chain, and
+  `reachingStale` one that is stale.
 - A pool behind or never synced, through hw: `portfolio1LeftOut`,
   `portfolio1SyncInNovember`, `portfolio1WithAddress`.
 - A console block of the manual with the refusal for a day: the day must be
