@@ -169,7 +169,8 @@ data ServerReason
     ServerDown
   | -- | The store answers, and cannot serve now: it says that it is not
     -- healthy, that it still loads its unconfirmed transactions or that
-    -- it is busy, or its chain ends below the block the wallet synced to
+    -- it is busy, its chain ends below the block the wallet synced to, or
+    -- its chain changed during the sync. The same command may work later.
     ServerNotReady
   | -- | The store says that it serves another network
     WrongNetwork

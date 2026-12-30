@@ -120,6 +120,21 @@ spec = do
         accId <- bip44Id pool
         genExtAddress cfg accId ""
       syncWith store pool = sync cfg (toStore store) pool Incremental noQuestion
+      -- The portfolios of 'account' and 'secondAccount', each synced with
+      -- 'twoWalletsStore', at the block 800002: the first holds 50000 and
+      -- the second 30000
+      bothAt800002 = do
+        mainPool <- account
+        secondPool <- secondAccount
+        _ <- syncWith twoWalletsStore mainPool
+        _ <- syncWith twoWalletsStore secondPool
+        return (mainPool, secondPool)
+      -- The balance of each address that holds something on btc, for
+      -- each portfolio that a balance statement of now covers
+      balancesStated scope = do
+        portfolios <- lift getAllPortfolios
+        made <- lift . runExceptT $ statementAt cfg portfolios (\zoneAt -> balanceStatement scope zoneAt AtPreparation)
+        return (map (map holdingBalance . holdingsAddresses) . concatMap assetPortfolios . take 1 . statementAssets <$> made)
 
   describe "Syncing a portfolio on a network" $ do
     it "stores a received payment, its coin and the best block" $
@@ -324,8 +339,9 @@ spec = do
 
     -- The best block of the store is 800002. The first sync has no block
     -- of its own, and asks for the block a hundred below, 799902. The
-    -- next ones also ask for the block the sync before reached.
-    it "asks the store about its blocks in one question, on an incremental sync and on a full one" $
+    -- next ones also ask for the block the sync before reached. Each ends
+    -- with a question about 800002 alone, whether it is still there.
+    it "asks the store about its blocks in one question, and at the end about its best block again, on an incremental sync and on a full one" $
       inDatabaseE $ do
         pool <- account
         asked <- liftIO $ newIORef []
@@ -333,7 +349,7 @@ spec = do
         _ <- sync cfg store pool Incremental noQuestion
         _ <- sync cfg store pool Full noQuestion
         _ <- sync cfg store pool Incremental noQuestion
-        liftIO $ readIORef asked `shouldReturn` [[799902], [799902, 800002], [799902, 800002]]
+        liftIO $ readIORef asked `shouldReturn` [[799902], [800002], [799902, 800002], [800002], [799902, 800002], [800002]]
 
     it "keeps every coin of an address with two hundred of them" $
       inDatabaseE $ do
@@ -1393,8 +1409,9 @@ spec = do
         -- below, and about the block a hundred below the best one,
         -- 799903. The first also asks about the block 800003 that the
         -- other portfolio reached, which it has reached itself when the
-        -- second asks.
-        liftIO $ readIORef asked `shouldReturn` [[799902, 799903, 800002, 800003], [799903, 800003]]
+        -- second asks. Each sync ends with a question about the best block
+        -- alone, whether it is still there.
+        liftIO $ readIORef asked `shouldReturn` [[799902, 799903, 800002, 800003], [800003], [799903, 800003], [800003]]
 
     -- No reorganisation tells of it: only looking at every address does
     it "makes a sync look at every address when the portfolio has no block it last synced to" $
@@ -1672,21 +1689,9 @@ spec = do
     -- block 800002 and goes on to the block 800003, and no longer lists
     -- the payment to wallet1 ('secondLeftOutStore'): on that chain the
     -- wallets hold 50000, and they held 80000 on the first.
-    let bothAt800002 = do
-          mainPool <- account
-          secondPool <- secondAccount
-          _ <- syncWith twoWalletsStore mainPool
-          _ <- syncWith twoWalletsStore secondPool
-          return (mainPool, secondPool)
-        staleness pool = fmap (.reachedStaleness) <$> lastReached pool
+    let staleness pool = fmap (.reachedStaleness) <$> lastReached pool
         unreachable = "The store at https://api.haskoin.com/ could not be reached: the connection failed"
         failsOnCoins store = store {storeUnspents = \_ -> throwError unreachable}
-        -- The balance of each address that holds something on btc, for
-        -- each portfolio that a balance statement of now covers
-        balancesStated scope = do
-          portfolios <- lift getAllPortfolios
-          made <- lift . runExceptT $ statementAt cfg portfolios (\zoneAt -> balanceStatement scope zoneAt AtPreparation)
-          return (map (map holdingBalance . holdingsAddresses) . concatMap assetPortfolios . take 1 . statementAssets <$> made)
         -- What activity answers on btc for the active portfolio on 15
         -- Dec 2023, on a clock at UTC, for November and December
         activityOnBtc = lift . runExceptT $ activityAnswer cfg (Clock (fromGregorian 2023 12 15) (const (return utc))) (Just (AnyNetwork btc)) 2
@@ -1808,6 +1813,62 @@ spec = do
         _ <- sync cfg (toStore (cashPaymentStore {fakeBest = blockAt 800005 3, fakeBlocks = [blockAt 800005 3]})) cashPool Incremental noQuestion
         _ <- syncWith paymentStore mainPool
         staleness cashPool `dbShouldBeE` Just InMainChain
+
+  describe "A sync during which the chain of the store changes" $ do
+    -- Portfolio 0 of each of the two test wallets synced with a store at
+    -- the block 800002: wallet0 holds 50000, and wallet1 30000. The store
+    -- replaces its block 800002 during the next sync of wallet1. In the
+    -- new one, wallet0 paid its 50000 to wallet1, less a fee of 1000:
+    -- wallet0 holds nothing, and wallet1 30000 + 49000 = 79000. The two
+    -- branches mixed would give 50000 + 79000 = 129000, which no chain had.
+    let syncOf store pools = syncPools cfg (btcStores store) (On btc <$> pools) Incremental noQuestion
+        changedRefusal =
+          serverFailure (AnyNetwork btc) (Just ServerNotReady) $
+            "The chain of btc changed during the sync: the store at https://api.haskoin.com/btc/ no longer has the block it had at height 800002. "
+              <> "What hw read could mix two states of the chain, so hw did not keep it. Run hw sync"
+
+    it "leaves the network out, not ready, with a sentence that says what changed, when the chain changes before the balances are read" $
+      inDatabaseE $ do
+        (_, secondPool) <- bothAt800002
+        store <- liftIO $ changingChain whenAskedForBalances (toStore twoWalletsStore) (toStore paidAcrossStore)
+        synced <- syncOf store [secondPool]
+        liftIO $ (syncedPools synced, syncedDown synced) `shouldBe` ([], [(AnyNetwork btc, changedRefusal)])
+
+    -- The block 800002 of the first branch has the nonce 1
+    it "keeps the block and the balances of the sync before, and a statement does not add up the two branches" $
+      inDatabaseE $ do
+        (_, secondPool) <- bothAt800002
+        store <- liftIO $ changingChain whenAskedForBalances (toStore twoWalletsStore) (toStore paidAcrossStore)
+        _ <- syncOf store [secondPool]
+        syncedBlock secondPool `dbShouldBeE` Just (SyncedBlock (headerHash (blockAt 800002 1).header) 800002)
+        balancesStated EveryWallet `dbShouldBeE` Right [[50000], [30000]]
+
+    -- wallet0 was never synced, so its coins are asked for. It holds the
+    -- same 50000 on both branches: nothing but the block tells the change.
+    it "leaves the network out when the chain changes later, before the coins are read" $
+      inDatabaseE $ do
+        mainPool <- account
+        store <- liftIO $ changingChain whenAskedForCoins (toStore twoWalletsStore) (toStore secondLeftOutStore)
+        synced <- syncOf store [mainPool]
+        liftIO $ (syncedPools synced, syncedDown synced) `shouldBe` ([], [(AnyNetwork btc, changedRefusal)])
+
+    it "works when the chain only goes on above the block it began with, which is the block the portfolio reaches" $
+      inDatabaseE $ do
+        (_, secondPool) <- bothAt800002
+        let longer = twoWalletsStore {fakeBest = blockAt 800003 7, fakeBlocks = [blockAt 800002 1, blockAt 800003 7]}
+        store <- liftIO $ changingChain whenAskedForBalances (toStore twoWalletsStore) (toStore longer)
+        synced <- syncOf store [secondPool]
+        liftIO $ (length (syncedPools synced), syncedDown synced) `shouldBe` (1, [])
+        syncedBlock secondPool `dbShouldBeE` Just (SyncedBlock (headerHash (blockAt 800002 1).header) 800002)
+
+    it "is made good by the next sync: the statement is then that of the new branch" $
+      inDatabaseE $ do
+        (mainPool, secondPool) <- bothAt800002
+        store <- liftIO $ changingChain whenAskedForBalances (toStore twoWalletsStore) (toStore paidAcrossStore)
+        _ <- syncOf store [secondPool]
+        synced <- syncOf store [mainPool, secondPool]
+        liftIO $ syncedDown synced `shouldBe` []
+        balancesStated EveryWallet `dbShouldBeE` Right [[], [79000]]
 
   describe "A full sync, over a database gone wrong" $ do
     let -- The pool with the two payments, and the store that has them
@@ -4185,6 +4246,35 @@ secondLeftOutStore =
       fakeTransactions = [incomingTx realPaymentId (Store.BlockRef 800000 1) (externalAddr 0) 50000],
       fakeUnspents = [coinOf realPaymentId (Just 800000) (externalAddr 0) 50000]
     }
+
+-- | The payments of 'twoWalletsStore' after a reorganisation that replaced
+-- the block 800002 and went on to 800003. In the new block 800002, the
+-- test wallet pays its 50000 to the first address of the second wallet,
+-- less a fee of 1000.
+paidAcrossStore :: FakeStore 'Btc
+paidAcrossStore =
+  twoWalletsStore
+    { fakeBest = blockAt 800003 7,
+      fakeBlocks = [blockAt 800002 9, blockAt 800003 7],
+      fakeBalances =
+        [ Store.Balance (externalAddr 0) (Satoshi 0) (Satoshi 0) 0 2 (Satoshi 50000),
+          Store.Balance externalAddr2 (Satoshi 79000) (Satoshi 0) 2 2 (Satoshi 79000)
+        ],
+      fakeTxRefs =
+        [ (externalAddr 0, [acrossRef, Store.TxRef (Store.BlockRef 800000 1) realPaymentId]),
+          (externalAddr2, [acrossRef, Store.TxRef (Store.BlockRef 800001 1) secondWalletPaymentId])
+        ],
+      fakeTransactions = spendingStoreTx across (Store.BlockRef 800002 1) (realPaymentId, 0) (externalAddr 0) [(externalAddr2, 49000)] : twoWalletsStore.fakeTransactions,
+      fakeUnspents =
+        [ coinOf across (Just 800002) externalAddr2 49000,
+          coinOf secondWalletPaymentId (Just 800001) externalAddr2 30000
+        ],
+      fakeRawTransactions = (across, acrossTx) : twoWalletsStore.fakeRawTransactions
+    }
+  where
+    acrossTx = spendingTx [(realPaymentId, 0)] [(externalAddr2, 49000)]
+    across = txHash acrossTx
+    acrossRef = Store.TxRef (Store.BlockRef 800002 1) across
 
 -- | A payment of 50000 to the first address of the Bitcoin Cash account,
 -- as transaction 1, confirmed at height 800000

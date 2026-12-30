@@ -11,6 +11,10 @@ being on another chain, and `sync --new-chain`.
   about every height in one question (`storeBlocksAtHeights`).
 - `SyncMode` replaces the flag of a full sync. `NewChain` is a full sync that
   skips the refusal. `Full` refuses as `Incremental` does.
+- The last question of the sync of a pool is whether the main chain still
+  holds the block it began with (`refuseChangedChain`). If not, the sync is
+  undone, `servernotready`. A new question to the store goes before it. It
+  asks `plainStore`: no step of the status line, no event of `--events`.
 - A chain of 100 blocks or fewer has its first block as settled block, which
   every chain of the network shares: no refusal comes from it.
 
@@ -33,8 +37,12 @@ being on another chain, and `sync --new-chain`.
   block less 100. For a server that is behind, lower `fakeBest`.
 - A stale pool by hand: `poolStale` (`TestUtils.hs`). A sync of a second
   pool asks about one more height: a spec that pins the heights asked changes.
+- A chain that changes during a sync: `changingChain` (`TestUtils.hs`) goes
+  from one store to another at a question. The best block of a fake store must
+  be among its `fakeBlocks`, or the last question fails the sync.
 - The `Chain` of `HwTestUtils.hs` names a block by its height alone: it can be
-  shorter, never another chain at the same height.
+  shorter, never another chain at the same height. Shorten it during a sync
+  with `withChainAskedForBalancesLater`.
 - A regtest that calls `startAgain` under a wallet that synced: `sync` then
   refuses the chain. Follow it with `sync --network NET --new-chain`, as
   `Regtest/ReorgSpec.hs` does.

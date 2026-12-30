@@ -837,7 +837,7 @@ in an answer of type `error`, which then has `network`:
 | `reason` | When | What a program can do |
 |---|---|---|
 | `serverdown` | `hw` could not reach the server, or got no answer of a haskoin-store from it: the connection failed or timed out, the server closed it, a proxy answered for a server that is down, or the answer is not the JSON asked for | Try again later, and say that the server could not be reached |
-| `servernotready` | The server answered, and cannot serve now: it says that it is not healthy, it still loads its unconfirmed transactions, it is too busy, or its chain is behind what the wallet synced | Show the sentence, then wait and try again. For a server behind the wallet, the sentence gives the command that follows its chain, for the user who knows that the chain changed |
+| `servernotready` | The server answered, and cannot serve now: it says that it is not healthy, it still loads its unconfirmed transactions, it is too busy, its chain is behind what the wallet synced, or its chain changed during the sync | Show the sentence, then wait and try again. After a chain that changed during the sync, there is no need to wait. For a server behind the wallet, the sentence gives the command that follows its chain, for the user who knows that the chain changed |
 | `wrongnetwork` | The server at the address of the network serves another network | Have the user correct the address, with `setconfig --host` |
 | `otherchain` | The server is on another chain than the one the wallet synced with. `sync` and `recover` give it in a row only | Show the sentence, which gives the command that follows the new chain |
 

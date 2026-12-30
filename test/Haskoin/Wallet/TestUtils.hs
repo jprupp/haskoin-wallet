@@ -2217,6 +2217,45 @@ takingPublished published store =
         return $ listed <> [storeTx (txHash tx) (Store.MemRef 0) [] [] 0 | tx <- taken, txHash tx `elem` tids, txHash tx `notElem` map (.txid) listed]
     }
 
+-- | A store whose chain changes while a command asks it: it answers as
+-- the first store until the moment of the change, and as the second one
+-- from then on. The moment is a question that the function gives, which
+-- gets the action that makes the change: 'whenAskedForBalances' or
+-- 'whenAskedForCoins'. The change comes just before that question is
+-- answered.
+changingChain :: forall n. (IO () -> Store n -> Store n) -> Store n -> Store n -> IO (Store n)
+changingChain moment old new = do
+  changed <- newIORef False
+  let now :: ExceptT e IO (Store n)
+      now = (\isChanged -> if isChanged then new else old) <$> liftIO (readIORef changed)
+  return . moment (writeIORef changed True) $
+    old
+      { storeHealth = now >>= storeHealth,
+        storeHealthAgain = now >>= storeHealthAgain,
+        storeBestBlock = now >>= storeBestBlock,
+        storeBlocksAtHeights = \heights -> now >>= \store -> storeBlocksAtHeights store heights,
+        storeLatestBlocks = now >>= storeLatestBlocks,
+        storeBlockTransactions = \hash -> now >>= \store -> storeBlockTransactions store hash,
+        storeBalances = \addrs -> now >>= \store -> storeBalances store addrs,
+        storeAddressTxs = \addr count -> now >>= \store -> storeAddressTxs store addr count,
+        storeTransactions = \tids -> now >>= \store -> storeTransactions store tids,
+        storeUnspents = \addrs -> now >>= \store -> storeUnspents store addrs,
+        storeRawTransactions = \tids -> now >>= \store -> storeRawTransactions store tids,
+        storePublish = \tx -> now >>= \store -> storePublish store tx
+      }
+
+-- | The store, with an action run each time it is asked for the balances
+-- of addresses, before it answers: the first thing a sync reads of a pool
+-- once it checked the chain
+whenAskedForBalances :: IO () -> Store n -> Store n
+whenAskedForBalances action store = store {storeBalances = \addrs -> liftIO action >> storeBalances store addrs}
+
+-- | The store, with an action run each time it is asked for the coins of
+-- addresses, before it answers: a sync asks for them after the
+-- transactions
+whenAskedForCoins :: IO () -> Store n -> Store n
+whenAskedForCoins action store = store {storeUnspents = \addrs -> liftIO action >> storeUnspents store addrs}
+
 -- | The store, noting every list of raw transactions it is asked for
 notingRawRequests :: IORef [[TxHash]] -> Store n -> Store n
 notingRawRequests asked store =

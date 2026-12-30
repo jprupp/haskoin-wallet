@@ -81,6 +81,7 @@ module Haskoin.Wallet.Workflow.TestUtils
     -- * The whole text of an answer
     jsonText,
     jsonTextTyping,
+    fixedText,
     EventsRun (..),
     syncByEvents,
     eventsNamed,

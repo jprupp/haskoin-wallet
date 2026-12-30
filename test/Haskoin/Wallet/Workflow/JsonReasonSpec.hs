@@ -16,7 +16,7 @@ module Haskoin.Wallet.Workflow.JsonReasonSpec (spec) where
 import Control.Exception (finally)
 import Control.Monad (void)
 import qualified Data.ByteString as BS
-import Data.IORef (writeIORef)
+import Data.IORef (modifyIORef, writeIORef)
 import Data.Text (Text)
 import qualified Data.Text.IO as Text.IO
 import Haskoin
@@ -209,6 +209,16 @@ chainSpec =
         syncedOnBtc home
         writeIORef chain (Chain 799901 [])
         jsonText home ["sync", "--network", "btc"] `shouldReturn` (ExitFailure 1, behindText)
+
+    -- The store loses its block 800002 while hw waits for the balances
+    it "names btc with the reason servernotready when the chain of the store changes during the sync" $
+      withChainAskedForBalancesLater paidChain $ \home chain keepNow asked answerNow -> do
+        syncedOnBtc home
+        keepNow
+        run <- whileHwWaits home ["sync", "--network", "btc", "--json"] [] asked $ \syncEnd -> do
+          modifyIORef chain (\held -> held {chainHeight = 800001})
+          answerNow >> syncEnd
+        (,) (runExit run) <$> fixedText home (runOut run) `shouldReturn` (ExitFailure 1, changedText)
 
     -- The other store has the same heights, and blocks mined two hours
     -- earlier: none of its blocks is one the wallet kept
@@ -426,6 +436,15 @@ behindText :: Text
 behindText =
   notSyncedAnswer
     [r|      "error": "The store at http://127.0.0.1:1/btc/ has reached block 799901 of btc only, and the wallet synced as far as block 800002. A store that is new or still reads the chain is that far behind, and so is another server than the one of the last sync. hw did not sync btc with it. If the chain of this store is the right one, as after a test network was reset or when the server of the last sync was wrong, follow it with:\n  hw sync --network btc --new-chain",
+      "network": "btc",
+      "reason": "servernotready"
+|]
+
+-- | Nothing synced: btc is named with its store, whose chain changed
+changedText :: Text
+changedText =
+  notSyncedAnswer
+    [r|      "error": "The chain of btc changed during the sync: the store at http://127.0.0.1:1/btc/ no longer has the block it had at height 800002. What hw read could mix two states of the chain, so hw did not keep it. Run hw sync",
       "network": "btc",
       "reason": "servernotready"
 |]
