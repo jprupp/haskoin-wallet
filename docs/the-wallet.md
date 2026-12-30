@@ -525,12 +525,15 @@ moved: nothing was restored, and the damaged database is where it was. When
 it belongs at. The place was free when `hw` stopped. Keep it free: stop every
 other `hw` command first, and a program that runs `hw`, as a desktop
 application does. A command that finds no database starts a new one there.
-Then move each file back, in the order of the answer, and never in the place
-of a file that is there: `mv -n` moves a file only where none is. Then run
-`restoredatabase` again. When a place is taken, leave the file in
-`broken-databases` and run `restoredatabase` all the same: it restores the
-copy into the database that it finds. A log of the damaged database
-(`-wal`) must never go beside another database.
+Then look at every place that the answer names, before you move a file. When
+all of them are free, move the files back one at a time, in the order of the
+answer. Use `mv -n`, which moves a file only where none is. If a file did not
+move, move no other file after it. When one of the places is taken, move none
+of the files, and leave them in `broken-databases`: a log of the damaged
+database (`-wal`) must never go beside another database. In each case, then
+run `restoredatabase` again. It restores the copy, also into a new database
+that it finds.
+
 Three steps bring the wallet back as it was:
 
 ```console

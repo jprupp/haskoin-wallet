@@ -534,9 +534,11 @@ notMovedTo moved = "The damaged database could not be moved to " <> moved
 -- The paths were free when hw stopped, and may not be when the user
 -- moves the files: a command that finds no database starts a new one at
 -- its place. So the sentence first has every other hw command stopped,
--- and has no file replaced. The log of the damaged database must not
--- take the place of the log of another one. The manual says what to do
--- with a place that is taken.
+-- and has the files moved only when every place is free. A check of each
+-- file at its own move would not do: with a new database at the place of
+-- the damaged one, the database would stay and its log would still go
+-- beside the new one. When a place is taken, what is left of the sentence
+-- is right: restoredatabase restores into the database that it finds.
 --
 -- A file is named in the folder of the database as a message names it,
 -- and not by its real path, which has every link of its folders
@@ -548,9 +550,9 @@ damagedNotReplaced place new moved (MovesStopped (from, _) reason putBack) =
     Just (why, standing) ->
       "hw then could not put back every file of the damaged database: "
         <> why
-        <> ". Nothing was restored. Stop every other hw command first. Then move "
+        <> ". Nothing was restored. Stop every other hw command first. If every place named here is free, move "
         <> intercalate ", then " [to <> " back to " <> named file | (file, to) <- standing]
-        <> ", and replace no file that is there. Then run restoredatabase again"
+        <> ". Then run restoredatabase again"
   where
     failed
       | from == new = "The new database could not take the place of the damaged one"
