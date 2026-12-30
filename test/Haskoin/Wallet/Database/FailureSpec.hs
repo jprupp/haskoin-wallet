@@ -98,7 +98,7 @@ spec = do
   -- moves answer. Here the data directory is a link to a folder on a
   -- drive, so the real file has another path than the one hw names.
   describe "A damaged database that hw could not put back, after the new database could not take its place" $ do
-    it "is named with both reasons, and with each file to move back and where it belongs, the database before its log" $
+    it "is named with both reasons, and with each file to move back and where it belongs, the database before its log, once no other command runs and with no file replaced" $
       damagedNotReplaced
         "/home/you/.hw/portfolios.sqlite"
         "/mnt/drive/hw/portfolios.sqlite1234-5.tmp"
@@ -114,7 +114,7 @@ spec = do
                 )
             )
         )
-        `shouldBe` "The new database could not take the place of the damaged one: input/output error. hw then could not put back every file of the damaged database: permission denied. Nothing was restored. Move /home/you/.hw/broken-databases/portfolios-2026-11-16T08-12-45.310Z.sqlite back to /home/you/.hw/portfolios.sqlite, then /home/you/.hw/broken-databases/portfolios-2026-11-16T08-12-45.310Z.sqlite-wal back to /home/you/.hw/portfolios.sqlite-wal, then run restoredatabase again"
+        `shouldBe` "The new database could not take the place of the damaged one: input/output error. hw then could not put back every file of the damaged database: permission denied. Nothing was restored. Stop every other hw command first. Then move /home/you/.hw/broken-databases/portfolios-2026-11-16T08-12-45.310Z.sqlite back to /home/you/.hw/portfolios.sqlite, then /home/you/.hw/broken-databases/portfolios-2026-11-16T08-12-45.310Z.sqlite-wal back to /home/you/.hw/portfolios.sqlite-wal, and replace no file that is there. Then run restoredatabase again"
 
   -- The second file cannot move: a directory has the name it is to take
   describe "Files to move, all or none, when the second one cannot move" $ do

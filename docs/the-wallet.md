@@ -415,7 +415,10 @@ Second, another `hw` command may be running, and may still write to the old
 file. `restoredatabase` avoids both. It writes the rows of the copy into the
 database through SQLite, in one transaction, under the
 [lock](command-line.md#one-command-at-a-time) of every command that changes the
-wallet. A restore that fails half way leaves the database as it was.
+wallet. A restore that fails half way leaves the database as it was. The one
+exception is a fault of the disk during the restore over a
+[damaged database](#a-damaged-database), which can leave files for you to
+move back.
 
 > **Good to know**
 >
@@ -519,7 +522,15 @@ leaves the damaged database where it was, and you can try another copy. The
 move itself seldom fails. When it does, `hw` puts back each file that it
 moved: nothing was restored, and the damaged database is where it was. When
 `hw` cannot put a file back either, its answer names that file and the place
-it belongs at. Move it back, then run `restoredatabase` again.
+it belongs at. The place was free when `hw` stopped. Keep it free: stop every
+other `hw` command first, and a program that runs `hw`, as a desktop
+application does. A command that finds no database starts a new one there.
+Then move each file back, in the order of the answer, and never in the place
+of a file that is there: `mv -n` moves a file only where none is. Then run
+`restoredatabase` again. When a place is taken, leave the file in
+`broken-databases` and run `restoredatabase` all the same: it restores the
+copy into the database that it finds. A log of the damaged database
+(`-wal`) must never go beside another database.
 Three steps bring the wallet back as it was:
 
 ```console
