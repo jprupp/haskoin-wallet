@@ -191,6 +191,55 @@ labelLeftOutSpec =
         addressesOf labelled `shouldBe` Right [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Rent")]
         (addressesOf <$> hwJson home ["addresses"] []) `shouldReturn` Right [("17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo", "")]
 
+    it "gives the command that describes with the two options and --json, after the word portfolio or wallet alone" $
+      bothPaid $ \home _ -> do
+        let refusalOf word = errorOf <$> hwJson home (["label", word] <> inPortfolio0) []
+        refusalOf "portfolio"
+          `shouldReturn` Right "label needs the description after portfolio: hw label portfolio DESCRIPTION --json --in-wallet bc560f95 --in-portfolio 0"
+        refusalOf "wallet"
+          `shouldReturn` Right "label needs the description after wallet: hw label wallet DESCRIPTION --json --in-wallet bc560f95 --in-portfolio 0"
+
+    -- The word may be a description: the two commands that set it name
+    -- portfolio0, and the sentence does not call it the active portfolio
+    it "gives the two commands that describe with the two options and --json, after a word that label does not label" $
+      bothPaid $ \home _ ->
+        (errorOf <$> hwJson home (["label", "Savings"] <> inPortfolio0) [])
+          `shouldReturn` Right "label needs what to label, then the label: hw label ADDRESS|TXID|PATH LABEL. To describe the portfolio that --in-wallet and --in-portfolio name, run: hw label portfolio Savings --json --in-wallet bc560f95 --in-portfolio 0. To describe its wallet, run: hw label wallet Savings --json --in-wallet bc560f95 --in-portfolio 0"
+
+    it "gives the command that describes with the two options and --json, after the name of a portfolio or of a wallet with its index" $
+      bothPaid $ \home _ -> do
+        (errorOf <$> hwJson home (["label", "portfolio1", "Savings"] <> inPortfolio0) [])
+          `shouldReturn` Right "label describes the portfolio that --in-wallet and --in-portfolio name, by the word portfolio alone: hw label portfolio Savings --json --in-wallet bc560f95 --in-portfolio 0"
+        (errorOf <$> hwJson home (["label", "wallet0", "steel backup"] <> inPortfolio0) [])
+          `shouldReturn` Right "label describes the wallet of the portfolio that --in-wallet and --in-portfolio name, by the word wallet alone: hw label wallet 'steel backup' --json --in-wallet bc560f95 --in-portfolio 0"
+
+    -- The command advised for the word portfolio, word for word, but for
+    -- the description
+    it "gives a command that describes portfolio0, and leaves portfolio1 without a description" $
+      bothPaid $ \home _ -> do
+        let advised = ["label", "portfolio", "Savings", "--json", "--in-wallet", "bc560f95", "--in-portfolio", "0"]
+        let descriptionsOf = fmap (map (\view -> (viewRef view, viewDescription view))) . portfolioViewsOf
+        described <- jsonOfRun advised =<< hw home advised []
+        descriptionsOf described `shouldBe` Right [(PortfolioRef 0 0, "Savings")]
+        (descriptionsOf <$> hwJson home ["portfolios"] [])
+          `shouldReturn` Right [(PortfolioRef 0 0, "Savings"), (PortfolioRef 0 1, "")]
+
+    -- wallet0 is the test wallet, bc560f95, and wallet1 the second test
+    -- wallet, 4435aa1c. The command is the one advised for the word wallet
+    -- with the options of wallet1, word for word, but for the description.
+    it "gives a command that describes the wallet named, and leaves the wallet of the active portfolio without a description" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        newPortfolioOf home testMnemonic2
+        switchTo home 0 0
+        (errorOf <$> hwJson home ["label", "wallet", "--in-wallet", "4435aa1c", "--in-portfolio", "0"] [])
+          `shouldReturn` Right "label needs the description after wallet: hw label wallet DESCRIPTION --json --in-wallet 4435aa1c --in-portfolio 0"
+        let advised = ["label", "wallet", "Family", "--json", "--in-wallet", "4435aa1c", "--in-portfolio", "0"]
+        described <- jsonOfRun advised =<< hw home advised []
+        walletDescriptionsOf described `shouldBe` Right [(PortfolioRef 1 0, "Family")]
+        (walletDescriptionsOf <$> hwJson home ["portfolios"] [])
+          `shouldReturn` Right [(PortfolioRef 0 0, ""), (PortfolioRef 1 0, "Family")]
+
 -- The address 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo and the coin of 30000,
 -- the second output of the payment to both, are of portfolio1 alone
 notInNamedSpec :: Spec

@@ -18,8 +18,9 @@ coordination folder of the desktop app.
 - The options are of the program, not of a command (`GlobalOptions`,
   `Cli/Parser.hs`). `Main.hs` puts them in `configInPortfolio`.
 - A sentence that advises a command for a command line with the options: add
-  `inSamePortfolio` (`Commands/Label.hs`), whose `--json` the two need. Only
-  `label` without its label does so. `tag` with one word never has the options.
+  `inSamePortfolio` (`Commands/Label.hs`), whose `--json` the two need, and do
+  not call the portfolio "active" (`workPortfolioWords`). Every hint of `label`
+  does so (`describeCommand`). `tag` with one word never has the options.
 
 ## A refusal with notinportfolio
 

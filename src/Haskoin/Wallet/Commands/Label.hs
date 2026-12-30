@@ -79,7 +79,7 @@ cmdLabel cfg opts
       work <- workplaceOf cfg
       let word = opts.labelled
       label <- maybe (failWith (labelAlone cfg opts)) return opts.label
-      for_ (indexedName word) (failWith . describedByName label)
+      for_ (indexedName word) (failWith . describedByName cfg label)
       case readDescribed word of
         Just described -> describeActive cfg work described opts.target label
         Nothing -> do
@@ -183,29 +183,49 @@ namesNothing command after usage typed =
 -- A program that named the portfolio of its command
 -- ('configInPortfolio') gets a command that names it too
 -- (@inSamePortfolio@), whatever the word: a path is one of that portfolio,
--- and an address or a transaction must be held by it. The label would go
--- to the active portfolio otherwise.
+-- an address or a transaction must be held by it, and a description is
+-- of that portfolio or of its wallet. The label or the description would
+-- go to the active portfolio otherwise.
 labelAlone :: Config -> Label -> String
 labelAlone cfg opts
   | Just described <- readDescribed word <|> indexedName word =
-      "label needs the description after " <> word <> ": hw label " <> describedWord described <> " DESCRIPTION"
+      "label needs the description after " <> word <> ": " <> describeCommand cfg described "DESCRIPTION"
   | Just shape <- labelledShapeOf word =
       labelLeftOut "hw label" shape opts <> maybe "" inSamePortfolio cfg.configInPortfolio
   | otherwise =
-      "label needs what to label, then the label: hw label ADDRESS|TXID|PATH LABEL. To describe the active portfolio, run: hw label portfolio "
-        <> shellWord word
-        <> ". To describe its wallet, run: hw label wallet "
-        <> shellWord word
+      "label needs what to label, then the label: hw label ADDRESS|TXID|PATH LABEL. To describe "
+        <> workPortfolioWords cfg
+        <> ", run: "
+        <> describeCommand cfg DescribedPortfolio (shellWord word)
+        <> ". To describe its wallet, run: "
+        <> describeCommand cfg DescribedWallet (shellWord word)
   where
     word = opts.labelled
+
+-- | The command that describes the portfolio the command works in, or
+-- its wallet, for a sentence that advises it. The last argument is the
+-- description as the command line writes it. A program that named the
+-- portfolio of its command gets a command that names it too
+-- ('inSamePortfolio'): without the two options, the command advised
+-- would describe the active portfolio, which is another one.
+describeCommand :: Config -> Described -> String -> String
+describeCommand cfg described description =
+  "hw label " <> describedWord described <> " " <> description <> maybe "" inSamePortfolio cfg.configInPortfolio
+
+-- | What a sentence of label calls the portfolio the command works in:
+-- the active one, unless a program named another
+workPortfolioWords :: Config -> String
+workPortfolioWords cfg
+  | isJust cfg.configInPortfolio = "the portfolio that --in-wallet and --in-portfolio name"
+  | otherwise = "the active portfolio"
 
 -- | The end of a command to type that works in the portfolio a program
 -- named: --in-wallet and --in-portfolio, as they were typed, and --json,
 -- without which hw refuses the two ("Haskoin.Wallet.Cli.Parser").
 --
--- label alone needs it. tag with one word and no tag, and label and tag
--- with --contact, work in no portfolio, and their command line is refused
--- with the two options ('worksInOnePortfolio').
+-- label needs it, where it advises a command. tag with one word and no
+-- tag, and label and tag with --contact, work in no portfolio, and their
+-- command line is refused with the two options ('worksInOnePortfolio').
 inSamePortfolio :: InPortfolio -> String
 inSamePortfolio named =
   " --json --in-wallet " <> cs (fingerprintToText named.inPortfolioWallet) <> " --in-portfolio " <> show named.inPortfolioIndex
@@ -247,17 +267,24 @@ completedCommand command word after target =
 
 -- | The refusal of a portfolio or a wallet named with its index for
 -- label, as in hw label portfolio1 Savings. The views write these names,
--- so a user may type one. label describes the active portfolio and its
--- wallet only, by the bare words, as every command works in the active
--- portfolio. The refusal gives that command, with the description typed.
-describedByName :: Text -> Described -> String
-describedByName description = \case
+-- so a user may type one. label describes the portfolio the command
+-- works in and its wallet only, by the bare words, as every command works
+-- in one portfolio: the active one, unless a program named another. The
+-- refusal gives that command, with the description typed
+-- (@describeCommand@). The way to another portfolio is a switch, which
+-- the refusal says of the active portfolio only: a program names the
+-- other one with its two options.
+describedByName :: Config -> Text -> Described -> String
+describedByName cfg description = \case
   DescribedPortfolio ->
-    "label describes the active portfolio, by the word portfolio alone: " <> command DescribedPortfolio <> ". To describe another portfolio, switch to it first"
+    "label describes " <> workPortfolioWords cfg <> ", by the word portfolio alone: " <> command DescribedPortfolio <> orSwitch "To describe another portfolio, switch to it first"
   DescribedWallet ->
-    "label describes the wallet of the active portfolio, by the word wallet alone: " <> command DescribedWallet <> ". To describe another wallet, switch to one of its portfolios first"
+    "label describes the wallet of " <> workPortfolioWords cfg <> ", by the word wallet alone: " <> command DescribedWallet <> orSwitch "To describe another wallet, switch to one of its portfolios first"
   where
-    command described = "hw label " <> describedWord described <> " " <> shellWord (cs description)
+    command described = describeCommand cfg described (shellWord (cs description))
+    orSwitch advice
+      | isJust cfg.configInPortfolio = ""
+      | otherwise = ". " <> advice
 
 -- | Set the description of the portfolio the command works in, the
 -- active one unless a program named another, or of its wallet, to the
