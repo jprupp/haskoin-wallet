@@ -166,6 +166,18 @@ faultySpec =
         run <- syncByEvents home [] [return "{\"id\":1,\"answer\":\"yes\"}", return "{\"id\":1,\"answer\":\"yes\"}"]
         (eventsExit run, eventsOut run) `shouldBe` (ExitFailure 1, questionBeforeText)
 
+    it "is an error without a reason when it says yes and then no: no address is kept" $
+      withScanQuestion $ \home tellTruth -> do
+        run <- syncByEvents home [] [tellTruth >> return "{\"id\":1,\"answer\":\"yes\",\"answer\":\"no\"}"]
+        (eventsExit run, eventsOut run) `shouldBe` (ExitFailure 1, answerTwiceText)
+        (addressesOf <$> hwJson home ["addresses"] []) `shouldReturn` Right []
+
+    it "is an error without a reason when it says no and then yes: no address is kept" $
+      withScanQuestion $ \home tellTruth -> do
+        run <- syncByEvents home [] [tellTruth >> return "{\"id\":1,\"answer\":\"no\",\"answer\":\"yes\"}"]
+        (eventsExit run, eventsOut run) `shouldBe` (ExitFailure 1, answerTwiceText)
+        (addressesOf <$> hwJson home ["addresses"] []) `shouldReturn` Right []
+
     it "is an error without a reason when it is not JSON" $
       withScanQuestion $ \home _ -> do
         run <- syncByEvents home [] [return "yes"]
@@ -355,6 +367,14 @@ notJsonText :: Text
 notJsonText =
   [r|{
   "error": "The reply to question 1 could not be read: a reply is one line of JSON with the keys \"id\" and \"answer\"",
+  "type": "error"
+}
+|]
+
+answerTwiceText :: Text
+answerTwiceText =
+  [r|{
+  "error": "The reply to question 1 could not be read: a reply is one line of JSON with the keys \"id\" and \"answer\", and this one has the key \"answer\" more than once",
   "type": "error"
 }
 |]

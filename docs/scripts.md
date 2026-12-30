@@ -574,10 +574,12 @@ one of its `answers`:
   ```
 
 - A stdin that ends at the question: the same, with the reason `cancelled`.
-- A reply that is not JSON, that names another `id`, or whose answer is not
-  one of `answers`, an empty one too: `sync` ends at once with an error that
-  has no reason, and `hw` exits with 1. There is no second attempt: a program
-  that writes a wrong reply writes it again. The wallet keeps nothing.
+- A reply that is not JSON, that names another `id`, that gives the key `id`
+  or the key `answer` more than once, or whose answer is not one of
+  `answers`, an empty one too: `sync` ends at once with an error that has no
+  reason, and `hw` exits with 1. There is no second attempt: a program that
+  writes a wrong reply writes it again. The wallet keeps nothing. `hw` ignores
+  any other key.
 
   ```json
   {

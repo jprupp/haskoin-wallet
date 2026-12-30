@@ -510,8 +510,10 @@ holdsOtherKeys bytes = any (`notElem` ["type", "address", "message", "signature"
 -- bytewise gives the value of a document and not its tokens, so hw scans
 -- the text itself, for the names of the outer object alone: it passes
 -- over each value from its first character to its end. The text is one
--- that read as JSON ('readSignedMessage'), so the scan checks no more
--- than it needs to find the names, and stops at what it cannot follow.
+-- that read as JSON, a signed message here ('readSignedMessage') or the
+-- reply of a program ('Haskoin.Wallet.Cli.Events.replyAnswer'), so the
+-- scan checks no more than it needs to find the names, and stops at what
+-- it cannot follow.
 writtenKeys :: BS.ByteString -> [Json.Key]
 writtenKeys bytes = maybe [] namesOf (C8.stripPrefix "{" (afterSpace bytes))
   where

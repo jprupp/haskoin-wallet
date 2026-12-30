@@ -81,6 +81,33 @@ spec = do
       first failureText (replyAnswer 1 keepLooking "{\"id\":1}")
         `shouldBe` Left "The reply to question 1 could not be read: a reply is one line of JSON with the keys \"id\" and \"answer\""
 
+    -- A reply that says yes and no must never count as a yes
+    it "is refused when it gives its answer twice, whichever comes first" $ do
+      first failureText (replyAnswer 1 keepLooking "{\"id\":1,\"answer\":\"yes\",\"answer\":\"no\"}")
+        `shouldBe` Left "The reply to question 1 could not be read: a reply is one line of JSON with the keys \"id\" and \"answer\", and this one has the key \"answer\" more than once"
+      first failureText (replyAnswer 1 keepLooking "{\"id\":1,\"answer\":\"no\",\"answer\":\"yes\"}")
+        `shouldBe` Left "The reply to question 1 could not be read: a reply is one line of JSON with the keys \"id\" and \"answer\", and this one has the key \"answer\" more than once"
+
+    it "is refused when it gives the same answer twice" $
+      first failureText (replyAnswer 1 keepLooking "{\"id\":1,\"answer\":\"yes\",\"answer\":\"yes\"}")
+        `shouldBe` Left "The reply to question 1 could not be read: a reply is one line of JSON with the keys \"id\" and \"answer\", and this one has the key \"answer\" more than once"
+
+    it "is refused when it gives its id twice" $
+      first failureText (replyAnswer 1 keepLooking "{\"id\":1,\"id\":2,\"answer\":\"yes\"}")
+        `shouldBe` Left "The reply to question 1 could not be read: a reply is one line of JSON with the keys \"id\" and \"answer\", and this one has the key \"id\" more than once"
+
+    -- In JSON, \u0061 is the letter a
+    it "is refused when it gives its answer twice, once with an escape in the key" $
+      first failureText (replyAnswer 1 keepLooking "{\"id\":1,\"answer\":\"yes\",\"\\u0061nswer\":\"no\"}")
+        `shouldBe` Left "The reply to question 1 could not be read: a reply is one line of JSON with the keys \"id\" and \"answer\", and this one has the key \"answer\" more than once"
+
+    it "is read when it gives twice a key that hw does not know" $
+      first failureText (replyAnswer 1 keepLooking "{\"sent\":\"12:00\",\"id\":1,\"answer\":\"yes\",\"sent\":\"12:01\"}") `shouldBe` Right "yes"
+
+    -- The reply gives its own id and answer once each, at the top
+    it "is read when the value of a key that hw does not know has an id and an answer of its own" $
+      first failureText (replyAnswer 1 keepLooking "{\"id\":1,\"answer\":\"yes\",\"last\":{\"id\":0,\"answer\":\"no\"}}") `shouldBe` Right "yes"
+
     it "is refused when its answer is not one of the question's" $
       first failureText (replyAnswer 1 keepLooking "{\"id\":1,\"answer\":\"maybe\"}")
         `shouldBe` Left "The reply to question 1 gives the answer \"maybe\", and the question takes one of: yes, no"

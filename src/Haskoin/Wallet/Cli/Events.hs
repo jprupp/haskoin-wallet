@@ -22,9 +22,11 @@
 -- an answer the question does not list ends the command. The three
 -- attempts of a question on a terminal are for a person who mistypes: a
 -- program that writes a wrong reply has a fault that a second attempt
--- does not fix. Such an error has no reason, which tells it from a
--- question that the user left ('Haskoin.Wallet.Failure.Cancelled') or
--- answered no to ('Haskoin.Wallet.Failure.Declined').
+-- does not fix. A reply that contradicts itself, with two answers, does
+-- not read either ('replyAnswer'). Such an error has no reason, which
+-- tells it from a question that the user left
+-- ('Haskoin.Wallet.Failure.Cancelled') or answered no to
+-- ('Haskoin.Wallet.Failure.Declined').
 --
 -- This module is pure. "Haskoin.Wallet.Cli.Events.Channel" writes the
 -- events and reads the replies, and "Haskoin.Wallet.Sync.Events" makes
@@ -48,10 +50,12 @@ where
 
 import qualified Data.ByteString as BS
 import Data.Bytewise.Json (FromJSON (..), Pair, decodeStrict, withObject, (.:), (.=))
+import Data.List (find)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word64)
 import Haskoin.Wallet.Failure (Failure, failureSaying)
+import Haskoin.Wallet.Keys.MessageSigning (writtenKeys)
 import Haskoin.Wallet.Util (encodeJsonLine, quotedText)
 import Numeric.Natural (Natural)
 
@@ -154,15 +158,25 @@ instance FromJSON Reply where
 -- another question, or its answer is not one of the question's. An empty
 -- answer is none of them: the default of a question is for a person who
 -- presses Enter, and a program states its answer.
+--
+-- A line that gives one of the two keys twice does not read. The decoder
+-- keeps one of the values without a word, so a reply that says yes and
+-- then no would be taken as a yes. A key that hw does not read may come
+-- as often as the program likes.
 replyAnswer :: Natural -> Question -> BS.ByteString -> Either Failure Text
 replyAnswer number asked line = case decodeStrict line :: Maybe Reply of
-  Nothing -> Left . failureSaying $ "The reply to " <> named number <> " could not be read: a reply is one line of JSON with the keys \"id\" and \"answer\""
+  Nothing -> Left (notRead "")
   Just reply
+    | Just key <- givenTwice -> Left . notRead $ ", and this one has the key \"" <> key <> "\" more than once"
     | reply.id /= number -> Left . failureSaying $ "The reply is to " <> named reply.id <> ", and the question asked is " <> named number
     | reply.answer `notElem` asked.answers ->
         Left . failureSaying $ "The reply to " <> named number <> " gives the answer " <> Text.unpack (quotedText reply.answer) <> ", and the question takes one of: " <> Text.unpack (Text.intercalate ", " asked.answers)
     | otherwise -> Right reply.answer
   where
+    -- The first of the two keys that the line gives more than once
+    givenTwice = find (\key -> length (filter (== Text.pack key) (writtenKeys line)) > 1) ["id", "answer"]
+    notRead :: String -> Failure
+    notRead why = failureSaying $ "The reply to " <> named number <> " could not be read: a reply is one line of JSON with the keys \"id\" and \"answer\"" <> why
     named :: Natural -> String
     named n = "question " <> show n
 
