@@ -2095,9 +2095,9 @@ beforeQuestionPagerSpec = do
         synced home
         environment <- pagerInTests "false" home
         run <- hwAtKeyboardOfRows 10 environment home ["send", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] [("Mnemonic", encodeUtf8 (Text.unlines seedOnce))]
-        let before = shownBeforeMnemonic run
-        before `shouldSatisfy` Text.isInfixOf "  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00020000 btc"
-        Text.unwords (Text.words before) `shouldSatisfy` Text.isInfixOf "The pager false ended with an error. The view is printed without it."
+        let shownFirst = shownBeforeMnemonic run
+        shownFirst `shouldSatisfy` Text.isInfixOf "  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00020000 btc"
+        Text.unwords (Text.words shownFirst) `shouldSatisfy` Text.isInfixOf "The pager false ended with an error. The view is printed without it."
 
     it "is printed without the pager before the question of broadcast, after a warning that names the pager, when the pager is ended by a signal" $
       withChain paidChain $ \home _ -> do
@@ -2105,9 +2105,9 @@ beforeQuestionPagerSpec = do
         pager <- killedPager home
         environment <- pagerInTests pager home
         run <- hwAtKeyboardOfRows 10 environment home ["broadcast", nosig] [("Send this transaction to the network?", "n\n")]
-        let before = fst (Text.breakOn "Send this transaction to the network?" (runErr run))
-        before `shouldSatisfy` Text.isInfixOf "  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00020000 btc"
-        Text.unwords (Text.words before) `shouldSatisfy` Text.isInfixOf (Text.pack ("The pager " <> pager <> " ended with an error. The view is printed without it."))
+        let shownFirst = fst (Text.breakOn "Send this transaction to the network?" (runErr run))
+        shownFirst `shouldSatisfy` Text.isInfixOf "  To       : 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU  0.00020000 btc"
+        Text.unwords (Text.words shownFirst) `shouldSatisfy` Text.isInfixOf (Text.pack ("The pager " <> pager <> " ended with an error. The view is printed without it."))
 
     -- The pager of the tests prints the view on the terminal, and ends
     -- with the code 0

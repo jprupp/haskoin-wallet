@@ -544,8 +544,12 @@ would count blocks that the chain may have replaced. Run hw sync first
 ```
 
 Run `sync`, then `activity` again. The refusal is that of the whole command,
-and no figure is shown: `--network` still shows another network. Another
-portfolio that has no confirmed transaction on the network refuses nothing.
+and no figure is shown: `--network` still shows another network. The two
+kinds of portfolio do not count alike. The portfolio shown is refused
+whenever the block of its own last sync left the chain, even when it has no
+confirmed transaction: its history may hold what the chain dropped. Another
+portfolio counts only when it has a confirmed transaction on the network:
+without one, it has no block that cuts a month, and it refuses nothing.
 **The last sync**, under [`report`](the-wallet.md#hw-report), says how `hw`
 knows that a block was replaced, and when the refusal ends.
 
@@ -677,10 +681,12 @@ In the compact view, each pending transaction takes two lines, as in `txs`:
 
 `--verbose` names the replaced transactions in full, in yellow too. A
 transaction with the status `conflicted` cannot be sent: a coin it
-spends was spent by another transaction. `signtx`, `signsweep` and
+spends was spent by another transaction, or is gone because the transaction
+it comes from left the network. `signtx`, `signsweep` and
 `broadcast` refuse it at once, and name the [`deletetx`](#hw-deletetx) that
 deletes it. A `sync` takes the status away in the rare case where the
-conflict ends, as when a reorganisation drops the other transaction.
+conflict ends, as when a reorganisation drops the other transaction, or
+when the transaction of the coin is back.
 [`show HASH`](addresses.md#hw-show) shows one pending transaction in full.
 
 When a transaction belongs to another portfolio than the active one, its paths

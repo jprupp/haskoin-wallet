@@ -143,6 +143,9 @@ its change. The other portfolio does not have the payment until the next `sync`.
 
 When the sync of the portfolio that paid fails, the payment stays
 [pending](transactions.md#hw-pendingtxs) and marked as sent until the next `sync`.
+The same holds when the sync stops for a reason that is not a failure of the
+server, in any portfolio, as with a no to the question of a scan: that sync
+is undone whole, for the portfolio that paid too.
 The wallet still lists the coins that the payment spent, which
 [`coins`](coins.md#hw-coins) shows as `locked by tx`, and it does not have the change
 yet. A payment made in between can find too few coins. `hw` then refuses it,
@@ -1155,9 +1158,12 @@ line of the txid. Either way, `broadcast` shows the transaction once.
 When that sync fails, the transaction is still sent. `broadcast` says so,
 names [`sync`](wallets-and-portfolios.md#hw-sync) as the next step, and exits as a success. The
 portfolio that paid syncs first. When its sync failed, the transaction
-stays pending and marked as sent until a sync finds it. When the failure
-came after it, in the sync of another portfolio that the payment pays, the
-transaction is already in `txs` of the portfolio that paid.
+stays pending and marked as sent until a sync finds it. When the server
+failed only after it, in the sync of another portfolio that the payment
+pays, the transaction is already in `txs` of the portfolio that paid. A sync
+that stops for another reason, as with a no to the question of a scan, is
+undone whole: the transaction then stays pending and marked as sent, whichever
+portfolio the sync stopped in.
 
 The server hands the transaction to a node. When the server can tell that
 no node will accept the transaction, it says why, as for a coin that is spent

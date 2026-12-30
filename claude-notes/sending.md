@@ -44,7 +44,8 @@ Building the payment: `payments.md`. A file: `transaction-files.md`.
   stays pending, with `pendingTxOnline`, until a sync finds it. The wallet then
   lists the coins it spent and not its change: `sentHolds` (`PendingTx.hs`), and
   `notSpendableNow` (`Coin.hs`) for their total. A store that fails only in the
-  next pool, one it pays, leaves the payment in `txs` of the payer.
+  next pool, one it pays, leaves the payment in `txs` of the payer. Any other
+  failure there (a no to a scan) undoes the sync of the payer too: `syncEach`.
 - A payment that a sync saw and that the store stops listing: `resumeDropped`
   (`Sync.hs`) makes it pending again through `pendingAgain`, from the raw
   transaction its summary keeps (`rawToKeep`, `DBTxInfo.rawTx`), and deletes
