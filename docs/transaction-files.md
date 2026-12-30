@@ -100,8 +100,9 @@ it read.
   signed inputs, the fee rate and the label. `hw` keeps them from the pending
   transaction it holds.
 - **`broadcast --input`** also takes the signed transaction alone, in
-  hexadecimal, as a wallet gives it once finalized. The wallet must hold the
-  transaction as pending.
+  hexadecimal, as a wallet gives it once finalized, and as
+  [`exporttx --raw`](transactions.md#hw-exporttx) writes it. The wallet must
+  hold the transaction as pending.
 - **`signtx --input`** signs a file that another wallet prepared for a
   portfolio of the wallet. It signs with the sighash ALL only, and only when
   every input that is not the portfolio's is signed already. It refuses a
@@ -132,6 +133,24 @@ The rules of a network may not allow the bytes of a transaction at all.
 Bitcoin Cash has no SegWit, for example, so a transaction with a SegWit
 signature cannot be read there. `hw` then refuses the file. It says "The
 transaction does not read as a transaction of bch", with the reason after it.
+
+## Files and Bitcoin Cash Node
+
+Bitcoin Core reads the files of `hw`, with `bitcoin-cli decodepsbt` for
+instance. Bitcoin Cash Node does not: its commands for PSBTs refuse a file of
+`hw`. In its own form of a PSBT, a legacy input has only the output that it
+spends. [BIP 174] has the whole transaction there, on Bitcoin and on Bitcoin
+Cash alike, and `hw` follows it.
+
+To give a signed transaction to Bitcoin Cash Node, write it alone, in
+hexadecimal, with [`exporttx --raw`](transactions.md#hw-exporttx). Its
+commands `decoderawtransaction`, `testmempoolaccept` and `sendrawtransaction`
+read this form, and so do those of Bitcoin Core:
+
+```console
+hw exporttx TXID signed.hex --raw
+bitcoin-cli decoderawtransaction "$(cat signed.hex)"
+```
 
 ## Paths `hw` refuses
 

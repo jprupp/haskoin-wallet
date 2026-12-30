@@ -224,7 +224,8 @@ Payments:
   every coin spent has, so the change of a tagged group stays in it.
 - **PSBT files** (BIP174). A hardware wallet or another wallet can sign them in
   place of the offline computer. `hw` reads, signs and sends the PSBTs of
-  other wallets too.
+  other wallets too. `exporttx --raw` writes a signed transaction alone, in
+  hexadecimal, for Bitcoin Cash Node and other programs that do not read them.
 - **Signed messages.** `signmsg` signs a message in the Bitcoin Signed Message
   format, and `verifymsg` checks it. The offline computer signs by path, such
   as `bip84/0/3`. The message can be the text of a file.

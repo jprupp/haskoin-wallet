@@ -31,7 +31,7 @@ import Haskoin.Wallet.Commands.Deletion (confirmDeletion, deleteTxNotice)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
 import Haskoin.Wallet.Commands.Scope (listedPools, workplaceOf)
 import Haskoin.Wallet.Commands.ShortId (chainTxidOf, namingPending, noLongerPending, pendingHashOf, pendingTxNamed)
-import Haskoin.Wallet.Commands.TxFile (TxFileRead (..), notInWallet, readTxFileIn, writeTxFile)
+import Haskoin.Wallet.Commands.TxFile (TxFileRead (..), notInWallet, readTxFileIn, writeRawTx, writeTxFile)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database
@@ -257,15 +257,25 @@ heldAlreadyNotice held = "The wallet holds this transaction already, " <> state 
 -- | Write a pending transaction to a file, with the labels of its
 -- addresses as the wallet has them now. With a portfolio named by a
 -- program, the transaction is one of that portfolio ('pendingTxNamed').
-cmdExportTx :: Config -> HashRef -> FilePath -> IO Response
-cmdExportTx cfg named file =
+-- With --raw, the file holds the signed transaction alone ('writeRawTx').
+cmdExportTx ::
+  Config ->
+  HashRef ->
+  FilePath ->
+  -- | Whether --raw asks for the signed transaction alone
+  Bool ->
+  IO Response
+cmdExportTx cfg named file raw =
   runDBResponse cfg $ do
     work <- workplaceOf cfg
     On _ held <- pendingTxNamed cfg work named
     checkFileToWrite file
-    let pool = held.pendingTxPool
-    info <- txInfoOf pool held.pendingTxData
-    writeTxFile (Just pool) file (labelledTxFile pool.poolNetwork info held.pendingTxData)
+    if raw
+      then writeRawTx file (txSignDataTx held.pendingTxData)
+      else do
+        let pool = held.pendingTxPool
+        info <- txInfoOf pool held.pendingTxData
+        writeTxFile (Just pool) file (labelledTxFile pool.poolNetwork info held.pendingTxData)
     return $ ResponseFile file
 
 -- | Delete a pending transaction, named by either of its hashes. The

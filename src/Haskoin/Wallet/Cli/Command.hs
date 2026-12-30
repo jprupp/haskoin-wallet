@@ -137,8 +137,9 @@ data Command
   | -- | The transaction file
     CommandImportTx !FilePath
   | -- | The pending transaction, by either of its hashes, in full or by
-    -- its short id, and the file to write it to
-    CommandExportTx !HashRef !FilePath
+    -- its short id, the file to write it to, and whether to write the
+    -- signed transaction alone, in hexadecimal, in place of a PSBT
+    CommandExportTx !HashRef !FilePath !Bool
   | -- | The pending transaction to delete, by either of its hashes, in
     -- full or by its short id, and whether --yes answers the question
     CommandDeleteTx !HashRef !Bool
@@ -383,7 +384,7 @@ lockKind = \case
   CommandShow {} -> ReadsOnly
   -- A file that holds one state of the wallet, or a copy of the database
   CommandExportWallet {} -> ChangesWallet
-  CommandExportTx _ _ -> ChangesWallet
+  CommandExportTx {} -> ChangesWallet
   CommandExportSheet _ _ -> ChangesWallet
   CommandExportJournal _ _ -> ChangesWallet
   CommandReport _ -> ChangesWallet
@@ -493,7 +494,7 @@ worksInOnePortfolio = \case
   CommandBroadcast {} -> True
   CommandBumpFee _ -> True
   CommandImportTx _ -> True
-  CommandExportTx _ _ -> True
+  CommandExportTx {} -> True
   CommandDeleteTx _ _ -> True
   -- A sweep into one portfolio
   CommandSweep _ -> True
@@ -640,7 +641,7 @@ networkNamedBy = \case
   CommandDeletePortfolio _ _ -> Nothing
   CommandDeleteWallet _ _ -> Nothing
   CommandImportTx _ -> Nothing
-  CommandExportTx _ _ -> Nothing
+  CommandExportTx {} -> Nothing
   CommandDeleteTx _ _ -> Nothing
   CommandSignTx _ -> Nothing
   CommandBumpFee _ -> Nothing
