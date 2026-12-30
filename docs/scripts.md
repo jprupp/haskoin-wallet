@@ -357,7 +357,7 @@ one is. Read its keys in this order:
 
 | `pending` | What it means | What is left to do |
 |---|---|---|
-| `"conflicted": true` | Another transaction spent one of its coins | Delete it. It can no longer be sent |
+| `"conflicted": true` | Another transaction spent one of its coins | Do not offer to send it: `broadcast` refuses it. Offer `deletetx`, and let the user choose: a `sync` takes the mark away when the conflict ends, as it can after a reorganisation |
 | `"online": true` | It was handed to the server, or may have been | `sync`. Do not offer to send it as a new payment: it may be on its way |
 | `"signed": true` | It is signed, and `hw` did not record a sending | `broadcast`, when the user asks for it. After a command that was stopped, or whose answer is missing, `sync` first |
 | `"signed": false` | It waits for its signature | `signtx`, or `signsweep` for a sweep, whose `myinputs` is empty |

@@ -1154,7 +1154,10 @@ line of the txid. Either way, `broadcast` shows the transaction once.
 
 When that sync fails, the transaction is still sent. `broadcast` says so,
 names [`sync`](wallets-and-portfolios.md#hw-sync) as the next step, and exits as a success. The
-transaction stays pending and marked as sent until a sync finds it.
+portfolio that paid syncs first. When its sync failed, the transaction
+stays pending and marked as sent until a sync finds it. When the failure
+came after it, in the sync of another portfolio that the payment pays, the
+transaction is already in `txs` of the portfolio that paid.
 
 The server hands the transaction to a node. When the server can tell that
 no node will accept the transaction, it says why, as for a coin that is spent
