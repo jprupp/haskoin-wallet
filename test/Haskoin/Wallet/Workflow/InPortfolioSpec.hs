@@ -44,6 +44,7 @@ spec :: Spec
 spec = do
   worksInNamedSpec
   listsNamedSpec
+  labelLeftOutSpec
   notInNamedSpec
   transferSpec
   broadcastSpec
@@ -159,6 +160,36 @@ listsNamedSpec =
       bothPaid $ \home _ ->
         (txsOf <$> hwJson home (["txs"] <> inPortfolio0) [])
           `shouldReturn` Right [(TxIncoming, 50000, Just 2), (TxIncoming, 50000, Just 3)]
+
+-- The command advised must work in portfolio0 as the one typed. It has
+-- --json too, since hw refuses the two options without it.
+labelLeftOutSpec :: Spec
+labelLeftOutSpec =
+  describe "label without its label, with the options of portfolio0, while portfolio1 is the active one" $ do
+    it "gives the command to type with the two options and --json, for a path, an address and a transaction" $
+      bothPaid $ \home _ -> do
+        let refusalOf word = errorOf <$> hwJson home (["label", word] <> inPortfolio0) []
+        refusalOf "bip44/0/0"
+          `shouldReturn` Right "bip44/0/0 reads as a path. To label it, give the label after it: hw label bip44/0/0 LABEL --json --in-wallet bc560f95 --in-portfolio 0"
+        refusalOf "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"
+          `shouldReturn` Right "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj reads as an address. To label it, give the label after it: hw label 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj LABEL --json --in-wallet bc560f95 --in-portfolio 0"
+        refusalOf "61ecd188"
+          `shouldReturn` Right "61ecd188 reads as the id of a transaction. To label it, give the label after it: hw label 61ecd188 LABEL --json --in-wallet bc560f95 --in-portfolio 0"
+
+    it "gives the command to type with the --network and the --type typed too" $
+      bothPaid $ \home _ ->
+        (errorOf <$> hwJson home (["label", "/0/0", "--network", "btc", "--type", "bip44"] <> inPortfolio0) [])
+          `shouldReturn` Right "/0/0 reads as a path. To label it, give the label after it: hw label /0/0 LABEL --network btc --type bip44 --json --in-wallet bc560f95 --in-portfolio 0"
+
+    -- The command advised for bip44/0/0, word for word, but for the label.
+    -- bip44/0/0 is 1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj in portfolio0 and
+    -- 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo in portfolio1.
+    it "gives a command that labels the address of portfolio0, and leaves that of portfolio1 without a label" $
+      bothPaid $ \home _ -> do
+        let advised = ["label", "bip44/0/0", "Rent", "--json", "--in-wallet", "bc560f95", "--in-portfolio", "0"]
+        labelled <- jsonOfRun advised =<< hw home advised []
+        addressesOf labelled `shouldBe` Right [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "Rent")]
+        (addressesOf <$> hwJson home ["addresses"] []) `shouldReturn` Right [("17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo", "")]
 
 -- The address 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo and the coin of 30000,
 -- the second output of the payment to both, are of portfolio1 alone

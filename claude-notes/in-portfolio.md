@@ -17,6 +17,9 @@ coordination folder of the desktop app.
   option can decide, as `--contact` of `label`, `tag` and `untag` does.
 - The options are of the program, not of a command (`GlobalOptions`,
   `Cli/Parser.hs`). `Main.hs` puts them in `configInPortfolio`.
+- A sentence that advises a command for a command line with the options: add
+  `inSamePortfolio` (`Commands/Label.hs`), whose `--json` the two need. Only
+  `label` without its label does so. `tag` with one word never has the options.
 
 ## A refusal with notinportfolio
 

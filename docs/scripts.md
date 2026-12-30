@@ -695,7 +695,10 @@ portfolio named:
 **What the answer says.** No answer of these commands has a key
 `activeportfolio`. In the answer of `label portfolio` and `label wallet`,
 `active` is `true` for the portfolio named, since the command worked there.
-`portfolios` still marks the active portfolio of the database.
+`portfolios` still marks the active portfolio of the database. When `label`
+gets an address, a path or a transaction without a label, its error gives the
+command to type. That command has `--json` and the two options, so it works in
+the portfolio named too.
 
 **Another portfolio can still change as a result.** The options say who acts.
 A payment to an address of another portfolio reaches that portfolio too, at

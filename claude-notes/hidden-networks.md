@@ -24,8 +24,8 @@ decisions of the maintainer.
   network there before the command runs. `setconfig` and `verifymsg` answer
   `Nothing` on purpose.
 - An address typed that no wallet has: `readingNetworks` (`Keys.hs`) gives it
-  on each network that reads it. `notGeneratedOrKept`, `contactNetwork` and
-  `signerAddress` branch on it.
+  on each network that reads it. `notGeneratedOrKept` and `signerAddress`
+  branch on it. A new contact goes by `contactChoice` (`Commands/Contact.hs`).
 - `sync` and `recover` start from `shownNetworks cfg`: a hidden network is
   never asked about, and is not named.
 

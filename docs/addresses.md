@@ -183,8 +183,32 @@ refusal adds `--network` to `hw show PATH` when the address is on another
 network, such as an address of Bitcoin Cash while the default network is `btc`.
 The test networks share the form of their addresses. When several networks that
 you show can have the address, and the default network cannot, `hw` does not
-know which one it is on. Both commands of the refusal then end with
-`--network NETWORK`: put the name of the network in place of `NETWORK`.
+know which one it is on. The command then ends with `--network NETWORK`: put
+the name of the network in place of `NETWORK`.
+
+The command that adds the address to the address book follows the rules of
+[`newcontact`](address-book.md#hw-newcontact). It names the network of the
+contact when that is not the default network, and ends with
+`--network NETWORK` when `newcontact` would ask for the network. The two
+commands can be about two networks. A legacy address, which starts with `1` or
+`3`, is valid on Bitcoin and on Bitcoin Cash, but a new contact with such an
+address is on Bitcoin. Here the default network is `bch`, and `btc` is shown
+too:
+
+```console
+$ hw show 1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu
+Error: The wallet has not generated the address
+1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu on this computer, and it is not in the
+address book. To check an address that another computer of the wallet gave out,
+give its path, as receive printed it: hw show PATH. To add an address of
+somebody else to the address book, run: hw newcontact
+1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu LABEL --network btc
+```
+
+When you show no network of Bitcoin that can have the legacy address, the
+command gives the address in its CashAddr form instead, which `newcontact`
+takes on Bitcoin Cash. `label`, `tag` and `untag` give the same command for an
+address that they do not find.
 
 An address that is not of the network you type is refused as such, and the
 refusal names no command. `label`, `tag` and `untag` refuse it the same way:

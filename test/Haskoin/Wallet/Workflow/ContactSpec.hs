@@ -209,6 +209,15 @@ newContactSpec =
         (errorOf <$> hwJson home ["newcontact", "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", "Satoshi"] [])
           `shouldReturn` Right "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa is a legacy address, which is valid on btc too. To add it on btc, give --network btc. To add it on bch, give its CashAddr form: bitcoincash:qp3wjpa3tjlj042z2wv7hahsldgwhwy0rq9sywjpyy"
 
+    -- btc is hidden, and bch is the only shown network that reads the
+    -- address. The --network would change nothing: bch refuses the form.
+    it "refuses a legacy address the same way when bch alone reads it and is not the default network" $
+      withHome $ \home -> do
+        setShownNetworks home ["bch", "btctest"]
+        setDefaultNetwork home (Just "btctest")
+        (errorOf <$> hwJson home ["newcontact", cashLegacy, "Bob"] [])
+          `shouldReturn` Right "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu is a legacy address, which is valid on btc too. To add it on btc, give --network btc. To add it on bch, give its CashAddr form: bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a"
+
     -- A SegWit address of Bitcoin has no form on Bitcoin Cash
     it "refuses an address that does not read on the network of --network" $
       withHome $ \home ->
@@ -407,6 +416,35 @@ changeSpec =
         setShownNetworks home ["btc", "btctest", "btctest4"]
         (errorOf <$> hwJson home ["tag", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "friends"] [])
           `shouldReturn` Right "The wallet has not generated the address mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn on this computer, and it is not in the address book. To add an address of somebody else to the address book, run: hw newcontact mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn LABEL --network NETWORK"
+
+    -- newcontact makes a contact of btc from a legacy address, also when
+    -- the default network is bch
+    it "must be in the address book, and the command that adds a legacy address on btc names btc when the default network is bch, and adds it there" $
+      withHome $ \home -> do
+        setShownNetworks home ["btc", "bch"]
+        setDefaultNetwork home (Just "bch")
+        (errorOf <$> hwJson home ["label", cashLegacy, "Bob"] [])
+          `shouldReturn` Right "The wallet has not generated the address 1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu on this computer, and it is not in the address book. To add an address of somebody else to the address book, run: hw newcontact 1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu LABEL --network btc"
+        (contactOf <$> hwJson home ["newcontact", "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu", "LABEL", "--network", "btc"] [])
+          `shouldReturn` Right ("btc", "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu", "LABEL", [])
+
+    it "must be in the address book, and the command that adds a legacy address gives its CashAddr form when hw shows bch alone, and adds it there" $
+      withHome $ \home -> do
+        setDefaultNetwork home (Just "bch")
+        setShownNetworks home ["bch"]
+        (errorOf <$> hwJson home ["untag", cashLegacy, "friends"] [])
+          `shouldReturn` Right "The wallet has not generated the address 1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu on this computer, and it is not in the address book. To add an address of somebody else to the address book, run: hw newcontact bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a LABEL"
+        (contactOf <$> hwJson home ["newcontact", "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a", "LABEL"] [])
+          `shouldReturn` Right ("bch", "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a", "LABEL", [])
+
+    -- The user puts bchtest4 in the place of NETWORK
+    it "must be in the address book, and the command that adds a legacy address of two networks of Bitcoin Cash adds it on the one the user gives" $
+      withHome $ \home -> do
+        setShownNetworks home ["btc", "bchtest3", "bchtest4"]
+        (errorOf <$> hwJson home ["tag", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "friends"] [])
+          `shouldReturn` Right "The wallet has not generated the address mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn on this computer, and it is not in the address book. To add an address of somebody else to the address book, run: hw newcontact bchtest:qqjr7yu573z4faxw8ltgvjwpntwys08fysk07zmvce LABEL --network NETWORK"
+        (contactOf <$> hwJson home ["newcontact", "bchtest:qqjr7yu573z4faxw8ltgvjwpntwys08fysk07zmvce", "LABEL", "--network", "bchtest4"] [])
+          `shouldReturn` Right ("bchtest4", "bchtest:qqjr7yu573z4faxw8ltgvjwpntwys08fysk07zmvce", "LABEL", [])
 
 deleteSpec :: Spec
 deleteSpec =

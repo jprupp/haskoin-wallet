@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE TupleSections #-}
@@ -33,12 +34,14 @@ where
 import Control.Monad (forM, forM_, when)
 import Control.Monad.Except (ExceptT (..), throwError)
 import Control.Monad.Trans.Class (lift)
-import Data.List (genericTake, intercalate, nub)
+import Data.List (find, genericTake, intercalate, nub)
+import Data.List.NonEmpty (NonEmpty (..))
+import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, isJust, listToMaybe)
+import Data.Maybe (fromMaybe, listToMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
-import Haskoin
+import Haskoin (Address)
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Listing
 import Haskoin.Wallet.Cli.Response
@@ -55,7 +58,7 @@ import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, orFail)
 import Haskoin.Wallet.Keys
 import Haskoin.Wallet.Network (AnyNetwork (..), On (..), onNetwork, portfolioNetworks, withAnyNetwork)
-import Haskoin.Wallet.PayeeAddress (LegacyForm, PayeeUse (..), legacyForm, legacyRefusal, payeeAddress)
+import Haskoin.Wallet.PayeeAddress (LegacyForm (..), PayeeUse (..), legacyForm, legacyRefusal, payeeAddress)
 
 -- | What an address the user typed names: an address of a wallet of the
 -- database, with its account, or a contact of the address book, with its
@@ -151,7 +154,12 @@ notHeldOrKept cfg = notGeneratedOrKept cfg []
 -- compare the address with one of another network, and take the wallet for
 -- tampered with. When several shown networks read the address and none of
 -- them is the default one, hw does not know which it is, and the command
--- leaves the network to the user (@networkToChoose@).
+-- leaves the network to the user (@networkToGive@).
+--
+-- A Bitcoin Cash network reads an address in its legacy form here, as it
+-- does wherever an address names something of the wallet. The advice of
+-- newcontact goes by other networks (@contactChoice@), so the two commands
+-- of one refusal may name two networks.
 notHeldToShow :: Config -> Maybe AnyNetwork -> Text -> String
 notHeldToShow cfg netM typed =
   notGeneratedOrKept
@@ -160,10 +168,13 @@ notHeldToShow cfg netM typed =
     netM
     typed
   where
-    pathNetwork
-      | isJust netM = networkOption netM
-      | [only] <- shownReading cfg typed, only /= configDefaultNetwork cfg = networkOption (Just only)
-      | otherwise = networkToChoose cfg typed
+    shown = onShownNetworks cfg id (onNetwork <$> readingNetworks typed)
+    pathNetwork = case (netM, shown) of
+      (Just net, _) -> networkOption net
+      (Nothing, [only]) -> networkUnlessDefault cfg only
+      (Nothing, several)
+        | configDefaultNetwork cfg `elem` several -> ""
+        | otherwise -> networkToGive
 
 -- | The refusal of an address that no wallet of the database has
 -- generated and that is not in the address book, with the advice of the
@@ -201,8 +212,8 @@ notHeldToShow cfg netM typed =
 -- newcontact would add the address on another network, or ask for the
 -- network again. The address is then written as hw writes it on that
 -- network, since newcontact refuses the legacy form on Bitcoin Cash. With
--- no --network typed, the command leaves the network to the user where
--- newcontact would ask for it (@networkToChoose@).
+-- no --network typed, the command is the one that newcontact would take
+-- (@newContactAdvice@).
 --
 -- The word is an address: the commands refuse before one that reads as
 -- an address on no network, as what it is (@namesNothing@), and show
@@ -210,44 +221,70 @@ notHeldToShow cfg netM typed =
 notGeneratedOrKept :: Config -> [String] -> Maybe AnyNetwork -> Text -> String
 notGeneratedOrKept cfg advice netM typed
   | Just net <- netM, net `notElem` reading = notAddressOf typed net
-  | not (null reading), null (shownReading cfg typed) = onHiddenNetworks ("The address " <> cs typed) reading
-  | otherwise =
+  | Just command <- commandToAdd =
       intercalate ". " $
         ["The wallet has not generated the address " <> cs typed <> " on this computer, and it is not in the address book"]
           <> advice
-          <> ["To add an address of somebody else to the address book, run: hw newcontact " <> contactToAdd]
+          <> ["To add an address of somebody else to the address book, run: " <> command]
+  | otherwise = onHiddenNetworks ("The address " <> cs typed) reading
   where
     reading = onNetwork <$> readingNetworks typed
-    contactToAdd =
-      case [contactText addr | On net addr <- readingNetworks typed, netM == Just (AnyNetwork net)] of
-        address : _ -> cs address <> " LABEL" <> networkOption netM
-        [] -> cs typed <> " LABEL" <> networkToChoose cfg typed
+    commandToAdd = case netM of
+      Just given -> listToMaybe [newContactCommand (contactText addr) (networkOption given) | On net addr <- readingNetworks typed, AnyNetwork net == given]
+      Nothing -> newContactAdvice cfg typed <$> contactChoice cfg typed
 
--- | The networks hw shows that read a text as an address
-shownReading :: Config -> Text -> [AnyNetwork]
-shownReading cfg typed = onShownNetworks cfg id (onNetwork <$> readingNetworks typed)
+-- | The command that adds an address typed without --network to the
+-- address book, from what newcontact does with that address. The command
+-- must do what the sentence says, so it follows the rules of newcontact
+-- ('ContactChoice'), and not the networks that read the address.
+--
+-- It names the network of the contact when that is not the default one: hw
+-- takes a legacy address for a contact on Bitcoin, and a user who works on
+-- Bitcoin Cash sees so before the contact is made. Where newcontact would
+-- refuse the legacy form, it gives the CashAddr form. That form is not the
+-- same on every test network. When the networks left to choose from write
+-- it in two ways, no command fits them all, and there is one for each
+-- form.
+newContactAdvice :: Config -> Text -> ContactChoice -> String
+newContactAdvice cfg typed = \case
+  AddedOn (On net _) -> newContactCommand typed (networkUnlessDefault cfg (AnyNetwork net))
+  OnOneOf _ -> newContactCommand typed networkToGive
+  InCashAddrForm legacies -> intercalate ", or run: " (withForm <$> NonEmpty.groupWith (legacyCashAddr . snd) legacies)
+  where
+    withForm :: NonEmpty (AnyNetwork, LegacyForm) -> String
+    withForm ((net, legacy) :| others) =
+      newContactCommand legacy.legacyCashAddr (if null others then networkUnlessDefault cfg net else networkToGive)
 
--- | The end of a command hw advises for an address typed without
--- --network, when several shown networks read the address and none is the
--- default one: --network with the word NETWORK, for the user to fill in.
--- Without it, the command would work on the default network, which the
--- address is not of, or be refused until the network is given. It is
--- empty when the default network reads the address, as btc does an address
--- that starts with 1, which reads on bch too: the commands work there.
-networkToChoose :: Config -> Text -> String
-networkToChoose cfg typed
-  | shown@(_ : _ : _) <- shownReading cfg typed, configDefaultNetwork cfg `notElem` shown = " --network NETWORK"
-  | otherwise = ""
+-- | The command that adds an address to the address book, with the words
+-- that give its network, if any
+newContactCommand :: Text -> String -> String
+newContactCommand address network = "hw newcontact " <> cs address <> " LABEL" <> network
 
 -- | The refusal of an address that does not read on the network of
 -- --network
 notAddressOf :: Text -> AnyNetwork -> String
 notAddressOf typed net = cs typed <> " is not an address of " <> net.name
 
--- | The --network option at the end of a command hw advises, for the
--- network given, if any
-networkOption :: Maybe AnyNetwork -> String
-networkOption = maybe "" ((" --network " <>) . (.name))
+-- | The --network option at the end of a command hw advises
+networkOption :: AnyNetwork -> String
+networkOption net = " --network " <> net.name
+
+-- | The --network option at the end of a command hw advises, for a network
+-- that is not the default one. A command works on the default network
+-- without the option, and an advice stays as short as what the user would
+-- type.
+networkUnlessDefault :: Config -> AnyNetwork -> String
+networkUnlessDefault cfg net
+  | net == configDefaultNetwork cfg = ""
+  | otherwise = networkOption net
+
+-- | The end of a command hw advises where the address may be on several
+-- networks and hw cannot tell which: --network with the word NETWORK, for
+-- the user to fill in. Without it, the command would work on the default
+-- network, which the address is not of, or be refused until the network is
+-- given.
+networkToGive :: String
+networkToGive = " --network NETWORK"
 
 -- | The answer showing a contact of a network as it is now, read again
 -- by its address after a command that changed it
@@ -316,33 +353,64 @@ cmdNewContact cfg opts =
 -- network. It is refused on the Bitcoin Cash network of --network, and
 -- where hw shows no network of Bitcoin that reads it, with its CashAddr
 -- form to give instead.
+--
+-- Without --network, 'contactChoice' settles the network.
 contactNetwork :: Config -> Maybe AnyNetwork -> Text -> Either String (On Address)
-contactNetwork cfg netM typed =
-  case (netM, shown) of
-    (Just (AnyNetwork net), _) -> case (payeeAddress net typed, legacyForm net typed) of
-      (Just addr, _) -> Right (On net addr)
-      (Nothing, Just legacy) -> Left (legacyOn (AnyNetwork net, legacy))
-      (Nothing, Nothing) -> Left (notAddressOf typed (AnyNetwork net))
-    (Nothing, [only]) -> Right only
-    (Nothing, [])
-      | not (null legacies) -> Left . legacyOn =<< chosen fst legacies
-      | null everywhere -> Left (cs typed <> " is not an address")
-      | otherwise -> Left (onHiddenNetworks ("The address " <> cs typed) (onNetwork <$> everywhere))
-    (Nothing, several) -> chosen onNetwork several
+contactNetwork cfg netM typed = case netM of
+  Just (AnyNetwork net) -> case (payeeAddress net typed, legacyForm net typed) of
+    (Just addr, _) -> Right (On net addr)
+    (Nothing, Just legacy) -> Left (legacyOn (AnyNetwork net) legacy)
+    (Nothing, Nothing) -> Left (notAddressOf typed (AnyNetwork net))
+  Nothing -> case contactChoice cfg typed of
+    Just (AddedOn reading) -> Right reading
+    Just (OnOneOf networks) -> Left (readsOnSeveral networks)
+    Just (InCashAddrForm ((net, legacy) :| [])) -> Left (legacyOn net legacy)
+    Just (InCashAddrForm several) -> Left (readsOnSeveral (fst <$> NonEmpty.toList several))
+    Nothing
+      | null hidden -> Left (cs typed <> " is not an address")
+      | otherwise -> Left (onHiddenNetworks ("The address " <> cs typed) hidden)
   where
-    everywhere = [On net addr | AnyNetwork net <- portfolioNetworks, Just addr <- [payeeAddress net typed]]
-    shown = onShownNetworks cfg onNetwork everywhere
-    -- The shown networks of Bitcoin Cash where the text is a legacy address
+    hidden = onNetwork <$> contactReadings typed
+    legacyOn net legacy = legacyRefusal ContactAddress net (pure legacy)
+    readsOnSeveral networks = "The address " <> cs typed <> " reads on " <> networksText networks <> ": give the --network"
+
+-- | What newcontact does with an address typed without --network, that a
+-- network hw shows reads. The advice of the commands that find an address
+-- nowhere is built from it too (@newContactAdvice@), so that the command
+-- advised does what it says.
+data ContactChoice
+  = -- | It adds the contact on this network
+    AddedOn !(On Address)
+  | -- | It asks which of these networks the contact is on: none of them is
+    -- the default one
+    OnOneOf ![AnyNetwork]
+  | -- | It asks for the CashAddr form: the address is in the legacy form,
+    -- and hw shows no network of Bitcoin that reads it. The networks are
+    -- those of Bitcoin Cash that the contact may be on: one, or several
+    -- when none of them is the default one.
+    InCashAddrForm !(NonEmpty (AnyNetwork, LegacyForm))
+
+-- | What newcontact does with an address typed without --network
+-- ('ContactChoice'), or Nothing when no network hw shows reads it. Among
+-- several networks, the contact is on the default one, if it is one of
+-- them.
+contactChoice :: Config -> Text -> Maybe ContactChoice
+contactChoice cfg typed = case (readings, legacies) of
+  ([], []) -> Nothing
+  ([], firstOne : others) -> Just $ InCashAddrForm (maybe (firstOne :| others) pure (settled fst legacies))
+  _ -> Just $ maybe (OnOneOf (onNetwork <$> readings)) AddedOn (settled onNetwork readings)
+  where
+    readings = onShownNetworks cfg onNetwork (contactReadings typed)
     legacies = onShownNetworks cfg fst [(AnyNetwork net, legacy) | AnyNetwork net <- portfolioNetworks, Just legacy <- [legacyForm net typed]]
-    legacyOn :: (AnyNetwork, LegacyForm) -> String
-    legacyOn (net, legacy) = legacyRefusal ContactAddress net (pure legacy)
-    -- The reading on the default network, among those of several networks
-    chosen :: (reading -> AnyNetwork) -> [reading] -> Either String reading
-    chosen networkOfReading readings =
-      maybe
-        (Left ("The address " <> cs typed <> " reads on " <> networksText (networkOfReading <$> readings) <> ": give the --network"))
-        Right
-        (listToMaybe [reading | reading <- readings, networkOfReading reading == configDefaultNetwork cfg])
+    settled :: (reading -> AnyNetwork) -> [reading] -> Maybe reading
+    settled _ [only] = Just only
+    settled networkOf several = find ((== configDefaultNetwork cfg) . networkOf) several
+
+-- | The networks of a portfolio, hidden or not, where a text is the
+-- address of a new contact, each with the address it reads
+-- ('payeeAddress')
+contactReadings :: Text -> [On Address]
+contactReadings typed = [On net addr | AnyNetwork net <- portfolioNetworks, Just addr <- [payeeAddress net typed]]
 
 -- | Delete a contact from the address book, by its address, and answer
 -- with the contact as it was. The contact is found as label, tag and untag

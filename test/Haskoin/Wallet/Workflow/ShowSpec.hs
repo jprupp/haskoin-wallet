@@ -399,12 +399,12 @@ addressSpec =
           `shouldReturn` Right "The wallet has not generated the address mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn on this computer, and it is not in the address book. To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH --network btctest4. To add an address of somebody else to the address book, run: hw newcontact mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn LABEL --network btctest4"
 
     -- A CashAddr address reads on bch alone, and btc is the default network
-    it "is refused with the network of its path, when it reads on one shown network that is not the default one" $
+    it "is refused with commands that name its network, when it reads on one shown network that is not the default one" $
       withHome $ \home -> do
         newTestPortfolio home
         setShownNetworks home ["btc", "bch"]
         (errorOf <$> hwJson home ["show", "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a"] [])
-          `shouldReturn` Right "The wallet has not generated the address bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a on this computer, and it is not in the address book. To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH --network bch. To add an address of somebody else to the address book, run: hw newcontact bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a LABEL"
+          `shouldReturn` Right "The wallet has not generated the address bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a on this computer, and it is not in the address book. To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH --network bch. To add an address of somebody else to the address book, run: hw newcontact bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a LABEL --network bch"
 
     -- The address is one of btc. A command without the network would add a
     -- contact of btc, and show a path of btc.
@@ -438,6 +438,62 @@ addressSpec =
         setDefaultNetwork home (Just "btctest4")
         (errorOf <$> hwJson home ["show", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn"] [])
           `shouldReturn` Right "The wallet has not generated the address mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn on this computer, and it is not in the address book. To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH. To add an address of somebody else to the address book, run: hw newcontact mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn LABEL"
+
+    -- show reads the legacy form on both networks, and a path is on bch,
+    -- the default one. newcontact takes the legacy form for Bitcoin.
+    it "is refused with the network of Bitcoin in the command that adds it, for a legacy address while the default network is Bitcoin Cash" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        setShownNetworks home ["btc", "bch"]
+        setDefaultNetwork home (Just "bch")
+        (errorOf <$> hwJson home ["show", "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu"] [])
+          `shouldReturn` Right "The wallet has not generated the address 1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu on this computer, and it is not in the address book. To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH. To add an address of somebody else to the address book, run: hw newcontact 1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu LABEL --network btc"
+
+    -- newcontact would refuse the legacy form: no network of Bitcoin that
+    -- hw shows reads it
+    it "is refused with its CashAddr form in the command that adds it, for a legacy address while hw shows Bitcoin Cash alone" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        setDefaultNetwork home (Just "bch")
+        setShownNetworks home ["bch"]
+        (errorOf <$> hwJson home ["show", "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu"] [])
+          `shouldReturn` Right "The wallet has not generated the address 1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu on this computer, and it is not in the address book. To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH. To add an address of somebody else to the address book, run: hw newcontact bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a LABEL"
+
+    -- bch reads the legacy form, and btctest, the default network, does not
+    it "is refused with its CashAddr form and the network, for a legacy address that a network of Bitcoin Cash alone reads and that is not the default one" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        setShownNetworks home ["bch", "btctest"]
+        setDefaultNetwork home (Just "btctest")
+        (errorOf <$> hwJson home ["show", "1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu"] [])
+          `shouldReturn` Right "The wallet has not generated the address 1BpEi6DfDAUFd7GtittLSdBeYJvcoaVggu on this computer, and it is not in the address book. To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH --network bch. To add an address of somebody else to the address book, run: hw newcontact bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a LABEL --network bch"
+
+    -- A path is on bchtest3, the default network, which reads the legacy
+    -- form. A contact with that form is on btctest or on btctest4.
+    it "is refused with a command that asks for the network of the contact alone, when the default network is one of Bitcoin Cash and two of Bitcoin read it" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        setShownNetworks home ["btctest", "btctest4", "bchtest3"]
+        setDefaultNetwork home (Just "bchtest3")
+        (errorOf <$> hwJson home ["show", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn"] [])
+          `shouldReturn` Right "The wallet has not generated the address mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn on this computer, and it is not in the address book. To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH. To add an address of somebody else to the address book, run: hw newcontact mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn LABEL --network NETWORK"
+
+    -- bchtest3 and bchtest4 write the CashAddr form the same way
+    it "is refused with its CashAddr form and commands that ask for the network, when two networks of Bitcoin Cash alone read it" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        setShownNetworks home ["btc", "bchtest3", "bchtest4"]
+        (errorOf <$> hwJson home ["show", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn"] [])
+          `shouldReturn` Right "The wallet has not generated the address mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn on this computer, and it is not in the address book. To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH --network NETWORK. To add an address of somebody else to the address book, run: hw newcontact bchtest:qqjr7yu573z4faxw8ltgvjwpntwys08fysk07zmvce LABEL --network NETWORK"
+
+    -- An address of bchreg starts with bchreg:, and one of bchtest3 with
+    -- bchtest:, so no command is right on both
+    it "is refused with a command for each network, when two networks of Bitcoin Cash alone read it and write its CashAddr form in two ways" $
+      withHome $ \home -> do
+        newTestPortfolio home
+        setShownNetworks home ["btc", "bchtest3", "bchreg"]
+        (errorOf <$> hwJson home ["show", "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn"] [])
+          `shouldReturn` Right "The wallet has not generated the address mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn on this computer, and it is not in the address book. To check an address that another computer of the wallet gave out, give its path, as receive printed it: hw show PATH --network NETWORK. To add an address of somebody else to the address book, run: hw newcontact bchtest:qqjr7yu573z4faxw8ltgvjwpntwys08fysk07zmvce LABEL --network bchtest3, or run: hw newcontact bchreg:qqjr7yu573z4faxw8ltgvjwpntwys08fysvngrclml LABEL --network bchreg"
 
 {- An address and a coin on two test networks -}
 

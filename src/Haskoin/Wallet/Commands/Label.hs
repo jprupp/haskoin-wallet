@@ -24,6 +24,7 @@ import Data.Foldable (for_)
 import Data.Maybe (isJust)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
+import Haskoin (fingerprintToText)
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.PrettyPrinter.CommandLine (shellWord)
 import Haskoin.Wallet.Cli.Response
@@ -77,7 +78,7 @@ cmdLabel cfg opts
   | otherwise = runDBResponse cfg $ do
       work <- workplaceOf cfg
       let word = opts.labelled
-      label <- maybe (failWith (labelAlone opts)) return opts.label
+      label <- maybe (failWith (labelAlone cfg opts)) return opts.label
       for_ (indexedName word) (failWith . describedByName label)
       case readDescribed word of
         Just described -> describeActive cfg work described opts.target label
@@ -178,12 +179,18 @@ namesNothing command after usage typed =
 -- something label labels lacks its label ('labelledShapeOf'), and any
 -- other word may be a description typed the old way, so the refusal
 -- gives the command that sets it.
-labelAlone :: Label -> String
-labelAlone opts
+--
+-- A program that named the portfolio of its command
+-- ('configInPortfolio') gets a command that names it too
+-- (@inSamePortfolio@), whatever the word: a path is one of that portfolio,
+-- and an address or a transaction must be held by it. The label would go
+-- to the active portfolio otherwise.
+labelAlone :: Config -> Label -> String
+labelAlone cfg opts
   | Just described <- readDescribed word <|> indexedName word =
       "label needs the description after " <> word <> ": hw label " <> describedWord described <> " DESCRIPTION"
   | Just shape <- labelledShapeOf word =
-      labelLeftOut "hw label" shape opts
+      labelLeftOut "hw label" shape opts <> maybe "" inSamePortfolio cfg.configInPortfolio
   | otherwise =
       "label needs what to label, then the label: hw label ADDRESS|TXID|PATH LABEL. To describe the active portfolio, run: hw label portfolio "
         <> shellWord word
@@ -191,6 +198,17 @@ labelAlone opts
         <> shellWord word
   where
     word = opts.labelled
+
+-- | The end of a command to type that works in the portfolio a program
+-- named: --in-wallet and --in-portfolio, as they were typed, and --json,
+-- without which hw refuses the two ("Haskoin.Wallet.Cli.Parser").
+--
+-- label alone needs it. tag with one word and no tag, and label and tag
+-- with --contact, work in no portfolio, and their command line is refused
+-- with the two options ('worksInOnePortfolio').
+inSamePortfolio :: InPortfolio -> String
+inSamePortfolio named =
+  " --json --in-wallet " <> cs (fingerprintToText named.inPortfolioWallet) <> " --in-portfolio " <> show named.inPortfolioIndex
 
 -- | The refusal of a word whose label was left out, with the command to
 -- type ('completedCommand'). The arguments are that command up to the
