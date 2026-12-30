@@ -571,8 +571,9 @@ changeTakesNoLabel = "A change address takes no label. Only a receiving address 
 
 {- Addresses in the database -}
 
--- | Store the balances the store reports for addresses of the account. A
--- balance of an address of another account changes nothing.
+-- | Store the balances of addresses of the account, as the sync read them
+-- (@balancesFromCoins@ of "Haskoin.Wallet.Sync"). A balance of an address
+-- of another account changes nothing.
 updateAddressBalances :: (MonadUnliftIO m, HwNetwork n) => DBAccountId -> [Store.Balance n] -> DB m ()
 updateAddressBalances accId storeBals =
   forM_ storeBals $ \s ->

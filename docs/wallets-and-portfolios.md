@@ -2744,7 +2744,9 @@ before and after could then add up to a balance that the wallet never had. So,
 once it has read a portfolio, `sync` asks the server whether the block that it
 began with is still in the chain. When it is not, `sync` leaves the portfolio
 as it was before, and names the network as not synced. Run `hw sync` again.
-New blocks on top of the chain are no problem: the next `sync` reads them.
+New blocks on top of the chain are no problem: the next `sync` reads them. A
+payment in a block that arrives while `sync` works shows as unconfirmed until
+then.
 
 `sync` refuses a server whose chain is not the one of the last sync. From one
 sync to the next, it keeps two blocks of each network: the block it reached,

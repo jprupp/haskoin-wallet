@@ -32,7 +32,7 @@ import Conduit (MonadUnliftIO)
 import Control.Monad
 import Control.Monad.Except
 import Control.Monad.Reader (MonadIO (..), MonadTrans (lift))
-import Data.Bifunctor (first)
+import Data.Bifunctor (bimap, first)
 import Data.Containers.ListUtils (nubOrd, nubOrdOn)
 import Data.Either (lefts, rights)
 import Data.IORef (modifyIORef', newIORef, readIORef)
@@ -48,6 +48,8 @@ import Data.Time (getCurrentTime)
 import Data.Word (Word32, Word64)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
+import qualified Haskoin.Store.Data as StoreCoin (Unspent (..))
+import qualified Haskoin.Store.Data as StoreTx (Transaction (..))
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
@@ -766,9 +768,13 @@ accountPlaceName naming place acc =
 -- no statement and no figure of activity adds it to the pool that just
 -- synced (the type t'Haskoin.Wallet.Database.BestBlock.Staleness').
 --
--- The last question of the sync is whether the chain still holds the
--- block that the sync took first ('refuseChangedChain'). A chain that
--- changed in between fails the sync of the pool, which is undone.
+-- The sync reads the history and the coins as of the block that it took
+-- first ('storeAsOf'): a payment in a block that came during the sync is
+-- unconfirmed until the next one. The last question of the sync is
+-- whether the chain still holds that first block ('refuseChangedChain').
+-- A chain that changed in between fails the sync of the pool, which is
+-- undone. So nothing that a pool keeps as confirmed is above the block
+-- that it reached, and the next sync sees any change below it.
 --
 -- A full sync, which the user asks for, is the way out of whatever went
 -- wrong in the database. It goes by nothing the store said before: it
@@ -796,8 +802,9 @@ sync cfg plainStore pool mode watch = do
       store = tellingStore tell plainStore
   scanStore <- liftIO $ scanningStore tell plainStore
   fromStore $ checkHealth store
-  -- The best block is taken before anything else, so that a block found
-  -- during the sync is caught up with on the next one rather than missed
+  -- The best block is taken before anything else, and the history and the
+  -- coins are read as of it: the next sync catches up with a block found
+  -- during this one
   best <- fromStore $ storeBestBlock store
   seen <- seenChain cfg store pool mode best
   -- A full sync looks at everything anyway
@@ -813,12 +820,8 @@ sync cfg plainStore pool mode watch = do
     if everything
       then return storeBals
       else (\inMempool -> balancesToLookAt inMempool storeBals addrBals) <$> mempoolAddresses pool
-  -- Each account takes the balances of its own addresses
-  synced <- forM accounts $ \(accId, _) -> do
-    lift $ updateAddressBalances accId lookedAt
-    lift $ updateAccountBalances accId
   -- Their transactions, and the summaries to store or to mark dead
-  listings <- listTxs cfg store tell lookedAt
+  listings <- listTxs cfg (storeAsOf best store) tell lookedAt
   let listed = concatMap snd listings
   (toFetch, live) <-
     if full
@@ -827,7 +830,7 @@ sync cfg plainStore pool mode watch = do
         known <- txInfoBlockRefs pool
         return (transactionsToFetch known addrBals listings, Map.keysSet known)
   -- The plain store, since the batches tell the step themselves
-  fetched <- mconcat <$> countedBatches tell FetchingTransactions (storeFetched plainStore pool addrPaths) toFetch
+  fetched <- mconcat <$> countedBatches tell FetchingTransactions (storeFetched (storeAsOf best plainStore) pool addrPaths) toFetch
   -- A payment of the pool that the store stopped listing is pending
   -- again, and every other transaction that is gone is dead. One that
   -- died in the mempool stands at the block the pool had reached when it
@@ -846,8 +849,15 @@ sync cfg plainStore pool mode watch = do
   -- summary, so a live one that does not read cannot stop it here.
   forM_ (Set.toList fetched.fetchedHeights) $ orderBlock pool
   when full $ lift $ dropUnreadableDead pool
-  -- The coins, the pending transactions and the raw transactions
-  refreshed <- syncCoins store pool full lookedAt
+  -- The coins, and the balances they give the addresses of each account
+  unspents <- listCoins (storeAsOf best store) lookedAt
+  refreshed <- syncCoins store pool full lookedAt unspents
+  synced <- forM accounts $ \(accId, _) -> lift $ do
+    updateAddressBalances accId (balancesFromCoins unspents lookedAt)
+    updateAccountBalances accId
+  -- The pending transactions and the raw transactions. What stands in the
+  -- way of a payment is asked of the chain as it is now, later blocks
+  -- included.
   resending <- syncPending store plainStore pool (Set.fromList $ (.txid) <$> listed)
   pruneRawTxs full refreshed resending.nowRetired
   -- The last question, so that it covers every answer above. The plain
@@ -908,7 +918,11 @@ data ChainSeen = ChainSeen
     -- sync then looks at every address. Each pool asks about its own
     -- block: the first one to see a reorganisation moves the best block
     -- of the network past it. A pool with no block may have moved too. It
-    -- was never synced, which makes every address new anyway.
+    -- was never synced, which makes every address new anyway. So may the
+    -- chain under a pool that reached a block above the best block of this
+    -- sync, as when two stores answer at one address and one is behind:
+    -- what the pool keeps from the blocks between the two is read again as
+    -- of the lower one ('storeAsOf').
     chainMoved :: !Bool,
     -- | The height at which a transaction this sync finds dead was last
     -- seen alive: the block the sync before this one reached. A
@@ -986,7 +1000,7 @@ chainSeen mode reachedM settledM others best blocks = do
   settled <- maybe (Left (NoBlockBelowBest settledHeight)) Right (find (\b -> b.main && b.height == settledHeight) blocks)
   return
     ChainSeen
-      { chainMoved = maybe True (not . (blocks `holdInMain`)) reachedM,
+      { chainMoved = maybe True (\reached -> reached.syncedHeight > best.height || not (blocks `holdInMain` reached)) reachedM,
         lastSeenAlive = maybe best.height (.syncedHeight) reachedM,
         settledNow = asSynced settled,
         staleElsewhere = filter (not . (blocks `holdInMain`)) others
@@ -1109,6 +1123,50 @@ seenChain cfg store pool mode best = do
       | mode == Incremental = block
       | otherwise = either (const Nothing) id <$> lift (runExceptT block)
 
+-- | The store as it was at the block given, for the history and the coins
+-- of a sync that took this block as the best one: what the store says is
+-- in a later block is not in a block yet.
+--
+-- A sync vouches for the chain up to its best block, and the pool keeps
+-- that block to see at the next sync whether the chain moved
+-- ('chainMoved'). A block can come while the sync reads. A payment kept as
+-- confirmed in it would stand above what the pool can check: the chain
+-- can replace that block and still hold the best block of this sync. The
+-- next sync would then see no change, and never ask about the payment
+-- again. An unconfirmed transaction is asked about at every sync, so the
+-- next one confirms the payment, or finds it gone.
+--
+-- Two other ways were rejected. A sync that refuses when a block comes
+-- would fail for nothing: a block with a payment of the wallet is no
+-- error. A sync that takes the later block as the one it reached would
+-- claim a block that it did not ask the first addresses about.
+--
+-- A place in the mempool has a time, which orders the unconfirmed
+-- transactions and coins in their listings and decides nothing else. A
+-- transaction gets its own, that of its block. A listing and a coin come
+-- without one, and get the time of the best block, which the later block
+-- follows.
+--
+-- The balances are left as the store gives them, since they do not say
+-- what is in which block: 'balancesFromCoins' splits them. What asks
+-- where a transaction stands on the network now, as the check of the
+-- pending transactions ('recordStanding') does, takes the store as it is.
+storeAsOf :: Store.BlockData n -> Store n -> Store n
+storeAsOf best store =
+  store
+    { storeAddressTxs = \addr count -> map refAsOf <$> storeAddressTxs store addr count,
+      storeTransactions = \tids -> map txAsOf <$> storeTransactions store tids,
+      storeUnspents = \addrs -> map coinAsOf <$> storeUnspents store addrs
+    }
+  where
+    refAsOf (Store.TxRef block tid) = Store.TxRef (blockAsOf bestTime block) tid
+    txAsOf tx = tx {StoreTx.block = blockAsOf tx.timestamp tx.block}
+    coinAsOf coin = coin {StoreCoin.block = blockAsOf bestTime coin.block}
+    bestTime = fromIntegral best.header.timestamp
+    blockAsOf time block = case block of
+      Store.BlockRef height _ | height > best.height -> Store.MemRef time
+      _ -> block
+
 -- | Refuse what the sync of a pool read when the main chain of the store
 -- no longer holds the best block that the sync began with: the last
 -- question of a sync to its store ('sync').
@@ -1120,8 +1178,9 @@ seenChain cfg store pool mode best = do
 -- balance that no chain ever had. A block still in the main chain has all
 -- its ancestors there. So when the best block is still there after the
 -- last answer, what 'seenChain' said of the other pools holds too. A chain
--- that only went on above the block is no change: the next sync reads the
--- new blocks. A chain that changes and changes back before this question
+-- that only went on above the block is no change: this sync took nothing
+-- of the new blocks for confirmed ('storeAsOf'), and the next one reads
+-- them. A chain that changes and changes back before this question
 -- is not seen.
 --
 -- hw does not start the sync again by itself: that could send the pending
@@ -1179,6 +1238,27 @@ balancesToLookAt inMempool sBals aMap = filter lookAt sBals
           || s.confirmed.get /= addrBalanceConfirmed b
           || s.unconfirmed.get /= addrBalanceUnconfirmed b
           || s.utxo /= addrBalanceCoins b
+
+-- | The balances of the addresses, their confirmed and unconfirmed
+-- amounts added up from the coins given, which are all the coins of these
+-- addresses ('listCoins').
+--
+-- The store splits a balance the same way, by the blocks it has when it
+-- answers: the sums of the unspent outputs in a block and in the mempool.
+-- A coin in a block that came during the sync is confirmed there, and
+-- unconfirmed for the sync ('storeAsOf'). Added up here, the balance of an
+-- address agrees with its coins and with its history. The counts and the
+-- amount received stay those of the store: they are the same either way.
+balancesFromCoins :: [Store.Unspent n] -> [Store.Balance n] -> [Store.Balance n]
+balancesFromCoins unspents bals =
+  [ Store.Balance bal.address (heldBy bal confirmed) (heldBy bal unconfirmed) bal.utxo bal.txs bal.received
+  | bal <- bals
+  ]
+  where
+    (confirmed, unconfirmed) = both byAddress (partition (Store.confirmed . (.block)) unspents)
+    byAddress coins = Map.fromListWith (<>) [(addr, coin.value) | coin <- coins, Just addr <- [coin.address]]
+    heldBy bal = Map.findWithDefault mempty bal.address
+    both f = bimap f f
 
 -- | What a sync keeps of the transactions it fetched, once it stored
 -- their summaries ('storeFetched'): what the rest of the sync needs, and
@@ -1448,27 +1528,33 @@ resumeDropped store pool full gone = do
 
 {- The coins and their raw transactions -}
 
--- | The coins of the addresses of a pool the sync looks at, all of them,
--- which the store must list as many of as it counts, and the raw
--- transactions they come from, which signing needs. A raw transaction
--- never changes, so the ones already stored are not fetched again. A full sync checks them
--- instead, and fetches those that went wrong in the database. The raw
+-- | The coins of the addresses of a pool the sync looks at, all of them:
+-- the store must list as many as it counts in their balances
+listCoins :: (MonadIO m, HwNetwork n) => Store n -> [Store.Balance n] -> ExceptT Failure m [Store.Unspent n]
+listCoins store lookedAt = do
+  let counted = sum $ (.utxo) <$> lookedAt
+  unspents <- fromStore $ storeUnspents store ((.address) <$> lookedAt)
+  when (fromIntegral (length unspents) /= counted) $
+    refusedAnswer store $
+      Left ("The store counts " <> show counted <> " coins for the addresses to update but listed " <> show (length unspents))
+  return unspents
+
+-- | Store the coins listed for the addresses of a pool the sync looks at
+-- ('listCoins'), and the raw transactions they come from, which signing
+-- needs. A raw transaction never changes, so the ones already stored are
+-- not fetched again. A full sync checks them instead, and fetches those
+-- that went wrong in the database. The raw
 -- transactions are stored first, each the one asked for
 -- ('rawTransactions'), so that every coin has its own. A coin its
 -- transaction does not pay as the store reports it is refused before any
 -- coin is stored ('checkListedCoins'): its value is what the views show
 -- and what the builders count on. Each account of the pool then
 -- takes the coins at its own addresses.
-syncCoins :: (MonadUnliftIO m, HwNetwork n) => Store n -> Pool n -> Bool -> [Store.Balance n] -> ExceptT Failure (DB m) Refreshed
-syncCoins store pool full lookedAt = do
+syncCoins :: (MonadUnliftIO m, HwNetwork n) => Store n -> Pool n -> Bool -> [Store.Balance n] -> [Store.Unspent n] -> ExceptT Failure (DB m) Refreshed
+syncCoins store pool full lookedAt unspents = do
   let net = pool.poolNetwork
       lookedAtAddrs = (.address) <$> lookedAt
-      counted = sum $ (.utxo) <$> lookedAt
-  unspents <- fromStore $ storeUnspents store lookedAtAddrs
-  when (fromIntegral (length unspents) /= counted) $
-    refusedAnswer store $
-      Left ("The store counts " <> show counted <> " coins for the addresses to update but listed " <> show (length unspents))
-  let parents = nubOrd $ (.outpoint.hash) <$> unspents
+      parents = nubOrd $ (.outpoint.hash) <$> unspents
   wanted <- lift $ if full then unsoundRawTxs net parents else missingRawTxs parents
   rawTxs <- fromStore $ rawTransactions store wanted
   lift $ forM_ rawTxs insertRawTx

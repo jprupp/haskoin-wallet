@@ -1870,6 +1870,202 @@ spec = do
         liftIO $ syncedDown synced `shouldBe` []
         balancesStated EveryWallet `dbShouldBeE` Right [[], [79000]]
 
+  -- The wallet is synced as far as the block 800002, and the block 800003
+  -- comes during a sync, which began with 800002 as the best block. The
+  -- store of these tests serves a chain held in a reference
+  -- ('chainStore'), whose blocks are named by their heights: a later
+  -- chain without the payment of 800003 is one that replaced that block
+  -- and still has 800002.
+  describe "A payment in a block that comes while a sync reads" $ do
+    let syncOn chain pool = sync cfg (chainStore chain 1700000000) pool Incremental noQuestion
+        -- The store of a chain that becomes the one given at a question:
+        -- 'whenAskedForBalances' or 'whenAskedForCoins'
+        turning moment later chain = moment (writeIORef chain later) (chainStore chain 1700000000)
+        syncMeanwhile later chain pool = sync cfg (turning whenAskedForBalances later chain) pool Incremental noQuestion
+        received = fundingTx 2 [(externalAddr 0, 30000)]
+        withoutPayment = Chain 800002 []
+        withPayment = Chain 800003 [(received, Just 800003)]
+        -- The pool, synced while the block of the payment came, and the
+        -- chain, which has it from then on
+        receivedMeanwhile = do
+          pool <- account
+          chain <- liftIO $ newIORef withoutPayment
+          _ <- syncOn chain pool
+          res <- syncMeanwhile withPayment chain pool
+          return (pool, chain, res)
+        -- The same for a payment of the pool from its coin of 50000,
+        -- which leaves the pool the amounts given
+        spentMeanwhile spend = do
+          pool <- account
+          _ <- changeAddress cfg pool Bip44
+          chain <- liftIO $ newIORef realPaymentChain
+          _ <- syncOn chain pool
+          _ <- syncMeanwhile (Chain 800003 [(realPaymentTx, Just 800000), (spend, Just 800003)]) chain pool
+          return (pool, chain)
+        -- The blocks of the coins of the pool
+        coinBlocks pool = do
+          accIds <- accountIds pool
+          map jsonCoinBlock <$> coinsAfter pool accIds AllCoins Nothing Nothing
+
+    it "is unconfirmed after that sync, which reached the block it began with" $
+      inDatabaseE $ do
+        (pool, _, _) <- receivedMeanwhile
+        summaries pool `dbShouldBeE` [(Just paid30000Id, Store.MemRef 1700000000, 30000)]
+        (fmap (.syncedHeight) <$> syncedBlock pool) `dbShouldBeE` Just 800002
+
+    it "leaves an unconfirmed coin and an unconfirmed balance, of the address and of the portfolio" $
+      inDatabaseE $ do
+        (pool, _, _) <- receivedMeanwhile
+        coinBlocks pool `dbShouldBeE` [Store.MemRef 1700000000]
+        accId <- bip44Id pool
+        addressBalances accId `dbShouldBeE` [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", 0, 30000, 1)]
+        balances pool `dbShouldBeE` (0, 30000, 1)
+
+    -- Its sender could still replace it, if its block went
+    it "cannot be spent yet, and the answer of the sync counts it as unconfirmed" $
+      inDatabaseE $ do
+        (_, _, res) <- receivedMeanwhile
+        liftIO $ (syncResConfirmed res, syncResUnconfirmed res, syncResSpendable res) `shouldBe` (0, 30000, 0)
+
+    it "is confirmed by the next sync, with its coin and its balance" $
+      inDatabaseE $ do
+        (pool, chain, _) <- receivedMeanwhile
+        _ <- syncOn chain pool
+        summaries pool `dbShouldBeE` [(Just paid30000Id, Store.BlockRef 800003 0, 30000)]
+        coinBlocks pool `dbShouldBeE` [Store.BlockRef 800003 0]
+        balances pool `dbShouldBeE` (30000, 0, 1)
+
+    -- The payment spends the whole coin of 50000 and leaves no change:
+    -- the balance is zero, with two transactions, after both syncs
+    it "is confirmed by the next sync when the balance of its address does not change" $
+      inDatabaseE $ do
+        let spend = coinSpendTx 49000
+            standing pool = lookup (Just (txHash spend)) . map (\(tid, block, _) -> (tid, block)) <$> summaries pool
+        (pool, chain) <- spentMeanwhile spend
+        accId <- bip44Id pool
+        standing pool `dbShouldBeE` Just (Store.MemRef 1700000000)
+        addressBalances accId `dbShouldBeE` [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", 0, 0, 0)]
+        _ <- syncOn chain pool
+        standing pool `dbShouldBeE` Just (Store.BlockRef 800003 0)
+        addressBalances accId `dbShouldBeE` [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", 0, 0, 0)]
+
+    it "is dead after the next sync when the chain replaced its block without it, and its coin and its balance are gone" $
+      inDatabaseE $ do
+        (pool, chain, _) <- receivedMeanwhile
+        liftIO $ writeIORef chain (Chain 800004 [])
+        _ <- syncOn chain pool
+        deadSummaries pool `dbShouldBeE` [Just paid30000Id]
+        coins pool `dbShouldBeE` []
+        balances pool `dbShouldBeE` (0, 0, 0)
+
+    -- The payment is one of 40000, with 9000 of change and a fee of 1000.
+    -- The coin of 50000 is back, and the payment holds it.
+    it "is pending again, as sent, after the next sync when the wallet made it and the chain replaced its block without it" $
+      inDatabaseE $ do
+        (pool, chain) <- spentMeanwhile changeSpendTx
+        balances pool `dbShouldBeE` (0, 9000, 1)
+        liftIO $ writeIORef chain (realPaymentChain {chainHeight = 800004})
+        _ <- syncOn chain pool
+        ((pendingFlags <$>) <$> pendingTxsAfter pool Nothing Nothing)
+          `dbShouldBeE` [Just (nosigHash changeSpendTx, True, True, False)]
+        summaries pool `dbShouldBeE` [(Just realPaymentId, Store.BlockRef 800000 0, 50000)]
+        balances pool `dbShouldBeE` (50000, 0, 1)
+
+    it "does not fail the sync" $
+      inDatabaseE $ do
+        pool <- account
+        chain <- liftIO $ newIORef withoutPayment
+        synced <- syncPools cfg (btcStores (turning whenAskedForBalances withPayment chain)) [On btc pool] Incremental noQuestion
+        liftIO $ (length (syncedPools synced), syncedDown synced) `shouldBe` (1, [])
+
+    -- The sync read the balance and the history while the payment was in
+    -- the mempool, and the block comes before it reads the coins
+    it "is unconfirmed, and so are its coin and its balance, when its block comes after the balances were read" $
+      inDatabaseE $ do
+        pool <- account
+        chain <- liftIO $ newIORef (Chain 800002 [(received, Nothing)])
+        _ <- sync cfg (turning whenAskedForCoins withPayment chain) pool Incremental noQuestion
+        summaries pool `dbShouldBeE` [(Just paid30000Id, Store.MemRef 1700000000, 30000)]
+        coinBlocks pool `dbShouldBeE` [Store.MemRef 1700000000]
+        balances pool `dbShouldBeE` (0, 30000, 1)
+
+    forM_ [("a full sync", Full), ("a sync that follows a new chain", NewChain)] $ \(name, mode) ->
+      it ("is unconfirmed after " <> name <> " too") $
+        inDatabaseE $ do
+          pool <- account
+          chain <- liftIO $ newIORef withoutPayment
+          _ <- sync cfg (turning whenAskedForBalances withPayment chain) pool mode noQuestion
+          summaries pool `dbShouldBeE` [(Just paid30000Id, Store.MemRef 1700000000, 30000)]
+          balances pool `dbShouldBeE` (0, 30000, 1)
+
+    -- The pending payment was made to replace another payment of the
+    -- wallet, which the store then has in the block that came: nothing
+    -- can replace it any more
+    it "puts the pending payment that was to replace it in conflict, in that same sync" $
+      inDatabaseE $ do
+        pool <- account
+        _ <- changeAddress cfg pool Bip44
+        let stuck = txSignDataTx signedSpend
+            chainWith height block = Chain height [(realPaymentTx, Just 800000), (stuck, block)]
+        chain <- liftIO $ newIORef (chainWith 800002 Nothing)
+        _ <- syncOn chain pool
+        let replacement = TxSignData changeSpendTx [realPaymentTx] [legacyPath (Deriv :/ idx 0 :/ idx 0)] [legacyPath (Deriv :/ idx 1 :/ idx 0)] Nothing Nothing [txHash stuck] noLabel
+        _ <- importPendingTx pool replacement
+        _ <- syncMeanwhile (chainWith 800003 (Just 800003)) chain pool
+        ((pendingFlags <$>) <$> pendingTxsAfter pool Nothing Nothing)
+          `dbShouldBeE` [Just (nosigHash changeSpendTx, True, False, True)]
+
+    -- wallet0 holds 50000. It pays 40000 of them to wallet1 in the block
+    -- 800003, with 9000 of change and a fee of 1000, after its own sync
+    -- and during the one of wallet1.
+    describe "from one portfolio to another" $ do
+      let transfer = spendingTx [(realPaymentId, 0)] [(externalAddr2, 40000), (internalAddr 0, 9000)]
+          withTransfer = Chain 800003 [(realPaymentTx, Just 800000), (transfer, Just 800003)]
+          paidAcross = do
+            mainPool <- account
+            _ <- changeAddress cfg mainPool Bip44
+            secondPool <- secondAccount
+            chain <- liftIO $ newIORef realPaymentChain
+            _ <- syncOn chain mainPool
+            _ <- syncMeanwhile withTransfer chain secondPool
+            return (mainPool, secondPool, chain)
+
+      it "is not counted twice: a statement has the 50000 of the payer alone" $
+        inDatabaseE $ do
+          _ <- paidAcross
+          balancesStated EveryWallet `dbShouldBeE` Right [[50000], []]
+
+      it "is not counted after the next sync of both when the chain replaced its block without it" $
+        inDatabaseE $ do
+          (mainPool, secondPool, chain) <- paidAcross
+          liftIO $ writeIORef chain (realPaymentChain {chainHeight = 800004})
+          _ <- syncOn chain mainPool
+          _ <- syncOn chain secondPool
+          balancesStated EveryWallet `dbShouldBeE` Right [[50000], []]
+
+      it "is counted once after the next sync of both on the same chain: 9000 for the payer and 40000 for the payee" $
+        inDatabaseE $ do
+          (mainPool, secondPool, chain) <- paidAcross
+          _ <- syncOn chain mainPool
+          _ <- syncOn chain secondPool
+          balancesStated EveryWallet `dbShouldBeE` Right [[9000], [40000]]
+
+  -- Two stores behind one address: the first is at the block 800002 when
+  -- the wallet syncs. The next sync takes its best block, 800001, from
+  -- the second, and everything else from the first, on the same chain.
+  describe "A sync whose best block is below the block of the last sync, on the same chain" $
+    it "keeps no payment as confirmed above the block it reached: the 20000 of the block 800002 are unconfirmed" $
+      inDatabaseE $ do
+        pool <- account
+        _ <- syncWith twoPaymentsStore pool
+        _ <- syncWith (twoPaymentsStore {fakeBest = blockAt 800001 4, fakeBlocks = [blockAt 800001 4, blockAt 800002 1]}) pool
+        (fmap (.syncedHeight) <$> syncedBlock pool) `dbShouldBeE` Just 800001
+        summaries pool
+          `dbShouldBeE` [ (Just paid30000Id, Store.BlockRef 800001 1, 30000),
+                          (Just paid20000Id, Store.MemRef 1700000000, 20000)
+                        ]
+        balances pool `dbShouldBeE` (30000, 20000, 2)
+
   describe "A full sync, over a database gone wrong" $ do
     let -- The pool with the two payments, and the store that has them
         syncedAccount = do

@@ -15,6 +15,14 @@ being on another chain, and `sync --new-chain`.
   holds the block it began with (`refuseChangedChain`). If not, the sync is
   undone, `servernotready`. A new question to the store goes before it. It
   asks `plainStore`: no step of the status line, no event of `--events`.
+- Nothing a pool keeps as confirmed is above the block it reached. The history
+  and the coins are read through `storeAsOf best`, which gives a later block
+  as the mempool, and `balancesFromCoins` splits the balances the same way. A
+  new read that enters either goes through it.
+- What asks where a transaction stands now (`resumeDropped`, `syncPending`)
+  takes the store without it: a rival in a later block is confirmed.
+- `chainMoved` is true too when the store is below the block of the last sync,
+  though it still has that block (two stores at one address).
 - A chain of 100 blocks or fewer has its first block as settled block, which
   every chain of the network shares: no refusal comes from it.
 
@@ -44,6 +52,9 @@ being on another chain, and `sync --new-chain`.
 - A chain that changes during a sync: `changingChain` (`TestUtils.hs`) goes
   from one store to another at a question. The best block of a fake store must
   be among its `fakeBlocks`, or the last question fails the sync.
+- A block that comes during a sync: `whenAskedForBalances (writeIORef chain
+  later) (chainStore chain time)` in `SyncSpec`. Through hw: `laterBlockSpec`
+  of `Workflow/LastSyncSpec.hs`.
 - The `Chain` of `HwTestUtils.hs` names a block by its height alone: it can be
   shorter, never another chain at the same height. Shorten it during a sync
   with `withChainAskedForBalancesLater`.

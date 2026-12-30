@@ -9,8 +9,8 @@ The amounts `hw` shows for a portfolio on a network: the line of
 
 - Two splits of what a portfolio holds. By what it can spend: `coinTotals`
   (`Database/Coin.hs`) adds up the coins of a pool, the total and the
-  spendable part. By what is confirmed: the two balances of the store, which
-  `sync` writes on the address and account rows.
+  spendable part. By what is confirmed: the two balances `sync` writes on the
+  address and account rows, added up from the coins (`balancesFromCoins`).
 - The short views give the first split only. `NetworkView` (`portfolios`) and
   `SyncRes` (`sync`, and the sync after a sending) carry both, and `--json`,
   `--csv` and `portfolios --verbose` give both.

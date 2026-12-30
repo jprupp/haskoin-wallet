@@ -8,14 +8,17 @@
 -- one portfolio or of one network must leave that of the others. A server
 -- that fails in the middle of a sync leaves a network synced for the
 -- portfolios read before and not for the others: the answer of that sync
--- says both, so it is here too.
+-- says both, so it is here too. And a block that comes while a sync waits
+-- for the server is one that this sync did not reach: txs counts no
+-- payment as confirmed in it.
 --
 -- The clock of a run is not fixed. The time of a sync is set between the
 -- times the test reads around it. The JSON of a network that never synced
 -- is in "Haskoin.Wallet.Workflow.JsonSyncSpec", byte for byte.
 module Haskoin.Wallet.Workflow.LastSyncSpec (spec) where
 
-import Data.IORef (modifyIORef)
+import Data.IORef (IORef, modifyIORef, writeIORef)
+import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (addUTCTime, getCurrentTime)
 import Database.Esqueleto.Legacy (rawExecute)
@@ -25,7 +28,7 @@ import Haskoin.Wallet.Database.BestBlock (LastSync (..))
 import Haskoin.Wallet.Database.Portfolio (Place (..), PortfolioRef (..))
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Sync (SyncRes (..))
-import Haskoin.Wallet.TestUtils (inDatabaseFile)
+import Haskoin.Wallet.TestUtils (externalAddr, fundingTx, inDatabaseFile)
 import Haskoin.Wallet.Workflow.TestUtils
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -36,6 +39,7 @@ spec = do
   jsonSpec
   syncAnswerSpec
   verboseSpec
+  laterBlockSpec
 
 jsonSpec :: Spec
 jsonSpec =
@@ -157,3 +161,40 @@ verboseSpec =
                        "        Block      : 800002, dated 02 Jan 2024 13:00:00 CET",
                        "        Total      : 0.00050000 btc"
                      ]
+
+-- | The wallet is synced as far as the block 800002, with a payment of
+-- 50000 in the block 800000. The block 800003, with a payment of 20000 to
+-- the wallet, comes while the next sync waits for the balances.
+laterBlockSpec :: Spec
+laterBlockSpec =
+  describe "A payment in a block that comes while sync reads" $ do
+    -- The fee is 1000, for 85 bytes: 1000 / 85 = 11.76
+    it "is unconfirmed in txs after that sync, and confirmed after the next one" $
+      withChainAskedForBalancesLater paidChain $ \home chain keepNow asked answerNow -> do
+        blockDuringSync home chain keepNow asked answerNow
+        newestOf home `shouldReturn` "+0.00020000 btc unconfirmed, 11.7 sat/vB"
+        _ <- answer home ["sync"] []
+        newestOf home `shouldReturn` "+0.00020000 btc 1 confirmation"
+
+    -- The chain replaced the block 800003, and has the block 800002 still
+    it "is dead in txs after the next sync when the chain replaced that block without it" $
+      withChainAskedForBalancesLater paidChain $ \home chain keepNow asked answerNow -> do
+        blockDuringSync home chain keepNow asked answerNow
+        writeIORef chain paidChain {chainHeight = 800004}
+        _ <- answer home ["sync"] []
+        newestOf home `shouldReturn` "+0.00020000 btc dead"
+  where
+    blockDuringSync :: FilePath -> IORef Chain -> IO () -> IO () -> IO () -> IO ()
+    blockDuringSync home chain keepNow asked answerNow = do
+      setShownNetworks home ["btc"]
+      synced home
+      keepNow
+      run <- whileSyncWaits home asked $ \syncEnd -> do
+        modifyIORef chain (mine . takingTx (fundingTx 9 [(externalAddr 0, 20000)]))
+        answerNow >> syncEnd
+      runExit run `shouldBe` ExitSuccess
+    -- What txs says of the newest transaction after its id and its time
+    newestOf :: FilePath -> IO Text
+    newestOf home = do
+      listed <- Text.lines . runOut <$> hw home ["txs"] []
+      return . Text.unwords . drop 5 . Text.words . Text.unlines $ filter ("0.00020000" `Text.isInfixOf`) listed

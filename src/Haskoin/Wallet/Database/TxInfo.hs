@@ -276,10 +276,13 @@ data TxStatus
 data ChainStatus = ChainStatus
   { -- | The id of the transaction
     chainTxid :: !TxHash,
-    -- | Its block and its position there, or its place in the mempool
+    -- | Its block and its position there, or its place in the mempool. A
+    -- sync also gives a place in the mempool to a transaction in a block
+    -- above the one it reached (@storeAsOf@ of "Haskoin.Wallet.Sync").
     chainBlock :: !Store.BlockRef,
     -- | The time the store gives the transaction. A confirmed one has
-    -- the time of its block, and an unconfirmed one the time the store
+    -- the time of its block, and so has one in a block above the one the
+    -- sync reached. Any other unconfirmed one has the time the store
     -- first saw it. Nothing for a transaction read from JSON that has
     -- none.
     chainTime :: !(Maybe UTCTime),
