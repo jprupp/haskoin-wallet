@@ -33,8 +33,8 @@
 --   covers has reached ('reachedByAll'), the portfolio that holds a
 --   statement back ('refuseBehind'), the portfolio that stopped under
 --   a block the statement counts ('refuseAhead'), and the two portfolios
---   whose last syncs reached two different blocks at one height
---   ('refuseTwoChains').
+--   whose last syncs saw two different blocks at one height
+--   ('refuseTwoChains', 'refuseBlocksApart').
 --
 -- * What a statement covers (the type t'StatementScope'): every wallet, one
 --   wallet, or one portfolio.
@@ -57,6 +57,7 @@ module Haskoin.Wallet.Report.Statement
     PoolSync (..),
     SyncedTo (..),
     syncedTo,
+    blocksKept,
     BlockNamed (..),
     Valuation (..),
     walletsOf,
@@ -75,6 +76,7 @@ module Haskoin.Wallet.Report.Statement
     refuseBehind,
     refuseAhead,
     refuseTwoChains,
+    refuseBlocksApart,
     reachedByAll,
 
     -- * Which transactions count
@@ -134,11 +136,10 @@ import qualified Data.Text as Text
 import Data.Text.Encoding (encodeUtf8)
 import Data.Time (Day, LocalTime (..), TimeZone, UTCTime, ZonedTime (..), defaultTimeLocale, formatTime, utcToLocalTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
-import Data.Word (Word32)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts (showCoins)
-import Haskoin.Wallet.Database.BestBlock (SyncedBlock (..))
+import Haskoin.Wallet.Database.BestBlock (LastBlocks (..), SyncedBlock (..))
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), WalletNaming (..), portfolioRefName, walletName, walletNamingOf)
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Failure (Failure, Reason (SyncFirst), failureBecause)
@@ -176,7 +177,8 @@ data PoolHistory n = PoolHistory !PoolSync ![ListedTx n]
   deriving (Eq, Show)
 
 -- | How far a portfolio knows a network: the block its own last sync
--- reached there, or that it never synced there.
+-- reached there, with the settled block of that sync, or that it never
+-- synced there.
 --
 -- Each portfolio has its own. The database also keeps the best block of
 -- each network, which the newest sync of any portfolio wrote, and a
@@ -191,11 +193,15 @@ data PoolHistory n = PoolHistory !PoolSync ![ListedTx n]
 -- Two portfolios that stopped at one height did not always stop at one
 -- block: the chain can replace its last blocks, and a sync that then
 -- ends for one portfolio alone leaves the other on the blocks that were
--- replaced. Only the hash says which block a sync reached
+-- replaced. Only a hash says which block a sync saw at a height. hw
+-- keeps two of each sync, that of the block it reached and that of its
+-- settled block ('blocksKept'), and a statement compares them all
 -- ('refuseTwoChains').
 data PoolSync
-  = -- | The last sync of the portfolio on the network reached this block
-    PoolReached !SyncedTo
+  = -- | The last sync of the portfolio on the network reached this block,
+    -- and kept this settled block, a hundred blocks below it
+    -- ('Haskoin.Wallet.Database.BestBlock.settledBlock')
+    PoolReached !SyncedTo !SyncedBlock
   | -- | The portfolio has an address on the network and never synced
     -- there. hw asked no server about that address, and the views say
     -- that it is not synced.
@@ -217,11 +223,18 @@ data SyncedTo = SyncedTo
   deriving (Eq, Show)
 
 -- | The block the last sync of a portfolio reached on a network, from
--- what the database keeps of it: the block, and the time its header
--- gives, in seconds of Unix time
--- ('Haskoin.Wallet.Database.BestBlock.syncedBlockAt')
-syncedTo :: SyncedBlock -> Word32 -> SyncedTo
-syncedTo block seconds = SyncedTo block.syncedHeight block.syncedHash (posixSecondsToUTCTime (fromIntegral seconds))
+-- what the database keeps of that sync: the block, and the time its
+-- header gives, in seconds of Unix time
+-- ('Haskoin.Wallet.Database.BestBlock.lastBlocks')
+syncedTo :: LastBlocks -> SyncedTo
+syncedTo kept = SyncedTo kept.lastReached.syncedHeight kept.lastReached.syncedHash (posixSecondsToUTCTime (fromIntegral kept.lastReachedTime))
+
+-- | The blocks hw kept of the last sync of a portfolio on a network: the
+-- block the sync reached, and its settled block. They are every block
+-- whose hash the portfolio has, so they are all that tells whether two
+-- portfolios read one state of the chain ('refuseBlocksApart').
+blocksKept :: SyncedTo -> SyncedBlock -> [SyncedBlock]
+blocksKept reached settled = [SyncedBlock (syncedToHash reached) (syncedToHeight reached), settled]
 
 -- | The prices a statement values the balances at: the currency, the
 -- price of a coin of each network that has one, and where the prices
@@ -263,7 +276,7 @@ networksOf = nub . concatMap (map onNetwork . historyPools)
 statementTimes :: [PortfolioHistory] -> [UTCTime]
 statementTimes histories =
   nubOrd . concat $
-    [ [syncedToTime reached | PoolReached reached <- [sync]]
+    [ [syncedToTime reached | PoolReached reached _ <- [sync]]
         <> [time | Just (_, Just time) <- confirmedIn . listedTxInfo <$> transactions]
     | history <- histories,
       On _ (PoolHistory sync transactions) <- historyPools history
@@ -378,9 +391,9 @@ scopeStated scope = case scope of
 refuseBehind :: StatementScope -> ZoneAt -> StatementDate -> [PortfolioHistory] -> Either Failure ()
 refuseBehind scope zoneAt date histories =
   forM_ (networksOf histories) $ \net -> do
-    let everSynced = not (null [() | (_, PoolReached _) <- syncsOn net histories])
+    let everSynced = not (null [() | (_, PoolReached _ _) <- syncsOn net histories])
     forM_ (syncsOn net (coveredBy scope histories)) $ \(ref, sync) -> case sync of
-      PoolReached reached -> refuseStale zoneAt date (portfolioRefName naming ref) net reached
+      PoolReached reached _ -> refuseStale zoneAt date (portfolioRefName naming ref) net reached
       PoolNeverSynced ->
         when everSynced . syncFirst $
           "The addresses of "
@@ -443,7 +456,7 @@ refuseAhead :: StatementScope -> AnyNetwork -> Maybe BlockHeight -> [PortfolioHi
 refuseAhead scope net lastBlock histories =
   forM_ lastBlock $ \height ->
     forM_ (syncsOn net (coveredBy scope histories)) $ \(ref, sync) -> case sync of
-      PoolReached reached
+      PoolReached reached _
         | syncedToHeight reached < height ->
             syncFirst $
               "The last sync of "
@@ -459,39 +472,57 @@ refuseAhead scope net lastBlock histories =
 
 -- | Refuse a statement that would rest on two different blocks at one
 -- height of a network, given the scope of the statement, the network
--- and the histories of every portfolio of the database. The refusal
--- names the first two portfolios whose last syncs reached such blocks,
--- in the order of 'refuseBehind', and the height.
+-- and the histories of every portfolio of the database: the rule and
+-- the sentence are those of 'refuseBlocksApart'.
+--
+-- The portfolios compared are those the statement rests on
+-- (@restedOn@): the ones it covers, and any other that has a confirmed
+-- transaction on the network, since the blocks of every portfolio say
+-- where a statement stops ('lastBlockCounted'). A portfolio that the
+-- statement leaves out and that has no such transaction holds nothing
+-- back.
+refuseTwoChains :: StatementScope -> AnyNetwork -> [PortfolioHistory] -> Either Failure ()
+refuseTwoChains scope net histories = refuseBlocksApart "statement" (databaseNaming histories) net (restedOn scope net histories)
+
+-- | Refuse what would rest on two different blocks at one height of a
+-- network: a statement, or the figures of activity
+-- ("Haskoin.Wallet.Activity"), as the word given names it in the
+-- sentence. It is given how the portfolios are named, the network, and
+-- the blocks hw kept of the last sync of each portfolio that the
+-- statement or the figures rest on ('blocksKept'), in the order of the
+-- portfolios. The refusal names the first two portfolios that kept two
+-- different blocks at one height, and that height.
 --
 -- The chain sometimes replaces its last blocks with others: a
 -- reorganisation. A sync that ends for one portfolio alone after that,
 -- as when the server fails partway, leaves another portfolio with the
 -- balances of the blocks that were replaced. A statement of both would
 -- add up balances of two states of the chain that never stood together,
--- and name one block for them. The heights do not show it: the two
--- portfolios stopped at the same one. So the blocks are compared by
--- their hashes, and a height alone never says that two portfolios share
--- a block.
+-- and name one block for them. The heights do not show it. So the
+-- blocks are compared by their hashes, and a height alone never says
+-- that two portfolios share a block.
 --
--- The portfolios compared are those the statement rests on: the ones it
--- covers, and any other that has a confirmed transaction on the
--- network, since the blocks of every portfolio say where a statement
--- stops ('lastBlockCounted'). A portfolio that the statement leaves out
--- and that has no such transaction holds nothing back.
+-- Every block hw kept is compared with every block another portfolio
+-- kept: the block a sync reached, and its settled block, a hundred
+-- blocks below. So two portfolios that stopped at one height are told
+-- apart, and so are two that stopped a hundred blocks from each other:
+-- the settled block of the higher one is at the height the other
+-- reached. Two blocks that agree at a height refuse nothing. The first
+-- block of a chain, which is the settled block of every sync on a chain
+-- of a hundred blocks or fewer, is the same for all.
 --
--- This catches what hw knows: two last syncs at one height. It cannot
--- tell two portfolios on two states of the chain that stopped at
--- different heights. Of the blocks a portfolio read, hw keeps the hash
--- of the last one, and of one a hundred blocks below it, which no
--- reorganisation reaches
--- ('Haskoin.Wallet.Database.BestBlock.settledBlock'): it keeps none for
--- the block of a transaction. Such a statement is still refused when it
--- counts a block above one of its portfolios ('refuseAhead').
+-- This catches what hw knows, and no more. When the blocks that two
+-- portfolios kept share no height, hw cannot tell that the two are on
+-- two states of the chain: of the blocks a sync read, it keeps the hash
+-- of these two, and none for the block of a transaction. A statement is
+-- still refused when it counts a block above one of its portfolios
+-- ('refuseAhead').
 --
 -- The refusal has the reason of the others ('SyncFirst'): the sync of
--- the portfolio that was left behind reads the new blocks.
-refuseTwoChains :: StatementScope -> AnyNetwork -> [PortfolioHistory] -> Either Failure ()
-refuseTwoChains scope net histories =
+-- the portfolio that was left behind reads the new blocks. This is the
+-- one place that states the rule and makes the sentence.
+refuseBlocksApart :: (NetworkRecord net) => String -> WalletNaming -> net -> [(PortfolioRef, [SyncedBlock])] -> Either Failure ()
+refuseBlocksApart mixed naming net kept =
   forM_ (listToMaybe apart) $ \(one, other, height) ->
     syncFirst $
       "The last syncs of "
@@ -500,34 +531,39 @@ refuseTwoChains scope net histories =
         <> named other
         <> " on "
         <> net.name
-        <> " reached two different blocks at height "
+        <> " saw two different blocks at height "
         <> show height
-        <> ": the chain changed between them, and the statement would mix its two states. Run hw sync first"
+        <> ": the chain changed between them, and the "
+        <> mixed
+        <> " would mix its two states. Run hw sync first"
   where
-    named = cs . portfolioRefName (databaseNaming histories)
+    named = cs . portfolioRefName naming
     apart =
-      [ (one, other, syncedToHeight reached)
-      | (one, reached) : later <- tails (restedOn scope net histories),
-        (other, reachedByOther) <- later,
-        syncedToHeight reached == syncedToHeight reachedByOther,
-        syncedToHash reached /= syncedToHash reachedByOther
+      [ (one, other, block.syncedHeight)
+      | (one, blocks) : later <- tails kept,
+        (other, blocksOfOther) <- later,
+        block <- blocks,
+        blockOfOther <- blocksOfOther,
+        block.syncedHeight == blockOfOther.syncedHeight,
+        block.syncedHash /= blockOfOther.syncedHash
       ]
 
--- | The blocks a statement of a scope rests on, on a network: the block
--- that the last sync reached, for each portfolio the statement covers,
--- and for each other portfolio that has a confirmed transaction there,
--- in the order of the portfolios ('refuseTwoChains')
-restedOn :: StatementScope -> AnyNetwork -> [PortfolioHistory] -> [(PortfolioRef, SyncedTo)]
+-- | The blocks a statement of a scope rests on, on a network: those hw
+-- kept of the last sync ('blocksKept'), for each portfolio the
+-- statement covers, and for each other portfolio that has a confirmed
+-- transaction there, in the order of the portfolios ('refuseTwoChains')
+restedOn :: StatementScope -> AnyNetwork -> [PortfolioHistory] -> [(PortfolioRef, [SyncedBlock])]
 restedOn scope net histories =
-  [ (historyRef history, reached)
+  [ (historyRef history, blocksKept reached settled)
   | history <- histories,
-    pool@(On _ (PoolHistory (PoolReached reached) transactions)) <- historyPools history,
+    pool@(On _ (PoolHistory (PoolReached reached settled) transactions)) <- historyPools history,
     onNetwork pool == net,
     covers scope (historyRef history) || any (isJust . confirmedIn . listedTxInfo) transactions
   ]
 
--- | The refusal of a statement that a plain sync clears, with its
--- sentence: the failure with the reason that says so ('SyncFirst')
+-- | The refusal of a statement, or of the figures of activity, that a
+-- plain sync clears, with its sentence: the failure with the reason
+-- that says so ('SyncFirst')
 syncFirst :: String -> Either Failure a
 syncFirst = Left . failureBecause SyncFirst
 
@@ -544,7 +580,7 @@ syncFirst = Left . failureBecause SyncFirst
 -- stopped at two blocks of one height is refused ('refuseTwoChains'). No
 -- block the statement counts is above it ('refuseAhead').
 reachedByAll :: AnyNetwork -> [PortfolioHistory] -> Maybe SyncedTo
-reachedByAll net histories = listToMaybe (sortOn syncedToHeight [reached | (_, PoolReached reached) <- syncsOn net histories])
+reachedByAll net histories = listToMaybe (sortOn syncedToHeight [reached | (_, PoolReached reached _) <- syncsOn net histories])
 
 -- | How far each of the portfolios given knows a network, in their order
 syncsOn :: AnyNetwork -> [PortfolioHistory] -> [(PortfolioRef, PoolSync)]

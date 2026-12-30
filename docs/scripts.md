@@ -344,7 +344,11 @@ same network. It is the day of the last block of that sync, or an earlier day
 when another portfolio has a transaction in a higher block dated on that
 earlier day. A month is `"whole"` when it ended before that day. No figure counts
 what `unconfirmed` holds. Add its `amount` to the last `closing` for what the
-portfolio holds with its unconfirmed transactions.
+portfolio holds with its unconfirmed transactions. `activity` fails with the
+reason `syncfirst`, and gives no group, when the account statement of the
+portfolio would be refused for two states of the chain: the last syncs of two
+portfolios saw two different blocks at one height. Offer the sync, and show
+no figure until it is done.
 
 **One page after another.** Give `--network`, `--max`, and `--after` with the
 last row that you read: its `txid` for `txs`, and the `txid` and the `index`
@@ -820,7 +824,7 @@ over several networks fails with the failure of the first one.
 | `noserver` | The command needs a server, and the networks it was asked for have none | Offer to give one with `setconfig --host` |
 | `cancelled` | The input ended before the answer to a question | Nothing was done, except what a `sync` [sent again](#the-events-of-a-sync) before its question. Give the option that answers the question, or the answer |
 | `declined` | The answer to a question was no | Nothing was done, as the user chose, except what a `sync` [sent again](#the-events-of-a-sync) before its question |
-| `syncfirst` | `report` refuses a statement that could miss transactions, or that would mix two states of the chain, and a plain `hw sync` is all that it takes | Offer the sync, then run the command again |
+| `syncfirst` | `report` refuses a statement that could miss transactions, or `report` or `activity` would mix two states of the chain, and a plain `hw sync` is all that it takes | Offer the sync, then run the command again |
 | `unknownportfolio` | The database does not have the portfolio that [the program names](#the-portfolio-a-program-names): no wallet has the fingerprint, or the wallet has no portfolio with the index | Read the portfolios again with `portfolios` |
 | `notinportfolio` | The portfolio that [the program names](#the-portfolio-a-program-names) does not have what the command names: something of another portfolio, a contact, a transaction that the portfolio does not pay or hold, or something that no wallet has | Nothing was done. Show the sentence, which says where the thing is when `hw` knows |
 

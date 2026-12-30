@@ -4030,7 +4030,20 @@ reportSpec =
         portfolio1OnAnotherBlock home
         let file = home </> "balances.pdf"
         run <- hw home ["report", file, "--balances"] []
-        run `shouldSatisfy` printedSentence "The last syncs of portfolio0 and portfolio1 on btc reached two different blocks at height 800002: the chain changed between them, and the statement would mix its two states. Run hw sync first"
+        run `shouldSatisfy` printedSentence "The last syncs of portfolio0 and portfolio1 on btc saw two different blocks at height 800002: the chain changed between them, and the statement would mix its two states. Run hw sync first"
+        doesFileExist file `shouldReturn` False
+
+    -- One sync brought portfolio0 and portfolio1 to the block 800002. The
+    -- last sync of portfolio1 is at the block 800102 here, and its
+    -- settled block is another block 800002 than the one portfolio0
+    -- reached. The account statement is refused as the balance statement.
+    it "is refused when the last syncs stopped a hundred blocks from each other, and the settled block of the higher one is another block than the one the other reached, and writes no file" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        syncedTwoPortfolios home
+        portfolio1SettledOnAnotherBlock home
+        let file = home </> "transactions.pdf"
+        run <- hw home ["report", file, "--transactions"] []
+        run `shouldSatisfy` printedSentence "The last syncs of portfolio0 and portfolio1 on btc saw two different blocks at height 800002: the chain changed between them, and the statement would mix its two states. Run hw sync first"
         doesFileExist file `shouldReturn` False
 
     -- portfolio0 synced. portfolio1 was created after that sync, and has

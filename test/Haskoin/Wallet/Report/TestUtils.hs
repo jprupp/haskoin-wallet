@@ -19,6 +19,7 @@ module Haskoin.Wallet.Report.TestUtils
     syncedInJanuary,
     bestInJanuary,
     reaching,
+    reachingAbove,
     whole,
     upToSync,
     preparedAt,
@@ -41,7 +42,7 @@ import Data.Time (Day, LocalTime (..), TimeOfDay (..), UTCTime (..), ZonedTime (
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Activity (Coverage (..), MonthFigures (..))
-import Haskoin.Wallet.Database.BestBlock (BestBlock (..))
+import Haskoin.Wallet.Database.BestBlock (BestBlock (..), SyncedBlock (..))
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Network (On (..))
@@ -122,10 +123,18 @@ bestInJanuary = BestBlock (fakeBlockHash 2) 800002 (Just 1704196800)
 
 -- | A portfolio whose last sync reached the block given on each of its
 -- networks. The portfolios of the story have an address on each of
--- their networks and never synced, until a test says so with this.
+-- their networks and never synced, until a test says so with this. The
+-- settled block of that sync is the block it reached, as 'poolSyncedTo'
+-- stores it: the portfolio then keeps one block of the chain, and a
+-- test that needs another settled block says so with 'reachingAbove'.
 reaching :: SyncedTo -> PortfolioHistory -> PortfolioHistory
-reaching reached history =
-  history {historyPools = [On net (PoolHistory (PoolReached reached) transactions) | On net (PoolHistory _ transactions) <- historyPools history]}
+reaching reached = reachingAbove (SyncedBlock (syncedToHash reached) (syncedToHeight reached)) reached
+
+-- | A portfolio whose last sync, on each of its networks, kept the
+-- settled block given first and reached the block given second
+reachingAbove :: SyncedBlock -> SyncedTo -> PortfolioHistory -> PortfolioHistory
+reachingAbove settled reached history =
+  history {historyPools = [On net (PoolHistory (PoolReached reached settled) transactions) | On net (PoolHistory _ transactions) <- historyPools history]}
 
 -- | The figures of a month the wallet knows whole, as activity gives
 -- them: how many transactions, what came in, what went out, the fees, and

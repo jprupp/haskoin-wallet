@@ -5,12 +5,14 @@
 -- | What activity answers from a database: the months up to the one of
 -- the clock, the figures of the active portfolio alone, what the
 -- unconfirmed transactions would change, the networks it shows, the
--- zone of the clock at the time of each block, and where the figures stop
--- for each of two portfolios whose last syncs differ. Each test has a
+-- zone of the clock at the time of each block, where the figures stop
+-- for each of two portfolios whose last syncs differ, and the refusal
+-- when their last syncs saw two states of the chain. Each test has a
 -- database of its own in a file, and a clock of its own.
 -- "Haskoin.Wallet.ActivitySpec" has the rules of the figures.
 module Haskoin.Wallet.Commands.ActivitySpec (spec) where
 
+import Control.Monad (void, when)
 import Control.Monad.Except (ExceptT, runExceptT)
 import Control.Monad.Trans.Class (lift)
 import Data.Default (def)
@@ -22,9 +24,10 @@ import Haskoin.Wallet.Cli.Response (Response (..))
 import Haskoin.Wallet.Commands.Activity (Clock (..), activityAnswer)
 import Haskoin.Wallet.Database (DB, Pool (..))
 import Haskoin.Wallet.Database.Address (genExtAddress)
+import Haskoin.Wallet.Database.BestBlock (SyncedBlock (..), updateSyncedBlock)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo (markTxInfoDead, repsertSummary)
-import Haskoin.Wallet.Failure (Failure, failureText)
+import Haskoin.Wallet.Failure (Failure, Reason (SyncFirst), failureBecause, failureText)
 import Haskoin.Wallet.Keys (AccountKind (..))
 import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.Report.Statement (SyncedTo (..))
@@ -65,11 +68,14 @@ activityOn = activityAt (const cet)
 
 -- | That answer on a clock whose zone at a time is given
 activityAt :: (UTCTime -> TimeZone) -> Day -> Natural -> Maybe AnyNetwork -> ExceptT Failure (DB IO) a -> IO Response
-activityAt zoneAt today months netM prepare =
+activityAt zoneAt today months netM prepare = either (fail . failureText) return =<< answeredAt zoneAt today months netM prepare
+
+-- | That answer, or the failure of the command
+answeredAt :: (UTCTime -> TimeZone) -> Day -> Natural -> Maybe AnyNetwork -> ExceptT Failure (DB IO) a -> IO (Either Failure Response)
+answeredAt zoneAt today months netM prepare =
   inScratchDirectory $ \dir -> do
     wallet <- walletInDirectory dir prepare
-    answered <- inDatabaseFile (dir <> "/portfolios.sqlite") (runExceptT (activityAnswer wallet (Clock today (return . zoneAt)) netM months))
-    either (fail . failureText) return answered
+    inDatabaseFile (dir <> "/portfolios.sqlite") (runExceptT (activityAnswer wallet (Clock today (return . zoneAt)) netM months))
 
 -- | The months of the answer for btc, each with its figures, when the
 -- answer is about btc alone
@@ -290,6 +296,71 @@ spec =
             )
           ]
 
+    -- The clock is at UTC, and reads 15 Dec 2023. portfolio0 received
+    -- 50000 in the block 800000, dated 1 Dec 2023 at 00:01, and its last
+    -- sync reached the block 800001, dated 00:05. portfolio1 has the
+    -- 40000 of a block 800001 dated 30 Nov 2023 at 23:59, and its own
+    -- last sync stopped at another block 800001: the chain replaced that
+    -- block between the two syncs.
+    it "is refused, as the account statement of the portfolio is, when another portfolio that has a confirmed transaction reached another block at the height the portfolio reached" $
+      answeredAt (const utc) (fromGregorian 2023 12 15) 2 Nothing (reached800001Beside True (poolSyncedTo (SyncedTo 800001 (fakeBlockHash 2) lastOfNovember)))
+        `shouldReturn` Left twoStates
+
+    -- portfolio1 went on to the block 800101, dated 1 Dec 2023 at 16:00
+    -- UTC, which is 1701446400 seconds after 1970, and kept the other
+    -- block 800001 as its settled block
+    it "is refused when the settled block of the last sync of that other portfolio is another block than the one the portfolio reached" $
+      answeredAt
+        (const utc)
+        (fromGregorian 2023 12 15)
+        2
+        Nothing
+        (reached800001Beside True (\pool -> lift (updateSyncedBlock pool (SyncedBlock (fakeBlockHash 8) 800101) 1701446400 (SyncedBlock (fakeBlockHash 2) 800001) (noonOf 2023 12 2))))
+        `shouldReturn` Left twoStates
+
+    -- Both last syncs stopped at one block 800001. The block of
+    -- portfolio1, dated 30 Nov, makes the block 800000 count for 30 Nov:
+    -- the receipt of portfolio0 is of November.
+    it "answers when that other portfolio reached the same block, and its block says which day a block counts for" $
+      answeredAt (const utc) (fromGregorian 2023 12 15) 2 Nothing (reached800001Beside True (poolSyncedTo (SyncedTo 800001 (fakeBlockHash 1) lastOfNovember)))
+        `shouldReturn` Right
+          ( ResponseActivity
+              [ ( mainPlace,
+                  Just
+                    Activity
+                      { months =
+                          [ MonthActivity (CalendarMonth 2023 11) (whole 1 50000 0 0 50000),
+                            MonthActivity (CalendarMonth 2023 12) (upToSync 0 0 0 0 50000)
+                          ],
+                        through = fromGregorian 2023 12 1,
+                        unconfirmed = LeftOut 0 0,
+                        balances = [BalancePoint (fromGregorian 2023 11 30) 50000]
+                      }
+                )
+              ]
+          )
+
+    -- portfolio1 has no transaction here: its block dates nothing, and
+    -- the receipt of portfolio0 stays on 1 Dec
+    it "answers when the other portfolio reached another block at that height and has no confirmed transaction on the network" $
+      answeredAt (const utc) (fromGregorian 2023 12 15) 2 Nothing (reached800001Beside False (poolSyncedTo (SyncedTo 800001 (fakeBlockHash 2) lastOfNovember)))
+        `shouldReturn` Right
+          ( ResponseActivity
+              [ ( mainPlace,
+                  Just
+                    Activity
+                      { months =
+                          [ MonthActivity (CalendarMonth 2023 11) (whole 0 0 0 0 0),
+                            MonthActivity (CalendarMonth 2023 12) (upToSync 1 50000 0 0 50000)
+                          ],
+                        through = fromGregorian 2023 12 1,
+                        unconfirmed = LeftOut 0 0,
+                        balances = [BalancePoint (fromGregorian 2023 12 1) 50000]
+                      }
+                )
+              ]
+          )
+
     -- The same wallet, with portfolio1 active: it received the 40000 that
     -- portfolio0 paid, and its own sync is of today, 15 Jan 2024
     it "gives the portfolio that synced today its figures up to today, whatever the last sync of the other portfolio" $
@@ -367,8 +438,6 @@ spec =
     -- in the block 800001, dated 30 Nov 2023 at 23:59 UTC, which its own
     -- sync reached. portfolio0 stays the active one.
     stoppedUnderEarlierBlock = do
-      let justInDecember = UTCTime (fromGregorian 2023 12 1) 60
-          lastOfNovember = UTCTime (fromGregorian 2023 11 30) (23 * 3600 + 59 * 60)
       pool <- testPool
       (account, _) <- testNewAcc
       _ <- genExtAddress def account ""
@@ -379,3 +448,25 @@ spec =
       _ <- genExtAddress def secondAccount ""
       _ <- lift $ repsertSummary (portfolioPool second btc) (fakeTxHash 2) (Store.BlockRef 800001 1) lastOfNovember spendSeenByPortfolio1 Nothing
       poolSyncedTo (SyncedTo 800001 (fakeBlockHash 1) lastOfNovember) (portfolioPool second btc)
+    -- 1 Dec 2023 at 00:01 UTC, and 30 Nov 2023 at 23:59 UTC
+    justInDecember = UTCTime (fromGregorian 2023 12 1) 60
+    lastOfNovember = UTCTime (fromGregorian 2023 11 30) (23 * 3600 + 59 * 60)
+    -- portfolio0, with the payment received in the block 800000, dated
+    -- 1 Dec 2023 at 00:01 UTC, whose last sync reached the block 800001,
+    -- dated 00:05 UTC. Then portfolio1 of the test wallet, with the
+    -- 40000 of a block 800001 dated 30 Nov 2023 at 23:59 UTC when asked,
+    -- after a last sync that the function given stores. portfolio0 stays
+    -- the active one.
+    reached800001Beside :: Bool -> (Pool 'Btc -> ExceptT Failure (DB IO) ()) -> ExceptT Failure (DB IO) ()
+    reached800001Beside paid syncPortfolio1 = do
+      pool <- testPool
+      (account, _) <- testNewAcc
+      _ <- genExtAddress def account ""
+      _ <- lift $ repsertSummary pool (fakeTxHash 1) (Store.BlockRef 800000 1) justInDecember paymentSummary Nothing
+      poolSyncedTo (SyncedTo 800001 (fakeBlockHash 1) (UTCTime (fromGregorian 2023 12 1) 300)) pool
+      second <- nextPortfolioOf testMnemonic
+      (secondAccount, _) <- accountOf second btc Bip44
+      _ <- genExtAddress def secondAccount ""
+      when paid . void . lift $ repsertSummary (portfolioPool second btc) (fakeTxHash 2) (Store.BlockRef 800001 1) lastOfNovember spendSeenByPortfolio1 Nothing
+      syncPortfolio1 (portfolioPool second btc)
+    twoStates = failureBecause SyncFirst "The last syncs of portfolio0 and portfolio1 on btc saw two different blocks at height 800001: the chain changed between them, and the figures would mix its two states. Run hw sync first"

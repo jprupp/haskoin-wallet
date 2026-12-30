@@ -1560,27 +1560,35 @@ portfolios that reached that block is made. When no transaction lies above
 the block of the portfolio that is behind, the statement is made.
 
 `hw` refuses a statement, for a day or for now, when the last syncs of two
-of its portfolios stopped at the same height and at two different blocks.
-The chain sometimes replaces its last blocks with others. A sync that then
-ends for one portfolio only, as when its server fails partway, leaves the
-other portfolio with the balances of the blocks that were replaced. The
-statement would add up the balances of two states of the chain, which the
-wallets never held together:
+of its portfolios saw two different blocks at the same height. The chain
+sometimes replaces its last blocks with others. A sync that then ends for
+one portfolio only, as when its server fails partway, leaves the other
+portfolio with the balances of the blocks that were replaced. The statement
+would add up the balances of two states of the chain, which the wallets
+never held together:
 
 ```console
 $ hw report balances.pdf --balances
-Error: The last syncs of portfolio0 and portfolio1 on btc reached two different
+Error: The last syncs of portfolio0 and portfolio1 on btc saw two different
 blocks at height 800001: the chain changed between them, and the statement would
 mix its two states. Run hw sync first
 ```
 
 Run `sync` without options, then `report` again. A portfolio that the
 statement leaves out counts here too when it has a confirmed transaction on
-the network: the blocks of every portfolio say where a statement stops. `hw`
-tells two blocks apart by their hashes. It keeps the hash of the last block
-of each sync, and none for the block of a transaction. So it sees two such
-portfolios when they stopped at the same height, and not when one of them
-stopped lower.
+the network: the blocks of every portfolio say where a statement stops.
+[`activity`](transactions.md#hw-activity) is refused in the same way, for
+the portfolio that it shows.
+
+`hw` tells two blocks apart by their hashes. It keeps two hashes of each
+sync of a portfolio: that of the last block, and that of the block a hundred
+blocks below it, as [`sync`](wallets-and-portfolios.md#hw-sync) explains. It
+keeps none for the block of a transaction. So it sees two such portfolios
+when they stopped at the same height, and when they stopped a hundred blocks
+from each other: the lower block of the one is then at the height where the
+other stopped. When the blocks that `hw` kept for two portfolios share no
+height, `hw` cannot tell that the two are on two states of the chain, and it
+makes the statement.
 
 `hw` also refuses a statement, for a day or for now, when a portfolio it
 covers has an address on a network and never synced there, while another
@@ -1651,7 +1659,7 @@ whose text is in the folder `fonts` of the source.
 >   last sync** explains above. The last block with a transaction that a
 >   statement names is then never higher than the block of the last sync.
 > - **`hw` refuses a statement when the last syncs of two of its portfolios
->   stopped at two different blocks of the same height.** The chain replaced
+>   saw two different blocks at the same height.** The chain replaced
 >   its last blocks between the two syncs, and the statement would add up
 >   balances of both states. Run `sync`, then `report` again, as **The last
 >   sync** explains above.

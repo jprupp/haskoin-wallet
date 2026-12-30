@@ -84,11 +84,12 @@
 -- is behind is refused too.
 --
 -- A statement, for a day or of now, is refused as well when the last
--- syncs of two portfolios it rests on reached two different blocks at
--- one height ('refuseTwoChains'). The chain replaced its last blocks
+-- syncs of two portfolios it rests on saw two different blocks at one
+-- height ('refuseTwoChains'). The chain replaced its last blocks
 -- between the two syncs, and the statement would add up the balances of
 -- both states. Two portfolios at one height are at one block only when
--- the hashes say so.
+-- the hashes say so. hw keeps two blocks of each sync, the block it
+-- reached and its settled block, and compares them all.
 --
 -- Any statement is refused when a portfolio it covers has an address on
 -- a network and never synced there, while another portfolio did: it
@@ -320,7 +321,7 @@ assetFunded = sum . map (length . holdingsAddresses) . assetPortfolios
 -- ('refuseBehind'): one last synced on the day of the statement or
 -- before, and for any statement, one that has an address on a network
 -- and never synced there. It is refused too when the last syncs of two
--- portfolios it rests on reached two different blocks at one height
+-- portfolios it rests on saw two different blocks at one height
 -- ('refuseTwoChains'), and when it counts a block above the block that
 -- a portfolio it covers reached ('refuseAhead'). Any statement is
 -- refused when the history spends more from an address than it

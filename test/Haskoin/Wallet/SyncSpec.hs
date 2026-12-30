@@ -1356,8 +1356,8 @@ spec = do
         let laterChain = twoWalletsStore {fakeBest = blockMinedAt 800003 7 1704196800 0, fakeBlocks = [blockAt 800002 1, blockMinedAt 800003 7 1704196800 0]}
         _ <- syncWith twoWalletsStore mainPool
         _ <- syncWith laterChain secondPool
-        (fmap snd <$> syncedBlockAt mainPool) `dbShouldBeE` Just 1700000000
-        (fmap snd <$> syncedBlockAt secondPool) `dbShouldBeE` Just 1704196800
+        (fmap (.lastReachedTime) <$> lastBlocks mainPool) `dbShouldBeE` Just 1700000000
+        (fmap (.lastReachedTime) <$> lastBlocks secondPool) `dbShouldBeE` Just 1704196800
 
     -- The hash is that of the 80 bytes of the header of the block 800002,
     -- computed apart from hw. The block was mined at 'seenTime'.

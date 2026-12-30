@@ -374,7 +374,7 @@ assetTransactions asset = length (nubOrd [lineTxid line | activity <- activityPo
 -- before, when the statement stops at the end of a day, and for any
 -- statement, one that has an address on a network and never synced
 -- there. It is refused too when the last syncs of two portfolios it
--- rests on reached two different blocks at one height
+-- rests on saw two different blocks at one height
 -- ('refuseTwoChains'), and when it counts a block above the block that
 -- a portfolio it covers reached ('refuseAhead'). Any statement is
 -- refused when the history takes the balance of a portfolio below zero,

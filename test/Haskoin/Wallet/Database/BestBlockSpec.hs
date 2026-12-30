@@ -187,15 +187,17 @@ syncedSpec =
         lift $ updateBest btc nextBitcoinBlock 814038 1698523063
         syncedBlock pool `dbShouldBeE` Just (SyncedBlock bitcoinBlock 814037)
 
-    -- A statement names the block and dates it: it reads both at once.
-    -- Block 814037 was mined on 2023-10-28 at 19:47:43 UTC, which is
-    -- 1698522463 seconds after 1970.
-    it "is read with the time of its header at once, in seconds as it was stored, and is nothing with it before the first sync of the pool" $
+    -- A statement names the block and dates it, and compares it and the
+    -- settled block with those of the other portfolios: it reads the
+    -- three at once. Block 814037 was mined on 2023-10-28 at 19:47:43
+    -- UTC, which is 1698522463 seconds after 1970.
+    it "is read with the time of its header and the settled block of its sync at once, as they were stored, and is nothing with them before the first sync of the pool" $
       inDatabaseE $ do
         pool <- testPool
-        syncedBlockAt pool `dbShouldBeE` Nothing
+        lastBlocks pool `dbShouldBeE` Nothing
         lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin seenTime
-        syncedBlockAt pool `dbShouldBeE` Just (SyncedBlock bitcoinBlock 814037, 1698522463)
+        lastBlocks pool
+          `dbShouldBeE` Just (LastBlocks (SyncedBlock bitcoinBlock 814037) 1698522463 (SyncedBlock "000000000003ba27aa200b1cecaad478d2b00432346c3f1f3986da1afd33e506" 813937))
 
     -- Portfolio 1 synced ten minutes after portfolio 0, at the next
     -- block, which is then the best block of the network
@@ -206,8 +208,8 @@ syncedSpec =
         lift $ updateSyncedBlock (portfolioPool first btc) reachedBitcoin 1698522463 settledBitcoin seenTime
         lift $ updateSyncedBlock (portfolioPool second btc) (SyncedBlock nextBitcoinBlock 814038) 1698523063 (SyncedBlock (fakeBlockHash 3) 813938) seenTime
         lift $ updateBest btc nextBitcoinBlock 814038 1698523063
-        (fmap snd <$> syncedBlockAt (portfolioPool first btc)) `dbShouldBeE` Just 1698522463
-        (fmap snd <$> syncedBlockAt (portfolioPool second btc)) `dbShouldBeE` Just 1698523063
+        (fmap (.lastReachedTime) <$> lastBlocks (portfolioPool first btc)) `dbShouldBeE` Just 1698522463
+        (fmap (.lastReachedTime) <$> lastBlocks (portfolioPool second btc)) `dbShouldBeE` Just 1698523063
 
     it "is refused when its stored time is no Unix time" $
       inDatabaseE $ do
@@ -216,7 +218,7 @@ syncedSpec =
         lift $ P.update (DBSyncedBlockKey pool.poolPortfolio (poolNetworkName pool)) [DBSyncedBlockTime P.=. (-1)]
         lift $
           dbShouldFailWith "The block the last sync of the portfolio reached does not read: sync --full stores it again" $
-            syncedBlockAt pool
+            lastBlocks pool
 
     it "is stored under its portfolio and the name of its network, with the hash as it is displayed, the time of the block in seconds and the time the sync ended in UTC" $
       inDatabaseE $ do

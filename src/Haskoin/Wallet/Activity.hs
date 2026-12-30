@@ -74,18 +74,27 @@
 -- dated on, or an earlier day that a higher block is dated on, among the
 -- blocks of the confirmed transactions of every portfolio. The database
 -- keeps the block and its time for each portfolio and network
--- ('Haskoin.Wallet.Database.BestBlock.syncedBlockAt'). So what a month
+-- ('Haskoin.Wallet.Database.BestBlock.lastBlocks'). So what a month
 -- covers follows from the height the portfolio reached and from the
 -- blocks that cut the month, as the refusal of a statement does, and
 -- not from the date of one block: a month is whole exactly when the
 -- statement of that month is not refused for the last sync of the
 -- portfolio.
 --
--- One refusal of a statement has no match here: two portfolios whose
--- last syncs reached two different blocks at one height
--- ('Haskoin.Wallet.Report.Statement.refuseTwoChains'). The answer has
--- no word for it, and the command reads the hash of no block. Such a
--- portfolio has its figures as its own last sync left them.
+-- One refusal of a statement is a refusal here too: two portfolios
+-- whose last syncs saw two different blocks at one height
+-- ('Haskoin.Wallet.Report.Statement.refuseTwoChains'). The chain
+-- replaced blocks between the two syncs, and hw does not know which
+-- state stands. The figures of the portfolio would be cut into days by
+-- the blocks of both, since the rule that cuts a month looks at the
+-- blocks of every portfolio: a block that only the other state has
+-- would move a transaction to another day, and to another month. The
+-- answer has no word that would say so of a month, and leaving the
+-- blocks of one state out would mean choosing the state that stands. So
+-- 'monthlyActivity' refuses, by the rule of the statement and with its
+-- sentence ('refuseBlocksApart'), exactly when the account statement of
+-- the portfolio alone would be refused for it. A month is then whole
+-- exactly when its statement is not refused at all.
 --
 -- The block is not the best block of the network, which the newest sync
 -- of any portfolio there reached: a sync that fails for one portfolio,
@@ -117,6 +126,7 @@ module Haskoin.Wallet.Activity
     MonthFigures (..),
     BalancePoint (..),
     LeftOut (..),
+    OtherPool (..),
     monthlyActivity,
 
     -- * JSON
@@ -128,15 +138,19 @@ where
 
 import Control.Monad (join, unless)
 import Data.Bytewise.Json (Object, Pair, Parser, Value (..), object, withObject, (.:), (.=))
+import Data.Containers.ListUtils (nubOrd)
+import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (Day, UTCTime, addGregorianMonthsClip, defaultTimeLocale, formatTime, fromGregorian, gregorianMonthLength, parseTimeM, toGregorian)
 import Haskoin (BlockHeight)
-import Haskoin.Wallet.Database.Portfolio (PortfolioRef)
+import Haskoin.Wallet.Database.BestBlock (SyncedBlock)
+import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), walletNamingOf)
+import Haskoin.Wallet.Failure (Failure, failureSaying)
 import Haskoin.Wallet.Network (NetworkRecord)
 import Haskoin.Wallet.Report.AccountStatement (AccountEntry (..), balancesAfter, belowZeroRefusal, inChainOrder)
-import Haskoin.Wallet.Report.Statement (SyncedTo, firstDaysCounted, knownThrough)
+import Haskoin.Wallet.Report.Statement (SyncedTo, blocksKept, firstDaysCounted, knownThrough, refuseBlocksApart)
 import Haskoin.Wallet.Util (ZoneAt)
 import Numeric.Natural (Natural)
 
@@ -252,16 +266,34 @@ data LeftOut = LeftOut
   }
   deriving (Eq, Show)
 
+-- | Another portfolio of the database on the network of an activity:
+-- what 'monthlyActivity' reads of it. The figures of a portfolio are
+-- its own, and the other portfolios still say two things: which day a
+-- block counts for, and whether the portfolios read one state of the
+-- chain.
+data OtherPool = OtherPool
+  { ref :: !PortfolioRef,
+    -- | The blocks hw kept of its last sync on the network
+    -- ('blocksKept'), or none when it never synced there. They are not
+    -- read when it has no confirmed transaction there.
+    kept :: ![SyncedBlock],
+    -- | The block of each of its confirmed transactions on the network,
+    -- with its time
+    blocks :: ![(BlockHeight, Maybe UTCTime)]
+  }
+  deriving (Eq, Show)
+
 -- | The activity of a portfolio on a network over the months given, the
 -- oldest first. It is worked out from:
 --
 -- * the zone of the clock of the computer at a time, which says the day a
 --   block is dated on
--- * the block that the last sync of the portfolio reached
--- * the block of every confirmed transaction of the other portfolios on
---   the network, with its time: the rule that cuts the months looks at
---   the blocks of them all ('firstDaysCounted'), and those of this
---   portfolio are in its entries
+-- * the block that the last sync of the portfolio reached, and the
+--   settled block of that sync
+-- * every other portfolio of the database (the type t'OtherPool'). The
+--   rule that cuts the months looks at the block of every confirmed
+--   transaction on the network ('firstDaysCounted'): those of the other
+--   portfolios are here, and those of this portfolio are in its entries.
 -- * what the figures leave out
 -- * the entries of the account of the portfolio
 --   ('Haskoin.Wallet.Report.AccountStatement.accountEntry'), in the order
@@ -272,12 +304,19 @@ data LeftOut = LeftOut
 -- portfolios synced since: a block of theirs above it, dated on an
 -- earlier day, brings that day forward and never pushes it back.
 --
--- The portfolio and the network are named for the one refusal: a history
--- that takes the balance below zero, which a sound history never does,
--- and which the statements refuse too.
-monthlyActivity :: (NetworkRecord net) => PortfolioRef -> net -> ZoneAt -> [CalendarMonth] -> SyncedTo -> [(BlockHeight, Maybe UTCTime)] -> LeftOut -> [AccountEntry] -> Either String Activity
-monthlyActivity ref net zoneAt asked reachedBlock blocks leftOut newestFirst = do
-  unless (all (>= 0) held) . Left $ belowZeroRefusal ref net
+-- There are two refusals, and the portfolios and the network are named
+-- for them. The first is that of the account statement of the portfolio
+-- alone, for two states of the chain ('refuseBlocksApart'): the
+-- portfolio and every other portfolio that has a confirmed transaction
+-- on the network are what that statement rests on, and two of them kept
+-- two different blocks at one height. The wallets are named as in the
+-- statement, from the wallets of all the portfolios. The second is a
+-- history that takes the balance below zero, which a sound history
+-- never does, and which the statements refuse too.
+monthlyActivity :: (NetworkRecord net) => PortfolioRef -> net -> ZoneAt -> [CalendarMonth] -> SyncedTo -> SyncedBlock -> [OtherPool] -> LeftOut -> [AccountEntry] -> Either Failure Activity
+monthlyActivity ref net zoneAt asked reachedBlock settled others leftOut newestFirst = do
+  refuseBlocksApart "figures" naming net restedOn
+  unless (all (>= 0) held) . Left . failureSaying $ belowZeroRefusal ref net
   return
     Activity
       { months = monthActivity <$> asked,
@@ -286,9 +325,13 @@ monthlyActivity ref net zoneAt asked reachedBlock blocks leftOut newestFirst = d
         balances = changes 0 (Map.toAscList dayEnds)
       }
   where
+    naming = walletNamingOf (length (nubOrd (map (.refWallet) (ref : map (.ref) others))))
+    -- What the account statement of the portfolio alone rests on, in
+    -- the order of the portfolios
+    restedOn = sortOn fst ((ref, blocksKept reachedBlock settled) : [(other.ref, other.kept) | other <- others, not (null other.blocks)])
     entries = inChainOrder entryBlock newestFirst
     held = balancesAfter entries
-    firstDays = firstDaysCounted zoneAt (blocks <> [(entryBlock entry, entryTime entry) | entry <- entries])
+    firstDays = firstDaysCounted zoneAt (concatMap (.blocks) others <> [(entryBlock entry, entryTime entry) | entry <- entries])
     -- The day the figures stop on
     reached = knownThrough zoneAt firstDays reachedBlock
     -- The day an entry counts on: the first day its block counts for,

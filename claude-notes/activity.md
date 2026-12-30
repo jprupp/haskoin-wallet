@@ -19,12 +19,14 @@ the keys of `--json` in `docs/transactions.md`.
 - On the first day that the block of the last sync of the pool counts for
   (`knownThrough`, `Report/Statement.hs`): the day of `time` of
   `d_b_synced_block`, or an earlier day of a block above its `height`, among
-  the transactions of every portfolio. `syncedBlockAt` reads the row.
+  the transactions of every portfolio. `lastBlocks` reads the row.
 - A month is whole exactly when its account statement is not refused for
   the last sync: `ActivitySpec` states it as a property. A change of
   `refuseBehind` or `refuseAhead` must keep `knownThrough` in step.
-- `activity` reads nothing of the best block of the network (`d_b_best`),
-  and has no match for `refuseTwoChains`: its answer has no word for it.
+- `activity` reads nothing of the best block of the network (`d_b_best`).
+- `monthlyActivity` fails exactly when the account statement of the portfolio
+  alone is refused for two states of the chain: it calls `refuseBlocksApart`
+  (`pdf-reports.md`). A pool with no transaction has no figure and no refusal.
 - A pool is behind the best block after each sending from another portfolio
   (`syncAfterSending` reads the touched pools alone), after a `sync` whose
   store failed partway (`syncEach`), and when a block comes between the
@@ -47,7 +49,8 @@ the keys of `--json` in `docs/transactions.md`.
   `settledHistoryWith` streams the rows and keeps the entry of each alone.
 - The blocks of the other portfolios come from an index alone
   (`confirmedBlocksOf`, its plan pinned in `DatabaseSpec`). One query over
-  the table for every portfolio took 0.2 s.
+  the table for every portfolio took 0.2 s. Their kept blocks are one row
+  each, read only for one that has a confirmed block (`otherPool`).
 
 ## Tests
 
@@ -64,6 +67,10 @@ the keys of `--json` in `docs/transactions.md`.
 - A portfolio whose last sync is older than that of another: through hw,
   `portfolio1LeftOut` then `portfolio1SyncInNovember`; in a database,
   `poolSyncedTo` (`TestUtils.hs`) for each pool, with its own height and time.
+- `poolSyncedTo` stores the block reached as the settled block too. Another
+  settled block: `updateSyncedBlock`. A refusal of the command in a database:
+  `answeredAt` (`Commands/ActivitySpec.hs`). `syncedHistory` of `ActivitySpec`
+  gives the other portfolio kept blocks: 20% of its cases are refused.
 - An example of the manual with months that differ: copy the `.hw` of a test
   home to a scratch home, then set `time` of `d_b_tx_info` and `time` of
   `d_b_synced_block` with `sqlite3`, and run hw there.

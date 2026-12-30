@@ -14,6 +14,7 @@ import qualified Data.Text as Text
 import Data.Time (Day, LocalTime (..), TimeOfDay (..), TimeZone (..), UTCTime (..), ZonedTime (..), fromGregorian)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
+import Haskoin.Wallet.Database.BestBlock (SyncedBlock (..))
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
 -- The rows of a table are those of a report here, not those of a
@@ -397,7 +398,7 @@ spec = do
     -- at the block 800002. Both blocks are dated 2 Jan 2024.
     it "is refused up to now when a portfolio has a transaction in a block above the block another portfolio reached, and names the portfolio that is behind and both blocks" $ do
       let ahead = reaching (SyncedTo 800003 (fakeBlockHash 3) (noonOf 2024 1 2)) (savings [txOnChain paymentSummary 3 (Store.BlockRef 800003 1) 1 False "", received])
-          holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory (PoolReached syncedInJanuary) [])]
+          holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory (PoolReached syncedInJanuary (SyncedBlock (fakeBlockHash 2) 800002)) [])]
       accountStatement EveryWallet (const cet) (PeriodStart november1 cet) AtPreparation [ahead, holidays]
         `shouldBe` Left (failureBecause SyncFirst "The last sync of portfolio1 on btc stopped at block 800002, and the statement counts a transaction of block 800003: it could miss transactions. Run hw sync first")
 
@@ -407,7 +408,7 @@ spec = do
       accountStatement EveryWallet (const cet) (PeriodStart november1 cet) AtPreparation [reaching syncedInJanuary (savings [received]), holidays]
         `shouldBe` Left (failureBecause SyncFirst "The addresses of portfolio1 on btc were never synced: the statement could miss their transactions. Run hw sync first")
 
-  describe "An account statement of portfolios whose last syncs reached two different blocks at one height" $ do
+  describe "An account statement of portfolios whose last syncs saw two different blocks at one height" $ do
     -- portfolio0 holds the 50000 it received in the block 800000.
     -- portfolio1 holds 40000, which portfolio0 paid it in the block
     -- 800001 of the chain that portfolio1 read. Both last syncs stopped
@@ -415,8 +416,11 @@ spec = do
     -- replaced its last block between them, and portfolio0 never read
     -- its payment.
     let onBlock hash = reaching (SyncedTo 800001 (fakeBlockHash hash) (noonOf 2024 1 2))
+        -- A last sync that went on to the block 800101, and kept the
+        -- block 800001 of the chain it read as its settled block
+        aHundredAbove hash = reachingAbove (SyncedBlock (fakeBlockHash hash) 800001) (SyncedTo 800101 (fakeBlockHash 8) (noonOf 2024 1 2))
         apart = [onBlock 1 (savings [received]), onBlock 2 spending]
-        refusal = failureBecause SyncFirst "The last syncs of portfolio0 and portfolio1 on btc reached two different blocks at height 800001: the chain changed between them, and the statement would mix its two states. Run hw sync first"
+        refusal = failureBecause SyncFirst "The last syncs of portfolio0 and portfolio1 on btc saw two different blocks at height 800001: the chain changed between them, and the statement would mix its two states. Run hw sync first"
 
     it "is refused up to now, and names both portfolios and the height" $
       accountStatement EveryWallet (const cet) (PeriodStart november1 cet) AtPreparation apart `shouldBe` Left refusal
@@ -430,6 +434,19 @@ spec = do
     -- reached.
     it "is made when the last syncs stopped at different heights and both reached the last block counted" $
       fmap (map activityClosing) (accountsOf (accountStatement EveryWallet (const cet) (PeriodStart november1 cet) AtPreparation [reaching syncedInJanuary (savings [spent, received]), onBlock 1 spending]))
+        `shouldBe` Right [9000, 40000]
+
+    -- portfolio0 went on to the block 800101. Its sync kept the block
+    -- 800001 of the chain it read as its settled block, which is not the
+    -- block 800001 that portfolio1 stopped at.
+    it "is refused when one last sync went a hundred blocks further, and its settled block is another block than the one the other sync reached at that height" $
+      accountStatement EveryWallet (const cet) (PeriodStart november1 cet) AtPreparation [aHundredAbove 1 (savings [received]), onBlock 2 spending] `shouldBe` Left refusal
+
+    -- The settled block of portfolio0 is the block 800001 that portfolio1
+    -- reached, and portfolio0 has read its payment there: 50000 - 40000
+    -- - 1000 of fee = 9000 at the end, and 40000 for portfolio1
+    it "is made when one last sync went a hundred blocks further, and its settled block is the block the other sync reached" $
+      fmap (map activityClosing) (accountsOf (accountStatement EveryWallet (const cet) (PeriodStart november1 cet) AtPreparation [aHundredAbove 2 (savings [spent, received]), onBlock 2 spending]))
         `shouldBe` Right [9000, 40000]
 
   describe "An account statement that stops now" $ do

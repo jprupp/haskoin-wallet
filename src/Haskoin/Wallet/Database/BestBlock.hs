@@ -7,8 +7,10 @@
 -- last sync: the block the sync reached, which tells that pool whether the
 -- chain moved under it, and whose time says up to when the pool knows the
 -- network, and a settled block below it, which tells whether the store is
--- still on the chain of that sync at all. Beside them is the clock time at
--- which that sync ended, which says when the wallet last asked (the type t'LastSync').
+-- still on the chain of that sync at all. The two together tell whether
+-- two pools read one state of the chain (the type t'LastBlocks'). Beside them
+-- is the clock time at which that sync ended, which says when the wallet
+-- last asked (the type t'LastSync').
 module Haskoin.Wallet.Database.BestBlock
   ( BestBlock (..),
     getBest,
@@ -16,7 +18,8 @@ module Haskoin.Wallet.Database.BestBlock
     updateBest,
     SyncedBlock (..),
     syncedBlock,
-    syncedBlockAt,
+    LastBlocks (..),
+    lastBlocks,
     settledBlock,
     settledDepth,
     settledHeightBelow,
@@ -117,14 +120,31 @@ data SyncedBlock = SyncedBlock
 syncedBlock :: (MonadUnliftIO m) => Pool n -> ExceptT Failure (DB m) (Maybe SyncedBlock)
 syncedBlock = storedBlock dBSyncedBlockBlock dBSyncedBlockHeight
 
--- | The block the last sync of a pool reached ('syncedBlock') with the
--- time it was mined, by its header, in seconds of Unix time, or nothing
--- before its first sync: what a statement of report names as the block a
--- portfolio knows the network up to, and dates
+-- | The two blocks a pool keeps of its last sync, as one read of its row
+-- gives them
+data LastBlocks = LastBlocks
+  { -- | The block the sync reached ('syncedBlock')
+    lastReached :: !SyncedBlock,
+    -- | When that block was mined, by its header, in seconds of Unix time
+    lastReachedTime :: !Word32,
+    -- | Its settled block ('settledBlock')
+    lastSettled :: !SyncedBlock
+  }
+  deriving (Eq, Show)
+
+-- | The two blocks a pool keeps of its last sync, with the time the block
+-- it reached was mined, or nothing before its first sync. The block it
+-- reached, with its time, is what a statement of report names as the
+-- block a portfolio knows the network up to, and dates
 -- ("Haskoin.Wallet.Report.Statement"), and what says where the figures
--- of activity stop ("Haskoin.Wallet.Activity"). The two come from one
--- read of the row, so that a block always has its time. They are refused
--- when either does not read.
+-- of activity stop ("Haskoin.Wallet.Activity"). The two blocks together
+-- are every block of the chain whose hash the pool has: two pools that
+-- keep two different blocks at one height read two states of the chain
+-- ('Haskoin.Wallet.Report.Statement.refuseTwoChains').
+--
+-- They come from one read of the row, so that a block always has its
+-- time, and the two blocks are those of one sync. They are refused when
+-- one of them does not read.
 --
 -- The best block of a network has a time too ('getBest'), and it is not
 -- this one: it is the block of the newest sync of any portfolio there. A
@@ -133,10 +153,15 @@ syncedBlock = storedBlock dBSyncedBlockBlock dBSyncedBlockHeight
 -- often behind the best block of its network. What it knows stops at its
 -- own block.
 --
--- The settled block has no time: it is compared with the chain of the
--- store by its hash, and nothing dates it.
-syncedBlockAt :: (MonadUnliftIO m) => Pool n -> ExceptT Failure (DB m) (Maybe (SyncedBlock, Word32))
-syncedBlockAt = storedOf (\row -> (,) <$> blockOf dBSyncedBlockBlock dBSyncedBlockHeight row <*> word32 (dBSyncedBlockTime row))
+-- The settled block has no time: it is compared with other blocks by its
+-- hash, and nothing dates it.
+lastBlocks :: (MonadUnliftIO m) => Pool n -> ExceptT Failure (DB m) (Maybe LastBlocks)
+lastBlocks =
+  storedOf $ \row ->
+    LastBlocks
+      <$> blockOf dBSyncedBlockBlock dBSyncedBlockHeight row
+      <*> word32 (dBSyncedBlockTime row)
+      <*> blockOf dBSyncedBlockSettledBlock dBSyncedBlockSettledHeight row
 
 -- | The settled block of a pool: the block of the main chain that stood
 -- 'settledDepth' blocks below the one its last sync reached, or nothing

@@ -71,6 +71,7 @@ spec = do
   syncSpec
   portfolioSpec
   olderSyncSpec
+  twoStatesSpec
 
 monthsSpec :: Spec
 monthsSpec =
@@ -246,4 +247,27 @@ olderSyncSpec =
       withChain paidToPortfolio1Chain $ \home chain -> do
         portfolio1LeftOut home chain
         portfolio1SyncInNovember home
+        (fmap (take 1 . closings) <$> activityIn home ["--months", "2"]) `shouldReturn` Right [9000]
+
+-- One sync brought portfolio0 and portfolio1 to the block 800002, and
+-- portfolio1 holds the 40000 that portfolio0 paid it. The block of
+-- portfolio1 has another hash here ('portfolio1OnAnotherBlock'): the
+-- account statement of portfolio0 is refused, and its figures with it.
+twoStatesSpec :: Spec
+twoStatesSpec =
+  describe "The activity of a portfolio when the last sync of another portfolio reached another block at the same height" $ do
+    it "is refused, names both portfolios and the height, and says to sync first" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        syncedTwoPortfolios home
+        portfolio1OnAnotherBlock home
+        run <- hw home ["activity"] []
+        run.runExit `shouldBe` ExitFailure 1
+        run `shouldSatisfy` printedSentence "The last syncs of portfolio0 and portfolio1 on btc saw two different blocks at height 800002: the chain changed between them, and the figures would mix its two states. Run hw sync first"
+
+    -- 50000 - 41000 = 9000 in portfolio0
+    it "is answered again after the sync that the refusal asks for" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        syncedTwoPortfolios home
+        portfolio1OnAnotherBlock home
+        _ <- answer home ["sync"] []
         (fmap (take 1 . closings) <$> activityIn home ["--months", "2"]) `shouldReturn` Right [9000]
