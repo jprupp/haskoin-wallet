@@ -12,6 +12,7 @@
 -- is written by the command that comes next.
 module Haskoin.Wallet.Workflow.SetupSpec (spec) where
 
+import Control.Exception (finally)
 import Control.Monad (forM_)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
@@ -131,26 +132,38 @@ linkedToNothingIn :: FilePath -> Text
 linkedToNothingIn home =
   Text.pack ("The configuration file " <> configOf home <> " links to " <> (home </> "drive" </> "config.toml") <> ", which does not exist. If it is on a drive, mount the drive and try again.")
 
--- | Plain hw in a home where the configuration file could not be written.
+-- | Plain hw in a home where the configuration file could not be written,
+-- or may be there already, out of the reach of hw.
 -- The setup says so before its first question, and the user types no
 -- answer for nothing: the answers are typed, and none is read.
 unwritableSpec :: Spec
 unwritableSpec =
-  describe "Plain hw, where the configuration file could not be written" $ do
+  describe "Plain hw, where the configuration file could not be written or reached" $ do
     it "is refused before the first question when a directory has the name of the file" $
       withNewHome $ \home -> do
         createDirectory (home </> ".hw")
         createDirectory (configOf home)
         run <- hw home [] ["", "", "", "", "", ""]
         (runExit run, runOut run, unwrapped (runErr run))
-          `shouldBe` (ExitFailure 1, "", "The file " <> Text.pack (configOf home) <> " could not be written: is a directory")
+          `shouldBe` (ExitFailure 1, "", "The configuration file " <> Text.pack (configOf home) <> " could not be read, since it is a directory and not a file")
 
     it "is refused before the first question when a file has the name of the directory ~/.hw" $
       withNewHome $ \home -> do
         writeFile (home </> ".hw") ""
         run <- hw home [] ["", "", "", "", "", ""]
         (runExit run, runOut run, unwrapped (runErr run))
-          `shouldBe` (ExitFailure 1, "", "The directory " <> Text.pack (home </> ".hw") <> " could not be created: file exists")
+          `shouldBe` (ExitFailure 1, "", "The configuration file " <> Text.pack (configOf home) <> " could not be read, since " <> Text.pack (home </> ".hw") <> " is a file and not a directory")
+
+    -- hw is set up there, and its user must not set it up again
+    it "is refused before the first question when hw may not open the ~/.hw of a valid configuration, which stays as it was" $
+      withNewHome $ \home -> do
+        createDirectory (home </> ".hw")
+        writeFile (configOf home) "host-btc = \"offline\"\n"
+        setFileMode (home </> ".hw") 0o600
+        run <- hw home [] ["", "", "", "", "", ""] `finally` setFileMode (home </> ".hw") 0o700
+        (runExit run, runOut run, unwrapped (runErr run))
+          `shouldBe` (ExitFailure 1, "", "The configuration file " <> Text.pack (configOf home) <> " could not be read, since hw has no permission to open the directory " <> Text.pack (home </> ".hw"))
+        readFile (configOf home) `shouldReturn` "host-btc = \"offline\"\n"
 
     -- A home on a disk mounted read-only, or of another owner
     it "is refused before the first question when ~/.hw cannot be created, and leaves nothing behind" $

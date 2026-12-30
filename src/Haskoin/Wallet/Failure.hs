@@ -118,10 +118,12 @@ data FailureKind
 -- than show the sentence, and is one word in a --json answer
 -- ('reasonWord').
 data Reason
-  = -- | hw has no configuration file: the user runs plain hw first
+  = -- | hw has no configuration file, for certain: the user runs plain hw
+    -- first
     NotSetUp
-  | -- | The configuration file is there, and hw cannot read it or
-    -- refuses what it holds: a setup would not help
+  | -- | The configuration file is there and hw refuses what it holds, or
+    -- hw cannot read it or reach it, and it may well be there: a setup
+    -- would not help
     InvalidConfig
   | -- | Another command holds the database: the same command works later
     DatabaseBusy

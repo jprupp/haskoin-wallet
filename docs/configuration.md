@@ -177,6 +177,20 @@ $ hw
 The directory /home/you/.hw could not be created: permission denied
 ```
 
+**When `hw` cannot reach the file, it does not set itself up again.** The
+setup is for a file that does not exist. When `hw` has no permission to open
+`~/.hw`, the file may well be there, and so may your wallet. `hw` alone then
+asks nothing, and gives the refusal that every command gives:
+
+```console
+$ hw
+The configuration file /home/you/.hw/config.toml could not be read, since hw has
+no permission to open the directory /home/you/.hw
+```
+
+`hw` also refuses a directory that has the name of the file, and a file that
+has the name of the directory.
+
 **What the setup says at the end.** The setup prints the path of the file it
 wrote and the keys it set, on the standard output. If you asked for a
 journal, it says where the journal will be, so that you can include it in a

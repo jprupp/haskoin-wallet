@@ -622,9 +622,20 @@ directorySpec = do
 
     it "has a configuration file once one is written in it, and not before" $
       inScratchDirectory $ \dir -> do
-        hasConfigFile dir `shouldReturn` False
+        configPresence dir `shouldReturn` NoConfigFile
         Text.IO.writeFile (dir </> "config.toml") "gap = 30\n"
-        hasConfigFile dir `shouldReturn` True
+        configPresence dir `shouldReturn` ConfigFileThere
+
+    it "has no configuration file when the directory itself is not there" $
+      inScratchDirectory $ \dir ->
+        configPresence (dir </> ".hw") `shouldReturn` NoConfigFile
+
+    -- The Tab key reads the configuration this way, and must not take the
+    -- networks of the defaults for those of the user
+    it "gives the Tab key no configuration, and not the defaults, when a directory has the name of the file" $
+      inScratchDirectory $ \dir -> do
+        createDirectory (configFile dir)
+        configAsItIs dir `shouldReturn` Nothing
 
     it "keeps the configuration file it has, and reads it" $
       inScratchDirectory $ \dir -> do

@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -206,8 +207,8 @@
 module Haskoin.Wallet.Config where
 
 import Control.Applicative ((<|>))
-import Control.Monad (foldM, unless, when)
-import Control.Monad.Except (ExceptT (..), liftEither, runExceptT)
+import Control.Monad (foldM, when)
+import Control.Monad.Except (ExceptT (..), liftEither, runExceptT, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
 import Data.Bits ((.&.))
@@ -221,12 +222,13 @@ import Data.Maybe (fromMaybe, mapMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
+import GHC.IO.Exception (IOErrorType (InappropriateType))
 import Haskoin (Fingerprint, bch, bchTest4, btc, btcTest4)
 import Haskoin.Wallet.Amounts (AmountUnit (..), UnitChoice (..), readUnit, unitName)
 import Haskoin.Wallet.Config.JournalAccounts (TagAccounts, noTagAccounts, readAccountName)
 import Haskoin.Wallet.Config.TomlEdit (TomlFile (..), atLine, readToml, setTomlKey, tomlLine, tomlValue)
 import Haskoin.Wallet.Config.View (View (..), readView, viewName, viewNames)
-import Haskoin.Wallet.Failure (Failure, Reason (InvalidConfig, NotSetUp), failBecause, failWith, failureBecause, orFail)
+import Haskoin.Wallet.Failure (Failure, Reason (InvalidConfig, NotSetUp), failBecause, failWith, failureBecause, failureText, orFail)
 import Haskoin.Wallet.FileIO
 import Haskoin.Wallet.Indexer.Address (indexerAddress, indexerNetworks, runsIndexer)
 import Haskoin.Wallet.Keys (AccountKind (..), kindName, kindNamed, kindNames)
@@ -237,7 +239,8 @@ import qualified Network.HTTP.Client as HTTP
 import Numeric.Natural (Natural)
 import qualified System.Directory as D
 import System.FilePath ((</>))
-import System.Posix.Files (fileMode, getFileStatus)
+import System.IO.Error (ioeGetErrorType, isDoesNotExistError, isPermissionError, tryIOError)
+import System.Posix.Files (fileMode, getFileStatus, isDirectory)
 import System.Posix.Types (FileMode)
 import Text.Printf (printf)
 import Toml (Position (..), Value, Value' (..), valueAnn)
@@ -286,27 +289,34 @@ openDataDirectory dir = do
 -- file is on a drive that is not mounted, most often: hw is set up
 -- there, and the user is not told to set it up again. Nor does the
 -- setup write through the link, nor SQLite make a new, empty database
--- at its target.
+-- at its target. The refusal of the configuration file has the reason
+-- 'InvalidConfig', as that of any other one hw cannot read.
 checkDataFileLinks :: FilePath -> ExceptT Failure IO ()
 checkDataFileLinks dir = do
-  checkFileLink "The configuration file" (configFile dir)
+  configUnread $ checkFileLink "The configuration file" (configFile dir)
   checkFileLink "The database" (databaseFileIn dir)
 
 -- | Refuse, before the first question of the setup, a data directory
 -- where the configuration file could not be written, so that the user
 -- does not answer the questions for nothing. Its links are checked first
--- ('checkDirectoryLink', 'checkDataFileLinks'). Then what the setup
--- will write is tried, and removed at once: the file in a directory that
--- is there ('tryFileAt'), or else the directory itself. A file with the
--- name of the directory, a home that cannot be written and a directory
--- with the name of the file are refused so, with the reason of the
--- system.
+-- ('checkDirectoryLink', 'checkDataFileLinks'). A configuration file
+-- that may be there, and that hw cannot reach, is refused as every
+-- command refuses it ('ConfigOutOfReach'): its user is set up already.
+-- Then what the setup will write is tried, and removed at once: the file
+-- in a directory that is there ('tryFileAt'), or else the directory
+-- itself. A home that cannot be written is refused so, with the reason of
+-- the system.
 checkSetupCanWrite :: FilePath -> ExceptT Failure IO ()
 checkSetupCanWrite dir = do
   checkDirectoryLink dir
-  isDirectory <- liftIO $ D.doesDirectoryExist dir
-  if isDirectory
-    then checkDataFileLinks dir >> tryFileAt (configFile dir)
+  isThere <- liftIO $ D.doesDirectoryExist dir
+  when isThere $ checkDataFileLinks dir
+  presence <- liftIO $ configPresence dir
+  case presence of
+    ConfigOutOfReach refusal -> failBecause InvalidConfig refusal
+    _ -> return ()
+  if isThere
+    then tryFileAt (configFile dir)
     else orFail . first (directoryNotCreated dir) =<< liftIO (systemReason (D.createDirectory dir >> D.removeDirectory dir))
 
 -- | The refusal of a data directory that could not be created, with the
@@ -1405,13 +1415,17 @@ networksText networks = case reverse ((.name) <$> networks) of
 -- The two refusals have a reason each, since a program that runs hw does
 -- two things: it sends the user to the setup when there is no file
 -- ('NotSetUp'), and never when there is one that hw cannot read or
--- refuses ('InvalidConfig'), which a setup would not repair.
+-- refuses ('InvalidConfig'), which a setup would not repair. A file that
+-- hw cannot look for is of the second kind ('configPresence').
 readConfig :: FilePath -> ExceptT Failure IO (Config, [String])
 readConfig dir = do
   let file = configFile dir
       invalid = liftEither . first (failureBecause InvalidConfig)
-  exists <- liftIO $ hasConfigFile dir
-  unless exists $ failBecause NotSetUp (notSetUp file)
+  presence <- liftIO $ configPresence dir
+  case presence of
+    NoConfigFile -> failBecause NotSetUp (notSetUp file)
+    ConfigOutOfReach refusal -> failBecause InvalidConfig refusal
+    ConfigFileThere -> return ()
   text <- invalid =<< liftIO (readConfigText file)
   (cfg, unknown) <- invalid $ first (configNotRead file) (configOfFile text)
   return (cfg {configDataDirectory = dir}, unknownKeysWarning file text unknown)
@@ -1506,10 +1520,48 @@ configFileKeys dir = do
 keysOfText :: Text -> Either String [Text]
 keysOfText text = Map.keys . tomlKeys <$> readToml text
 
--- | Whether a data directory has a configuration file: whether hw was
--- set up there
-hasConfigFile :: FilePath -> IO Bool
-hasConfigFile dir = D.doesFileExist (configFile dir)
+-- | Whether hw was set up in a data directory: what is where its
+-- configuration file goes
+data ConfigPresence
+  = -- | Nothing for certain: the file or its directory does not exist, so
+    -- hw was never set up there
+    NoConfigFile
+  | -- | A file, which hw may still fail to read, or refuse
+    ConfigFileThere
+  | -- | No file that hw can reach, with the refusal that says why. hw may
+    -- well be set up there. The system says of a directory closed to hw
+    -- that no file is found in it, and a user who has a wallet was then
+    -- sent to the setup.
+    ConfigOutOfReach !String
+  deriving (Eq, Show)
+
+-- | Look for the configuration file of a data directory. A link is
+-- followed, and one to nothing counts as no file: 'checkDirectoryLink' and
+-- 'checkDataFileLinks' refuse it before.
+configPresence :: FilePath -> IO ConfigPresence
+configPresence dir = presenceIn dir <$> tryIOError (isDirectory <$> getFileStatus (configFile dir))
+
+-- | What a data directory has where its configuration file goes, from
+-- what the system says of the path of the file: whether it is a
+-- directory, or the failure to look at it
+presenceIn :: FilePath -> Either IOError Bool -> ConfigPresence
+presenceIn dir = \case
+  Right False -> ConfigFileThere
+  Right True -> outOfReach "since it is a directory and not a file"
+  Left failure
+    | isDoesNotExistError failure -> NoConfigFile
+    | isPermissionError failure -> outOfReach ("since hw has no permission to open the directory " <> dir)
+    -- What the system answers when a part of the path is no directory
+    | ioeGetErrorType failure == InappropriateType -> outOfReach ("since " <> dir <> " is a file and not a directory")
+    | otherwise -> ConfigOutOfReach (couldNotRead file (ioReason failure))
+  where
+    file = configFile dir
+    outOfReach = ConfigOutOfReach . configNotRead file
+
+-- | A step that needs the configuration file, whose failure is then that
+-- hw cannot read the file ('InvalidConfig')
+configUnread :: ExceptT Failure IO a -> ExceptT Failure IO a
+configUnread = withExceptT (failureBecause InvalidConfig . failureText)
 
 -- | The refusal of a command run before hw was set up: the data
 -- directory has no configuration file, whose path is given. Plain hw,
@@ -1530,7 +1582,7 @@ notSetUp file = "hw is not set up yet: there is no configuration file at " <> fi
 initConfig :: IO (Either Failure (Config, [String]))
 initConfig = runExceptT $ do
   dir <- liftIO hwDataDirectory
-  checkDirectoryLink dir
+  configUnread $ checkDirectoryLink dir
   checkDataFileLinks dir
   (cfg, warnings) <- readConfig dir
   database <- resolveDatabase dir
@@ -1586,16 +1638,17 @@ writeFirstConfig dir chosen = do
 
 -- | The configuration of a data directory as it stands, for a reader that
 -- must change nothing. It is the defaults when there is no file, and
--- Nothing when the file cannot be read. Unlike 'readConfig', it writes no
--- file and leaves out the warnings. It works on that directory too.
+-- Nothing when the file cannot be read or reached ('configPresence').
+-- Unlike 'readConfig', it leaves out the warnings. It works on that
+-- directory too.
 configAsItIs :: FilePath -> IO (Maybe Config)
 configAsItIs dir = do
   let file = configFile dir
-  exists <- D.doesFileExist file
-  parsed <-
-    if exists
-      then either (const Nothing) (Just . fst) . (>>= configOfFile) <$> readConfigText file
-      else return (Just def)
+  presence <- configPresence dir
+  parsed <- case presence of
+    ConfigFileThere -> either (const Nothing) (Just . fst) . (>>= configOfFile) <$> readConfigText file
+    NoConfigFile -> return (Just def)
+    ConfigOutOfReach _ -> return Nothing
   return $ (\cfg -> cfg {configDataDirectory = dir}) <$> parsed
 
 {- Changing the file -}

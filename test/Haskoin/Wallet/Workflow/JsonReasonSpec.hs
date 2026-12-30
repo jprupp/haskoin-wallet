@@ -13,6 +13,7 @@
 -- over two networks gives are in "Haskoin.Wallet.Workflow.JsonSyncSpec".
 module Haskoin.Wallet.Workflow.JsonReasonSpec (spec) where
 
+import Control.Exception (finally)
 import Control.Monad (void)
 import qualified Data.ByteString as BS
 import Data.IORef (writeIORef)
@@ -25,9 +26,10 @@ import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Network (AnyNetwork (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Workflow.TestUtils
-import System.Directory (removeFile)
+import System.Directory (createDirectory, createDirectoryLink, createFileLink, removeDirectoryRecursive, removeFile)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
+import System.Posix.Files (setFileMode)
 import Test.Hspec
 import Text.RawString.QQ (r)
 
@@ -54,6 +56,38 @@ setupSpec =
     it "has the reason invalidconfig when hw refuses the configuration file" $
       withHome (\home -> Text.IO.writeFile (configOf home) "gap = 0\n" >> jsonText home ["portfolios"])
         `shouldReturn` (ExitFailure 1, invalidConfigText)
+
+    it "has the reason notsetup when there is no directory ~/.hw" $
+      withHome (\home -> removeDirectoryRecursive (home </> ".hw") >> jsonText home ["portfolios"])
+        `shouldReturn` (ExitFailure 1, notSetUpText)
+
+    -- The home is set up in the tests below: a program that sent its user
+    -- to the setup would offer a new wallet to someone who has one.
+    -- A directory of mode 600 lists its files, and opens none.
+    it "has the reason invalidconfig when hw may not open the directory of a valid configuration" $
+      withHome
+        ( \home ->
+            (setFileMode (home </> ".hw") 0o600 >> jsonText home ["portfolios"])
+              `finally` setFileMode (home </> ".hw") 0o700
+        )
+        `shouldReturn` (ExitFailure 1, closedDirectoryText)
+
+    it "has the reason invalidconfig when the configuration file is a directory" $
+      withHome (\home -> removeFile (configOf home) >> createDirectory (configOf home) >> jsonText home ["portfolios"])
+        `shouldReturn` (ExitFailure 1, configIsDirectoryText)
+
+    it "has the reason invalidconfig when ~/.hw is a file" $
+      withHome (\home -> removeDirectoryRecursive (home </> ".hw") >> writeFile (home </> ".hw") "" >> jsonText home ["portfolios"])
+        `shouldReturn` (ExitFailure 1, directoryIsFileText)
+
+    -- The drive that holds the file, or the directory, is not mounted
+    it "has the reason invalidconfig when the configuration file links to nothing" $
+      withHome (\home -> removeFile (configOf home) >> createFileLink "/drive/config.toml" (configOf home) >> jsonText home ["portfolios"])
+        `shouldReturn` (ExitFailure 1, configLinkText)
+
+    it "has the reason invalidconfig when ~/.hw links to a directory that is not there" $
+      withHome (\home -> removeDirectoryRecursive (home </> ".hw") >> createDirectoryLink "/drive/hw" (home </> ".hw") >> jsonText home ["portfolios"])
+        `shouldReturn` (ExitFailure 1, directoryLinkText)
 
 databaseSpec :: Spec
 databaseSpec =
@@ -196,6 +230,51 @@ invalidConfigText :: Text
 invalidConfigText =
   [r|{
   "error": "The configuration file /home/example/.hw/config.toml could not be read, at line 1: the key \"gap\" must be a whole number from 1 to 1000",
+  "reason": "invalidconfig",
+  "type": "error"
+}
+|]
+
+closedDirectoryText :: Text
+closedDirectoryText =
+  [r|{
+  "error": "The configuration file /home/example/.hw/config.toml could not be read, since hw has no permission to open the directory /home/example/.hw",
+  "reason": "invalidconfig",
+  "type": "error"
+}
+|]
+
+configIsDirectoryText :: Text
+configIsDirectoryText =
+  [r|{
+  "error": "The configuration file /home/example/.hw/config.toml could not be read, since it is a directory and not a file",
+  "reason": "invalidconfig",
+  "type": "error"
+}
+|]
+
+directoryIsFileText :: Text
+directoryIsFileText =
+  [r|{
+  "error": "The configuration file /home/example/.hw/config.toml could not be read, since /home/example/.hw is a file and not a directory",
+  "reason": "invalidconfig",
+  "type": "error"
+}
+|]
+
+configLinkText :: Text
+configLinkText =
+  [r|{
+  "error": "The configuration file /home/example/.hw/config.toml links to /drive/config.toml, which does not exist. If it is on a drive, mount the drive and try again.",
+  "reason": "invalidconfig",
+  "type": "error"
+}
+|]
+
+directoryLinkText :: Text
+directoryLinkText =
+  [r|{
+  "error": "The directory /home/example/.hw links to /drive/hw, which does not exist. If it is on a drive, mount the drive and try again.",
   "reason": "invalidconfig",
   "type": "error"
 }

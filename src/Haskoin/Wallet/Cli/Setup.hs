@@ -124,13 +124,15 @@ import qualified Toml
 
 {- Running the setup -}
 
--- | Whether this run of hw is the setup: hw was typed alone, and its data
--- directory has no configuration file. With a file, plain hw shows its
--- help, as --help does.
+-- | Whether this run of hw goes to the setup: hw was typed alone, and it
+-- finds no configuration file in its data directory. With a file, plain
+-- hw shows its help, as --help does. A configuration that hw cannot reach
+-- goes there too, for its refusal: the setup says why before it asks
+-- anything ('checkSetupCanWrite').
 needsSetup :: IO Bool
 needsSetup = do
   args <- getArgs
-  if null args then not <$> (hasConfigFile =<< hwDataDirectory) else return False
+  if null args then (/= ConfigFileThere) <$> (configPresence =<< hwDataDirectory) else return False
 
 -- | Run the setup: ask the questions, write the configuration file
 -- of ~\/.hw from the answers, and say where it is and how to change it
@@ -147,7 +149,8 @@ needsSetup = do
 -- What the setup cannot write is refused before the first question, so
 -- that the user does not answer for nothing ('checkSetupCanWrite'): a
 -- ~\/.hw that links to a directory that is not there, whose drive is not
--- mounted, or that cannot be created, a configuration file or a
+-- mounted, or that cannot be created, a configuration that may be there
+-- and that hw cannot reach, a configuration file or a
 -- database that links to a file that is not there, and a configuration
 -- file that cannot be written.
 --
