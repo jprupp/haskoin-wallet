@@ -826,6 +826,7 @@ portfoliosText =
             "time": "2023-11-14T22:30:00Z"
           },
           "network": "btc",
+          "stale": false,
           "synced": true
         },
         {
@@ -853,6 +854,7 @@ portfoliosText =
             "time": "2023-11-14T22:30:00Z"
           },
           "network": "bch",
+          "stale": false,
           "synced": true
         }
       ],

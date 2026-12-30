@@ -10,7 +10,8 @@
 -- portfolios read before and not for the others: the answer of that sync
 -- says both, so it is here too. And a block that comes while a sync waits
 -- for the server is one that this sync did not reach: txs counts no
--- payment as confirmed in it.
+-- payment as confirmed in it. The key stale, beside lastsync, says of
+-- each portfolio whether the chain may have replaced its block since.
 --
 -- The clock of a run is not fixed. The time of a sync is set between the
 -- times the test reads around it. The JSON of a network that never synced
@@ -24,7 +25,7 @@ import Data.Time (addUTCTime, getCurrentTime)
 import Database.Esqueleto.Legacy (rawExecute)
 import Haskoin (blockHashToHex)
 import Haskoin.Wallet.Cli.Response (Response (..))
-import Haskoin.Wallet.Database.BestBlock (LastSync (..))
+import Haskoin.Wallet.Database.BestBlock (LastSync (..), Staleness (..))
 import Haskoin.Wallet.Database.Portfolio (Place (..), PortfolioRef (..))
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.Sync (SyncRes (..))
@@ -109,6 +110,20 @@ jsonSpec =
         portfolio1LeftOut home chain
         (lastSyncHeight <$> lastSyncOf 0 "btc" home) `shouldReturn` 800003
         (lastSyncHeight <$> lastSyncOf 1 "btc" home) `shouldReturn` 800002
+
+    it "is stale for the portfolio whose block a later sync no longer found in the chain, and not for the other portfolio" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        syncedTwoPortfolios home
+        portfolio1Stale home
+        (lastSyncStaleness <$> lastSyncOf 0 "btc" home) `shouldReturn` InMainChain
+        (lastSyncStaleness <$> lastSyncOf 1 "btc" home) `shouldReturn` Stale
+
+    it "is not stale any more after the next sync of the portfolio" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        syncedTwoPortfolios home
+        portfolio1Stale home
+        _ <- answer home ["sync"] []
+        (lastSyncStaleness <$> lastSyncOf 1 "btc" home) `shouldReturn` InMainChain
 
     it "is still none while the first sync waits for its server" $
       withChainAskedForBalances paidChain $ \home _ asked answerNow -> do

@@ -55,7 +55,7 @@ import qualified Database.Persist as P
 import Haskoin
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
-import Haskoin.Wallet.Database.BestBlock (LastSync, lastSync)
+import Haskoin.Wallet.Database.BestBlock (LastSync, lastSync, lastSyncPairs, parseLastSync)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag (deleteAccountTags, deletePortfolioTxAddresses, deletePortfolioTxTags)
 import Haskoin.Wallet.Failure (Failure, failWith, failureSaying, orFail)
@@ -747,28 +747,29 @@ instance FromJSON AccountKeys where
 
 instance ToJSON NetworkView where
   toJSON view =
-    object
+    object $
       [ "network" .= (networkViewNetwork view).name,
-        "synced" .= networkViewSynced view,
-        "lastsync" .= networkViewLastSync view,
-        "balance"
-          .= object
-            [ "confirmed" .= networkViewConfirmed view,
-              "unconfirmed" .= networkViewUnconfirmed view,
-              "total" .= networkViewTotal view,
-              "spendable" .= networkViewSpendable view,
-              "coins" .= networkViewCoins view
-            ],
-        "addresses" .= networkViewAddresses view,
-        "accounts" .= networkViewAccounts view
+        "synced" .= networkViewSynced view
       ]
+        <> lastSyncPairs (networkViewLastSync view)
+        <> [ "balance"
+               .= object
+                 [ "confirmed" .= networkViewConfirmed view,
+                   "unconfirmed" .= networkViewUnconfirmed view,
+                   "total" .= networkViewTotal view,
+                   "spendable" .= networkViewSpendable view,
+                   "coins" .= networkViewCoins view
+                 ],
+             "addresses" .= networkViewAddresses view,
+             "accounts" .= networkViewAccounts view
+           ]
 
 instance FromJSON NetworkView where
   parseJSON = withObject "network of a portfolio" $ \o -> do
     net <- networkNamedIn =<< o .: "network"
     balance <- o .: "balance"
     NetworkView net
-      <$> o .: "lastsync"
+      <$> parseLastSync o
       <*> balance .: "confirmed"
       <*> balance .: "unconfirmed"
       <*> balance .: "total"

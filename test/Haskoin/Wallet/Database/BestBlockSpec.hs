@@ -338,7 +338,7 @@ lastSyncSpec =
         pool <- testPool
         lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin (noonOf 2023 10 30)
         lift (lastSync pool)
-          `dbShouldBeE` Just (LastSync (noonOf 2023 10 30) "00000000000000000004727b3cc0946dc2054f59e362369e0437325c0a992efb" 814037 (UTCTime (fromGregorian 2023 10 28) (19 * 3600 + 47 * 60 + 43)))
+          `dbShouldBeE` Just (LastSync (noonOf 2023 10 30) "00000000000000000004727b3cc0946dc2054f59e362369e0437325c0a992efb" 814037 (UTCTime (fromGregorian 2023 10 28) (19 * 3600 + 47 * 60 + 43)) InMainChain)
 
     -- A chain finds no block for a while, and the user syncs again
     it "has the time of the newest sync when two of them reached the same block" $
@@ -347,6 +347,17 @@ lastSyncSpec =
         lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin (noonOf 2023 10 30)
         lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin (noonOf 2023 10 31)
         lift (fmap lastSyncTime <$> lastSync pool) `dbShouldBeE` Just (noonOf 2023 10 31)
+
+    -- Another portfolio synced since, with a store whose main chain has
+    -- another block at that height
+    it "is stale once a later sync of another pool no longer finds its block in the chain, and is otherwise as it was" $
+      inDatabaseE $ do
+        pool <- testPool
+        other <- (`portfolioPool` btc) <$> nextPortfolioOf testMnemonic
+        lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin (noonOf 2023 10 30)
+        lift $ markOthers other [reachedBitcoin]
+        lift (lastSync pool)
+          `dbShouldBeE` Just (LastSync (noonOf 2023 10 30) "00000000000000000004727b3cc0946dc2054f59e362369e0437325c0a992efb" 814037 (UTCTime (fromGregorian 2023 10 28) (19 * 3600 + 47 * 60 + 43)) Stale)
 
 {- The settled block of a pool -}
 

@@ -218,8 +218,10 @@ Most wallets set the lock time this way, so the transaction looks like
 theirs. One time in ten, the lock time is up to 99 blocks lower, so that it
 does not show how long the signing took. When the best block was mined more
 than eight hours ago, the wallet is behind the chain, and a sync may find
-coins that were spent or received since. preparetx then asks whether to
-prepare the transaction anyway, with a lock time of 0.
+coins that were spent or received since. The same holds when the chain may
+have replaced the block where the last sync of the portfolio stopped.
+preparetx then asks whether to prepare the transaction anyway, with a lock
+time of 0.
 
 A fee rate above 100 satoshis per virtual byte is more often a typo than a
 choice, so preparetx asks before it takes one. --yes answers for a rate
@@ -544,8 +546,10 @@ sends.
 
 preparesendall gives the transaction a lock time, the height of the best
 block the wallet knows, as preparetx does. When that block was mined more
-than eight hours ago, the wallet is behind the chain. preparesendall then
-asks whether to prepare the transaction anyway, with a lock time of 0.
+than eight hours ago, the wallet is behind the chain. The portfolio may be
+behind too when the chain may have replaced the block where its last sync
+stopped. preparesendall then asks whether to prepare the transaction anyway,
+with a lock time of 0.
 
 A fee rate above 100 satoshis per virtual byte is more often a typo than a
 choice, so preparesendall asks before it takes one. --yes answers for a rate

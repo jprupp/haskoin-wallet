@@ -212,7 +212,7 @@ script, --yes answers this question.`
 |---|---|---|
 | Which fee rate | `send`, `sendall`, `preparetx`, `preparesendall`, `bumpfee`, `sweep`, `preparesweep` | `--fee-rate` |
 | A fee rate above 100 sat/vB | The same | `--yes`, for a rate given as a number |
-| The wallet is behind the chain | `send`, `sendall`, `preparetx`, `preparesendall`, `bumpfee` | `--yes` |
+| The wallet, or the portfolio that pays, is behind the chain | `send`, `sendall`, `preparetx`, `preparesendall`, `bumpfee` | `--yes` |
 | Spend coins that do not all have the same tags | `send`, `sendall`, `preparetx`, `preparesendall`, `bumpfee` | `--yes` |
 | Spend the coins worth less than their fee | `sendall`, `preparesendall`, `sweep`, `preparesweep` | `--spend-dust` or `--leave-dust` |
 | Sign the sweep and send it | `sweep` | `--yes` |
@@ -318,7 +318,10 @@ asked the server, and `blocktime` how far it knows the chain: do not show one
 for the other. A sync that fails for a portfolio on a network moves neither
 there. Read `lastsync` for each portfolio: when a server fails in the middle of
 a sync, the portfolios read before the failure have a new one on that network,
-and the others keep theirs. The section of
+and the others keep theirs. The key `stale` beside it is `true` when a later sync
+of another portfolio no longer found the block of `lastsync` in the chain. What
+`hw` holds for that portfolio may then be of blocks that the chain replaced, and
+a payment from it asks a question first. Run `sync`, which ends it. The section of
 [`portfolios`](wallets-and-portfolios.md#hw-portfolios) has the keys.
 
 **The balance beside a transaction is that of the whole history.** `balance`

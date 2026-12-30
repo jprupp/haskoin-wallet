@@ -96,6 +96,7 @@ module Haskoin.Wallet.Workflow.TestUtils
     portfolio1SyncInNovember,
     portfolio1StoppedAt800000,
     portfolio1Stale,
+    portfolio1StaleActive,
     activityTextOn,
     pendingPayments,
     everyPendingState,
@@ -918,6 +919,15 @@ portfolio1Stale :: FilePath -> IO ()
 portfolio1Stale home =
   inDatabaseFile (databaseOf home) $
     rawExecute "update d_b_synced_block set stale = 1 where portfolio in (select id from d_b_portfolio where \"index\" = 1)" []
+
+-- | 'syncedTwoPortfolios', then portfolio1 stale ('portfolio1Stale') and
+-- the active portfolio. Its last sync reached the block 800002, the best
+-- block of btc, and portfolio0 is not stale.
+portfolio1StaleActive :: FilePath -> IO ()
+portfolio1StaleActive home = do
+  syncedTwoPortfolios home
+  portfolio1Stale home
+  switchTo home 0 1
 
 -- | What activity writes with --json in a home, for as many months as
 -- given and on the one network given or on each shown one, on a computer

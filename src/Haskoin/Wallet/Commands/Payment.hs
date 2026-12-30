@@ -68,7 +68,7 @@ import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
-import Haskoin.Wallet.Database.BestBlock (BestBlock (..), getBest)
+import Haskoin.Wallet.Database.BestBlock (BestBlock (..), getBest, staleHeight)
 import Haskoin.Wallet.Database.Coin
 import Haskoin.Wallet.Database.Contact (contactLabels)
 import Haskoin.Wallet.Database.PastGap (fillPastGap)
@@ -168,10 +168,15 @@ levelAboveYes level rate =
     <> ", the most that --yes takes from the server. To pay it, give the number: --fee-rate "
     <> show rate
 
--- | Whether the wallet is behind the chain on the network: its best block,
--- as the last sync left it, was mined more than eight hours ago
--- ('isStale'), or at a time the wallet does not know. Left what to tell
--- the user then, since a sync may also find coins spent or received since.
+-- | Whether the pool that pays is behind the chain. The best block of its
+-- network, as the last sync left it, was mined more than eight hours ago
+-- ('isStale'), or at a time the wallet does not know. Or the best block is
+-- recent, and the pool is stale ('staleHeight'): the sync that brought
+-- that block was of another portfolio, and no longer found the block of
+-- this one in the chain, so the coins of the pool may no longer exist.
+-- Left what to tell the user then, since a sync may also find coins spent
+-- or received since. A pool that is behind both ways is asked about once,
+-- by the age of the best block: the answer and the way out are the same.
 -- It is a sentence for each line of the screen: the fact, the block that
 -- shows it, and what a sync may change. On one line they ran past the
 -- width of a terminal, with the question after them.
@@ -179,16 +184,17 @@ levelAboveYes level rate =
 -- new transaction is drawn from ('lockTimeFor'), or none before the first
 -- sync: a wallet that never synced has no coins to spend, and no height to
 -- be behind.
-behindTheChain :: AnyNetwork -> ExceptT Failure (DB IO) (Either [String] (Maybe BlockHeight))
-behindTheChain net = do
-  bestM <- getBest net
+behindTheChain :: (HwNetwork n) => Pool n -> ExceptT Failure (DB IO) (Either [String] (Maybe BlockHeight))
+behindTheChain pool = do
+  bestM <- getBest pool.poolNetwork
+  staleM <- staleHeight pool
   now <- liftIO getCurrentTime
   return $ case bestM of
     Nothing -> Right Nothing
     Just best
       | Just time <- best.blockTime,
         not (isStale now (Just time)) ->
-          Right (Just best.blockHeight)
+          maybe (Right (Just best.blockHeight)) (Left . replacedAt) staleM
       | Just time <- best.blockTime ->
           Left
             [ "The wallet is behind the chain.",
@@ -202,12 +208,17 @@ behindTheChain net = do
               syncMayFind
             ]
   where
+    replacedAt height =
+      [ "The portfolio may be behind the chain.",
+        "The chain may have replaced block " <> show height <> ", where its last sync stopped.",
+        syncMayFind
+      ]
     syncMayFind = "A sync may find coins spent or received since."
 
--- | Ask whether to prepare a transaction while the wallet is behind the
--- chain, told why, unless --yes. The transaction then gets a lock time of
--- 0, as Bitcoin Core and Electrum give one then. A no stops the command:
--- the alternative is to sync first.
+-- | Ask whether to prepare a transaction while the wallet, or the
+-- portfolio that pays, is behind the chain, told why, unless --yes. The
+-- transaction then gets a lock time of 0, as Bitcoin Core and Electrum
+-- give one then. A no stops the command: the alternative is to sync first.
 --
 -- Each sentence of the reason has a line of its own, and the question
 -- comes on the last line, where the answer is typed. The dust coins of
@@ -260,11 +271,12 @@ confirmPaymentMixing cfg yes unit pool named =
     "The transaction was not prepared: --spend-from-tag, --spend-from and --coin choose the coins it spends"
 
 -- | The height the lock time of a new transaction is drawn from, which
--- 'behindTheChain' gives: none when the wallet is behind the chain and the
--- user agrees to go on ('confirmBehind'), for a lock time of 0
-lockTimeHeight :: Bool -> AnyNetwork -> ExceptT Failure (DB IO) (Maybe BlockHeight)
-lockTimeHeight yes net = do
-  behind <- behindTheChain net
+-- 'behindTheChain' gives for the pool that pays: none when it is behind
+-- the chain and the user agrees to go on ('confirmBehind'), for a lock
+-- time of 0
+lockTimeHeight :: (HwNetwork n) => Bool -> Pool n -> ExceptT Failure (DB IO) (Maybe BlockHeight)
+lockTimeHeight yes pool = do
+  behind <- behindTheChain pool
   case behind of
     Left why -> confirmBehind yes why >> return Nothing
     Right heightM -> return heightM
@@ -713,7 +725,7 @@ preparePayment cfg work stores choice opts = do
   for_ opts.output checkFileToWrite
   recipients <- namingContactLabel opts.recipients . withExceptT (reworded (onChosenNetwork cfg opts.network controlled (AnyNetwork net))) . orFail $ readPayments net unit opts.recipients
   orFail $ checkPaidOnce opts.repeatAddress recipients
-  heightM <- lockTimeHeight opts.yes (AnyNetwork net)
+  heightM <- lockTimeHeight opts.yes pool
   rateChosen <- chooseFeeRate cfg net (storeOn stores net) 1 opts.feeRate
   confirmFeeRate opts.yes rateChosen
   let feeByte = chosenRate rateChosen
@@ -912,7 +924,7 @@ prepareSendAll cfg work stores choice opts = do
   orFail $ checkPaidOnce opts.repeatAddress recipients
   when (controlled && isJust opts.dustCoins) $
     failWith "The coins chosen with --coin, --spend-from or --spend-from-tag are all sent: give --spend-dust or --leave-dust without them"
-  heightM <- lockTimeHeight opts.yes (AnyNetwork net)
+  heightM <- lockTimeHeight opts.yes pool
   rateChosen <- chooseFeeRate cfg net (storeOn stores net) 1 opts.feeRate
   confirmFeeRate opts.yes rateChosen
   let feeByte = chosenRate rateChosen

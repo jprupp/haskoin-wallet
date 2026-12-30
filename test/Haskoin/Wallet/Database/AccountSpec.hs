@@ -40,7 +40,7 @@ import Haskoin.Wallet.Config (Config (..))
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address (AddressFunds (..), AddressView (..), genExtAddress, nextChangeAddress, updateAddressBalances)
-import Haskoin.Wallet.Database.BestBlock (SyncedBlock (..), updateSyncedBlock)
+import Haskoin.Wallet.Database.BestBlock (LastSync (..), Staleness (..), SyncedBlock (..), updateSyncedBlock)
 import Haskoin.Wallet.Database.Coin (coinTotals, refreshCoins)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag (noTagFilter)
@@ -1045,6 +1045,7 @@ viewJson =
       "network": "btc",
       "synced": true,
       "lastsync": {"time": "2024-01-02T12:30:00Z", "block": "0000000000000000000000000000000000000000000000000000000000000002", "height": 800002, "blocktime": "2024-01-02T12:00:00Z"},
+      "stale": false,
       "balance": {"confirmed": 5000, "unconfirmed": 300, "total": 5300, "spendable": 4800, "coins": 2},
       "addresses": 3,
       "accounts": [
@@ -1084,6 +1085,12 @@ jsonSpec =
     it "says that the portfolio never synced on a network with synced false and a last sync that is null" $
       eitherDecode (cs (Text.replace "\"synced\": true" "\"synced\": false" (Text.replace januarySyncJson "null" (cs viewJson))))
         `shouldBe` Right (toJSON fixtureView {viewNetworks = [figures {networkViewLastSync = Nothing} | figures <- viewNetworks fixtureView]})
+
+    it "says that a later sync no longer found the block of the last sync in the chain with stale true, beside the last sync" $ do
+      let staleView = fixtureView {viewNetworks = [figures {networkViewLastSync = Just januarySync {lastSyncStaleness = Stale}} | figures <- viewNetworks fixtureView]}
+          staleJson = cs (Text.replace "\"stale\": false" "\"stale\": true" (cs viewJson))
+      eitherDecode staleJson `shouldBe` Right (toJSON staleView)
+      eitherDecode staleJson `shouldBe` Right staleView
 
     it "says that the portfolio is the active one with active true" $
       eitherDecode (cs (Text.replace "\"active\": false" "\"active\": true" (cs viewJson))) `shouldBe` Right (toJSON fixtureView {viewActive = True})

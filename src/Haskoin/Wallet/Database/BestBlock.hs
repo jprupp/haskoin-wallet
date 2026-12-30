@@ -31,8 +31,11 @@ module Haskoin.Wallet.Database.BestBlock
     settledHeightBelow,
     LastSync (..),
     lastSync,
+    lastSyncPairs,
+    parseLastSync,
     poolEverSynced,
     updateSyncedBlock,
+    staleHeight,
     confirmationsHeight,
     getConfirmations,
   )
@@ -42,7 +45,8 @@ import Conduit (MonadUnliftIO)
 import Control.Monad (forM, join, void)
 import Control.Monad.Except
 import Control.Monad.Reader (MonadTrans (lift))
-import Data.Bytewise.Json (FromJSON (..), ToJSON (..), object, withObject, (.:), (.=))
+import Data.Bytewise.Json (Object, Pair, Parser, object, withObject, (.:), (.=))
+import qualified Data.Bytewise.Json as Json
 import Data.List (sort)
 import Data.Maybe (catMaybes, isJust, listToMaybe)
 import Data.String.Conversions (cs)
@@ -155,8 +159,9 @@ syncedBlock = storedBlock dBSyncedBlockBlock dBSyncedBlockHeight
 -- ('Haskoin.Wallet.Report.Statement.refuseStaleBlock'), and so does the
 -- confirmation of a payment of that pool. The views still show the pool,
 -- as its own last sync left it, and count its confirmations up to the
--- block of that sync ('confirmationsHeight'). The sync of the pool ends
--- it.
+-- block of that sync ('confirmationsHeight'), and portfolios --json says
+-- it (the type t'LastSync'). A payment from the pool is asked about first
+-- ('staleHeight'). The sync of the pool ends it.
 data Staleness
   = -- | The block was in the main chain of the store at the last sync of
     -- any pool of the network
@@ -293,7 +298,7 @@ storedOf readIn pool = do
   forM rowM $ liftMaybe (failureSaying "The block the last sync of the portfolio reached does not read: sync --full stores it again") . readIn
 
 -- | The last sync of a pool that worked, as portfolios shows it: when it
--- ended, and the block it reached.
+-- ended, the block it reached, and whether that block is stale.
 --
 -- The two times answer two questions, and neither stands for the other.
 -- The time of the block says how far the wallet read the chain. The time
@@ -312,22 +317,42 @@ data LastSync = LastSync
     lastSyncBlock :: !Text,
     lastSyncHeight :: !BlockHeight,
     -- | When that block was mined, by its header
-    lastSyncBlockTime :: !UTCTime
+    lastSyncBlockTime :: !UTCTime,
+    -- | Whether a later sync of another pool still found it in the chain
+    lastSyncStaleness :: !Staleness
   }
   deriving (Eq, Show)
 
-instance ToJSON LastSync where
-  toJSON sync =
-    object
-      [ "time" .= jsonTime sync.lastSyncTime,
-        "block" .= sync.lastSyncBlock,
-        "height" .= sync.lastSyncHeight,
-        "blocktime" .= jsonTime sync.lastSyncBlockTime
-      ]
+-- | The two keys that the last sync of a pool has in the JSON of its
+-- network: @lastsync@, what that sync did, which is null before the first
+-- one, and beside it @stale@, what a later sync of another pool said of
+-- it. Before the first sync there is no block that the chain could have
+-- replaced, so @stale@ is false. It is a key of its own because a program
+-- goes by it to ask for a sync, and then needs no case for the null.
+lastSyncPairs :: Maybe LastSync -> [Pair]
+lastSyncPairs syncM =
+  [ "lastsync" .= (reached <$> syncM),
+    "stale" .= (fmap lastSyncStaleness syncM == Just Stale)
+  ]
+  where
+    reached :: LastSync -> Json.Value
+    reached sync =
+      object
+        [ "time" .= jsonTime sync.lastSyncTime,
+          "block" .= sync.lastSyncBlock,
+          "height" .= sync.lastSyncHeight,
+          "blocktime" .= jsonTime sync.lastSyncBlockTime
+        ]
 
-instance FromJSON LastSync where
-  parseJSON = withObject "last sync" $ \o ->
-    LastSync <$> o .: "time" <*> o .: "block" <*> o .: "height" <*> o .: "blocktime"
+-- | Read back what 'lastSyncPairs' wrote among the keys of a network
+parseLastSync :: Object -> Parser (Maybe LastSync)
+parseLastSync onNet = do
+  staleness <- stalenessOf <$> onNet .: "stale"
+  mapM (reached staleness) =<< onNet .: "lastsync"
+  where
+    reached :: Staleness -> Json.Value -> Parser LastSync
+    reached staleness = withObject "last sync" $ \o ->
+      LastSync <$> o .: "time" <*> o .: "block" <*> o .: "height" <*> o .: "blocktime" <*> pure staleness
 
 -- | The last sync of a pool that worked, or nothing before its first
 -- one. A sync that fails writes no row ('updateSyncedBlock'), so it leaves
@@ -340,7 +365,8 @@ lastSync pool = fmap ofRow <$> P.get (syncedBlockKey pool)
         { lastSyncTime = dBSyncedBlockSynced row,
           lastSyncBlock = dBSyncedBlockBlock row,
           lastSyncHeight = fromIntegral (dBSyncedBlockHeight row),
-          lastSyncBlockTime = posixSecondsToUTCTime (fromIntegral (dBSyncedBlockTime row))
+          lastSyncBlockTime = posixSecondsToUTCTime (fromIntegral (dBSyncedBlockTime row)),
+          lastSyncStaleness = stalenessOf (dBSyncedBlockStale row)
         }
 
 -- | Whether a sync of the pool ever finished. Before the first one, hw
@@ -382,6 +408,25 @@ updateSyncedBlock pool reached time settled ended =
 syncedBlockKey :: Pool n -> P.Key DBSyncedBlock
 syncedBlockKey pool = DBSyncedBlockKey pool.poolPortfolio (poolNetworkName pool)
 
+-- | The height of the block that the last sync of a pool reached when
+-- that block is stale (the type t'Staleness'), and nothing for a pool
+-- that is not stale or never synced. The confirmations of the pool stop
+-- there ('confirmationsHeight'), and a payment from the pool names the
+-- block when it asks whether to go on
+-- ('Haskoin.Wallet.Commands.Payment.behindTheChain').
+--
+-- The block of a pool that is not stale is not read: what has no use for
+-- it must not fail on one that does not read, as for 'poolEverSynced'.
+staleHeight :: (MonadUnliftIO m) => Pool n -> ExceptT Failure (DB m) (Maybe BlockHeight)
+staleHeight pool = join <$> storedOf ofRow pool
+  where
+    -- Nothing inside for a block in the main chain, and nothing at all
+    -- for a height that does not read
+    ofRow :: DBSyncedBlock -> Maybe (Maybe BlockHeight)
+    ofRow row = case stalenessOf (dBSyncedBlockStale row) of
+      Stale -> Just <$> word32 (dBSyncedBlockHeight row)
+      InMainChain -> Just Nothing
+
 {- Confirmations -}
 
 -- | The height that the confirmations of the transactions and the coins
@@ -407,21 +452,12 @@ syncedBlockKey pool = DBSyncedBlockKey pool.poolPortfolio (poolNetworkName pool)
 -- confirmations are the safe side for a payment that asks for some.
 --
 -- A listing reads this once, and counts each of its rows with
--- 'getConfirmations'. The block of a pool that is not stale is not used:
--- a view that has no use for it must not fail on one that does not read,
--- as for 'poolEverSynced'.
+-- 'getConfirmations'.
 confirmationsHeight :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT Failure (DB m) (Maybe BlockHeight)
 confirmationsHeight pool = do
   bestM <- bestHeight pool.poolNetwork
-  staleM <- join <$> storedOf staleHeight pool
+  staleM <- staleHeight pool
   return . listToMaybe . sort $ catMaybes [bestM, staleM]
-  where
-    -- The height of the block when it is stale: nothing inside for one in
-    -- the main chain, and nothing at all for a height that does not read
-    staleHeight :: DBSyncedBlock -> Maybe (Maybe BlockHeight)
-    staleHeight row = case stalenessOf (dBSyncedBlockStale row) of
-      Stale -> Just <$> word32 (dBSyncedBlockHeight row)
-      InMainChain -> Just Nothing
 
 -- | The confirmations of a transaction or a coin at a block, counted up
 -- to the height given, that of 'confirmationsHeight' for what a pool

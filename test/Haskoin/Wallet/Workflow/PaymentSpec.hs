@@ -1049,6 +1049,69 @@ paymentSpec =
         prepared <- onePendingTx home
         summaryLockTime (txInfoSummary prepared) `shouldBe` 0
 
+    -- portfolio0 synced since, up to the block 800003, and that sync no
+    -- longer found the block 800002 in the chain. The best block of the
+    -- network was mined a moment ago: the block named is the one where
+    -- the last sync of portfolio1 stopped.
+    it "asks on four short lines when the chain may have replaced the block where the last sync of the portfolio stopped, the question last" $
+      withChain paidToPortfolio1Chain $ \home chain -> do
+        portfolio1LeftOut home chain
+        portfolio1Stale home
+        switchTo home 0 1
+        run <- hw home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] ["n"]
+        runErr run
+          `shouldSatisfy` Text.isInfixOf
+            "The portfolio may be behind the chain.\nThe chain may have replaced block 800002, where its last sync stopped.\nA sync may find coins spent or received since.\nPrepare the transaction anyway, with a lock time of 0? [y/N] "
+
+    it "is not prepared from a portfolio that may be behind the chain when the user says no" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        portfolio1StaleActive home
+        run <- hw home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] ["n"]
+        runExit run `shouldBe` ExitFailure 1
+        run `shouldSatisfy` printed "The transaction was not prepared: run sync first"
+        (txsOf <$> hwJson home ["pendingtxs"] []) `shouldReturn` Right []
+
+    it "is prepared with a lock time of 0 from a portfolio that may be behind the chain when the user says yes" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        portfolio1StaleActive home
+        prepared <- txOf =<< answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] ["y"]
+        summaryLockTime (txInfoSummary prepared) `shouldBe` 0
+
+    it "is prepared with a lock time of 0 from a portfolio that may be behind the chain by --yes, without asking" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        portfolio1StaleActive home
+        run <- hw home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10", "--yes"] []
+        runErr run `shouldNotSatisfy` Text.isInfixOf "behind the chain"
+        prepared <- onePendingTx home
+        summaryLockTime (txInfoSummary prepared) `shouldBe` 0
+
+    -- The best block, 800002, was mined nine hours before the test, and
+    -- the last sync of portfolio1 stopped there too
+    it "asks once, about the age of the best block, when the wallet is behind the chain and the portfolio may be too" $
+      withChainMinedAgo [] (9 * 3600) paidToPortfolio1Chain $ \home _ -> do
+        portfolio1StaleActive home
+        run <- hw home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] ["y"]
+        runExit run `shouldBe` ExitSuccess
+        runErr run `shouldSatisfy` Text.isInfixOf "The wallet is behind the chain.\nIts best block, 800002, was mined 9 hours ago.\nA sync may find coins spent or received since.\nPrepare the transaction anyway, with a lock time of 0? [y/N] "
+        runErr run `shouldNotSatisfy` Text.isInfixOf "The portfolio may be behind the chain."
+
+    -- portfolio0 holds the 9000 of its change
+    it "is prepared without that question from a portfolio beside the one that may be behind the chain" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        portfolio1StaleActive home
+        switchTo home 0 0
+        run <- hw home ["preparetx", fixedTo (otherAddr 0) "0.00005", "--fee-rate", "10"] []
+        runExit run `shouldBe` ExitSuccess
+        runErr run `shouldNotSatisfy` Text.isInfixOf "behind the chain"
+
+    it "is prepared without that question again once the portfolio synced" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        portfolio1StaleActive home
+        _ <- answer home ["sync"] []
+        run <- hw home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] []
+        runExit run `shouldBe` ExitSuccess
+        runErr run `shouldNotSatisfy` Text.isInfixOf "behind the chain"
+
     -- As the recipients were typed before, the amount in a word of its own
     it "is refused a recipient without an amount, with how to write one" $
       withChain paidChain $ \home _ -> do

@@ -1878,6 +1878,12 @@ keep theirs.
 
 `lastsync` is `null` for a network where the portfolio never synced.
 
+The key `stale`, beside `lastsync`, says whether the chain may have replaced
+that block since. It is `true` when a later sync of another portfolio of the
+network did not find the block in the chain: the amounts of this portfolio may
+then be out of date, whatever the age of its last sync, until its next `sync`.
+It is `false` otherwise, and for a network where the portfolio never synced.
+
 **The descriptor.** A `bip44` account gives
 `pkh([bc560f95/44h/0h/0h]xpub.../<0;1>/*)#vq597j87`. The descriptor carries the
 public key of the account, the fingerprint of the mnemonic, the derivation

@@ -103,8 +103,10 @@ replacement keeps it, and does not reduce it.
 
 bumpfee gives the replacement a lock time, the height of the best block the
 wallet knows, as preparetx does. When that block was mined more than eight
-hours ago, the wallet is behind the chain. bumpfee then asks whether to
-prepare the replacement anyway, with a lock time of 0.
+hours ago, the wallet is behind the chain. The portfolio may be behind too
+when the chain may have replaced the block where its last sync stopped.
+bumpfee then asks whether to prepare the replacement anyway, with a lock time
+of 0.
 |],
       args =
         CommandBumpFee

@@ -868,6 +868,21 @@ payment: the networks where the portfolio has an address at that path.
 >   with a lock time of 0, or to sync first.
 >   Running `sync` first is the better choice: it also finds the coins spent
 >   or received since. `--yes` goes on without asking.
+>
+>   They ask the same question when the chain may have replaced the block where
+>   the last sync of the portfolio that pays stopped. A later sync of another
+>   portfolio, such as the one that follows a payment, then no longer found that
+>   block in the chain. The coins of the portfolio may no longer exist:
+>
+>   ```console
+>   The portfolio may be behind the chain.
+>   The chain may have replaced block 800001, where its last sync stopped.
+>   A sync may find coins spent or received since.
+>   Prepare the transaction anyway, with a lock time of 0? [y/N]
+>   ```
+>
+>   `sync` ends it. A portfolio beside it that is not behind pays without the
+>   question.
 > - **`--coin` and `--spend-from` take the coins of the active portfolio.**
 >   `hw` refuses a coin or an address of another portfolio. The error names
 >   the portfolio that holds it and the `switch` command that makes it

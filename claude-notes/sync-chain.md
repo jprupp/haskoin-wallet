@@ -35,6 +35,10 @@ being on another chain, and `sync --new-chain`.
   of a mined coin and `exportwallet`, are counted up to `confirmationsHeight`
   (`Database/BestBlock.hs`), never `bestHeight`: a stale pool stops at its own
   block, or at a lower best block. Through hw: `portfolio1LeftOut`, then `portfolio1Stale`.
+- A payment from a stale pool asks first (`behindTheChain`,
+  `Commands/Payment.hs`), by `staleHeight`, which reads nothing of a pool that
+  is not stale. `portfolios --json` has `stale` beside `lastsync`: both come
+  from `LastSync` (`lastSyncPairs`). By hand: `portfolio1StaleActive`.
 - Each sync writes it for every other pool of the network, both ways
   (`markOthers`), from `staleElsewhere` of `chainSeen`, in the savepoint of
   the sync. A pool's own sync clears its own (`updateSyncedBlock`).

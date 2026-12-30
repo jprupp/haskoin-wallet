@@ -162,6 +162,21 @@ bumpFeeSpec = do
         bumped <- txOf =<< answer home ["bumpfee", stuck, "--fee-rate", "20"] ["y"]
         summaryLockTime (txInfoSummary bumped) `shouldBe` 0
 
+    -- portfolio1 paid, and portfolio0 is the active one: the question is
+    -- about the portfolio that pays
+    it "asks before replacing while the portfolio that pays may be behind the chain, and replaces with a lock time of 0 on yes" $
+      withChain (chainPaying account1Addr) $ \home _ -> do
+        syncedTwoPortfolios home
+        switchTo home 0 1
+        stuck <- txidOf =<< paidWith WithSend home [fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] []
+        portfolio1Stale home
+        switchTo home 0 0
+        run <- hw home ["bumpfee", stuck, "--fee-rate", "20"] ["n"]
+        runErr run `shouldSatisfy` Text.isInfixOf "The portfolio may be behind the chain.\nThe chain may have replaced block 800002, where its last sync stopped.\n"
+        run `shouldSatisfy` printed "The transaction was not prepared: run sync first"
+        bumped <- txOf =<< answer home ["bumpfee", stuck, "--fee-rate", "20"] ["y"]
+        summaryLockTime (txInfoSummary bumped) `shouldBe` 0
+
     -- At 131 satoshis a byte, the 226 bytes pay 29606 and leave 50000 -
     -- 20000 - 29606 = 394 of change, less than the 546 nodes relay: the fee
     -- is all the rest, 50000 - 20000 = 30000

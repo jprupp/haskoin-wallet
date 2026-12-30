@@ -272,6 +272,7 @@ portfoliosAnswer btcBalance =
             "time": "2023-11-14T22:30:00Z"
           },
           "network": "btc",
+          "stale": false,
           "synced": true
         },
         {
@@ -294,6 +295,7 @@ portfoliosAnswer btcBalance =
           },
           "lastsync": null,
           "network": "bch",
+          "stale": false,
           "synced": false
         }
       ],

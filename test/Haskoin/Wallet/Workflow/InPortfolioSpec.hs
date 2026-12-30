@@ -37,12 +37,14 @@ import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Workflow.TestUtils
 import System.Directory (doesFileExist)
+import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import Test.Hspec
 
 spec :: Spec
 spec = do
   worksInNamedSpec
+  behindSpec
   listsNamedSpec
   labelLeftOutSpec
   notInNamedSpec
@@ -141,6 +143,26 @@ worksInNamedSpec =
         _ <- answer home (["signmsg", "bip44/0/0", "hello"] <> inPortfolio0) seedOnce
         ofPortfolio1 `shouldReturn` asBefore
         activePortfolioIn home `shouldReturn` Right [PortfolioRef 0 1]
+
+-- Another portfolio synced since the last sync of portfolio1, and no longer
+-- found the block 800002, where that sync stopped, in the chain
+behindSpec :: Spec
+behindSpec =
+  describe "The question about a portfolio that may be behind the chain" $ do
+    it "is asked about the portfolio that the options name, while the active one is not behind" $
+      bothPaid $ \home _ -> do
+        portfolio1Stale home
+        switchTo home 0 0
+        run <- hw home (["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10", "--json"] <> inPortfolio1) ["n"]
+        runExit run `shouldBe` ExitFailure 1
+        runErr run `shouldSatisfy` Text.isInfixOf "The chain may have replaced block 800002, where its last sync stopped.\n"
+
+    it "is not asked when the active portfolio may be behind and the one that the options name is not" $
+      bothPaid $ \home _ -> do
+        portfolio1Stale home
+        run <- hw home (["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10", "--json"] <> inPortfolio0) []
+        runExit run `shouldBe` ExitSuccess
+        runErr run `shouldNotSatisfy` Text.isInfixOf "behind the chain"
 
 listsNamedSpec :: Spec
 listsNamedSpec =

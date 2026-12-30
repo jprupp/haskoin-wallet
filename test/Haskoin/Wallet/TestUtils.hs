@@ -60,7 +60,7 @@ import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database (DB, DBAccount (..), DBAccountId, DBPendingTx (..), DBSyncedBlock, DBVersion (..), DBWallet (..), DBWalletId, EntityField (DBSyncedBlockStale), Key (DBSyncedBlockKey), Pool (..), hashBytes, migrateAll, poolNetworkName, runDBWith)
 import Haskoin.Wallet.Database.Account (AccountKeys (..), NetworkView (..), PortfolioView (..), createPortfolio, nextPortfolioIndex, poolAccountOf, seedWallet)
 import Haskoin.Wallet.Database.Address (AddressBalance (..), AddressView (..))
-import Haskoin.Wallet.Database.BestBlock (LastSync (..), SyncedBlock (..), updateBest, updateSyncedBlock)
+import Haskoin.Wallet.Database.BestBlock (LastSync (..), Staleness (..), SyncedBlock (..), updateBest, updateSyncedBlock)
 import Haskoin.Wallet.Database.Coin (JsonCoin (..), LeftCoin)
 import Haskoin.Wallet.Database.CommandLock (LockWait (..), holdingCommandLock)
 import Haskoin.Wallet.Database.Portfolio (AccountRef (..), Place (..), Placed (..), Portfolio (..), PortfolioRef (..), PortfolioShown (..), WalletShown (..), getWallets, insertWallet, placedAt, portfolioAt, portfolioPool, walletIndex)
@@ -736,7 +736,7 @@ mainPortfolioView =
 -- | A last sync that ended on 2 Jan 2024 at 12:30:00 UTC, and reached the
 -- block 800002, mined half an hour before, at 12:00:00
 januarySync :: LastSync
-januarySync = LastSync (UTCTime (fromGregorian 2024 1 2) (12 * 3600 + 30 * 60)) "0000000000000000000000000000000000000000000000000000000000000002" 800002 (noonOf 2024 1 2)
+januarySync = LastSync (UTCTime (fromGregorian 2024 1 2) (12 * 3600 + 30 * 60)) "0000000000000000000000000000000000000000000000000000000000000002" 800002 (noonOf 2024 1 2) InMainChain
 
 -- | The keys of the two accounts of portfolio 0 on btc, as portfolios
 -- --verbose gives them. The checksums of the descriptors were computed

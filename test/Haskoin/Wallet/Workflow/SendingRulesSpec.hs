@@ -762,6 +762,11 @@ askings =
       -- replaces was prepared with --yes, which answers the same question.
       [Asking (command <> ", at the question of a wallet behind the chain") (withChainMinedAgo [] (9 * 3600) chain) (ready ["--fee-rate", "10"]) behindQuestion (option "--yes") left | (command, chain, ready, left) <- take 2 feePayers],
       [ Asking "bumpfee, at the question of a wallet behind the chain" (withChainMinedAgo [] (9 * 3600) paidChain) sentBehind behindQuestion (option "--yes") ([], 1),
+        -- The last sync of portfolio1, which pays, reached a block that
+        -- the chain may have replaced
+        Asking "send, at the question of a portfolio that may be behind the chain" (withChain paidToPortfolio1Chain) (\home -> ["send", toOther, "--fee-rate", "10"] <$ portfolio1StaleActive home) behindQuestion (option "--yes") nothing,
+        Asking "sendall, at the question of a portfolio that may be behind the chain" (withChain paidToPortfolio1Chain) (\home -> ["sendall", textOf (otherAddr 0), "--fee-rate", "10"] <$ portfolio1StaleActive home) behindQuestion (option "--yes") nothing,
+        Asking "bumpfee, at the question of a portfolio that may be behind the chain" (withChain paidToPortfolio1Chain) sentStale behindQuestion (option "--yes") ([], 1),
         -- The two coins are at addresses of different tags, and the
         -- payment spends both
         Asking "send, at the question of coins of different tags" (withChain (confirmedChain twoAddressesTx)) (\home -> ["send", toOther, "--coin", coinArg twoAddressesTx 0, "--coin", coinArg twoAddressesTx 1, "--fee-rate", "10"] <$ syncedTagged ["kyc"] ["p2p"] home) mixingQuestion (option "--yes") nothing,
@@ -789,6 +794,12 @@ askings =
       nosig <- nosigOf =<< txOf =<< answer home ["preparetx", toOther, "--fee-rate", "10", "--yes"] []
       _ <- answer home ["signtx", nosig] seedOnce
       stuck <- txidOf =<< txOf =<< answer home ["broadcast", nosig, "--yes"] []
+      return ["bumpfee", stuck, "--fee-rate", "20"]
+    sentStale home = do
+      syncedTwoPortfolios home
+      switchTo home 0 1
+      stuck <- txidOf =<< paidWith WithSend home [toOther, "--fee-rate", "10"] []
+      portfolio1Stale home
       return ["bumpfee", stuck, "--fee-rate", "20"]
     feePayers =
       [ ("send", paidChain, \options home -> (["send", toOther] <> options) <$ synced home, nothing),

@@ -40,7 +40,7 @@ import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Failure (Failure, Reason (Declined), failBecause, failWith, failureBecause, orFail)
 import Haskoin.Wallet.FileIO
-import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), onNetwork)
+import Haskoin.Wallet.Network (HwNetwork, On (..), onNetwork)
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Tx.Building (coinWithPath)
@@ -111,7 +111,7 @@ cmdBumpFee cfg choice opts =
     -- A wallet behind the chain is asked about with the other questions,
     -- once nothing can refuse the replacement: it is built for a lock time
     -- of 0 meanwhile
-    behind <- behindTheChain (AnyNetwork net)
+    behind <- behindTheChain pool
     gen <- liftIO initStdGen
     let (lockTime, buildGen) = lockTimeFor (either (const Nothing) id behind) gen
     -- The network takes no replacement that adds an unconfirmed coin
