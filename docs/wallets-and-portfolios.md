@@ -935,9 +935,9 @@ under the line of the wallet.
 The search stops after 10 portfolios in a row where nothing was found.
 `--portfolio-gap` sets another number. [BIP44] says to stop at the first
 unused account. `hw` looks further, because you may have created a portfolio
-on an offline computer and never paid it, and then paid a later one. After a
-thousand used addresses in a row, `recover` asks whether to keep looking, as
-[`sync`](#hw-sync) does. On a terminal, a status line says which portfolio
+on an offline computer and never paid it, and then paid a later one. When used
+addresses reach a thousand addresses along a chain of an account, `recover`
+asks whether to keep looking, as [`sync`](#hw-sync) does. On a terminal, a status line says which portfolio
 `recover` is searching. Before `recover` asks for the mnemonic, the line names
 the network whose server it is checking.
 
@@ -2781,8 +2781,8 @@ database, it names the wallet of each portfolio too. The line goes to stderr
 and is gone when `sync` ends, so scripts never see it.
 
 A program that runs `sync` shows no status line, and cannot answer the
-question that `sync` asks after a thousand used addresses in a row. With
-`--json --events`, `sync` writes what it is doing on stderr while it works,
+question that `sync` asks when the server reports used addresses far past those
+of the wallet. With `--json --events`, `sync` writes what it is doing on stderr while it works,
 one JSON object a line, and puts its question there. The program answers
 with one line on stdin. `--events` goes only with `--json`, and no other
 command takes it. See [The events of a sync](scripts.md#the-events-of-a-sync).
@@ -2838,8 +2838,10 @@ command takes it. See [The events of a sync](scripts.md#the-events-of-a-sync).
 > - **The check is against a server that is wrong, not against one that
 >   lies.** A server that lies can still say that it has the block. See
 >   [Keep your funds safe](keep-your-funds-safe.md#keep-your-funds-safe).
-> - **`sync` asks after a thousand used addresses in a row** whether to keep
->   looking, since a server that lies reports them without end. Answer yes if
+> - **`sync` asks when used addresses reach a thousand addresses past those of
+>   the wallet** whether to keep looking, since a server that lies reports them
+>   without end. The count is of one chain of an account, and the unused
+>   addresses between the used ones count too. Answer yes if
 >   the wallet was used that much. A no is for a report you do not believe:
 >   `sync` stops, and keeps nothing of what it found. A `sync` that cannot ask
 >   stops there.

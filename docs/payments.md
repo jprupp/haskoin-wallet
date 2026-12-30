@@ -136,8 +136,14 @@ Next, sync the wallet to follow the transaction:
   hw sync
 ```
 
-Until that `sync`, the payment stays [pending](transactions.md#hw-pendingtxs) and marked as
-sent. The wallet still lists the coins that the payment spent, which
+`send` syncs the portfolio that paid first. When the server fails only after
+that, in the sync of another portfolio that the payment pays, the payment is in
+`txs` of the portfolio that paid and no longer pending, and that portfolio has
+its change. The other portfolio does not have the payment until the next `sync`.
+
+When the sync of the portfolio that paid fails, the payment stays
+[pending](transactions.md#hw-pendingtxs) and marked as sent until the next `sync`.
+The wallet still lists the coins that the payment spent, which
 [`coins`](coins.md#hw-coins) shows as `locked by tx`, and it does not have the change
 yet. A payment made in between can find too few coins. `hw` then refuses it,
 says what the payment sent took, and names the command that brings the

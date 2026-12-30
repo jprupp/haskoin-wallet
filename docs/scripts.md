@@ -33,8 +33,8 @@ a word under `"reason"`. See
 **One form for each kind of value.** A script needs one parser for each:
 
 - A time is text in UTC, to the second, such as `"2026-11-17T23:04:10Z"`. It
-  is `null` when there is none: a transaction that is in no block has no
-  time.
+  is `null` when there is none: a pending transaction has no time. An
+  unconfirmed transaction of `txs` has the time at which the server saw it.
 - An amount is a number of satoshis, whatever the unit of the screen.
 - The `"type"` of a transaction is `"incoming"`, `"outgoing"`, `"internal"`
   or `"external"`: the words of the screen and of the spreadsheet, in lower
@@ -87,6 +87,12 @@ looks for it and sends it again. See [`broadcast`](payments.md#hw-broadcast).
 The reason `databasebusy` is the exception: the command then sent nothing, as
 [A busy wallet](#a-busy-wallet) says.
 
+`"online": false` is no proof that nothing was sent. `hw` records the sending
+after the request to the server. A command that is stopped during the request
+leaves `false`, and the server may have the payment. So never send again on
+that key alone: run `hw sync --json`, read `txs` and `pendingtxs`, and let the
+user decide.
+
 **The exit code does not say what failed.** `hw` has one code for every
 failure. So a 1 from `verifymsg` or `checkmnemonic` means that the check did
 not pass: its answer is no, or `hw` could not make the check, as with a file
@@ -98,7 +104,7 @@ stdout:
 | `"type": "verifymsg"` and `"valid": false` | `hw` checked the signature, and it is not valid |
 | `"type": "checked"` and `"result": false` | `hw` checked the mnemonic, and it does not match the portfolio |
 | `"type": "error"` | `hw` could not make the check. `"error"` says why |
-| nothing | `hw` could not read the command line. The error is on stderr |
+| nothing | `hw` could not read the command line, or could not write its answer. The error is on stderr |
 
 **Secrets come on the input.** No option takes a mnemonic, a passphrase or a
 private key. An option would show them to the other users of the computer in
@@ -247,7 +253,8 @@ A script gives it options instead, which ask nothing:
 so either one stops the command. The error says that no option answers the
 question, and that it needs a person at a terminal.
 
-- After a thousand used addresses in a row, `sync` and `recover` ask whether to
+- When the server reports used addresses a thousand addresses past those that
+  the wallet has on a chain of an account, `sync` and `recover` ask whether to
   keep looking. `recover` asks the same after every 20 portfolios it finds
   paid. A server that lies can report used addresses without end, so `--yes`
   does not answer this question. Run the command on a terminal then, to see
@@ -331,8 +338,11 @@ groups are those of `txs`. Its figures are those of an account statement:
 they count confirmed transactions only, and stop at the day of `through`.
 Read `coverage` before the figures of a month. A month with `"none"` is one
 that `hw` knows nothing of, and has no figure: do not draw it as zero.
-`through` is the day of the last sync of that portfolio, which can be older
-than the last sync of another portfolio on the same network. No figure counts
+`through` is the day up to which the last sync of that portfolio knows the
+network, which can be older than the last sync of another portfolio on the
+same network. It is the day of the last block of that sync, or an earlier day
+when another portfolio has a transaction in a higher block dated on that
+earlier day. A month is `"whole"` when it ended before that day. No figure counts
 what `unconfirmed` holds. Add its `amount` to the last `closing` for what the
 portfolio holds with its unconfirmed transactions.
 
@@ -349,14 +359,18 @@ one is. Read its keys in this order:
 |---|---|---|
 | `"conflicted": true` | Another transaction spent one of its coins | Delete it. It can no longer be sent |
 | `"online": true` | It was handed to the server, or may have been | `sync`. Do not offer to send it as a new payment: it may be on its way |
-| `"signed": true` | It is signed and was not sent | `broadcast` |
+| `"signed": true` | It is signed, and `hw` did not record a sending | `broadcast`, when the user asks for it. After a command that was stopped, or whose answer is missing, `sync` first |
 | `"signed": false` | It waits for its signature | `signtx`, or `signsweep` for a sweep, whose `myinputs` is empty |
 
 `replaces` holds the txids of the transactions that a
-[replacement](payments.md#hw-bumpfee) replaces. The network keeps one of them
-at most, so do not count both. No balance counts a pending transaction, and
-its row has no `balance`. Its `nosighash` names it in every state. Its `txid`
-is `null` until it is signed.
+[replacement](payments.md#hw-bumpfee) replaces. It can name several: a payment,
+and the payments that spend its change. Each of them can be in `txs`, or in
+`pendingtxs` when no sync has seen it. Read `replaces` as links between
+transactions, and never as a reason to leave out an amount. Count each row of
+`txs` that is not `dead` once in its portfolio, also when a pending replacement
+names it. No balance counts a pending transaction, so count nothing for it. Its
+row has no `balance`. Its `nosighash` names it in every state. Its `txid` is
+`null` until it is signed.
 
 **What holds a coin.** `spendable` of a row of `coins` says whether a payment
 can spend it now, and `lock` says what holds it: `"transaction"` for a pending
@@ -390,14 +404,27 @@ virtual byte, is the one number here that can have a fraction. `type` and
 
 | Exit code | stdout | What happened |
 |---|---|---|
-| 0 | The answer of the command | It worked. After `broadcast`, `send`, `sendall` and `sweep`, `syncerror` holds the sentence of the failure when the payment was sent and the sync that follows failed. It is `null` otherwise |
+| 0 | The answer of the command | It worked. After `broadcast`, `send`, `sendall` and `sweep`, `syncerror` holds the sentence of the failure when the payment was sent and the sync that follows failed. `synced` then has the portfolios that did sync, if any: read both `txs` and `pendingtxs` to find the payment. `syncerror` is `null` otherwise |
 | 1 | `"type": "sync"` | Some networks did not sync: `notsynced` names each, with its `error`, and its `reason` when it has one. `syncres` holds each sync that worked, of one portfolio on one network. A network of `notsynced` can have syncs there too: those of the portfolios read before its server failed |
 | 1 | `"type": "error"` | Nothing was done or read, such as a tag that does not exist, a row of `--after` that the listing does not have, or a `sync` that reached no server. `reason` says which failure it is, when a program can act on it |
-| 1 | nothing | `hw` could not read the command line |
+| 1 | nothing | `hw` could not read the command line, and did nothing. Or it could not write its answer, and the command may be done |
 
-Two failures are exceptions of the third line. One is a sending: see
-[above](#scripts) what a 1 from `broadcast` can mean. The other is a program
+Three failures are exceptions of the third line. One is a sending: see
+[above](#scripts) what a 1 from `broadcast` can mean. Another is a program
 that is not `hw` and holds the database: see [A busy wallet](#a-busy-wallet).
+The last is a `sync` that stops at its question: it may have sent a payment
+again before, as [The events of a sync](#the-events-of-a-sync) says.
+
+**A missing answer does not say that nothing was done.** `hw` writes its
+answer once the work of the command is saved. The answer is then missing, or
+cut short, when `hw` cannot write it, as on a full disk, and when a signal
+stops `hw`. The exit code does not tell: it is 1 for a full disk, and 0 when
+the program closed stdout before the end. So check that stdout holds one whole
+JSON object, whatever the exit code. When it does not, the outcome of a
+command that writes is unknown. Read the state of the wallet again before any
+retry. After a command that sends, run `sync`, then read `txs` and
+`pendingtxs`. A sweep that pays none of your portfolios is in neither list,
+sent or not.
 
 ## The events of a sync
 
@@ -465,7 +492,7 @@ to stderr as text, as for any command.
 | `fetchingtransactions` | Fetches the transactions | the pool, `done` and `total`, in transactions |
 | `readingcoins` | Reads the coins of the addresses | the pool, `done` and `total`, in addresses |
 | `fetchingrawtransactions` | Fetches the raw transactions, which signing needs | the pool, `done` and `total`, in transactions |
-| `sendingagain` | Sends again a payment of yours that the server does not list | the pool |
+| `sendingagain` | Starts to send again a payment of yours that the server does not list. The server can still refuse it | the pool |
 
 - The pool is the portfolio and the network that the step works on, under
   `"wallet"`, `"portfolio"` and `"network"`: the same values as in the row of
@@ -474,10 +501,14 @@ to stderr as text, as for any command.
   do as it works, so a share of the whole would go backwards. Show the step
   and its count.
 - A step can come more than once for a pool, and a step that has nothing to
-  do does not come. A skipped step is not a failure.
+  do does not come. A skipped step is not a failure. When `hw` cannot reach a
+  server, it does not ask that server again for its other networks: one
+  `checkinghealth` can stand for several networks.
 - `sync` writes ten counts a second at most for a step. The first event of a
-  step is always written, and so is its last count, where `done` is `total`,
-  also for a step that comes twice in a row.
+  step is always written. So is its last count, where `done` is `total`, when
+  the step comes to its end, also for a step that comes twice in a row.
+- A step that fails, or that a stop interrupts, has no last count. Do not wait
+  for one. The answer, when there is one, says which pools synced.
 - A step that the program does not know is a step to show by its word, or
   not at all.
 
@@ -491,8 +522,12 @@ line breaks. A notice asks nothing. Show it, or keep it in a log:
 {"event":"notice","text":"Other users of this computer can open the directory /home/example/.hw (mode 755), where hw keeps every address and balance of your portfolios. Make it yours alone with this command:\n  chmod 700 /home/example/.hw"}
 ```
 
-**`question`** is the question that `sync` asks after a thousand used
-addresses in a row. `sync` then waits for the reply:
+**`question`** is the question that `sync` asks when the used addresses that it
+finds on one chain of an account reach a thousand addresses past those that the
+wallet has there. The unused addresses between them count too: with a `gap` of
+20, fifty used addresses can be enough. The sentence says "and more beyond",
+but `sync` asks before it looks there, so a yes may find nothing more. `sync`
+then waits for the reply:
 
 ```json
 {"event":"question","id":1,"kind":"scanlimit","context":["The store reports used addresses as far as 1000 on the receiving chain of the bip44 account of portfolio0 on btc, and more beyond.","A store that lies can report this without end.","If the report is right for this wallet, answer yes. A no stops here, and nothing of what was found is kept."],"question":"Keep looking?","answers":["yes","no"],"default":"no","wallet":0,"portfolio":0,"network":"btc","type":"bip44","derivation":"/44'/0'/0'","internal":false,"discovered":1000}
@@ -522,8 +557,9 @@ one of its `answers`:
 {"id":1,"answer":"yes"}
 ```
 
-- `yes`: `sync` keeps looking. It asks again a thousand addresses further,
-  under the next `id`, when the server still reports more.
+- `yes`: `sync` keeps looking. It asks again, under the next `id`, when the
+  used addresses reach a thousand addresses further on that chain. The next
+  question can also be about another chain, where `discovered` starts again.
 - `no`: `sync` ends as it does on a terminal. The answer is an error with
   the [reason](#the-reason-of-a-failure) `declined`, `hw` exits with 1, and
   the wallet keeps nothing of this sync, not even what it read on the
@@ -559,9 +595,11 @@ one of its `answers`:
   it was before the sync.
 
 **What `sync` sent stays sent.** `sync` sends again a payment of yours that
-the server lost, as a step of its pool. When a no, a wrong reply or a stop
-comes after that step, the wallet is as before the sync, and the network has
-the payment again. The next sync finds it there.
+the server lost, as a step of its pool. A no, a wrong reply or a stop after
+that step leaves the wallet as before the sync, and does not take the payment
+back. The network may have the payment again, or not: the event `sendingagain`
+comes before the request, and the server can refuse the payment. Do not pay
+again. Run `sync` again, then read `txs` and `pendingtxs`.
 
 **To stop a sync**, send `SIGTERM` to `hw`. `hw` ends by the signal, while it
 waits for the server and while it waits for a reply: there is no answer on
@@ -778,9 +816,9 @@ over several networks fails with the failure of the first one.
 | `databasedamaged` | SQLite cannot read the database | Show the sentence, which gives the command that puts a backup in its place |
 | `hiddennetwork` | `--network` names a network that the configuration hides | Read the networks again with `showconfig` |
 | `noserver` | The command needs a server, and the networks it was asked for have none | Offer to give one with `setconfig --host` |
-| `cancelled` | The input ended before the answer to a question | Nothing was done. Give the option that answers the question, or the answer |
-| `declined` | The answer to a question was no | Nothing was done, as the user chose |
-| `syncfirst` | `report` refuses a statement that could miss transactions, and a plain `hw sync` is all that it takes | Offer the sync, then run the command again |
+| `cancelled` | The input ended before the answer to a question | Nothing was done, except what a `sync` [sent again](#the-events-of-a-sync) before its question. Give the option that answers the question, or the answer |
+| `declined` | The answer to a question was no | Nothing was done, as the user chose, except what a `sync` [sent again](#the-events-of-a-sync) before its question |
+| `syncfirst` | `report` refuses a statement that could miss transactions, or that would mix two states of the chain, and a plain `hw sync` is all that it takes | Offer the sync, then run the command again |
 | `unknownportfolio` | The database does not have the portfolio that [the program names](#the-portfolio-a-program-names): no wallet has the fingerprint, or the wallet has no portfolio with the index | Read the portfolios again with `portfolios` |
 | `notinportfolio` | The portfolio that [the program names](#the-portfolio-a-program-names) does not have what the command names: something of another portfolio, a contact, a transaction that the portfolio does not pay or hold, or something that no wallet has | Nothing was done. Show the sentence, which says where the thing is when `hw` knows |
 

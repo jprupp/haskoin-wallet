@@ -101,8 +101,9 @@ This page is part of the [manual of `hw`](README.md).
   numbers for each transaction of a block, so a long history does not fill the
   memory. A server that lies can still make a sync hold the long lists of
   transactions and coins that it reports for each address. Such a server can
-  also report used addresses without end. So after a thousand used addresses in
-  a row, `sync` and `recover` ask whether to keep looking. Below that, `hw`
+  also report used addresses without end. So when used addresses reach a
+  thousand addresses past those that the wallet has on a chain of an account,
+  `sync` and `recover` ask whether to keep looking. Below that, `hw`
   takes the word of the server: it generates each address that the server
   reports as used, and the next address and the next change come after them.
   When the report was false, they lie further along the chain than a wallet
