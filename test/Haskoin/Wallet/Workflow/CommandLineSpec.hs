@@ -258,6 +258,14 @@ commandLineSpec = do
         runOut importHelp `shouldSatisfy` Text.isInfixOf "Show this help text\n\nimporttx adds the transaction of a file"
         runOut exportHelp `shouldSatisfy` Text.isInfixOf "Show this help text\n\nexporttx writes a pending transaction"
 
+    -- The PSBT of Bitcoin Cash Node is not that of BIP 174
+    it "of exporttx and importtx says that Bitcoin Cash Node refuses the file, and names exporttx --raw" $
+      withHome $ \home ->
+        forM_ ["exporttx", "importtx"] $ \command -> do
+          run <- hw home [command, "--help"] []
+          Text.unwords (Text.words (runOut run))
+            `shouldSatisfy` Text.isInfixOf "Bitcoin Cash Node refuses it, since its PSBT is not that of BIP 174: exporttx --raw writes a signed transaction in the form that it reads."
+
     -- btctest is the testnet3 of Bitcoin, which haskoin-core deprecates.
     -- The testnet3 of Bitcoin Cash, bchtest3, is not deprecated. The words
     -- are compared, as the help breaks the sentence.

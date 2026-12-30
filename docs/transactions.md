@@ -731,6 +731,19 @@ full or by its [short id](command-line.md#short-ids).
 hw exporttx NOSIGHASH unsigned.psbt
 ```
 
+The option `--raw` writes the signed transaction alone, in hexadecimal on one
+line, on Bitcoin and on Bitcoin Cash. Use it to give the transaction to a node
+or to a program that does not read the PSBTs of `hw`.
+[Bitcoin Cash Node](transaction-files.md#files-and-bitcoin-cash-node) is one.
+
+```console
+hw exporttx TXID signed.hex --raw
+```
+
+`--raw` refuses a transaction that is not fully signed, and writes nothing. To
+carry a transaction to another signer, leave `--raw` out. Whoever has the raw
+transaction can send it.
+
 ## `hw importtx`
 
 `hw importtx FILE` adds a [transaction file](transaction-files.md#transaction-files) to the pending

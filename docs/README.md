@@ -50,6 +50,7 @@ command with what it does.
 - [Transaction files](transaction-files.md)
   - [What a file holds](transaction-files.md#what-a-file-holds)
   - [Files of other wallets](transaction-files.md#files-of-other-wallets)
+  - [Files and Bitcoin Cash Node](transaction-files.md#files-and-bitcoin-cash-node)
   - [Paths `hw` refuses](transaction-files.md#paths-hw-refuses)
   - [An output that a recovery would not find](transaction-files.md#an-output-that-a-recovery-would-not-find)
   - [A coin that a pending transaction holds](transaction-files.md#a-coin-that-a-pending-transaction-holds)

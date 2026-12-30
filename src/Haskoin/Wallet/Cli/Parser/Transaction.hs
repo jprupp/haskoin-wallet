@@ -290,12 +290,21 @@ exportTxCommand =
         CommandExportTx
           <$> pendingHashArg
           <*> fileArgument "The file to write. It must not exist yet."
+          <*> rawOption
     }
 
--- | The details of exporttx: what it writes, what the file holds, then
--- what importtx does with the file on the other computer
+-- | --raw of exporttx, which writes the signed transaction alone
+rawOption :: Args Bool
+rawOption =
+  switch $
+    long "raw"
+      <> help "Write the signed transaction alone, in hexadecimal, for a node or a program that does not read the PSBTs of hw, such as Bitcoin Cash Node. A transaction that is not fully signed is refused."
+
+-- | The details of exporttx: what it writes, what the file holds, what
+-- --raw writes in its place, then what importtx does with the file on the
+-- other computer
 exportTxDetails :: String
-exportTxDetails = unlines [exportTxParagraph, txFileParagraphs, importTxParagraphs]
+exportTxDetails = unlines [exportTxParagraph, txFileParagraphs, rawTxParagraph, importTxParagraphs]
 
 -- | The details of importtx: what it does first, then how exporttx writes
 -- the file and what the file holds. The two commands are the two ends of
@@ -328,7 +337,24 @@ transactions that a replacement replaces, the label of the transaction, the
 labels of the addresses of the portfolio in it, and the labels of the coins it
 spends, as the wallet has them when it writes the file. They go in the
 proprietary fields of the format, under the identifier hw, which other
-software ignores. bitcoin-cli decodepsbt shows the file too.
+software ignores.
+
+bitcoin-cli decodepsbt of Bitcoin Core shows the file too. Bitcoin Cash Node
+refuses it, since its PSBT is not that of BIP 174: exporttx --raw writes a
+signed transaction in the form that it reads.
+|]
+
+-- | What exporttx --raw writes, in the help of exporttx
+rawTxParagraph :: String
+rawTxParagraph =
+  [r|
+With --raw, the file holds the signed transaction alone, in hexadecimal on one
+line, on Bitcoin and on Bitcoin Cash. bitcoin-cli decoderawtransaction,
+testmempoolaccept and sendrawtransaction read it, of Bitcoin Core and of
+Bitcoin Cash Node. The file has no labels, no paths and no transactions that
+the coins come from. exporttx --raw refuses a transaction that is not fully
+signed: a file for another signer is a PSBT. Whoever has the raw transaction
+can send it.
 |]
 
 -- | What importtx does, in the helps of exporttx and importtx

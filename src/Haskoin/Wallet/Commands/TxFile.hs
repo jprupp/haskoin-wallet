@@ -7,7 +7,8 @@
 -- alone in hexadecimal ('readTxFileIn'), finds the network it is on
 -- ('fileNetwork'), and writes a PSBT with the keys and the paths of the
 -- accounts of its portfolio ('writeTxFile'). "Haskoin.Wallet.Tx.PsbtFile"
--- says what such a file holds.
+-- says what such a file holds. exporttx --raw writes a signed transaction
+-- alone, in hexadecimal ('writeRawTx').
 --
 -- A command given a hash in place of a file works on the pending
 -- transaction of the wallet as on a file ('heldTxRead'), so that signing
@@ -24,11 +25,13 @@ module Haskoin.Wallet.Commands.TxFile
     fileReadOn,
     fileNetwork,
     writeTxFile,
+    writeRawTx,
     writeOutput,
   )
 where
 
 import Control.Applicative ((<|>))
+import Control.Monad (unless)
 import Control.Monad.Except (ExceptT (..))
 import Control.Monad.Trans.Class (lift)
 import Data.Bifunctor (first)
@@ -223,6 +226,23 @@ writeTxFile poolM file txFile = do
   accounts <- maybe (return []) poolFileAccounts poolM
   psbt <- orFail $ txFilePsbt accounts txFile
   liftEitherIO $ writeFileBytes file (encodePsbt psbt)
+
+-- | Write a signed transaction alone, in hexadecimal on one line, at a path
+-- that must be free, for a node or a program that does not read the PSBTs
+-- of 'writeTxFile'. Bitcoin Cash Node is one: its PSBT holds the output that
+-- an input spends where BIP 174 has the whole transaction. A transaction
+-- with an input that is not signed is refused, since hexadecimal has no
+-- place for what a signer needs. The wallet verified the signatures of a
+-- signed one when it took it.
+writeRawTx :: (HwNetwork n) => FilePath -> Tx n -> ExceptT Failure (DB IO) ()
+writeRawTx file tx = do
+  unless (isSigned tx) $ failWith notSignedForRaw
+  liftEitherIO $ writeTextFile file (encodeHex (encodeSerial tx) <> "\n")
+  where
+    notSignedForRaw =
+      "The transaction is not fully signed, and --raw writes signed transactions only: \
+      \sign it first, with signtx, or with signsweep if it is a sweep. \
+      \Without --raw, exporttx writes it to a file for another signer"
 
 -- | Write a transaction of the network to the --output file, when there is
 -- one, with the labels of its addresses as its summary has them, and the

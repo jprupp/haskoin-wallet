@@ -50,6 +50,16 @@ spec = do
             txid <- payNobody chains home
             mempoolOf chains chain `shouldReturn` [Text.pack txid]
 
+      -- Bitcoin Cash Node reads no PSBT of hw, and reads this
+      it "is taken by the node from the file of exporttx --raw" $
+        onChain chain $ \chains ->
+          withPaidWallet chains chain $ \home -> do
+            txid <- signedBy home testMnemonic =<< prepared home chain [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
+            let file = home </> "signed.hex"
+            _ <- answer home ["exporttx", txid, file, "--raw"] []
+            sendRawTx chains chain . Text.strip . Text.pack =<< readFile file
+            mempoolOf chains chain `shouldReturn` [Text.pack txid]
+
       it "takes its amount and its fee from the portfolio, unconfirmed, after a sync" $
         onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do

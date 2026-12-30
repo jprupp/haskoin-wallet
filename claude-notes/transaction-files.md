@@ -19,6 +19,11 @@ Reading, signing and sending a transaction file (`show FILE`, `signtx
   `psbtOnNetwork`. Each goes through the reader of haskoin-core and may refuse
   (a witness on bch). A search over the pools skips such a network.
 
+- Bitcoin Cash Node (29.2.0, as Bitcoin ABC) reads no PSBT that hw writes: its input key
+  0x00 holds the output spent, where BIP 174 has the whole transaction. For a
+  node, `exporttx --raw` (`writeRawTx` in `Commands/TxFile.hs`) writes the
+  signed transaction alone.
+
 ## The portfolio of a file
 
 - `transactionPool` in `Database/PendingTx.hs` finds it, for show, signtx

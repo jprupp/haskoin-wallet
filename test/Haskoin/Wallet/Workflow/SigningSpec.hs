@@ -767,6 +767,36 @@ foreignFileSpec =
         (errorOf <$> hwJson home ["broadcast", "--input", home </> "other.hex"] [])
           `shouldReturn` Right "The file holds a transaction alone, which the wallet does not hold as pending: hw needs the whole transaction each of its coins comes from, which a PSBT carries"
 
+    -- A node reads this text, of Bitcoin Core and of Bitcoin Cash Node
+    it "written by exporttx --raw holds the signed transaction alone, in hexadecimal, which broadcast sends" $
+      withChain paidChain $ \home chain -> do
+        nosig <- paymentSigned home
+        _ <- answer home ["exporttx", nosig, home </> "signed.psbt"] []
+        signed <- readTxFile (home </> "signed.psbt")
+        answer home ["exporttx", nosig, home </> "signed.hex", "--raw"] [] `shouldReturn` ResponseFile (home </> "signed.hex")
+        readFile (home </> "signed.hex") `shouldReturn` Text.unpack (encodeHex (encodeSerial (txSignDataTx (txFileData signed)))) <> "\n"
+        sent <- txOf =<< answer home ["broadcast", "--input", home </> "signed.hex", "--yes"] []
+        pendingState sent `shouldBe` Just (True, True)
+        published <- inMempool <$> readIORef chain
+        (spendsAndPays <$> published) `shouldBe` [paymentSent]
+
+    it "is not written by exporttx --raw for a transaction that is not signed" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        nosig <- nosigOf =<< txOf =<< answer home ["preparetx", fixedTo (otherAddr 0) "0.0002", "--fee-rate", "10"] []
+        (errorOf <$> hwJson home ["exporttx", nosig, home </> "signed.hex", "--raw"] [])
+          `shouldReturn` Right notFullySigned
+        doesFileExist (home </> "signed.hex") `shouldReturn` False
+
+    it "is not written by exporttx --raw while an input of another signer alone is signed" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        writeTxFile (home </> "shared.psbt") (sharedPaymentSignedWith sigHashAll)
+        nosig <- nosigOf =<< txOf =<< answer home ["importtx", home </> "shared.psbt"] []
+        (errorOf <$> hwJson home ["exporttx", nosig, home </> "signed.hex", "--raw"] [])
+          `shouldReturn` Right notFullySigned
+        doesFileExist (home </> "signed.hex") `shouldReturn` False
+
     -- A transaction given alone is the whole file. Bytes after it would
     -- be dropped without a word, so the file is refused, as Bitcoin Core
     -- refuses such hexadecimal. A transaction cut short is refused the
@@ -837,6 +867,11 @@ sharedPaymentSignedWith sighash = sharedPayment {txSignDataTx = forceRight (sign
   where
     theirs = SigInput (fromMaybe (error "wikiAddr") (addressToOutput wikiAddr)) (Satoshi 30000) Nothing (OutPoint (txHash oldCoin) 0) sighash Nothing
     key = fromMaybe (error "wikiKeyWif") (fromWif btc wikiKeyWif)
+
+-- | The refusal of exporttx --raw
+notFullySigned :: Text.Text
+notFullySigned =
+  "The transaction is not fully signed, and --raw writes signed transactions only: sign it first, with signtx, or with signsweep if it is a sweep. Without --raw, exporttx writes it to a file for another signer"
 
 -- | 200000 satoshis at the first address of the BIP86 account of the test
 -- wallet, a Taproot coin: hw holds no such account, so the coin is

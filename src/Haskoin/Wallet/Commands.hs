@@ -301,7 +301,7 @@ commandAnswer cfg choice = \case
   CommandUnlockCoin named netM -> cmdUnlockCoin cfg named netM
   -- Transactions
   CommandImportTx file -> cmdImportTx cfg file
-  CommandExportTx named file -> cmdExportTx cfg named file
+  CommandExportTx named file raw -> cmdExportTx cfg named file raw
   CommandDeleteTx named yes -> cmdDeleteTx cfg named yes
   CommandActivity netM months -> cmdActivity cfg netM months
   CommandPrepareTx opts -> cmdPrepareTx cfg choice opts

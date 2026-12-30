@@ -325,7 +325,7 @@ changesLabels = \case
   CommandActivity _ _ -> False
   CommandPendingTxs {} -> False
   CommandCoins {} -> False
-  CommandExportTx _ _ -> False
+  CommandExportTx {} -> False
   CommandFees _ -> False
   CommandSignMsg _ -> False
   CommandVerifyMsg _ -> False
