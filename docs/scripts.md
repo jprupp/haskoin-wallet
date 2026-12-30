@@ -819,7 +819,7 @@ over several networks fails with the failure of the first one.
 | `reason` | When | What a program can do |
 |---|---|---|
 | `notsetup` | There is no configuration file, for certain: the file or the directory `~/.hw` does not exist | Send the user to the [setup](configuration.md#the-setup): `hw` without a command |
-| `invalidconfig` | `hw` cannot read the configuration file, or refuses what it holds. The file may be out of reach: `hw` has no permission to open `~/.hw`, something else has the name of the file or of the directory, or one of the two is a link to a drive that is not mounted | Show the sentence, which names the path and what is wrong. The user may have a wallet: never send them to the setup. The setup does not repair it |
+| `invalidconfig` | `hw` cannot read the configuration file, or refuses what it holds. The file may be out of reach: `hw` has no permission to open `~/.hw`, something else has the name of the file or of the directory, such as a directory or a named pipe in place of the file, or one of the two is a link that `hw` cannot follow, such as one to a drive that is not mounted | Show the sentence, which names the path and what is wrong. The user may have a wallet: never send them to the setup. The setup does not repair it |
 | `databasebusy` | Another `hw` command held the wallet for three seconds | Nothing was done. Run the command again later, as [A busy wallet](#a-busy-wallet) says |
 | `databaseincompatible` | The database is of another version of `hw`, newer or older, or is not a database of this `hw` | Show the sentence. Trying again does not help |
 | `databasedamaged` | SQLite cannot read the database | Show the sentence, which gives the command that puts a backup in its place |

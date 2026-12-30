@@ -35,7 +35,7 @@ import System.FilePath (takeDirectory, takeFileName, (</>))
 import System.IO (IOMode (ReadMode), hClose, openBinaryTempFile, withBinaryFile)
 import System.IO.Error (catchIOError, isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Directory (createDirectory)
-import System.Posix.Files (getFileStatus)
+import System.Posix.Files (FileStatus, getFileStatus, isDirectory)
 import System.Posix.IO (OpenFileFlags (..), OpenMode (..), closeFd, defaultFileFlags, openFd)
 import System.Posix.Unistd (fileSynchronise)
 
@@ -189,8 +189,8 @@ claimPath file = create `catch` taken
     create = closeFd =<< openFd file WriteOnly defaultFileFlags {creat = Just 0o600, exclusive = True}
     taken e
       | isAlreadyExistsError e = do
-          isDirectory <- D.doesDirectoryExist file
-          throwIO $ if isDirectory then e {ioe_description = "is a directory"} else e
+          folder <- D.doesDirectoryExist file
+          throwIO $ if folder then e {ioe_description = "is a directory"} else e
       | otherwise = throwIO e
 
 -- | Create the directory, if missing, so that its owner alone can enter
@@ -202,57 +202,64 @@ privateDirectory dir = do
   exists <- D.doesDirectoryExist dir
   unless exists $ createDirectory dir 0o700 `catch` alreadyThere
 
--- | Refuse a path where a directory of hw goes when it is a link to
--- nothing, or to something that is not a directory. The directory is on
--- a drive that is not mounted, most often, and its files are there: hw
--- must neither create another directory in its place nor take it for
--- empty ("Haskoin.Wallet.Config" says so of ~\/.hw, and
+-- | Refuse a path where a directory of hw goes when it is a link that
+-- leads to no directory ('followLink'), or to something else. The
+-- directory is on a drive that is not mounted, most often, and its files
+-- are there: hw must neither create another directory in its place nor
+-- take it for empty ("Haskoin.Wallet.Config" says so of ~\/.hw, and
 -- "Haskoin.Wallet.Database.Backup" of the directories of the backups).
 -- Nothing is created. A path with nothing at it passes: it is no link.
 checkDirectoryLink :: FilePath -> ExceptT Failure IO ()
 checkDirectoryLink dir = do
   linked <- orFail . first notRead =<< liftIO (systemReason (isSymbolicLink dir))
   when linked $ do
-    target <- liftIO $ D.getSymbolicLinkTarget dir
-    isDirectory <- liftIO $ D.doesDirectoryExist dir
-    -- doesPathExist follows the link, so it is False for a link that
-    -- leads nowhere
-    exists <- liftIO $ D.doesPathExist dir
-    unless isDirectory . failWith $
-      if exists
-        then "The directory " <> dir <> " links to " <> target <> ", which is not a directory"
-        else "The directory " <> dir <> " links to " <> target <> ", which does not exist. If it is on a drive, mount the drive and try again."
+    status <- followLink "The directory" dir
+    unless (isDirectory status) $ do
+      target <- liftIO $ D.getSymbolicLinkTarget dir
+      failWith ("The directory " <> dir <> " links to " <> target <> ", which is not a directory")
   where
     notRead reason = "The directory " <> dir <> " could not be read: " <> reason
 
 -- | Refuse a file that is a link to nothing, named by what it is, as in
--- \"The database\": a file of the data directory of hw. The file is on a
--- drive that is not mounted, most often. hw must not create what the
--- link names: SQLite would make a new, empty database there, with the
--- mode the umask gives, readable by every user, and hw would show an
+-- \"The database\": a file of the data directory of hw ('followLink'). The
+-- file is on a drive that is not mounted, most often. hw must not create
+-- what the link names: SQLite would make a new, empty database there, with
+-- the mode the umask gives, readable by every user, and hw would show an
 -- empty wallet without a word. Nothing is created. A path the system
 -- does not let hw look at is no link here: what reads or writes the file
 -- says why.
---
--- The refusal names the path that is missing: the target of the last
--- link, when the link leads to a second link. A link whose target the
--- system does not let hw reach, as in a directory closed to the user, is
--- refused with the reason of the system: its target may well be there.
 checkFileLink :: String -> FilePath -> ExceptT Failure IO ()
 checkFileLink kind file = do
   linked <- liftIO $ either (const False) id <$> systemReason (isSymbolicLink file)
-  when linked $ do
-    -- getFileStatus follows the links
-    reached <- liftIO $ try (void (getFileStatus file))
-    case reached of
-      Right () -> return ()
-      Left failure
-        | isDoesNotExistError failure -> do
-            missing <- liftIO $ chainEnd file
-            failWith (kind <> " " <> file <> " links to " <> missing <> ", which does not exist. If it is on a drive, mount the drive and try again.")
-        | otherwise -> do
-            target <- liftIO $ D.getSymbolicLinkTarget file
-            failWith (kind <> " " <> file <> " links to " <> target <> ", which could not be read: " <> ioReason failure)
+  when linked $ void (followLink kind file)
+
+-- | What a link leads to, or the refusal of a link that leads nowhere. The
+-- link is named by what it is, as in \"The database\".
+--
+-- A target that does not exist, for certain, is most often on a drive that
+-- is not mounted, and the refusal says so. It names the path that is
+-- missing: the target of the last link, when the link leads to a second
+-- link.
+--
+-- Any other failure is refused with the reason of the system, and without
+-- a word about a drive. The target may well be there, as in a directory
+-- closed to the user, or no drive can bring it, as for a link that leads
+-- to itself.
+followLink :: String -> FilePath -> ExceptT Failure IO FileStatus
+followLink kind link = do
+  -- getFileStatus follows the links
+  reached <- liftIO $ try (getFileStatus link)
+  case reached of
+    Right status -> return status
+    Left failure
+      | isDoesNotExistError failure -> do
+          missing <- liftIO $ chainEnd link
+          failWith (leadsTo missing <> "does not exist. If it is on a drive, mount the drive and try again.")
+      | otherwise -> do
+          target <- liftIO $ D.getSymbolicLinkTarget link
+          failWith (leadsTo target <> "could not be read: " <> ioReason failure)
+  where
+    leadsTo target = kind <> " " <> link <> " links to " <> target <> ", which "
 
 -- | The path a chain of links ends at, when the chain leads nowhere: the
 -- target of the last link, read from the directory of that link. The

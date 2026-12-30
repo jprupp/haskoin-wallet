@@ -240,7 +240,7 @@ import Numeric.Natural (Natural)
 import qualified System.Directory as D
 import System.FilePath ((</>))
 import System.IO.Error (ioeGetErrorType, isDoesNotExistError, isPermissionError, tryIOError)
-import System.Posix.Files (fileMode, getFileStatus, isDirectory)
+import System.Posix.Files (FileStatus, fileMode, getFileStatus, isDirectory, isNamedPipe, isRegularFile, isSocket)
 import System.Posix.Types (FileMode)
 import Text.Printf (printf)
 import Toml (Position (..), Value, Value' (..), valueAnn)
@@ -1528,8 +1528,8 @@ data ConfigPresence
     NoConfigFile
   | -- | A file, which hw may still fail to read, or refuse
     ConfigFileThere
-  | -- | No file that hw can reach, with the refusal that says why. hw may
-    -- well be set up there. The system says of a directory closed to hw
+  | -- | No file that hw can reach, or something else in its place, with the
+    -- refusal that says why. hw may well be set up there. The system says of a directory closed to hw
     -- that no file is found in it, and a user who has a wallet was then
     -- sent to the setup.
     ConfigOutOfReach !String
@@ -1539,15 +1539,29 @@ data ConfigPresence
 -- followed, and one to nothing counts as no file: 'checkDirectoryLink' and
 -- 'checkDataFileLinks' refuse it before.
 configPresence :: FilePath -> IO ConfigPresence
-configPresence dir = presenceIn dir <$> tryIOError (isDirectory <$> getFileStatus (configFile dir))
+configPresence dir = presenceIn dir <$> tryIOError (inPlaceOfFile <$> getFileStatus (configFile dir))
+
+-- | What is at a path where a file goes, when it is no regular file, in the
+-- words of a refusal
+inPlaceOfFile :: FileStatus -> Maybe String
+inPlaceOfFile status
+  | isRegularFile status = Nothing
+  | isDirectory status = Just "a directory"
+  | isNamedPipe status = Just "a named pipe"
+  | isSocket status = Just "a socket"
+  | otherwise = Just "a device"
 
 -- | What a data directory has where its configuration file goes, from
--- what the system says of the path of the file: whether it is a
--- directory, or the failure to look at it
-presenceIn :: FilePath -> Either IOError Bool -> ConfigPresence
+-- what the system says of the path of the file: what is there in place of
+-- a file ('inPlaceOfFile'), or the failure to look at it.
+--
+-- Only a regular file is the configuration file, and hw opens nothing
+-- else: the read of a named pipe that a program holds open for writing
+-- never ends, and hw would wait without a word.
+presenceIn :: FilePath -> Either IOError (Maybe String) -> ConfigPresence
 presenceIn dir = \case
-  Right False -> ConfigFileThere
-  Right True -> outOfReach "since it is a directory and not a file"
+  Right Nothing -> ConfigFileThere
+  Right (Just other) -> outOfReach ("since it is " <> other <> " and not a file")
   Left failure
     | isDoesNotExistError failure -> NoConfigFile
     | isPermissionError failure -> outOfReach ("since hw has no permission to open the directory " <> dir)

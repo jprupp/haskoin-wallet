@@ -10,6 +10,7 @@
 -- it
 module Haskoin.Wallet.ConfigSpec (spec) where
 
+import Control.Exception (finally)
 import Control.Monad.Except (runExceptT)
 import qualified Data.ByteString as BS
 import Data.Default (def)
@@ -30,6 +31,7 @@ import Haskoin.Wallet.TestUtils (configIn, configWith, inScratchDirectory, kycTa
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import System.Directory (createDirectory, createDirectoryLink, createFileLink, doesDirectoryExist, doesFileExist, doesPathExist)
 import System.FilePath ((</>))
+import System.Posix.Files (createNamedPipe, setFileMode)
 import Test.Hspec
 import Text.RawString.QQ (r)
 import qualified Toml
@@ -630,6 +632,25 @@ directorySpec = do
       inScratchDirectory $ \dir ->
         configPresence (dir </> ".hw") `shouldReturn` NoConfigFile
 
+    -- hw looks at the path and opens nothing: the read of a pipe that a
+    -- program holds open for writing would never end
+    it "is out of the reach of hw when a named pipe has the name of its configuration file" $
+      inScratchDirectory $ \dir -> do
+        createNamedPipe (dir </> "config.toml") 0o600
+        configPresence dir `shouldReturn` ConfigOutOfReach ("The configuration file " <> (dir </> "config.toml") <> " could not be read, since it is a named pipe and not a file")
+
+    it "is out of the reach of hw when its configuration file is a link to a device" $
+      inScratchDirectory $ \dir -> do
+        createFileLink "/dev/null" (dir </> "config.toml")
+        configPresence dir `shouldReturn` ConfigOutOfReach ("The configuration file " <> (dir </> "config.toml") <> " could not be read, since it is a device and not a file")
+
+    -- The user keeps the file elsewhere, and links it into ~/.hw
+    it "has a configuration file when it is a link to a file" $
+      inScratchDirectory $ \dir -> do
+        Text.IO.writeFile (dir </> "settings.toml") "gap = 30\n"
+        createFileLink (dir </> "settings.toml") (dir </> "config.toml")
+        configPresence dir `shouldReturn` ConfigFileThere
+
     -- The Tab key reads the configuration this way, and must not take the
     -- networks of the defaults for those of the user
     it "gives the Tab key no configuration, and not the defaults, when a directory has the name of the file" $
@@ -757,6 +778,32 @@ directorySpec = do
         checked <- runExceptT $ checkDirectoryLink (dir </> ".hw")
         checked `shouldBe` Left (failureSaying ("The directory " <> (dir </> ".hw") <> " links to " <> (dir </> "drive") <> ", which does not exist. If it is on a drive, mount the drive and try again."))
         doesPathExist (dir </> "drive") `shouldReturn` False
+
+    -- The second link leads to a drive that is not mounted: the path of the
+    -- drive is the one to know
+    it "is refused by its link with the directory that is missing, when the link leads to a second link" $
+      inScratchDirectory $ \dir -> do
+        createDirectoryLink (dir </> "drive") (dir </> "second")
+        createDirectoryLink (dir </> "second") (dir </> ".hw")
+        checked <- runExceptT $ checkDirectoryLink (dir </> ".hw")
+        checked `shouldBe` Left (failureSaying ("The directory " <> (dir </> ".hw") <> " links to " <> (dir </> "drive") <> ", which does not exist. If it is on a drive, mount the drive and try again."))
+
+    -- Nothing is missing, and no drive would help
+    it "is refused by its link with the reason of the system, and no word about a drive, when the link leads to itself" $
+      inScratchDirectory $ \dir -> do
+        createDirectoryLink ".hw" (dir </> ".hw")
+        checked <- runExceptT $ checkDirectoryLink (dir </> ".hw")
+        checked `shouldBe` Left (failureSaying ("The directory " <> (dir </> ".hw") <> " links to .hw, which could not be read: too many levels of symbolic links"))
+
+    -- The directory is there, in one that the user may not enter
+    it "is refused by its link with the reason of the system when hw may not reach the directory it leads to" $
+      inScratchDirectory $ \dir -> do
+        createDirectory (dir </> "shut")
+        createDirectory (dir </> "shut" </> "hw")
+        createDirectoryLink (dir </> "shut" </> "hw") (dir </> ".hw")
+        setFileMode (dir </> "shut") 0o000
+        checked <- runExceptT (checkDirectoryLink (dir </> ".hw")) `finally` setFileMode (dir </> "shut") 0o700
+        checked `shouldBe` Left (failureSaying ("The directory " <> (dir </> ".hw") <> " links to " <> (dir </> "shut" </> "hw") <> ", which could not be read: permission denied"))
 
     it "passes the check of its link when it is not there at all, and is not created by it" $
       inScratchDirectory $ \dir -> do

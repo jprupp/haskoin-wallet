@@ -29,7 +29,7 @@ import Haskoin.Wallet.Workflow.TestUtils
 import System.Directory (createDirectory, createDirectoryLink, createFileLink, removeDirectoryRecursive, removeFile)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
-import System.Posix.Files (setFileMode)
+import System.Posix.Files (createNamedPipe, setFileMode)
 import Test.Hspec
 import Text.RawString.QQ (r)
 
@@ -77,6 +77,12 @@ setupSpec =
       withHome (\home -> removeFile (configOf home) >> createDirectory (configOf home) >> jsonText home ["portfolios"])
         `shouldReturn` (ExitFailure 1, configIsDirectoryText)
 
+    -- Nothing writes to the pipe. hw must not read it: with a program that
+    -- holds it open for writing, the read would never end.
+    it "has the reason invalidconfig when the configuration file is a named pipe" $
+      withHome (\home -> removeFile (configOf home) >> createNamedPipe (configOf home) 0o600 >> jsonText home ["portfolios"])
+        `shouldReturn` (ExitFailure 1, configIsPipeText)
+
     it "has the reason invalidconfig when ~/.hw is a file" $
       withHome (\home -> removeDirectoryRecursive (home </> ".hw") >> writeFile (home </> ".hw") "" >> jsonText home ["portfolios"])
         `shouldReturn` (ExitFailure 1, directoryIsFileText)
@@ -89,6 +95,11 @@ setupSpec =
     it "has the reason invalidconfig when ~/.hw links to a directory that is not there" $
       withHome (\home -> removeDirectoryRecursive (home </> ".hw") >> createDirectoryLink "/drive/hw" (home </> ".hw") >> jsonText home ["portfolios"])
         `shouldReturn` (ExitFailure 1, directoryLinkText)
+
+    -- No drive is missing: the link leads to itself
+    it "has the reason invalidconfig when ~/.hw is a link to itself" $
+      withHome (\home -> removeDirectoryRecursive (home </> ".hw") >> createDirectoryLink ".hw" (home </> ".hw") >> jsonText home ["portfolios"])
+        `shouldReturn` (ExitFailure 1, directoryLoopText)
 
 databaseSpec :: Spec
 databaseSpec =
@@ -265,6 +276,15 @@ configIsDirectoryText =
 }
 |]
 
+configIsPipeText :: Text
+configIsPipeText =
+  [r|{
+  "error": "The configuration file /home/example/.hw/config.toml could not be read, since it is a named pipe and not a file",
+  "reason": "invalidconfig",
+  "type": "error"
+}
+|]
+
 directoryIsFileText :: Text
 directoryIsFileText =
   [r|{
@@ -287,6 +307,15 @@ directoryLinkText :: Text
 directoryLinkText =
   [r|{
   "error": "The directory /home/example/.hw links to /drive/hw, which does not exist. If it is on a drive, mount the drive and try again.",
+  "reason": "invalidconfig",
+  "type": "error"
+}
+|]
+
+directoryLoopText :: Text
+directoryLoopText =
+  [r|{
+  "error": "The directory /home/example/.hw links to .hw, which could not be read: too many levels of symbolic links",
   "reason": "invalidconfig",
   "type": "error"
 }

@@ -188,8 +188,8 @@ The configuration file /home/you/.hw/config.toml could not be read, since hw has
 no permission to open the directory /home/you/.hw
 ```
 
-`hw` also refuses a directory that has the name of the file, and a file that
-has the name of the directory.
+`hw` also refuses what has the name of the file and is no file, such as a
+directory or a named pipe, and a file that has the name of the directory.
 
 **What the setup says at the end.** The setup prints the path of the file it
 wrote and the keys it set, on the standard output. If you asked for a
@@ -760,7 +760,8 @@ next to the database. A link moves it all at once.
 >   So is a link at the database, `~/.hw/portfolios.sqlite`, with
 >   `The database /home/you/.hw/portfolios.sqlite links to ...`. `hw` does
 >   not create the file the link names: it would start a new, empty wallet
->   there. When the link leads to a second link, the refusal names the path
->   at the end of the chain. When the system does not let `hw` reach the file
->   the link names, as in a directory that you may not enter, the refusal
->   ends with `which could not be read:` and the reason of the system.
+>   there. When a link leads to a second link, the refusal names the path
+>   at the end of the chain. When `hw` cannot follow a link for another
+>   reason, as when it leads into a directory that you may not enter, or to
+>   itself, the refusal ends with `which could not be read:` and the reason
+>   of the system.

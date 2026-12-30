@@ -210,6 +210,13 @@ spec = do
         checked <- runExceptT (checkFileLink "The database" (dir </> "portfolios.sqlite")) `finally` setFileMode (dir </> "shut") 0o700
         checked `shouldBe` Left (failureSaying ("The database " <> dir </> "portfolios.sqlite" <> " links to " <> dir </> "shut" </> "db.sqlite" <> ", which could not be read: permission denied"))
 
+    -- Nothing is missing, and no drive would help
+    it "is refused with the reason of the system, and no word about a drive, when it leads to itself" $
+      inScratchDirectory $ \dir -> do
+        createFileLink "portfolios.sqlite" (dir </> "portfolios.sqlite")
+        runExceptT (checkFileLink "The database" (dir </> "portfolios.sqlite"))
+          `shouldReturn` Left (failureSaying ("The database " <> dir </> "portfolios.sqlite" <> " links to portfolios.sqlite, which could not be read: too many levels of symbolic links"))
+
     -- The link leads to a second link, which leads to a drive that is not
     -- mounted: the path of the drive is the one to know
     it "names the target of the last link when it leads to a link to nothing" $
