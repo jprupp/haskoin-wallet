@@ -335,7 +335,7 @@ balanceStatement asked zoneAt date histories = do
         lastBlock = lastBlockCounted zoneAt date everyTransaction
         pools = onNetwork covered
         synced = syncedBlock zoneAt <$> reachedByAll (AnyNetwork net) covered
-    refuseTwoChains scope (AnyNetwork net) histories
+    refuseTwoChains "statement" scope (AnyNetwork net) histories
     refuseAhead "statement" scope (AnyNetwork net) lastBlock histories
     portfolios <- forM pools $ \(history, transactions) ->
       PortfolioHoldings (historyRef history) (historyDescription history)

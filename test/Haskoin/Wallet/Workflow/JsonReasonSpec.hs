@@ -42,6 +42,7 @@ spec = do
   syncFirstSpec
   twoStatesSpec
   staleConfirmationSpec
+  staleExportSpec
   inPortfolioSpec
   chainSpec
   recoverSpec
@@ -186,6 +187,17 @@ staleConfirmationSpec =
         syncedTwoPortfolios home
         portfolio1Stale home
         jsonText home ["report", home </> "receipt.pdf", "--payment", txidArg paymentToPortfolio1, "--portfolio", "1"] `shouldReturn` (ExitFailure 1, staleConfirmationText)
+
+-- The block of portfolio1 is stale here, as in the answer above
+staleExportSpec :: Spec
+staleExportSpec =
+  describe "The whole answer of exportjournal and of exportsheet when the last sync of a portfolio reached a block that the chain replaced since, with --json" $
+    it "has the reason syncfirst, as the answer of report has" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        syncedTwoPortfolios home
+        portfolio1Stale home
+        jsonText home ["exportjournal", home </> "hw.ledger"] `shouldReturn` (ExitFailure 1, staleJournalText)
+        jsonText home ["exportsheet", home </> "wallet.ods"] `shouldReturn` (ExitFailure 1, staleSpreadsheetText)
 
 -- A program names the portfolio of its command with --in-wallet and
 -- --in-portfolio. The home has portfolio0 and portfolio1 of the test
@@ -429,6 +441,24 @@ staleConfirmationText :: Text
 staleConfirmationText =
   [r|{
   "error": "The block that the last sync of portfolio1 on btc reached, at height 800002, was not in the chain at a later sync of another portfolio: the confirmation would count blocks that the chain may have replaced. Run hw sync first",
+  "reason": "syncfirst",
+  "type": "error"
+}
+|]
+
+staleJournalText :: Text
+staleJournalText =
+  [r|{
+  "error": "The block that the last sync of portfolio1 on btc reached, at height 800002, was not in the chain at a later sync of another portfolio: the journal would count blocks that the chain may have replaced. Run hw sync first",
+  "reason": "syncfirst",
+  "type": "error"
+}
+|]
+
+staleSpreadsheetText :: Text
+staleSpreadsheetText =
+  [r|{
+  "error": "The block that the last sync of portfolio1 on btc reached, at height 800002, was not in the chain at a later sync of another portfolio: the spreadsheet would count blocks that the chain may have replaced. Run hw sync first",
   "reason": "syncfirst",
   "type": "error"
 }

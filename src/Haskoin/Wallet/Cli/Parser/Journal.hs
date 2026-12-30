@@ -72,6 +72,11 @@ entry when the options select either side of it. Such a journal states no
 balance at its end, since the transactions it leaves out moved money too. The
 journal that hw keeps up to date always holds every transaction.
 
+hw refuses the journal when a portfolio must sync first: the journal could
+miss transactions, or hold one that the chain replaced. Run sync, which brings
+every portfolio up to date. The journal that hw keeps up to date is never
+refused.
+
 The file holds no price and no cost. The file must not exist yet. hw writes
 the whole journal each time, so delete the old file first. hw makes the file
 readable by you alone, since it tells your whole history.

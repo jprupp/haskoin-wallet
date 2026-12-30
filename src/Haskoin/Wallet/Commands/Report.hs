@@ -32,15 +32,14 @@ import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Response
-import Haskoin.Wallet.Commands.Answer (SectionSync (..), sectionSync)
+import Haskoin.Wallet.Commands.LastSync (historyOf, poolHistory)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
 import Haskoin.Wallet.Commands.Scope (heldAt, listedPools, shownAmong, workplaceOf)
 import Haskoin.Wallet.Commands.ShortId (walletTxHashAt)
 import Haskoin.Wallet.Commands.TagFilter (addressSelection, txSelection)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
-import Haskoin.Wallet.Database.Account (poolAccounts)
-import Haskoin.Wallet.Database.BestBlock (LastReached (..), getBest, lastReached)
+import Haskoin.Wallet.Database.BestBlock (getBest)
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
@@ -52,7 +51,7 @@ import Haskoin.Wallet.Report.AccountStatement (AccountStatement (..), PeriodStar
 import Haskoin.Wallet.Report.BalanceStatement (Statement (..), balanceStatement, holdingsSelected, lastBlocksUnnamed, namingLastBlocks, statementReport, valued)
 import Haskoin.Wallet.Report.Layout (reportPdf)
 import Haskoin.Wallet.Report.PaymentConfirmation (PaymentConfirmation (paymentCounterparty, paymentHolder, paymentPurpose), namingPaymentBlock, paymentBlocksUnnamed, paymentConfirmation, paymentReport, paymentTimes, paymentValued)
-import Haskoin.Wallet.Report.Statement (PoolHistory (..), PoolSync (..), PortfolioHistory (..), StatementDate (..), StatementScope (..), Valuation (..), longDate, networksOf, statementTimes, syncedTo)
+import Haskoin.Wallet.Report.Statement (PortfolioHistory (..), StatementDate (..), StatementScope (..), Valuation (..), longDate, networksOf, statementTimes)
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Util
@@ -90,7 +89,7 @@ import Numeric.Natural (Natural)
 -- ("Haskoin.Wallet.Report.PaymentConfirmation").
 --
 -- A statement goes by the last sync of each portfolio it covers, and
--- not by the newest sync of each network (@poolSync@): a portfolio that
+-- not by the newest sync of each network ('poolHistory'): a portfolio that
 -- is behind the day of the statement refuses it, and --wallet and
 -- --portfolio give the statement of those that are up to date
 -- ('Haskoin.Wallet.Report.Statement.refuseBehind'). So does a
@@ -315,7 +314,7 @@ zoneAtEndOf day = do
 --
 -- The best block of a network is not read for the statement: it is that
 -- of the newest sync of any portfolio there, and a statement says of
--- each portfolio no more than its own last sync knows (@poolSync@).
+-- each portfolio no more than its own last sync knows ('poolHistory').
 -- 'wholeHistory' still reads its height, for the confirmations of each
 -- transaction ('Haskoin.Wallet.Database.BestBlock.confirmationsHeight'), a
 -- count that a statement does not show.
@@ -326,34 +325,6 @@ statementAt cfg portfolios worked = do
     historyOf portfolio <$> forM pools (\(On _ pool) -> poolHistory portfolio pool =<< wholeHistory pool)
   zoneAt <- liftIO $ localZonesAt (statementTimes histories)
   liftEither (worked zoneAt histories)
-
--- | A portfolio as a report reads it, with what is given for each
--- network
-historyOf :: Portfolio -> [On PoolHistory] -> PortfolioHistory
-historyOf portfolio = PortfolioHistory (portfolioRef portfolio) (dBWalletDescription portfolio.portfolioWallet) (dBPortfolioDescription portfolio.portfolioRow)
-
--- | A portfolio on a network as a report reads it: the transactions
--- given, with how far the last sync of the portfolio went there
-poolHistory :: (HwNetwork n) => Portfolio -> Pool n -> [ListedTx n] -> ExceptT Failure (DB IO) (On PoolHistory)
-poolHistory portfolio pool transactions = do
-  sync <- poolSync portfolio pool
-  return (On pool.poolNetwork (PoolHistory sync transactions))
-
--- | How far a portfolio knows a network: the block its own last sync
--- reached there, with the time of that block, and whether a later sync
--- of another portfolio still found it in the chain ('lastReached'). A portfolio
--- that never synced there counts as not synced when it has an address
--- on the network, by the rule of the views ('sectionSync'): one without
--- an address holds nothing.
-poolSync :: Portfolio -> Pool n -> ExceptT Failure (DB IO) PoolSync
-poolSync portfolio pool = do
-  reached <- lastReached pool
-  case reached of
-    Just kept -> return (PoolReached (syncedTo kept) kept.reachedStaleness)
-    Nothing -> do
-      accounts <- lift $ poolAccounts pool
-      state <- sectionSync portfolio pool.poolNetwork accounts
-      return (if state.sectionShownNotSynced then PoolNeverSynced else PoolWithoutAddress)
 
 -- | The portfolios as a payment confirmation reads them: each with the
 -- one transaction named, as the portfolio sees it, on the networks where
@@ -371,7 +342,7 @@ poolSync portfolio pool = do
 -- portfolio named by a program does not hold ('heldAt').
 --
 -- Each history says how far its portfolio is synced, as every history
--- does (@poolHistory@). A confirmation counts the confirmations up to the
+-- does ('poolHistory'). A confirmation counts the confirmations up to the
 -- best block of the network, and not up to the block of its portfolio.
 -- It goes by that block to refuse a portfolio of its side that did not
 -- read the block of the transaction ('paymentConfirmation').

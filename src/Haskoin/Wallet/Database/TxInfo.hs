@@ -3,6 +3,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE StandaloneDeriving #-}
+{-# LANGUAGE TupleSections #-}
 {-# LANGUAGE TypeApplications #-}
 
 -- | The transaction summaries of the wallet. A t'TxSummary' says what a
@@ -138,6 +139,7 @@ module Haskoin.Wallet.Database.TxInfo
     bareUnconfirmed,
     poolHasTxs,
     confirmedBlocksOf,
+    unreadTransfers,
     confirmedBlocksQuery,
     keptTxsAfter,
     keptLookedUpAtMost,
@@ -246,7 +248,7 @@ import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address (addrPoolPath, chainIndex, heldRowsOnNetwork, isInternal, poolAddressRows)
 import Haskoin.Wallet.Database.BestBlock
 import Haskoin.Wallet.Database.Contact (contactsAmong)
-import Haskoin.Wallet.Database.Portfolio (Portfolio (..), PortfolioRef, getAllPortfolios, parsePortfolioRef, portfolioRef, portfolioRefPairs)
+import Haskoin.Wallet.Database.Portfolio (Portfolio (..), PortfolioRef, getAllPortfolios, parsePortfolioRef, portfolioPool, portfolioRef, portfolioRefPairs)
 import Haskoin.Wallet.Database.Tag (TxTagFilter (..), addressTagsAmong, deleteTxAddresses, fewKeptTxids, isTxFiltered, txKept, txTagsAmong, txsKeptAmong, writeTxAddresses, writeTxOtherAddresses)
 import Haskoin.Wallet.Database.TxLabel (txLabelsAmong)
 import Haskoin.Wallet.Failure (Failure, failureSaying, orFail)
@@ -1735,7 +1737,9 @@ poolHasTxs pool =
 -- once: its height and its time. The rule that says which transactions a
 -- statement counts up to a day looks at the blocks of every portfolio on
 -- the network ('Haskoin.Wallet.Report.Statement.firstDaysCounted'), and
--- a command that shows one portfolio asks for those of the others here.
+-- a command that shows one portfolio asks for those of the others here. An
+-- export finds the last block with a transaction here
+-- ('Haskoin.Wallet.Report.Statement.refuseExport').
 --
 -- Nothing else of a row is read: no summary is decoded. 'wholeHistory'
 -- of every portfolio gives the same blocks, at the cost of every
@@ -1760,6 +1764,25 @@ confirmedBlocksQuery pool =
         &&. t ^. DBTxInfoBlockRef >=. val firstBlockRef
         &&. t ^. DBTxInfoDead ==. val False
     return (t ^. DBTxInfoBlockRef, t ^. DBTxInfoTime)
+
+-- | The unconfirmed transactions of the pool that also spend from or pay
+-- an address of another portfolio of the database, while that portfolio
+-- does not have them: each with that portfolio, which must sync first.
+--
+-- A payment between two portfolios is in the history of both once both
+-- synced. The sync after a sending can end for the portfolio that paid and
+-- fail for the one it paid. The payment then passes for one to somebody
+-- else. For a payment in a block, the height of the last sync of each
+-- portfolio tells ('Haskoin.Wallet.Report.Statement.refuseAhead'). An
+-- unconfirmed one has no height, so it is looked for by its id.
+unreadTransfers :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT Failure (DB m) [(TxHash, PortfolioRef)]
+unreadTransfers pool = do
+  unconfirmed <- mempoolSummaries pool Nothing
+  held <- lift $ heldRowsOnNetwork ((/= pool.poolPortfolio) . (.portfolioId)) pool.poolNetwork (nubOrd (concatMap (addressesOfOthers . snd) unconfirmed))
+  let holdersOf summary = Map.elems (Map.fromList [(portfolio.portfolioId, portfolio) | (portfolio, _) <- Map.elems (Map.restrictKeys held (Set.fromList (addressesOfOthers summary)))])
+      isUnread tid portfolio = maybe True dBTxInfoDead <$> P.get (txInfoKey (portfolioPool portfolio pool.poolNetwork) tid)
+  lift . fmap concat . forM unconfirmed $ \(tid, summary) ->
+    map ((tid,) . portfolioRef) <$> filterM (isUnread tid) (holdersOf summary)
 
 -- | The transactions of txs that a filter of tags keeps, after the
 -- cursor, or the first ones, up to the count, or all of them, in the

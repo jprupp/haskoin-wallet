@@ -3499,6 +3499,38 @@ keptJournalSpec =
                            "    Assets:hw:wallet0:portfolio0   0.00000000 BTC = 0.00050000 BTC"
                          ]
 
+    -- The block that portfolio1 reached is stale, so exportjournal asks for
+    -- a sync first. The journal hw keeps has nobody to ask. portfolio0
+    -- received the payment a16ab47f and paid portfolio1.
+    it "is written again after label while exportjournal is refused until a sync" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        keepJournalIn home
+        syncedTwoPortfolios home
+        portfolio1Stale home
+        run <- hw home ["exportjournal", home </> "hw.ledger"] []
+        runExit run `shouldBe` ExitFailure 1
+        _ <- answer home ["label", txidArg payment, "Salary of November"] []
+        entryNamesOf (keptJournalOf home) `shouldReturn` ["Salary of November", "Transfer between portfolios"]
+
+    it "is written by the next command when it is missing, while exportjournal is refused until a sync" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        syncedTwoPortfolios home
+        portfolio1Stale home
+        run <- hw home ["exportjournal", home </> "hw.ledger"] []
+        runExit run `shouldBe` ExitFailure 1
+        keepJournalIn home
+        _ <- answer home ["portfolios"] []
+        entryNamesOf (keptJournalOf home) `shouldReturn` ["Payment received", "Transfer between portfolios"]
+
+    it "is written at once by setconfig --journal, while exportjournal is refused until a sync" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        syncedTwoPortfolios home
+        portfolio1Stale home
+        run <- hw home ["exportjournal", home </> "hw.ledger"] []
+        runExit run `shouldBe` ExitFailure 1
+        _ <- answer home ["setconfig", "--journal"] []
+        entryNamesOf (keptJournalOf home) `shouldReturn` ["Payment received", "Transfer between portfolios"]
+
     -- A listing answers beside a command that holds the database, a sync
     -- for instance, and the journal is written under the lock of the
     -- commands: the listing does not wait for it

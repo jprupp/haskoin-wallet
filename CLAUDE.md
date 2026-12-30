@@ -117,7 +117,7 @@ Read a file before any work on what its line names.
 - `claude-notes/balance-views.md`: `portfolios`, balances in `sync`, `balances`, `addresses`.
 - `claude-notes/hidden-networks.md`: shown and hidden networks, `host-NET` none or offline.
 - `claude-notes/mnemonic-sheets.md`: `mnemonicsheet`, PDF pages laid out by hand.
-- `claude-notes/pdf-reports.md`: the layout of `report`, page breaks, text widths, the sync a statement goes by.
+- `claude-notes/pdf-reports.md`: the layout of `report`, page breaks, text widths, the sync a statement, `exportjournal` or `exportsheet` goes by.
 - `claude-notes/activity.md`: `activity`, the figures of a month, where they stop, the cut of a period by blocks, its cost.
 - `claude-notes/amounts.md`: units, `--unit`, btc and bch.
 - `claude-notes/settings-questions.md`: first-run setup, `setconfig` questions, new config keys.

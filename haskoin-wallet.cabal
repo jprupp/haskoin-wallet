@@ -169,6 +169,7 @@ library
       Haskoin.Wallet.Commands.Indexer
       Haskoin.Wallet.Commands.Journal
       Haskoin.Wallet.Commands.Label
+      Haskoin.Wallet.Commands.LastSync
       Haskoin.Wallet.Commands.MessageSigning
       Haskoin.Wallet.Commands.Payment
       Haskoin.Wallet.Commands.Portfolio
@@ -516,6 +517,7 @@ test-suite spec
       Haskoin.Wallet.Workflow.CommandLineSpec
       Haskoin.Wallet.Workflow.ContactSpec
       Haskoin.Wallet.Workflow.DatabaseLockSpec
+      Haskoin.Wallet.Workflow.ExportSpec
       Haskoin.Wallet.Workflow.HiddenNetworksSpec
       Haskoin.Wallet.Workflow.IndexerSpec
       Haskoin.Wallet.Workflow.InPortfolioSpec

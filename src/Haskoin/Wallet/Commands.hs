@@ -72,9 +72,9 @@
 --   and runs before the database opens ("Haskoin.Wallet.Indexer.Run").
 --
 -- What several of them share is in "Haskoin.Wallet.Commands.Answer",
--- "Haskoin.Wallet.Commands.ShortId", "Haskoin.Wallet.Commands.TagFilter",
--- "Haskoin.Wallet.Commands.TagLock", "Haskoin.Wallet.Commands.Deletion"
--- and "Haskoin.Wallet.Commands.TxFile".
+-- "Haskoin.Wallet.Commands.LastSync", "Haskoin.Wallet.Commands.ShortId",
+-- "Haskoin.Wallet.Commands.TagFilter", "Haskoin.Wallet.Commands.TagLock",
+-- "Haskoin.Wallet.Commands.Deletion" and "Haskoin.Wallet.Commands.TxFile".
 module Haskoin.Wallet.Commands
   ( commandResponse,
     restartForNewAccounts,

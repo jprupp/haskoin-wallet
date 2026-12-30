@@ -8,7 +8,7 @@ by.
 ## The sync a statement goes by
 
 - Each pool of a history comes with its own last sync (`PoolSync`), which
-  `poolSync` of `Commands/Report.hs` reads from `d_b_synced_block`. The rules
+  `poolHistory` of `Commands/LastSync.hs` reads from `d_b_synced_block`. The rules
   are `refuseBehind` and `reachedByAll` (`Report/Statement.hs`).
 - The payment confirmation alone counts up to the best block (`getBest`). Every
   pool of its side must have read the block of the payment, also one without
@@ -19,6 +19,10 @@ by.
   chain: it names the first stale pool (`sync-chain.md`) among those its
   caller gives: `refuseTwoChains`, `monthlyActivity`, `paymentConfirmation`.
   It compares no hash. Through hw: `portfolio1Stale`; by real syncs: `SyncSpec`.
+- `exportjournal` and `exportsheet` go by the same rules (`refuseExport`,
+  called through `refuseBeforeSync`), never the kept journal (`journalNow`).
+  They have one more: an unconfirmed transfer, which a statement leaves out,
+  must be in both of its portfolios (`unreadTransfers`, `Database/TxInfo.hs`).
 - A transaction row has no block hash, only a height and a time. Do not tell
   two blocks apart by a time of a transaction against the time of a sync:
   the fake store dates every transaction 14 Nov 2023, whatever its block.

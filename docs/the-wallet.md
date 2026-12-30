@@ -722,6 +722,13 @@ tags of their addresses, filter the spreadsheet on the column `From tags`,
 `To tags` or `Change tags`. For the tags of their contacts, filter it on
 `From contact tags` or `To contact tags`.
 
+**A sync may be needed first.** `hw` refuses the spreadsheet in the cases in
+which it [refuses the journal](#hw-exportjournal), with `the spreadsheet` in
+place of `the journal`, and writes no file. Run
+[`sync`](wallets-and-portfolios.md#hw-sync) without options, then
+`exportsheet` again. The options for tags change nothing of this. A CSV file
+is not refused: it holds what its listing shows.
+
 > **Good to know**
 >
 > - **Amounts of Bitcoin and of Bitcoin Cash share a column** when the wallet
@@ -972,6 +979,39 @@ ledger would refuse the file. The journal that `hw`
 [keeps up to date](#a-journal-kept-up-to-date) always holds every
 transaction.
 
+**A sync may be needed first.** The reader of a journal, such as your
+accountant, cannot see that a transaction is missing from it. So `hw` refuses
+the journal when it could miss transactions, or hold one that the chain no
+longer has, and writes no file. The rules are those of a statement for now, as
+**The last sync** explains under [`report`](#hw-report). They look at every
+portfolio on every network that `hw` shows, also with `--tag`,
+`--address-tag` or `--untagged`:
+
+- The last sync of a portfolio stopped under a block that has a transaction of
+  another portfolio.
+- The last sync of a portfolio reached a block that the chain replaced since.
+- A portfolio has an address on a network and never synced there, while another
+  portfolio did.
+
+One more rule is for the journal alone, since a statement counts confirmed
+transactions only. A payment between two of your portfolios is still
+unconfirmed, and one of the two has not read it, for instance because the
+server failed in the middle of the sync. The journal would then show the
+payment as money that left the wallet.
+
+```console
+$ hw exportjournal hw.ledger
+Error: The last sync of portfolio1 on btc stopped at block 800000, and the
+journal counts a transaction of block 800001: it could miss transactions. Run hw
+sync first
+```
+
+Run [`sync`](wallets-and-portfolios.md#hw-sync) without options, which brings
+every portfolio up to date, then `exportjournal` again. A portfolio that is
+only behind another, with no transaction above its block, does not hold the
+journal back. Neither does a network that no portfolio ever synced with, as on
+an offline computer.
+
 **The same history gives the same file**, byte for byte. The file does not
 say when it was written. So a journal you keep under version control changes
 when your history or the table `journal-accounts` changes, and at no other
@@ -1138,6 +1178,12 @@ include ~/.hw/portfolios.ledger
 
 No other command changes the journal. A payment you prepare, sign or send is
 not in it yet. It enters the journal with the sync that finds it on the chain.
+
+**`hw` never refuses this journal.** `exportjournal` is refused while
+[a sync is needed first](#hw-exportjournal). `hw` still writes the journal it
+keeps in that case, since ledger refuses a journal that includes a missing
+file. That journal can then miss a transaction until the next `sync`, which
+writes it again. So give your accountant a file of `exportjournal`.
 
 **The next command writes a journal that is missing.** Before each command,
 `hw` looks for the file, and writes it when it is not there. So `hw` writes
@@ -1616,6 +1662,12 @@ Run `sync` without options, then `report` again. A portfolio that `--wallet` or
 `--portfolio` leaves out does not hold a confirmation back, and neither does
 one that is behind the others and read the block of the payment. The rule about
 the end of a day is for the statements alone.
+
+[`exportjournal`](#hw-exportjournal) and [`exportsheet`](#hw-exportsheet) are
+refused by the same rules as a statement for now, since their files go to an
+accountant too, and by one more, for an unconfirmed payment between two
+portfolios. They always cover every portfolio, so no option leaves out the
+one that is behind.
 
 `hw` knows this from the syncs themselves. Each sync of a portfolio asks its
 server about the block that the last sync of every other portfolio of the

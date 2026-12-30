@@ -70,6 +70,10 @@ lists them. With both options, each tab holds both groups. The tab of the
 portfolios always holds every portfolio. The spreadsheet does not say that it
 leaves rows out, so name the file after what it holds.
 
+hw refuses the spreadsheet when a portfolio must sync first: the spreadsheet
+could miss transactions, or hold one that the chain replaced. Run sync, which
+brings every portfolio up to date.
+
 hw reads all the listings at one moment, so the tabs agree with each other.
 The file must not exist yet. hw makes it readable by you alone, since it
 tells your whole history.

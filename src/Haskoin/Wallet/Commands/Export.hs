@@ -23,6 +23,7 @@ import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Address (addressesListing, balancesListing)
 import Haskoin.Wallet.Commands.Coin (coinsListing)
 import Haskoin.Wallet.Commands.Contact (contactsListing)
+import Haskoin.Wallet.Commands.LastSync (refuseBeforeSync)
 import Haskoin.Wallet.Commands.Portfolio (portfoliosListing)
 import Haskoin.Wallet.Commands.Run (runDBResponse)
 import Haskoin.Wallet.Commands.Transaction (pendingTxsListing, txsListing)
@@ -80,6 +81,11 @@ cmdCsv cfg file listing = do
 -- ('txFilterOfRows'). The tab of the portfolios has no tags and stays
 -- whole. A word that is no tag of the database is refused before
 -- anything is read.
+--
+-- A spreadsheet is refused while a portfolio must sync first, whatever
+-- the tags ('refuseBeforeSync'): it goes to a reader who cannot see that
+-- a transaction is missing. A listing written with --csv is not refused:
+-- it is what the listing shows.
 cmdExportSheet :: Config -> FilePath -> TagFilter -> IO Response
 cmdExportSheet cfg file kept =
   runDBResponse cfg $ do
@@ -87,6 +93,7 @@ cmdExportSheet cfg file kept =
     _ <- requireTags kept.keptTags
     portfolios <- lift getAllPortfolios
     when (null portfolios) $ failWith noWallets
+    refuseBeforeSync cfg "spreadsheet" portfolios
     summary <- sheetOf (portfoliosListing cfg)
     held <- mapM portfolioSheets portfolios
     -- The pending transactions of every portfolio in one tab, and their

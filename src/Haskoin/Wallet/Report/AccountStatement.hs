@@ -394,7 +394,7 @@ accountStatement asked zoneAt start@(PeriodStart firstDay startZone) end histori
         seenBy = Map.fromListWith (flip (<>)) [(txid, [(historyRef history, info)]) | (history, transactions) <- everyPool, info <- listedTxInfo <$> transactions, Just txid <- [txInfoHash info]]
         pools = onNetwork covered
         synced = syncedBlock zoneAt <$> reachedByAll (AnyNetwork net) covered
-    refuseTwoChains scope (AnyNetwork net) histories
+    refuseTwoChains "statement" scope (AnyNetwork net) histories
     -- The block before the period is no higher than the last one
     refuseAhead "statement" scope (AnyNetwork net) lastBlock histories
     portfolios <- forM pools $ \(history, transactions) ->

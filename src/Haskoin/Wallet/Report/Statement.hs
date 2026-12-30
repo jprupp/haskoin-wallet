@@ -36,7 +36,8 @@
 --   the portfolio whose last sync reached a block that the chain replaced
 --   since ('refuseTwoChains', 'refuseStaleBlock'). The confirmation of a
 --   payment goes by the same rules, those of a day aside
---   ("Haskoin.Wallet.Report.PaymentConfirmation").
+--   ("Haskoin.Wallet.Report.PaymentConfirmation"), and so do the journal
+--   and the spreadsheet of every portfolio ('refuseExport').
 --
 -- * What a statement covers (the type t'StatementScope'): every wallet, one
 --   wallet, or one portfolio.
@@ -79,6 +80,8 @@ module Haskoin.Wallet.Report.Statement
     refuseAhead,
     refuseTwoChains,
     refuseStaleBlock,
+    UnreadTransfer (..),
+    refuseExport,
     staleUnder,
     reachedByAll,
 
@@ -149,6 +152,7 @@ import Haskoin.Wallet.Failure (Failure, Reason (SyncFirst), failureBecause)
 import Haskoin.Wallet.Network (AnyNetwork, NetworkRecord, On (..), onNetwork)
 import Haskoin.Wallet.Report.Layout (Fact (..))
 import Haskoin.Wallet.Report.Price (Price, priceText)
+import Haskoin.Wallet.ShortId (shortHashText)
 import Haskoin.Wallet.Util (ZoneAt, offsetText)
 import Numeric.Natural (Natural)
 
@@ -377,11 +381,11 @@ refuseBehind scope zoneAt date histories =
     forM_ [(ref, reached) | (ref, PoolReached reached _) <- syncsOn net (coveredBy scope histories)] $ \(ref, reached) ->
       refuseDayNotWhole zoneAt date (portfolioRefName (databaseNaming histories) ref) net reached
 
--- | Refuse a statement, or the confirmation of a payment, when a portfolio
--- it covers has an address on the network and never synced there, while
--- another portfolio of the database did. It is given what is refused, as
--- the sentence names it, the scope, the network and the histories of every
--- portfolio of the database.
+-- | Refuse a statement, the confirmation of a payment, or an export, when a
+-- portfolio it covers has an address on the network and never synced
+-- there, while another portfolio of the database did. It is given what is
+-- refused, as the sentence names it, the scope, the network and the
+-- histories of every portfolio of the database.
 --
 -- hw asked no server about that address. A statement would show the
 -- portfolio with a balance of zero and no transaction, under a block that
@@ -439,7 +443,8 @@ refuseDayNotWhole zoneAt date portfolio net reached = case date of
 -- block the statement counts there ('lastBlockCounted') and the histories
 -- of every portfolio of the database. The refusal names the first such
 -- portfolio, in the order of the portfolios. The confirmation of a payment
--- counts one block, that of its transaction.
+-- counts one block, that of its transaction. An export counts the blocks
+-- of every transaction ('refuseExport').
 --
 -- A statement must show one state of the chain for each portfolio it
 -- covers. The last block counted is found among the transactions of
@@ -477,10 +482,10 @@ refuseAhead counting scope net lastBlock histories =
                 <> ": it could miss transactions. Run hw sync first"
       _ -> Right ()
 
--- | Refuse a statement that would add up two states of the chain of a
--- network, given the scope of the statement, the network and the
--- histories of every portfolio of the database: the rule and the
--- sentence are those of 'refuseStaleBlock'.
+-- | Refuse a statement, or an export, that would add up two states of the
+-- chain of a network. It is given what is refused, as the sentence names
+-- it, the scope, the network and the histories of every portfolio of the
+-- database. The rule and the sentence are those of 'refuseStaleBlock'.
 --
 -- The portfolios looked at are those the statement rests on
 -- (@staleUnder@): the ones it covers, and any other that has a confirmed
@@ -488,18 +493,18 @@ refuseAhead counting scope net lastBlock histories =
 -- where a statement stops ('lastBlockCounted'). A portfolio that the
 -- statement leaves out and that has no such transaction holds nothing
 -- back.
-refuseTwoChains :: StatementScope -> AnyNetwork -> [PortfolioHistory] -> Either Failure ()
-refuseTwoChains scope net histories = refuseStaleBlock "statement" (databaseNaming histories) net (staleUnder scope net histories)
+refuseTwoChains :: String -> StatementScope -> AnyNetwork -> [PortfolioHistory] -> Either Failure ()
+refuseTwoChains counting scope net histories = refuseStaleBlock counting (databaseNaming histories) net (staleUnder scope net histories)
 
 -- | Refuse what would rest on a stale block of a network: a statement,
 -- the confirmation of a payment
--- ("Haskoin.Wallet.Report.PaymentConfirmation"), or the figures of
--- activity ("Haskoin.Wallet.Activity"), as the word given names it in the
+-- ("Haskoin.Wallet.Report.PaymentConfirmation"), an export
+-- ('refuseExport'), or the figures of activity
+-- ("Haskoin.Wallet.Activity"), as the word given names it in the
 -- sentence. It is given how the portfolios are named, the network, and
--- each portfolio that the statement, the confirmation or the figures rest
--- on whose last sync reached a block that is stale ('Stale'), with the
--- height of that block, in the order of the portfolios. The refusal names
--- the first one.
+-- each portfolio that this rests on and whose last sync reached a block
+-- that is stale ('Stale'), with the height of that block, in the order of
+-- the portfolios. The refusal names the first one.
 --
 -- The chain sometimes replaces its last blocks with others: a
 -- reorganisation. A sync that ends for one portfolio alone after that,
@@ -542,6 +547,59 @@ refuseStaleBlock counting naming net stale =
         <> counting
         <> " would count blocks that the chain may have replaced. Run hw sync first"
 
+-- | An unconfirmed transaction between two portfolios that one of them has
+-- not read yet
+data UnreadTransfer = UnreadTransfer
+  { unreadTxid :: !TxHash,
+    -- | The portfolio that has the transaction
+    unreadOf :: !PortfolioRef,
+    -- | The portfolio that has an address in it and must sync first
+    unreadBy :: !PortfolioRef
+  }
+
+-- | Refuse an export of every portfolio of the database, named as the
+-- sentence names it: the journal of exportjournal or the spreadsheet of
+-- exportsheet. It is given the last block with a confirmed transaction of
+-- any portfolio and the transfers that a portfolio has not read, on each
+-- network that has some, and the histories of every portfolio. Only the
+-- syncs of the histories are read, so they need no transaction. This is
+-- the one place that states the rules of the exports.
+--
+-- An export goes to an accountant, as a statement does. A payment that
+-- the chain no longer has must not be in it. Neither must a transfer
+-- between two portfolios of which one side is not read yet, since it would
+-- pass for a payment to somebody else. So it goes by the rules of a
+-- statement of now that covers every wallet: it has every transaction up
+-- to now, and the rule about the end of a day has no use for it.
+--
+-- Those rules go by blocks. An export also has the unconfirmed
+-- transactions, which a statement leaves out, so it has a rule of its own
+-- for a transfer among them.
+--
+-- As for a statement, a network that no portfolio ever synced with refuses
+-- nothing ('refuseNeverSynced'): an offline computer gets its exports.
+refuseExport :: String -> Map.Map AnyNetwork BlockHeight -> Map.Map AnyNetwork [UnreadTransfer] -> [PortfolioHistory] -> Either Failure ()
+refuseExport export lastBlocks unread histories =
+  forM_ (networksOf histories) $ \net -> do
+    refuseNeverSynced export EveryWallet net histories
+    refuseTwoChains export EveryWallet net histories
+    refuseAhead export EveryWallet net (Map.lookup net lastBlocks) histories
+    forM_ (Map.findWithDefault [] net unread) $ \transfer ->
+      syncFirst $
+        "The last sync of "
+          <> nameOf transfer.unreadBy
+          <> " on "
+          <> net.name
+          <> " did not read the unconfirmed transaction "
+          <> shortHashText transfer.unreadTxid
+          <> " between it and "
+          <> nameOf transfer.unreadOf
+          <> ": the "
+          <> export
+          <> " could miss transactions. Run hw sync first"
+  where
+    nameOf = cs . portfolioRefName (databaseNaming histories)
+
 -- | The portfolios under a statement of a scope, on a network, whose
 -- last sync reached a block that is stale, each with the height of that
 -- block: among the portfolios the statement covers, and each other
@@ -556,9 +614,9 @@ staleUnder scope net histories =
     covers scope (historyRef history) || any (isJust . confirmedIn . listedTxInfo) transactions
   ]
 
--- | The refusal of a statement, of a confirmation, or of the figures of
--- activity, that a plain sync clears, with its sentence: the failure with the reason
--- that says so ('SyncFirst')
+-- | The refusal of a statement, of a confirmation, of an export, or of the
+-- figures of activity, that a plain sync clears, with its sentence: the
+-- failure with the reason that says so ('SyncFirst')
 syncFirst :: String -> Either Failure a
 syncFirst = Left . failureBecause SyncFirst
 

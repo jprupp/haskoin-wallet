@@ -23,6 +23,11 @@
 -- the configuration gives now ('journalBeforeCommand'). A command that
 -- only reads the database does so when no command holds the lock of the
 -- commands, and leaves the journal alone while one does.
+--
+-- exportjournal is refused while a portfolio must sync first
+-- ('refuseBeforeSync'). The journal hw keeps never is. hw writes it with
+-- nobody there to run a sync, ledger refuses a journal that includes a
+-- missing file, and the next sync writes it again.
 module Haskoin.Wallet.Commands.Journal
   ( cmdExportJournal,
     journalAfter,
@@ -43,6 +48,7 @@ import Data.Text.Encoding (encodeUtf8)
 import Haskoin.Wallet.Cli.Command
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Cli.Wrap (warn)
+import Haskoin.Wallet.Commands.LastSync (refuseBeforeSync)
 import Haskoin.Wallet.Commands.Run (WhenBusy (..), afterCommand, besideCommand, runDBResponse)
 import Haskoin.Wallet.Commands.Scope (listedPools)
 import Haskoin.Wallet.Commands.TagFilter (txSelection)
@@ -82,6 +88,11 @@ import UnliftIO.Exception (tryAny)
 -- transactions txs lists with the same options, in any portfolio, and
 -- states no balances at its end ('txSelection').
 --
+-- The journal is refused while a portfolio must sync first, whatever the
+-- tags ('refuseBeforeSync'). A payment to a portfolio that did not read
+-- it would be posted as an expense, and the reader of the file could not
+-- tell.
+--
 -- The file is written whole, and a path that is taken is refused, as
 -- for every file hw writes. The user deletes the old journal first.
 cmdExportJournal :: Config -> FilePath -> TxTagFilter -> IO Response
@@ -91,6 +102,7 @@ cmdExportJournal cfg file kept =
     portfolios <- lift getAllPortfolios
     when (null portfolios) $ failWith noWallets
     selected <- txSelection cfg portfolios kept
+    refuseBeforeSync cfg "journal" portfolios
     journal <- journalNow cfg selected portfolios
     liftEitherIO $ writeFileBytes file journal
     return $ ResponseFile file
@@ -101,7 +113,8 @@ cmdExportJournal cfg file kept =
 -- configuration gives to tags ("Haskoin.Wallet.Export.Journal"). With a
 -- selection, it is the journal of the transactions the selection keeps.
 -- Without one, exportjournal and the journal hw keeps write the same
--- bytes.
+-- bytes. It refuses nothing for a portfolio that is behind: that is for
+-- 'cmdExportJournal', since the journal hw keeps must always be there.
 --
 -- The transactions are those txs lists for each portfolio, on each
 -- network hw shows. They are read whole, in a few queries for each

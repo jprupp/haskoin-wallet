@@ -462,7 +462,7 @@ spec = do
     prop "answers exactly when the account statement of the portfolio alone is not refused for two states of the chain, whichever last sync reached a stale block" $
       forAll syncedHistory $ \((own, others, reached), (staleness, reachedByPortfolio1)) ->
         isRight (activityBeside (staleHeight reachedByPortfolio1) staleness reached (const cet) others months own)
-          `shouldBe` isRight (refuseTwoChains (OnePortfolio mainPortfolioRef) (AnyNetwork btc) (historiesOf reached staleness reachedByPortfolio1 own others))
+          `shouldBe` isRight (refuseTwoChains "statement" (OnePortfolio mainPortfolioRef) (AnyNetwork btc) (historiesOf reached staleness reachedByPortfolio1 own others))
 
     -- The months are those the activity gives as whole. Which months are
     -- whole is stated above, month by month.
