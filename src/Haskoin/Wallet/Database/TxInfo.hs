@@ -106,6 +106,7 @@ module Haskoin.Wallet.Database.TxInfo
     summaryUnconfirmed,
     mempoolSummaries,
     mempoolAddresses,
+    mempoolSpends,
     summaryAddresses,
     liveSummary,
     liveSummaries,
@@ -1133,6 +1134,15 @@ mempoolAddresses :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT Failure 
 mempoolAddresses pool = do
   inMempool <- mempoolSummaries pool Nothing
   return $ Set.fromList $ concatMap (summaryAddresses . snd) inMempool
+
+-- | The coins of the pool that its live transactions in the mempool
+-- spend, each with the transaction. A sync that finds one of them among
+-- the unspent coins of the store read two states of the transactions
+-- (@coinsUnspent@ of "Haskoin.Wallet.Sync").
+mempoolSpends :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT Failure (DB m) (Map OutPoint TxHash)
+mempoolSpends pool = do
+  inMempool <- mempoolSummaries pool Nothing
+  return $ Map.fromList [(outpoint, tid) | (tid, summary) <- inMempool, outpoint <- spentOutpoints summary]
 
 -- | The addresses of the portfolio that a transaction spends from or pays
 summaryAddresses :: TxSummary n -> [Address n]

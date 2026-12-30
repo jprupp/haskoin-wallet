@@ -47,7 +47,7 @@ import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.RawTx (hasRawTx, insertRawTx, lookupRawTx)
 import Haskoin.Wallet.Database.TxInfo (ChainStatus (..), ListedTx (..), MyInputs (..), MyOutputs (..), TxInfo (..), TxSummary (..), TxType (..), listedTxsAfter, markTxInfoDead, repsertSummary, summaryKinds, txInfoHash, txInfoKey, txsAfter)
 import Haskoin.Wallet.Database.TxLabel (setTxLabel, txLabel)
-import Haskoin.Wallet.Failure (Failure, Reason (Declined, SyncFirst), ServerReason (ServerNotReady), failureBecause, failureSaying, orFail, serverFailure)
+import Haskoin.Wallet.Failure (Failure, FailureKind (..), Reason (Declined, SyncFirst), ServerReason (ServerNotReady), failureBecause, failureKind, failureSaying, orFail, serverFailure)
 import Haskoin.Wallet.HwTestUtils (Chain (..), chainStore, inMempool, takingTx)
 import Haskoin.Wallet.Keys (AccountKind (..), ForeignKind (..), legacyPath, networkForeignKinds)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), portfolioNetworks)
@@ -633,6 +633,14 @@ spec = do
         pool <- account
         result <- lift $ runExceptT $ syncWith fewerCoinsStore pool
         liftIO $ result `shouldBe` Left "The store counts 2 coins for the addresses to update but listed 1"
+
+    -- The store says 60000 each time it is asked, and lists one coin of
+    -- 50000. Nothing changed, so another sync would meet the same.
+    it "goes by the coins of a store that counts another amount for the address, each time it is asked" $
+      inDatabaseE $ do
+        pool <- account
+        _ <- syncWith (paymentStore {fakeBalances = [Store.Balance (externalAddr 0) (Satoshi 60000) (Satoshi 0) 1 1 (Satoshi 60000)]}) pool
+        balances pool `dbShouldBeE` (50000, 0, 1)
 
     it "refuses a store that lists fewer transactions than it counts" $
       inDatabaseE $ do
@@ -1972,6 +1980,120 @@ spec = do
                            )
                          ]
                        )
+
+  -- Another wallet pays the first receiving address 30000, and the
+  -- portfolio syncs. That wallet then raises the fee of its payment during
+  -- the next sync, and the portfolio pays for it: the new payment is one of
+  -- 29000. It comes after the balances were read, and before the
+  -- transactions of the address are listed. There is one transaction and
+  -- one coin at the address all along.
+  describe "A sync during which a payment received is replaced by one of another amount" $ do
+    let syncOn chain pool = sync cfg (chainStore chain 1700000000) pool Incremental noQuestion
+        lessPaid = fundingTx 9 [(externalAddr 0, 29000), (otherAddr 0, 69000)]
+        replacedMeanwhile = do
+          pool <- account
+          chain <- liftIO $ newIORef (Chain 800002 [(unsettledPayment, Nothing)])
+          _ <- syncOn chain pool
+          synced <- syncPools cfg (btcStores (whenAskedForListings (writeIORef chain (Chain 800002 [(lessPaid, Nothing)])) (chainStore chain 1700000000))) [On btc pool] Incremental noQuestion
+          return (pool, chain, synced)
+        -- The amount of each transaction alive, and what the first address
+        -- received
+        received pool = do
+          alive <- filter (not . chainDead . chainOf) <$> txsAfter pool Nothing Nothing
+          accId <- bip44Id pool
+          rows <- lift $ P.selectList [DBAddressAccount P.==. accId, DBAddressInternal P.==. False, DBAddressIndex P.==. 0] []
+          return (summaryAmount . txInfoSummary <$> alive, [dBAddressBalanceReceived row | P.Entity _ row <- rows])
+
+    it "leaves the network out, not ready, and names the address" $
+      inDatabaseE $ do
+        (_, _, synced) <- replacedMeanwhile
+        liftIO $
+          (syncedPools synced, syncedDown synced)
+            `shouldBe` ( [],
+                         [ ( AnyNetwork btc,
+                             serverFailure (AnyNetwork btc) (Just ServerNotReady) $
+                               "The unconfirmed transactions of btc changed during the sync: the store at https://api.haskoin.com/btc/ no longer gives the address "
+                                 <> "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj the balance that it gave before. "
+                                 <> "What hw read could mix two states of these transactions, so hw did not keep it. Run hw sync"
+                           )
+                         ]
+                       )
+
+    it "keeps the first payment, and the address received its amount" $
+      inDatabaseE $ do
+        (pool, _, _) <- replacedMeanwhile
+        received pool `dbShouldBeE` ([30000], [30000])
+
+    it "has the second payment after the next sync, and the address received its amount" $
+      inDatabaseE $ do
+        (pool, chain, _) <- replacedMeanwhile
+        _ <- syncOn chain pool
+        received pool `dbShouldBeE` ([29000], [29000])
+
+  -- The portfolio paid 40000 from its coin of 50000 at the first receiving
+  -- address, with 1000 of fee and 9000 of change, and synced. The node of
+  -- the store drops the payment while the next sync reads. The coin of
+  -- 50000 is then unspent again, and the change is gone: one coin before
+  -- and one after.
+  describe "A sync during which the network drops the unconfirmed payment of the portfolio" $ do
+    let syncOn chain pool = sync cfg (chainStore chain 1700000000) pool Incremental noQuestion
+        droppedAt moment = do
+          pool <- account
+          _ <- changeAddress cfg pool Bip44
+          chain <- liftIO $ newIORef (Chain 800002 [(realPaymentTx, Just 800000), (changeSpendTx, Nothing)])
+          _ <- syncOn chain pool
+          synced <- syncPools cfg (btcStores (moment (writeIORef chain realPaymentChain) (chainStore chain 1700000000))) [On btc pool] Incremental noQuestion
+          return (pool, chain, synced)
+
+    forM_ [("the balances were read", whenAskedForListings), ("the transactions were fetched", whenAskedForCoins)] $ \(name, moment) -> do
+      it ("leaves the network out, not ready, when the payment goes after " <> name) $
+        inDatabaseE $ do
+          (_, _, synced) <- droppedAt moment
+          liftIO $ (length (syncedPools synced), [(net, failureKind failure) | (net, failure) <- syncedDown synced]) `shouldBe` (0, [(AnyNetwork btc, OfServer ServerNotReady (AnyNetwork btc))])
+
+      -- 9000 of change, and not the 50000 that the payment spends
+      it ("keeps the payment with its change alone, when the payment goes after " <> name) $
+        inDatabaseE $ do
+          (pool, _, _) <- droppedAt moment
+          summaries pool `dbShouldBeE` [(Just (txHash changeSpendTx), Store.MemRef 1700000000, -41000), (Just realPaymentId, Store.BlockRef 800000 0, 50000)]
+          coins pool `dbShouldBeE` [OutPoint (txHash changeSpendTx) 1]
+          balances pool `dbShouldBeE` (0, 9000, 1)
+
+      -- The coin of 50000 is back, and the pending payment holds it
+      it ("has the payment pending again, as sent, after the next sync, when the payment goes after " <> name) $
+        inDatabaseE $ do
+          (pool, chain, _) <- droppedAt moment
+          _ <- syncOn chain pool
+          ((pendingFlags <$>) <$> pendingTxsAfter pool Nothing Nothing)
+            `dbShouldBeE` [Just (nosigHash changeSpendTx, True, True, False)]
+          balances pool `dbShouldBeE` (50000, 0, 1)
+
+    -- The first address has two coins of 50000. The payment spends the
+    -- first one whole, and another copy of the wallet replaces it with one
+    -- that spends the second. The address has three transactions and one
+    -- coin of 50000 before and after.
+    it "leaves the network out when the payment is replaced by one of another coin of the same amount, and names the coin that it spent" $
+      inDatabaseE $ do
+        pool <- account
+        let secondCoin = fundingTx 2 [(externalAddr 0, 50000)]
+            chainWith spend = Chain 800002 [(realPaymentTx, Just 800000), (secondCoin, Just 800001), (spend, Nothing)]
+            first = coinSpendTx 49000
+        chain <- liftIO $ newIORef (chainWith first)
+        _ <- syncOn chain pool
+        synced <- syncPools cfg (btcStores (whenAskedForCoins (writeIORef chain (chainWith (spendingTx [(txHash secondCoin, 0)] [(otherAddr 0, 48000)]))) (chainStore chain 1700000000))) [On btc pool] Incremental noQuestion
+        liftIO $
+          (syncedPools synced, syncedDown synced)
+            `shouldBe` ( [],
+                         [ ( AnyNetwork btc,
+                             serverFailure (AnyNetwork btc) (Just ServerNotReady) $
+                               "The unconfirmed transactions of btc changed during the sync: the store at https://api.haskoin.com/btc/ lists the coin "
+                                 <> "a16ab47fec4dadea83515835516e9240df6507475dd0f0c8cd4eba835cfd080e:0, which the transaction "
+                                 <> "99d17f0d7d9f0ffacb5befd61ff9c733885849017e8035eff2e0ddea61923a59 that it gave before spends. "
+                                 <> "What hw read could mix two states of these transactions, so hw did not keep it. Run hw sync"
+                           )
+                         ]
+                       )
+        coins pool `dbShouldBeE` [OutPoint (txHash secondCoin) 0]
 
   -- The wallet is synced as far as the block 800002, and the block 800003
   -- comes during a sync, which began with 800002 as the best block. The
@@ -3788,6 +3910,20 @@ spec = do
 
     it "refuses a coin of a transaction that the listing of its address does not name" $
       coinsAsListed listings [storeCoin (fakeTxHash 3, 0) Nothing (externalAddr 0) 50000] `shouldBe` Left (CoinNotListed (OutPoint (fakeTxHash 3) 0))
+
+    it "takes a coin for agreeing with the live transactions when none in the mempool spends it" $
+      coinsUnspent (Map.fromList [(OutPoint (fakeTxHash 1) 1, fakeTxHash 2)]) [storeCoin (fakeTxHash 1, 0) Nothing (externalAddr 0) 50000] `shouldBe` Right ()
+
+    it "refuses a coin that a live transaction in the mempool spends" $
+      coinsUnspent (Map.fromList [(OutPoint (fakeTxHash 1) 0, fakeTxHash 2)]) [storeCoin (fakeTxHash 1, 0) Nothing (externalAddr 0) 50000] `shouldBe` Left (CoinSpent (OutPoint (fakeTxHash 1) 0) (fakeTxHash 2))
+
+    -- A block came with the payment of 50000
+    it "takes a balance for unchanged when its amount went from unconfirmed to confirmed" $
+      balancesUnchanged [balance] [Store.Balance (externalAddr 0) (Satoshi 50000) (Satoshi 0) 1 1 (Satoshi 50000)] `shouldBe` Right ()
+
+    -- The address received 60000 and spent 10000
+    it "refuses a balance that received more, though it holds the same amount" $
+      balancesUnchanged [balance] [Store.Balance (externalAddr 0) (Satoshi 0) (Satoshi 50000) 1 1 (Satoshi 60000)] `shouldBe` Left (BalanceChanged "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj")
 
     -- The listing of another address names the transaction
     it "refuses a coin at an address that has no listing" $

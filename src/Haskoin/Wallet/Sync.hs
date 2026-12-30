@@ -39,7 +39,7 @@ import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (find, genericLength, nub, partition, sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing)
+import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.String.Conversions (cs)
@@ -778,10 +778,12 @@ accountPlaceName naming place acc =
 --
 -- The unconfirmed transactions can change between two answers too, with
 -- no change of the chain: a payment is replaced, or dropped. The sync
--- sets the listings of the addresses against the transactions and the
--- coins that the store gives after them ('returnedAsListed',
--- 'coinsAsListed'), and fails as for a chain that changed when they do
--- not agree ('agreedAnswers'), before it sends anything again.
+-- sets each answer against those before it: the listings of the addresses
+-- and their coins against the balances ('refuseChangedBalances'), the
+-- transactions and the coins against the listings ('returnedAsListed',
+-- 'coinsAsListed'), and the coins against what the live transactions
+-- spend ('coinsUnspent'). It fails as for a chain that changed when they
+-- do not agree ('agreedAnswers'), before it sends anything again.
 --
 -- A full sync, which the user asks for, is the way out of whatever went
 -- wrong in the database. It goes by nothing the store said before: it
@@ -828,7 +830,8 @@ sync cfg plainStore pool mode watch = do
       then return storeBals
       else (\inMempool -> balancesToLookAt inMempool storeBals addrBals) <$> mempoolAddresses pool
   -- Their transactions, and the summaries to store or to mark dead
-  listings <- listTxs cfg (storeAsOf best store) tell lookedAt
+  let stillCounted = refuseChangedBalances cfg plainStore pool best
+  listings <- listTxs cfg (storeAsOf best store) tell stillCounted lookedAt
   let listed = concatMap snd listings
   (toFetch, live) <-
     if full
@@ -860,8 +863,9 @@ sync cfg plainStore pool mode watch = do
   forM_ (Set.toList fetched.fetchedHeights) $ orderBlock pool
   when full $ lift $ dropUnreadableDead pool
   -- The coins, and the balances they give the addresses of each account
-  unspents <- listCoins (storeAsOf best store) lookedAt
-  agreedAnswers cfg plainStore pool best $ coinsAsListed listings unspents
+  unspents <- listCoins (storeAsOf best store) stillCounted lookedAt
+  spends <- mempoolSpends pool
+  agreedAnswers cfg plainStore pool best $ coinsAsListed listings unspents >> coinsUnspent spends unspents
   refreshed <- syncCoins store pool full lookedAt unspents
   synced <- forM accounts $ \(accId, _) -> lift $ do
     updateAddressBalances accId (balancesFromCoins unspents lookedAt)
@@ -1241,6 +1245,14 @@ refusedAs failure cfg store pool =
 -- A check of the coins alone is not enough. A payment of the wallet with
 -- no change, replaced the same way, leaves no coin to notice: so the
 -- transactions are set against the listings too.
+--
+-- Nor are the transactions behind the coins. A payment of the wallet that
+-- the network drops before the coins are read gives back the coin that it
+-- spent, whose own transaction is listed: the coin was then spendable
+-- beside the live payment that spends it, and the journal did not add up.
+-- And a payment received that is replaced before the listings are read
+-- leaves the amount of the old one in what the address received. So the
+-- coins are set against the live transactions and against the balances.
 data AnswersDisagree
   = -- | A transaction that a listing of this sync names was asked for,
     -- and the store did not return it alive
@@ -1248,6 +1260,12 @@ data AnswersDisagree
   | -- | A coin comes from a transaction that the listing of its address
     -- does not name
     CoinNotListed !OutPoint
+  | -- | A coin is listed as unspent, and the unconfirmed transaction that
+    -- the store returned before spends it
+    CoinSpent !OutPoint !TxHash
+  | -- | The balance of the address, as hw writes it, is another one than
+    -- at the start of the sync
+    BalanceChanged !Text
   deriving (Eq, Show)
 
 -- | Refuse the transactions that the store returned when one that the
@@ -1277,6 +1295,43 @@ coinsAsListed listings unspents =
     namedAt = Map.fromList [(bal.address, Set.fromList ((.txid) <$> refs)) | (bal, refs) <- listings]
     listed coin = maybe True (\addr -> coin.outpoint.hash `Set.member` Map.findWithDefault Set.empty addr namedAt) coin.address
 
+-- | Refuse the coins that the store listed as unspent when a live
+-- transaction of the pool in the mempool spends one: given the coins that
+-- those transactions spend, each with the transaction
+-- ('Haskoin.Wallet.Database.TxInfo.mempoolSpends'), and the coins listed.
+-- A transaction in a block needs no check here: it stays there as long as
+-- the chain does not change, which the last question of the sync asks
+-- ('refuseChangedChain').
+coinsUnspent :: Map OutPoint TxHash -> [Store.Unspent n] -> Either AnswersDisagree ()
+coinsUnspent spends unspents =
+  mapM_ (Left . uncurry CoinSpent) (listToMaybe [(coin.outpoint, tid) | coin <- unspents, Just tid <- [Map.lookup coin.outpoint spends]])
+
+-- | Refuse the balances that a sync began with when the store counts
+-- something else for one of their addresses by now, given its answer
+-- about them. An amount that went from unconfirmed to confirmed is no
+-- change: a block came, and the sync reads as of the one before it
+-- ('storeAsOf').
+balancesUnchanged :: (HwNetwork n) => [Store.Balance n] -> [Store.Balance n] -> Either AnswersDisagree ()
+balancesUnchanged before now =
+  mapM_ (Left . BalanceChanged . addrToText . (.address)) (find changed before)
+  where
+    countedNow = Map.fromList [(bal.address, counted bal) | bal <- now]
+    changed bal = Map.lookup bal.address countedNow /= Just (counted bal)
+    counted bal = (bal.txs, bal.utxo, bal.received, heldAmount bal)
+
+-- | The balances whose addresses do not hold the coins that the store
+-- listed for them: another number of coins, or coins of another amount
+heldOtherwise :: [Store.Unspent n] -> [Store.Balance n] -> [Store.Balance n]
+heldOtherwise unspents = filter $ \bal ->
+  let values = Map.findWithDefault [] bal.address held
+   in (genericLength values, mconcat values) /= (bal.utxo, heldAmount bal)
+  where
+    held = Map.fromListWith (<>) [(addr, [coin.value]) | coin <- unspents, Just addr <- [coin.address]]
+
+-- | What an address holds, confirmed or not
+heldAmount :: Store.Balance n -> Satoshi
+heldAmount bal = bal.confirmed <> bal.unconfirmed
+
 -- | The sentences of answers that do not agree, for the store at the
 -- address given, on the network. They end with the plain sync that
 -- reads one state of the transactions, as those of a chain that changed
@@ -1293,6 +1348,8 @@ answersDisagreeMessage host net disagreement =
     what = case disagreement of
       ListedNotReturned tid -> " no longer has the transaction " <> cs (txHashToHex tid) <> " that it listed"
       CoinNotListed outpoint -> " lists the coin " <> coinText outpoint <> ", and did not list its transaction before"
+      CoinSpent outpoint tid -> " lists the coin " <> coinText outpoint <> ", which the transaction " <> cs (txHashToHex tid) <> " that it gave before spends"
+      BalanceChanged addr -> " no longer gives the address " <> cs addr <> " the balance that it gave before"
 
 -- | The failure of a sync whose store gave answers that do not agree
 -- ('answersDisagreeMessage'). The store is not ready, as one whose chain
@@ -1319,6 +1376,23 @@ agreedAnswers cfg store pool best check = case check of
   Left disagreement -> do
     refuseChangedChain cfg store pool best
     refusedAs answersRefused cfg store pool (Left disagreement)
+
+-- | Refuse what the sync of a pool read when the store counts something
+-- else now than at the start of the sync, for one of the balances given:
+-- those that the listings of the store do not match. It is asked about
+-- their addresses again, and not at all when every listing matches, as in
+-- nearly every sync.
+--
+-- The second answer tells two cases apart. The transactions of an address
+-- changed between two answers of an honest store, and the next sync reads
+-- one state of them ('agreedAnswers'). Or the store still counts what it
+-- does not list, and the caller says what it makes of that: another sync
+-- would meet the same.
+refuseChangedBalances :: (MonadIO m, HwNetwork n) => Config -> Store n -> Pool n -> Store.BlockData n -> [Store.Balance n] -> ExceptT Failure m ()
+refuseChangedBalances cfg store pool best unmatched =
+  unless (null unmatched) $ do
+    now <- fromStore $ storeBalances store ((.address) <$> unmatched)
+    agreedAnswers cfg store pool best $ balancesUnchanged unmatched now
 
 {- The balances -}
 
@@ -1508,16 +1582,19 @@ hashedAs tid raw
 -- match. The addresses are not listed together in one request, because the
 -- store would merge a transaction listed under two of them into one and
 -- the counts could no longer be checked; the listings are asked in
--- parallel instead, as many at a time as the configuration allows.
-listTxs :: (MonadUnliftIO m, HwNetwork n) => Config -> Store n -> Tell -> [Store.Balance n] -> ExceptT Failure (DB m) [(Store.Balance n, [Store.TxRef])]
-listTxs cfg store tell bals = do
+-- parallel instead, as many at a time as the configuration allows. The
+-- balances that do not match first go to the action given, which refuses
+-- those that changed since ('refuseChangedBalances').
+listTxs :: (MonadUnliftIO m, HwNetwork n) => Config -> Store n -> Tell -> ([Store.Balance n] -> ExceptT Failure (DB m) ()) -> [Store.Balance n] -> ExceptT Failure (DB m) [(Store.Balance n, [Store.TxRef])]
+listTxs cfg store tell stillCounted bals = do
   let used = filter ((/= 0) . (.txs)) bals
-  listings <- fromStore $ countedInParallel tell ListingTransactions (configParallelRequests cfg) [storeAddressTxs store bal.address (fromIntegral bal.txs) | bal <- used]
-  forM (zip used listings) $ \(bal, refs) -> do
-    when (fromIntegral (length refs) /= bal.txs) $
-      refusedAnswer store $
-        Left ("The store counts " <> show bal.txs <> " transactions for " <> addrToString bal.address <> " but listed " <> show (length refs))
-    return (bal, refs)
+  listings <- fromStore $ zip used <$> countedInParallel tell ListingTransactions (configParallelRequests cfg) [storeAddressTxs store bal.address (fromIntegral bal.txs) | bal <- used]
+  let unmatched = [listing | listing@(bal, refs) <- listings, genericLength refs /= bal.txs]
+  stillCounted (fst <$> unmatched)
+  forM_ unmatched $ \(bal, refs) ->
+    refusedAnswer store $
+      Left ("The store counts " <> show bal.txs <> " transactions for " <> addrToString bal.address <> " but listed " <> show (length refs))
+  return listings
 
 {- The summaries -}
 
@@ -1649,11 +1726,19 @@ resumeDropped store pool full gone = do
 {- The coins and their raw transactions -}
 
 -- | The coins of the addresses of a pool the sync looks at, all of them:
--- the store must list as many as it counts in their balances
-listCoins :: (MonadIO m, HwNetwork n) => Store n -> [Store.Balance n] -> ExceptT Failure m [Store.Unspent n]
-listCoins store lookedAt = do
+-- the store must list as many as it counts in their balances. The
+-- balances of the addresses that hold other coins than the store counted
+-- first go to the action given, which refuses those that changed since
+-- ('refuseChangedBalances').
+--
+-- An address whose coins add up to another amount, while the store still
+-- counts the same, does not fail the sync: the pool goes by the coins
+-- ('balancesFromCoins').
+listCoins :: (MonadIO m, HwNetwork n) => Store n -> ([Store.Balance n] -> ExceptT Failure m ()) -> [Store.Balance n] -> ExceptT Failure m [Store.Unspent n]
+listCoins store stillCounted lookedAt = do
   let counted = sum $ (.utxo) <$> lookedAt
   unspents <- fromStore $ storeUnspents store ((.address) <$> lookedAt)
+  stillCounted (heldOtherwise unspents lookedAt)
   when (fromIntegral (length unspents) /= counted) $
     refusedAnswer store $
       Left ("The store counts " <> show counted <> " coins for the addresses to update but listed " <> show (length unspents))

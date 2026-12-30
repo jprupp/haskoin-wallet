@@ -2756,10 +2756,10 @@ then.
 
 An unconfirmed payment can change while `sync` reads too: its sender replaces
 it, or the network drops it. `sync` asks the server several questions about
-a portfolio, one after the other. The transactions of the first answers and
-the coins of the last ones could then be of two different payments. `sync`
-compares the answers. When they do not agree, it leaves the portfolio as it
-was before, and names the network as not synced:
+a portfolio, one after the other. The balances and the transactions of the
+first answers and the coins of the last ones could then be of two different
+payments. `sync` compares the answers. When they do not agree, it leaves the
+portfolio as it was before, and names the network as not synced:
 
 ```console
 btc  not synced: The unconfirmed transactions of btc changed during the sync:

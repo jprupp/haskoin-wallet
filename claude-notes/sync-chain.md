@@ -16,9 +16,15 @@ being on another chain, and `sync --new-chain`.
   undone, `servernotready`. A new question to the store goes before it. It
   asks `plainStore`: no step of the status line, no event of `--events`.
 - The unconfirmed transactions can change between two answers too. The pure
-  checks `returnedAsListed` and `coinsAsListed` set the listings against the
-  transactions and the coins; `agreedAnswers` refuses, `servernotready`,
-  after it asked `refuseChangedChain`, which gives its own sentence first.
+  checks: `returnedAsListed` and `coinsAsListed` (the listings against the
+  transactions and the coins), `coinsUnspent` (no coin that a live unconfirmed
+  transaction spends). `agreedAnswers` refuses, `servernotready`, after it
+  asked `refuseChangedChain`, which gives its own sentence first.
+- A listing or the coins of an address that do not match its balance:
+  `refuseChangedBalances` asks for that balance again. Another answer is a
+  change during the sync, refused as above. The same answer is a store that
+  does not add up: a wrong count keeps its own sentence, with no reason, and a
+  wrong amount alone refuses nothing (the pool goes by the coins).
 - Nothing a pool keeps as confirmed is above the block it reached. The history
   and the coins are read through `storeAsOf best`, which gives a later block
   as the mempool, and `balancesFromCoins` splits the balances the same way. A
@@ -65,8 +71,9 @@ being on another chain, and `sync --new-chain`.
 - A block that comes during a sync: `whenAskedForBalances (writeIORef chain
   later) (chainStore chain time)` in `SyncSpec`. Through hw: `laterBlockSpec`
   of `Workflow/LastSyncSpec.hs`.
-- A payment replaced during a sync: the same with `whenAskedForTransactions`
-  or `whenAskedForCoins`. Through hw: `withChainActingAtTransactions`.
+- A payment replaced or dropped during a sync: the same with
+  `whenAskedForListings`, `whenAskedForTransactions` or `whenAskedForCoins`.
+  Through hw: `withChainActingAtTransactions`.
 - The `Chain` of `HwTestUtils.hs` names a block by its height alone: it can be
   shorter, never another chain at the same height. Shorten it during a sync
   with `withChainAskedForBalancesLater`.
