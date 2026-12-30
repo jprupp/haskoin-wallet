@@ -230,7 +230,7 @@ import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
 import Haskoin.Wallet.Database.Address
-import Haskoin.Wallet.Database.BestBlock (bestHeight, getConfirmations)
+import Haskoin.Wallet.Database.BestBlock (confirmationsHeight, getConfirmations)
 import Haskoin.Wallet.Database.Coin (coinOutpoint, coinRows, readBlock, setLockedByUser, userLockedCoins)
 import Haskoin.Wallet.Database.Contact (addContactDated, contactAt, contactText, networkContacts, setContactLabel, tagContact)
 import Haskoin.Wallet.Database.PendingTx (PendingTx (..), findPendingTx, intercalateAnd, pendingTxs, setPendingTxLabel, txInfoOf)
@@ -283,7 +283,7 @@ accountRecords portfolio withTransactions held@(_, acc) = case accountPool acc o
 -- | The records of an account ('accountRecords'), given its pool
 poolAccountRecords :: (MonadUnliftIO m, HwNetwork n) => Pool n -> Portfolio -> Bool -> (DBAccountId, DBAccount) -> ExceptT Failure (DB m) [Record]
 poolAccountRecords pool portfolio withTransactions (accId, acc) = do
-  heightM <- bestHeight net
+  heightM <- confirmationsHeight pool
   settings <- lift tagSettings
   labelled <- lift $ labelledAddresses accId
   tagged <- lift $ accountAddressTags accId
@@ -334,7 +334,6 @@ poolAccountRecords pool portfolio withTransactions (accId, acc) = do
         }
   return $ keyRecord : addressRecords settings labelled tagged <> chainRecords <> pendingRecords <> coinRecords
   where
-    net = pool.poolNetwork
     kind = accountKind acc
     origin = originText (accountOrigin kind (portfolioFingerprint portfolio) (accountPath portfolio acc))
     -- Every record names the account it is of: its origin, and its
@@ -500,7 +499,10 @@ recordTagSettings r = [(tag, Map.lookup tag colours, tag `elem` locks) | tag <- 
     locks = rights (readTag <$> fromMaybe [] (recordTagLocks r))
 
 -- | The height of a block a transaction or a coin is in, once six blocks
--- confirm it, as the BIP asks: before that, the height may still change
+-- confirm it, as the BIP asks: before that, the height may still change.
+-- The blocks are counted up to the height given, that of the pool
+-- ('confirmationsHeight'), so that blocks which replaced that one never
+-- settle it.
 settledHeight :: Maybe BlockHeight -> Store.BlockRef -> Maybe Natural
 settledHeight heightM block = case block of
   Store.BlockRef height _ | getConfirmations heightM block >= 6 -> Just (fromIntegral height)

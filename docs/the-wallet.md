@@ -1594,6 +1594,15 @@ the network: the blocks of every portfolio say where a statement stops.
 [`activity`](transactions.md#hw-activity) is refused in the same way, for
 the portfolio that it shows.
 
+A payment confirmation is refused in the same way, with `the confirmation` in
+place of `the statement`. The payment could be in one of the blocks that were
+replaced: the chain may then not have it, and the report would certify a
+payment that nobody received. The portfolios that count are those that have
+the transaction, on the side that the report is for. So a portfolio that
+`--wallet` or `--portfolio` leaves out does not hold a confirmation back. The
+other rules of this part are for the statements alone: a confirmation is made
+when a portfolio is only behind the others.
+
 `hw` knows this from the syncs themselves. Each sync of a portfolio asks its
 server about the block that the last sync of every other portfolio of the
 network reached, and `hw` keeps the answer with that portfolio: whether the
@@ -1602,7 +1611,10 @@ portfolios that stopped at different heights are seen too. A block that the
 server does not have yet counts as replaced: a sync with a server that is
 behind gives the same refusal. The refusal ends with the next sync of the
 portfolio that it names, or when a later sync of another portfolio finds the
-block in the chain again.
+block in the chain again. Until then, [`txs`](transactions.md#hw-txs) and
+[`coins`](coins.md#hw-coins) count the confirmations of that portfolio no
+further than the block that its own last sync reached, even when `hw` knows a
+newer block.
 
 `hw` also refuses a statement, for a day or for now, when a portfolio it
 covers has an address on a network and never synced there, while another
@@ -1688,6 +1700,10 @@ whose text is in the folder `fonts` of the source.
 >   confirm a payment that never happened. Run `sync` once the transaction
 >   is in a block. `hw` also refuses a transaction that was replaced or
 >   dropped.
+> - **`hw` refuses a payment confirmation when the last sync of a portfolio
+>   that made or received the payment reached a block that the chain replaced
+>   since.** The chain may no longer have the payment. Run `sync`, then
+>   `report` again, as **The last sync** explains above.
 > - **A payment confirmation uses none of your labels.** A statement
 >   describes a transaction by its [label](addresses.md#hw-label) or by a
 >   [contact](address-book.md#hw-contacts), since it goes to your accountant. A confirmation

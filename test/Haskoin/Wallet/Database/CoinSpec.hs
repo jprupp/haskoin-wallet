@@ -54,6 +54,7 @@ import Haskoin.Wallet.Database.TxLabel (setTxLabel)
 import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Keys (AccountKind (..), PoolPath (..), legacyPath)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
+import Haskoin.Wallet.Report.Statement (SyncedTo (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Util (liftMaybe)
@@ -240,6 +241,15 @@ unspendable accId minConf = withPoolOf accId $ \pool ->
 spendableOf :: DBAccountId -> ExceptT Failure (DB IO) Word64
 spendableOf accId = coinsSpendable <$> withPoolOf accId coinTotals
 
+-- | What the coins of the account are worth at each of the addresses given
+totalsAtAddresses :: DBAccountId -> [Text] -> ExceptT Failure (DB IO) (Map Text CoinTotals)
+totalsAtAddresses accId addrs = withPoolOf accId $ \pool -> coinTotalsAtAddresses pool accId addrs
+
+-- | Those of the addresses given that hold coins of the account, each with
+-- the balance of its coins
+balancesAt :: DBAccountId -> [Text] -> ExceptT Failure (DB IO) [(DBAddress, CoinBalance)]
+balancesAt accId addrs = withPoolOf accId $ \pool -> coinBalancesAt pool [accId] addrs
+
 -- | Lock the coin the user names, as lockcoin does without --network
 lockNamed :: OutPoint -> ExceptT Failure (DB IO) (Place, JsonCoin 'Btc)
 lockNamed outpoint = fmap placedOnBtc . lockCoin =<< walletCoin newConfig (AtActive Nothing) Nothing outpoint
@@ -257,6 +267,14 @@ labelTx accId tid label = do
 -- | The best block of Bitcoin at a height
 bestAt :: BlockHeight -> ExceptT Failure (DB IO) ()
 bestAt height = lift $ updateBest btc (fakeBlockHash 1) height 1700000000
+
+-- | The last sync of the pool of an account stopped at a height, in a
+-- block that the chain replaced since: a later sync of another portfolio
+-- wrote the best block of Bitcoin, at the second height given
+staleAt :: DBAccountId -> BlockHeight -> BlockHeight -> ExceptT Failure (DB IO) ()
+staleAt accId reached best = do
+  withPoolOf accId $ \pool -> poolSyncedTo (SyncedTo reached (fakeBlockHash 2) seenTime) pool >> poolStale pool
+  bestAt best
 
 -- | A pending transaction of the pool of an account spending the first
 -- payment
@@ -589,6 +607,16 @@ listingSpec =
         bestAt 799990
         listed accId Nothing Nothing `dbShouldBeE` [(firstCoin, 1, Nothing)]
 
+    -- The payment is in the block 800000. The portfolio reached the block
+    -- 800001, which the chain replaced, and the best block is 800005: 2
+    -- confirmations, and not 6.
+    it "counts up to the block its portfolio reached when the chain replaced that block since" $
+      inDatabaseE $ do
+        accId <- account
+        _ <- refresh accId [confirmedPayment]
+        staleAt accId 800001 800005
+        listed accId Nothing Nothing `dbShouldBeE` [(firstCoin, 2, Nothing)]
+
     it "counts from the best block of the account's network, not another's" $
       inDatabaseE $ do
         accId <- account
@@ -836,6 +864,28 @@ spendableSpec =
         bestAt 800099
         spendable accId 1 `dbShouldBeE` [OutPoint (txHash coinbase) 0]
 
+    -- The payment is in the block 800000: it has 2 confirmations at the
+    -- block 800001 that its portfolio reached, and would have 6 at the
+    -- best block
+    it "offers a coin of a portfolio whose block the chain replaced only for the confirmations it had at that block" $
+      inDatabaseE $ do
+        accId <- account
+        _ <- refresh accId [confirmedPayment]
+        staleAt accId 800001 800005
+        spendable accId 2 `dbShouldBeE` [firstCoin]
+        spendable accId 3 `dbShouldBeE` []
+        unspendable accId 3 `dbShouldBeE` [(firstCoin, BelowMinConf)]
+
+    -- The coinbase is in the block 800000: 99 confirmations at the block
+    -- 800098, and 100 at the best block
+    it "holds back a coinbase that matured only in blocks that the last sync of its portfolio does not stand under" $
+      inDatabaseE $ do
+        accId <- account
+        lift $ insertRawTx coinbase
+        _ <- refresh accId [storeCoin (txHash coinbase, 0) (Just 800000) (externalAddr 0) 312500000]
+        staleAt accId 800098 800099
+        spendable accId 1 `dbShouldBeE` []
+
     -- The coinbase is in block 800000, and has 99 confirmations
     it "says why it holds back a coinbase coin with 99 confirmations: it is immature" $
       inDatabaseE $ do
@@ -1008,7 +1058,7 @@ balancesSpec =
         summarise accId thirdPaymentTx
         -- The third payment, unconfirmed and someone else's, cannot be
         -- spent yet
-        coinTotalsAtAddresses btc accId ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg"]
+        totalsAtAddresses accId ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg"]
           `dbShouldBeE` Map.fromList [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", CoinTotals 50000 50000), ("1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", CoinTotals 50000 20000)]
         spendableOf accId `dbShouldBeE` 70000
 
@@ -1025,10 +1075,10 @@ balancesSpec =
       inDatabaseE $ do
         accId <- account
         _ <- refresh accId [secondPayment]
-        coinTotalsAtAddresses btc accId ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg"]
+        totalsAtAddresses accId ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg"]
           `dbShouldBeE` Map.fromList [("1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", CoinTotals 20000 20000)]
-        coinTotalsAtAddresses btc accId ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"] `dbShouldBeE` Map.empty
-        coinTotalsAtAddresses btc accId [] `dbShouldBeE` Map.empty
+        totalsAtAddresses accId ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"] `dbShouldBeE` Map.empty
+        totalsAtAddresses accId [] `dbShouldBeE` Map.empty
 
     -- The first address still holds its coin of 50000, and can spend
     -- nothing
@@ -1037,7 +1087,7 @@ balancesSpec =
         accId <- account
         _ <- refresh accId [confirmedPayment, secondPayment]
         spendingFirst accId
-        coinTotalsAtAddresses btc accId ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg"]
+        totalsAtAddresses accId ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg"]
           `dbShouldBeE` Map.fromList [("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", CoinTotals 50000 0), ("1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg", CoinTotals 20000 20000)]
         spendableOf accId `dbShouldBeE` 20000
 
@@ -1054,7 +1104,7 @@ balancesSpec =
         summarise accId firstPaymentTx
         summarise accId ownPaymentTx
         _ <- refresh accId [ownChange]
-        coinTotalsAtAddresses btc accId ["17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn"] `dbShouldBeE` Map.fromList [("17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", CoinTotals 19000 19000)]
+        totalsAtAddresses accId ["17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn"] `dbShouldBeE` Map.fromList [("17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn", CoinTotals 19000 19000)]
         spendableOf accId `dbShouldBeE` 19000
 
     it "count a coinbase once it has matured" $
@@ -1090,12 +1140,14 @@ accountWithAddresses = do
 -- | A page of the addresses of the account that hold coins, as balances
 -- lists them: each by its derivation path, with the balance of its coins
 balancesListed :: DBAccountId -> Maybe (DBAddress, CoinBalance) -> Maybe Natural -> ExceptT Failure (DB IO) [(Text, CoinBalance)]
-balancesListed accId afterM countM = map (\(addr, balance) -> (pathText (addrPath addr), balance)) <$> coinBalancesAfter UsualOrder btc [accId] noTagFilter afterM countM
+balancesListed accId afterM countM = withPoolOf accId $ \pool ->
+  map (\(addr, balance) -> (pathText (addrPath addr), balance)) <$> coinBalancesAfter UsualOrder pool [accId] noTagFilter afterM countM
 
 -- | The derivation paths of a page of the addresses of the account that
 -- hold coins, as `balances --reverse` lists them
 balancePathsReversed :: DBAccountId -> Maybe (DBAddress, CoinBalance) -> Maybe Natural -> ExceptT Failure (DB IO) [Text]
-balancePathsReversed accId afterM countM = map (pathText . addrPath . fst) <$> coinBalancesAfter ReverseOrder btc [accId] noTagFilter afterM countM
+balancePathsReversed accId afterM countM = withPoolOf accId $ \pool ->
+  map (pathText . addrPath . fst) <$> coinBalancesAfter ReverseOrder pool [accId] noTagFilter afterM countM
 
 -- | A confirmed coin of a value at an address, paid by a transaction
 paidAt :: Word8 -> Address 'Btc -> Natural -> Store.Unspent 'Btc
@@ -1165,7 +1217,7 @@ coinBalanceSpec =
         accId <- accountWithAddresses
         _ <- refresh accId [confirmedPayment, secondPayment, paidAt 4 (internalAddr 0) 90000]
         -- After the largest, 90000 at /1/0: 50000 and 20000
-        largest <- coinBalancesAt btc [accId] ["17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn"]
+        largest <- balancesAt accId ["17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn"]
         (map fst <$> balancesListed accId (listToMaybe largest) Nothing) `dbShouldBeE` ["/0/0", "/0/1"]
         balancesListed accId (listToMaybe largest) (Just 1) `dbShouldBeE` [("/0/0", CoinBalance 50000 50000 0 0 0 0)]
 
@@ -1174,7 +1226,7 @@ coinBalanceSpec =
         accId <- accountWithAddresses
         _ <- refresh accId [paidAt 4 (internalAddr 0) 20000, paidAt 5 (externalAddr 1) 20000, paidAt 6 (externalAddr 0) 20000]
         -- After /0/1: the change address /1/0, with the same total
-        second <- coinBalancesAt btc [accId] ["1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg"]
+        second <- balancesAt accId ["1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg"]
         (map fst <$> balancesListed accId (listToMaybe second) Nothing) `dbShouldBeE` ["/1/0"]
 
     -- 90000 at /1/0, 50000 at /0/0 and 20000 at /0/1
@@ -1195,7 +1247,7 @@ coinBalanceSpec =
         accId <- accountWithAddresses
         _ <- refresh accId [confirmedPayment, secondPayment, paidAt 4 (internalAddr 0) 90000]
         -- After the 50000 at /0/0: the 90000 at /1/0
-        middle <- coinBalancesAt btc [accId] ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"]
+        middle <- balancesAt accId ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj"]
         balancePathsReversed accId (listToMaybe middle) Nothing `dbShouldBeE` ["/1/0"]
 
     it "lists the addresses with the same total after a given one with --reverse: those of the paths before it" $
@@ -1203,7 +1255,7 @@ coinBalanceSpec =
         accId <- accountWithAddresses
         _ <- refresh accId [paidAt 4 (internalAddr 0) 20000, paidAt 5 (externalAddr 1) 20000, paidAt 6 (externalAddr 0) 20000]
         -- After /0/1: the receiving address /0/0, with the same total
-        second <- coinBalancesAt btc [accId] ["1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg"]
+        second <- balancesAt accId ["1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg"]
         balancePathsReversed accId (listToMaybe second) Nothing `dbShouldBeE` ["/0/0"]
 
     -- 50000 at /0/0, 20000 at /0/1 and 90000 at /1/0, asked about two
@@ -1438,7 +1490,7 @@ tokensSpec =
       inDatabaseE $ do
         cashId <- cashAccountWithTokens
         -- Total 50000 + 30000 = 80000, spendable 50000, locked by tokens 30000
-        (map snd <$> coinBalancesAfter UsualOrder bch [cashId] noTagFilter Nothing Nothing) `dbShouldBeE` [CoinBalance 80000 50000 0 0 0 30000]
+        (map snd <$> withPoolOf cashId (\pool -> coinBalancesAfter UsualOrder pool [cashId] noTagFilter Nothing Nothing)) `dbShouldBeE` [CoinBalance 80000 50000 0 0 0 30000]
 
     it "is refused by lockcoin, which says it needs no lock" $
       inDatabaseE $ do
@@ -1541,8 +1593,8 @@ bothTypesSpec =
 
     it "give the balance of the coins at the addresses of both accounts, the largest first" $
       inDatabaseE $ do
-        (_, legacyId, segwitId) <- bothFunded
-        (map (\(addr, balance) -> (dBAddressAddress addr, balance)) <$> coinBalancesAfter UsualOrder btc [legacyId, segwitId] noTagFilter Nothing Nothing)
+        (pool, legacyId, segwitId) <- bothFunded
+        (map (\(addr, balance) -> (dBAddressAddress addr, balance)) <$> coinBalancesAfter UsualOrder pool [legacyId, segwitId] noTagFilter Nothing Nothing)
           `dbShouldBeE` [ ("1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", CoinBalance 50000 50000 0 0 0 0),
                           ("bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc", CoinBalance 30000 30000 0 0 0 0)
                         ]
@@ -1550,15 +1602,16 @@ bothTypesSpec =
     -- 20000 at the first receiving address of each account
     it "list the addresses of both accounts with the same total in the order of the accounts, and go on after one of them" $
       inDatabaseE $ do
+        pool <- testPool
         (legacyId, _) <- testNewAcc
         (segwitId, _) <- testNewSegwitAcc
         extendChainTo legacyId AddrExternal 1
         extendChainTo segwitId AddrExternal 1
         _ <- refreshCoins btc legacyId (const seenTime) [externalAddr 0] [paidAt 4 (externalAddr 0) 20000]
         _ <- refreshCoins btc segwitId (const seenTime) [segwitExternalAddr 0] [paidAt 5 (segwitExternalAddr 0) 20000]
-        both <- coinBalancesAfter UsualOrder btc [legacyId, segwitId] noTagFilter Nothing Nothing
+        both <- coinBalancesAfter UsualOrder pool [legacyId, segwitId] noTagFilter Nothing Nothing
         liftIO $ map (dBAddressAddress . fst) both `shouldBe` ["1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj", "bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc"]
-        (map (dBAddressAddress . fst) <$> coinBalancesAfter UsualOrder btc [legacyId, segwitId] noTagFilter (listToMaybe both) Nothing)
+        (map (dBAddressAddress . fst) <$> coinBalancesAfter UsualOrder pool [legacyId, segwitId] noTagFilter (listToMaybe both) Nothing)
           `dbShouldBeE` ["bc1qynnywxcvs9dwuqk8h53xzn9kpeyprgqeacxwtc"]
 
 {- A coin two test networks report -}

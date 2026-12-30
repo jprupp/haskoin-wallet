@@ -8,7 +8,8 @@
 -- portfolio on a network, which the best block of the network cannot
 -- stand for: each pool is synced apart. The settled block stored with
 -- it, a hundred blocks below. And whether a later sync of another pool
--- still found the block of a pool in the chain.
+-- still found the block of a pool in the chain, and the height that the
+-- confirmations of a pool are counted up to, which goes by it.
 module Haskoin.Wallet.Database.BestBlockSpec (spec) where
 
 import Control.Monad.Trans (lift)
@@ -32,6 +33,7 @@ spec = do
   staleSpec
   lastSyncSpec
   settledSpec
+  confirmationsHeightSpec
   confirmationsSpec
 
 {- Fixtures -}
@@ -385,6 +387,59 @@ settledSpec =
     -- A chain of 101 blocks has the heights 0 to 100
     it "is the first block of a chain that has a hundred blocks or fewer above it" $
       (settledHeightBelow <$> [0, 40, 100, 101]) `shouldBe` [0, 0, 0, 1]
+
+{- The height the confirmations of a pool are counted up to -}
+
+-- Portfolio 0 reached the block 814037. A later sync of another portfolio
+-- wrote the best block of Bitcoin, 814038.
+confirmationsHeightSpec :: Spec
+confirmationsHeightSpec =
+  describe "The height that the confirmations of a pool are counted up to" $ do
+    let behindBest = do
+          pool <- testPool
+          lift $ updateSyncedBlock pool reachedBitcoin 1698522463 settledBitcoin seenTime
+          lift $ updateBest btc nextBitcoinBlock 814038 1698523063
+          return pool
+
+    it "is unknown before the first sync of the network" $
+      inDatabaseE $ do
+        pool <- testPool
+        confirmationsHeight pool `dbShouldBeE` Nothing
+
+    it "is that of the best block of the network for a pool that is behind it on the same chain" $
+      inDatabaseE $ do
+        pool <- behindBest
+        confirmationsHeight pool `dbShouldBeE` Just 814038
+
+    it "is that of the block its own last sync reached for a pool that is stale" $
+      inDatabaseE $ do
+        pool <- behindBest
+        poolStale pool
+        confirmationsHeight pool `dbShouldBeE` Just 814037
+
+    -- The pool reached the block 814038, and the server of a later sync of
+    -- another portfolio was behind, at the block 814037
+    it "is that of the best block of the network for a pool that is stale above it" $
+      inDatabaseE $ do
+        pool <- testPool
+        lift $ updateSyncedBlock pool (SyncedBlock nextBitcoinBlock 814038) 1698523063 settledBitcoin seenTime
+        lift $ updateBest btc bitcoinBlock 814037 1698522463
+        poolStale pool
+        confirmationsHeight pool `dbShouldBeE` Just 814037
+
+    it "is that of the best block of the network for a pool that never synced there" $
+      inDatabaseE $ do
+        pool <- testPool
+        lift $ updateBest btc nextBitcoinBlock 814038 1698523063
+        confirmationsHeight pool `dbShouldBeE` Just 814038
+
+    it "is that of the best block of the network again once the block of the pool is found in the chain again" $
+      inDatabaseE $ do
+        pool <- behindBest
+        other <- (`portfolioPool` btc) <$> nextPortfolioOf testMnemonic
+        poolStale pool
+        lift $ markOthers other []
+        confirmationsHeight pool `dbShouldBeE` Just 814038
 
 {- Confirmations -}
 

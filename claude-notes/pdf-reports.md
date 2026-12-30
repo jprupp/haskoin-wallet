@@ -9,11 +9,13 @@ by.
 
 - Each pool of a history comes with its own last sync (`PoolSync`), which
   `poolSync` of `Commands/Report.hs` reads from `d_b_synced_block`. The rules
-  are `refuseBehind` and `reachedByAll` (`Report/Statement.hs`). The payment
-  confirmation alone reads the best block (`getBest`), for its confirmations.
+  are `refuseBehind` and `reachedByAll` (`Report/Statement.hs`).
+- The payment confirmation alone counts up to the best block (`getBest`), and
+  goes by the sync of a pool for one rule: `staleOfSide` gives
+  `refuseStaleBlock` the stale pools of its side that have the transaction.
 - `refuseStaleBlock` is the one rule and sentence for two states of the
-  chain: it names the first stale pool (`sync-chain.md`) among those that
-  `staleUnder` gives `refuseTwoChains`, and those `monthlyActivity` gives it.
+  chain: it names the first stale pool (`sync-chain.md`) among those its
+  caller gives: `refuseTwoChains`, `monthlyActivity`, `paymentConfirmation`.
   It compares no hash. Through hw: `portfolio1Stale`; by real syncs: `SyncSpec`.
 - A transaction row has no block hash, only a height and a time. Do not tell
   two blocks apart by a time of a transaction against the time of a sync:

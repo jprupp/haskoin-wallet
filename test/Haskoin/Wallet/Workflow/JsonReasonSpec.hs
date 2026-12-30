@@ -41,6 +41,7 @@ spec = do
   questionSpec
   syncFirstSpec
   twoStatesSpec
+  staleConfirmationSpec
   inPortfolioSpec
   chainSpec
   recoverSpec
@@ -174,6 +175,17 @@ twoStatesSpec =
         syncedTwoPortfolios home
         portfolio1Stale home
         jsonText home ["activity"] `shouldReturn` (ExitFailure 1, twoStatesText)
+
+-- portfolio0 paid 40000 to portfolio1 in the block 800001, and one sync
+-- brought both to the block 800002. The block of portfolio1 is stale here.
+staleConfirmationSpec :: Spec
+staleConfirmationSpec =
+  describe "The whole answer of report --payment when the last sync of the portfolio paid reached a block that the chain replaced since, with --json" $
+    it "has the reason syncfirst, as the answer for a statement has" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        syncedTwoPortfolios home
+        portfolio1Stale home
+        jsonText home ["report", home </> "receipt.pdf", "--payment", txidArg paymentToPortfolio1, "--portfolio", "1"] `shouldReturn` (ExitFailure 1, staleConfirmationText)
 
 -- A program names the portfolio of its command with --in-wallet and
 -- --in-portfolio. The home has portfolio0 and portfolio1 of the test
@@ -408,6 +420,15 @@ twoStatesText :: Text
 twoStatesText =
   [r|{
   "error": "The block that the last sync of portfolio1 on btc reached, at height 800002, was not in the chain at a later sync of another portfolio: the figures would count blocks that the chain may have replaced. Run hw sync first",
+  "reason": "syncfirst",
+  "type": "error"
+}
+|]
+
+staleConfirmationText :: Text
+staleConfirmationText =
+  [r|{
+  "error": "The block that the last sync of portfolio1 on btc reached, at height 800002, was not in the chain at a later sync of another portfolio: the confirmation would count blocks that the chain may have replaced. Run hw sync first",
   "reason": "syncfirst",
   "type": "error"
 }

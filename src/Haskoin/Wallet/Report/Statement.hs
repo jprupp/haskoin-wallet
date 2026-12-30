@@ -476,19 +476,23 @@ refuseTwoChains :: StatementScope -> AnyNetwork -> [PortfolioHistory] -> Either 
 refuseTwoChains scope net histories = refuseStaleBlock "statement" (databaseNaming histories) net (staleUnder scope net histories)
 
 -- | Refuse what would rest on a stale block of a network: a statement,
--- or the figures of activity ("Haskoin.Wallet.Activity"), as the word
--- given names it in the sentence. It is given how the portfolios are
--- named, the network, and each portfolio that the statement or the
--- figures rest on whose last sync reached a block that is stale
--- ('Stale'), with the height of that block, in the order of the
--- portfolios. The refusal names the first one.
+-- the confirmation of a payment
+-- ("Haskoin.Wallet.Report.PaymentConfirmation"), or the figures of
+-- activity ("Haskoin.Wallet.Activity"), as the word given names it in the
+-- sentence. It is given how the portfolios are named, the network, and
+-- each portfolio that the statement, the confirmation or the figures rest
+-- on whose last sync reached a block that is stale ('Stale'), with the
+-- height of that block, in the order of the portfolios. The refusal names
+-- the first one.
 --
 -- The chain sometimes replaces its last blocks with others: a
 -- reorganisation. A sync that ends for one portfolio alone after that,
 -- as when the server fails partway or after a sending, leaves another
 -- portfolio with the balances of the blocks that were replaced. A
 -- statement of both would add up balances of two states of the chain
--- that never stood together, and name one block for them.
+-- that never stood together, and name one block for them. A confirmation
+-- would count the blocks of the new chain on top of a transaction that
+-- this chain may not have.
 --
 -- Nothing a portfolio keeps of its own sync shows it. The chain that
 -- replaces a block ends higher than that block, so the two portfolios
@@ -536,8 +540,8 @@ staleUnder scope net histories =
     covers scope (historyRef history) || any (isJust . confirmedIn . listedTxInfo) transactions
   ]
 
--- | The refusal of a statement, or of the figures of activity, that a
--- plain sync clears, with its sentence: the failure with the reason
+-- | The refusal of a statement, of a confirmation, or of the figures of
+-- activity, that a plain sync clears, with its sentence: the failure with the reason
 -- that says so ('SyncFirst')
 syncFirst :: String -> Either Failure a
 syncFirst = Left . failureBecause SyncFirst

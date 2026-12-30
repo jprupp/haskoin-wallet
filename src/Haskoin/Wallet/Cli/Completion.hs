@@ -110,7 +110,7 @@ import Haskoin.Wallet.Database.TxInfo (mempoolSummaries, ownTransaction, txidsSt
 import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Indexer.Address (runsIndexer)
 import Haskoin.Wallet.Keys (AccountKind, indexFits, kindNamed)
-import Haskoin.Wallet.Network (AnyNetwork, HwNetwork, On (..), networkNamed, onNetwork, portfolioNetworks, withAnyNetwork)
+import Haskoin.Wallet.Network (AnyNetwork, HwNetwork, On (..), networkNamed, onNetwork, portfolioNetworks)
 import Haskoin.Wallet.ShortId (ShortId, pickCoin, pickHash, shortCoinText, shortHashText, shortIdDigits, shortIdOf, walletTxsNamed)
 import Haskoin.Wallet.Tx.BumpFee (marksReplaceable)
 import Haskoin.Wallet.Tx.SignData (TxSignData (..), isSigned, shownHash)
@@ -442,7 +442,7 @@ walletCoinsStarting cfg looked options typed = do
   fmap concat . forM accounts $ \(accId, acc) -> case accountPool acc of
     On net pool -> do
       rows <- coinsStarting accId (takeWhile isHexDigit (take 64 typed)) askedFor
-      listed <- fromRight [] <$> runExceptT (spendingOf net >>= \rules -> mapM (toJsonCoin rules pool) rows)
+      listed <- fromRight [] <$> runExceptT (spendingOf pool >>= \rules -> mapM (toJsonCoin rules pool) rows)
       return [On net coin | coin <- listed, typed `isPrefixOf` coinAsTyped typed (jsonCoinOutpoint coin)]
 
 -- | A coin in the form of the word typed: by the short id typed when the
@@ -726,7 +726,7 @@ addressesToSpendFrom typed = do
       then return []
       else do
         found <- forM candidates $ \(accId, acc, addrs) -> do
-          totals <- fromRight Map.empty <$> withAnyNetwork (accountNetwork acc) (\net -> runExceptT (coinTotalsAtAddresses net accId addrs))
+          totals <- fromRight Map.empty <$> case accountPool acc of On _ pool -> runExceptT (coinTotalsAtAddresses pool accId addrs)
           return (Map.keys (Map.filter ((> 0) . coinsSpendable) totals))
         return $ fewEnough (nub (offeredAddresses typed (concat found)))
 

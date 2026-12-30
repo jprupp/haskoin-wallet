@@ -1392,13 +1392,14 @@ listingSpec =
     -- Each payment is labelled and spent by the transaction after it, so
     -- every second transaction shows the label of a coin: 4
     -- transactions, then 40. The statements: 2 for the rows, 1 for the
-    -- best block, 1 for the labels, 3 for the rows of the addresses (the
+    -- best block, 1 for the block the pool reached, 1 for the labels, 3 for
+    -- the rows of the addresses (the
     -- accounts of the pool, then the addresses of its bip44 account and
     -- of its bip84 one), 1 for the labels of the coins, 3 for the tags
     -- (those of the transactions, the accounts, those of the addresses),
     -- 3 for the accounts of the database (the wallet, its portfolio, its
     -- accounts), 1 for the contacts, 1 for the balance:
-    -- 2 + 1 + 1 + 3 + 1 + 3 + 3 + 1 + 1 = 16.
+    -- 2 + 1 + 1 + 1 + 3 + 1 + 3 + 3 + 1 + 1 = 17.
     it "reads a listing of forty transactions in as many statements as one of four" $
       inDatabaseE $ do
         pool <- testPool
@@ -1408,9 +1409,9 @@ listingSpec =
               lift $ setTxLabel pool (fakeTxHash (2 * n - 1)) "Salary"
             statementsOfListing = snd <$> lift (countingStatements (runExceptT (txsAfter pool Nothing Nothing)))
         mapM_ paidAndSpent [1, 2]
-        statementsOfListing `dbShouldBeE` 16
+        statementsOfListing `dbShouldBeE` 17
         mapM_ paidAndSpent [3 .. 20]
-        statementsOfListing `dbShouldBeE` 16
+        statementsOfListing `dbShouldBeE` 17
 
     it "gives the summary rows of the transactions the pool has, among those asked for" $
       inDatabaseE $ do

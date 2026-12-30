@@ -1603,7 +1603,7 @@ poolTotal pool = sum . map (accountTotal . snd) <$> poolAccounts pool
 listedTxsAfter :: (MonadUnliftIO m, HwNetwork n) => ListingOrder -> Pool n -> Maybe TxsCursor -> Maybe Natural -> ExceptT Failure (DB m) [(ListedTx n, TxsCursor)]
 listedTxsAfter order pool afterM countM = do
   rows <- summaryRowsAfter order pool Nothing (position <$> afterM) countM
-  heightM <- bestHeight pool.poolNetwork
+  heightM <- confirmationsHeight pool
   infos <- chainTxInfos pool heightM rows
   start <- case (afterM, order) of
     (Just cursor, _) -> return (txsCursorBalance cursor)
@@ -1671,7 +1671,7 @@ listedRow listed cursor = listed `seq` cursor `seq` (listed, cursor)
 wholeHistory :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT Failure (DB m) [ListedTx n]
 wholeHistory pool = do
   rows <- summaryRowsAfter UsualOrder pool Nothing Nothing Nothing
-  heightM <- bestHeight pool.poolNetwork
+  heightM <- confirmationsHeight pool
   infos <- chainTxInfosBy (\_ _ -> return []) pool heightM rows
   total <- lift $ poolTotal pool
   return $! fst <$> withBalances UsualOrder total infos
@@ -1798,7 +1798,7 @@ keptTxsAfterBy lookedUpAtMost order pool kept afterM countM
   | not (isTxFiltered kept) = listedTxsAfter order pool afterM countM
   | otherwise = do
       rows <- keptSummaryRowsAfter lookedUpAtMost order pool kept (position <$> afterM) countM
-      heightM <- bestHeight pool.poolNetwork
+      heightM <- confirmationsHeight pool
       total <- lift $ poolTotal pool
       throughs <- amountsThroughEach order pool rows
       infos <- chainTxInfos pool heightM rows
@@ -2003,7 +2003,7 @@ amountsThroughQuery pool standing tid =
 storedTxInfo :: (MonadUnliftIO m, HwNetwork n) => Pool n -> TxHash -> ExceptT Failure (DB m) (Maybe (TxInfo n))
 storedTxInfo pool tid = do
   rowM <- lift $ P.get (txInfoKey pool tid)
-  heightM <- bestHeight pool.poolNetwork
+  heightM <- confirmationsHeight pool
   fmap snd . listToMaybe <$> chainTxInfos pool heightM (maybeToList rowM)
 
 -- | The summary rows of the pool among the transactions given, by the
@@ -2018,7 +2018,8 @@ summaryRowsAmong pool txids =
 -- | The stored summaries of transactions on the chain as hw reports
 -- them, each with its id, in the order of the rows given: the rows of a
 -- page of txs, of a whole history, or one row. The confirmations are
--- counted from the best height given, none for a dead transaction. The
+-- counted up to the height given, that of the pool
+-- ('confirmationsHeight'), none for a dead transaction. The
 -- label of each, the labels and the tags of its addresses, its contacts
 -- and the addresses another portfolio holds are those of today
 -- ('fillTxInfos'). So are the transactions that replaced a dead one

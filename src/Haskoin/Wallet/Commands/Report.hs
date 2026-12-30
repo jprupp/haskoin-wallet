@@ -95,7 +95,9 @@ import Numeric.Natural (Natural)
 -- portfolio whose last sync stopped under a block the statement counts
 -- ('Haskoin.Wallet.Report.Statement.refuseAhead'), and so does a
 -- portfolio whose last sync reached a block that the chain replaced
--- since ('Haskoin.Wallet.Report.Statement.refuseTwoChains').
+-- since ('Haskoin.Wallet.Report.Statement.refuseTwoChains'). That last
+-- refusal is the one that a payment confirmation has too, for the
+-- portfolios of its side that have the transaction.
 --
 -- Everything that can refuse the report comes first: the options that do
 -- not go together, the days, the last syncs, a missing price. The server
@@ -137,7 +139,7 @@ cmdReport cfg opts =
         histories <- paymentHistories cfg work portfolios named txid
         best <- forM (networksOf histories) $ \net -> (net,) <$> getBest net
         zoneAt <- liftIO $ localZonesAt (paymentTimes best histories)
-        counted <- orFail $ paymentConfirmation scope zoneAt txid opts.addresses best histories
+        counted <- liftEither $ paymentConfirmation scope zoneAt txid opts.addresses best histories
         priced <- orFail $ maybe Right paymentValued valuation counted
         hashes <- blockHashesAt cfg (paymentBlocksUnnamed priced)
         let payment =
@@ -312,7 +314,8 @@ zoneAtEndOf day = do
 -- of the newest sync of any portfolio there, and a statement says of
 -- each portfolio no more than its own last sync knows (@poolSync@).
 -- 'wholeHistory' still reads its height, for the confirmations of each
--- transaction, a count that a statement does not show.
+-- transaction ('Haskoin.Wallet.Database.BestBlock.confirmationsHeight'), a
+-- count that a statement does not show.
 statementAt :: Config -> [Portfolio] -> (ZoneAt -> [PortfolioHistory] -> Either Failure statement) -> ExceptT Failure (DB IO) statement
 statementAt cfg portfolios worked = do
   histories <- forM portfolios $ \portfolio -> do
@@ -363,8 +366,10 @@ poolSync portfolio pool = do
 -- portfolio named by a program does not hold ('heldAt').
 --
 -- Each history says how far its portfolio is synced, as every history
--- does (@poolHistory@). A confirmation does not go by it: it counts the
--- confirmations up to the best block of the network
+-- does (@poolHistory@). A confirmation counts the confirmations up to the
+-- best block of the network, and not up to the block of its portfolio.
+-- It goes by that block for one thing: it is refused when the block is
+-- stale, since the best block is then on another branch of the chain
 -- ('paymentConfirmation').
 paymentHistories :: Config -> Workplace -> [Portfolio] -> HashRef -> TxHash -> ExceptT Failure (DB IO) [PortfolioHistory]
 paymentHistories cfg work portfolios named txid = do

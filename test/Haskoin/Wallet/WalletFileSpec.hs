@@ -42,6 +42,7 @@ import Haskoin.Wallet.Database.TxLabel (setTxLabel, txLabel)
 import Haskoin.Wallet.Failure (Failure, failureText)
 import Haskoin.Wallet.Keys (AccountKind (..), PublicSeed (..), seedPortfolioKeys)
 import Haskoin.Wallet.Network (AnyNetwork (..))
+import Haskoin.Wallet.Report.Statement (SyncedTo (..))
 import Haskoin.Wallet.Tags (ShownTag (..), TagColor (..), colorName, readTagColor, tagText)
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
@@ -389,6 +390,22 @@ exportSpec =
         (accId, _) <- mainWithAddress
         lift $ setTxLabel (portfolioPool portfolio btc) (fakeTxHash 1) "First salary"
         lift $ paymentStored (portfolioPool portfolio btc) 800002
+        lift $ coinStored accId True
+        records <- walletRecords [portfolio]
+        liftIO $ map recordHeight (take 2 (drop 1 records)) `shouldBe` [Nothing, Nothing]
+
+    -- The portfolio reached the block 800004, which the chain replaced:
+    -- the payment had 5 confirmations there. The best block, 800005, would
+    -- make 6.
+    it "give a transaction and a coin no height when the blocks that would make six are of a chain that the portfolio never read" $
+      inDatabaseE $ do
+        portfolio <- testPortfolio
+        (accId, _) <- mainWithAddress
+        let pool = portfolioPool portfolio btc
+        lift $ setTxLabel pool (fakeTxHash 1) "First salary"
+        poolSyncedTo (SyncedTo 800004 (fakeBlockHash 1) seenTime) pool
+        poolStale pool
+        lift $ paymentStored pool 800005
         lift $ coinStored accId True
         records <- walletRecords [portfolio]
         liftIO $ map recordHeight (take 2 (drop 1 records)) `shouldBe` [Nothing, Nothing]

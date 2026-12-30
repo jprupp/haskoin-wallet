@@ -23,6 +23,10 @@ being on another chain, and `sync --new-chain`.
 - The row has `stale`: a later sync of another pool of the network did not
   find the reached block in the main chain of its store. `report` and
   `activity` refuse on it (`pdf-reports.md`); `sync` prints nothing of it.
+- The confirmations of a pool, in `txs`, `coins`, `--min-conf`, the maturity
+  of a mined coin and `exportwallet`, are counted up to `confirmationsHeight`
+  (`Database/BestBlock.hs`), never `bestHeight`: a stale pool stops at its own
+  block, or at a lower best block. Through hw: `portfolio1LeftOut`, then `portfolio1Stale`.
 - Each sync writes it for every other pool of the network, both ways
   (`markOthers`), from `staleElsewhere` of `chainSeen`, in the savepoint of
   the sync. A pool's own sync clears its own (`updateSyncedBlock`).

@@ -47,8 +47,8 @@
 --   function stays free of this module, and reads in a test as the
 --   sentence it answers. The one exception is pure code that refuses for
 --   a reason: only it knows the reason, so it answers @Either@
---   t'Failure', as the statements of report do
---   ("Haskoin.Wallet.Report.Statement"), and the check of the version
+--   t'Failure', as the statements and the payment confirmation of report
+--   do ("Haskoin.Wallet.Report.Statement"), and the check of the version
 --   of a database ("Haskoin.Wallet.Database.Migration").
 --
 -- * The store has failures of its own, told apart by their constructors

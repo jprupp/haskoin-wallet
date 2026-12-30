@@ -149,9 +149,9 @@ retaggedAnswer work retag followedM accId addr = do
 addressShown :: DBAddress -> ExceptT Failure (DB IO) (AddressView, AddressFunds, [ShownTag])
 addressShown addr = do
   acc <- getAccountById (dBAddressAccount addr)
-  On net pool <- return (accountPool acc)
+  On _ pool <- return (accountPool acc)
   everSynced <- lift $ poolEverSynced pool
-  totals <- coinTotalsAtAddresses net (dBAddressAccount addr) [dBAddressAddress addr]
+  totals <- coinTotalsAtAddresses pool (dBAddressAccount addr) [dBAddressAddress addr]
   tags <- lift $ addressTags addr
   return (addressView addr, fundsAt everSynced totals addr, tags)
 

@@ -81,6 +81,7 @@ module Haskoin.Wallet.Report.PaymentConfirmation
 where
 
 import Control.Monad (forM, unless, when)
+import Data.Bifunctor (first)
 import Data.List (nub, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (listToMaybe)
@@ -94,10 +95,11 @@ import Data.Type.Equality ((:~:) (..))
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Amounts (showCoins)
-import Haskoin.Wallet.Database.BestBlock (BestBlock (..))
+import Haskoin.Wallet.Database.BestBlock (BestBlock (..), Staleness (..))
 import Haskoin.Wallet.Database.Portfolio (Placed (..), PortfolioRef (..), WalletNaming (..), portfolioRefName, walletName)
 import Haskoin.Wallet.Database.TxInfo
-import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), sameNetwork)
+import Haskoin.Wallet.Failure (Failure, failureSaying)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), onNetwork, sameNetwork)
 import Haskoin.Wallet.Report.Layout
 import Haskoin.Wallet.Report.Price (priceText, valueAt, valueText)
 import Haskoin.Wallet.Report.Statement
@@ -140,7 +142,9 @@ data PaymentConfirmation = PaymentConfirmation
     -- | That block and the blocks built on it, up to the last sync
     paymentConfirmations :: !Natural,
     -- | The best block of the network, which the newest sync of any
-    -- portfolio reached: the confirmations are counted up to it
+    -- portfolio reached: the confirmations are counted up to it. It is
+    -- in the chain of the payment, since no portfolio of the side is
+    -- stale.
     paymentSynced :: !(Maybe BlockNamed),
     -- | The addresses the confirmation lists, the one paid the most
     -- first: those of others for a payment sent, and those of the
@@ -196,25 +200,41 @@ paymentPartial payment = paymentLeftOut payment > 0
 -- block the confirmation names for them. A statement goes by the sync
 -- of each portfolio instead ('refuseBehind'), which a confirmation has
 -- no use for: it states one transaction, and nothing of what a
--- portfolio holds. The function gives the zone of the clock of the
--- computer at a time.
+-- portfolio holds. A portfolio of the side may be behind the best block:
+-- the newest sync found the block of that portfolio in its chain, so the
+-- blocks up to the best one do confirm the transaction. The function
+-- gives the zone of the clock of the computer at a time.
 --
--- It is refused when the wallet does not have the transaction, when the
--- transaction is not in a block, when the scope has no part in it, when
--- it has no single payer, when it pays nobody, and when an address
+-- It is refused first when a portfolio of the side that has the
+-- transaction on that network is stale: its last sync reached a block
+-- that a later sync of another portfolio did not find in the chain. The
+-- best block is then on a chain that this portfolio never read, where the
+-- transaction may be in no block. The confirmation would certify a
+-- payment that may not exist, with confirmations that no block gave it.
+-- The rule and the sentence are those of the statements
+-- ('refuseStaleBlock'), with the reason
+-- 'Haskoin.Wallet.Failure.SyncFirst'. This comes before what the
+-- transaction itself is refused for, since all of that rests on what the
+-- stale portfolio read. A stale portfolio that is not of the side
+-- refuses nothing: the confirmation rests on nothing it holds.
+--
+-- It is also refused when the wallet does not have the transaction, when
+-- the transaction is not in a block, when the scope has no part in it,
+-- when it has no single payer, when it pays nobody, and when an address
 -- given is not one it pays. Each refusal says which.
-paymentConfirmation :: StatementScope -> ZoneAt -> TxHash -> [Text] -> [(AnyNetwork, Maybe BestBlock)] -> [PortfolioHistory] -> Either String PaymentConfirmation
+paymentConfirmation :: StatementScope -> ZoneAt -> TxHash -> [Text] -> [(AnyNetwork, Maybe BestBlock)] -> [PortfolioHistory] -> Either Failure PaymentConfirmation
 paymentConfirmation asked zoneAt txid listed networks histories =
   -- The first view of the side, or else the first of all, whose network
   -- the refusal of a side with no part then tells of
   case [view | view@(On _ (Placed ref _)) <- everyView, covers scope ref] <> everyView of
-    [] -> Left ("The wallet has no transaction " <> named)
+    [] -> Left (failureSaying ("The wallet has no transaction " <> named))
     -- The same keys hold coins on every test network, and a transaction
     -- is of one of them: the one where the side has it. Another
     -- portfolio may hold the same txid on another network, and its view
     -- must not choose the network for a side that it is not part of.
-    On net (Placed _ firstInfo) : _ ->
-      confirmationOn net firstInfo [(ref, info) | On viewNet (Placed ref info) <- everyView, Just Refl <- [sameNetwork viewNet net]]
+    On net (Placed _ firstInfo) : _ -> do
+      refuseStaleBlock "confirmation" naming net (staleOfSide (AnyNetwork net))
+      first failureSaying $ confirmationOn net firstInfo [(ref, info) | On viewNet (Placed ref info) <- everyView, Just Refl <- [sameNetwork viewNet net]]
   where
     -- The confirmation of the transaction on its network, given what it
     -- means to the first portfolio of the side that sees it, and to each
@@ -296,6 +316,16 @@ paymentConfirmation asked zoneAt txid listed networks histories =
         On net (PoolHistory _ transactions) <- historyPools history,
         info <- listedTxInfo <$> transactions,
         namedBy info
+      ]
+    -- The portfolios of the side that have the transaction on a network
+    -- and are stale there, each with the height its last sync reached
+    staleOfSide :: AnyNetwork -> [(PortfolioRef, BlockHeight)]
+    staleOfSide net =
+      [ (historyRef history, syncedToHeight reached)
+      | history <- coveredBy scope histories,
+        pool@(On _ (PoolHistory (PoolReached reached Stale) transactions)) <- historyPools history,
+        onNetwork pool == net,
+        any (namedBy . listedTxInfo) transactions
       ]
     -- Whether the hash given names a transaction: its txid does, and
     -- while it is in preparation, so does the hash of the transaction

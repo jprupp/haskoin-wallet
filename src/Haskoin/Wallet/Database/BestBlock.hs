@@ -2,8 +2,9 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | The best block of each network the wallet synced with: what the
--- confirmations are counted from, and what the lock time of a new
--- transaction is drawn from. Also the two blocks each pool keeps of its
+-- confirmations are counted from ('confirmationsHeight' has the one
+-- exception), and what the lock time of a new transaction is drawn from.
+-- Also the two blocks each pool keeps of its
 -- last sync: the block the sync reached, which tells that pool whether the
 -- chain moved under it, and whose time says up to when the pool knows the
 -- network, and a settled block below it, which tells whether the store is
@@ -32,16 +33,18 @@ module Haskoin.Wallet.Database.BestBlock
     lastSync,
     poolEverSynced,
     updateSyncedBlock,
+    confirmationsHeight,
     getConfirmations,
   )
 where
 
 import Conduit (MonadUnliftIO)
-import Control.Monad (forM, void)
+import Control.Monad (forM, join, void)
 import Control.Monad.Except
 import Control.Monad.Reader (MonadTrans (lift))
 import Data.Bytewise.Json (FromJSON (..), ToJSON (..), object, withObject, (.:), (.=))
-import Data.Maybe (isJust)
+import Data.List (sort)
+import Data.Maybe (catMaybes, isJust, listToMaybe)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import Data.Time (UTCTime)
@@ -53,7 +56,7 @@ import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Failure (Failure, failureSaying)
-import Haskoin.Wallet.Network (NetworkRecord)
+import Haskoin.Wallet.Network (HwNetwork, NetworkRecord)
 import Haskoin.Wallet.Util (jsonTime, liftMaybe)
 import Numeric.Natural (Natural)
 
@@ -88,8 +91,10 @@ word32 stored
   | stored >= 0 && stored <= fromIntegral (maxBound :: Word32) = Just (fromIntegral stored)
   | otherwise = Nothing
 
--- | The height of the best block of a network, which the confirmations are
--- counted from
+-- | The height of the best block of a network, which the newest sync of
+-- any pool there reached. What a pool shows or spends counts its
+-- confirmations up to 'confirmationsHeight' instead, which is this height
+-- unless the pool is stale.
 bestHeight :: (MonadUnliftIO m, NetworkRecord net) => net -> ExceptT Failure (DB m) (Maybe BlockHeight)
 bestHeight net = fmap (.blockHeight) <$> getBest net
 
@@ -147,8 +152,11 @@ syncedBlock = storedBlock dBSyncedBlockBlock dBSyncedBlockHeight
 -- a block of one chain, the main chain of the store at that sync: what
 -- they hold can be added up. A statement of report and the figures of
 -- activity refuse to rest on a pool that is stale
--- ('Haskoin.Wallet.Report.Statement.refuseStaleBlock'), and the sync of
--- that pool ends it.
+-- ('Haskoin.Wallet.Report.Statement.refuseStaleBlock'), and so does the
+-- confirmation of a payment of that pool. The views still show the pool,
+-- as its own last sync left it, and count its confirmations up to the
+-- block of that sync ('confirmationsHeight'). The sync of the pool ends
+-- it.
 data Staleness
   = -- | The block was in the main chain of the store at the last sync of
     -- any pool of the network
@@ -376,13 +384,53 @@ syncedBlockKey pool = DBSyncedBlockKey pool.poolPortfolio (poolNetworkName pool)
 
 {- Confirmations -}
 
--- | The confirmations of a transaction or a coin at a block, counted from
--- the best block: none in the mempool, one at the best block itself, and
--- one when the best block is unknown or behind. They are counted as
--- natural numbers, which no height can overflow.
+-- | The height that the confirmations of the transactions and the coins
+-- of a pool are counted up to: that of the best block of its network, or
+-- nothing before the first sync there. For a pool that is stale
+-- (the type t'Staleness'), it is the height of the block that its own last
+-- sync reached, when that is the lower of the two.
+--
+-- A pool is often behind the best block of its network, which the newest
+-- sync of any pool wrote. That sync found the block of this pool in its
+-- chain, so the blocks up to the best one stand on the transactions of
+-- this pool: each of them confirms what the pool holds.
+--
+-- The block of a stale pool was not in that chain. The best block then
+-- stands on another branch, which this pool never read and which may not
+-- have its transactions at all. A payment in the one block that the
+-- chain replaced would gain confirmations from the very blocks that took
+-- its place. So the count stops where the knowledge of the pool stops,
+-- and it goes on from the best block again after the next sync of the
+-- pool, or after a sync of another pool that finds the block in the chain
+-- again. A stale pool stands above the best block when the newest sync
+-- used a store that is behind. The best block then stays the limit: fewer
+-- confirmations are the safe side for a payment that asks for some.
+--
+-- A listing reads this once, and counts each of its rows with
+-- 'getConfirmations'. The block of a pool that is not stale is not used:
+-- a view that has no use for it must not fail on one that does not read,
+-- as for 'poolEverSynced'.
+confirmationsHeight :: (MonadUnliftIO m, HwNetwork n) => Pool n -> ExceptT Failure (DB m) (Maybe BlockHeight)
+confirmationsHeight pool = do
+  bestM <- bestHeight pool.poolNetwork
+  staleM <- join <$> storedOf staleHeight pool
+  return . listToMaybe . sort $ catMaybes [bestM, staleM]
+  where
+    -- The height of the block when it is stale: nothing inside for one in
+    -- the main chain, and nothing at all for a height that does not read
+    staleHeight :: DBSyncedBlock -> Maybe (Maybe BlockHeight)
+    staleHeight row = case stalenessOf (dBSyncedBlockStale row) of
+      Stale -> Just <$> word32 (dBSyncedBlockHeight row)
+      InMainChain -> Just Nothing
+
+-- | The confirmations of a transaction or a coin at a block, counted up
+-- to the height given, that of 'confirmationsHeight' for what a pool
+-- holds: none in the mempool, one in the block at that height itself, and
+-- one when the height is unknown or lower. They are counted as natural
+-- numbers, which no height can overflow.
 getConfirmations :: Maybe BlockHeight -> Store.BlockRef -> Natural
 getConfirmations _ (Store.MemRef _) = 0
 getConfirmations Nothing (Store.BlockRef _ _) = 1
-getConfirmations (Just best) (Store.BlockRef height _)
-  | best < height = 1
-  | otherwise = fromIntegral best - fromIntegral height + 1
+getConfirmations (Just upTo) (Store.BlockRef height _)
+  | upTo < height = 1
+  | otherwise = fromIntegral upTo - fromIntegral height + 1

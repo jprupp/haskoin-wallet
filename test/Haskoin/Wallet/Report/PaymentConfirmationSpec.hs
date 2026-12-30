@@ -6,6 +6,7 @@
 -- "Haskoin.Wallet.Report.TestUtils".
 module Haskoin.Wallet.Report.PaymentConfirmationSpec (spec) where
 
+import Data.Bifunctor (first)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -13,9 +14,10 @@ import Data.Time (LocalTime (..), TimeOfDay (..), fromGregorian)
 import Data.Word (Word8)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
-import Haskoin.Wallet.Database.BestBlock (BestBlock (..))
+import Haskoin.Wallet.Database.BestBlock (BestBlock (..), Staleness (..))
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..))
 import Haskoin.Wallet.Database.TxInfo
+import Haskoin.Wallet.Failure (Failure, Reason (SyncFirst), failureBecause, failureText)
 import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.Report.Layout
 import Haskoin.Wallet.Report.PaymentConfirmation
@@ -39,8 +41,12 @@ import Test.Hspec
 -- from the side of a scope, listing the addresses given, on a clock of
 -- Central Europe in winter. The best block of btc is the block 800002,
 -- of January 2024.
+confirmingOr :: StatementScope -> Word8 -> [Text] -> [PortfolioHistory] -> Either Failure PaymentConfirmation
+confirmingOr scope txid listed = paymentConfirmation scope (const cet) (fakeTxHash txid) listed [(AnyNetwork btc, Just bestInJanuary)]
+
+-- | The same, with the sentence of a refusal alone
 confirming :: StatementScope -> Word8 -> [Text] -> [PortfolioHistory] -> Either String PaymentConfirmation
-confirming scope txid listed = paymentConfirmation scope (const cet) (fakeTxHash txid) listed [(AnyNetwork btc, Just bestInJanuary)]
+confirming scope txid listed = first failureText . confirmingOr scope txid listed
 
 -- | The confirmation of the payment made, the transaction 2, and that
 -- of the payment received, the transaction 1, of portfolio0 alone
@@ -161,6 +167,51 @@ spec = do
     it "is refused from the side of a portfolio that has no part in it, and the refusal names those that have" $
       confirming (OnePortfolio (PortfolioRef 1 0)) 2 [] (both <> [till])
         `shouldBe` Left ("Portfolio0 of wallet1 has no part in the transaction " <> txid2 <> ": it is a transaction of portfolio0 of wallet0 and portfolio1 of wallet0")
+
+  describe "The confirmation of a payment when the last sync of a portfolio reached a block that the chain replaced since" $ do
+    -- portfolio0 paid 40000 to portfolio1 in the block 800001, where the
+    -- last sync of portfolio1 stopped. The chain then replaced that block
+    -- and went on to the block 800002, the best block of btc, which a sync
+    -- of portfolio0 reached.
+    let at800001 = SyncedTo 800001 (fakeBlockHash 1) (noonOf 2024 1 2)
+        portfolio1 = OnePortfolio (PortfolioRef 0 1)
+        refusalOf portfolio = failureBecause SyncFirst ("The block that the last sync of " <> portfolio <> " on btc reached, at height 800001, was not in the chain at a later sync of another portfolio: the confirmation would count blocks that the chain may have replaced. Run hw sync first")
+
+    it "is refused from the side of that portfolio, names it with the height of its block, and says to sync first" $
+      confirmingOr portfolio1 2 [] [reaching syncedInJanuary (savings [spent, received]), reachingStale at800001 spending]
+        `shouldBe` Left (refusalOf "portfolio1")
+
+    it "is made from the side of another portfolio" $
+      fmap paymentPaid (confirming (OnePortfolio mainPortfolioRef) 2 [] [reaching syncedInJanuary (savings [spent, received]), reachingStale at800001 spending])
+        `shouldBe` Right [PaidAddress "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" 40000]
+
+    -- The transaction 5 pays 60000 to portfolio1 and 30000 to another
+    -- wallet: a payment of the wallets, that both portfolios have
+    it "is refused from the side of every wallet when one of the portfolios that have the transaction is that portfolio" $
+      confirmingOr EveryWallet 5 [] (zipWith ($) [reaching syncedInJanuary, reachingStale at800001] paidInPart)
+        `shouldBe` Left (refusalOf "portfolio1")
+
+    -- portfolio1 has no part in the transaction 1, which pays 50000 to
+    -- portfolio0
+    it "is made from the side of every wallet when that portfolio does not have the transaction" $
+      fmap paymentPaid (confirming EveryWallet 1 [] [reaching syncedInJanuary (savings [spent, received]), reachingStale at800001 spending])
+        `shouldBe` Right [PaidAddress "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj" 50000]
+
+    -- What the portfolio holds of the transaction is as old as its sync,
+    -- so its status there is no news of the chain
+    it "is refused for that block, and not for the transaction, when the transaction is not confirmed in that portfolio" $
+      confirmingOr EveryWallet 2 [] [reachingStale at800001 (savings [spentUnconfirmed, received])]
+        `shouldBe` Left (refusalOf "portfolio0")
+
+    -- portfolio1 has a transaction of the same txid on bch
+    it "is made when that block is on another network than the payment" $ do
+      let holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On bch (PoolHistory (PoolReached at800001 Stale) [ListedTx (infoOn received) Nothing])]
+      fmap paymentPaid (confirming EveryWallet 1 [] [reaching syncedInJanuary (savings [received]), holidays])
+        `shouldBe` Right [PaidAddress "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj" 50000]
+
+    it "is made for a portfolio that is only behind on the same chain, with the confirmations up to the best block of the network" $
+      fmap (factsNamed "Confirmations") (reportOf (confirming portfolio1 2 [] [reaching syncedInJanuary (savings [spent, received]), reaching at800001 spending]))
+        `shouldBe` Right [["2 at the last synchronisation, which reached block 800002, dated 2 January 2024, 13:00"]]
 
   describe "A transaction that two portfolios have, each on another network" $ do
     -- The transaction 1 pays 50000 to portfolio0 on btc. portfolio1 has

@@ -82,7 +82,7 @@ addressesListing cfg portfolio target internal kept paging = do
               { listingStart = startM,
                 listingRows = \afterM countM -> do
                   addrs <- lift $ keptAddressesAfter (listedOrder paging) accId addrType kept afterM countM
-                  totals <- coinTotalsAtAddresses net accId (dBAddressAddress <$> addrs)
+                  totals <- coinTotalsAtAddresses (portfolioPool portfolio net) accId (dBAddressAddress <$> addrs)
                   tagsOf <- lift $ tagsOfAddressRows addrs
                   return [(addressView addr, fundsAt state.sectionEverSynced totals addr, tagsOf addr) | addr <- addrs],
                 listingCursor = \(addr, _, _) -> Right (addressViewIndex addr),
@@ -128,14 +128,15 @@ balancesListing cfg portfolio target kept paging = do
   let networks = byNetwork accounts
   sections <- forM networks $ \(AnyNetwork net, onNet) -> do
     let accIds = fst <$> onNet
+        pool = portfolioPool portfolio net
     -- The total of the network, over every address the section covers
-    total <- foldMap snd <$> coinBalancesAfter UsualOrder net accIds kept Nothing Nothing
+    total <- foldMap snd <$> coinBalancesAfter UsualOrder pool accIds kept Nothing Nothing
     state <- sectionSync portfolio net onNet
     return $ \startM ->
       Listing
         { listingStart = startM,
           listingRows = \afterM countM -> do
-            rows <- coinBalancesAfter (listedOrder paging) net accIds kept afterM countM
+            rows <- coinBalancesAfter (listedOrder paging) pool accIds kept afterM countM
             tagsOf <- lift $ tagsOfAddressRows (fst <$> rows)
             return [(addr, balance, tagsOf addr) | (addr, balance) <- rows],
           listingCursor = \(addr, balance, _) -> Right (addr, balance),
@@ -148,7 +149,7 @@ balancesListing cfg portfolio target kept paging = do
     Just text -> do
       orFail (afterAnAddress text)
       held <- forM networks $ \(named@(AnyNetwork net), onNet) ->
-        (named,) . listToMaybe <$> if readsOn net text then coinBalancesAt net (fst <$> onNet) [text] else return []
+        (named,) . listToMaybe <$> if readsOn net text then coinBalancesAt (portfolioPool portfolio net) (fst <$> onNet) [text] else return []
       found <- orFail $ sectionOfAddress text held
       case found of
         Just (i, row) -> return (drop i sections, Just row)

@@ -48,6 +48,7 @@ import Haskoin.Wallet.Network (AnyNetwork (..), On (..))
 import Haskoin.Wallet.TestUtils
 import Haskoin.Wallet.Testnet3 (btcTestnet3)
 import Haskoin.Wallet.Workflow.TestUtils
+import Numeric.Natural (Natural)
 import System.Directory (createDirectory, doesDirectoryExist, doesFileExist, removeFile)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -133,6 +134,7 @@ spec = do
   reportSpec
   accountReportSpec
   paymentReportSpec
+  staleConfirmationsSpec
   balancesListSpec
   coinsListSpec
   sectionsSpec
@@ -4597,6 +4599,19 @@ paymentReportSpec =
         texts `shouldSatisfy` isInfixOf ["Digital Asset Payment Receipt", "Payment of 14 November 2023"]
         texts `shouldSatisfy` isInfixOf ["17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo", "0.00040000", "Total received", "0.00040000"]
 
+    -- One sync brought portfolio0 and portfolio1 to the block 800002. The
+    -- block of portfolio1 is stale here, as a later sync of portfolio0
+    -- alone leaves it after the chain replaced that block.
+    it "is refused when the last sync of the portfolio paid reached a block that the chain replaced since, and writes no file" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        syncedTwoPortfolios home
+        portfolio1Stale home
+        let file = home </> "receipt.pdf"
+        run <- confirmationOf home file (txidArg paymentToPortfolio1) ["--portfolio", "1"]
+        run.runExit `shouldBe` ExitFailure 1
+        run `shouldSatisfy` printedSentence "The block that the last sync of portfolio1 on btc reached, at height 800002, was not in the chain at a later sync of another portfolio: the confirmation would count blocks that the chain may have replaced. Run hw sync first"
+        doesFileExist file `shouldReturn` False
+
     it "is refused a transaction that is not in a block yet, and writes no file" $
       withChain (Chain 800002 [(payment, Nothing)]) $ \home _ -> do
         synced home
@@ -4666,6 +4681,45 @@ paymentReportSpec =
         synced home
         let file = home </> "receipt.pdf"
         hwJson home ["report", file, "--payment", "a16ab47f"] [] `shouldReturn` ResponseFile file
+
+{- The confirmations of a portfolio whose last block was replaced -}
+
+-- portfolio0 paid 40000 to portfolio1 in the block 800001, and one sync
+-- brought both to the block 800002. A later sync read portfolio0 alone, up
+-- to the best block, 800003 ('portfolio1LeftOut'), and did not find the
+-- block of portfolio1 in the chain any more ('portfolio1Stale').
+staleConfirmationsSpec :: Spec
+staleConfirmationsSpec =
+  describe "The confirmations of a payment to a portfolio whose last sync reached a block that the chain replaced since" $ do
+    let staleBelowBest home chain = do
+          portfolio1LeftOut home chain
+          portfolio1Stale home
+          switchTo home 0 1
+        confirmationsIn listing home = confirmationsOf <$> hwJson home [listing] []
+        confirmationsOf :: Response -> Either String [Natural]
+        confirmationsOf (ResponseTxs groups) = Right [chainConfirmations (chainOf (listedTxInfo listed)) | listed <- listedRows groups]
+        confirmationsOf answered = coinRowsOf jsonCoinConfirmations answered
+
+    -- 800001 and 800002
+    it "are counted by txs and by coins up to the block that the portfolio reached" $
+      withChain paidToPortfolio1Chain $ \home chain -> do
+        staleBelowBest home chain
+        confirmationsIn "txs" home `shouldReturn` Right [2]
+        confirmationsIn "coins" home `shouldReturn` Right [2]
+
+    -- 800001, 800002 and 800003
+    it "are counted by txs and by coins up to the best block of the network again after a sync" $
+      withChain paidToPortfolio1Chain $ \home chain -> do
+        staleBelowBest home chain
+        _ <- answer home ["sync"] []
+        confirmationsIn "txs" home `shouldReturn` Right [3]
+        confirmationsIn "coins" home `shouldReturn` Right [3]
+
+    it "are counted by txs up to the best block of the network for a portfolio that is only behind on the same chain" $
+      withChain paidToPortfolio1Chain $ \home chain -> do
+        portfolio1LeftOut home chain
+        switchTo home 0 1
+        confirmationsIn "txs" home `shouldReturn` Right [3]
 
 {- The width of the terminal -}
 

@@ -494,8 +494,8 @@ lockingTagSpec =
     -- /0/1: 30000 in all, all of it spendable.
     it "has the value of its coins counted apart by balances, as locked by a tag" $
       inDatabaseE $ do
-        (_, accId, _) <- kycLocksFirst
-        (map (\(addr, balance) -> (dBAddressIndex addr, balance)) <$> coinBalancesAfter UsualOrder btc [accId] noTagFilter Nothing Nothing)
+        (pool, accId, _) <- kycLocksFirst
+        (map (\(addr, balance) -> (dBAddressIndex addr, balance)) <$> coinBalancesAfter UsualOrder pool [accId] noTagFilter Nothing Nothing)
           `dbShouldBeE` [(0, CoinBalance 50000 0 0 0 50000 0), (1, CoinBalance 30000 30000 0 0 0 0)]
 
     it "leaves a coin the user locks as well to lockcoin, which a payment that names the tag does not open" $
@@ -811,17 +811,19 @@ coinListingSpec =
     -- Only /0/1 has the tag: its coin of 30000 is the whole balance listed
     it "are added up alone by balances" $
       inDatabaseE $ do
+        pool <- testPool
         (accId, [_, second]) <- receivingAddresses 2
         twoCoins accId
         lift $ tagAddress second [kycTag]
-        (map (\(addr, balance) -> (dBAddressIndex addr, coinBalanceTotal balance)) <$> coinBalancesAfter UsualOrder btc [accId] (TagFilter [kycTag] False) Nothing Nothing)
+        (map (\(addr, balance) -> (dBAddressIndex addr, coinBalanceTotal balance)) <$> coinBalancesAfter UsualOrder pool [accId] (TagFilter [kycTag] False) Nothing Nothing)
           `dbShouldBeE` [(1, 30000)]
 
     it "are both listed by balances when no tag is asked for" $
       inDatabaseE $ do
+        pool <- testPool
         (accId, _) <- receivingAddresses 2
         twoCoins accId
-        (map (\(addr, balance) -> (dBAddressIndex addr, coinBalanceTotal balance)) <$> coinBalancesAfter UsualOrder btc [accId] noTagFilter Nothing Nothing)
+        (map (\(addr, balance) -> (dBAddressIndex addr, coinBalanceTotal balance)) <$> coinBalancesAfter UsualOrder pool [accId] noTagFilter Nothing Nothing)
           `dbShouldBeE` [(0, 50000), (1, 30000)]
 
     -- /0/0 has a tag: the coin of 30000 at /0/1 is the one at an address
@@ -838,10 +840,11 @@ coinListingSpec =
     -- /0/1 has a tag: the 50000 at /0/0 are what no tag holds
     it "are left out by balances asked for the addresses without a tag" $
       inDatabaseE $ do
+        pool <- testPool
         (accId, [_, second]) <- receivingAddresses 2
         twoCoins accId
         lift $ tagAddress second [kycTag]
-        (map (\(addr, balance) -> (dBAddressIndex addr, coinBalanceTotal balance)) <$> coinBalancesAfter UsualOrder btc [accId] (TagFilter [] True) Nothing Nothing)
+        (map (\(addr, balance) -> (dBAddressIndex addr, coinBalanceTotal balance)) <$> coinBalancesAfter UsualOrder pool [accId] (TagFilter [] True) Nothing Nothing)
           `dbShouldBeE` [(0, 50000)]
 
     -- /0/0 has kyc and /0/1 has cold: kyc and the addresses without a tag
