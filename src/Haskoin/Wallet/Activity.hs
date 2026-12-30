@@ -97,6 +97,17 @@
 -- statement of the portfolio alone would be refused for it. A month is
 -- then whole exactly when its statement is not refused at all.
 --
+-- One more refusal of the statement is a refusal here: a transaction has
+-- an address that the portfolio gave out after its last sync
+-- ('Haskoin.Wallet.Report.Statement.refuseUnread'). The history of the
+-- portfolio then counts the address as one of somebody else, or does not
+-- have the transaction. A payment to itself would show the whole amount as
+-- sent, in a month said to be whole. hw knows that such figures are wrong,
+-- and a plain sync makes them right, so 'monthlyActivity' refuses all of
+-- them, as for a stale block, whichever month the transaction is in. A
+-- transaction above the block that the last sync reached refuses nothing:
+-- the figures stop before it.
+--
 -- The block is not the best block of the network, which the newest sync
 -- of any portfolio there reached: a sync that fails for one portfolio,
 -- and the sync that follows a sending, leave a portfolio at an older
@@ -151,7 +162,7 @@ import Haskoin.Wallet.Database.Portfolio (PortfolioRef (..), walletNamingOf)
 import Haskoin.Wallet.Failure (Failure, failureSaying)
 import Haskoin.Wallet.Network (NetworkRecord)
 import Haskoin.Wallet.Report.AccountStatement (AccountEntry (..), balancesAfter, belowZeroRefusal, inChainOrder)
-import Haskoin.Wallet.Report.Statement (SyncedTo (..), firstDaysCounted, knownThrough, refuseStaleBlock)
+import Haskoin.Wallet.Report.Statement (SharedTx, StatementScope (..), SyncedTo (..), firstDaysCounted, knownThrough, refuseStaleBlock, refuseUnread)
 import Haskoin.Wallet.Util (ZoneAt)
 import Numeric.Natural (Natural)
 
@@ -295,6 +306,9 @@ data OtherPool = OtherPool
 --   rule that cuts the months looks at the block of every confirmed
 --   transaction on the network ('firstDaysCounted'): those of the other
 --   portfolios are here, and those of this portfolio are in its entries.
+-- * the live transactions on the network, of every portfolio, that have an
+--   address which the portfolio gave out after its last sync
+--   ('Haskoin.Wallet.Report.Statement.sharedTxs')
 -- * what the figures leave out
 -- * the entries of the account of the portfolio
 --   ('Haskoin.Wallet.Report.AccountStatement.accountEntry'), in the order
@@ -305,18 +319,21 @@ data OtherPool = OtherPool
 -- portfolios synced since: a block of theirs above it, dated on an
 -- earlier day, brings that day forward and never pushes it back.
 --
--- There are two refusals, and the portfolios and the network are named
+-- There are three refusals, and the portfolios and the network are named
 -- for them. The first is that of the account statement of the portfolio
 -- alone, for two states of the chain ('refuseStaleBlock'): the
 -- portfolio and every other portfolio that has a confirmed transaction
 -- on the network are what that statement rests on, and one of them
 -- reached a block that is stale. The wallets are named as in the
--- statement, from the wallets of all the portfolios. The second is a
--- history that takes the balance below zero, which a sound history
--- never does, and which the statements refuse too.
-monthlyActivity :: (NetworkRecord net) => PortfolioRef -> net -> ZoneAt -> [CalendarMonth] -> SyncedTo -> Staleness -> [OtherPool] -> LeftOut -> [AccountEntry] -> Either Failure Activity
-monthlyActivity ref net zoneAt asked reachedBlock staleness others leftOut newestFirst = do
+-- statement, from the wallets of all the portfolios. The second is that
+-- of the same statement for a transaction that the last sync of the
+-- portfolio did not read as its own ('refuseUnread'), up to the block of
+-- that sync. The third is a history that takes the balance below zero,
+-- which a sound history never does, and which the statements refuse too.
+monthlyActivity :: (NetworkRecord net) => PortfolioRef -> net -> ZoneAt -> [CalendarMonth] -> SyncedTo -> Staleness -> [OtherPool] -> [SharedTx n] -> LeftOut -> [AccountEntry] -> Either Failure Activity
+monthlyActivity ref net zoneAt asked reachedBlock staleness others shared leftOut newestFirst = do
   refuseStaleBlock "figures" naming net staleUnder
+  refuseUnread "figures" (OnePortfolio ref) (maybe True (<= syncedToHeight reachedBlock)) naming net shared
   unless (all (>= 0) held) . Left . failureSaying $ belowZeroRefusal ref net
   return
     Activity

@@ -881,6 +881,36 @@ heldRowsOnNetwork keeps net addrs
           return [(addr, (portfolio, row)) | row <- rows, Just addr <- [textToAddr (dBAddressAddress row)]]
       return $ Map.fromList (concat found)
 
+-- | The addresses that an account got after the time given, which is the
+-- end of the last sync of its portfolio on the network, and that no
+-- transaction of the portfolio has: those that no sync asked about yet. A
+-- transaction of the portfolio may still pay one, and counts it as an
+-- address of somebody else until the next sync
+-- ('Haskoin.Wallet.Database.TxInfo.learntAfter').
+--
+-- Both times are of the clock of this computer. An address that a scan
+-- found came before the end of its sync. A clock that was set back in
+-- between hides an address here, until the sync that asks about it.
+givenOutAfter :: (MonadUnliftIO m) => UTCTime -> DBAccountId -> DB m [DBAddress]
+givenOutAfter ended accId = map entityVal <$> select (givenOutAfterQuery ended accId)
+
+-- | The query of 'givenOutAfter'. It reads the addresses of the account
+-- alone, and looks up the transactions of the few that are that new.
+givenOutAfterQuery :: UTCTime -> DBAccountId -> SqlQuery (SqlExpr (Entity DBAddress))
+givenOutAfterQuery ended accId =
+  from $ \a -> do
+    where_ $
+      a ^. DBAddressAccount ==. val accId
+        &&. a ^. DBAddressCreated >. val ended
+        &&. notExists
+          ( from $ \x ->
+              where_ $
+                x ^. DBTxAddressAccount ==. a ^. DBAddressAccount
+                  &&. x ^. DBTxAddressInternal ==. a ^. DBAddressInternal
+                  &&. x ^. DBTxAddressIndex ==. a ^. DBAddressIndex
+          )
+    return a
+
 -- | The addresses of the account among the given ones. The account reads
 -- them on its network, and compares the addresses themselves, not their
 -- text: a Bitcoin Cash address is found written without its prefix, or in

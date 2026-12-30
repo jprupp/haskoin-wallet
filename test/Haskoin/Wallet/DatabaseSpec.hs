@@ -22,7 +22,7 @@ import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Arbitrary (arbitraryKeyBytes)
 import Haskoin.Wallet.Database
-import Haskoin.Wallet.Database.Address (AddrType (..), chainAddressesQuery, taggedAddressesQuery)
+import Haskoin.Wallet.Database.Address (AddrType (..), chainAddressesQuery, givenOutAfterQuery, taggedAddressesQuery)
 import Haskoin.Wallet.Database.Backup (copyDatabase)
 import Haskoin.Wallet.Database.ChangeChain (txidsAtQuery)
 import Haskoin.Wallet.Database.Coin (accountCoinsQuery)
@@ -265,6 +265,19 @@ indexesSpec =
         globalMigration
         plan <- queryPlanOf =<< renderQuerySelect (confirmedBlocksQuery pool)
         liftIO $ plan `shouldBe` ["SEARCH d_b_tx_info USING INDEX d_b_tx_info_pool_block_ref (portfolio=? AND network=? AND block_ref>?)"]
+
+    -- activity looks at each run for the addresses that the portfolio gave
+    -- out after its last sync. No transaction is read for the others.
+    it "find the addresses given out after a time in those of the account, and the transactions at each from the index by address" $
+      inMemory $ do
+        globalMigration
+        plan <- queryPlanOf =<< renderQuerySelect (givenOutAfterQuery seenTime (toSqlKey 1))
+        liftIO $
+          plan
+            `shouldBe` [ "SEARCH d_b_address USING INDEX sqlite_autoindex_d_b_address_2 (account=?)",
+                         "CORRELATED SCALAR SUBQUERY 1",
+                         "SEARCH d_b_tx_address USING COVERING INDEX d_b_tx_address_address (account=? AND internal=? AND index=?)"
+                       ]
 
     -- tag follows the payments of an address down to their change, and
     -- asks for the transactions of each address on the way. An address

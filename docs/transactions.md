@@ -553,6 +553,25 @@ without one, it has no block that cuts a month, and it refuses nothing.
 **The last sync**, under [`report`](the-wallet.md#hw-report), says how `hw`
 knows that a block was replaced, and when the refusal ends.
 
+**The portfolio must have read every payment to its addresses.** The last sync
+asked about the addresses that the portfolio had then. When you give out an
+address later, with [`receive`](addresses.md#hw-receive), that address may have
+been paid before, as when another copy of the wallet gave it out first. `hw`
+then finds the payment in the history of one of your portfolios, and the
+portfolio of the address did not count it as its own. A payment from the
+portfolio to itself would show as money that left it. So `activity` is
+refused, as `report` refuses the account statement of this portfolio:
+
+```console
+$ hw activity
+Error: The transaction 9fd654b3 on btc has an address of portfolio0, which the
+last sync of portfolio0 did not count as its own: the figures would count it as
+an address of somebody else. Run hw sync first
+```
+
+Run `sync`, then `activity` again. An address given out that nobody paid
+refuses nothing.
+
 **With `--json`**, each network is a group, as in `txs`:
 
 | Key | What it holds |

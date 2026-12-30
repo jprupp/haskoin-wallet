@@ -141,6 +141,7 @@ module Haskoin.Wallet.Database.TxInfo
     poolHasTxs,
     confirmedBlocksOf,
     withLearntAddresses,
+    learntAfter,
     confirmedBlocksQuery,
     keptTxsAfter,
     keptLookedUpAtMost,
@@ -246,7 +247,7 @@ import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Contacts (Contact (..))
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account
-import Haskoin.Wallet.Database.Address (addrPoolPath, chainIndex, heldRowsOnNetwork, isInternal, poolAddressRows)
+import Haskoin.Wallet.Database.Address (addrPoolPath, chainIndex, givenOutAfter, heldRowsOnNetwork, isInternal, poolAddressRows)
 import Haskoin.Wallet.Database.BestBlock
 import Haskoin.Wallet.Database.Contact (contactsAmong)
 import Haskoin.Wallet.Database.Portfolio (Portfolio (..), PortfolioRef, getAllPortfolios, parsePortfolioRef, portfolioRef, portfolioRefPairs)
@@ -2554,9 +2555,11 @@ heldElsewhere pool = heldByPortfolios ((/= pool.poolPortfolio) . (.portfolioId))
 -- | The addresses among the given ones that the portfolios kept by the
 -- function hold on the network, each with where it is
 heldByPortfolios :: (MonadUnliftIO m, HwNetwork n) => (Portfolio -> Bool) -> Network n -> [Address n] -> DB m (Map (Address n) HeldElsewhere)
-heldByPortfolios keeps net addrs = Map.mapMaybe place <$> heldRowsOnNetwork keeps net addrs
-  where
-    place (portfolio, row) = (\path -> HeldElsewhere (portfolioRef portfolio) path (dBAddressLabel row)) <$> addrPoolPath (AnyNetwork net) row
+heldByPortfolios keeps net addrs = Map.mapMaybe (uncurry (heldRow net)) <$> heldRowsOnNetwork keeps net addrs
+
+-- | Where the address of a row is, in the portfolio that holds it
+heldRow :: (HwNetwork n) => Network n -> Portfolio -> DBAddress -> Maybe HeldElsewhere
+heldRow net portfolio row = (\path -> HeldElsewhere (portfolioRef portfolio) path (dBAddressLabel row)) <$> addrPoolPath (AnyNetwork net) row
 
 -- | The transactions of the pool, with the addresses that the pool itself
 -- learnt since it summed them up. A summary is made with the addresses
@@ -2579,6 +2582,20 @@ withLearntAddresses pool listed = do
     Map.toList <$> heldByPortfolios ((== pool.poolPortfolio) . (.portfolioId)) pool.poolNetwork (nubOrd (concatMap (addressesOfOthers . txInfoSummary . listedTxInfo) some))
   let withLearnt info = info {txInfoElsewhere = txInfoElsewhere (withElsewhere learnt info) <> txInfoElsewhere info}
   return $ if Map.null learnt then listed else [row {listedTxInfo = withLearnt (listedTxInfo row)} | row <- listed]
+
+-- | The addresses that a portfolio gave out on the network of its pool
+-- after the time given, the end of its last sync there, each with where it
+-- is ('givenOutAfter'). The portfolio knows of no transaction at them,
+-- and a transaction of any portfolio that has one is half read.
+--
+-- 'withLearntAddresses' finds the same addresses from the transactions,
+-- and needs all of them. This one reads no transaction: most often there
+-- is no such address, and a command that wants to stay quick then has
+-- nothing to look for.
+learntAfter :: (MonadUnliftIO m, HwNetwork n) => Portfolio -> Pool n -> UTCTime -> DB m (Map (Address n) HeldElsewhere)
+learntAfter portfolio pool ended = do
+  rows <- fmap concat . mapM (givenOutAfter ended . fst) =<< poolAccounts pool
+  return $ Map.fromList [(addr, held) | row <- rows, Just addr <- [textToAddr (dBAddressAddress row)], Just held <- [heldRow pool.poolNetwork portfolio row]]
 
 -- | The labels of the transactions of the pool as the database has them
 -- now: those of the portfolio's addresses, and those the coins they

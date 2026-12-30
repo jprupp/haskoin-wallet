@@ -106,6 +106,7 @@ activityBeside portfolio1StaleAt staleness reached zoneAt others asked transacti
     reached
     staleness
     [OtherPool (PortfolioRef 0 1) portfolio1StaleAt (mapMaybe confirmedIn others)]
+    []
     (LeftOut 0 0)
     (mapMaybe accountEntry transactions)
 
@@ -195,7 +196,7 @@ spec = do
     -- portfolio0, and 40000 reach portfolio1, which pays no fee
     it "is sent with its fee by the portfolio that pays, and received without the fee by the portfolio it pays" $
       ( figuresOf (activityOver [november] inMarch [spent, received]),
-        figuresOf (monthlyActivity (PortfolioRef 0 1) btc (const cet) [november] (syncedAt inMarch) InMainChain [OtherPool mainPortfolioRef Nothing (mapMaybe confirmedIn [spent, received])] (LeftOut 0 0) (mapMaybe accountEntry [seenByPortfolio1]))
+        figuresOf (monthlyActivity (PortfolioRef 0 1) btc (const cet) [november] (syncedAt inMarch) InMainChain [OtherPool mainPortfolioRef Nothing (mapMaybe confirmedIn [spent, received])] [] (LeftOut 0 0) (mapMaybe accountEntry [seenByPortfolio1]))
       )
         `shouldBe` (Right [whole 2 50000 41000 1000 9000], Right [whole 1 40000 0 0 40000])
 
@@ -254,7 +255,7 @@ spec = do
         `shouldBe` Right [upToSync 1 0 41000 1000 9000, Nothing]
 
     it "comes with the unconfirmed transactions counted as left out" $
-      fmap (.unconfirmed) (monthlyActivity mainPortfolioRef btc (const cet) [november] (syncedAt inMarch) InMainChain [] (LeftOut 1 (-41000)) (mapMaybe accountEntry [received]))
+      fmap (.unconfirmed) (monthlyActivity mainPortfolioRef btc (const cet) [november] (syncedAt inMarch) InMainChain [] [] (LeftOut 1 (-41000)) (mapMaybe accountEntry [received]))
         `shouldBe` Right (LeftOut 1 (-41000))
 
   describe "What the wallet knows of a portfolio whose last sync is older than that of another portfolio" $ do
@@ -279,6 +280,7 @@ spec = do
             (syncedAt (noonOf 2023 11 20))
             InMainChain
             [OtherPool (PortfolioRef 0 1) Nothing (mapMaybe confirmedIn [otherIn 800005 (noonOf 2023 12 20)])]
+            []
             (LeftOut 0 0)
             [AccountEntry 800001 Nothing (-41000) (Just 1000), AccountEntry 800000 (Just seenTime) 50000 Nothing]
         )
@@ -341,14 +343,14 @@ spec = do
       figuresOf (beside (Just 800001) InMainChain []) `shouldBe` Right [whole 0 0 0 0 0]
 
     it "are refused with the name of the wallet when the database has several wallets" $
-      monthlyActivity mainPortfolioRef btc (const utc) [november] reached800002 InMainChain [OtherPool (PortfolioRef 1 0) (Just 800001) (mapMaybe confirmedIn seenOnNovember30)] (LeftOut 0 0) (mapMaybe accountEntry [datedAt justInDecember received])
+      monthlyActivity mainPortfolioRef btc (const utc) [november] reached800002 InMainChain [OtherPool (PortfolioRef 1 0) (Just 800001) (mapMaybe confirmedIn seenOnNovember30)] [] (LeftOut 0 0) (mapMaybe accountEntry [datedAt justInDecember received])
         `shouldBe` Left (failureBecause SyncFirst "The block that the last sync of portfolio0 of wallet1 on btc reached, at height 800001, was not in the chain at a later sync of another portfolio: the figures would count blocks that the chain may have replaced. Run hw sync first")
 
     -- The figures are those of portfolio1 here, whose block 800002 is
     -- stale, and the other portfolio is portfolio0, whose block 800001
     -- is stale too
     it "are refused with the first portfolio whose block is stale, in the order of the portfolios, as a statement names it" $
-      monthlyActivity (PortfolioRef 0 1) btc (const utc) [november] reached800002 Stale [OtherPool mainPortfolioRef (Just 800001) (mapMaybe confirmedIn seenOnNovember30)] (LeftOut 0 0) (mapMaybe accountEntry [datedAt justInDecember received])
+      monthlyActivity (PortfolioRef 0 1) btc (const utc) [november] reached800002 Stale [OtherPool mainPortfolioRef (Just 800001) (mapMaybe confirmedIn seenOnNovember30)] [] (LeftOut 0 0) (mapMaybe accountEntry [datedAt justInDecember received])
         `shouldBe` Left (failureBecause SyncFirst "The block that the last sync of portfolio0 on btc reached, at height 800001, was not in the chain at a later sync of another portfolio: the figures would count blocks that the chain may have replaced. Run hw sync first")
 
   describe "The balance of each day" $ do
@@ -370,6 +372,7 @@ spec = do
             [november]
             (syncedAt inMarch)
             InMainChain
+            []
             []
             (LeftOut 0 0)
             [ AccountEntry 800002 (Just (noonOf 2023 11 20)) 20000 Nothing,

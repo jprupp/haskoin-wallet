@@ -42,6 +42,12 @@ activityOnBtc :: Response -> Either String Activity
 activityOnBtc (ResponseActivity [(place, Just activity)]) | place == mainPlace = Right activity
 activityOnBtc other = Left (show other)
 
+-- | The activity of the portfolio given on btc, when the answer is about
+-- it alone
+activityOf :: PortfolioRef -> Response -> Either String Activity
+activityOf ref (ResponseActivity [(place, Just activity)]) | place == Place ref (AnyNetwork btc) = Right activity
+activityOf _ other = Left (show other)
+
 -- | What activity answers in a home with the options given, about btc
 -- alone
 activityIn :: FilePath -> [String] -> IO (Either String Activity)
@@ -72,6 +78,7 @@ spec = do
   portfolioSpec
   olderSyncSpec
   twoStatesSpec
+  givenOutLaterSpec
 
 monthsSpec :: Spec
 monthsSpec =
@@ -217,9 +224,6 @@ portfolioSpec =
         (fmap (take 1 . closings) <$> activityIn home ["--months", "2"]) `shouldReturn` Right [9000]
         switchTo home 0 1
         (fmap (take 1 . closings) . activityOf (PortfolioRef 0 1) <$> hwJson home ["activity", "--months", "2"] []) `shouldReturn` Right [40000]
-  where
-    activityOf ref (ResponseActivity [(place, Just activity)]) | place == Place ref (AnyNetwork btc) = Right activity
-    activityOf _ other = Left (show other)
 
 -- A block is mined after the sync of both portfolios, and portfolio0 then
 -- pays another wallet: the sync that follows the sending reads portfolio0
@@ -271,3 +275,70 @@ twoStatesSpec =
         portfolio1Stale home
         _ <- answer home ["sync"] []
         (fmap (take 1 . closings) <$> activityIn home ["--months", "2"]) `shouldReturn` Right [9000]
+
+-- A transaction in the block 800001 paid an address that portfolio0 gave
+-- out after its last sync, which reached the block 800002. hw knows whose
+-- the address is, and the history of portfolio0 does not count it.
+givenOutLaterSpec :: Spec
+givenOutLaterSpec =
+  describe "The activity of a portfolio when a payment paid an address that the portfolio gave out after its last sync" $ do
+    -- portfolio0 received 50000 and paid 49000 of them to itself. It would
+    -- show 50000 sent and nothing left.
+    it "is refused when the portfolio made the payment, names the portfolio, and says to sync first" $
+      withChain paidToItself $ \home _ -> do
+        ownAddressGivenOutAfterSync home
+        isRefused home "The transaction 9fd654b3 on btc has an address of portfolio0, which the last sync of portfolio0 did not count as its own: the figures would count it as an address of somebody else. Run hw sync first"
+
+    it "is refused with the reason syncfirst in JSON" $
+      withChain paidToItself $ \home _ -> do
+        ownAddressGivenOutAfterSync home
+        run <- hw home ["activity", "--json"] []
+        (runExit run, Text.isInfixOf "\"reason\": \"syncfirst\"" (runOut run)) `shouldBe` (ExitFailure 1, True)
+
+    -- 50000 - 1000 of fee = 49000
+    it "has the 49000 after the sync that the refusal asks for" $
+      withChain paidToItself $ \home _ -> do
+        ownAddressGivenOutAfterSync home
+        _ <- answer home ["sync"] []
+        (fmap (take 1 . closings) <$> activityIn home ["--months", "2"]) `shouldReturn` Right [49000]
+
+    -- What the unconfirmed payment would change is not -50000
+    it "is refused when that payment waits for a confirmation" $
+      withChain (Chain 800002 [(payment, Just 800000), (paymentToOwnLaterAddress, Nothing)]) $ \home _ -> do
+        ownAddressGivenOutAfterSync home
+        isRefused home "The transaction 9fd654b3 on btc has an address of portfolio0, which the last sync of portfolio0 did not count as its own: the figures would count it as an address of somebody else. Run hw sync first"
+
+    -- portfolio0 has no transaction of its own yet
+    it "is refused when another portfolio made the payment" $
+      withChain (chainPaidByPortfolio1 transferToLaterAddress) $ \home _ -> do
+        addressGivenOutAfterSync home
+        isRefused home "The transaction 6b7eadc7 on btc has an address of portfolio0, which the last sync of portfolio0 did not count as its own: the figures would count it as an address of somebody else. Run hw sync first"
+
+    -- portfolio1 paid 49000 and 1000 of fee from its 50000
+    it "is still answered for the portfolio that made the payment" $
+      withChain (chainPaidByPortfolio1 transferToLaterAddress) $ \home _ -> do
+        addressGivenOutAfterSync home
+        switchTo home 0 1
+        (fmap (take 1 . closings) . activityOf (PortfolioRef 0 1) <$> hwJson home ["activity", "--months", "2"] []) `shouldReturn` Right [0]
+
+    -- Somebody else paid both portfolios in one transaction. portfolio1
+    -- has it as a payment received.
+    it "is refused when another portfolio received a part of the payment" $
+      withChain (Chain 800002 [(fundingTx 1 [(account1Addr, 50000), (externalAddr 1, 30000)], Just 800001)]) $ \home _ -> do
+        addressGivenOutAfterSync home
+        run <- hw home ["activity"] []
+        run.runExit `shouldBe` ExitFailure 1
+        run `shouldSatisfy` printedSentence " on btc has an address of portfolio0, which the last sync of portfolio0 did not count as its own: the figures would count it as an address of somebody else. Run hw sync first"
+
+    -- 50000 were received, and nobody paid the second address
+    it "is answered when no transaction has the address given out" $
+      withChain paidChain $ \home _ -> do
+        synced home
+        _ <- receiveWith home []
+        (fmap (take 1 . closings) <$> activityIn home ["--months", "2"]) `shouldReturn` Right [50000]
+  where
+    paidToItself = Chain 800002 [(payment, Just 800000), (paymentToOwnLaterAddress, Just 800001)]
+    isRefused home sentence = do
+      run <- hw home ["activity"] []
+      run.runExit `shouldBe` ExitFailure 1
+      run `shouldSatisfy` printedSentence sentence

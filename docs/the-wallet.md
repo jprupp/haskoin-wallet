@@ -1681,6 +1681,8 @@ Run `sync` without options, then `report` again. A portfolio that `--wallet` or
 `--portfolio` leaves out holds nothing back here either. A statement for the
 end of a day looks only at the blocks that it counts. A statement for now also
 looks at the unconfirmed transactions, since it states what they would change.
+[`activity`](transactions.md#hw-activity) is refused in the same way, for the
+portfolio that it shows.
 
 [`exportjournal`](#hw-exportjournal) and [`exportsheet`](#hw-exportsheet) are
 refused by the same rules as a statement for now, since their files go to an

@@ -27,7 +27,8 @@ by.
   sync, or a sync that failed halfway). It needs `txInfoElsewhere` of every
   portfolio, plus the addresses the pool itself learnt
   (`withLearntAddresses`, `Database/TxInfo.hs`; `poolHistory` adds them). The
-  exports check it on the history they read (`sharedAmong`, `refuseHalfRead`).
+  exports check it on the history they read (`sharedAmong`, `refuseHalfRead`),
+  and `activity` finds the addresses first (`halfRead`, `activity.md`).
   Through hw: `addressGivenOutAfterSync`, `ownAddressGivenOutAfterSync`.
 - The hash of a block from the server goes through `blocksReadAt`
   (`Database/BestBlock.hs`): none unless the same answer still has the best
