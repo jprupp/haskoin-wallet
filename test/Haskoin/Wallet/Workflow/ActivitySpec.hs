@@ -141,7 +141,7 @@ figuresSpec =
         (take 1 shown, withoutMonths (take 1 (drop 1 shown)), drop 2 shown)
           `shouldBe` ( ["portfolio0  btc"],
                        ["  after the last sync"],
-                       [ "The figures stop at the last sync, which reached a block dated 2 January 2024.",
+                       [ "The figures stop at the last sync, on 2 January 2024.",
                          "1 unconfirmed transaction is left out, which would change the balance by",
                          "+0.00020000 btc."
                        ]
@@ -177,7 +177,7 @@ syncSpec =
         (take 1 shown, withoutMonths (take 1 (drop 1 shown)), drop 2 shown)
           `shouldBe` ( ["portfolio0  btc"],
                        ["  after the last sync"],
-                       [ "The figures stop at the last sync, which reached a block dated 2 January 2024.",
+                       [ "The figures stop at the last sync, on 2 January 2024.",
                          "",
                          "portfolio0  bch  not synced"
                        ]
@@ -237,7 +237,7 @@ olderSyncSpec =
         (take 1 shown, withoutMonths (take 1 (drop 1 shown)), drop 2 shown)
           `shouldBe` ( ["portfolio1  btc"],
                        ["  after the last sync"],
-                       ["The figures stop at the last sync, which reached a block dated 20 November 2023."]
+                       ["The figures stop at the last sync, on 20 November 2023."]
                      )
 
     -- The confirmed transactions of portfolio0 left it 50000 - 41000 =

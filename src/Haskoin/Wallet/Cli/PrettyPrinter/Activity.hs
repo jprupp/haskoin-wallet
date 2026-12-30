@@ -51,7 +51,7 @@ activityDoc choice naming groups = vcat (intersperse mempty (section <$> groups)
       where
         unit = unitOn (placeNetwork place) choice
     throughDoc reached =
-      sentence (wordsOf ("The figures stop at the last sync, which reached a block dated " <> cs (longDate reached) <> "."))
+      sentence (wordsOf ("The figures stop at the last sync, on " <> cs (longDate reached) <> "."))
 
 -- | A line for each month, the oldest first: the month, how many
 -- transactions it counts, what came in with a plus, what went out with a

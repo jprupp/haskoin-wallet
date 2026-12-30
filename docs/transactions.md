@@ -458,7 +458,7 @@ Sep 2026    1 transaction     +0.00050000 btc      0.00000000 btc  fees 0.000000
 Oct 2026   2 transactions     +0.00030000 btc     -0.00041000 btc  fees 0.00001000 btc  balance 0.00039000 btc
 Nov 2026   2 transactions     +0.00040000 btc      0.00000000 btc  fees 0.00000000 btc  balance 0.00079000 btc
 Dec 2026  no transactions      0.00000000 btc      0.00000000 btc  fees 0.00000000 btc  balance 0.00079000 btc
-The figures stop at the last sync, which reached a block dated 28 December 2026.
+The figures stop at the last sync, on 28 December 2026.
 1 unconfirmed transaction is left out, which would change the balance by
 +0.00020000 btc.
 ```
@@ -498,7 +498,7 @@ portfolio0  btc
 Oct 2026  2 transactions     +0.00030000 btc     -0.00041000 btc  fees 0.00001000 btc  balance 0.00039000 btc
 Nov 2026  2 transactions     +0.00040000 btc      0.00000000 btc  fees 0.00000000 btc  balance 0.00079000 btc
 Dec 2026  after the last sync
-The figures stop at the last sync, which reached a block dated 25 November 2026.
+The figures stop at the last sync, on 25 November 2026.
 ```
 
 Run `sync`, then `activity` again.
@@ -517,13 +517,22 @@ sync that follows a payment reads only the portfolios of that payment, and a
 figures of a portfolio stop at its own last sync, whatever the other
 portfolios read since.
 
+The day on which the figures stop is the day of the last block of that sync,
+with one exception. Another portfolio may have read further, and have a
+transaction in a higher block that is dated on an earlier day: the dates of
+blocks do not always follow their order. That block counts for the earlier
+day, and this portfolio has not read it. The figures then stop on that
+earlier day. So a month has all its figures exactly when the last sync of
+this portfolio went far enough for [`report`](the-wallet.md#hw-report) to
+make the account statement of that month.
+
 **With `--json`**, each network is a group, as in `txs`:
 
 | Key | What it holds |
 |---|---|
 | `wallet`, `portfolio`, `network` | Where the figures are from |
 | `synced` | `false` for a network where the portfolio never synced. The group then has no month and no balance, and `through` and `unconfirmed` are `null`. |
-| `through` | The day on which the figures stop, as `2026-12-28`: the day on which the last block of the last sync of this portfolio is dated |
+| `through` | The day on which the figures stop, as `2026-12-28`: the day on which the last block of the last sync of this portfolio is dated, or an earlier day on which a higher block, with a transaction of another portfolio, is dated |
 | `unconfirmed` | The unconfirmed transactions left out: their `count`, and the `amount` they would add to the balance, which is negative when they take from it |
 | `months` | The months, the oldest first. Each has its `year`, its `month` from 1 to 12, and its `coverage`. |
 | `balances` | The balance at the end of each day on which it changed, the oldest first: a `day` and a `balance` |

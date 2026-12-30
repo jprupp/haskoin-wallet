@@ -20,7 +20,6 @@ import Data.Containers.ListUtils (nubOrd)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (maybeToList)
 import Data.Time (Day, LocalTime (..), TimeZone, UTCTime, ZonedTime (..), getTimeZone, getZonedTime, utc)
-import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Haskoin.Wallet.Activity
 import Haskoin.Wallet.Cli.Response
 import Haskoin.Wallet.Commands.Answer (SectionSync (..), sectionSync)
@@ -29,13 +28,13 @@ import Haskoin.Wallet.Commands.Scope (listedPools, workPortfolioOf)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account (poolAccounts)
-import Haskoin.Wallet.Database.BestBlock (syncedTime)
+import Haskoin.Wallet.Database.BestBlock (syncedBlockAt)
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.TxInfo (bareUnconfirmed, confirmedBlocksOf, poolHasTxs, settledHistoryWith)
 import Haskoin.Wallet.Failure (Failure, orFail)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
 import Haskoin.Wallet.Report.AccountStatement (AccountEntry (..), accountEntry)
-import Haskoin.Wallet.Report.Statement (unconfirmedLeftOut)
+import Haskoin.Wallet.Report.Statement (SyncedTo (..), syncedTo, unconfirmedLeftOut)
 import Numeric.Natural (Natural)
 
 -- | Answer with the activity of the active portfolio over as many months
@@ -78,18 +77,18 @@ activityAnswer cfg clock netM count = do
   groups <- forM pools $ \(On net pool) -> do
     accounts <- lift $ poolAccounts pool
     state <- sectionSync portfolio net accounts
-    reached <- syncedTime pool
+    reached <- syncedBlockAt pool
     let place = portfolioPlace portfolio (AnyNetwork net)
     case reached of
-      Just seconds -> map ((place,) . Just) . maybeToList <$> poolActivity clock asked portfolio pool (posixSecondsToUTCTime (fromIntegral seconds))
+      Just (block, seconds) -> map ((place,) . Just) . maybeToList <$> poolActivity clock asked portfolio pool (syncedTo block seconds)
       Nothing -> return [(place, Nothing) | state.sectionShownNotSynced]
   return $ ResponseActivity (concat groups)
   where
     asked = monthsUpTo count (monthOf clock.clockToday)
 
 -- | The activity of a portfolio on a network over the months given
--- ('monthlyActivity'), from what the database has now and the time of
--- the block the last sync of the portfolio reached there. Nothing when the portfolio
+-- ('monthlyActivity'), from what the database has now and the block the
+-- last sync of the portfolio reached there. Nothing when the portfolio
 -- has no transaction there: txs then has no section for the network. A
 -- portfolio whose transactions are all dead or unconfirmed has one, with
 -- months that count none of them.
@@ -98,18 +97,20 @@ activityAnswer cfg clock netM count = do
 -- the same figures ('Haskoin.Wallet.Database.TxInfo.wholeHistory'). This
 -- reads less, since it runs each time a program shows the wallet. Of the
 -- other portfolios it reads the blocks alone, which the rule that cuts a
--- month needs ('confirmedBlocksOf'). Of the portfolio it keeps the entry
+-- month needs ('confirmedBlocksOf'), and which say with the height the
+-- portfolio reached where its figures stop
+-- ('Haskoin.Wallet.Report.Statement.knownThrough'). Of the portfolio it keeps the entry
 -- of each transaction, a few numbers, and lets the transaction go
 -- ('settledHistoryWith').
 --
 -- The best block of the network is not read: it is that of the newest
 -- sync of any portfolio there, and the figures of a portfolio stop at its
--- own last sync ('syncedTime').
+-- own last sync ('syncedBlockAt').
 --
 -- The days are read on the clock of this computer, each with the zone
 -- the computer had on that day, as in a statement.
-poolActivity :: (HwNetwork n) => Clock -> [CalendarMonth] -> Portfolio -> Pool n -> UTCTime -> ExceptT Failure (DB IO) (Maybe Activity)
-poolActivity clock asked portfolio pool reachedTime = do
+poolActivity :: (HwNetwork n) => Clock -> [CalendarMonth] -> Portfolio -> Pool n -> SyncedTo -> ExceptT Failure (DB IO) (Maybe Activity)
+poolActivity clock asked portfolio pool reached = do
   listed <- lift $ poolHasTxs pool
   if not listed
     then return Nothing
@@ -118,7 +119,7 @@ poolActivity clock asked portfolio pool reachedTime = do
       entries <- settledHistoryWith accountEntry pool
       others <- filter ((/= portfolio.portfolioId) . (.portfolioId)) <$> lift getAllPortfolios
       blocks <- concat <$> mapM (\other -> confirmedBlocksOf (portfolioPool other net)) others
-      let times = nubOrd (reachedTime : map snd blocks <> [time | entry <- entries, Just time <- [entryTime entry]])
+      let times = nubOrd (syncedToTime reached : map snd blocks <> [time | entry <- entries, Just time <- [entryTime entry]])
       zones <- liftIO $ Map.fromList <$> mapM (\time -> (time,) <$> clock.clockZoneAt time) times
       orFail . fmap Just $
         monthlyActivity
@@ -126,7 +127,7 @@ poolActivity clock asked portfolio pool reachedTime = do
           net
           (\time -> Map.findWithDefault utc time zones)
           asked
-          reachedTime
+          reached
           [(height, Just time) | (height, time) <- blocks]
           (LeftOut (fromIntegral unconfirmed) amount)
           entries

@@ -16,7 +16,6 @@ module Haskoin.Wallet.Database.BestBlock
     updateBest,
     SyncedBlock (..),
     syncedBlock,
-    syncedTime,
     syncedBlockAt,
     settledBlock,
     settledDepth,
@@ -118,10 +117,14 @@ data SyncedBlock = SyncedBlock
 syncedBlock :: (MonadUnliftIO m) => Pool n -> ExceptT Failure (DB m) (Maybe SyncedBlock)
 syncedBlock = storedBlock dBSyncedBlockBlock dBSyncedBlockHeight
 
--- | When the block the last sync of a pool reached was mined, by its
--- header, in seconds of Unix time, or nothing before its first sync: the
--- time the portfolio knows the network up to. It is refused like the
--- block when it does not read.
+-- | The block the last sync of a pool reached ('syncedBlock') with the
+-- time it was mined, by its header, in seconds of Unix time, or nothing
+-- before its first sync: what a statement of report names as the block a
+-- portfolio knows the network up to, and dates
+-- ("Haskoin.Wallet.Report.Statement"), and what says where the figures
+-- of activity stop ("Haskoin.Wallet.Activity"). The two come from one
+-- read of the row, so that a block always has its time. They are refused
+-- when either does not read.
 --
 -- The best block of a network has a time too ('getBest'), and it is not
 -- this one: it is the block of the newest sync of any portfolio there. A
@@ -132,15 +135,6 @@ syncedBlock = storedBlock dBSyncedBlockBlock dBSyncedBlockHeight
 --
 -- The settled block has no time: it is compared with the chain of the
 -- store by its hash, and nothing dates it.
-syncedTime :: (MonadUnliftIO m) => Pool n -> ExceptT Failure (DB m) (Maybe Word32)
-syncedTime = storedOf (word32 . dBSyncedBlockTime)
-
--- | The block the last sync of a pool reached with the time it was mined
--- ('syncedBlock', 'syncedTime'), or nothing before its first sync: what a
--- statement of report names as the block a portfolio knows the network up
--- to, and dates ("Haskoin.Wallet.Report.Statement"). The two come from
--- one read of the row, so that a block always has its time. They are
--- refused when either does not read.
 syncedBlockAt :: (MonadUnliftIO m) => Pool n -> ExceptT Failure (DB m) (Maybe (SyncedBlock, Word32))
 syncedBlockAt = storedOf (\row -> (,) <$> blockOf dBSyncedBlockBlock dBSyncedBlockHeight row <*> word32 (dBSyncedBlockTime row))
 

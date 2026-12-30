@@ -275,6 +275,45 @@ spec = do
       balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) [reaching syncedInJanuary (savings [spent, datedAt fiveAfterMidnight received]), stoppedAt800000]
         `shouldBe` Left (failureBecause SyncFirst "The last sync of portfolio1 on btc stopped at block 800000, and the statement counts a transaction of block 800001: it could miss transactions. Run hw sync first")
 
+  describe "A statement of portfolios whose last syncs reached two different blocks at one height" $ do
+    -- portfolio0 holds the 50000 it received in the block 800000.
+    -- portfolio1 holds 40000, which portfolio0 paid it in the block
+    -- 800001 of the chain that portfolio1 read. Both last syncs stopped
+    -- at the height 800001 on 2 Jan 2024, at two blocks: the chain
+    -- replaced its last block between them, and portfolio0 never read
+    -- its payment. Their balances add up to 90000, which the wallets
+    -- held in neither state of the chain.
+    let onBlock hash = reaching (SyncedTo 800001 (fakeBlockHash hash) (noonOf 2024 1 2))
+        apart = [onBlock 1 (savings [received]), onBlock 2 spending]
+        -- The balance of each address that holds something, for each portfolio
+        balancesBy = fmap (map (map holdingBalance)) . heldBy
+        refusal = failureBecause SyncFirst "The last syncs of portfolio0 and portfolio1 on btc reached two different blocks at height 800001: the chain changed between them, and the statement would mix its two states. Run hw sync first"
+
+    it "is refused for now, and names both portfolios and the height" $
+      balanceStatement EveryWallet (const cet) AtPreparation apart `shouldBe` Left refusal
+
+    it "is refused for a day that both last syncs came after" $
+      balanceStatement EveryWallet (const cet) (AtEndOf day14 cet) apart `shouldBe` Left refusal
+
+    it "is refused when it is narrowed down to one of them, since the other has a confirmed transaction, whose block says where a statement stops" $
+      balanceStatement (OnePortfolio mainPortfolioRef) (const cet) AtPreparation apart `shouldBe` Left refusal
+
+    it "is made when it is narrowed down to one of them and the other has no transaction" $ do
+      let holidays = PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory (PoolReached (SyncedTo 800001 (fakeBlockHash 2) (noonOf 2024 1 2))) [])]
+      heldBy (balanceStatement (OnePortfolio mainPortfolioRef) (const cet) AtPreparation [onBlock 1 (savings [received]), holidays]) `shouldBe` Right [[paidAddress]]
+
+    -- portfolio0 has read its payment here: 50000 - 40000 - 1000 of fee
+    -- = 9000. With the 40000 of portfolio1, the wallets hold 49000.
+    it "is made when both last syncs reached the same block at that height" $
+      balancesBy (balanceStatement EveryWallet (const cet) AtPreparation [onBlock 1 (savings [spent, received]), onBlock 1 spending])
+        `shouldBe` Right [[9000], [40000]]
+
+    -- portfolio0 went on to the block 800002. The last block with a
+    -- transaction is 800001, which both reached: 9000 and 40000 again
+    it "is made when the last syncs stopped at different heights and both reached the last block counted" $
+      balancesBy (balanceStatement EveryWallet (const cet) AtPreparation [reaching syncedInJanuary (savings [spent, received]), onBlock 1 spending])
+        `shouldBe` Right [[9000], [40000]]
+
   describe "A statement with a portfolio that never synced on a network" $ do
     -- portfolio0 synced in January 2024. portfolio1 never synced.
     let neverSynced state = [reaching syncedInJanuary (savings [received]), PortfolioHistory (PortfolioRef 0 1) "" "Holidays" [On btc (PoolHistory state [])]]

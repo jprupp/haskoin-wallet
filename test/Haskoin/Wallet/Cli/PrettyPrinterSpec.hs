@@ -5301,13 +5301,13 @@ activitySpec =
 
     it "says below the months where the figures stop, and what the unconfirmed transactions would change" $
       drop 5 (renderedLines (shown [(mainPlace, Just monthsShown)]))
-        `shouldBe` [ "The figures stop at the last sync, which reached a block dated 28 December 2026.",
+        `shouldBe` [ "The figures stop at the last sync, on 28 December 2026.",
                      "2 unconfirmed transactions are left out, which would change the balance by -0.00020000 btc."
                    ]
 
     it "says nothing of unconfirmed transactions when there are none" $
       drop 5 (renderedLines (shown [(mainPlace, Just monthsShown {unconfirmed = LeftOut 0 0})]))
-        `shouldBe` ["The figures stop at the last sync, which reached a block dated 28 December 2026."]
+        `shouldBe` ["The figures stop at the last sync, on 28 December 2026."]
 
     it "counts one unconfirmed transaction as one, with a plus when it would add to the balance" $
       drop 6 (renderedLines (shown [(mainPlace, Just monthsShown {unconfirmed = LeftOut 1 50000})]))
@@ -5319,7 +5319,7 @@ activitySpec =
         `shouldBe` [ "portfolio0  btc",
                      "Dec 2026  after the last sync",
                      "Jan 2027  after the last sync",
-                     "The figures stop at the last sync, which reached a block dated 25 November 2026."
+                     "The figures stop at the last sync, on 25 November 2026."
                    ]
 
     it "gives the amounts in the unit asked for" $

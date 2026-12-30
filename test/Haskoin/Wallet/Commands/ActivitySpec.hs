@@ -14,7 +14,7 @@ module Haskoin.Wallet.Commands.ActivitySpec (spec) where
 import Control.Monad.Except (ExceptT, runExceptT)
 import Control.Monad.Trans.Class (lift)
 import Data.Default (def)
-import Data.Time (Day, TimeZone (..), UTCTime (..), fromGregorian)
+import Data.Time (Day, TimeZone (..), UTCTime (..), fromGregorian, utc)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Activity
@@ -268,6 +268,28 @@ spec =
             )
           ]
 
+    -- The clock is at UTC, and reads 15 Dec 2023. portfolio0 received
+    -- 50000 in the block 800000, dated 1 Dec 2023 at 00:01, where its
+    -- last sync stopped. portfolio1 synced after it: the 40000 that
+    -- portfolio0 paid it are in the block 800001, dated 30 Nov 2023 at
+    -- 23:59, which portfolio0 has yet to read.
+    it "stops the figures of a portfolio on the day of a block above its last sync, which holds a transaction of another portfolio and is dated the day before its own block: that month is partial, and the next one has no figure" $
+      activityAt (const utc) (fromGregorian 2023 12 15) 2 Nothing stoppedUnderEarlierBlock
+        `shouldReturn` ResponseActivity
+          [ ( mainPlace,
+              Just
+                Activity
+                  { months =
+                      [ MonthActivity (CalendarMonth 2023 11) (upToSync 1 50000 0 0 50000),
+                        MonthActivity (CalendarMonth 2023 12) Nothing
+                      ],
+                    through = fromGregorian 2023 11 30,
+                    unconfirmed = LeftOut 0 0,
+                    balances = [BalancePoint (fromGregorian 2023 11 30) 50000]
+                  }
+            )
+          ]
+
     -- The same wallet, with portfolio1 active: it received the 40000 that
     -- portfolio0 paid, and its own sync is of today, 15 Jan 2024
     it "gives the portfolio that synced today its figures up to today, whatever the last sync of the other portfolio" $
@@ -339,3 +361,21 @@ spec =
       _ <- lift $ repsertSummary (portfolioPool second btc) (fakeTxHash 2) (Store.BlockRef 800001 1) seenTime spendSeenByPortfolio1 Nothing
       poolSyncedTo (SyncedTo 800002 (fakeBlockHash 2) (noonOf 2024 1 15)) (portfolioPool second btc)
       return second
+    -- portfolio0, with the payment received in the block 800000, dated
+    -- 1 Dec 2023 at 00:01 UTC, which its last sync reached. Then
+    -- portfolio1 of the test wallet, with the 40000 that portfolio0 paid
+    -- in the block 800001, dated 30 Nov 2023 at 23:59 UTC, which its own
+    -- sync reached. portfolio0 stays the active one.
+    stoppedUnderEarlierBlock = do
+      let justInDecember = UTCTime (fromGregorian 2023 12 1) 60
+          lastOfNovember = UTCTime (fromGregorian 2023 11 30) (23 * 3600 + 59 * 60)
+      pool <- testPool
+      (account, _) <- testNewAcc
+      _ <- genExtAddress def account ""
+      _ <- lift $ repsertSummary pool (fakeTxHash 1) (Store.BlockRef 800000 1) justInDecember paymentSummary Nothing
+      poolSyncedTo (SyncedTo 800000 (fakeBlockHash 0) justInDecember) pool
+      second <- nextPortfolioOf testMnemonic
+      (secondAccount, _) <- accountOf second btc Bip44
+      _ <- genExtAddress def secondAccount ""
+      _ <- lift $ repsertSummary (portfolioPool second btc) (fakeTxHash 2) (Store.BlockRef 800001 1) lastOfNovember spendSeenByPortfolio1 Nothing
+      poolSyncedTo (SyncedTo 800001 (fakeBlockHash 1) lastOfNovember) (portfolioPool second btc)

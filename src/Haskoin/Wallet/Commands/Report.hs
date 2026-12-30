@@ -25,7 +25,6 @@ import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (Day, LocalTime (..), TimeZone, ZonedTime (..), addDays, fromGregorian, getTimeZone, getZonedTime, localTimeToUTC, midnight, toGregorian, utc)
-import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Cli.Command
@@ -38,7 +37,7 @@ import Haskoin.Wallet.Commands.TagFilter (addressSelection, txSelection)
 import Haskoin.Wallet.Config
 import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account (poolAccounts)
-import Haskoin.Wallet.Database.BestBlock (SyncedBlock (..), getBest, syncedBlockAt)
+import Haskoin.Wallet.Database.BestBlock (getBest, syncedBlockAt)
 import Haskoin.Wallet.Database.PendingTx
 import Haskoin.Wallet.Database.Portfolio
 import Haskoin.Wallet.Database.Tag
@@ -50,7 +49,7 @@ import Haskoin.Wallet.Report.AccountStatement (AccountStatement (..), PeriodStar
 import Haskoin.Wallet.Report.BalanceStatement (Statement (..), balanceStatement, holdingsSelected, lastBlocksUnnamed, namingLastBlocks, statementReport, valued)
 import Haskoin.Wallet.Report.Layout (reportPdf)
 import Haskoin.Wallet.Report.PaymentConfirmation (PaymentConfirmation (paymentCounterparty, paymentHolder, paymentPurpose), namingPaymentBlock, paymentBlocksUnnamed, paymentConfirmation, paymentReport, paymentTimes, paymentValued)
-import Haskoin.Wallet.Report.Statement (PoolHistory (..), PoolSync (..), PortfolioHistory (..), StatementDate (..), StatementScope (..), SyncedTo (..), Valuation (..), longDate, networksOf, statementTimes)
+import Haskoin.Wallet.Report.Statement (PoolHistory (..), PoolSync (..), PortfolioHistory (..), StatementDate (..), StatementScope (..), Valuation (..), longDate, networksOf, statementTimes, syncedTo)
 import Haskoin.Wallet.ShortId
 import Haskoin.Wallet.Store
 import Haskoin.Wallet.Util
@@ -93,7 +92,9 @@ import Numeric.Natural (Natural)
 -- --portfolio give the statement of those that are up to date
 -- ('Haskoin.Wallet.Report.Statement.refuseBehind'). So does a
 -- portfolio whose last sync stopped under a block the statement counts
--- ('Haskoin.Wallet.Report.Statement.refuseAhead').
+-- ('Haskoin.Wallet.Report.Statement.refuseAhead'), and so do two
+-- portfolios whose last syncs reached two different blocks at one height
+-- ('Haskoin.Wallet.Report.Statement.refuseTwoChains').
 --
 -- Everything that can refuse the report comes first: the options that do
 -- not go together, the days, the last syncs, a missing price. The server
@@ -340,8 +341,7 @@ poolSync :: Portfolio -> Pool n -> ExceptT Failure (DB IO) PoolSync
 poolSync portfolio pool = do
   reached <- syncedBlockAt pool
   case reached of
-    Just (block, seconds) ->
-      return (PoolReached (SyncedTo block.syncedHeight block.syncedHash (posixSecondsToUTCTime (fromIntegral seconds))))
+    Just (block, seconds) -> return (PoolReached (syncedTo block seconds))
     Nothing -> do
       accounts <- lift $ poolAccounts pool
       state <- sectionSync portfolio pool.poolNetwork accounts

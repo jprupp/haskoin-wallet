@@ -373,7 +373,9 @@ assetTransactions asset = length (nubOrd [lineTxid line | activity <- activityPo
 -- ('refuseBehind'): one last synced on the last day of the period or
 -- before, when the statement stops at the end of a day, and for any
 -- statement, one that has an address on a network and never synced
--- there. It is refused too when it counts a block above the block that
+-- there. It is refused too when the last syncs of two portfolios it
+-- rests on reached two different blocks at one height
+-- ('refuseTwoChains'), and when it counts a block above the block that
 -- a portfolio it covers reached ('refuseAhead'). Any statement is
 -- refused when the history takes the balance of a portfolio below zero,
 -- which a sound history never does.
@@ -392,6 +394,7 @@ accountStatement asked zoneAt start@(PeriodStart firstDay startZone) end histori
         seenBy = Map.fromListWith (flip (<>)) [(txid, [(historyRef history, info)]) | (history, transactions) <- everyPool, info <- listedTxInfo <$> transactions, Just txid <- [txInfoHash info]]
         pools = onNetwork covered
         synced = syncedBlock zoneAt <$> reachedByAll (AnyNetwork net) covered
+    refuseTwoChains scope (AnyNetwork net) histories
     -- The block before the period is no higher than the last one
     refuseAhead scope (AnyNetwork net) lastBlock histories
     portfolios <- forM pools $ \(history, transactions) ->

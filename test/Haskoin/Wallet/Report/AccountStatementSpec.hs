@@ -407,6 +407,31 @@ spec = do
       accountStatement EveryWallet (const cet) (PeriodStart november1 cet) AtPreparation [reaching syncedInJanuary (savings [received]), holidays]
         `shouldBe` Left (failureBecause SyncFirst "The addresses of portfolio1 on btc were never synced: the statement could miss their transactions. Run hw sync first")
 
+  describe "An account statement of portfolios whose last syncs reached two different blocks at one height" $ do
+    -- portfolio0 holds the 50000 it received in the block 800000.
+    -- portfolio1 holds 40000, which portfolio0 paid it in the block
+    -- 800001 of the chain that portfolio1 read. Both last syncs stopped
+    -- at the height 800001 on 2 Jan 2024, at two blocks: the chain
+    -- replaced its last block between them, and portfolio0 never read
+    -- its payment.
+    let onBlock hash = reaching (SyncedTo 800001 (fakeBlockHash hash) (noonOf 2024 1 2))
+        apart = [onBlock 1 (savings [received]), onBlock 2 spending]
+        refusal = failureBecause SyncFirst "The last syncs of portfolio0 and portfolio1 on btc reached two different blocks at height 800001: the chain changed between them, and the statement would mix its two states. Run hw sync first"
+
+    it "is refused up to now, and names both portfolios and the height" $
+      accountStatement EveryWallet (const cet) (PeriodStart november1 cet) AtPreparation apart `shouldBe` Left refusal
+
+    it "is refused for a period that both last syncs came after" $
+      accountStatement EveryWallet (const cet) (PeriodStart november1 cet) (AtEndOf day14 cet) apart `shouldBe` Left refusal
+
+    -- portfolio0 went on to the block 800002 and has read its payment:
+    -- 50000 - 40000 - 1000 of fee = 9000 at the end. portfolio1 holds
+    -- its 40000. The last block with a transaction is 800001, which both
+    -- reached.
+    it "is made when the last syncs stopped at different heights and both reached the last block counted" $
+      fmap (map activityClosing) (accountsOf (accountStatement EveryWallet (const cet) (PeriodStart november1 cet) AtPreparation [reaching syncedInJanuary (savings [spent, received]), onBlock 1 spending]))
+        `shouldBe` Right [9000, 40000]
+
   describe "An account statement that stops now" $ do
     it "says how many unconfirmed transactions it leaves out, and what they add up to" $
       fmap (map activityUnconfirmed . accountsAssets) (statementOver november1 AtPreparation [spentUnconfirmed, received]) `shouldBe` Right [(1, -41000)]

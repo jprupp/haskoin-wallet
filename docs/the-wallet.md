@@ -1559,6 +1559,29 @@ last one with a transaction of any portfolio, so the statement of
 portfolios that reached that block is made. When no transaction lies above
 the block of the portfolio that is behind, the statement is made.
 
+`hw` refuses a statement, for a day or for now, when the last syncs of two
+of its portfolios stopped at the same height and at two different blocks.
+The chain sometimes replaces its last blocks with others. A sync that then
+ends for one portfolio only, as when its server fails partway, leaves the
+other portfolio with the balances of the blocks that were replaced. The
+statement would add up the balances of two states of the chain, which the
+wallets never held together:
+
+```console
+$ hw report balances.pdf --balances
+Error: The last syncs of portfolio0 and portfolio1 on btc reached two different
+blocks at height 800001: the chain changed between them, and the statement would
+mix its two states. Run hw sync first
+```
+
+Run `sync` without options, then `report` again. A portfolio that the
+statement leaves out counts here too when it has a confirmed transaction on
+the network: the blocks of every portfolio say where a statement stops. `hw`
+tells two blocks apart by their hashes. It keeps the hash of the last block
+of each sync, and none for the block of a transaction. So it sees two such
+portfolios when they stopped at the same height, and not when one of them
+stopped lower.
+
 `hw` also refuses a statement, for a day or for now, when a portfolio it
 covers has an address on a network and never synced there, while another
 portfolio did:
@@ -1570,10 +1593,12 @@ miss their transactions. Run hw sync first
 ```
 
 The statement would show that portfolio with a balance of zero, which `hw`
-never asked a server about. A portfolio without an address on a network
-holds nothing there, and holds no statement back. Neither does a network
-that no portfolio ever synced with, as on an offline computer: the statement
-is made, and says that the network is not synchronised.
+never asked a server about. A portfolio that has no address on a network and
+never synced there holds no statement back. Once a portfolio has synced on a
+network, the rules above about the day and about the last block counted hold
+for it, also when it has no address there. A network that no portfolio ever
+synced with, as on an offline computer, holds no statement back either: the
+statement is made, and says that the network is not synchronised.
 
 **The blocks.** A report names the blocks it rests on, on each network, by
 their height and their hash: the block the last sync reached, and the last
@@ -1625,6 +1650,11 @@ whose text is in the folder `fonts` of the source.
 >   now is refused that way too. Run `sync`, then `report` again, as **The
 >   last sync** explains above. The last block with a transaction that a
 >   statement names is then never higher than the block of the last sync.
+> - **`hw` refuses a statement when the last syncs of two of its portfolios
+>   stopped at two different blocks of the same height.** The chain replaced
+>   its last blocks between the two syncs, and the statement would add up
+>   balances of both states. Run `sync`, then `report` again, as **The last
+>   sync** explains above.
 > - **`--date` is the day of a balance statement, and `--from` and `--to` the
 >   period of an account statement.** `hw` refuses a date option that does
 >   not go with the report, so that it never ignores one without telling

@@ -51,7 +51,9 @@
 --
 -- A statement for a day is refused when the last sync of a portfolio it
 -- covers reached a block dated on that day or before
--- ('Haskoin.Wallet.Report.Statement.refuseBehind'): the portfolio does
+-- ('Haskoin.Wallet.Report.Statement.refuseBehind'), and when it counts
+-- a block above the block that sync reached
+-- ('Haskoin.Wallet.Report.Statement.refuseAhead'): the portfolio does
 -- not know the whole of that day. A program that shows the wallet cannot
 -- be refused the whole answer for that. So each month says what the
 -- wallet knows of it (the type t'Coverage'), by the same rule, from the
@@ -66,13 +68,29 @@
 -- * A later month has no figures. A zero there would say that nothing
 --   happened, which the wallet does not know.
 --
--- That day is the day of the block the last sync of the portfolio
--- reached, whose time the database keeps for each portfolio and network
--- ('Haskoin.Wallet.Database.BestBlock.syncedTime'). It is not the day of
--- the best block of the network, which the newest sync of any portfolio
--- there reached: a sync that fails for one portfolio, and the sync that
--- follows a sending, leave a portfolio at an older block. A statement
--- goes by the same block of each portfolio it covers
+-- That day is the first day that the block the last sync of the
+-- portfolio reached counts for
+-- ('Haskoin.Wallet.Report.Statement.knownThrough'): the day the block is
+-- dated on, or an earlier day that a higher block is dated on, among the
+-- blocks of the confirmed transactions of every portfolio. The database
+-- keeps the block and its time for each portfolio and network
+-- ('Haskoin.Wallet.Database.BestBlock.syncedBlockAt'). So what a month
+-- covers follows from the height the portfolio reached and from the
+-- blocks that cut the month, as the refusal of a statement does, and
+-- not from the date of one block: a month is whole exactly when the
+-- statement of that month is not refused for the last sync of the
+-- portfolio.
+--
+-- One refusal of a statement has no match here: two portfolios whose
+-- last syncs reached two different blocks at one height
+-- ('Haskoin.Wallet.Report.Statement.refuseTwoChains'). The answer has
+-- no word for it, and the command reads the hash of no block. Such a
+-- portfolio has its figures as its own last sync left them.
+--
+-- The block is not the best block of the network, which the newest sync
+-- of any portfolio there reached: a sync that fails for one portfolio,
+-- and the sync that follows a sending, leave a portfolio at an older
+-- block. A statement goes by the same block of each portfolio it covers
 -- (the type t'Haskoin.Wallet.Report.Statement.PoolSync'), so the two
 -- agree on what a portfolio knows.
 --
@@ -118,7 +136,7 @@ import Haskoin (BlockHeight)
 import Haskoin.Wallet.Database.Portfolio (PortfolioRef)
 import Haskoin.Wallet.Network (NetworkRecord)
 import Haskoin.Wallet.Report.AccountStatement (AccountEntry (..), balancesAfter, belowZeroRefusal, inChainOrder)
-import Haskoin.Wallet.Report.Statement (dayAt, firstDaysCounted)
+import Haskoin.Wallet.Report.Statement (SyncedTo, firstDaysCounted, knownThrough)
 import Haskoin.Wallet.Util (ZoneAt)
 import Numeric.Natural (Natural)
 
@@ -161,7 +179,10 @@ data Activity = Activity
   { -- | The months asked for, the oldest first, each with its figures
     months :: ![MonthActivity],
     -- | The day the portfolio knows the network up to: the figures stop
-    -- there. It is the day the block of its last sync is dated on.
+    -- there. It is the first day that the block of its last sync counts
+    -- for ('knownThrough'): the day that block is dated on, unless a
+    -- higher block, which another portfolio has a transaction in, is
+    -- dated on an earlier day.
     through :: !Day,
     -- | What the figures leave out
     unconfirmed :: !LeftOut,
@@ -236,7 +257,7 @@ data LeftOut = LeftOut
 --
 -- * the zone of the clock of the computer at a time, which says the day a
 --   block is dated on
--- * the time of the block that the last sync of the portfolio reached
+-- * the block that the last sync of the portfolio reached
 -- * the block of every confirmed transaction of the other portfolios on
 --   the network, with its time: the rule that cuts the months looks at
 --   the blocks of them all ('firstDaysCounted'), and those of this
@@ -246,14 +267,16 @@ data LeftOut = LeftOut
 --   ('Haskoin.Wallet.Report.AccountStatement.accountEntry'), in the order
 --   the history lists its transactions, the newest first
 --
--- The figures stop on the day of the block that the last sync of the
--- portfolio reached, whatever the other portfolios synced since.
+-- The figures stop on the first day that the block of the last sync of
+-- the portfolio counts for ('knownThrough'), whatever the other
+-- portfolios synced since: a block of theirs above it, dated on an
+-- earlier day, brings that day forward and never pushes it back.
 --
 -- The portfolio and the network are named for the one refusal: a history
 -- that takes the balance below zero, which a sound history never does,
 -- and which the statements refuse too.
-monthlyActivity :: (NetworkRecord net) => PortfolioRef -> net -> ZoneAt -> [CalendarMonth] -> UTCTime -> [(BlockHeight, Maybe UTCTime)] -> LeftOut -> [AccountEntry] -> Either String Activity
-monthlyActivity ref net zoneAt asked reachedTime blocks leftOut newestFirst = do
+monthlyActivity :: (NetworkRecord net) => PortfolioRef -> net -> ZoneAt -> [CalendarMonth] -> SyncedTo -> [(BlockHeight, Maybe UTCTime)] -> LeftOut -> [AccountEntry] -> Either String Activity
+monthlyActivity ref net zoneAt asked reachedBlock blocks leftOut newestFirst = do
   unless (all (>= 0) held) . Left $ belowZeroRefusal ref net
   return
     Activity
@@ -263,10 +286,11 @@ monthlyActivity ref net zoneAt asked reachedTime blocks leftOut newestFirst = do
         balances = changes 0 (Map.toAscList dayEnds)
       }
   where
-    reached = dayAt zoneAt reachedTime
     entries = inChainOrder entryBlock newestFirst
     held = balancesAfter entries
     firstDays = firstDaysCounted zoneAt (blocks <> [(entryBlock entry, entryTime entry) | entry <- entries])
+    -- The day the figures stop on
+    reached = knownThrough zoneAt firstDays reachedBlock
     -- The day an entry counts on: the first day its block counts for,
     -- and the day the figures stop at the latest. A block dated after
     -- the block of the last sync was read by that sync, and so was a

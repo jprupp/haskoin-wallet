@@ -83,6 +83,13 @@
 -- of the database, so a statement narrowed down to the portfolio that
 -- is behind is refused too.
 --
+-- A statement, for a day or of now, is refused as well when the last
+-- syncs of two portfolios it rests on reached two different blocks at
+-- one height ('refuseTwoChains'). The chain replaced its last blocks
+-- between the two syncs, and the statement would add up the balances of
+-- both states. Two portfolios at one height are at one block only when
+-- the hashes say so.
+--
 -- Any statement is refused when a portfolio it covers has an address on
 -- a network and never synced there, while another portfolio did: it
 -- would be shown with nothing, under a block it never reached. A
@@ -312,10 +319,12 @@ assetFunded = sum . map (length . holdingsAddresses) . assetPortfolios
 -- A statement is refused when a portfolio it covers holds it back
 -- ('refuseBehind'): one last synced on the day of the statement or
 -- before, and for any statement, one that has an address on a network
--- and never synced there. It is refused too when it counts a block above
--- the block that a portfolio it covers reached ('refuseAhead'). Any
--- statement is refused when the history spends more from an address
--- than it received, which a sound history never does.
+-- and never synced there. It is refused too when the last syncs of two
+-- portfolios it rests on reached two different blocks at one height
+-- ('refuseTwoChains'), and when it counts a block above the block that
+-- a portfolio it covers reached ('refuseAhead'). Any statement is
+-- refused when the history spends more from an address than it
+-- received, which a sound history never does.
 balanceStatement :: StatementScope -> ZoneAt -> StatementDate -> [PortfolioHistory] -> Either Failure Statement
 balanceStatement asked zoneAt date histories = do
   refuseBehind scope zoneAt date histories
@@ -325,6 +334,7 @@ balanceStatement asked zoneAt date histories = do
         lastBlock = lastBlockCounted zoneAt date everyTransaction
         pools = onNetwork covered
         synced = syncedBlock zoneAt <$> reachedByAll (AnyNetwork net) covered
+    refuseTwoChains scope (AnyNetwork net) histories
     refuseAhead scope (AnyNetwork net) lastBlock histories
     portfolios <- forM pools $ \(history, transactions) ->
       PortfolioHoldings (historyRef history) (historyDescription history)

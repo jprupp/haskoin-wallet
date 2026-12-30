@@ -11,6 +11,13 @@ by.
   `poolSync` of `Commands/Report.hs` reads from `d_b_synced_block`. The rules
   are `refuseBehind` and `reachedByAll` (`Report/Statement.hs`). The payment
   confirmation alone reads the best block (`getBest`), for its confirmations.
+- `refuseTwoChains` refuses two last syncs at one height with two hashes: of
+  the portfolios covered, and of any other with a confirmed transaction. A
+  height alone never tells a block. Through hw: `syncedTwoPortfolios`, then
+  `portfolio1OnAnotherBlock`.
+- A transaction row has no block hash, only a height and a time. Do not tell
+  two blocks apart by a time of a transaction against the time of a sync:
+  the fake store dates every transaction 14 Nov 2023, whatever its block.
 - `refuseAhead` refuses a statement whose last block counted, that of every
   portfolio of the database, is above the block a covered portfolio reached:
   each statement calls it per network, after `refuseBehind`. Through hw:

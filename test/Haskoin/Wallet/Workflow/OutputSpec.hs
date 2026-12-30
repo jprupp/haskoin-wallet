@@ -4022,6 +4022,17 @@ reportSpec =
         run `shouldSatisfy` printedSentence "The last sync of portfolio1 on btc stopped at block 800000, and the statement counts a transaction of block 800001: it could miss transactions. Run hw sync first"
         doesFileExist file `shouldReturn` False
 
+    -- One sync brought portfolio0 and portfolio1 to the block 800002. The
+    -- block of portfolio1 has another hash here.
+    it "is refused when the last syncs of two portfolios reached two different blocks at one height, names both portfolios and the height, and writes no file" $
+      withChain paidToPortfolio1Chain $ \home _ -> do
+        syncedTwoPortfolios home
+        portfolio1OnAnotherBlock home
+        let file = home </> "balances.pdf"
+        run <- hw home ["report", file, "--balances"] []
+        run `shouldSatisfy` printedSentence "The last syncs of portfolio0 and portfolio1 on btc reached two different blocks at height 800002: the chain changed between them, and the statement would mix its two states. Run hw sync first"
+        doesFileExist file `shouldReturn` False
+
     -- portfolio0 synced. portfolio1 was created after that sync, and has
     -- a receiving address on btc.
     it "is refused when a portfolio has an address on a network and never synced there, beside a portfolio that did, and writes no file" $
