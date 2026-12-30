@@ -31,10 +31,12 @@
 --
 -- * How far a statement knows each network: the block every portfolio it
 --   covers has reached ('reachedByAll'), the portfolio that holds a
---   statement back ('refuseBehind'), the portfolio that stopped under
---   a block the statement counts ('refuseAhead'), and the portfolio
---   whose last sync reached a block that the chain replaced since
---   ('refuseTwoChains', 'refuseStaleBlock').
+--   statement back ('refuseBehind', 'refuseNeverSynced'), the portfolio
+--   that stopped under a block the statement counts ('refuseAhead'), and
+--   the portfolio whose last sync reached a block that the chain replaced
+--   since ('refuseTwoChains', 'refuseStaleBlock'). The confirmation of a
+--   payment goes by the same rules, those of a day aside
+--   ("Haskoin.Wallet.Report.PaymentConfirmation").
 --
 -- * What a statement covers (the type t'StatementScope'): every wallet, one
 --   wallet, or one portfolio.
@@ -73,9 +75,11 @@ module Haskoin.Wallet.Report.Statement
 
     -- * How far a statement knows a network
     refuseBehind,
+    refuseNeverSynced,
     refuseAhead,
     refuseTwoChains,
     refuseStaleBlock,
+    staleUnder,
     reachedByAll,
 
     -- * Which transactions count
@@ -346,9 +350,9 @@ scopeStated scope = case scope of
 -- | Refuse a statement that a portfolio it covers holds back, given the
 -- scope of the statement, the date it stops at, and the histories of
 -- every portfolio of the database. The networks are looked at in their
--- order, and on each the portfolios in theirs: the refusal names the
--- first portfolio that is behind, as the views name a portfolio
--- ('portfolioRefName').
+-- order, and on each the portfolios in theirs, first for one that never
+-- synced ('refuseNeverSynced'). The refusal names the first portfolio
+-- that is behind, as the views name a portfolio ('portfolioRefName').
 --
 -- A statement for the end of a day needs every portfolio it covers to
 -- know that day whole (@refuseDayNotWhole@). A statement of now does not: a
@@ -357,44 +361,53 @@ scopeStated scope = case scope of
 -- ('reachedByAll'). It is still refused when it counts a block above
 -- that one ('refuseAhead').
 --
--- Any statement is refused when a portfolio it covers has an address on
--- a network, and never synced there, while another portfolio of the
--- database did. hw asked no server about that address: the statement
--- would show the portfolio with a balance of zero and no transaction,
--- under a block that its sync never reached, and a reader would take the
--- zero for what the chain says.
+-- A portfolio the statement leaves out holds nothing back: --wallet and
+-- --portfolio give the statement of the portfolios that are up to date.
+--
+-- The refusal has a reason ('SyncFirst'), as those of @refuseDayNotWhole@,
+-- 'refuseNeverSynced', 'refuseAhead' and 'refuseTwoChains' have: each ends
+-- by saying to run hw sync first, and a plain sync is all that it takes. A
+-- program that runs hw offers that sync without reading the sentence. Only
+-- this code knows that a refusal of a statement is one of these, so it
+-- makes the failure itself.
+refuseBehind :: StatementScope -> ZoneAt -> StatementDate -> [PortfolioHistory] -> Either Failure ()
+refuseBehind scope zoneAt date histories =
+  forM_ (networksOf histories) $ \net -> do
+    refuseNeverSynced "statement" scope net histories
+    forM_ [(ref, reached) | (ref, PoolReached reached _) <- syncsOn net (coveredBy scope histories)] $ \(ref, reached) ->
+      refuseDayNotWhole zoneAt date (portfolioRefName (databaseNaming histories) ref) net reached
+
+-- | Refuse a statement, or the confirmation of a payment, when a portfolio
+-- it covers has an address on the network and never synced there, while
+-- another portfolio of the database did. It is given what is refused, as
+-- the sentence names it, the scope, the network and the histories of every
+-- portfolio of the database.
+--
+-- hw asked no server about that address. A statement would show the
+-- portfolio with a balance of zero and no transaction, under a block that
+-- its sync never reached, and a reader would take the zero for what the
+-- chain says. A confirmation would take the address for one of somebody
+-- else.
 --
 -- Two cases refuse nothing. A portfolio without an address on a network
 -- holds nothing there. And a network that no portfolio of the database
 -- ever synced with holds no statement back: an offline computer never
 -- syncs, and must still get its statements. The statement is made, and
 -- says that the network was never synced.
---
--- A portfolio the statement leaves out holds nothing back: --wallet and
--- --portfolio give the statement of the portfolios that are up to date.
---
--- The refusal has a reason ('SyncFirst'), as those of @refuseDayNotWhole@,
--- 'refuseAhead' and 'refuseTwoChains' have: each ends by saying to run
--- hw sync first, and a plain sync is all that it takes. A program that
--- runs hw offers that sync without reading the sentence. Only this code
--- knows that a refusal of a statement is one of these four, so it makes
--- the failure itself.
-refuseBehind :: StatementScope -> ZoneAt -> StatementDate -> [PortfolioHistory] -> Either Failure ()
-refuseBehind scope zoneAt date histories =
-  forM_ (networksOf histories) $ \net -> do
-    let everSynced = not (null [() | (_, PoolReached _ _) <- syncsOn net histories])
-    forM_ (syncsOn net (coveredBy scope histories)) $ \(ref, sync) -> case sync of
-      PoolReached reached _ -> refuseDayNotWhole zoneAt date (portfolioRefName naming ref) net reached
-      PoolNeverSynced ->
-        when everSynced . syncFirst $
-          "The addresses of "
-            <> cs (portfolioRefName naming ref)
-            <> " on "
-            <> net.name
-            <> " were never synced: the statement could miss their transactions. Run hw sync first"
-      PoolWithoutAddress -> Right ()
+refuseNeverSynced :: String -> StatementScope -> AnyNetwork -> [PortfolioHistory] -> Either Failure ()
+refuseNeverSynced counting scope net histories =
+  when everSynced . forM_ (listToMaybe neverSynced) $ \ref ->
+    syncFirst $
+      "The addresses of "
+        <> cs (portfolioRefName (databaseNaming histories) ref)
+        <> " on "
+        <> net.name
+        <> " were never synced: the "
+        <> counting
+        <> " could miss their transactions. Run hw sync first"
   where
-    naming = databaseNaming histories
+    everSynced = not (null [() | (_, PoolReached _ _) <- syncsOn net histories])
+    neverSynced = [ref | (ref, PoolNeverSynced) <- syncsOn net (coveredBy scope histories)]
 
 -- | Refuse a statement that stops at the end of a day when the last sync
 -- of a portfolio, named as given, reached a block of the network dated
@@ -421,11 +434,12 @@ refuseDayNotWhole zoneAt date portfolio net reached = case date of
     reachedDay = dayAt zoneAt (syncedToTime reached)
 
 -- | Refuse a statement that counts a block above the block that a
--- portfolio it covers reached on a network, given the scope of the
--- statement, the network, the last block the statement counts there
--- ('lastBlockCounted') and the histories of every portfolio of the
--- database. The refusal names the first such portfolio, in the order of
--- 'refuseBehind'.
+-- portfolio it covers reached on a network, given what is refused, as the
+-- sentence names it, the scope of the statement, the network, the last
+-- block the statement counts there ('lastBlockCounted') and the histories
+-- of every portfolio of the database. The refusal names the first such
+-- portfolio, in the order of the portfolios. The confirmation of a payment
+-- counts one block, that of its transaction.
 --
 -- A statement must show one state of the chain for each portfolio it
 -- covers. The last block counted is found among the transactions of
@@ -443,8 +457,8 @@ refuseDayNotWhole zoneAt date portfolio net reached = case date of
 -- statement of now is made with a portfolio behind another
 -- ('reachedByAll'). A portfolio that never synced on the network, or
 -- has no address there, is the matter of 'refuseBehind'.
-refuseAhead :: StatementScope -> AnyNetwork -> Maybe BlockHeight -> [PortfolioHistory] -> Either Failure ()
-refuseAhead scope net lastBlock histories =
+refuseAhead :: String -> StatementScope -> AnyNetwork -> Maybe BlockHeight -> [PortfolioHistory] -> Either Failure ()
+refuseAhead counting scope net lastBlock histories =
   forM_ lastBlock $ \height ->
     forM_ (syncsOn net (coveredBy scope histories)) $ \(ref, sync) -> case sync of
       PoolReached reached _
@@ -456,7 +470,9 @@ refuseAhead scope net lastBlock histories =
                 <> net.name
                 <> " stopped at block "
                 <> show (syncedToHeight reached)
-                <> ", and the statement counts a transaction of block "
+                <> ", and the "
+                <> counting
+                <> " counts a transaction of block "
                 <> show height
                 <> ": it could miss transactions. Run hw sync first"
       _ -> Right ()

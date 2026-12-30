@@ -396,7 +396,7 @@ accountStatement asked zoneAt start@(PeriodStart firstDay startZone) end histori
         synced = syncedBlock zoneAt <$> reachedByAll (AnyNetwork net) covered
     refuseTwoChains scope (AnyNetwork net) histories
     -- The block before the period is no higher than the last one
-    refuseAhead scope (AnyNetwork net) lastBlock histories
+    refuseAhead "statement" scope (AnyNetwork net) lastBlock histories
     portfolios <- forM pools $ \(history, transactions) ->
       orFail (portfolioActivity zoneAt naming net seenBy openingBlock lastBlock history transactions)
     return

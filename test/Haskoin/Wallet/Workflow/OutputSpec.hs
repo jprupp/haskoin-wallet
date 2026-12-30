@@ -27,7 +27,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
 import qualified Data.Bytewise.Json as Json
 import Data.Char (isDigit, isHexDigit)
-import Data.IORef (modifyIORef)
+import Data.IORef (modifyIORef, writeIORef)
 import Data.List (elemIndex, findIndex, isInfixOf)
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -4611,6 +4611,26 @@ paymentReportSpec =
         run.runExit `shouldBe` ExitFailure 1
         run `shouldSatisfy` printedSentence "The block that the last sync of portfolio1 on btc reached, at height 800002, was not in the chain at a later sync of another portfolio: the confirmation would count blocks that the chain may have replaced. Run hw sync first"
         doesFileExist file `shouldReturn` False
+
+    -- The first sync brought both portfolios to the block 800000.
+    -- portfolio0 pays portfolio1 in the block 800001, and the server fails
+    -- at portfolio1 in the next sync, which reads portfolio0 first. So
+    -- portfolio1 does not know that it was paid.
+    it "of a payment to a portfolio whose sync failed is refused for all the wallets, and made for the portfolio that paid" $
+      withChainFailingAt "17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo" (Chain 800000 [(payment, Just 800000)]) $ \home chain failAtPortfolio1 -> do
+        setShownNetworks home ["btc"]
+        syncedTwoPortfolios home
+        writeIORef chain paidToPortfolio1Chain
+        failAtPortfolio1
+        _ <- hw home ["sync"] []
+        let file = home </> "confirmation.pdf"
+        run <- confirmationOf home file (txidArg paymentToPortfolio1) []
+        run.runExit `shouldBe` ExitFailure 1
+        run `shouldSatisfy` printedSentence "The last sync of portfolio1 on btc stopped at block 800000, and the confirmation counts a transaction of block 800001: it could miss transactions. Run hw sync first"
+        doesFileExist file `shouldReturn` False
+        _ <- confirmationOf home file (txidArg paymentToPortfolio1) ["--portfolio", "0"]
+        texts <- textsOf file
+        texts `shouldSatisfy` isInfixOf ["17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo", "0.00040000", "Total paid", "0.00040000"]
 
     it "is refused a transaction that is not in a block yet, and writes no file" $
       withChain (Chain 800002 [(payment, Nothing)]) $ \home _ -> do

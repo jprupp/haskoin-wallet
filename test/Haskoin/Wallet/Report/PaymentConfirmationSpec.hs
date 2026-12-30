@@ -69,6 +69,12 @@ reportOf = fmap (paymentReport preparedAt)
 txid2 :: String
 txid2 = "0000000000000000000000000000000000000000000000000000000000000002"
 
+-- | portfolio1 with an address on btc and without the payment of
+-- portfolio0, which its last sync did not find, or which it never looked
+-- for
+withoutPayment :: PortfolioHistory
+withoutPayment = PortfolioHistory (PortfolioRef 0 1) "" "Spending" [On btc (PoolHistory PoolNeverSynced [])]
+
 spec :: Spec
 spec = do
   describe "The confirmation of a payment sent" $ do
@@ -191,11 +197,11 @@ spec = do
       confirmingOr EveryWallet 5 [] (zipWith ($) [reaching syncedInJanuary, reachingStale at800001] paidInPart)
         `shouldBe` Left (refusalOf "portfolio1")
 
-    -- portfolio1 has no part in the transaction 1, which pays 50000 to
-    -- portfolio0
-    it "is made from the side of every wallet when that portfolio does not have the transaction" $
-      fmap paymentPaid (confirming EveryWallet 1 [] [reaching syncedInJanuary (savings [spent, received]), reachingStale at800001 spending])
-        `shouldBe` Right [PaidAddress "1KEn7jEXa7KCLeZy59dka5qRJBLnPMmrLj" 50000]
+    -- The blocks that portfolio1 did not read may hold the transaction 2,
+    -- and pay portfolio1 in it
+    it "is refused from the side of every wallet when that portfolio does not have the transaction: it may be the one paid" $
+      confirmingOr EveryWallet 2 [] [reaching syncedInJanuary (savings [spent, received]), reachingStale at800001 withoutPayment]
+        `shouldBe` Left (refusalOf "portfolio1")
 
     -- What the portfolio holds of the transaction is as old as its sync,
     -- so its status there is no news of the chain
@@ -212,6 +218,39 @@ spec = do
     it "is made for a portfolio that is only behind on the same chain, with the confirmations up to the best block of the network" $
       fmap (factsNamed "Confirmations") (reportOf (confirming portfolio1 2 [] [reaching syncedInJanuary (savings [spent, received]), reaching at800001 spending]))
         `shouldBe` Right [["2 at the last synchronisation, which reached block 800002, dated 2 January 2024, 13:00"]]
+
+  describe "The confirmation of a payment that a portfolio does not have" $ do
+    -- portfolio0 pays 40000 to 1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU in the
+    -- block 800001, and knows btc up to the block 800002
+    let payer = reaching syncedInJanuary (savings [spent, received])
+        stoppedAt height = reaching (SyncedTo height (fakeBlockHash 1) (noonOf 2024 1 2)) withoutPayment
+        paid = [PaidAddress "1JCq8Aa9d9rg4T4XV93RV3DMxd5u7GkSSU" 40000]
+
+    it "is refused from the side of every wallet when that portfolio stopped under the block of the payment: it may be the one paid" $
+      confirmingOr EveryWallet 2 [] [payer, stoppedAt 800000]
+        `shouldBe` Left (failureBecause SyncFirst "The last sync of portfolio1 on btc stopped at block 800000, and the confirmation counts a transaction of block 800001: it could miss transactions. Run hw sync first")
+
+    it "is refused from the side of every wallet when that portfolio has an address there and never synced" $
+      confirmingOr EveryWallet 2 [] [payer, withoutPayment]
+        `shouldBe` Left (failureBecause SyncFirst "The addresses of portfolio1 on btc were never synced: the confirmation could miss their transactions. Run hw sync first")
+
+    it "is made from the side of the portfolio that paid, whatever the other one read" $
+      [fmap paymentPaid (confirming (OnePortfolio mainPortfolioRef) 2 [] [payer, other]) | other <- [stoppedAt 800000, withoutPayment]]
+        `shouldBe` [Right paid, Right paid]
+
+    -- The block 800002 is the best one, and portfolio1 did not read it
+    it "is made from the side of every wallet when that portfolio read the block of the payment, and not the ones after it" $
+      fmap paymentPaid (confirming EveryWallet 2 [] [payer, stoppedAt 800001]) `shouldBe` Right paid
+
+    it "is made from the side of every wallet when that portfolio has no address on the network" $
+      fmap paymentPaid (confirming EveryWallet 2 [] [payer, PortfolioHistory (PortfolioRef 0 1) "" "Spending" [On btc (PoolHistory PoolWithoutAddress [])]])
+        `shouldBe` Right paid
+
+    -- The transaction 5 pays 60000 to portfolio1, and 30000 to
+    -- 1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ, an address of others
+    it "lists what it pays to others alone, from the side of every wallet, once the portfolio that it pays too has it" $
+      fmap paymentPaid (confirming EveryWallet 5 [] (reaching syncedInJanuary <$> paidInPart))
+        `shouldBe` Right [PaidAddress "1PxH6Yutj49mRAabGvcTxnLkFZCuXDXvRJ" 30000]
 
   describe "A transaction that two portfolios have, each on another network" $ do
     -- The transaction 1 pays 50000 to portfolio0 on btc. portfolio1 has

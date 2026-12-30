@@ -21,11 +21,13 @@ import Control.Monad (forM, when)
 import Control.Monad.Except (ExceptT (..), liftEither, runExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
+import Data.List (nub)
 import Data.Maybe (fromMaybe, isJust)
 import Data.String.Conversions (cs)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Time (Day, LocalTime (..), TimeZone, ZonedTime (..), addDays, fromGregorian, getTimeZone, getZonedTime, localTimeToUTC, midnight, toGregorian, utc)
+import Data.Type.Equality ((:~:) (..))
 import Haskoin
 import qualified Haskoin.Store.Data as Store
 import Haskoin.Wallet.Cli.Command
@@ -45,7 +47,7 @@ import Haskoin.Wallet.Database.Tag
 import Haskoin.Wallet.Database.TxInfo
 import Haskoin.Wallet.Failure (Failure, failWith, orFail)
 import Haskoin.Wallet.FileIO
-import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), onNetwork)
+import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..), onNetwork, sameNetwork)
 import Haskoin.Wallet.Report.AccountStatement (AccountStatement (..), PeriodStart (..), accountBlocksUnnamed, accountStatement, accountStatementReport, accountsSelected, accountsValued, namingAccountBlocks)
 import Haskoin.Wallet.Report.BalanceStatement (Statement (..), balanceStatement, holdingsSelected, lastBlocksUnnamed, namingLastBlocks, statementReport, valued)
 import Haskoin.Wallet.Report.Layout (reportPdf)
@@ -95,9 +97,10 @@ import Numeric.Natural (Natural)
 -- portfolio whose last sync stopped under a block the statement counts
 -- ('Haskoin.Wallet.Report.Statement.refuseAhead'), and so does a
 -- portfolio whose last sync reached a block that the chain replaced
--- since ('Haskoin.Wallet.Report.Statement.refuseTwoChains'). That last
--- refusal is the one that a payment confirmation has too, for the
--- portfolios of its side that have the transaction.
+-- since ('Haskoin.Wallet.Report.Statement.refuseTwoChains'). A payment
+-- confirmation has these refusals too, that of a day aside, for the block
+-- of its transaction and the portfolios of its side
+-- ('Haskoin.Wallet.Report.PaymentConfirmation.paymentConfirmation').
 --
 -- Everything that can refuse the report comes first: the options that do
 -- not go together, the days, the last syncs, a missing price. The server
@@ -353,11 +356,13 @@ poolSync portfolio pool = do
       return (if state.sectionShownNotSynced then PoolNeverSynced else PoolWithoutAddress)
 
 -- | The portfolios as a payment confirmation reads them: each with the
--- one transaction named, as the portfolio sees it, on the networks hw
--- shows. A portfolio that has no part in the transaction has no
--- transaction here. Every portfolio is still there, since the
--- confirmation tells from all of them whether its side is the whole
--- database ("Haskoin.Wallet.Report.PaymentConfirmation").
+-- one transaction named, as the portfolio sees it, on the networks where
+-- a portfolio has it, among those hw shows. A portfolio that has no part
+-- in the transaction has no transaction here. It is still there, with its
+-- sync on those networks: the confirmation tells from all the portfolios
+-- whether its side is the whole database, and from their syncs whether
+-- each one of its side can know that it has no part
+-- ("Haskoin.Wallet.Report.PaymentConfirmation").
 --
 -- The transaction is read alone, as show reads it ('transactionViews'),
 -- and not with the whole history, which a statement needs and a
@@ -368,9 +373,8 @@ poolSync portfolio pool = do
 -- Each history says how far its portfolio is synced, as every history
 -- does (@poolHistory@). A confirmation counts the confirmations up to the
 -- best block of the network, and not up to the block of its portfolio.
--- It goes by that block for one thing: it is refused when the block is
--- stale, since the best block is then on another branch of the chain
--- ('paymentConfirmation').
+-- It goes by that block to refuse a portfolio of its side that did not
+-- read the block of the transaction ('paymentConfirmation').
 paymentHistories :: Config -> Workplace -> [Portfolio] -> HashRef -> TxHash -> ExceptT Failure (DB IO) [PortfolioHistory]
 paymentHistories cfg work portfolios named txid = do
   views <- shownAmong cfg what onNetwork =<< transactionViews txid
@@ -380,11 +384,18 @@ paymentHistories cfg work portfolios named txid = do
   forM portfolios $ \portfolio ->
     historyOf portfolio
       <$> sequence
-        [ poolHistory portfolio (portfolioPool portfolio net) [ListedTx view.viewInfo Nothing]
-        | On net view <- views,
-          placePortfolio view.viewPlace == portfolioRef portfolio
+        [ poolHistory portfolio (portfolioPool portfolio net) [ListedTx info Nothing | info <- seenBy portfolio net views]
+        | AnyNetwork net <- nub (onNetwork <$> views)
         ]
   where
+    -- The transaction as a portfolio sees it on a network, if it has it
+    seenBy :: (HwNetwork n) => Portfolio -> Network n -> [On PoolView] -> [TxInfo n]
+    seenBy portfolio net views =
+      [ view.viewInfo
+      | On viewNet view <- views,
+        Just Refl <- [sameNetwork viewNet net],
+        placePortfolio view.viewPlace == portfolioRef portfolio
+      ]
     what = "The transaction " <> hashRefText named
 
 -- | The hashes of the blocks given, each on its network at its height,

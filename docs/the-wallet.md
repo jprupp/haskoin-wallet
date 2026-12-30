@@ -1597,11 +1597,25 @@ the portfolio that it shows.
 A payment confirmation is refused in the same way, with `the confirmation` in
 place of `the statement`. The payment could be in one of the blocks that were
 replaced: the chain may then not have it, and the report would certify a
-payment that nobody received. The portfolios that count are those that have
-the transaction, on the side that the report is for. So a portfolio that
-`--wallet` or `--portfolio` leaves out does not hold a confirmation back. The
-other rules of this part are for the statements alone: a confirmation is made
-when a portfolio is only behind the others.
+payment that nobody received. The portfolios that count are all those of the
+side that the report is for, also one that does not have the transaction. That
+one could be the portfolio that was paid, which `hw` cannot tell before its
+sync: a payment between two of your portfolios would pass for a payment to
+somebody else. For the same reason, `hw` refuses a confirmation when a
+portfolio of that side stopped under the block of the payment, or never synced
+its addresses:
+
+```console
+$ hw report transfer.pdf --payment def7e21b
+Error: The last sync of portfolio1 on btc stopped at block 800000, and the
+confirmation counts a transaction of block 800001: it could miss transactions.
+Run hw sync first
+```
+
+Run `sync` without options, then `report` again. A portfolio that `--wallet` or
+`--portfolio` leaves out does not hold a confirmation back, and neither does
+one that is behind the others and read the block of the payment. The rule about
+the end of a day is for the statements alone.
 
 `hw` knows this from the syncs themselves. Each sync of a portfolio asks its
 server about the block that the last sync of every other portfolio of the
@@ -1700,10 +1714,11 @@ whose text is in the folder `fonts` of the source.
 >   confirm a payment that never happened. Run `sync` once the transaction
 >   is in a block. `hw` also refuses a transaction that was replaced or
 >   dropped.
-> - **`hw` refuses a payment confirmation when the last sync of a portfolio
->   that made or received the payment reached a block that the chain replaced
->   since.** The chain may no longer have the payment. Run `sync`, then
->   `report` again, as **The last sync** explains above.
+> - **`hw` refuses a payment confirmation until each portfolio of its side has
+>   read the block of the payment.** Without that, `hw` cannot tell whether
+>   the payment went to one of your own portfolios, or whether the chain
+>   still has it. Run `sync`, then `report` again, as **The last sync**
+>   explains above.
 > - **A payment confirmation uses none of your labels.** A statement
 >   describes a transaction by its [label](addresses.md#hw-label) or by a
 >   [contact](address-book.md#hw-contacts), since it goes to your accountant. A confirmation
