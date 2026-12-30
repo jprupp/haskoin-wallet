@@ -38,7 +38,7 @@ spec = do
 
     describe ("A sweep on " <> net <> " of the two legacy coins of a key, to the wallet") $ do
       it "is taken by the node, which checks the signature of each public key" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withCoinsOfKey chains chain [outsideKeyLegacy, outsideKeyLegacyUncompressed] $ \home -> do
             txid <- sweptToWallet chains home
             mempoolOf chains chain `shouldReturn` [Text.pack txid]
@@ -46,7 +46,7 @@ spec = do
       -- 10 + 148 + 180 + 34 = 372 bytes × 10 = 3720 of fee, and 200000 -
       -- 3720 = 196280 for the wallet
       it "enters the portfolio, less its fee" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withCoinsOfKey chains chain [outsideKeyLegacy, outsideKeyLegacyUncompressed] $ \home -> do
             _ <- sweptToWallet chains home
             _ <- syncNow home
@@ -56,7 +56,7 @@ spec = do
       -- the key file says which key each coin has. The node measures the
       -- signed transaction, a byte or two under the 372 hw counted.
       it "pays 10 satoshis for each byte the node measures, or a little more" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withCoinsOfKey chains chain [outsideKeyLegacy, outsideKeyLegacyUncompressed] $ \home -> do
             txid <- sweptToWallet chains home
             (fee, size) <- nodeFeeOf chains chain (Text.pack txid)
@@ -64,7 +64,7 @@ spec = do
             size `shouldSatisfy` (<= 372)
 
       it "is one coin of the wallet once it has a block" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withCoinsOfKey chains chain [outsideKeyLegacy, outsideKeyLegacyUncompressed] $ \home -> do
             _ <- sweptToWallet chains home
             mine chains chain 1
@@ -72,7 +72,7 @@ spec = do
             coinsOn home chain `shouldReturn` [(196280, 1, True)]
 
       it "is no longer pending once a sync has seen it" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withCoinsOfKey chains chain [outsideKeyLegacy, outsideKeyLegacyUncompressed] $ \home -> do
             _ <- sweptToWallet chains home
             _ <- syncNow home
@@ -83,7 +83,7 @@ spec = do
       -- at the addresses of both all the same, as for the compressed
       -- text: 200000 - 3720 = 196280.
       it "moves the coins of both legacy addresses of the key too" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withCoinsOfKey chains chain [outsideKeyLegacy, outsideKeyLegacyUncompressed] $ \home -> do
             keys <- keyFileIn home outsideKeyUncompressed
             address <- receiveOn home chain "bip44"
@@ -109,7 +109,7 @@ spec = do
       -- 224 bytes × 10 = 2240 of fee. The key is compressed, so the node
       -- measures 192 bytes or a little less.
       it "is taken by the node, at the fee of 224 bytes, the most its coin can take" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withCoinsOfKey chains chain [outsideKeyLegacy] $ \_ ->
             withHomeOn chains $ \home -> do
               fileToFile chains home outsideKeyLegacy
@@ -118,7 +118,7 @@ spec = do
               (fst <$>) <$> mapM (nodeFeeOf chains chain) held `shouldReturn` [2240]
 
       it "leaves nothing pending in the home that made it" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withCoinsOfKey chains chain [outsideKeyLegacy] $ \_ ->
             withHomeOn chains $ \home -> do
               fileToFile chains home outsideKeyLegacy
@@ -127,7 +127,7 @@ spec = do
       -- The fee is the 2240 of 224 bytes, and the node measures 224 bytes
       -- or a little less: no less than the 10 satoshis asked for each
       it "of the coin of an uncompressed key pays the rate asked for each byte the node measures" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withCoinsOfKey chains chain [outsideKeyLegacyUncompressed] $ \_ ->
             withHomeOn chains $ \home -> do
               fileToFile chains home outsideKeyLegacyUncompressed
@@ -141,7 +141,7 @@ spec = do
       -- compressed key, this sweep paid 192 for its 224 bytes, and the
       -- node of Bitcoin Cash refused it.
       it "of the coin of an uncompressed key is taken by the node at the lowest rate, 1 satoshi for each byte" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withCoinsOfKey chains chain [outsideKeyLegacyUncompressed] $ \_ ->
             withHomeOn chains $ \home -> do
               fileToFileAt "1" chains home outsideKeyLegacyUncompressed
@@ -155,7 +155,7 @@ spec = do
           sweep chains Btc home keys ["--key-file", keys, "--sweep-to", Text.unpack address, "--fee-rate", "10"]
 
     it "is taken by the node, which checks the witness of each coin" $
-      onChains $ \chains ->
+      onChain Btc $ \chains ->
         withCoinsOfKey chains Btc [outsideKeySegwit, outsideKeyNested] $ \home -> do
           txid <- sweptToWallet chains home
           mempoolOf chains Btc `shouldReturn` [Text.pack txid]
@@ -163,7 +163,7 @@ spec = do
     -- 10.5 + 68 + 91 + 34 = 203.5, which rounds up to 204 virtual bytes ×
     -- 10 = 2040 of fee, and 200000 - 2040 = 197960 for the wallet
     it "enters the portfolio, less its fee" $
-      onChains $ \chains ->
+      onChain Btc $ \chains ->
         withCoinsOfKey chains Btc [outsideKeySegwit, outsideKeyNested] $ \home -> do
           _ <- sweptToWallet chains home
           _ <- syncNow home
@@ -174,7 +174,7 @@ spec = do
     -- rounds up to 532 virtual bytes × 10 = 5320 of fee, and 400000 - 5320
     -- = 394680
     it "moves the four coins in one transaction, which the node takes" $
-      onChains $ \chains ->
+      onChain Btc $ \chains ->
         withCoinsOfKey chains Btc [outsideKeyLegacy, outsideKeyLegacyUncompressed, outsideKeySegwit, outsideKeyNested] $ \home -> do
           keys <- keyFileIn home outsideKey
           address <- receiveOn home Btc "bip44"

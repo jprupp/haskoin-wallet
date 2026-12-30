@@ -22,17 +22,17 @@ spec = do
   -- Cash Node writes it.
   describe "The first address of a portfolio on a regtest network" $ do
     it "is the legacy address Bitcoin Core derives from the mnemonic, on btcreg" $
-      onChains $ \chains ->
+      onChain Btc $ \chains ->
         withWallet chains testMnemonic $ \home ->
           receiveOn home Btc "bip44" `shouldReturn` "mhHhjvhZaqHfhghiCcyHsWmE9GjGNQoMih"
 
     it "is the native SegWit address Bitcoin Core derives from the mnemonic, on btcreg" $
-      onChains $ \chains ->
+      onChain Btc $ \chains ->
         withWallet chains testMnemonic $ \home ->
           receiveOn home Btc "bip84" `shouldReturn` "bcrt1qjngk945r5gv9pk0ur7uqz9c6ntngkmtv56cnc2"
 
     it "is the same key as on btcreg, written as Bitcoin Cash Node writes it, on bchreg" $
-      onChains $ \chains ->
+      onChain Bch $ \chains ->
         withWallet chains testMnemonic $ \home ->
           receiveOn home Bch "bip44" `shouldReturn` "bchreg:qqfkav00kdf7d3njjawa4dn0z8kzlfqdfgcn86qasd"
 
@@ -40,7 +40,7 @@ spec = do
     describe ("A payment of 100000 satoshis received on " <> networkOf chain) $ do
       -- The sender can still replace it
       it "is unconfirmed and cannot be spent before it has a block" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withWallet chains testMnemonic $ \home -> do
             mine chains chain 101
             address <- receiveOn home chain "bip44"
@@ -50,7 +50,7 @@ spec = do
             coinsOn home chain `shouldReturn` [(100000, 0, False)]
 
       it "has one confirmation and can be spent once it has a block" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withWallet chains testMnemonic $ \home -> do
             mine chains chain 101
             address <- receiveOn home chain "bip44"
@@ -65,7 +65,7 @@ spec = do
   -- may put it at another output
   describe "A payment of 100000 satoshis received on btcreg, whose coin the user locks before its sender raises the fee" $
     it "leaves the lock to the coin of the replacement, the only coin of the portfolio" $
-      onChains $ \chains ->
+      onChain Btc $ \chains ->
         withWallet chains testMnemonic $ \home -> do
           mine chains Btc 101
           address <- receiveOn home Btc "bip44"
@@ -80,7 +80,7 @@ spec = do
 
   describe "Payments received on btcreg at both types of address" $ do
     it "are both coins of the portfolio, the native SegWit one and the legacy one" $
-      onChains $ \chains ->
+      onChain Btc $ \chains ->
         withWallet chains testMnemonic $ \home -> do
           mine chains Btc 101
           legacy <- receiveOn home Btc "bip44"
@@ -93,7 +93,7 @@ spec = do
           coinsOn home Btc `shouldReturn` [(40000, 1, True), (100000, 2, True)]
 
     it "add up in the history of the portfolio, the newest first" $
-      onChains $ \chains ->
+      onChain Btc $ \chains ->
         withWallet chains testMnemonic $ \home -> do
           mine chains Btc 101
           legacy <- receiveOn home Btc "bip44"

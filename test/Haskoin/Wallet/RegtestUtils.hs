@@ -44,9 +44,10 @@
 --   start, so a transaction a node must forget pays an address outside it
 --   ('forgetMempool', 'outsideAddress').
 --
--- Every test has two empty chains of its own ('onChains'). The clock of each
--- node is set, and every block has a time that follows from its height
--- alone, so that heights, times and amounts are the same on every run.
+-- Every test has one or two empty chains of its own ('onChain', 'onChains').
+-- The clock of each node is set, and every block has a time that follows
+-- from its height alone, so that heights, times and amounts are the same on
+-- every run.
 -- The clock starts on 1 January 2026, which is long ago for hw: it then
 -- takes a lock time of 0 with @--yes@, where it would otherwise take an
 -- earlier block one time in ten. What still varies is the id of a payment
@@ -56,6 +57,7 @@ module Haskoin.Wallet.RegtestUtils
     Regtest,
     Chain (..),
     networkOf,
+    onChain,
     onChains,
     storeOf,
 
@@ -223,9 +225,11 @@ chainName :: Chain -> String
 chainName Btc = "btc"
 chainName Bch = "bch"
 
--- | The two chains of a test
+-- | The chain or chains of a test
 data Regtest = Regtest
-  { -- | The programs of each chain
+  { -- | The chains started for this test, in order
+    regtestChains :: [Chain],
+    -- | The programs of each chain
     regtestServers :: Chain -> Servers,
     -- | The connections to the nodes and to the stores
     regtestManager :: Manager
@@ -254,19 +258,33 @@ data Servers = Servers
 data Service = Valkey | Node | Store
   deriving (Eq, Show)
 
+-- | Run a test on one empty chain of its own, with the clock of its node at
+-- its start. The programs end with the test.
+onChain :: Chain -> (Regtest -> IO ()) -> Expectation
+onChain chain = on [chain]
+
 -- | Run a test on two empty chains of its own, with the clock of both nodes
 -- at its start. The programs end with the test.
 onChains :: (Regtest -> IO ()) -> Expectation
-onChains test =
-  withServers $ \core ->
-    withServers $ \cash -> do
-      -- No connection is kept between two requests: a program that started
-      -- again does not know it
-      manager <- newManager defaultManagerSettings {managerIdleConnectionCount = 0}
-      let chains = Regtest {regtestServers = \chain -> if chain == Btc then core else cash, regtestManager = manager}
-      startAgain chains
-      test chains
+onChains = on [Btc, Bch]
+
+-- | Run a test on the empty chains given, with the clock of each node at its
+-- start. The programs end with the test.
+on :: [Chain] -> (Regtest -> IO ()) -> Expectation
+on active test =
+  withAll active [] $ \started -> do
+    -- No connection is kept between two requests: a program that started
+    -- again does not know it
+    manager <- newManager defaultManagerSettings {managerIdleConnectionCount = 0}
+    let serversOf chain = case lookup chain started of
+          Just servers -> servers
+          Nothing -> error ("The chain " <> chainName chain <> " was not started for this test")
+        chains = Regtest {regtestChains = active, regtestServers = serversOf, regtestManager = manager}
+    startAgain chains
+    test chains
   where
+    withAll [] acc use = use (reverse acc)
+    withAll (chain : rest) acc use = withServers $ \servers -> withAll rest ((chain, servers) : acc) use
     withServers use = withWorkspace $ \space -> do
       nodePort <- freePort space
       port <- freePort space
@@ -277,12 +295,12 @@ onChains test =
         ["regtest=1", "[regtest]", "rpcbind=127.0.0.1", "rpcallowip=127.0.0.1", "rpcport=" <> show servers.rpcPort]
       use servers
 
--- | Start both chains from their first block, with nothing of what they held
--- before, and the clock of both nodes at its start. Every test begins with
--- this. A test also calls it to put a new chain under a wallet that has a
+-- | Start the chains of the test from their first block, with nothing of what
+-- they held before, and the clock of each node at its start. Every test begins
+-- with this. A test also calls it to put a new chain under a wallet that has a
 -- history: the stores keep their addresses.
 startAgain :: Regtest -> IO ()
-startAgain chains = mapConcurrently_ fresh [Btc, Bch]
+startAgain chains = mapConcurrently_ fresh (regtestChains chains)
   where
     fresh chain = do
       let servers = regtestServers chains chain
@@ -959,8 +977,8 @@ waitForNodeLost chains chain =
 {- A wallet on the chains -}
 
 -- | Run a test with the home of a wallet of the mnemonic, set up for the
--- chains: each regtest network has its store, it shows the two
--- regtest networks and no other, and btcreg is its default network. The
+-- chains: each started regtest network has its store, it shows only those
+-- regtest networks, and the first of them is its default network. The
 -- wallet has its portfolio0, made without the store.
 withWallet :: Regtest -> MnemonicPass -> (FilePath -> IO a) -> IO a
 withWallet chains mnemonic test =
@@ -974,15 +992,15 @@ withHomeOn :: Regtest -> (FilePath -> IO a) -> IO a
 withHomeOn chains test =
   withHome $ \home -> do
     useStoreOf [] home ""
-    forM_ [Btc, Bch] $ \chain -> useStore home chain (storeOf chains chain)
-    setShownNetworks home regtestNetworks
-    setDefaultNetwork home (Just "btcreg")
+    let active = regtestChains chains
+        shown = [Text.pack (networkOf chain) | chain <- active]
+        defaultNet = case active of
+          chain : _ -> Just (Text.pack (networkOf chain))
+          [] -> Just "btcreg"
+    forM_ active $ \chain -> useStore home chain (storeOf chains chain)
+    setShownNetworks home shown
+    setDefaultNetwork home defaultNet
     test home
-
--- | The names of the two regtest networks, the only ones with a server
--- in the home of a regtest
-regtestNetworks :: [Text]
-regtestNetworks = ["btcreg", "bchreg"]
 
 -- | Point the hw of a home at a store for the network of a chain, and
 -- leave the rest of its configuration as it is
@@ -1222,8 +1240,8 @@ pendingOf home = do
 
 -- | What a sync says of a chain in its answer, given what to read of the
 -- result of each portfolio there
-onChain :: Chain -> (SyncRes -> a) -> Response -> IO [a]
-onChain chain reading = \case
+syncOnChain :: Chain -> (SyncRes -> a) -> Response -> IO [a]
+syncOnChain chain reading = \case
   ResponseSync results _ _ _ _ -> return [reading result | result <- results, (placeNetwork (syncResPlace result)).name == networkOf chain]
   other -> fail ("Not the answer of a sync: " <> show other)
 
@@ -1232,7 +1250,7 @@ onChain chain reading = \case
 -- store said
 notPublishedOn :: Chain -> Response -> IO [(String, String)]
 notPublishedOn chain answered = do
-  refused <- concat <$> onChain chain syncResNotPublished answered
+  refused <- concat <$> syncOnChain chain syncResNotPublished answered
   return [(Text.unpack (txHashToHex txid), why) | (txid, why) <- refused]
 
 -- | The pending transactions that a sync sent again on a chain, that the
@@ -1240,22 +1258,22 @@ notPublishedOn chain answered = do
 -- what hw says of it
 notListedOn :: Chain -> Response -> IO [(String, String)]
 notListedOn chain answered = do
-  missing <- concat <$> onChain chain syncResNotListed answered
+  missing <- concat <$> syncOnChain chain syncResNotListed answered
   return [(Text.unpack (txHashToHex txid), why) | (txid, why) <- missing]
 
 -- | How many pending transactions a sync found in conflict on a chain
 conflictedOn :: Chain -> Response -> IO Natural
-conflictedOn chain answered = sum <$> onChain chain syncResConflicted answered
+conflictedOn chain answered = sum <$> syncOnChain chain syncResConflicted answered
 
 -- | How many pending transactions a sync sent again on a chain, which the
 -- store published
 sentAgainOn :: Chain -> Response -> IO Natural
-sentAgainOn chain answered = sum <$> onChain chain syncResRebroadcast answered
+sentAgainOn chain answered = sum <$> syncOnChain chain syncResRebroadcast answered
 
 -- | The new coins that hold tokens, as a sync tells them on a chain: the
 -- value of each in satoshis
 tokenCoinsOn :: Chain -> Response -> IO [Word64]
-tokenCoinsOn chain answered = concat <$> onChain chain syncResTokenCoins answered
+tokenCoinsOn chain answered = concat <$> syncOnChain chain syncResTokenCoins answered
 
 -- | The failure of the store of a chain that a sync left out, if any
 notSyncedOn :: Chain -> Response -> IO (Maybe Text)

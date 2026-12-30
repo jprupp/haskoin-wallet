@@ -26,7 +26,7 @@ spec = do
   forM_ [Btc, Bch] $ \chain ->
     describe ("A payment on " <> networkOf chain <> " from a legacy coin, signed on a computer that never saw the chain") $ do
       it "is taken by the node, which checks its signature" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withSignerAndOnline chains chain "bip44" $ \signer online -> do
             txid <- payNobody chains chain signer online
             mempoolOf chains chain `shouldReturn` [Text.pack txid]
@@ -35,20 +35,20 @@ spec = do
       -- portfolio
       -- broadcast syncs the wallet once the payment is sent
       it "is in the history of the online computer once it is sent, with no sync run by the user" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withSignerAndOnline chains chain "bip44" $ \signer online -> do
             _ <- payNobody chains chain signer online
             txsOn online chain `shouldReturn` [(TxOutgoing, -32260, Just 0), (TxIncoming, 100000, Just 1)]
 
       it "is no longer pending on the online computer once it is sent" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withSignerAndOnline chains chain "bip44" $ \signer online -> do
             _ <- payNobody chains chain signer online
             pendingOf online `shouldReturn` []
 
   describe "A payment on btcreg from a native SegWit coin, signed on a computer that never saw the chain" $ do
     it "is taken by the node, which checks its witness" $
-      onChains $ \chains ->
+      onChain Btc $ \chains ->
         withSignerAndOnline chains Btc "bip84" $ \signer online -> do
           txid <- payNobody chains Btc signer online
           mempoolOf chains Btc `shouldReturn` [Text.pack txid]
@@ -57,7 +57,7 @@ spec = do
     -- 31 = 143.5, which rounds up to 144 virtual bytes × 10 = 1440 of
     -- fee. 30000 + 1440 = 31440 leave the portfolio.
     it "is in the history of the online computer after a sync" $
-      onChains $ \chains ->
+      onChain Btc $ \chains ->
         withSignerAndOnline chains Btc "bip84" $ \signer online -> do
           _ <- payNobody chains Btc signer online
           _ <- syncNow online

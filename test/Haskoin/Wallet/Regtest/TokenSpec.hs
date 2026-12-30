@@ -24,24 +24,24 @@ spec :: Spec
 spec = do
   describe "A coin of 30000 satoshis that holds tokens, received on bchreg before a payment of 50000 satoshis" $ do
     it "is told by the sync as a new coin that holds tokens" $
-      onChains $ \chains ->
+      onChain Bch $ \chains ->
         withTokenWallet chains $ \home _ ->
           (tokenCoinsOn Bch =<< syncNow home) `shouldReturn` [30000]
 
     it "is a coin of the portfolio that cannot be spent, beside the other one, which can" $
-      onChains $ \chains ->
+      onChain Bch $ \chains ->
         withTokenWallet chains $ \home _ -> do
           _ <- syncNow home
           coinsOn home Bch `shouldReturn` [(50000, 1, True), (30000, 2, False)]
 
     it "is locked by its tokens" $
-      onChains $ \chains ->
+      onChain Bch $ \chains ->
         withTokenWallet chains $ \home withTokens -> do
           _ <- syncNow home
           (lookup withTokens <$> locksOn home Bch) `shouldReturn` Just (Just LockedByTokens)
 
     it "is in the history with its payment, as the store counts it" $
-      onChains $ \chains ->
+      onChain Bch $ \chains ->
         withTokenWallet chains $ \home _ -> do
           _ <- syncNow home
           txsOn home Bch `shouldReturn` [(TxIncoming, 50000, Just 1), (TxIncoming, 30000, Just 2)]
@@ -50,7 +50,7 @@ spec = do
     let sendAllNobody chains home = payAllWithSendAll chains Bch home testMnemonic [outsideAddress Bch, "--fee-rate", "10"]
 
     it "is taken by the node" $
-      onChains $ \chains ->
+      onChain Bch $ \chains ->
         withTokenWallet chains $ \home _ -> do
           _ <- syncNow home
           txid <- sendAllNobody chains home
@@ -58,14 +58,14 @@ spec = do
 
     -- 10 + 148 + 34 = 192 bytes × 10 = 1920: the fee of one input
     it "spends the other coin alone" $
-      onChains $ \chains ->
+      onChain Bch $ \chains ->
         withTokenWallet chains $ \home _ -> do
           _ <- syncNow home
           txid <- sendAllNobody chains home
           (fst <$> nodeFeeOf chains Bch (Text.pack txid)) `shouldReturn` 1920
 
     it "leaves the coin with its 100 tokens, as the node says once the payment has a block" $
-      onChains $ \chains ->
+      onChain Bch $ \chains ->
         withTokenWallet chains $ \home withTokens -> do
           _ <- syncNow home
           _ <- sendAllNobody chains home
@@ -73,7 +73,7 @@ spec = do
           tokensOf chains withTokens `shouldReturn` Just "100"
 
     it "leaves the coin in the portfolio, still not spendable" $
-      onChains $ \chains ->
+      onChain Bch $ \chains ->
         withTokenWallet chains $ \home _ -> do
           _ <- syncNow home
           _ <- sendAllNobody chains home
@@ -96,21 +96,21 @@ spec = do
           sweep chains Bch home keys ["--key-file", keys, "--sweep-to", Text.unpack address, "--fee-rate", "10"]
 
     it "is taken by the node" $
-      onChains $ \chains ->
+      onChain Bch $ \chains ->
         withKeyCoins chains $ \home _ -> do
           txid <- sweptToWallet chains home
           mempoolOf chains Bch `shouldReturn` [Text.pack txid]
 
     -- 192 bytes × 10 = 1920 of fee, and 100000 - 1920 = 98080
     it "brings the other coin to the wallet, less its fee" $
-      onChains $ \chains ->
+      onChain Bch $ \chains ->
         withKeyCoins chains $ \home _ -> do
           _ <- sweptToWallet chains home
           _ <- syncNow home
           txsOn home Bch `shouldReturn` [(TxIncoming, 98080, Just 0)]
 
     it "leaves the coin with its 100 tokens, as the node says once the sweep has a block" $
-      onChains $ \chains ->
+      onChain Bch $ \chains ->
         withKeyCoins chains $ \home withTokens -> do
           _ <- sweptToWallet chains home
           mine chains Bch 1

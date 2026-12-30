@@ -45,13 +45,13 @@ spec = do
 
     describe ("A payment from a legacy coin on " <> net) $ do
       it "is taken by the node, which checks its signature" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- payNobody chains home
             mempoolOf chains chain `shouldReturn` [Text.pack txid]
 
       it "takes its amount and its fee from the portfolio, unconfirmed, after a sync" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- payNobody chains home
             _ <- syncNow home
@@ -59,14 +59,14 @@ spec = do
 
       -- Nobody else can replace a payment the wallet made
       it "leaves change that can be spent before it has a block" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- payNobody chains home
             _ <- syncNow home
             coinsOn home chain `shouldReturn` [(67740, 0, True)]
 
       it "is no longer pending once a sync has seen it" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- payNobody chains home
             _ <- syncNow home
@@ -74,19 +74,19 @@ spec = do
 
       -- broadcast syncs the portfolio once the store lists the payment
       it "is no longer pending once broadcast has sent it, with no sync run by the user" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- payNobody chains home
             pendingOf home `shouldReturn` []
 
       it "leaves change that can be spent once broadcast has sent it, with no sync run by the user" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- payNobody chains home
             coinsOn home chain `shouldReturn` [(67740, 0, True)]
 
       it "has one confirmation once it has a block" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- payNobody chains home
             mine chains chain 1
@@ -97,7 +97,7 @@ spec = do
       -- takes no balance from the server: the 100000 received less the
       -- 32260 the payment took are 67740, at the one change address
       it "leaves what the portfolio kept in the balance statement of report, once it has a block" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- payNobody chains home
             mine chains chain 1
@@ -113,7 +113,7 @@ spec = do
       -- 10 + 148 + 34 = 192 bytes × 10 = 1920 of fee, and the address
       -- gets the rest: the portfolio gives up all of its 100000
       it "of everything leaves no coin, and the node takes it" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- payAll chains chain home testMnemonic [outsideAddress chain, "--fee-rate", "10"]
             _ <- syncNow home
@@ -127,27 +127,27 @@ spec = do
       let sendNobody chains home = payWithSend chains chain home testMnemonic [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
 
       it "is taken by the node, which checks its signature" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- sendNobody chains home
             mempoolOf chains chain `shouldReturn` [Text.pack txid]
 
       it "takes its amount and its fee from the portfolio, unconfirmed, after a sync" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- sendNobody chains home
             _ <- syncNow home
             txsOn home chain `shouldReturn` [(TxOutgoing, -32260, Just 0), (TxIncoming, 100000, Just 1)]
 
       it "leaves change that can be spent before it has a block" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- sendNobody chains home
             _ <- syncNow home
             coinsOn home chain `shouldReturn` [(67740, 0, True)]
 
       it "is no longer pending once a sync has seen it" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- sendNobody chains home
             _ <- syncNow home
@@ -155,13 +155,13 @@ spec = do
 
       -- send syncs the portfolio once the store lists the payment
       it "is no longer pending once it is sent, with no sync run by the user" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- sendNobody chains home
             pendingOf home `shouldReturn` []
 
       it "leaves change that can be spent once it is sent, with no sync run by the user" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- sendNobody chains home
             coinsOn home chain `shouldReturn` [(67740, 0, True)]
@@ -169,7 +169,7 @@ spec = do
       -- The second payment spends the change of the first: 67740 - 30000
       -- - 2260 = 35480
       it "is followed by a second payment that spends its change, with no sync between them" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- sendNobody chains home
             _ <- sendNobody chains home
@@ -181,27 +181,27 @@ spec = do
       let sendAllNobody chains home = payAllWithSendAll chains chain home testMnemonic [outsideAddress chain, "--fee-rate", "10"]
 
       it "is taken by the node, which checks its signature" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             txid <- sendAllNobody chains home
             mempoolOf chains chain `shouldReturn` [Text.pack txid]
 
       it "takes everything from the portfolio, unconfirmed, after a sync" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- sendAllNobody chains home
             _ <- syncNow home
             txsOn home chain `shouldReturn` [(TxOutgoing, -100000, Just 0), (TxIncoming, 100000, Just 1)]
 
       it "leaves no coin" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- sendAllNobody chains home
             _ <- syncNow home
             coinsOn home chain `shouldReturn` []
 
       it "is no longer pending once a sync has seen it" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- sendAllNobody chains home
             _ <- syncNow home
@@ -209,19 +209,19 @@ spec = do
 
     describe ("A pending transaction on " <> net) $ do
       it "locks the coin it spends" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             _ <- prepared home chain [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
             coinsOn home chain `shouldReturn` [(100000, 1, False)]
 
       it "shows the time it was prepared, as pendingtxs shows it from then on" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             run <- hw home ["preparetx", "--network", net, "--yes", outsideAddress chain <> ":0.0003", "--fee-rate", "10"] []
             runOut run `shouldSatisfy` (not . Text.isInfixOf "time unknown")
 
       it "frees its coin when it is deleted" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             nosig <- prepared home chain [outsideAddress chain <> ":0.0003", "--fee-rate", "10"]
             _ <- answer home ["deletetx", nosig, "--yes"] []
@@ -231,7 +231,7 @@ spec = do
       -- The sender can still replace it, so the wallet holds it back. The
       -- refusal says what the portfolio holds and cannot spend.
       it "cannot pay for a payment, and the refusal says what the portfolio holds" $
-        onChains $ \chains -> do
+        onChain chain $ \chains -> do
           mine chains chain 101
           withWallet chains testMnemonic $ \home -> do
             address <- receiveOn home chain "bip44"
@@ -244,7 +244,7 @@ spec = do
       -- The first block pays the wallet 50 coins. 98 more blocks make it
       -- 99 blocks old.
       it "cannot be spent with 99 confirmations" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withWallet chains testMnemonic $ \home -> do
             address <- receiveOn home chain "bip44"
             mineTo chains chain 1 address
@@ -255,7 +255,7 @@ spec = do
       -- What the miner reads to learn why the reward cannot be spent: 50
       -- coins, 99 blocks old
       it "say that they are mined, with 99 of the 100 confirmations they need" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withWallet chains testMnemonic $ \home -> do
             address <- receiveOn home chain "bip44"
             mineTo chains chain 1 address
@@ -265,7 +265,7 @@ spec = do
             runOut run `shouldSatisfy` Text.isInfixOf (Text.pack ("    50.00000000 " <> coin <> "  mined, 99 of 100 confirmations\n"))
 
       it "are refused to a payment that names one with 99 confirmations, with the 100 that a mined coin needs" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withWallet chains testMnemonic $ \home -> do
             address <- receiveOn home chain "bip44"
             mineTo chains chain 1 address
@@ -276,7 +276,7 @@ spec = do
               `shouldReturn` Text.pack ("None of the coins chosen can be spent now: " <> mined <> ", a mined coin needs 100 confirmations")
 
       it "can be spent with 100 confirmations, and the node takes the payment" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withWallet chains testMnemonic $ \home -> do
             address <- receiveOn home chain "bip44"
             mineTo chains chain 1 address
@@ -289,7 +289,7 @@ spec = do
     describe ("A payment to another portfolio of the wallet on " <> net) $ do
       -- portfolio1 gets 30000, and portfolio0 gives up 30000 + 2260
       it "leaves the portfolio that pays and enters the other one" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             newTestPortfolio home
             switchTo home 0 1
@@ -303,7 +303,7 @@ spec = do
 
       -- The wallet made the payment, so nobody else can replace it
       it "can be spent in the other portfolio before it has a block" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             newTestPortfolio home
             switchTo home 0 1
@@ -317,7 +317,7 @@ spec = do
       -- The command that sends syncs both portfolios, the one that pays
       -- first
       it "can be spent in the other portfolio once it is sent, with no sync run by the user" $
-        onChains $ \chains ->
+        onChain chain $ \chains ->
           withPaidWallet chains chain $ \home -> do
             newTestPortfolio home
             switchTo home 0 1
@@ -333,7 +333,7 @@ spec = do
     -- was paid, not the change, which is the larger of the two. The
     -- change is no address paid, so the line counts no other address.
     it "takes its fee alone from the portfolio, and names the receiving address it pays" $
-      onChains $ \chains ->
+      onChain Bch $ \chains ->
         withPaidWallet chains Bch $ \home -> do
           own <- receiveOn home Bch "bip44"
           _ <- pay chains Bch home testMnemonic [Text.unpack own <> ":0.0003", "--fee-rate", "10"]
@@ -349,7 +349,7 @@ spec = do
     -- virtual bytes × 10 = 1440 of fee. 100000 - 30000 - 1440 = 68560 of
     -- change.
     it "is taken by the node, which checks its witness" $
-      onChains $ \chains -> do
+      onChain Btc $ \chains -> do
         mine chains Btc 101
         withWallet chains testMnemonic $ \home -> do
           address <- receiveOn home Btc "bip84"
@@ -366,7 +366,7 @@ spec = do
     -- 294.5, which rounds up to 295 virtual bytes × 10 = 2950 of fee.
     -- 200000 - 150000 - 2950 = 47050.
     it "and legacy coins together is taken by the node, signed for both" $
-      onChains $ \chains -> do
+      onChain Btc $ \chains -> do
         mine chains Btc 101
         withWallet chains testMnemonic $ \home -> do
           legacy <- receiveOn home Btc "bip44"
@@ -383,7 +383,7 @@ spec = do
     -- The same two coins and the same payment, made with send alone:
     -- 2950 of fee, and 47050 of change
     it "and legacy coins together, made with send, is taken by the node, signed for both" $
-      onChains $ \chains -> do
+      onChain Btc $ \chains -> do
         mine chains Btc 101
         withWallet chains testMnemonic $ \home -> do
           legacy <- receiveOn home Btc "bip44"
@@ -401,7 +401,7 @@ spec = do
     -- The payment pays 2 satoshis per byte: 226 × 2 = 452 of fee. Its
     -- replacement pays 20: 226 × 20 = 4520.
     it "leaves the mempool of the node to its replacement" $
-      onChains $ \chains ->
+      onChain Btc $ \chains ->
         withPaidWallet chains Btc $ \home -> do
           stuck <- pay chains Btc home testMnemonic [outsideAddress Btc <> ":0.0003", "--fee-rate", "2"]
           _ <- syncNow home
@@ -409,7 +409,7 @@ spec = do
           mempoolOf chains Btc `shouldReturn` [Text.pack replacement]
 
     it "is dead in the history, under its replacement, which it names" $
-      onChains $ \chains ->
+      onChain Btc $ \chains ->
         withPaidWallet chains Btc $ \home -> do
           stuck <- pay chains Btc home testMnemonic [outsideAddress Btc <> ":0.0003", "--fee-rate", "2"]
           _ <- syncNow home
@@ -420,7 +420,7 @@ spec = do
 
   describe "A payment on bchreg" $ do
     it "is not replaced by bumpfee, which says that Bitcoin Cash replaces none" $
-      onChains $ \chains ->
+      onChain Bch $ \chains ->
         withPaidWallet chains Bch $ \home -> do
           stuck <- pay chains Bch home testMnemonic [outsideAddress Bch <> ":0.0003", "--fee-rate", "2"]
           _ <- syncNow home
