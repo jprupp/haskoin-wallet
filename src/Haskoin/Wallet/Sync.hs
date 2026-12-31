@@ -148,9 +148,15 @@ newChain = ChainState 0 0
 -- is, for the question of 'scanLimit', is given as the end of a sentence:
 -- "on the receiving chain of the account main".
 scanChain :: (MonadIO m, HwNetwork n) => Store n -> AccountKind -> XPubKey -> SoftPath -> Natural -> ChainState -> String -> Watcher m -> ExceptT Failure m Natural
-scanChain store kind pub chain gap known place watch = do
-  used <- usedChainAddresses store (keyAddress kind) pub chain gap known place watch
-  return $ maximum (known.chainHeld : [index + 1 | (index, _) <- used])
+scanChain store kind pub chain gap known place watch =
+  (.chainHeld) . scannedTo known <$> usedChainAddresses store (keyAddress kind) pub chain gap known place watch
+
+-- | A chain once scanned, given what the wallet knew of it before and the
+-- used addresses that the scan found ('usedChainAddresses')
+scannedTo :: ChainState -> [(Natural, a)] -> ChainState
+scannedTo known found = ChainState (furthest known.chainUsed) (furthest known.chainHeld)
+  where
+    furthest before = maximum (before : [index + 1 | (index, _) <- found])
 
 -- | The used addresses of a chain of a public key that the wallet does
 -- not know used yet, each with its index and its balance at the store.
@@ -250,9 +256,8 @@ reportedUsed far place = "The store reports used addresses as far as " <> show f
 -- seed, uses addresses this one has not generated yet. The account is
 -- named for the question of the limit, as in "the bip84 account of
 -- portfolio0 on btc" ('accountPlaceName'), and the watcher is told which
--- chain each question is about ('aboutChain'). Returns how many addresses
--- were generated.
-watchGap :: (MonadUnliftIO m, HwNetwork n) => Config -> Store n -> WalletNaming -> Place -> DBAccountId -> Watcher (DB m) -> ExceptT Failure (DB m) Natural
+-- chain each question is about ('aboutChain').
+watchGap :: (MonadUnliftIO m, HwNetwork n) => Config -> Store n -> WalletNaming -> Place -> DBAccountId -> Watcher (DB m) -> ExceptT Failure (DB m) (GapScan n)
 watchGap cfg store naming place accId watch = do
   acc <- getAccountById accId
   let pub = accountXPubKey acc
@@ -265,10 +270,34 @@ watchGap cfg store naming place accId watch = do
               | have == 0 = "on the " <> chainWord addrType <> " chain of " <> name
               | otherwise = "past the " <> show have <> " " <> chainWord addrType <> (if have == 1 then " address " else " addresses ") <> name <> " has"
             chain = ScannedChain (AccountRef place (accountKind acc)) addrType
-        next <- scanChain store (accountKind acc) pub (addrDeriv addrType) (configGap cfg) (ChainState used have) placeWords (aboutChain chain watch)
-        extendChainTo accId addrType next
-        return (next - have)
-  (+) <$> extend AddrExternal <*> extend AddrInternal
+            known = ChainState used have
+        found <- usedChainAddresses store (keyAddress (accountKind acc)) pub (addrDeriv addrType) (configGap cfg) known placeWords (aboutChain chain watch)
+        let now = scannedTo known found
+            scanEnd = max now.chainHeld (now.chainUsed + configGap cfg)
+        extendChainTo accId addrType now.chainHeld
+        return $
+          GapScan
+            { newAddresses = now.chainHeld - have,
+              unusedBeyond = fst <$> chainAddresses (accountKind acc) pub (addrDeriv addrType) now.chainHeld (scanEnd - now.chainHeld)
+            }
+  (<>) <$> extend AddrExternal <*> extend AddrInternal
+
+-- | What the scan of the gap found, on a chain or on several added up
+data GapScan n = GapScan
+  { -- | How many addresses were generated, up to the last used one
+    newAddresses :: !Natural,
+    -- | The addresses past those of the chain that the store said were
+    -- never used. The wallet has no row for them. They are derived again
+    -- when a sync looks at them, which it does for a new transaction alone
+    -- ('missedAddresses').
+    unusedBeyond :: [Address n]
+  }
+
+instance Semigroup (GapScan n) where
+  GapScan new unused <> GapScan new' unused' = GapScan (new + new') (unused <> unused')
+
+instance Monoid (GapScan n) where
+  mempty = GapScan 0 []
 
 -- | The chain of an address type, as the questions name it
 chainWord :: AddrType -> String
@@ -777,11 +806,13 @@ accountPlaceName naming place acc =
 -- that it reached, and the next sync sees any change below it.
 --
 -- The unconfirmed transactions can change between two answers too, with
--- no change of the chain: a payment is replaced, or dropped. The sync
--- sets each answer against those before it: the listings of the addresses
--- and their coins against the balances ('refuseChangedBalances'), the
--- transactions and the coins against the listings ('returnedAsListed',
--- 'coinsAsListed'), and the coins against what the live transactions
+-- no change of the chain: a payment comes, is replaced, or is dropped.
+-- The sync sets each answer against those before it: the listings of the
+-- addresses and their coins against the balances
+-- ('refuseChangedBalances'), the transactions and the coins against the
+-- listings ('returnedAsListed', 'coinsAsListed'), the addresses of the new
+-- transactions against the balances and the scan that chose where to look
+-- ('missedAddresses'), and the coins against what the live transactions
 -- spend ('coinsUnspent'). It fails as for a chain that changed when they
 -- do not agree ('agreedAnswers'), before it sends anything again.
 --
@@ -818,7 +849,7 @@ sync cfg plainStore pool mode watch = do
   seen <- seenChain cfg store pool mode best
   -- A full sync looks at everything anyway
   let everything = full || seen.chainMoved
-  found <- sum <$> forM accounts (\(accId, _) -> watchGap cfg scanStore naming place accId watch)
+  gap <- mconcat <$> forM accounts (\(accId, _) -> watchGap cfg scanStore naming place accId watch)
   -- The addresses of the pool with their stored balances, and those to
   -- look at: every one, or those the store reports changed and those a
   -- transaction in the mempool touches
@@ -840,10 +871,14 @@ sync cfg plainStore pool mode watch = do
         known <- txInfoBlockRefs pool
         return (transactionsToFetch known addrBals listings, Map.keysSet known)
   -- The plain store, since the batches tell the step themselves
-  fetched <- mconcat <$> countedBatches tell FetchingTransactions (storeFetched (storeAsOf best plainStore) pool addrPaths) toFetch
+  let missed = missedAddresses live (Set.fromList ((.address) <$> lookedAt)) (Set.fromList gap.unusedBeyond)
+  fetched <- mconcat <$> countedBatches tell FetchingTransactions (storeFetched (storeAsOf best plainStore) pool addrPaths missed) toFetch
   -- A transaction that a listing just named and that is gone was
   -- replaced or dropped between the two answers
   agreedAnswers cfg plainStore pool best $ returnedAsListed listed toFetch fetched.fetchedAlive
+  -- A new one that has an address counted without it came after the scan
+  -- or after the balances
+  stillCounted $ countedBefore storeBals fetched.fetchedMissed
   -- A payment of the pool that the store stopped listing is pending
   -- again, and every other transaction that is gone is dead. One that
   -- died in the mempool stands at the block the pool had reached when it
@@ -903,7 +938,7 @@ sync cfg plainStore pool mode watch = do
         syncResNotPublished = resending.refusedAgain,
         syncResNotListed = resending.takenNotListed,
         syncResConflicted = resending.nowInConflict,
-        syncResNewAddrs = found
+        syncResNewAddrs = gap.newAddresses
       }
 
 {- The chain of the store -}
@@ -1253,6 +1288,15 @@ refusedAs failure cfg store pool =
 -- And a payment received that is replaced before the listings are read
 -- leaves the amount of the old one in what the address received. So the
 -- coins are set against the live transactions and against the balances.
+--
+-- All of these look at the addresses that the sync chose, by the scan and
+-- by the balances. A payment that another copy of the wallet makes, or
+-- whose fee it raises, after that choice can spend a coin at an address
+-- that looked unchanged, and give its change to an address that the scan
+-- found unused. The history then had the payment with its change paid to
+-- somebody else, and the coin that it spends stayed spendable. So the
+-- addresses of each new transaction are set against that choice
+-- ('missedAddresses').
 data AnswersDisagree
   = -- | A transaction that a listing of this sync names was asked for,
     -- and the store did not return it alive
@@ -1305,6 +1349,38 @@ coinsAsListed listings unspents =
 coinsUnspent :: Map OutPoint TxHash -> [Store.Unspent n] -> Either AnswersDisagree ()
 coinsUnspent spends unspents =
   mapM_ (Left . uncurry CoinSpent) (listToMaybe [(coin.outpoint, tid) | coin <- unspents, Just tid <- [Map.lookup coin.outpoint spends]])
+
+-- | The addresses of the pool that a transaction has and that the sync
+-- counted without it, given:
+--
+-- * the live transactions that the pool had before this sync
+-- * the addresses that the sync looks at
+-- * the addresses that its scan found unused ('unusedBeyond')
+-- * the transaction and its summary
+--
+-- A new transaction changes the balance of each address that it touches,
+-- and the sync looks at every address whose balance changed. So an
+-- address of the pool that it does not look at had its balance read
+-- before the transaction came. An address that the scan found unused, and
+-- that the transaction pays, was asked about before too: the pool has no
+-- row for it, and the summary counts it as an address of somebody else.
+--
+-- A transaction that the pool had already is left out. The sync may fetch
+-- it again for one of its addresses alone ('transactionsToFetch'), and the
+-- others did not change.
+missedAddresses :: Set TxHash -> Set (Address n) -> Set (Address n) -> TxHash -> TxSummary n -> Set (Address n)
+missedAddresses live lookedAt unused tid summary
+  | tid `Set.member` live = Set.empty
+  | otherwise = (Set.fromList (summaryAddresses summary) `Set.difference` lookedAt) <> (Map.keysSet (summaryOtherOutputs summary) `Set.intersection` unused)
+
+-- | What the sync read of the addresses that it counted without a new
+-- transaction ('missedAddresses'), given the balances of the addresses of
+-- the pool: these balances, and nothing for the others, which the scan
+-- found unused
+countedBefore :: [Store.Balance n] -> Set (Address n) -> [Store.Balance n]
+countedBefore storeBals missed = [bal | bal <- storeBals, bal.address `Set.member` missed] <> [Store.Balance addr mempty mempty 0 0 mempty | addr <- Set.toList (missed `Set.difference` withBalance)]
+  where
+    withBalance = Set.fromList ((.address) <$> storeBals)
 
 -- | Refuse the balances that a sync began with when the store counts
 -- something else for one of their addresses by now, given its answer
@@ -1379,9 +1455,11 @@ agreedAnswers cfg store pool best check = case check of
 
 -- | Refuse what the sync of a pool read when the store counts something
 -- else now than at the start of the sync, for one of the balances given:
--- those that the listings of the store do not match. It is asked about
--- their addresses again, and not at all when every listing matches, as in
--- nearly every sync.
+-- those that its later answers do not match. These are the listings and
+-- the coins of an address, and the new transactions that have an address
+-- counted without them ('countedBefore'). It is asked about these
+-- addresses again, and not at all when everything matches, as in nearly
+-- every sync.
 --
 -- The second answer tells two cases apart. The transactions of an address
 -- changed between two answers of an honest store, and the next sync reads
@@ -1463,7 +1541,7 @@ balancesFromCoins unspents bals =
 -- evaluated holds no part of the answer of the store. A lazy field would
 -- keep the whole answer it was made from alive, and the sync would hold
 -- every transaction it fetched until its end, as it did before.
-data Fetched = Fetched
+data Fetched n = Fetched
   { -- | The transactions the store returned that it does not report
     -- deleted ('aliveIds'), for 'deadTransactions'
     fetchedAlive :: !(Set TxHash),
@@ -1471,15 +1549,18 @@ data Fetched = Fetched
     -- turns again ('Haskoin.Wallet.Database.TxInfo.orderBlock')
     fetchedHeights :: !(Set BlockHeight),
     -- | How many summaries were written or changed
-    fetchedUpdated :: !Int
+    fetchedUpdated :: !Int,
+    -- | The addresses of the pool that the sync counted without one of
+    -- the transactions ('missedAddresses')
+    fetchedMissed :: !(Set (Address n))
   }
 
-instance Semigroup Fetched where
-  Fetched alive heights updated <> Fetched alive' heights' updated' =
-    Fetched (alive <> alive') (heights <> heights') (updated + updated')
+instance Semigroup (Fetched n) where
+  Fetched alive heights updated missed <> Fetched alive' heights' updated' missed' =
+    Fetched (alive <> alive') (heights <> heights') (updated + updated') (missed <> missed')
 
-instance Monoid Fetched where
-  mempty = Fetched Set.empty Set.empty 0
+instance Monoid (Fetched n) where
+  mempty = Fetched Set.empty Set.empty 0 Set.empty
 
 -- | Fetch the transactions of a batch from the store, check them, and
 -- store the summary of each one alive, before the next batch is asked.
@@ -1503,23 +1584,26 @@ instance Monoid Fetched where
 -- Every summary is written in the savepoint of the sync of the pool
 -- ('syncEach'), so an answer refused for a later batch undoes the
 -- summaries of the batches before it too.
-storeFetched :: (MonadUnliftIO m, HwNetwork n) => Store n -> Pool n -> Map (Address n) PoolPath -> [TxHash] -> ExceptT Failure (DB m) Fetched
-storeFetched store pool addrPaths batch = do
+--
+-- The function given says which addresses the sync counted without a
+-- transaction ('missedAddresses').
+storeFetched :: (MonadUnliftIO m, HwNetwork n) => Store n -> Pool n -> Map (Address n) PoolPath -> (TxHash -> TxSummary n -> Set (Address n)) -> [TxHash] -> ExceptT Failure (DB m) (Fetched n)
+storeFetched store pool addrPaths missed batch = do
   answer <- liftIO $ runExceptT (storeTransactions store batch)
   case answer of
     Left (TxsTooLarge _)
       | _ : _ : _ <- batch -> do
           let (front, back) = splitAt (length batch `div` 2) batch
-          before <- storeFetched store pool addrPaths front
-          after <- storeFetched store pool addrPaths back
+          before <- storeFetched store pool addrPaths missed front
+          after <- storeFetched store pool addrPaths missed back
           return $! before <> after
     Left failure -> throwError (txsFailed failure)
-    Right txs -> storeAnswer store pool addrPaths batch txs
+    Right txs -> storeAnswer store pool addrPaths missed batch txs
 
 -- | Check the transactions the store gave for the ones asked, and store
 -- the summary of each one alive ('storeFetched')
-storeAnswer :: (MonadUnliftIO m, HwNetwork n) => Store n -> Pool n -> Map (Address n) PoolPath -> [TxHash] -> [Store.Transaction n] -> ExceptT Failure (DB m) Fetched
-storeAnswer store pool addrPaths batch txs = do
+storeAnswer :: (MonadUnliftIO m, HwNetwork n) => Store n -> Pool n -> Map (Address n) PoolPath -> (TxHash -> TxSummary n -> Set (Address n)) -> [TxHash] -> [Store.Transaction n] -> ExceptT Failure (DB m) (Fetched n)
+storeAnswer store pool addrPaths missed batch txs = do
   refusedAnswer store $ askedFor batch txs
   refusedAnswer store $ mapM_ possibleTransaction txs
   -- Each transaction with its summary and the raw transaction to keep
@@ -1536,7 +1620,8 @@ storeAnswer store pool addrPaths batch txs = do
     Fetched
       { fetchedAlive = aliveIds txs,
         fetchedHeights = Set.fromList [height | (tx, _, _) <- stored, Store.BlockRef height _ <- [tx.block]],
-        fetchedUpdated = length (filter id updated)
+        fetchedUpdated = length (filter id updated),
+        fetchedMissed = Set.unions [missed tx.txid summary | (tx, summary, _) <- stored]
       }
 
 -- | The ids of the transactions the store returned that it does not

@@ -20,11 +20,16 @@ being on another chain, and `sync --new-chain`.
   transactions and the coins), `coinsUnspent` (no coin that a live unconfirmed
   transaction spends). `agreedAnswers` refuses, `servernotready`, after it
   asked `refuseChangedChain`, which gives its own sentence first.
-- A listing or the coins of an address that do not match its balance:
-  `refuseChangedBalances` asks for that balance again. Another answer is a
-  change during the sync, refused as above. The same answer is a store that
-  does not add up: a wrong count keeps its own sentence, with no reason, and a
-  wrong amount alone refuses nothing (the pool goes by the coins).
+- A new transaction must have all its addresses of the pool among those the
+  sync looks at, and none that the scan found unused (`missedAddresses`): else
+  it came after the scan or the balances. A transaction that the pool had is
+  left out: it can be fetched again for one address (`transactionsToFetch`).
+- A listing or the coins of an address that do not match its balance, or such
+  a missed address: `refuseChangedBalances` asks for that balance again.
+  Another answer is a change during the sync, refused as above. The same
+  answer is a store that does not add up, or a pool that an earlier build
+  left without a transaction: a wrong count keeps its own sentence, with no
+  reason, and the rest refuses nothing (the pool goes by the coins).
 - Nothing a pool keeps as confirmed is above the block it reached. The history
   and the coins are read through `storeAsOf best`, which gives a later block
   as the mempool, and `balancesFromCoins` splits the balances the same way. A
@@ -71,6 +76,8 @@ being on another chain, and `sync --new-chain`.
 - A block that comes during a sync: `whenAskedForBalances (writeIORef chain
   later) (chainStore chain time)` in `SyncSpec`. Through hw: `laterBlockSpec`
   of `Workflow/LastSyncSpec.hs`.
+- A payment made after the scan: count the questions about balances (the scan
+  asks four for `account`, the balances come fifth).
 - A payment replaced or dropped during a sync: the same with
   `whenAskedForListings`, `whenAskedForTransactions` or `whenAskedForCoins`.
   Through hw: `withChainActingAtTransactions`.

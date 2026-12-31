@@ -2221,8 +2221,9 @@ takingPublished published store =
 -- the first store until the moment of the change, and as the second one
 -- from then on. The moment is a question that the function gives, which
 -- gets the action that makes the change: 'whenAskedForBalances',
--- 'whenAskedForListings', 'whenAskedForTransactions' or 'whenAskedForCoins'. The change comes
--- just before that question is answered.
+-- 'whenAskedForListings', 'whenAskedForTransactions' or
+-- 'whenAskedForCoins'. The change comes just before that question is
+-- answered.
 changingChain :: forall n. (IO () -> Store n -> Store n) -> Store n -> Store n -> IO (Store n)
 changingChain moment old new = do
   changed <- newIORef False

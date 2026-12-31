@@ -1999,10 +1999,10 @@ spec = do
         -- The amount of each transaction alive, and what the first address
         -- received
         received pool = do
-          alive <- filter (not . chainDead . chainOf) <$> txsAfter pool Nothing Nothing
+          amounts <- alive pool
           accId <- bip44Id pool
           rows <- lift $ P.selectList [DBAddressAccount P.==. accId, DBAddressInternal P.==. False, DBAddressIndex P.==. 0] []
-          return (summaryAmount . txInfoSummary <$> alive, [dBAddressBalanceReceived row | P.Entity _ row <- rows])
+          return (amounts, [dBAddressBalanceReceived row | P.Entity _ row <- rows])
 
     it "leaves the network out, not ready, and names the address" $
       inDatabaseE $ do
@@ -2094,6 +2094,115 @@ spec = do
                          ]
                        )
         coins pool `dbShouldBeE` [OutPoint (txHash secondCoin) 0]
+
+  -- Two copies of the wallet hold 50000 at the first receiving address and
+  -- 30000 at the second. The other copy pays 48080 with the first coin, for
+  -- a fee of 1920, and this copy syncs. The other copy then raises the fee
+  -- to 7480 during the next sync of this one: the payment takes the coin of
+  -- 30000 too, and gives 50000 + 30000 - 48080 - 7480 = 24440 of change. It
+  -- comes after the balances were read, so the second address looked
+  -- unchanged, and this copy has not given out the change address yet.
+  describe "A sync during which another copy of the wallet raises the fee of a payment with the coin of a second address" $ do
+    let syncOn chain pool = sync cfg (chainStore chain 1700000000) pool Incremental noQuestion
+        bothCoins = fundingTx 7 [(externalAddr 0, 50000), (externalAddr 1, 30000)]
+        firstPaid = spendingTx [(txHash bothCoins, 0)] [(otherAddr 0, 48080)]
+        raised = spendingTx [(txHash bothCoins, 0), (txHash bothCoins, 1)] [(otherAddr 0, 48080), (internalAddr 0, 24440)]
+        chainWith spend = Chain 800002 [(bothCoins, Just 800000), (spend, Nothing)]
+        raisedMeanwhile = do
+          pool <- account
+          chain <- liftIO $ newIORef (chainWith firstPaid)
+          _ <- syncOn chain pool
+          synced <- syncPools cfg (btcStores (whenAskedForListings (writeIORef chain (chainWith raised)) (chainStore chain 1700000000))) [On btc pool] Incremental noQuestion
+          return (pool, chain, synced)
+
+    it "leaves the network out, not ready, and names the second address" $
+      inDatabaseE $ do
+        (_, _, synced) <- raisedMeanwhile
+        liftIO $
+          (syncedPools synced, syncedDown synced)
+            `shouldBe` ( [],
+                         [ ( AnyNetwork btc,
+                             serverFailure (AnyNetwork btc) (Just ServerNotReady) $
+                               "The unconfirmed transactions of btc changed during the sync: the store at https://api.haskoin.com/btc/ no longer gives the address "
+                                 <> "1AVj9WSYayTwUd8rS1mTTo4A6CPsS83VTg the balance that it gave before. "
+                                 <> "What hw read could mix two states of these transactions, so hw did not keep it. Run hw sync"
+                           )
+                         ]
+                       )
+
+    it "keeps the first payment, and the coin of 30000 that it does not spend" $
+      inDatabaseE $ do
+        (pool, _, _) <- raisedMeanwhile
+        alive pool `dbShouldBeE` [-50000, 80000]
+        coins pool `dbShouldBeE` [OutPoint (txHash bothCoins) 1]
+        balances pool `dbShouldBeE` (30000, 0, 1)
+
+    -- 48080 + 7480 = 55560 less
+    it "has the raised payment after the next sync, and its change of 24440 as the one coin" $
+      inDatabaseE $ do
+        (pool, chain, _) <- raisedMeanwhile
+        _ <- syncOn chain pool
+        alive pool `dbShouldBeE` [-55560, 80000]
+        coins pool `dbShouldBeE` [OutPoint (txHash raised) 1]
+        balances pool `dbShouldBeE` (0, 24440, 1)
+
+  -- The transaction paid 50000 to the first receiving address and 30000 to
+  -- the second. The portfolio has the balance of the second one, and not
+  -- the transaction. The store says the same of the second address each
+  -- time it is asked: nothing changed, and another sync would meet the same.
+  it "reads a transaction that the store counted all along at an address whose balance the portfolio has already" $
+    inDatabaseE $ do
+      pool <- account
+      chain <- liftIO $ newIORef (Chain 800002 [(fundingTx 7 [(externalAddr 0, 50000), (externalAddr 1, 30000)], Just 800000)])
+      _ <- sync cfg (chainStore chain 1700000000) pool Incremental noQuestion
+      accId <- bip44Id pool
+      lift $ P.deleteWhere ([] :: [P.Filter DBTxInfo])
+      lift $ P.updateWhere [DBAddressAccount P.==. accId, DBAddressIndex P.==. 0] [DBAddressBalanceTxs P.=. 0]
+      _ <- sync cfg (chainStore chain 1700000000) pool Incremental noQuestion
+      alive pool `dbShouldBeE` [80000]
+
+  -- Another copy of the wallet pays 40000 from the coin of 50000, with
+  -- 1000 of fee and 9000 of change at the first change address, which this
+  -- copy has not given out. The payment comes once this copy has scanned
+  -- for used addresses, and before it reads the balances of its own.
+  describe "A sync during which another copy of the wallet makes a payment, after the scan for used addresses" $ do
+    let syncOn chain pool = sync cfg (chainStore chain 1700000000) pool Incremental noQuestion
+        -- The scan asks one question for each of the two chains of the
+        -- bip44 and of the bip84 account, and the balances come fifth
+        paidMeanwhile = do
+          pool <- account
+          chain <- liftIO $ newIORef realPaymentChain
+          _ <- syncOn chain pool
+          asked <- liftIO $ newIORef (0 :: Int)
+          let payAtFifth = do
+                modifyIORef asked (+ 1)
+                questions <- readIORef asked
+                when (questions == 5) $ writeIORef chain (Chain 800002 [(realPaymentTx, Just 800000), (changeSpendTx, Nothing)])
+          synced <- syncPools cfg (btcStores (whenAskedForBalances payAtFifth (chainStore chain 1700000000))) [On btc pool] Incremental noQuestion
+          return (pool, chain, synced)
+
+    it "leaves the network out, not ready, and names the change address" $
+      inDatabaseE $ do
+        (_, _, synced) <- paidMeanwhile
+        liftIO $
+          (syncedPools synced, syncedDown synced)
+            `shouldBe` ( [],
+                         [ ( AnyNetwork btc,
+                             serverFailure (AnyNetwork btc) (Just ServerNotReady) $
+                               "The unconfirmed transactions of btc changed during the sync: the store at https://api.haskoin.com/btc/ no longer gives the address "
+                                 <> "17KiDLpE3r92gWR8kFGkYDtgHqEVJrznvn the balance that it gave before. "
+                                 <> "What hw read could mix two states of these transactions, so hw did not keep it. Run hw sync"
+                           )
+                         ]
+                       )
+
+    -- 50000 - 40000 - 1000 = 9000
+    it "has the payment after the next sync, with its change of 9000" $
+      inDatabaseE $ do
+        (pool, chain, _) <- paidMeanwhile
+        _ <- syncOn chain pool
+        alive pool `dbShouldBeE` [-41000, 50000]
+        balances pool `dbShouldBeE` (0, 9000, 1)
 
   -- The wallet is synced as far as the block 800002, and the block 800003
   -- comes during a sync, which began with 800002 as the best block. The
@@ -3868,17 +3977,17 @@ spec = do
   describe "Telling the dead transactions" $ do
     -- Two known transactions; the store still lists the second
     let known = Set.fromList [fakeTxHash 1, fakeTxHash 2]
-        alive = incomingTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000
+        returned = incomingTx (fakeTxHash 1) (Store.BlockRef 800000 1) (externalAddr 0) 50000
         listedRef = Store.TxRef (Store.BlockRef 800001 1) (fakeTxHash 2)
 
     it "counts a fetched transaction the store reports deleted as dead" $
-      deadTransactions False known [fakeTxHash 1] (aliveIds [replaced alive]) [listedRef] `shouldBe` [fakeTxHash 1]
+      deadTransactions False known [fakeTxHash 1] (aliveIds [replaced returned]) [listedRef] `shouldBe` [fakeTxHash 1]
 
     it "counts a fetched transaction the store does not return as dead" $
       deadTransactions False known [fakeTxHash 1] (aliveIds []) [listedRef] `shouldBe` [fakeTxHash 1]
 
     it "leaves alone a transaction the store returns alive" $
-      deadTransactions False known [fakeTxHash 1] (aliveIds [alive]) [listedRef] `shouldBe` []
+      deadTransactions False known [fakeTxHash 1] (aliveIds [returned]) [listedRef] `shouldBe` []
 
     it "ignores a fetched transaction it never knew" $
       deadTransactions False known [fakeTxHash 9] (aliveIds []) [listedRef] `shouldBe` []
@@ -3928,6 +4037,34 @@ spec = do
     -- The listing of another address names the transaction
     it "refuses a coin at an address that has no listing" $
       coinsAsListed listings [storeCoin (fakeTxHash 1, 1) Nothing (externalAddr 1) 50000] `shouldBe` Left (CoinNotListed (OutPoint (fakeTxHash 1) 1))
+
+  -- The payment spends the coin of the first receiving address and gives
+  -- its change to the first change address
+  describe "The addresses that a sync counted without a transaction" $ do
+    let receiving = Set.fromList [externalAddr 0]
+        change = Set.fromList [internalAddr 0]
+        both = receiving <> change
+
+    it "are none when the sync looks at every address of the portfolio that a new transaction has" $
+      missedAddresses Set.empty both Set.empty (fakeTxHash 2) spendSummary `shouldBe` Set.empty
+
+    it "are those of the portfolio that a new transaction has and that the sync does not look at" $ do
+      missedAddresses Set.empty receiving Set.empty (fakeTxHash 2) spendSummary `shouldBe` change
+      missedAddresses Set.empty change Set.empty (fakeTxHash 2) spendSummary `shouldBe` receiving
+
+    it "are none for a transaction that the portfolio had before the sync" $
+      missedAddresses (Set.fromList [fakeTxHash 2]) receiving Set.empty (fakeTxHash 2) spendSummary `shouldBe` Set.empty
+
+    -- The payment pays 40000 to otherAddr 0. An address found unused that
+    -- it does not pay says nothing.
+    it "are those that the scan found unused and that a new transaction pays" $
+      missedAddresses Set.empty both (Set.fromList [otherAddr 0, otherAddr 1]) (fakeTxHash 2) spendSummary `shouldBe` Set.fromList [otherAddr 0]
+
+    it "had the balance that the store gave, or nothing when the scan found them unused" $ do
+      let held = Store.Balance (externalAddr 0) (Satoshi 50000) (Satoshi 0) 1 1 (Satoshi 50000)
+          untouched = Store.Balance (externalAddr 1) (Satoshi 30000) (Satoshi 0) 1 1 (Satoshi 30000)
+      countedBefore [held, untouched] (Set.fromList [externalAddr 0, internalAddr 0])
+        `shouldBe` [held, Store.Balance (internalAddr 0) (Satoshi 0) (Satoshi 0) 0 0 (Satoshi 0)]
 
   describe "The balances to update" $ do
     -- externalAddr 0 holds 50000 as stored; externalAddr 1 was empty and
@@ -5118,6 +5255,10 @@ summaries :: (HwNetwork n) => Pool n -> ExceptT Failure (DB IO) [(Maybe TxHash, 
 summaries pool = do
   txInfos <- txsAfter pool Nothing Nothing
   return $ sortOn (\(h, _, _) -> txHashToHex <$> h) [(txInfoHash t, chainBlock (chainOf t), summaryAmount (txInfoSummary t)) | t <- txInfos]
+
+-- | The amount of each transaction alive, the lowest first
+alive :: (HwNetwork n) => Pool n -> ExceptT Failure (DB IO) [Integer]
+alive pool = sort . map (summaryAmount . txInfoSummary) . filter (not . chainDead . chainOf) <$> txsAfter pool Nothing Nothing
 
 -- | Each transaction txs lists, newest first, with the balance after it
 listedBalances :: (HwNetwork n) => Pool n -> ExceptT Failure (DB IO) [(Maybe TxHash, Maybe Integer)]
