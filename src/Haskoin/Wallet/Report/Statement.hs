@@ -84,7 +84,7 @@ module Haskoin.Wallet.Report.Statement
     refuseAhead,
     refuseTwoChains,
     refuseStaleBlock,
-    SharedTx,
+    SharedTx (..),
     sharedTxs,
     refuseUnread,
     refuseUnreadStatement,

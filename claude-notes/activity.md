@@ -29,11 +29,14 @@ the keys of `--json` in `docs/transactions.md`.
   (`pdf-reports.md`). A pool with no transaction has no figure and no
   refusal, and another pool with no confirmed transaction refuses nothing.
 - It is also refused, by `refuseUnread` (`pdf-reports.md`), when a live
-  transaction up to the block of the last sync, or an unconfirmed one, has an
-  address that the portfolio gave out after that sync. `halfRead`
-  (`Commands/Activity.hs`) finds them from `learntAfter`: the addresses whose
-  `created` is after `synced` of the row of the pool, with no transaction. A
-  pool that has no transaction itself is refused too.
+  transaction has an address of the portfolio that its last sync did not
+  count. `halfRead` (`Commands/Activity.hs`) finds them in two ways. An
+  unconfirmed one: any that another pool has with an address of this one
+  (`unconfirmedWith`), and the side of this pool, maybe in a block by then
+  (`storedTxInfo`). A confirmed one, up to the block of the last sync: only at
+  an address given out after that sync (`learntAfter`: `created` after
+  `synced` of the row of the pool, with no transaction). A pool that has no
+  transaction itself is refused too.
 - A pool is behind the best block after each sending from another portfolio
   (`syncAfterSending` reads the touched pools alone), after a `sync` whose
   store failed partway (`syncEach`), and when a block comes between the
@@ -58,14 +61,17 @@ the keys of `--json` in `docs/transactions.md`.
   (`confirmedBlocksOf`, its plan pinned in `DatabaseSpec`). One query over
   the table for every portfolio took 0.2 s. Their kept blocks are one row
   each, read only for one that has a confirmed block (`otherPool`).
-- After an address was given out, and until the next sync, `halfRead` decodes
-  the history of every portfolio: 1.34 s on that home, and 0.71 s otherwise.
+- `halfRead` decodes the unconfirmed transactions of every portfolio at each
+  run. After an address was given out, and until the next sync, it decodes
+  their whole history: 1.34 s on that home, and 0.71 s otherwise.
   Do not take `d_b_tx_other_address` for it: that table leaves out the other
   outputs of a payment received (`counterpartAddresses`), as a payout to two
   portfolios at once.
 
 ## Tests
 
+- A transfer that only one of two portfolios read: `withTransferReadByPayer`
+  (`Workflow/TestUtils.hs`), which `ExportSpec` takes too.
 - hw has no option that sets its clock. A test through hw states what holds
   on any day (`Workflow/ActivitySpec`). A whole answer is made in the test
   process on a clock of the test: `activityTextOn`, after `lastSyncInJanuary`

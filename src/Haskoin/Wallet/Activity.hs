@@ -98,15 +98,18 @@
 -- then whole exactly when its statement is not refused at all.
 --
 -- One more refusal of the statement is a refusal here: a transaction has
--- an address that the portfolio gave out after its last sync
--- ('Haskoin.Wallet.Report.Statement.refuseUnread'). The history of the
--- portfolio then counts the address as one of somebody else, or does not
--- have the transaction. A payment to itself would show the whole amount as
--- sent, in a month said to be whole. hw knows that such figures are wrong,
--- and a plain sync makes them right, so 'monthlyActivity' refuses all of
--- them, as for a stale block, whichever month the transaction is in. A
--- transaction above the block that the last sync reached refuses nothing:
--- the figures stop before it.
+-- an address of the portfolio that its last sync did not count as its own
+-- ('Haskoin.Wallet.Report.Statement.refuseUnread'). The portfolio gave the
+-- address out after that sync, or an unconfirmed payment from another
+-- portfolio came after it. The history of the portfolio then counts the
+-- address as one of somebody else, or does not have the transaction. A
+-- payment to itself would show the whole amount as sent, in a month said
+-- to be whole, and what the unconfirmed transactions would change would
+-- leave out one that another portfolio shows. hw knows that such figures
+-- are wrong, and a plain sync makes them right, so 'monthlyActivity'
+-- refuses all of them, as for a stale block, whichever month the
+-- transaction is in. A transaction above the block that the last sync
+-- reached refuses nothing: the figures stop before it.
 --
 -- The block is not the best block of the network, which the newest sync
 -- of any portfolio there reached: a sync that fails for one portfolio,
@@ -307,8 +310,8 @@ data OtherPool = OtherPool
 --   transaction on the network ('firstDaysCounted'): those of the other
 --   portfolios are here, and those of this portfolio are in its entries.
 -- * the live transactions on the network, of every portfolio, that have an
---   address which the portfolio gave out after its last sync
---   ('Haskoin.Wallet.Report.Statement.sharedTxs')
+--   address of the portfolio which its last sync may not have counted as
+--   its own ('Haskoin.Wallet.Report.Statement.sharedTxs')
 -- * what the figures leave out
 -- * the entries of the account of the portfolio
 --   ('Haskoin.Wallet.Report.AccountStatement.accountEntry'), in the order

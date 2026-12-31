@@ -10,7 +10,6 @@
 -- journal that hw keeps by itself, which is never refused.
 module Haskoin.Wallet.Workflow.ExportSpec (spec) where
 
-import Data.IORef (writeIORef)
 import Data.Text (Text)
 import Haskoin.Wallet.HwTestUtils
 import Haskoin.Wallet.TestUtils (externalAddr)
@@ -99,16 +98,9 @@ exportSpec command sentences = do
       isRefused home [] sentences.stoppedUnder
 
   -- The payment from portfolio0 to portfolio1 waits for a confirmation.
-  -- The store fails when the next sync asks about the address of
-  -- portfolio1, after it read portfolio0: portfolio0 then has the payment,
-  -- and portfolio1 does not.
+  -- portfolio0 has it, and portfolio1 does not.
   it "is refused when a portfolio has not read an unconfirmed payment that another portfolio made to it, and is not written" $
-    withChainFailingAt "17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo" receivedChain $ \home chain failAtPortfolio1 -> do
-      syncedTwoPortfolios home
-      writeIORef chain transferWaitsChain
-      failAtPortfolio1
-      failed <- hw home ["sync"] []
-      failed.runExit `shouldBe` ExitFailure 1
+    withTransferReadByPayer $ \home ->
       isRefused home [] sentences.transferNotRead
 
   -- Both portfolios reached the block 800002. The payment is in the block
@@ -191,8 +183,3 @@ exportSpec command sentences = do
       _ <- answer home ["receive", "--network", "bch"] []
       setShownNetworks home ["btc"]
       isMade home
-  where
-    -- portfolio0 received 50000 in the block 800000
-    receivedChain = Chain 800002 [(payment, Just 800000)]
-    -- It then paid 40000 to portfolio1, and no block has the payment yet
-    transferWaitsChain = Chain 800002 [(payment, Just 800000), (paymentToPortfolio1, Nothing)]

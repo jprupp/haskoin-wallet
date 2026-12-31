@@ -28,8 +28,9 @@ by.
   portfolio, plus the addresses the pool itself learnt
   (`withLearntAddresses`, `Database/TxInfo.hs`; `poolHistory` adds them). The
   exports check it on the history they read (`sharedAmong`, `refuseHalfRead`),
-  and `activity` finds the addresses first (`halfRead`, `activity.md`).
-  Through hw: `addressGivenOutAfterSync`, `ownAddressGivenOutAfterSync`.
+  and `activity` looks for them alone (`halfRead`, `activity.md`).
+  Through hw: `addressGivenOutAfterSync`, `ownAddressGivenOutAfterSync`,
+  `withTransferReadByPayer`.
 - The hash of a block from the server goes through `blocksReadAt`
   (`Database/BestBlock.hs`): none unless the same answer still has the best
   block. Through hw: `withChainReplacing`.

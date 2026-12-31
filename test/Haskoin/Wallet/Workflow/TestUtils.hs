@@ -210,6 +210,8 @@ module Haskoin.Wallet.Workflow.TestUtils
     spentChain,
     paymentToPortfolio1,
     paidToPortfolio1Chain,
+    transferWaitsChain,
+    withTransferReadByPayer,
     chainPaidByPortfolio1,
     transferToLaterAddress,
     paymentPartlyToLaterAddress,
@@ -258,7 +260,7 @@ import Control.Monad (forM_, replicateM_, unless, void)
 import Control.Monad.Except (runExceptT)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
-import Data.IORef (IORef, modifyIORef)
+import Data.IORef (IORef, modifyIORef, writeIORef)
 import Data.List (sort, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, listToMaybe)
@@ -296,8 +298,9 @@ import Haskoin.Wallet.Util (encodeJsonPrettyLazy)
 import Haskoin.Wallet.WalletFile (AccountImport (..), ImportReport (..), PortfolioImport (..), WalletImport (..))
 import Numeric.Natural (Natural)
 import System.Directory (copyFile)
-import System.Exit (ExitCode)
+import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
+import Test.Hspec (shouldBe)
 import qualified Toml
 
 {- What the user types -}
@@ -1713,6 +1716,26 @@ paymentToPortfolio1 = spendingTx [(txHash payment, 0)] [(account1Addr, 40000), (
 -- block 800001
 paidToPortfolio1Chain :: Chain
 paidToPortfolio1Chain = Chain 800002 [(payment, Just 800000), (paymentToPortfolio1, Just 800001)]
+
+-- | The paid chain with that payment between the two portfolios in the
+-- mempool: no block has it yet
+transferWaitsChain :: Chain
+transferWaitsChain = Chain 800002 [(payment, Just 800000), (paymentToPortfolio1, Nothing)]
+
+-- | Run a test in a home whose portfolio0 has that waiting payment, and
+-- whose portfolio1, which it pays, does not. 'syncedTwoPortfolios' comes
+-- first, on the paid chain. The payment then comes, and the store fails
+-- when the next sync asks about the address of portfolio1, after it read
+-- portfolio0. It fails from then on.
+withTransferReadByPayer :: (FilePath -> IO a) -> IO a
+withTransferReadByPayer test =
+  withChainFailingAt "17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo" paidChain $ \home chain failAtPortfolio1 -> do
+    syncedTwoPortfolios home
+    writeIORef chain transferWaitsChain
+    failAtPortfolio1
+    failed <- hw home ["sync"] []
+    failed.runExit `shouldBe` ExitFailure 1
+    test home
 
 -- | A chain with a coin of 50000 at the first receiving address of
 -- portfolio1, 17Hc4H2HwzLfgmr7zYqrhXQPGpNEvK2NUo, in block 800000, and

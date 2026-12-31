@@ -569,6 +569,13 @@ last sync of portfolio0 did not count as its own: the figures would count it as
 an address of somebody else. Run hw sync first
 ```
 
+`activity` is refused with the same sentence when another of your portfolios
+made or received an unconfirmed payment that also pays this portfolio, and the
+last sync of this portfolio did not find it. This happens when the payment
+arrives while `sync` works, after it read this portfolio and before it read the
+other one. The figures would then leave out a payment that the other portfolio
+shows.
+
 Run `sync`, then `activity` again. An address given out that nobody paid
 refuses nothing.
 

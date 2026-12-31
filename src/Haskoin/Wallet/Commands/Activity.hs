@@ -18,7 +18,7 @@ import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Data.Containers.ListUtils (nubOrd)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (listToMaybe, mapMaybe, maybeToList)
+import Data.Maybe (catMaybes, listToMaybe, maybeToList)
 import Data.Time (Day, LocalTime (..), TimeZone, UTCTime, ZonedTime (..), getTimeZone, getZonedTime, utc)
 import Haskoin.Wallet.Activity
 import Haskoin.Wallet.Cli.Response
@@ -30,11 +30,11 @@ import Haskoin.Wallet.Database
 import Haskoin.Wallet.Database.Account (poolAccounts)
 import Haskoin.Wallet.Database.BestBlock (LastReached (..), LastSync (..), Staleness (..), SyncedBlock (..), lastReached, lastSync)
 import Haskoin.Wallet.Database.Portfolio
-import Haskoin.Wallet.Database.TxInfo (bareUnconfirmed, confirmedBlocksOf, learntAfter, poolHasTxs, settledHistoryWith, withElsewhere)
+import Haskoin.Wallet.Database.TxInfo (bareUnconfirmed, confirmedBlocksOf, learntAfter, poolHasTxs, settledHistoryWith, storedTxInfo, unconfirmedWith, withElsewhere)
 import Haskoin.Wallet.Failure (Failure)
 import Haskoin.Wallet.Network (AnyNetwork (..), HwNetwork, On (..))
 import Haskoin.Wallet.Report.AccountStatement (AccountEntry (..), accountEntry)
-import Haskoin.Wallet.Report.Statement (SharedTx, SyncedTo (..), sharedTxs, syncedTo, unconfirmedLeftOut)
+import Haskoin.Wallet.Report.Statement (SharedTx (..), SyncedTo (..), sharedTxs, syncedTo, unconfirmedLeftOut)
 import Numeric.Natural (Natural)
 
 -- | Answer with the activity of the active portfolio over as many months
@@ -98,17 +98,18 @@ activityAnswer cfg clock netM count = do
 -- portfolio has no transaction there: txs then has no section for the
 -- network. A portfolio whose transactions are all dead or unconfirmed
 -- has one, with months that count none of them. One without a transaction
--- is still refused when it was paid at an address that it gave out after
--- its last sync: it has a transaction, which hw did not read for it.
+-- is still refused when another portfolio has one that pays it: it has a
+-- transaction, which hw did not read for it (@halfRead@).
 --
 -- The account statement reads the whole history of every portfolio for
 -- the same figures ('Haskoin.Wallet.Database.TxInfo.wholeHistory'). This
 -- reads less, since it runs each time a program shows the wallet. Of the
 -- other portfolios it reads the blocks alone (@otherPool@). Of the
 -- portfolio it keeps the entry of each transaction, a few numbers, and
--- lets the transaction go ('settledHistoryWith'). Only after the portfolio
--- gave out an address, and until its next sync, does it read the
--- transactions of every portfolio (@halfRead@).
+-- lets the transaction go ('settledHistoryWith'). It reads the unconfirmed
+-- transactions of every portfolio, which are few. Only after the portfolio
+-- gave out an address, and until its next sync, does it read their
+-- confirmed ones too (@halfRead@).
 --
 -- The best block of the network is not read: it is that of the newest
 -- sync of any portfolio there, and the figures of a portfolio stop at its
@@ -145,28 +146,39 @@ poolActivity clock asked portfolio pool kept = do
     net = pool.poolNetwork
     reached = syncedTo kept
 
--- | The live transactions of every portfolio given, on the network of the
--- pool, that have an address which the portfolio of the activity gave out
--- after its last sync there: those that this sync read half of, or not at
--- all ('Haskoin.Wallet.Report.Statement.refuseUnread').
+-- | The live transactions on the network of the pool that the last sync of
+-- the portfolio of the activity may have read half of, or not at all, for
+-- 'Haskoin.Wallet.Report.Statement.refuseUnread' to tell. They are of
+-- every portfolio given, and have an address of this one that they count
+-- as of somebody else.
 --
--- Nearly always the portfolio gave out no such address, and no transaction
--- is read. An address that waits for its first sync is looked for in the
--- whole history of each portfolio, since a payment to it may be of any
--- age. The rows of the addresses of others are not enough: they leave out
--- the other outputs of a payment received
+-- An unconfirmed one can have any address of the portfolio: it may have
+-- come after the sync of this portfolio and before that of the other. Its
+-- side in this portfolio goes with it, if there is one, since that side
+-- may be in a block by then.
+--
+-- A confirmed one, up to the block that the last sync reached, can only
+-- have an address that the portfolio gave out after that sync. Nearly
+-- always there is no such address, and no confirmed transaction is read.
+-- An address that waits for its first sync is looked for in the whole
+-- history of each portfolio, since a payment to it may be of any age.
+--
+-- The rows of the addresses of others are not enough: they leave out the
+-- other outputs of a payment received
 -- ('Haskoin.Wallet.Database.TxInfo.counterpartAddresses'), as those of a
 -- payout to two portfolios at once.
 halfRead :: (HwNetwork n) => [Portfolio] -> Portfolio -> Pool n -> ExceptT Failure (DB IO) [SharedTx n]
 halfRead everyPortfolio portfolio pool = do
+  waiting <- concat <$> mapM (\holder -> sharedTxs (portfolioRef holder) <$> unconfirmedWith portfolio (poolOf holder)) everyPortfolio
+  ownSides <- catMaybes <$> mapM (storedTxInfo pool) (nubOrd (sharedTxid <$> waiting))
   syncM <- lift $ lastSync pool
   learnt <- lift $ maybe (return Map.empty) (learntAfter portfolio pool . (.lastSyncTime)) syncM
-  if Map.null learnt then return [] else concat <$> mapM (sharedBy learnt) everyPortfolio
+  settled <- if Map.null learnt then return [] else concat <$> mapM (settledWith learnt) everyPortfolio
+  return $ waiting <> sharedTxs (portfolioRef portfolio) ownSides <> settled
   where
-    sharedBy learnt holder = do
-      let heldPool = portfolioPool holder pool.poolNetwork
-          shared info = listToMaybe (sharedTxs (portfolioRef holder) [withElsewhere learnt info])
-      (<>) . mapMaybe shared <$> bareUnconfirmed heldPool <*> settledHistoryWith shared heldPool
+    poolOf holder = portfolioPool holder pool.poolNetwork
+    settledWith learnt holder =
+      settledHistoryWith (\info -> listToMaybe (sharedTxs (portfolioRef holder) [withElsewhere learnt info])) (poolOf holder)
 
 -- | Another portfolio on the network of the pool of an activity, as the
 -- database has it: the block of each of its confirmed transactions

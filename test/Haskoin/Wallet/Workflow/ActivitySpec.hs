@@ -22,6 +22,7 @@
 -- rules of the figures.
 module Haskoin.Wallet.Workflow.ActivitySpec (spec) where
 
+import Data.IORef (writeIORef)
 import Data.Maybe (isNothing)
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -79,6 +80,7 @@ spec = do
   olderSyncSpec
   twoStatesSpec
   givenOutLaterSpec
+  transferNotReadSpec
 
 monthsSpec :: Spec
 monthsSpec =
@@ -342,3 +344,34 @@ givenOutLaterSpec =
       run <- hw home ["activity"] []
       run.runExit `shouldBe` ExitFailure 1
       run `shouldSatisfy` printedSentence sentence
+
+-- portfolio0 pays 40000 of its 50000 to the first address of portfolio1,
+-- with 1000 of fee, and the payment waits for a confirmation. Both
+-- portfolios had synced before, with the block 800002.
+transferNotReadSpec :: Spec
+transferNotReadSpec =
+  describe "The activity of a portfolio when one of two portfolios has not read an unconfirmed payment between them" $ do
+    it "is refused for the portfolio that was paid and did not read it, which it names, and says to sync first" $
+      withTransferReadByPayer $ \home -> do
+        switchTo home 0 1
+        run <- hw home ["activity", "--json"] []
+        run.runExit `shouldBe` ExitFailure 1
+        run `shouldSatisfy` printed "The transaction def7e21b on btc has an address of portfolio1, which the last sync of portfolio1 did not count as its own: the figures would count it as an address of somebody else. Run hw sync first"
+        Text.isInfixOf "\"reason\": \"syncfirst\"" (runOut run) `shouldBe` True
+
+    -- 40000 + 1000 = 41000 less, in one payment
+    it "is answered for the portfolio that paid, with the payment and its fee" $
+      withTransferReadByPayer $ \home ->
+        (fmap (.unconfirmed) <$> activityIn home []) `shouldReturn` Right (LeftOut 1 (-41000))
+
+    -- The two portfolios have the payment, and it is confirmed in the block
+    -- 800003. portfolio1 then pays 5000 to another wallet, and the sync that
+    -- follows reads portfolio1 alone. portfolio0 still has the payment as
+    -- unconfirmed.
+    it "is answered for the portfolio that was paid when it read the payment in a block, and the one that paid did not" $
+      withChain transferWaitsChain $ \home chain -> do
+        syncedTwoPortfolios home
+        writeIORef chain (Chain 800003 [(payment, Just 800000), (paymentToPortfolio1, Just 800003)])
+        switchTo home 0 1
+        _ <- paidWith WithSend home [fixedTo (otherAddr 0) "0.00005", "--fee-rate", "10"] []
+        (fmap (take 1 . closings) . activityOf (PortfolioRef 0 1) <$> hwJson home ["activity"] []) `shouldReturn` Right [40000]

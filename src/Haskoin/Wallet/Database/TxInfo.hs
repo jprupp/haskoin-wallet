@@ -138,6 +138,7 @@ module Haskoin.Wallet.Database.TxInfo
     wholeHistory,
     settledHistoryWith,
     bareUnconfirmed,
+    unconfirmedWith,
     poolHasTxs,
     confirmedBlocksOf,
     withLearntAddresses,
@@ -1736,6 +1737,17 @@ bareUnconfirmed pool = do
 -- replacement, no count of confirmations
 bareTx :: DecodedRow n -> TxInfo n
 bareTx row = chainTx Nothing row "" []
+
+-- | The unconfirmed transactions of the pool that have an address of the
+-- portfolio given among those they count as of others, each with these
+-- addresses ('txInfoElsewhere'). For another portfolio, they are the
+-- payments that the two share. For the portfolio of the pool itself, they
+-- are those that pay an address which it gave out since it summed them up.
+unconfirmedWith :: (MonadUnliftIO m, HwNetwork n) => Portfolio -> Pool n -> ExceptT Failure (DB m) [TxInfo n]
+unconfirmedWith holder pool = do
+  infos <- bareUnconfirmed pool
+  held <- lift $ heldByPortfolios ((== holder.portfolioId) . (.portfolioId)) pool.poolNetwork (nubOrd (concatMap (addressesOfOthers . txInfoSummary) infos))
+  return [info | info <- withElsewhere held <$> infos, not (Map.null (txInfoElsewhere info))]
 
 -- | Whether the pool has a transaction, in whatever state: confirmed,
 -- unconfirmed or dead. txs then has a section for its network, and a
