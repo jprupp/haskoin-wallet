@@ -33,43 +33,41 @@ extra-deps:
   # haskoin-core 5: the network of an address, a transaction or a key is
   # in its type; JSON and bytes through bytewise.
   - git: https://github.com/jprupp/haskoin-core
-    commit: 1407a58cd317c52bef25ad8ac4071c9b725a32ba
+    commit: c998ae4cc3c9035adb527a1bea89c5ded8a233b6
   # haskoin-client: the data types and the client of the API of Haskoin
   # Store (Haskoin.Store.*), which haskoin-core 4 held. hw depends on no
   # Haskell package of haskoin-store: the regtests run its program, of the
   # commit that test/Haskoin/Wallet/RegtestPrograms.hs names.
   - git: https://github.com/jprupp/haskoin-client
-    commit: 13779d0ba4968d54b90b4c7e3ca743be87680a1d
+    commit: eae7d8168f0eb310c1f721db8ff32dc8b88d7328
   # bytewise: the binary encoding and the JSON of the libraries above, and
   # of hw (Data.Bytewise, Data.Bytewise.Json)
   - git: https://github.com/jprupp/bytewise
-    commit: fe45fa16a74f89222ec010f3986bed4ff486966f
+    commit: 3a0292a49f8d204d27a5cb97486e721817f5e03d
   # What haskoin-core links
   - git: https://github.com/jprupp/murmur3
-    commit: da9625037629036d5673f15426356dda23fb75a1
+    commit: 613e4c18dd1ac8601736c283ac046d16184a7d12
   - git: https://github.com/jprupp/secp256k1-haskell
-    commit: d6d745585d3fd6656b06782eefde4122a318f812
+    commit: 2aa48403a2bf6dcdddedba7bf8315cdc9558e552
   # warpy, on which the client of haskoin-client is built. Its master sends
   # a GET again when the store closed the connection that hw kept: hw
   # counts on it (sendingClient, Store.hs).
   - git: https://github.com/jprupp/warpy
-    commit: 037a8d709e2d33552dbf2177eae59708a44bea0a
+    commit: 83ff50e61c92fe6bdcbe59d113085fa1a9139525
   # haskoin-indexer, which runs the indexer of hw (Haskoin.Wallet.Indexer),
   # is not on Hackage: a commit of its master stands in for it. Its copy of
   # recv, the receiving of Warp, comes with it (its vendor/README.md says
   # why), and so do warpy-server and sediment, the library of its files.
-  # sediment is the commit that this haskoin-indexer pins, not the master:
-  # the master changed functions that the indexer calls.
-  - git: https://github.com/tzwierzbicki/haskoin-indexer.git
-    commit: f8964cdebd4f59e079de214818ac74a408ce5e2c
+  - git: https://github.com/jprupp/haskoin-indexer.git
+    commit: 92e278f1774bfcadddf8559497d69bbce353703c
     subdirs:
       - .
       - vendor/recv-0.1.3
   - git: https://github.com/jprupp/warpy-server
-    commit: 911c2ec46b78ab476edb63faae199c40c51a1e7e
+    commit: b17a5a99c642e78fb3e6eae465119b4ad0e65627
   - git: https://github.com/jprupp/sediment
-    commit: 37cc638cb2e02a313602e752cb85a82297ef1ab3
+    commit: 76645a3a28f79e82343d0b34497630989f17844c
   # For the tests only: testbed runs the programs of the regtest chains
   # (test/Haskoin/Wallet/RegtestPrograms.hs)
   - git: https://github.com/jprupp/testbed
-    commit: a0a97f7f6739f4c5e13b09073a84e35636c00672
+    commit: 76d53fab53fe6e655cfeeae13993e93005a8a0ff

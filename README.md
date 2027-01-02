@@ -339,7 +339,7 @@ The [manual](docs/README.md) has everything else, a page for each subject:
 [BIP84]: https://github.com/bitcoin/bips/blob/master/bip-0084.mediawiki
 [BIP125]: https://github.com/bitcoin/bips/blob/master/bip-0125.mediawiki
 [BIP 329]: https://github.com/bitcoin/bips/blob/master/bip-0329.mediawiki
-[haskoin-store]: https://github.com/haskoin/haskoin-store
+[haskoin-store]: https://github.com/jprupp/haskoin-store
 [ledger]: https://ledger-cli.org/
 [Stack]: https://docs.haskellstack.org
 [GHCup]: https://www.haskell.org/ghcup/
