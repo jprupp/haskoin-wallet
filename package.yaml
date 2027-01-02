@@ -175,7 +175,7 @@ executables:
     # So the modules of app/ use no Template Haskell.
     when:
       - condition: flag(static-c-libraries)
-        extra-lib-dirs: .stack-work-static/c-archives
+        ghc-options: -optl-L.stack-work-static/c-archives
 tests:
   spec:
     main: Main.hs
